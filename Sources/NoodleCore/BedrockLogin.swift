@@ -3,6 +3,11 @@ import Foundation
 import FoundationNetworking
 #endif
 import ProductIdentity
+#if canImport(CryptoKit)
+import CryptoKit
+#else
+import Crypto
+#endif
 
 /// A harness login that reaches Claude through Amazon Bedrock in the person's AWS account, signed in with
 /// IAM Identity Center (AWS SSO) as `aws configure sso` does: the person gives the start URL and its region, approves
@@ -149,13 +154,6 @@ public struct AWSSSOClient: Sendable {
         var refreshToken: String?
     }
 
-    struct DeviceAuthorization {
-        let deviceCode: String
-        let challenge: HarnessSignInChallenge
-        let interval: TimeInterval
-        let expiresAt: Date
-    }
-
     struct RoleKeys {
         let accessKeyID: String
         let secretAccessKey: String
@@ -174,10 +172,15 @@ public struct AWSSSOClient: Sendable {
     private var oidc: URL { URL(string: "https://oidc.\(region).amazonaws.com")! }
     private var portal: URL { URL(string: "https://portal.sso.\(region).amazonaws.com")! }
 
-    /// A public client allowed to renew its tokens, as the AWS CLI registers for an SSO session.
-    func register() async throws -> Registration {
+    /// Where the browser returns, on any port of this Mac: the AWS CLI registers the same.
+    static let redirectPath = "/oauth/callback"
+
+    /// A public client that signs in through the browser and may renew its tokens, as the AWS CLI registers one.
+    func register(issuer: URL) async throws -> Registration {
         let body = try await post("client/register", ["clientName": ProductIdentity.current.name, "clientType": "public",
-                                                       "scopes": ["sso:account:access"]])
+                                                       "grantTypes": ["authorization_code", "refresh_token"],
+                                                       "redirectUris": ["http://127.0.0.1" + Self.redirectPath],
+                                                       "issuerUrl": issuer.absoluteString, "scopes": ["sso:account:access"]])
         guard let id = body["clientId"] as? String, let secret = body["clientSecret"] as? String else {
             throw HarnessSetupError("AWS did not register \(ProductIdentity.current.name) to sign in.")
         }
@@ -185,37 +188,19 @@ public struct AWSSSOClient: Sendable {
         return Registration(clientID: id, clientSecret: secret, expiresAt: expiry ?? Date().addingTimeInterval(30 * 86_400))
     }
 
-    func startDeviceAuthorization(_ registration: Registration, startURL: URL) async throws -> DeviceAuthorization {
-        let body = try await post("device_authorization", ["clientId": registration.clientID, "clientSecret": registration.clientSecret,
-                                                            "startUrl": startURL.absoluteString])
-        guard let deviceCode = body["deviceCode"] as? String, let code = body["userCode"] as? String,
-              let page = (body["verificationUriComplete"] as? String ?? body["verificationUri"] as? String).flatMap(URL.init(string:)),
-              page.scheme == "https" else {
-            throw HarnessSetupError("AWS did not start the sign-in. Check the start URL and its region.")
-        }
-        let interval = (body["interval"] as? NSNumber)?.doubleValue ?? 5
-        let lifetime = (body["expiresIn"] as? NSNumber)?.doubleValue ?? 600
-        return DeviceAuthorization(deviceCode: deviceCode, challenge: HarnessSignInChallenge(url: page, code: code),
-                                   interval: max(1, interval), expiresAt: Date().addingTimeInterval(lifetime))
+    /// IAM Identity Center's sign-in page, which sends the browser back to `redirect` with a code for `challenge`'s verifier.
+    func authorizationPage(_ registration: Registration, redirect: URL, state: String, challenge: String) -> URL {
+        var page = URLComponents(url: oidc.appendingPathComponent("authorize"), resolvingAgainstBaseURL: false)!
+        page.queryItems = [URLQueryItem(name: "response_type", value: "code"), URLQueryItem(name: "client_id", value: registration.clientID),
+                           URLQueryItem(name: "redirect_uri", value: redirect.absoluteString), URLQueryItem(name: "state", value: state),
+                           URLQueryItem(name: "code_challenge_method", value: "S256"), URLQueryItem(name: "scopes", value: "sso:account:access"),
+                           URLQueryItem(name: "code_challenge", value: challenge)]
+        return page.url!
     }
 
-    /// Waits for the person to approve the code in the browser.
-    func waitForApproval(_ registration: Registration, _ authorization: DeviceAuthorization) async throws -> Session {
-        var interval = authorization.interval
-        while Date() < authorization.expiresAt {
-            try await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
-            do {
-                return try await token(registration, ["grantType": "urn:ietf:params:oauth:grant-type:device_code",
-                                                      "deviceCode": authorization.deviceCode])
-            } catch let error as OIDCError where error.code == "authorization_pending" {
-                continue
-            } catch let error as OIDCError where error.code == "slow_down" {
-                interval += 5
-            } catch let error as OIDCError where error.code == "access_denied" {
-                throw HarnessSetupError("The sign-in was denied in the browser.")
-            }
-        }
-        throw HarnessSetupError("The sign-in code expired before it was approved. Sign in again.")
+    func exchange(_ registration: Registration, code: String, verifier: String, redirect: URL) async throws -> Session {
+        try await token(registration, ["grantType": "authorization_code", "code": code, "codeVerifier": verifier,
+                                       "redirectUri": redirect.absoluteString])
     }
 
     /// A new access token from the refresh token; the AWS CLI does the same when its token runs out.
@@ -303,6 +288,7 @@ public struct AWSSSOClient: Sendable {
             // OIDC names the error in the body, the portal in a header such as `UnauthorizedException:...`.
             let header = response.headers.first { $0.key.lowercased() == "x-amzn-errortype" }?.value
             let code = body["error"] as? String ?? header.map { String($0.prefix { $0 != ":" }) } ?? "\(response.status)"
+            HarnessLoginLog.logger.notice("bedrock refused \(request.url?.path ?? "", privacy: .public) status=\(response.status) error=\(code, privacy: .public) \(body["error_description"] as? String ?? body["message"] as? String ?? "", privacy: .public)")
             throw OIDCError(status: response.status, code: code,
                             message: body["error_description"] as? String ?? body["message"] as? String)
         }
@@ -317,6 +303,44 @@ public struct AWSSSOClient: Sendable {
     }
 }
 
+#if canImport(Network)
+@MainActor private final class LoopbackWait {
+    private var continuation: CheckedContinuation<(redirect: URL, fields: [String: String]), Error>?
+    private var listener: LoopbackCallbackListener?
+    private var timeout: Task<Void, Never>?
+
+    func start(_ continuation: CheckedContinuation<(redirect: URL, fields: [String: String]), Error>, redirect: URL, state: String,
+               open: @escaping @MainActor (URL) -> Void) {
+        self.continuation = continuation
+        let refused = HarnessSetupError("This Mac could not get ready to receive the sign-in. Sign in again.")
+        listener = LoopbackCallbackListener(address: redirect, ready: { open(redirect) }, failed: { [weak self] in
+            self?.finish(.failure(refused))
+        }, deliver: { [weak self] query in
+            var parts = URLComponents()
+            parts.percentEncodedQuery = query
+            var fields: [String: String] = [:]
+            for item in parts.queryItems ?? [] where fields[item.name] == nil { fields[item.name] = item.value ?? "" }
+            // Another page's return, or a refusal, is not taken: the browser is told the sign-in ended.
+            guard fields["state"] == state else { return false }
+            self?.finish(.success((redirect, fields)))
+            return fields["code"] != nil
+        })
+        if listener == nil { finish(.failure(refused)) }
+        timeout = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 600 * 1_000_000_000)
+            if !Task.isCancelled { self?.finish(.failure(HarnessSetupError("The sign-in took too long. Sign in again."))) }
+        }
+    }
+
+    func finish(_ result: Result<(redirect: URL, fields: [String: String]), Error>) {
+        timeout?.cancel(); timeout = nil
+        listener?.cancel(); listener = nil
+        continuation?.resume(with: result)
+        continuation = nil
+    }
+}
+#endif
+
 /// Bedrock sign-ins, kept per profile, and the role keys minted from them. Bots never hold a sign-in: their
 /// harness asks the app for keys, which this mints from the sign-in and keeps until shortly before they expire.
 @MainActor public final class BedrockLogins {
@@ -324,31 +348,73 @@ public struct AWSSSOClient: Sendable {
 
     nonisolated static let signInNeeded = HarnessSetupError("The Amazon Bedrock sign-in ended. Sign in again in the profile’s settings.")
 
+    /// Opens the sign-in page once the browser can return, then waits for it: where it returned and what it brought.
+    public typealias BrowserReturn = @MainActor (_ state: String, _ open: @escaping @MainActor (_ redirect: URL) -> Void)
+        async throws -> (redirect: URL, fields: [String: String])
+
     private let secrets: any RemoteModelSecrets
     private let transport: any RemoteTransport
+    private let browserReturn: BrowserReturn
     private var keys: [UUID: AWSSSOClient.RoleKeys] = [:]
+    private var catalogs: [UUID: (region: String, models: Set<String>, until: Date)] = [:]
     /// One renewal per profile at a time: bots starting together share it, and a refresh token is spent once.
     private var renewals: [UUID: Task<AWSSSOClient.Session, Error>] = [:]
 
-    public init(secrets: (any RemoteModelSecrets)? = nil, transport: any RemoteTransport = URLSessionRemoteTransport()) {
+    public init(secrets: (any RemoteModelSecrets)? = nil, transport: any RemoteTransport = URLSessionRemoteTransport(),
+                browserReturn: BrowserReturn? = nil) {
         #if canImport(Security)
         self.secrets = secrets ?? RemoteModelKeychain(service: "\(ProductIdentity.current.name) Amazon Bedrock sign-in")
         #else
         self.secrets = secrets ?? NoRemoteModelSecrets()
         #endif
         self.transport = transport
+        self.browserReturn = browserReturn ?? Self.loopbackReturn
     }
 
-    /// Registers, shows the person the code to approve, and keeps the sign-in once they do.
+    /// Signs in through IAM Identity Center's own page in the browser, as `aws sso login` does, and keeps the sign-in.
+    /// The challenge has no code: its page returns to this Mac by itself.
     public func signIn(profile: UUID, login: BedrockLogin,
                        onChallenge: @escaping @MainActor (HarnessSignInChallenge) -> Void) async throws {
         let client = AWSSSOClient(region: login.ssoRegion, transport: transport)
-        let registration = try await client.register()
-        let authorization = try await client.startDeviceAuthorization(registration, startURL: login.startURL)
-        onChallenge(authorization.challenge)
-        let session = try await client.waitForApproval(registration, authorization)
+        let registration = try await client.register(issuer: login.startURL)
+        let verifier = (0..<64).map { _ in String(Self.verifierCharacters.randomElement()!) }.joined()
+        let state = UUID().uuidString
+        let (redirect, fields) = try await browserReturn(state) { redirect in
+            onChallenge(HarnessSignInChallenge(url: client.authorizationPage(registration, redirect: redirect, state: state,
+                                                                              challenge: Self.challenge(for: verifier)), code: ""))
+        }
         try Task.checkCancellation()
-        try save(session, profile: profile)
+        guard fields["state"] == state else { throw HarnessSetupError("The sign-in did not finish. Sign in again.") }
+        guard let code = fields["code"], !code.isEmpty else {
+            throw HarnessSetupError(fields["error"] == "access_denied" ? "The sign-in was denied in the browser."
+                                    : "The sign-in did not finish (\(fields["error_description"] ?? fields["error"] ?? "no code")). Sign in again.")
+        }
+        try save(try await client.exchange(registration, code: code, verifier: verifier, redirect: redirect), profile: profile)
+    }
+
+    private static let verifierCharacters = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+    /// PKCE's S256 challenge: the verifier's SHA-256, base64url without padding.
+    private static func challenge(for verifier: String) -> String {
+        Data(SHA256.hash(data: Data(verifier.utf8))).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
+
+    /// Listens on a loopback port of this Mac until the browser returns there with this sign-in's state.
+    public static func loopbackReturn(state: String, open: @escaping @MainActor (URL) -> Void) async throws -> (redirect: URL, fields: [String: String]) {
+        #if canImport(Network)
+        let redirect = URL(string: "http://127.0.0.1:\(Int.random(in: 49_152...65_535))\(AWSSSOClient.redirectPath)")!
+        let wait = LoopbackWait()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                wait.start(continuation, redirect: redirect, state: state, open: open)
+            }
+        } onCancel: {
+            Task { @MainActor in wait.finish(.failure(CancellationError())) }
+        }
+        #else
+        throw HarnessSetupError("Signing in to Amazon Bedrock needs a browser on this computer.")
+        #endif
     }
 
     public func hasSignIn(profile: UUID) -> Bool { (try? session(profile)) != nil }
@@ -373,16 +439,7 @@ public struct AWSSSOClient: Sendable {
 
     /// Keys for the login's role, printed so both Claude Code's `awsCredentialExport` and an AWS `credential_process` read them.
     public func credentials(profile: UUID, login: BedrockLogin) async throws -> String {
-        guard let accountID = login.accountID, let roleName = login.roleName else { throw Self.signInNeeded }
-        let keys: AWSSSOClient.RoleKeys
-        if let cached = self.keys[profile], cached.expiresAt > Date().addingTimeInterval(300) {
-            keys = cached
-        } else {
-            let session = try await current(profile, login: login)
-            keys = try await AWSSSOClient(region: login.ssoRegion, transport: transport)
-                .roleKeys(session, accountID: accountID, roleName: roleName)
-            self.keys[profile] = keys
-        }
+        let keys = try await roleKeys(profile, login: login)
         let fields = ["AccessKeyId": keys.accessKeyID, "SecretAccessKey": keys.secretAccessKey,
                       "SessionToken": keys.sessionToken, "Expiration": ISO8601DateFormatter().string(from: keys.expiresAt)]
         // Claude Code reads the keys under Credentials; the AWS SDK's credential_process, as OpenCode uses it, at the top.
@@ -392,16 +449,40 @@ public struct AWSSSOClient: Sendable {
         return String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
     }
 
+    /// The Bedrock models the login's account can run in its region, kept for an hour; see `BedrockCatalog`.
+    public func models(profile: UUID, login: BedrockLogin) async throws -> Set<String> {
+        if let kept = catalogs[profile], kept.region == login.region, kept.until > Date() { return kept.models }
+        let models = try await BedrockCatalog(region: login.region, keys: try await roleKeys(profile, login: login),
+                                              transport: transport).models()
+        catalogs[profile] = (login.region, models, Date().addingTimeInterval(3_600))
+        return models
+    }
+
+    private func roleKeys(_ profile: UUID, login: BedrockLogin) async throws -> AWSSSOClient.RoleKeys {
+        guard let accountID = login.accountID, let roleName = login.roleName else { throw Self.signInNeeded }
+        if let cached = keys[profile], cached.expiresAt > Date().addingTimeInterval(300) { return cached }
+        let session = try await current(profile, login: login)
+        let minted = try await AWSSSOClient(region: login.ssoRegion, transport: transport)
+            .roleKeys(session, accountID: accountID, roleName: roleName)
+        keys[profile] = minted
+        return minted
+    }
+
     /// Forgets the sign-in and its keys; the profile keeps where it signs in.
     public func signOut(profile: UUID) throws {
+        Self.log("signed out", profile)
         renewals[profile]?.cancel()
         renewals[profile] = nil
         keys[profile] = nil
+        catalogs[profile] = nil
         try secrets.delete(profile)
     }
 
+    /// Whether keys minted from the sign-in are still good: a refusal while they are is not about signing in.
+    public func hasKeys(profile: UUID) -> Bool { keys[profile].map { $0.expiresAt > Date() } ?? false }
+
     /// Keys minted for the earlier account or role are no longer the ones to hand out.
-    public func forgetKeys(profile: UUID) { keys[profile] = nil }
+    public func forgetKeys(profile: UUID) { keys[profile] = nil; catalogs[profile] = nil }
 
     private func current(_ profile: UUID, login: BedrockLogin) async throws -> AWSSSOClient.Session {
         if let renewal = renewals[profile] { return try await renewal.value }
@@ -411,6 +492,7 @@ public struct AWSSSOClient: Sendable {
         let renewal = Task { try await client.refresh(session) }
         renewals[profile] = renewal
         defer { renewals[profile] = nil }
+        Self.log("renewing", profile, "token-left=\(Int(session.expiresAt.timeIntervalSinceNow))s refresh-token=\(session.refreshToken != nil)")
         // A sign-in made while the renewal was out is newer than either outcome, so it stays.
         do {
             let renewed = try await renewal.value
@@ -419,7 +501,11 @@ public struct AWSSSOClient: Sendable {
             return renewed
         } catch let error as HarnessSetupError where error.message == Self.signInNeeded.message {
             if let stored = try self.session(profile), stored.accessToken != session.accessToken { return stored }
+            Self.log("forgetting", profile, "renewal refused")
             try? secrets.delete(profile)
+            throw error
+        } catch {
+            Self.log("renewal failed", profile, "\(error)")
             throw error
         }
     }
@@ -427,10 +513,17 @@ public struct AWSSSOClient: Sendable {
     private func session(_ profile: UUID) throws -> AWSSSOClient.Session? {
         guard let text = try secrets.read(profile) else { return nil }
         let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .secondsSince1970
-        return try? decoder.decode(AWSSSOClient.Session.self, from: Data(text.utf8))
+        do { return try decoder.decode(AWSSSOClient.Session.self, from: Data(text.utf8)) }
+        catch { Self.log("unreadable", profile, "\(error)"); return nil }
+    }
+
+    /// What happened to a profile's sign-in, never its tokens.
+    private static func log(_ event: String, _ profile: UUID, _ detail: String = "") {
+        HarnessLoginLog.logger.notice("bedrock \(event, privacy: .public) profile=\(profile.uuidString.prefix(8), privacy: .public) \(detail, privacy: .public)")
     }
 
     private func save(_ session: AWSSSOClient.Session, profile: UUID) throws {
+        Self.log("saved", profile, "token-lasts=\(Int(session.expiresAt.timeIntervalSinceNow))s refresh-token=\(session.refreshToken != nil)")
         let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .secondsSince1970
         try secrets.write(String(decoding: try encoder.encode(session), as: UTF8.self), account: profile)
         keys[profile] = nil

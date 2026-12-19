@@ -10,6 +10,7 @@ public enum HarnessAuthenticationStatus: String, Codable, Equatable, Sendable {
 
 public struct HarnessSignInChallenge: Equatable, Sendable {
     public let url: URL
+    /// Empty when the page returns to the app by itself, with nothing to type.
     public let code: String
 }
 

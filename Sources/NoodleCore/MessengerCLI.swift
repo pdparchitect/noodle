@@ -50,9 +50,18 @@ public enum MessengerCLI {
             case .tool(let arguments):
                 return ToolCLI.run(arguments, workspace: invocation.workspace,
                                    currentDirectory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true))
+            case .awsCredentials:
+                let result = try MessengerBridgeClient.request(invocation.action, workspace: invocation.workspace)
+                if result.exitCode != 0 {
+                    HarnessLoginLog.logger.notice("bedrock messenger exit=\(result.exitCode) \(result.standardError, privacy: .public)")
+                }
+                return result
             default: return try MessengerBridgeClient.request(invocation.action, workspace: invocation.workspace)
             }
         } catch {
+            if arguments.contains(awsCredentialsCommand) {
+                HarnessLoginLog.logger.notice("bedrock messenger failed \(error.localizedDescription, privacy: .public)")
+            }
             return MessengerCommandResult(
                 exitCode: 2,
                 standardError: "messenger: \(error.localizedDescription)\n\n\(help)\n"

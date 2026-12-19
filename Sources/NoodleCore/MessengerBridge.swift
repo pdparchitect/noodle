@@ -134,6 +134,7 @@ public final class MessengerBroker: @unchecked Sendable {
                     try mailbox.claim(name, as: stem + ".running")
                     claimed[id] = request.expiresAt
                 } catch {
+                    HarnessLoginLog.logger.notice("messenger request refused bot=\(agent.id.uuidString, privacy: .public) \(error.localizedDescription, privacy: .public)")
                     respond(.init(exitCode: 2, standardError: "messenger: \(error.localizedDescription)\n"), stem: stem, in: mailbox)
                     continue
                 }

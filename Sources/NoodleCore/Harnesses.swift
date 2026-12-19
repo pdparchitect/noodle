@@ -389,6 +389,8 @@ public enum AgentRuntimeFailure: Codable, Hashable, Sendable {
     case recoveryFailed
     /// The model's safeguards stopped a response; the bot waits for Kick or a new session.
     case safetyStop
+    /// Amazon Bedrock refused the bot's model for this AWS account; another model has to be chosen.
+    case modelUnavailable
 }
 
 public struct AgentRuntimeSnapshot: Codable, Hashable, Sendable {
@@ -416,6 +418,7 @@ public struct AgentRuntimeSnapshot: Codable, Hashable, Sendable {
         case .usageLimit: return "Paused: usage limit reached"
         case .authenticationRequired: return "Paused: sign-in needed"
         case .safetyStop: return "Paused: safety stop"
+        case .modelUnavailable: return "Paused: model unavailable"
         case nil: return "Stopped"
         }
     }

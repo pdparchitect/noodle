@@ -5,9 +5,11 @@
 ### Added
 
 - The Usage window can group by **Profile**, breaking usage down by each harness login, the Default one included, and counting a temporary fallback login apart. Usage from before this version shows as Earlier Records.
-- A Claude Code profile, the Default one included, can sign in with Amazon Bedrock instead of a Claude subscription. Choose **Sign In With → Amazon Bedrock** in the profile’s actions, enter your AWS access portal link, approve the code in the browser, then pick the account and role. Agents on the profile restart on Bedrock.
-- A Codex profile, the Default one included, can sign in with Amazon Bedrock instead of ChatGPT. Choose **Sign In With → Amazon Bedrock** in the profile’s actions, enter your AWS access portal link, approve the code in the browser, then pick the account and role. Agents on the profile restart on Bedrock with the same models.
-- An OpenCode profile, the Default one included, can sign in with Amazon Bedrock instead of OpenCode’s own sign-ins. Choose **Sign In With → Amazon Bedrock** in the profile’s actions, enter your AWS access portal link, approve the code in the browser, then pick the account and role. Agents on the profile restart on Bedrock’s models.
+- A Claude Code profile, the Default one included, can sign in with Amazon Bedrock instead of a Claude subscription. Choose **Sign In With → Amazon Bedrock** in the profile’s actions, enter your AWS access portal link, sign in in the browser, then pick the account and role. Agents on the profile restart on Bedrock.
+- A Codex profile, the Default one included, can sign in with Amazon Bedrock instead of ChatGPT. Choose **Sign In With → Amazon Bedrock** in the profile’s actions, enter your AWS access portal link, sign in in the browser, then pick the account and role. Agents on the profile restart on Bedrock with the same models.
+- An agent on Amazon Bedrock whose model the AWS account cannot use now says so, naming the model and region, instead of asking you to sign in again.
+- An OpenCode profile, the Default one included, can sign in with Amazon Bedrock instead of OpenCode’s own sign-ins. Choose **Sign In With → Amazon Bedrock** in the profile’s actions, enter your AWS access portal link, sign in in the browser, then pick the account and role. Agents on the profile restart on Bedrock’s models.
+- An OpenCode profile on Amazon Bedrock lists only the Bedrock models its AWS account can run in the profile's region.
 
 ### Fixed
 

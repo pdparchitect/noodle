@@ -16,6 +16,9 @@
 	<true/>
 	<key>com.apple.security.network.client</key>
 	<true/>
+	<!-- Amazon Bedrock's sign-in returns from the browser to this Mac's loopback address. -->
+	<key>com.apple.security.network.server</key>
+	<true/>
 	<!-- Missions' Linux computers, run by Noodle Computer's engine inside Rook. -->
 	<key>com.apple.security.virtualization</key>
 	<true/>

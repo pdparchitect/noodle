@@ -104,6 +104,7 @@ public struct AgentKickRequest: Identifiable {
         case .authenticationRequired: return "Sign in to reconnect \(agent.displayName)"
         case .recoveryFailed: return "Retry recovery?"
         case .safetyStop: return "Safeguards stopped \(agent.displayName)"
+        case .modelUnavailable: return "\(agent.displayName)’s model is unavailable"
         }
     }
 
@@ -129,6 +130,8 @@ public struct AgentKickRequest: Identifiable {
             return "\(ProductIdentity.current.name) will retry recovery using your conversation history. Your messages and files will be kept."
         case .safetyStop:
             return "The model's safeguards stopped a response. Resume continues the same session. New Session starts with a fresh context and keeps the workspace, memory and messages."
+        case .modelUnavailable:
+            return "Amazon Bedrock refused the bot's model: this AWS account cannot use it in the profile's region. Choose another model in the bot's settings, then retry. Your session and unfinished work will be kept."
         }
     }
 }
@@ -330,6 +333,7 @@ public final class AgentRuntimeCoordinator {
     @ObservationIgnored private var pendingSwitch: [UUID: (target: HarnessFallbackTarget, line: String, usagePause: AgentRuntimeSnapshot?)] = [:]
     /// The app's harness logins; the model lists come from the default ones, which bots without a profile use.
     @ObservationIgnored public var harnessProfiles: HarnessProfileStore?
+    @ObservationIgnored var bedrockLogins = BedrockLogins.shared
     /// Bot ID to the runtime whose login is being checked. A replaced runtime may still be waiting for its reply.
     @ObservationIgnored private var signInChecks: [UUID: UUID] = [:]
     @ObservationIgnored private var nextSignInCheck: [UUID: Date] = [:]
@@ -463,13 +467,24 @@ public final class AgentRuntimeCoordinator {
             hostInstallations[provider] = installation
             installationErrors[provider] = nil
             installations = installations.map { $0.provider == provider ? offered(installation) : $0 }
-            modelsByProvider[provider] = result.models
+            modelsByProvider[provider] = await runnableBedrockModels(result.models, provider: provider)
             capabilityErrors[provider] = result.capabilityError
         } catch {
             guard !Task.isCancelled else { return }
             installationErrors[provider] = error.localizedDescription
             capabilityErrors[provider] = error.localizedDescription
         }
+    }
+
+    /// OpenCode lists every Bedrock model it knows; only those AWS lets the Bedrock profile's account run in its
+    /// region are offered, the profile the Agent Host gives OpenCode while it lists them. When AWS will not say, all stay.
+    private func runnableBedrockModels(_ models: [HarnessModel], provider: HarnessProvider) async -> [HarnessModel] {
+        let prefix = "amazon-bedrock/"
+        guard provider == .openCode, models.contains(where: { $0.id.hasPrefix(prefix) }), let store = harnessProfiles else { return models }
+        let profiles = [try? store.defaultProfile(.openCode)].compactMap { $0 } + ((try? store.load()) ?? []).filter { $0.provider == .openCode }
+        guard let profile = profiles.first(where: { $0.bedrock?.isComplete == true }), let login = profile.bedrock,
+              let runnable = try? await bedrockLogins.models(profile: profile.id, login: login) else { return models }
+        return models.filter { !$0.id.hasPrefix(prefix) || runnable.contains(String($0.id.dropFirst(prefix.count))) }
     }
 
     public init(discovery: HarnessDiscovery = HarnessDiscovery(), defaults: UserDefaults = .standard,
@@ -1346,11 +1361,15 @@ public final class AgentRuntimeCoordinator {
               let store = harnessProfiles,
               case let id = login.profile ?? HarnessProfileStore.defaultID(login.provider),
               let bedrock = (try? store.validated(id, for: login.provider))?.bedrock else {
+            HarnessLoginLog.logger.notice("bedrock keys refused bot=\(agentID.uuidString, privacy: .public) login-not-bedrock")
             return .init(exitCode: 2, standardError: "messenger: This bot’s login does not use Amazon Bedrock.\n")
         }
         do {
-            return .init(exitCode: 0, standardOutput: try await BedrockLogins.shared.credentials(profile: id, login: bedrock) + "\n")
+            let keys = try await bedrockLogins.credentials(profile: id, login: bedrock)
+            HarnessLoginLog.logger.notice("bedrock keys handed bot=\(agentID.uuidString, privacy: .public) profile=\(id.uuidString.prefix(8), privacy: .public)")
+            return .init(exitCode: 0, standardOutput: keys + "\n")
         } catch {
+            HarnessLoginLog.logger.notice("bedrock keys failed bot=\(agentID.uuidString, privacy: .public) \(error.localizedDescription, privacy: .public)")
             return .init(exitCode: 1, standardError: "messenger: \(error.localizedDescription)\n")
         }
     }
@@ -1468,7 +1487,7 @@ public final class AgentRuntimeCoordinator {
                 RestrictedHarnessStorage.forgetRefusedLogin(provider: provider, workspace: repository.directory(for: agent))
             }
             recovery = .retry
-        case .usageLimit, .recoveryFailed: recovery = .retry
+        case .usageLimit, .recoveryFailed, .modelUnavailable: recovery = .retry
         case .safetyStop:
             restart(agent: agent, repository: repository, sessionRecovery: nil, retryFailedStop: true)
             return
@@ -2224,6 +2243,23 @@ public final class AgentRuntimeCoordinator {
         }
     }
 
+    /// A harness on Amazon Bedrock reports a model the AWS account may not use as needing a sign-in. While the
+    /// profile's sign-in still holds good keys, the refusal was for the model, and the bot is told so.
+    private func bedrockModelRefusal(_ snapshot: AgentRuntimeSnapshot, agent: AgentRecord,
+                                     repository: WorkspaceRepository) -> AgentRuntimeSnapshot {
+        guard snapshot.phase == .failed, snapshot.failure == .authenticationRequired, snapshot.signInRefusedUntil == nil,
+              let login = runningLogin(for: agent, repository: repository), login.provider.supportsBedrock,
+              let store = harnessProfiles, case let id = login.profile ?? HarnessProfileStore.defaultID(login.provider),
+              let bedrock = (try? store.validated(id, for: login.provider))?.bedrock, bedrockLogins.hasKeys(profile: id) else {
+            return snapshot
+        }
+        var refused = snapshot
+        refused.failure = .modelUnavailable
+        let model = runningAgent(agent).modelIdentifier.map { "“\($0.replacingOccurrences(of: "amazon-bedrock/", with: ""))”" }
+        refused.detail = "Amazon Bedrock refused \(model ?? "this bot’s model") in \(bedrock.region): this AWS account cannot use it there. Choose another model in the bot’s settings."
+        return refused
+    }
+
     private func cancelSupervision(for agentID: UUID, resetAttempts: Bool = true) {
         messageDelivery.cancel(for: agentID)
         stoppingTurns.removeValue(forKey: agentID)?.timeout?.cancel()
@@ -2235,8 +2271,9 @@ public final class AgentRuntimeCoordinator {
     private func runtimeSnapshotHandler(for agentID: UUID, runtimeID: UUID, agent: AgentRecord,
                                         repository: WorkspaceRepository) -> @MainActor (AgentRuntimeSnapshot) -> Void {
         var previousPhase: AgentRuntimePhase?
-        return { [weak self] snapshot in
-            guard let self, self.runtimeIDs[agentID] == runtimeID, snapshot.agentID == agentID else { return }
+        return { [weak self] reported in
+            guard let self, self.runtimeIDs[agentID] == runtimeID, reported.agentID == agentID else { return }
+            let snapshot = self.bedrockModelRefusal(reported, agent: agent, repository: repository)
             defer { previousPhase = snapshot.phase }
             // The stopped turn ended: restart now, once the harness has finished reporting it.
             if snapshot.phase != .working, self.stoppingTurns[agentID] != nil {

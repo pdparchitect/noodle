@@ -8,16 +8,22 @@ public struct HarnessSignInChallengeView: View {
     @Environment(\.openURL) private var openURL
 
     public var body: some View {
-        HStack {
-            Text(challenge.code).font(.system(.body, design: .monospaced)).textSelection(.enabled)
-            Button("Copy Code") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(challenge.code, forType: .string)
-            }
+        if challenge.code.isEmpty {
+            // A page that returns to the app by itself opens at once; the button opens it again.
             Button("Open Sign-In Page") { openURL(challenge.url) }
+                .task(id: challenge.url) { openURL(challenge.url) }
+        } else {
+            HStack {
+                Text(challenge.code).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                Button("Copy Code") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(challenge.code, forType: .string)
+                }
+                Button("Open Sign-In Page") { openURL(challenge.url) }
+            }
+            Text("Enter this code on the sign-in page.")
+                .font(.caption).foregroundStyle(.secondary)
         }
-        Text("Enter this code on the sign-in page.")
-            .font(.caption).foregroundStyle(.secondary)
     }
 
     public init(challenge: HarnessSignInChallenge) {
