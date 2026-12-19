@@ -138,6 +138,14 @@ jobs:
           WELCOME_ART: '   (_________)'
           WELCOME_TAGLINE: Autonomous AI red team.
         run: python3 Computer/Images/tests/welcome.py docker "$IMAGE_PREFIX-shell-image:check" "$IMAGE_PREFIX-desktop-image:check"
+      - name: Verify the desktop's top bar and terminal carry the product's name
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -eu
+          case "$PRODUCT" in pion) want=Pion ;; rook) want=Rook ;; esac
+          got="$(docker run --rm --network none --entrypoint /bin/sh "$IMAGE_PREFIX-desktop-image:check" \
+            -c '. /etc/desktop/config.sh; printf %s "$DESKTOP_TITLE"')"
+          [ "$got" = "$want" ] || { echo "Desktop title is '$got', expected '$want'" >&2; exit 1; }
       - name: Verify non-root defaults and explicit sudo in both images
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
