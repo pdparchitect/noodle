@@ -239,9 +239,11 @@ private struct AppletCategoryPage: View {
             .padding(20)
         }
         .overlay { if entries.isEmpty { ContentUnavailableView.search(text: search) } }
+        .searchable(text: $search, placement: .toolbar, prompt: "Search Applets")
+        // The system's search field, on the right: without the spacer it follows the sidebar.
         .toolbar {
             ToolbarSpacer(.flexible)
-            ToolbarItem { AppletToolbarSearch(text: $search) }
+            DefaultToolbarItem(kind: .search, placement: .automatic)
         }
         .navigationTitle(category.capitalized)
         .onChange(of: group == nil, initial: true) { _, gone in if gone { removed() } }
