@@ -202,11 +202,13 @@ public struct OpenCodeSignIn: Sendable {
     let transport: any RemoteTransport
     let pause: @Sendable (Duration) async throws -> Void
 
+    /// Waits with `Task.sleep` unless `pause` is given; the default is made here, not as a default argument, so a
+    /// debug build does not copy it into each calling module (see `AgentRuntimeCoordinator.init`).
     public init(server: OpenCodeSignInServer, transport: any RemoteTransport = URLSessionRemoteTransport(),
-                pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
+                pause: (@Sendable (Duration) async throws -> Void)? = nil) {
         self.server = server
         self.transport = transport
-        self.pause = pause
+        self.pause = pause ?? { try await Task.sleep(for: $0) }
     }
 
     /// OpenCode answers with an empty list until it has loaded its providers, which takes a moment.
