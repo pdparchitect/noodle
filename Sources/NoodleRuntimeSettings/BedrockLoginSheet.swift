@@ -60,6 +60,7 @@ struct BedrockLoginSheet: View {
                 }
             }
             .formStyle(.columns)
+            .autocorrectionDisabled()
             .disabled(signingIn != nil)
             if let challenge {
                 VStack(alignment: .leading, spacing: 6) { HarnessSignInChallengeView(challenge: challenge) }
