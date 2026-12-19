@@ -487,18 +487,21 @@ public final class AgentRuntimeCoordinator {
         return models.filter { !$0.id.hasPrefix(prefix) || runnable.contains(String($0.id.dropFirst(prefix.count))) }
     }
 
+    /// The async defaults are made here rather than written as default arguments: a debug build emits a closure
+    /// default into every module that calls the initializer, the copies disagree on their async frame size, and
+    /// the linker can pair one copy's code with another's size, which overruns the task allocator (swiftlang/swift#92017).
     public init(discovery: HarnessDiscovery = HarnessDiscovery(), defaults: UserDefaults = .standard,
          harnesses: HarnessSelection? = nil,
          makeProcess: @escaping @MainActor (AgentRuntimeLaunch) -> any AgentRuntimeProcess = { $0.makeProcess() },
          connectHarness: @escaping @MainActor (UUID, URL) throws -> any HarnessRuntimeConnection = { _, _ in try ExtendedAgentConnection() },
-         inspectHost: @escaping @MainActor (HarnessProvider) async throws -> HarnessHostInspection = { try await HarnessHostInspection.load($0) },
-         sleep: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+         inspectHost: (@MainActor (HarnessProvider) async throws -> HarnessHostInspection)? = nil,
+         sleep: (@MainActor (Duration) async throws -> Void)? = nil,
          now: @escaping @MainActor () -> Date = Date.init) {
         self.now = now
-        self.sleep = sleep
+        self.sleep = sleep ?? { try await Task.sleep(for: $0) }
         self.makeProcess = makeProcess
         self.connectHarness = connectHarness
-        self.inspectHost = inspectHost
+        self.inspectHost = inspectHost ?? { try await HarnessHostInspection.load($0) }
         self.discovery = discovery
         self.defaults = defaults
         subscriptionUsage = SubscriptionUsageStore(defaults: defaults)
