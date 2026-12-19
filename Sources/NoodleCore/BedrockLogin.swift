@@ -225,7 +225,8 @@ public struct AWSSSOClient: Sendable {
             var renewed = try await token(session.registration, ["grantType": "refresh_token", "refreshToken": refreshToken])
             if renewed.refreshToken == nil { renewed.refreshToken = refreshToken }
             return renewed
-        } catch let error as OIDCError where ["invalid_grant", "expired_token", "invalid_client", "unauthorized_client"].contains(error.code) {
+        } catch let error as OIDCError where (400..<500).contains(error.status) {
+            // An ended session is refused as invalid_grant or invalid_request, among others; the AWS CLI signs in again on any.
             throw BedrockLogins.signInNeeded
         }
     }
@@ -410,11 +411,14 @@ public struct AWSSSOClient: Sendable {
         let renewal = Task { try await client.refresh(session) }
         renewals[profile] = renewal
         defer { renewals[profile] = nil }
+        // A sign-in made while the renewal was out is newer than either outcome, so it stays.
         do {
             let renewed = try await renewal.value
+            if let stored = try self.session(profile), stored.accessToken != session.accessToken { return stored }
             try save(renewed, profile: profile)
             return renewed
         } catch let error as HarnessSetupError where error.message == Self.signInNeeded.message {
+            if let stored = try self.session(profile), stored.accessToken != session.accessToken { return stored }
             try? secrets.delete(profile)
             throw error
         }

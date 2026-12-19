@@ -87,6 +87,38 @@ final class BedrockLoginTests: XCTestCase {
         XCTAssertTrue(other.hasSignIn(profile: profile))
     }
 
+    /// IAM Identity Center ends sessions after its own limit and refuses their renewal in more than one way;
+    /// like the AWS CLI, any refusal means signing in again.
+    func testARenewalRefusedInAnyWayNeedsSigningInAgain() async throws {
+        let transport = StubTransport(responses: signInReplies(tokenLifetime: 0)
+                                      + [(400, #"{"error":"invalid_request","error_description":"Invalid request"}"#)])
+        let logins = BedrockLogins(secrets: MemorySecrets(), transport: transport)
+        let profile = UUID()
+        try await logins.signIn(profile: profile, login: login) { _ in }
+        let signedIn = try await logins.isSignedIn(profile: profile, login: login)
+        XCTAssertFalse(signedIn)
+        XCTAssertFalse(logins.hasSignIn(profile: profile))
+    }
+
+    /// A bot asking for keys while the person signs in again must not lose the new sign-in when the old one's renewal fails.
+    func testASignInMadeWhileARenewalIsOutSurvivesIt() async throws {
+        let secrets = MemorySecrets()
+        let profile = UUID()
+        let transport = HookTransport(StubTransport(responses: signInReplies(tokenLifetime: 0) + [
+            (400, #"{"error":"invalid_grant"}"#), keysReply("AKIA3")]))
+        let logins = BedrockLogins(secrets: secrets, transport: transport)
+        try await logins.signIn(profile: profile, login: login) { _ in }
+        let expiry = Int(Date().timeIntervalSince1970) + 86_400
+        transport.beforeRefresh = {
+            try? secrets.write(#"{"registration":{"clientID":"c2","clientSecret":"s2","expiresAt":\#(expiry)},"accessToken":"token-new","expiresAt":\#(expiry),"refreshToken":"refresh-new"}"#,
+                               account: profile)
+        }
+        let printed = try await logins.credentials(profile: profile, login: login)
+        XCTAssertTrue(printed.contains("AKIA3"))
+        XCTAssertEqual(transport.stub.requests.last?.value(forHTTPHeaderField: "x-amz-sso_bearer_token"), "token-new")
+        XCTAssertTrue(logins.hasSignIn(profile: profile))
+    }
+
     /// Bedrock's region is where the keys are used, not where they come from, so changing it keeps the sign-in.
     func testAnotherBedrockRegionKeepsTheSignIn() throws {
         var moved = login
@@ -225,6 +257,17 @@ final class BedrockLoginTests: XCTestCase {
 
     private func body(_ request: URLRequest) throws -> [String: Any] {
         try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+    }
+}
+
+/// Runs a step just before a token renewal is answered.
+private final class HookTransport: RemoteTransport, @unchecked Sendable {
+    let stub: StubTransport
+    var beforeRefresh: (() -> Void)?
+    init(_ stub: StubTransport) { self.stub = stub }
+    func send(_ request: URLRequest) async throws -> RemoteHTTPResponse {
+        if let body = request.httpBody, String(decoding: body, as: UTF8.self).contains(#""refresh_token""#) { beforeRefresh?() }
+        return try await stub.send(request)
     }
 }
 
