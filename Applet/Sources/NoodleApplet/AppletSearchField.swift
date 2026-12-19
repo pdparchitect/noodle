@@ -61,6 +61,46 @@ struct AppletSearchField: NSViewRepresentable {
     }
 }
 
+/// Search in a toolbar: a button that opens into a field, ⌘F included, and Close Search or Escape folds it again.
+struct AppletToolbarSearch: View {
+    @Binding var text: String
+    @State private var searching = false
+    @State private var focused = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            if searching {
+                HStack(spacing: 7) {
+                    Image(systemName: "magnifyingglass")
+                    AppletSearchField(text: $text, focused: $focused) { close() }.frame(minWidth: 0)
+                    Button { close() } label: {
+                        Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(.secondary)
+                    }.help("Close Search")
+                }
+                .padding(.horizontal, 9)
+                .frame(minWidth: 120, idealWidth: 240, maxWidth: 240)
+                .frame(height: 34)
+                .overlay(Capsule().strokeBorder(.primary.opacity(focused ? 0.4 : 0), lineWidth: 2))
+                .buttonStyle(.borderless)
+                .transition(.opacity)
+            } else {
+                Button { if searching { focused = true } else { searching = true } } label: {
+                    Label("Search", systemImage: "magnifyingglass")
+                }.help("Search (⌘F)").keyboardShortcut("f", modifiers: .command)
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: searching)
+    }
+
+    private func close() {
+        searching = false
+        focused = false
+        text = ""
+    }
+}
+
 private final class ToolbarSearchTextField: NSTextField {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()

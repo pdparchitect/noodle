@@ -221,7 +221,7 @@ private struct AppletSidebar: View {
     }
 }
 
-/// Opening an applet brings its own window forward and leaves the list in place.
+/// The category's applets as the Applet library shows them; opening one brings its own window forward.
 private struct AppletCategoryPage: View {
     @ObservedObject var library: AppletLibrary
     let runtime: AppletRuntime
@@ -232,36 +232,16 @@ private struct AppletCategoryPage: View {
     var body: some View {
         let group = library.categoryGroups(in: .personal).first { $0.id == category }
         let entries = group?.entries.filter { search.isEmpty || SearchQuery.matches(search, [$0.title, $0.package.manifest.summary]) } ?? []
-        VStack(spacing: 0) {
-            TextField("Search Applets", text: $search)
-                .textFieldStyle(.roundedBorder)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 12)
-            List(entries) { entry in
-                Button { runtime.open(entry.package) } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: entry.package.manifest.symbol ?? AppletLibrary.symbol(forCategory: category))
-                            .font(.title3)
-                            .foregroundStyle(Color.markInk)
-                            .graphiteDisc(size: 36)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(entry.title).font(.headline)
-                            if let summary = entry.package.manifest.summary, !summary.isEmpty {
-                                Text(summary).foregroundStyle(.secondary).lineLimit(2)
-                            }
-                        }
-                        Spacer()
-                        Image(systemName: "arrow.up.forward.square").foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 6)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Open \(entry.title)")
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 400), spacing: 18)], spacing: 22) {
+                ForEach(entries) { NoodletCard(library: library, runtime: runtime, entry: $0, hides: false) }
             }
-            .listStyle(.inset)
-            .scrollContentBackground(.hidden)
-            .overlay { if entries.isEmpty { ContentUnavailableView.search(text: search) } }
+            .padding(20)
+        }
+        .overlay { if entries.isEmpty { ContentUnavailableView.search(text: search) } }
+        .toolbar {
+            ToolbarSpacer(.flexible)
+            ToolbarItem { AppletToolbarSearch(text: $search) }
         }
         .navigationTitle(category.capitalized)
         .onChange(of: group == nil, initial: true) { _, gone in if gone { removed() } }

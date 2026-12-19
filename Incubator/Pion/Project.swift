@@ -153,6 +153,8 @@ let project = Project(
                 "../../Applet/Sources/NoodleApplet/Recording.swift",
                 "../../Applet/Sources/NoodleApplet/WindowPresentation.swift",
                 "../../Applet/Sources/NoodleApplet/NoodletCast.swift",
+                "../../Applet/Sources/NoodleApplet/NoodletCard.swift",
+                "../../Applet/Sources/NoodleApplet/AppletSearchField.swift",
                 "../../Applet/Sources/NoodleApplet/Resources.swift",
                 "../../Applet/Sources/NoodleApplet/Permissions.swift",
                 "../../Applet/Sources/NoodleApplet/Storage.swift",

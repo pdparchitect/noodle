@@ -292,9 +292,6 @@ private struct LibraryView: View {
   @ObservedObject var runtime: AppletRuntime
   @ObservedObject var background: AppletBackgroundStore
   @State private var search = ""
-  @State private var searching = false
-  @State private var searchFocused = false
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.colorScheme) private var colorScheme
   @State private var selection: LibraryFilter? = .section(.all)
   @State private var columnVisibility = NavigationSplitViewVisibility.all
@@ -379,7 +376,10 @@ private struct LibraryView: View {
           columns: [GridItem(.adaptive(minimum: 220, maximum: 400), spacing: 18)],
           spacing: 22
         ) {
-          ForEach(entries) { entry in card(entry) }
+          ForEach(entries) { entry in
+            NoodletCard(library: library, runtime: runtime, entry: entry,
+                        remove: { removing = $0 }, trash: { trashing = $0 })
+          }
         }.padding(20)
       }
       .overlay {
@@ -418,7 +418,6 @@ private struct LibraryView: View {
       }
     }
     .onChange(of: space) { if person != nil { selection = .section(.all) } }
-    .onChange(of: searching) { _, active in if !active { searchFocused = false } }
     .onAppear { columnVisibility = sidebarVisible ? .all : .detailOnly }
     .onChange(of: columnVisibility) { _, value in sidebarVisible = value != .detailOnly }
     .alert(
@@ -504,124 +503,7 @@ private struct LibraryView: View {
     searchToolbar
   }
   @ToolbarContentBuilder private var searchToolbar: some ToolbarContent {
-    ToolbarItem(id: "applet-search", placement: .automatic) {
-      Group {
-        if searching {
-          HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass")
-            AppletSearchField(text: $search, focused: $searchFocused) {
-              searching = false
-              search = ""
-            }.frame(minWidth: 0)
-            Button {
-              searching = false
-              search = ""
-            } label: {
-              Image(systemName: "xmark.circle.fill").font(.system(size: 13))
-                .foregroundStyle(.secondary)
-            }.help("Close Search")
-          }
-          .padding(.horizontal, 9)
-          .frame(minWidth: 120, idealWidth: 240, maxWidth: 240)
-          .frame(height: 34)
-          .overlay(
-            Capsule().strokeBorder(
-              .primary.opacity(searchFocused ? 0.4 : 0), lineWidth: 2)
-          )
-          .buttonStyle(.borderless)
-          .transition(.opacity)
-        } else {
-          Button {
-            openSearch()
-          } label: {
-            Label("Search", systemImage: "magnifyingglass")
-          }.help("Search (⌘F)").keyboardShortcut("f", modifiers: .command)
-            .transition(.opacity)
-        }
-      }
-      .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: searching)
-    }
-  }
-  private func openSearch() {
-    if searching { searchFocused = true } else { searching = true }
-  }
-  private func card(_ entry: LibraryEntry) -> some View {
-    let cached = library.root.appendingPathComponent("Thumbnails/\(entry.id).png")
-    let thumbnail = FileManager.default.fileExists(atPath: cached.path) ? cached
-      : ((try? NoodletPath.child("preview.png", in: entry.package.url)) ?? cached)
-    let running = runtime.isRunning(entry.id)
-    return VStack(alignment: .leading, spacing: 0) {
-      Button {
-        runtime.open(entry.package)
-      } label: {
-        ZStack {
-          LinearGradient(
-            colors: [
-              Color(red: 0.2, green: 0.3, blue: 0.28),
-              Color(red: 0.53, green: 0.61, blue: 0.39),
-            ], startPoint: .topLeading, endPoint: .bottomTrailing)
-          if let image = NSImage(contentsOf: thumbnail) {
-            NoodletThumbnail(image: image)
-          } else {
-            Image(systemName: entry.package.manifest.symbol ?? "globe").font(.system(size: 44, weight: .light)).foregroundStyle(
-              .white.opacity(0.8))
-          }
-          VStack {
-            HStack {
-              Spacer()
-              Image(systemName: "play.fill").font(.system(size: 10)).foregroundStyle(
-                .white
-              ).padding(9).background(.black.opacity(0.25), in: Circle())
-            }
-            Spacer()
-          }.padding(12)
-        }.frame(height: 160).clipped()
-      }.buttonStyle(.plain)
-      VStack(alignment: .leading, spacing: 8) {
-        HStack {
-          Text(entry.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-            .help(entry.title)
-          Spacer()
-          Button {
-            library.pin(entry.id)
-          } label: {
-            Image(systemName: library.pinned.contains(entry.id) ? "pin.fill" : "pin")
-              .foregroundStyle(
-                library.pinned.contains(entry.id) ? .orange : .secondary)
-          }.buttonStyle(.plain)
-        }
-        Text(entry.package.manifest.summary ?? "A little creation for your computer.").font(
-          .system(size: 12)
-        ).foregroundStyle(.secondary).lineLimit(2).frame(height: 32, alignment: .topLeading)
-        HStack(spacing: 5) {
-          Circle().fill(running ? Color.green : Color.secondary.opacity(0.4)).frame(
-            width: 5, height: 5)
-          Text(running ? "Running" : "HTML")
-          Spacer()
-        }.font(.system(size: 10)).foregroundStyle(.secondary).padding(.top, 5)
-      }.padding(15)
-    }.background(
-      Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14)
-    ).clipShape(RoundedRectangle(cornerRadius: 14)).overlay(
-      RoundedRectangle(cornerRadius: 14).stroke(.primary.opacity(0.06))
-    )
-    .contextMenu {
-      Button("Open") { runtime.open(entry.package) }
-      if running {
-        Button("Stop") { runtime.stop(entry.id) }
-      }
-      if let target = runtime.castTarget(for: entry.id) { NoodletCastMenu(target: target) }
-      Button("Reveal Package") {
-        NSWorkspace.shared.activateFileViewerSelecting([entry.package.url])
-      }
-      Button(library.pinned.contains(entry.id) ? "Unpin" : "Pin") { library.pin(entry.id) }
-      Button(library.hidden.contains(entry.id) ? "Unhide" : "Hide") { library.hide(entry.id) }
-      Divider()
-      if library.canRemove(entry.package) {
-        Button("Remove from Library") { removing = entry }.disabled(running)
-      }
-      Button("Move to Trash") { trashing = entry }.disabled(running)
-    }
+    ToolbarItem(id: "applet-search", placement: .automatic) { AppletToolbarSearch(text: $search) }
   }
 }
 
@@ -651,52 +533,3 @@ private struct LibraryView: View {
   }
 }
 
-/// A running noodlet window that can play full screen on another display.
-@MainActor protocol NoodletCastTarget: AnyObject {
-  var canCast: Bool { get }
-  var isCasting: Bool { get }
-  func play(on screen: NSScreen)
-  func bringBack()
-}
-extension WebRunner: NoodletCastTarget {}
-
-extension AppletRuntime {
-  /// The running window a noodlet can play on another display, whichever runtime draws it.
-  func castTarget(for key: String) -> NoodletCastTarget? {
-    sessions.values.lazy.filter { $0.package.key == key }
-      .compactMap(\.web).first
-  }
-}
-
-/// Plays a noodlet full screen on a display. A TV becomes one through AirPlay, which macOS
-/// only lets people add themselves, so the menu ends with the way to do that.
-@MainActor struct NoodletCastMenu: View {
-  /// The menu bar keeps its items after the noodlet closes, so they must not keep it running.
-  weak var target: NoodletCastTarget?
-  var body: some View {
-    if let target, target.isCasting {
-      Button("Bring Back to This Mac") { self.target?.bringBack() }
-    } else if let target, target.canCast {
-      Menu("Play On") {
-        ForEach(Array(NSScreen.screens.enumerated()), id: \.offset) { _, screen in
-          Button(screen.localizedName) { self.target?.play(on: screen) }
-        }
-        if !NSScreen.screens.isEmpty { Divider() }
-        Button("Add TV or Display") { NSWorkspace.shared.open(NoodletCast.displaysSettings) }
-          .help("Use an Apple TV or AirPlay TV as a separate display.")
-      }
-    }
-  }
-}
-
-/// A noodlet's preview image, filling the card's tile. An aspect-fill image is wider than the
-/// tile, so it rides in an overlay: the card takes its width from the grid's column, not from
-/// the preview, and never spills over the card beside it.
-struct NoodletThumbnail: View {
-  let image: NSImage
-  var body: some View {
-    Color.clear.frame(height: 160).overlay {
-      Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
-    }.clipped()
-  }
-}
