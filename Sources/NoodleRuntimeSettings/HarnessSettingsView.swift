@@ -319,24 +319,17 @@ public struct HarnessInstallationRow: View {
 
     /// Bots on the Default login restart on the login it now uses.
     private func useBedrock(_ login: BedrockLogin?) {
-        do { try store.harnessProfiles.setBedrock(login, for: defaultLogin); bedrockError = nil }
+        do { try store.useBedrock(login, for: defaultLogin); bedrockError = nil }
         catch { bedrockError = error.localizedDescription; return }
-        store.restartAgents(signedInWith: defaultLogin)
         Task { await setup.refresh([liveInstallation ?? installation]) }
-        // OpenCode's model list offers Bedrock's models while any of its logins uses it.
-        if id == .openCode { store.runtime.refreshCapabilities() }
     }
 
-    /// A Bedrock login still without its account and role finishes in its sheet.
     private func signInDefault() {
-        if defaultBedrock?.isComplete == false { setsUpBedrock = true; return }
+        let route = store.harnessProfiles.signInRoute(defaultLogin)
+        if route == .setUpBedrock { setsUpBedrock = true; return }
         guard let liveInstallation, liveInstallation.isAvailable else { return }
-        // OpenCode signs in through its own server, in a sheet. Its login's folders were made by the check that showed this link.
-        if id == .openCode, defaultBedrock == nil {
-            signsInToOpenCode = true
-        } else {
-            setup.signIn(liveInstallation)
-        }
+        // OpenCode's login folders were made by the check that showed this link.
+        if route == .openCode { signsInToOpenCode = true } else { setup.signIn(liveInstallation) }
     }
 
     /// Whether the person can choose which copy of the harness runs.

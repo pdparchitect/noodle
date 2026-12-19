@@ -120,10 +120,12 @@ public struct HarnessProfilesView: View {
         }
     }
 
-    /// OpenCode signs in through its own server, in a sheet; Bedrock and every other harness sign in here.
     private func signIn(_ profile: HarnessProfile) {
-        if profile.provider == .openCode, controller.bedrock(profile) == nil, installation.isAvailable { openCodeSignIn = profile }
-        else { controller.signIn(profile, installation: installation) }
+        switch controller.signInRoute(profile) {
+        case .setUpBedrock: bedrockSetup = profile
+        case .openCode where installation.isAvailable: openCodeSignIn = profile
+        case .openCode, .harness: controller.signIn(profile, installation: installation)
+        }
     }
 
     /// FX logins whose Vercel team can be read: those signed in.
@@ -151,11 +153,7 @@ public struct HarnessProfilesView: View {
                     Button("Cancel") { controller.cancel(profile) }
                 } else if waitingForSignIn
                             || controller.authentication[profile.id] != .authenticated && controller.authentication[profile.id] != .notRequired {
-                    Button("Sign In…") {
-                        // A Bedrock login still without its account and role finishes in its sheet.
-                        if controller.bedrock(profile)?.isComplete == false { bedrockSetup = profile }
-                        else { signIn(profile) }
-                    }
+                    Button("Sign In…") { signIn(profile) }
                 }
                 Menu {
                     HarnessAuthenticationMenu(provider: profile.provider, usesBedrock: controller.bedrock(profile) != nil,
@@ -258,13 +256,10 @@ public struct HarnessProfilesView: View {
     /// Bots on the profile restart on the login it now uses.
     private func useBedrock(_ login: BedrockLogin?, for profile: HarnessProfile) {
         do {
-            try controller.setBedrock(login, for: profile)
+            try store.useBedrock(login, for: profile)
             error = nil
         } catch { self.error = error.localizedDescription; return }
-        store.restartAgents(signedInWith: profile)
         Task { await controller.refresh(installation) }
-        // OpenCode's model list offers Bedrock's models while any of its logins uses it.
-        if profile.provider == .openCode { store.runtime.refreshCapabilities() }
     }
 
     private func saveName() {

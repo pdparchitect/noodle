@@ -479,7 +479,8 @@ final class NoodleStore {
         }
         self.runtime.onSignInRequired = { [weak self] id in
             guard let self, self.connectsServices, let agent = self.agents.first(where: { $0.id == id }) else { return }
-            AgentNotifications.postSignInRequired(for: agent)
+            let conversation = self.conversations.first { $0.kind == .direct && $0.participantIDs == [id] }
+            AgentNotifications.postSignInRequired(for: agent, conversationID: conversation?.id)
         }
         self.runtime.onPaused = { [weak self] id in
             guard let self, self.connectsServices, let agent = self.agents.first(where: { $0.id == id }) else { return }

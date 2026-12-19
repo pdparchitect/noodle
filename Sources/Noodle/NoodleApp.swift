@@ -335,7 +335,7 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
         let click = AgentNotifications.click(in: response)
-        let conversationID = click.conversationID, messageID = click.messageID, signIn = click.isSignIn
+        let conversationID = click.conversationID, messageID = click.messageID
         let approval = click.approval, approve = click.approve
 
         Task { @MainActor in
@@ -344,10 +344,6 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
                 NoodleStore.active?.approvals.decide(approval.id, of: approval.agent, approve: approve)
                 completionHandler()
                 return
-            }
-            if signIn {
-                NoodleStore.active?.showHarnessSettings()
-                NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
             }
             if let conversationID {
                 NoodleStore.active?.openNotification(conversationID: conversationID, messageID: messageID)

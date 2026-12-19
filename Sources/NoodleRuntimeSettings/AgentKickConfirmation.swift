@@ -5,23 +5,20 @@ import NoodleRuntime
 /// Attach to the containing view so closing a context menu cannot dismiss the alert, and never to a
 /// toolbar item: the toolbar rebuilds its items, and an alert from one shows on its own, outside the window.
 /// Every button ends the request itself, and an answered request never presents again.
+/// A bot waiting for sign-in gets its login's sign-in instead of the alert: see `BotSignInSheet`.
 public struct AgentKickConfirmation: ViewModifier {
     let store: any BotSettingsHost
-    @Environment(\.openSettings) private var openSettings
     @Binding var request: AgentKickRequest?
     @State private var answered: UUID?
 
+    private func pending(signIn: Bool) -> AgentKickRequest? {
+        request.flatMap { $0.id != answered && ($0.failure == .authenticationRequired) == signIn ? $0 : nil }
+    }
+
     public func body(content: Content) -> some View {
         content.alert(request?.title ?? "Recover Bot", isPresented: Binding(
-            get: { request.map { $0.id != answered } ?? false }, set: { if !$0 { answer() } }
+            get: { pending(signIn: false) != nil }, set: { if !$0 { answer() } }
         ), presenting: request) { request in
-            if request.failure == .authenticationRequired {
-                Button("Open Harness Settings") {
-                    answer()
-                    store.showHarnessSettings()
-                    openSettings()
-                }
-            }
             Button(request.confirmTitle) {
                 answer()
                 store.runtime.confirmKick(request, repository: store.repository)
@@ -35,6 +32,9 @@ public struct AgentKickConfirmation: ViewModifier {
             Button("Cancel", role: .cancel) { answer() }
         } message: { request in
             Text(request.message)
+        }
+        .sheet(item: Binding(get: { pending(signIn: true) }, set: { if $0 == nil { answer() } })) { request in
+            BotSignInSheet(store: store, request: request)
         }
     }
 

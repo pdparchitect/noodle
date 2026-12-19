@@ -113,14 +113,16 @@ import UserNotifications
         }
     }
 
-    /// Shown even while the app is in front: the bot waits until the person signs in.
-    static func postSignInRequired(for agent: AgentRecord) {
+    /// Shown even while the app is in front: the bot waits until the person signs in. It opens the bot's
+    /// conversation, whose Sign In… signs its login in.
+    static func postSignInRequired(for agent: AgentRecord, conversationID: UUID?) {
         let harness = HarnessProvider(rawValue: agent.harnessIdentifier ?? "")?.displayName ?? "The harness"
         let content = UNMutableNotificationContent()
         content.title = agent.displayName
         content.body = "\(harness) needs you to sign in again."
         content.sound = .default
         content.userInfo = [signInKey: true]
+        if let conversationID { content.userInfo[conversationIDKey] = conversationID.uuidString }
         // One per bot: a later expiry replaces the earlier banner.
         add(content, identifier: "sign-in-\(agent.id.uuidString)", agent: agent, pictureName: UUID().uuidString)
     }
@@ -183,7 +185,6 @@ import UserNotifications
     struct Click {
         let conversationID: UUID?
         let messageID: UUID?
-        let isSignIn: Bool
         /// A held call's banner: which call of which bot, and the decision when one of its buttons was chosen.
         var approval: (id: UUID, agent: UUID)? = nil
         var approve: Bool? = nil
@@ -192,7 +193,7 @@ import UserNotifications
     nonisolated static func click(in response: UNNotificationResponse) -> Click {
         let info = response.notification.request.content.userInfo
         var click = Click(conversationID: (info[conversationIDKey] as? String).flatMap { UUID(uuidString: $0) },
-                          messageID: (info[messageIDKey] as? String).flatMap { UUID(uuidString: $0) }, isSignIn: info[signInKey] != nil)
+                          messageID: (info[messageIDKey] as? String).flatMap { UUID(uuidString: $0) })
         if let id = (info[approvalKey] as? String).flatMap({ UUID(uuidString: $0) }), let agent = (info[agentKey] as? String).flatMap({ UUID(uuidString: $0) }) {
             click.approval = (id, agent)
             click.approve = response.actionIdentifier == approveAction ? true : response.actionIdentifier == declineAction ? false : nil

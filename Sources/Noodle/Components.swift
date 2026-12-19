@@ -196,7 +196,6 @@ extension NoodleStore {
 /// It sits in the toolbar, so its window presents the Kick alert: see `AgentKickConfirmation`.
 struct ConversationPauseControl: View {
     @Environment(NoodleStore.self) private var store
-    @Environment(\.openSettings) private var openSettings
     let conversation: BotConversation
     @Binding var kickRequest: AgentKickRequest?
 
@@ -206,7 +205,7 @@ struct ConversationPauseControl: View {
             Text(summary).foregroundStyle(.red).lineLimit(1).help(store.pauseDetail(for: conversation) ?? summary).padding(.horizontal, 6)
         } else if let pause = store.pause(of: conversation) {
             ConversationPauseBar(pause: pause, runtime: store.runtime,
-                                 signIn: { store.showHarnessSettings(); openSettings() },
+                                 signIn: { kickRequest = store.runtime.signInRequest(agent: $0) },
                                  unsuspend: { store.setSuspended(until: nil, agentID: $0.id) },
                                  kick: { kickRequest = store.runtime.kick(agent: $0, repository: store.repository) })
         }

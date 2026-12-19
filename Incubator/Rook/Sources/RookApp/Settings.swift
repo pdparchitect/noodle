@@ -39,7 +39,7 @@ import SwiftUI
         do { try removeHarnessProfile(profile) } catch { model.problem = error.localizedDescription }
     }
 
-    func showHarnessSettings() { selectedTab = .harnesses }
+    var harnessSetup: HarnessSetupController { setup }
     /// The agent's mark, opening its profile as Noodle's bot pictures do here.
     func botProfileButton(_ agent: AgentRecord) -> AnyView {
         AnyView(AgentProfileButton(model: model, agent: agent, size: 32, phase: model.phase(of: agent), opensMessageInWindow: true) {

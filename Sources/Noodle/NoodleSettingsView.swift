@@ -146,7 +146,6 @@ private struct GroupNotificationLevelsSection: View {
 }
 
 extension NoodleStore: BotSettingsHost {
-    func showHarnessSettings() { selectedSettingsTab = .harnesses }
 
     func botProfileButton(_ agent: AgentRecord) -> AnyView {
         AnyView(AgentProfileButton(agent: agent).environment(self))

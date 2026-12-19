@@ -23,8 +23,8 @@ extension RookDelegate: UNUserNotificationCenterDelegate {
         // As Noodle's: the Dock shows how many conversations wait for the champion.
         model.onBadge = { NSApp.dockTile.badgeLabel = $0 == 0 ? nil : String($0) }
         model.runtime.onSignInRequired = { [weak self] id in
-            guard let agent = self?.model.agent(id) else { return }
-            AgentNotifications.postSignInRequired(for: agent)
+            guard let model = self?.model, let agent = model.agent(id) else { return }
+            AgentNotifications.postSignInRequired(for: agent, conversationID: model.directConversation(of: agent)?.id)
         }
         model.runtime.onPaused = { [weak self] id in
             guard let model = self?.model, let agent = model.agent(id),
@@ -42,12 +42,8 @@ extension RookDelegate: UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
         let click = AgentNotifications.click(in: response)
-        let conversationID = click.conversationID, messageID = click.messageID, signIn = click.isSignIn
+        let conversationID = click.conversationID, messageID = click.messageID
         Task { @MainActor in
-            if signIn {
-                settings.selectedTab = .harnesses
-                NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-            }
             if let conversationID, model.conversation(conversationID) != nil {
                 if let messageID { model.revealMessage(messageID, in: conversationID) }
                 showConversation(conversationID)

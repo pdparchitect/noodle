@@ -8,10 +8,10 @@ import SwiftUI
     var agents: [AgentRecord] { get }
     var repository: WorkspaceRepository { get }
     var harnessProfiles: HarnessProfilesController { get }
+    /// The harnesses' Default logins and their sign-ins.
+    var harnessSetup: HarnessSetupController { get }
     var connectionsController: ToolConnectionsController { get }
     func deleteHarnessProfile(_ profile: HarnessProfile)
-    /// Brings the Harness settings forward, for example after a Kick that needs sign-in.
-    func showHarnessSettings()
     /// The control a bot's row opens its profile with.
     func botProfileButton(_ agent: AgentRecord) -> AnyView
     /// Whether the bot can be archived from here; the Archived column shows only when one can.

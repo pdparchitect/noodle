@@ -107,4 +107,18 @@ import NoodleCore
         _ = try await control("Sign In…", in: frame)
         XCTAssertFalse(elements(frame).contains { matches("Kick", node: $0) }, "Kick shows beside Sign In…")
     }
+
+    /// Sign In… signs the bot's login in from a sheet on its own window, without a trip to Settings.
+    func testToolbarSignInOpensTheBotsSignInOnItsWindow() async throws {
+        let f = try fixture()
+        try f.runtime.start(f.a).transition(.failed, failure: .authenticationRequired)
+        let window = window(ConversationWindowView(conversationID: f.directA.id).environment(f.store), width: 760)
+        let frame = try XCTUnwrap(window.contentView?.superview)
+        press(try await control("Sign In…", in: frame))
+        try await wait { !window.sheets.isEmpty }
+        let sheet = try XCTUnwrap(window.sheets.first?.contentView)
+        _ = try await control("Sign In", in: sheet)
+        _ = try await control("Retry Now", in: sheet)
+        XCTAssertNotEqual(f.store.selectedSettingsTab, .harnesses, "Sign In… went to Settings")
+    }
 }

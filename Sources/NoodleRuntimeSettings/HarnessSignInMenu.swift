@@ -89,6 +89,14 @@ public extension BotSettingsHost {
     func restartAgents(signedInWith profile: HarnessProfile) {
         for agent in agents(signedInWith: profile) { runtime.restart(agent: agent, repository: repository) }
     }
+
+    /// Moves a login, the Default one included, to Amazon Bedrock or back to its vendor (nil), and restarts its bots on it.
+    func useBedrock(_ login: BedrockLogin?, for profile: HarnessProfile) throws {
+        try harnessProfiles.setBedrock(login, for: profile)
+        restartAgents(signedInWith: profile)
+        // OpenCode's model list offers Bedrock's models while any of its logins uses it.
+        if profile.provider == .openCode { runtime.refreshCapabilities() }
+    }
 }
 
 /// The Vercel team an FX login sends model requests through, as checkmark items;

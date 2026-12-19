@@ -61,11 +61,11 @@ public struct ConversationPause: Equatable {
 public struct ConversationPauseBar: View {
     let pause: ConversationPause
     let runtime: AgentRuntimeCoordinator
-    let signIn: () -> Void
+    let signIn: (AgentRecord) -> Void
     let unsuspend: (AgentRecord) -> Void
     let kick: (AgentRecord) -> Void
 
-    public init(pause: ConversationPause, runtime: AgentRuntimeCoordinator, signIn: @escaping () -> Void,
+    public init(pause: ConversationPause, runtime: AgentRuntimeCoordinator, signIn: @escaping (AgentRecord) -> Void,
                 unsuspend: @escaping (AgentRecord) -> Void, kick: @escaping (AgentRecord) -> Void) {
         self.pause = pause
         self.runtime = runtime
@@ -82,7 +82,7 @@ public struct ConversationPauseBar: View {
                 .help(pause.detail ?? pause.summary)
             switch pause.action {
             case .signIn(let agent):
-                Button("Sign In…", action: signIn)
+                Button("Sign In…") { signIn(agent) }
                     .help("Sign in to the harness \(agent.displayName) uses")
             case .unsuspend(let agent):
                 Button("Unsuspend") { unsuspend(agent) }

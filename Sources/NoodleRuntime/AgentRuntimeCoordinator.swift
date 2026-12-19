@@ -1465,6 +1465,15 @@ public final class AgentRuntimeCoordinator {
         return nil
     }
 
+    /// What signing in again answers for a bot waiting for sign-in, as Kick's request does but without Kick's own
+    /// steps: a bot on a fallback stays on it, since the fallback's login is the one to sign in.
+    public func signInRequest(agent: AgentRecord) -> AgentKickRequest? {
+        guard !isStoppingAll, !changingAccess.contains(agent.id), snapshot(for: agent.id).phase == .failed,
+              snapshot(for: agent.id).failure == .authenticationRequired else { return nil }
+        return AgentKickRequest(agent: agent, failure: .authenticationRequired, runtimeID: runtimeIDs[agent.id],
+            lifecycleID: lifecycleID, extendedAccess: accessConfiguration.isExtended(for: agent))
+    }
+
     /// Only harnesses with a saved ACP session have recovery to prepare; the rest simply restart.
     private func sessionRecovery(_ recovery: SessionRecovery, for agent: AgentRecord) -> SessionRecovery? {
         let provider = runningAgent(agent).harnessIdentifier.flatMap(HarnessProvider.init(rawValue:))

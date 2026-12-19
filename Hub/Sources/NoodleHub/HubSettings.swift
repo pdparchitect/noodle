@@ -55,7 +55,7 @@ struct HubSettingsProblem: Equatable {
         }
     }
 
-    func showHarnessSettings() { selectedTab = .harnesses }
+    var harnessSetup: HarnessSetupController { setup }
     func botProfileButton(_ agent: AgentRecord) -> AnyView { AnyView(HubBotProfileButton(host: self, agent: agent)) }
     func botRuntimeEditor(_ agent: AgentRecord) -> AnyView { AnyView(EmptyView()) }
     func canArchive(_ agent: AgentRecord) -> Bool { true }

@@ -73,6 +73,13 @@ public final class HarnessProfilesController {
         profile.id == HarnessProfileStore.defaultID(profile.provider) ? defaultBedrock[profile.provider] : self.profile(profile.id)?.bedrock
     }
 
+    /// Where a login signs in: a Bedrock login still without its account and role finishes setting up, OpenCode
+    /// signs in through its own server, and every other login through its harness. The Default login's too.
+    public func signInRoute(_ profile: HarnessProfile) -> HarnessSignInRoute {
+        if let login = bedrock(profile) { return login.isComplete ? .harness : .setUpBedrock }
+        return profile.provider == .openCode ? .openCode : .harness
+    }
+
     /// Switches a profile, the default one included, between its vendor's account (nil) and Amazon Bedrock.
     /// Leaving Bedrock forgets its sign-in; the vendor's login was kept all along.
     public func setBedrock(_ login: BedrockLogin?, for profile: HarnessProfile) throws {
@@ -291,6 +298,10 @@ public final class HarnessProfilesController {
     private func terminalSignIn(for profile: HarnessProfile, installation: HarnessInstallation) -> String? {
         HarnessProfileAccounts.terminalSignIn(for: profile, installation: installation, store: store)
     }
+}
+
+public enum HarnessSignInRoute: Equatable, Sendable {
+    case setUpBedrock, openCode, harness
 }
 
 /// How a profile's login is checked and signed in, for named profiles and default logins alike.

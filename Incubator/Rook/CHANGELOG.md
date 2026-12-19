@@ -11,6 +11,7 @@
 - An OpenCode profile, the Default one included, can sign in with Amazon Bedrock instead of OpenCode’s own sign-ins. Choose **Sign In With → Amazon Bedrock** in the profile’s actions, enter your AWS access portal link, sign in in the browser, then pick the account and role. Agents on the profile restart on Bedrock’s models.
 - An OpenCode profile on Amazon Bedrock lists only the Bedrock models its AWS account can run in the profile's region.
 - OpenCode signs in from Settings instead of Terminal: choose a provider, then enter its key or sign in in the browser. An OpenCode without this falls back to the Terminal command.
+- A bot waiting for sign-in signs in from its own window: Sign In… opens the sign-in of the login it runs on, for every harness and for Amazon Bedrock, instead of Settings. Its notification opens the bot's conversation.
 
 ### Fixed
 

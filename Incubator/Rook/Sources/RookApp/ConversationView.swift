@@ -65,8 +65,6 @@ struct ConversationView: View {
     var presentsGraphSheet = true
     @State private var graphContainerSize = CGSize(width: 1000, height: 760)
     @Environment(RookCalls.self) private var calls
-    @Environment(RookSettingsHost.self) private var host
-    @Environment(\.openSettings) private var openSettings
     @State private var composerHeight: CGFloat = 0
     /// The agent whose @mention was clicked, whose profile shows.
     @State private var mentioned: AgentRecord?
@@ -216,7 +214,7 @@ struct ConversationView: View {
         if let pause = model.pause(of: conversation) {
             ToolbarItem {
                 ConversationPauseBar(pause: pause, runtime: model.runtime,
-                                     signIn: { host.selectedTab = .harnesses; openSettings() },
+                                     signIn: { window.kickRequest = model.runtime.signInRequest(agent: $0) },
                                      unsuspend: { model.setSuspended(until: nil, agent: $0) },
                                      kick: { window.kickRequest = model.runtime.kick(agent: $0, repository: model.repository) })
             }

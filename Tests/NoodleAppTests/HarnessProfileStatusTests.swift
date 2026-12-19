@@ -33,6 +33,24 @@ import XCTest
         return (controller, try controller.create(provider: .claudeCode, named: "Work"))
     }
 
+    /// Settings and a paused bot's sign-in sheet choose the same way for every login, the Default one included.
+    func testSignInRouteFollowsTheLoginsHarnessAndBedrockSetup() throws {
+        let (controller, work) = try fixture([])
+        let complete = BedrockLogin(startURL: URL(string: "https://example.awsapps.com/start")!, ssoRegion: "eu-west-1",
+                                    region: "eu-west-1", accountID: "111122223333", accountName: "Prod", roleName: "Bedrock")
+        var unfinished = complete
+        unfinished.accountID = nil
+        let openCode = HarnessProfileStore.defaultRecord(.openCode), codex = HarnessProfileStore.defaultRecord(.codex)
+        XCTAssertEqual(controller.signInRoute(work), .harness)
+        XCTAssertEqual(controller.signInRoute(openCode), .openCode)
+        try controller.setBedrock(unfinished, for: work)
+        XCTAssertEqual(controller.signInRoute(work), .setUpBedrock)
+        try controller.setBedrock(complete, for: openCode)
+        XCTAssertEqual(controller.signInRoute(openCode), .harness)
+        try controller.setBedrock(unfinished, for: codex)
+        XCTAssertEqual(controller.signInRoute(codex), .setUpBedrock)
+    }
+
     func testFallbackAsksAboutTheNamedProfileBeforeStoppingTheOriginalRuntime() async throws {
         let f = try RuntimeCoordinatorFixture(), reply = ProfileAccountReply()
         defer { f.cleanUp() }
