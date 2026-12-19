@@ -42,6 +42,27 @@ import XCTest
         XCTAssertNil(f.store.pauseSummary(for: group))
     }
 
+    /// Suspended is a state the person chose, a usage limit passes by itself, and the rest wait for the person:
+    /// each reads differently, and a group reads as its most pressing bot.
+    func testPausesReadBySuspendedPassingOrNeedingThePerson() throws {
+        let f = try StoreFixture()
+        addTeardownBlock { @MainActor in f.cleanUp() }
+        let group = try f.group()
+        let ada = try f.runtime.start(f.a)
+        try f.runtime.start(f.b)
+        f.store.setSuspended(until: Date().addingTimeInterval(3600), agentID: f.b.id)
+        XCTAssertEqual(f.store.pause(of: f.directB)?.tone, .suspended)
+        XCTAssertEqual(f.store.pause(of: group)?.tone, .suspended)
+
+        ada.transition(.failed, failure: .usageLimit)
+        XCTAssertEqual(f.store.pause(of: f.directA)?.tone, .passing)
+        XCTAssertEqual(f.store.pause(of: group)?.tone, .passing)
+
+        ada.transition(.failed, failure: .authenticationRequired)
+        XCTAssertEqual(f.store.pause(of: f.directA)?.tone, .attention)
+        XCTAssertEqual(f.store.pause(of: group)?.tone, .attention)
+    }
+
     func testPauseThatWaitsForKickIsAnnouncedOncePerPause() throws {
         let f = try RuntimeCoordinatorFixture()
         addTeardownBlock { @MainActor in f.cleanUp() }

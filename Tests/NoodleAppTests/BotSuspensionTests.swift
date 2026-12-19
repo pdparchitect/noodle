@@ -48,13 +48,13 @@ import XCTest
         let group = try f.group()
         f.store.setSuspended(until: Date().addingTimeInterval(3600), agentID: f.a.id)
 
-        XCTAssertNil(f.store.sidebarPauseSummary(for: group), "Suspending it was deliberate")
+        XCTAssertNil(f.store.sidebarPause(for: group)?.summary, "Suspending it was deliberate")
         XCTAssertEqual(f.store.pauseSummary(for: group), "Paused: Ada", "Over the conversation it is still named")
-        XCTAssertTrue(f.store.sidebarPauseSummary(for: f.directA)?.hasPrefix("Suspended until") == true, "Its own row says so")
+        XCTAssertTrue(f.store.sidebarPause(for: f.directA)?.summary.hasPrefix("Suspended until") == true, "Its own row says so")
 
         let grace = try f.runtime.start(f.b)
         grace.transition(.failed, failure: .recoveryFailed)
-        XCTAssertEqual(f.store.sidebarPauseSummary(for: group), "Paused: Grace")
+        XCTAssertEqual(f.store.sidebarPause(for: group)?.summary, "Paused: Grace")
     }
 
     func testASuspensionSavedEarlierHoldsTheBotWhenNoodleOpensUntilItRunsOut() throws {

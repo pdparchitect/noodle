@@ -16,6 +16,8 @@ public struct ConversationPause: Equatable {
     public let summary: String
     public let detail: String?
     public let action: Action?
+    /// How the summary reads; a group's, as its most pressing bot's.
+    public let tone: PauseTone
 
     /// `waitsForKick` is true for a failed bot this app runs. `heldElsewhere` names another reason a bot does not
     /// answer, such as a Hub's limit. Suspending was deliberate, so `namingSuspended` false leaves suspended bots out
@@ -30,10 +32,16 @@ public struct ConversationPause: Equatable {
         }
         guard let first = paused.first else { return nil }
         let summary: String
+        func tone(_ agent: AgentRecord) -> PauseTone {
+            if agent.isSuspended() { return .suspended }
+            return waiting.contains { $0.id == agent.id } ? PauseTone.of(agent, runtime: runtime) : .attention
+        }
+        var shownTone = tone(first)
         if conversation.kind == .group {
             let named = namingSuspended ? paused : paused.filter { !$0.isSuspended() }
             guard !named.isEmpty else { return nil }
             summary = "Paused: " + named.map(\.displayName).joined(separator: ", ")
+            shownTone = named.map(tone).max() ?? .attention
         } else if first.isSuspended(), let until = first.suspendedUntil {
             summary = AgentRecord.suspension(until: until)
         } else if waiting.contains(where: { $0.id == first.id }), let reason = runtime.snapshot(for: first.id).pauseSummary {
@@ -51,7 +59,29 @@ public struct ConversationPause: Equatable {
         } else if let agent = waiting.first {
             action = .kick(agent)
         } else { action = nil }
-        return ConversationPause(summary: summary, detail: detail, action: action)
+        return ConversationPause(summary: summary, detail: detail, action: action, tone: shownTone)
+    }
+}
+
+/// How a pause reads, from least to most pressing: suspended is a state the person chose, a usage limit passes by
+/// itself, and anything else waits for the person.
+public enum PauseTone: Int, Comparable, Sendable {
+    case suspended, passing, attention
+
+    public static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
+
+    /// For a bot that is suspended or waits for Kick or a sign-in.
+    @MainActor public static func of(_ agent: AgentRecord, runtime: AgentRuntimeCoordinator) -> PauseTone {
+        if agent.isSuspended() { return .suspended }
+        return runtime.snapshot(for: agent.id).failure == .usageLimit ? .passing : .attention
+    }
+
+    public var style: AnyShapeStyle {
+        switch self {
+        case .suspended: AnyShapeStyle(.secondary)
+        case .passing: AnyShapeStyle(.orange)
+        case .attention: AnyShapeStyle(.red)
+        }
     }
 }
 
@@ -77,7 +107,7 @@ public struct ConversationPauseBar: View {
     public var body: some View {
         HStack(spacing: 8) {
             Text(pause.summary)
-                .foregroundStyle(.red)
+                .foregroundStyle(pause.tone.style)
                 .lineLimit(1)
                 .help(pause.detail ?? pause.summary)
             switch pause.action {

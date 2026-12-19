@@ -287,7 +287,8 @@ struct Sidebar: View {
                     let working = agent.map { model.phase(of: $0) == .working } ?? false
                     let detail = model.mission(conversation.id)?.sidebarDetail ?? model.rowDetail(for: conversation, showing: line)
                     tile(id: conversation.id, name: model.title(of: conversation),
-                         detail: pause ?? (working ? "Working" : detail), paused: pause != nil, working: working) { size in
+                         detail: pause ?? (working ? "Working" : detail), paused: pause != nil && agent?.isSuspended() != true,
+                         working: working) { size in
                         ConversationPicture(model: model, conversation: conversation, size: size)
                     }
                 } else {
@@ -505,7 +506,7 @@ struct AgentRow: View {
         let detail = conversation.map { model.rowDetail(for: $0, showing: line) } ?? model.phaseDetail(of: agent) ?? agent.publicDescription ?? ""
         SidebarItemRow(title: agent.displayName, detail: detail,
                        timestamp: conversation.map { SidebarTimestamp.text(for: $0.updatedAt) } ?? "",
-                       pause: model.interruption(of: agent)) { size in
+                       pause: model.interruption(of: agent), pauseTone: PauseTone.of(agent, runtime: model.runtime)) { size in
             AgentMark(agent: agent, size: size, phase: model.phase(of: agent))
         }
         .modifier(UnreadMark(unread: unread))

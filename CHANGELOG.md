@@ -13,6 +13,7 @@ All notable changes to Noodle are documented here, following
 - An OpenCode profile on Amazon Bedrock lists only the Bedrock models its AWS account can run in the profile's region.
 - OpenCode signs in from Settings instead of Terminal: choose a provider, then enter its key or sign in in the browser. An OpenCode without this falls back to the Terminal command.
 - A bot waiting for sign-in signs in from its own window: Sign In… opens the sign-in of the login it runs on, for every harness and for Amazon Bedrock, instead of Settings. Its notification opens the bot's conversation.
+- Pauses read by how much they need you: a suspended bot's line is grey, a usage limit orange, and a pause only you can fix stays red.
 - A Codex profile, the Default one included, can sign in with Amazon Bedrock instead of ChatGPT. Choose **Sign In With → Amazon Bedrock** in the profile's actions, enter your AWS access portal link, sign in in the browser, then pick the account and role. Bots on the profile restart on Bedrock with the same models.
 - A bot on Amazon Bedrock whose model the AWS account cannot use now says so, naming the model and region, instead of asking you to sign in again.
 - The Usage window can group by **Profile**, breaking usage down by each harness login, the Default one included, and counting a temporary fallback login apart. Usage from before this version shows as Earlier Records. On Windows, Usage offers By Profile too.

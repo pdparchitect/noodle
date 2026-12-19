@@ -162,17 +162,14 @@ extension NoodleStore {
 
     /// A bot's own conversation says why it waits; a group names the bots that wait.
     func pauseSummary(for conversation: BotConversation) -> String? {
-        pauseSummary(for: conversation, namingSuspended: true)
+        if let setAside = setAsideAgent(of: conversation) { return setAside.summary }
+        return pause(of: conversation)?.summary
     }
 
     /// What a conversation's row says. Suspending a bot was deliberate, so only its own row mentions it, not a group's.
-    func sidebarPauseSummary(for conversation: BotConversation) -> String? {
-        pauseSummary(for: conversation, namingSuspended: false)
-    }
-
-    private func pauseSummary(for conversation: BotConversation, namingSuspended: Bool) -> String? {
-        if let setAside = setAsideAgent(of: conversation) { return setAside.helpURL == nil ? "Can't start" : "Needs an upgrade" }
-        return pause(of: conversation, namingSuspended: namingSuspended)?.summary
+    func sidebarPause(for conversation: BotConversation) -> (summary: String, tone: PauseTone)? {
+        if let setAside = setAsideAgent(of: conversation) { return (setAside.summary, .attention) }
+        return pause(of: conversation, namingSuspended: false).map { ($0.summary, $0.tone) }
     }
 
     /// The full message behind the pause shown over a conversation.
@@ -622,4 +619,8 @@ struct SuspendGroupBotsMenu: View {
             store.setSuspended(until: $0, allBotsIn: conversation)
         }
     }
+}
+
+private extension SetAsideAgent {
+    var summary: String { helpURL == nil ? "Can't start" : "Needs an upgrade" }
 }

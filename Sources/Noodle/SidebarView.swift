@@ -273,6 +273,7 @@ struct ConversationRowContent: Equatable {
     var title: String
     var timestamp: String
     var pause: String?
+    var pauseTone = PauseTone.attention
     var detail: String
     var runtimeStatus: ConversationRuntimeStatus
     var runtimeHelp: String
@@ -283,7 +284,9 @@ struct ConversationRowContent: Equatable {
         participants = store.shownParticipants(for: conversation)
         title = store.title(for: conversation)
         timestamp = SidebarTimestamp.text(for: store.lastMessageDate(of: conversation))
-        pause = store.sidebarPauseSummary(for: conversation)
+        let shownPause = store.sidebarPause(for: conversation)
+        pause = shownPause?.summary
+        pauseTone = shownPause?.tone ?? .attention
         self.detail = store.sidebarDetail(for: conversation, showing: detail)
         runtimeStatus = store.runtimeStatus(for: conversation)
         runtimeHelp = store.runtimeHelp(for: conversation)
@@ -305,7 +308,7 @@ private struct ConversationRow: View, Equatable {
     }
 
     var body: some View {
-        SidebarItemRow(title: content.title, detail: detail, timestamp: timestamp, pause: pause) { size in
+        SidebarItemRow(title: content.title, detail: detail, timestamp: timestamp, pause: pause, pauseTone: content.pauseTone) { size in
             ZStack(alignment: .bottomTrailing) {
                 ConversationAvatar(
                     participants: content.participants,
@@ -362,7 +365,7 @@ private struct ConversationIcon: View, Equatable {
     }
 
     var body: some View {
-        let label = SidebarIconLabel(pause: content.pause, status: content.runtimeStatus, detail: content.detail)
+        let label = SidebarIconLabel(pause: content.pause, tone: content.pauseTone, status: content.runtimeStatus, detail: content.detail)
         SidebarItemTile(title: content.title, detail: label.text, tone: label.tone.style,
                         emphasized: label.tone != .detail, selected: isSelected, targeted: isDropTargeted) { size in
             ZStack(alignment: .bottomTrailing) {
@@ -421,8 +424,9 @@ struct SidebarIconLabel: Equatable {
         self.tone = tone
     }
 
-    init(pause: String?, status: ConversationRuntimeStatus, detail: String) {
-        if let pause { self.init(text: pause, tone: .attention) }
+    /// A suspended bot's tile reads as its detail: suspending was deliberate.
+    init(pause: String?, tone pauseTone: PauseTone = .attention, status: ConversationRuntimeStatus, detail: String) {
+        if let pause { self.init(text: pause, tone: pauseTone == .suspended ? .detail : .attention) }
         else if status == .working { self.init(text: "Working", tone: .working) }
         else { self.init(text: detail, tone: .detail) }
     }

@@ -1,4 +1,5 @@
 import SwiftUI
+import NoodleRuntimeSettings
 
 enum SidebarItemDensity: Sendable {
     case standard, compact
@@ -39,6 +40,7 @@ struct SidebarItemRow<Picture: View>: View {
     var detail: String
     var timestamp = ""
     var pause: String?
+    var pauseTone = PauseTone.attention
     @Environment(\.sidebarItemDensity) private var density
     @ViewBuilder var picture: (CGFloat) -> Picture
 
@@ -49,7 +51,7 @@ struct SidebarItemRow<Picture: View>: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(title).font(.callout.weight(.semibold)).lineLimit(1).layoutPriority(1)
                     Text(pause ?? detail).font(.caption)
-                        .foregroundStyle(pause == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
+                        .foregroundStyle(pause == nil ? AnyShapeStyle(.secondary) : pauseTone.style)
                         .lineLimit(1)
                     Spacer(minLength: 0)
                 }
@@ -62,7 +64,7 @@ struct SidebarItemRow<Picture: View>: View {
                         Text(timestamp).font(.system(size: 11.5)).foregroundStyle(.tertiary)
                     }
                     if let pause {
-                        Text(pause).font(.system(size: 12.5, weight: .medium)).foregroundStyle(.red).lineLimit(1)
+                        Text(pause).font(.system(size: 12.5, weight: .medium)).foregroundStyle(pauseTone.style).lineLimit(1)
                     }
                     Text(detail).font(.system(size: 12.5)).foregroundStyle(.secondary)
                         .lineLimit(pause == nil ? 2 : 1).frame(maxWidth: .infinity, alignment: .leading)
