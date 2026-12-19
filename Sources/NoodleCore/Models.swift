@@ -197,6 +197,13 @@ extension BotConversation {
         return participantIDs.first.flatMap { id in agents.first { $0.id == id } }?.archivedAt != nil
     }
 
+    /// Whether it waits for someone to unsuspend its bots: a bot's direct conversation follows its bot, and a group
+    /// counts once each of its bots, archived ones aside, does. A suspension until a time does not count.
+    public func isSuspendedIndefinitely(among agents: [AgentRecord]) -> Bool {
+        let kept = participants(among: agents).filter { $0.archivedAt == nil }
+        return !kept.isEmpty && kept.allSatisfy(\.isSuspendedIndefinitely)
+    }
+
     /// A conversation someone this Mac's bot is shared with keeps with it through a Hub is theirs; the bot reads it here.
     public var isShownHere: Bool { guest == nil }
 

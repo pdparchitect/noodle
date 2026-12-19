@@ -131,4 +131,21 @@ import XCTest
         XCTAssertFalse(f.store.canSuspendBots(in: group))
         XCTAssertFalse(f.store.allBotsSuspended(in: group))
     }
+
+    /// The launcher drops a bot suspended until someone unsuspends it, and a group whose bots all are; a bot suspended
+    /// until a time, and a group with one bot still free, stay.
+    func testTheLauncherLeavesOutBotsAndGroupsSuspendedUntilUnsuspended() throws {
+        let f = try fixture()
+        let group = try f.group()
+        func shown() -> Set<UUID> { Set(AgentPickerItem.items(in: f.store, floating: []).map(\.id)) }
+
+        f.store.setSuspended(until: Date().addingTimeInterval(3600), agentID: f.a.id)
+        XCTAssertEqual(shown(), [f.directA.id, f.directB.id, group.id], "A suspension that runs out keeps them")
+
+        f.store.setSuspended(until: AgentRecord.indefinitely, agentID: f.a.id)
+        XCTAssertEqual(shown(), [f.directB.id, group.id], "Grace is still free in the group")
+
+        f.store.setSuspended(until: AgentRecord.indefinitely, agentID: f.b.id)
+        XCTAssertEqual(shown(), [])
+    }
 }

@@ -18,6 +18,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- The quick launcher no longer shows a bot suspended until someone unsuspends it, or a group whose bots all are. A bot suspended until a time still shows.
 - Usage from harnesses that include cached tokens in their input, as newer versions of the Agent Client Protocol do, now counts those tokens as cache reads instead of new input.
 - FX usage now keeps tokens read from the cache apart from new input. They counted as new input before, so FX bots used up their budgets far too fast.
 - Usage now includes what Codex subagents use, which was left out, so a bot’s budget counts it too.

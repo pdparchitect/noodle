@@ -25,8 +25,9 @@ struct AgentPickerItem: Identifiable, Equatable {
         [hasUnread ? "Unread" : nil, isFloating ? "Floating" : nil].compactMap { $0 }.joined(separator: ", ")
     }
 
+    /// Archived conversations are left out, and so are those suspended until someone unsuspends them.
     @MainActor static func items(in store: NoodleStore, floating: Set<UUID>) -> [Self] {
-        store.conversations.filter { !store.isArchived($0) }.map {
+        store.conversations.filter { !store.isArchived($0) && !$0.isSuspendedIndefinitely(among: store.agents) }.map {
             Self(id: $0.id, title: store.title(for: $0), lastActivity: $0.updatedAt, isFloating: floating.contains($0.id),
                 hasUnread: store.hasUnreadMessages(in: $0), isGroup: $0.kind == .group,
                 about: store.publicDescription(for: $0),
