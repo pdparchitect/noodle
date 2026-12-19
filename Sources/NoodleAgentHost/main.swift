@@ -852,7 +852,11 @@ private final class HostSession: NSObject, AgentHostService {
                     self.client?.accountName($0)
                 }
             case .fx:
-                return try FxInspection.status(executable: executable, environment: environment).authenticated
+                let signedIn = try FxInspection.status(executable: executable, environment: environment).authenticated
+                // Only the team's Token Pass balance and reset cross, or that it has none.
+                if signedIn, let usage = FxInspection.tokenPass(executable: executable, environment: environment),
+                   let data = try? JSONEncoder().encode(usage) { self.client?.accountUsage(data) }
+                return signedIn
             case .openCode:
                 return try profiles.openCodeSignedIn(profile)
             case .copilot:

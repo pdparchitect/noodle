@@ -153,8 +153,9 @@ public struct HarnessProfilesView: View {
                         FxTeamMenu(teams: fxTeams.teams[profile.id] ?? [], busy: fxTeams.busy.contains(profile.id)) { team in
                             fxTeams.select(team, profile: profile.id, executablePath: path) { [store] in
                                 store.restartAgents(signedInWith: profile)
-                                // The team decides the models this login offers.
+                                // The team decides the models this login offers, and its Token Pass.
                                 store.runtime.refreshFxModels(profile: profile.id)
+                                Task { await controller.refresh(installation) }
                             }
                         }
                     }
@@ -173,7 +174,8 @@ public struct HarnessProfilesView: View {
                 .accessibilityLabel("Profile Actions")
             }
             if controller.activity[profile.id] == nil, controller.authentication[profile.id] == .authenticated,
-               SubscriptionUsage.isReported(by: installation.provider), controller.bedrock(profile) == nil {
+               SubscriptionUsage.isShown(store.runtime.subscriptionUsage.usage(installation.provider, profile: profile.id),
+                                         for: installation.provider, at: Date()), controller.bedrock(profile) == nil {
                 SubscriptionUsageView(usage: store.runtime.subscriptionUsage.usage(installation.provider, profile: profile.id))
                     .padding(.leading, 34)
             }

@@ -34,6 +34,14 @@ public enum FxInspection {
         return try FxProtocol.models(from: data, defaultModel: current.model)
     }
 
+    /// The selected team's Token Pass, from `fx credits --json`: no windows when the team has
+    /// none, nil when FX could not say. Only the balance and its reset are kept.
+    public static func tokenPass(executable: URL, environment: [String: String], at date: Date = Date()) -> SubscriptionUsage? {
+        guard let data = try? run(executable: executable, arguments: ["credits", "--json"], environment: environment),
+              let credits = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        return SubscriptionUsage.fxCredits(credits, at: date)
+    }
+
     /// `fx teams` has no machine-readable form. It lists the teams and asks for a
     /// number; with no answer it keeps the selected team.
     public static func teams(executable: URL, environment: [String: String]) throws -> [FxTeam] {

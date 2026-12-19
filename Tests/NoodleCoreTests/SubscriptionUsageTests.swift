@@ -122,6 +122,53 @@ final class SubscriptionUsageTests: XCTestCase {
         XCTAssertEqual(HarnessProvider.allCases.filter(SubscriptionUsage.isReported(by:)), [.codex, .claudeCode])
     }
 
+    // MARK: - FX
+
+    /// `fx credits --json` carries the Vercel team's Token Pass, null when the team has none.
+    func testFxCreditsReadTheTokenPassOnlyWhenTheTeamHasOne() throws {
+        let resets = Date(timeIntervalSince1970: 1_801_440_000)
+        let pass = try XCTUnwrap(SubscriptionUsage.fxCredits(["kind": "credits", "balance": 131.15, "used": 7283.8,
+            "token_pass": ["remaining": "12.34", "resets_at": "2027-02-01T00:00:00.000Z"]], at: now))
+        XCTAssertEqual(pass.updatedAt, now)
+        XCTAssertEqual(pass.windows, [SubscriptionUsageWindow(id: "token_pass", minutes: nil, usedPercent: nil, resetsAt: resets,
+                                                              name: "Token Pass", dollarsLeft: 12.34)])
+        let numbers = try XCTUnwrap(SubscriptionUsage.fxCredits(["kind": "credits",
+            "token_pass": ["remaining": 0, "resets_at": "2027-02-01T00:00:00Z"]], at: now))
+        XCTAssertEqual(numbers.windows.map(\.dollarsLeft), [0])
+        XCTAssertEqual(numbers.windows.map(\.resetsAt), [resets])
+        // The gateway could not read the balance just now.
+        let unread = try XCTUnwrap(SubscriptionUsage.fxCredits(["kind": "credits", "token_pass": ["remaining": NSNull()]], at: now))
+        XCTAssertEqual(unread.windows.map(\.dollarsLeft), [nil])
+        // No Token Pass: an empty reading, which replaces an earlier team's.
+        for none: Any? in [NSNull(), nil] {
+            var credits: [String: Any] = ["kind": "credits", "balance": 1]
+            credits["token_pass"] = none
+            XCTAssertEqual(SubscriptionUsage.fxCredits(credits, at: now)?.windows, [])
+        }
+        XCTAssertNil(SubscriptionUsage.fxCredits(["kind": "usage", "token_pass": ["remaining": "1"]], at: now))
+    }
+
+    /// FX goes on with the team's AI Gateway credits once its Token Pass runs out, so the
+    /// balance is money, never a share that could read as a used-up plan limit.
+    func testTokenPassNeverReadsAsAUsedUpLimit() throws {
+        let empty = try XCTUnwrap(SubscriptionUsage.fxCredits(["kind": "credits", "token_pass": ["remaining": "0"]], at: now))
+        XCTAssertEqual(empty.windows.map(\.usedPercent), [nil])
+    }
+
+    /// FX shows its Token Pass only for a team that has one, unlike the harnesses that always report plan limits.
+    func testSettingsShowsFxUsageOnlyWithATokenPass() {
+        let pass = SubscriptionUsage(windows: [SubscriptionUsageWindow(id: "token_pass", minutes: nil, usedPercent: nil,
+            resetsAt: now.addingTimeInterval(86_400), name: "Token Pass", dollarsLeft: 3)], updatedAt: now)
+        let lapsed = SubscriptionUsage(windows: [SubscriptionUsageWindow(id: "token_pass", minutes: nil, usedPercent: nil,
+            resetsAt: now.addingTimeInterval(-1), name: "Token Pass", dollarsLeft: 3)], updatedAt: now)
+        XCTAssertTrue(SubscriptionUsage.isShown(pass, for: .fx, at: now))
+        XCTAssertFalse(SubscriptionUsage.isShown(SubscriptionUsage(windows: [], updatedAt: now), for: .fx, at: now))
+        XCTAssertFalse(SubscriptionUsage.isShown(lapsed, for: .fx, at: now))
+        XCTAssertFalse(SubscriptionUsage.isShown(nil, for: .fx, at: now))
+        XCTAssertTrue(SubscriptionUsage.isShown(nil, for: .codex, at: now))
+        XCTAssertTrue(SubscriptionUsage.isShown(nil, for: .claudeCode, at: now))
+    }
+
     // MARK: - Settings text
 
     func testWindowsThatHaveResetAreNoLongerShown() {
@@ -145,6 +192,8 @@ final class SubscriptionUsageTests: XCTestCase {
         XCTAssertEqual(title(43_200), "30-day limit")
         XCTAssertEqual(title(90), "90-minute limit")
         XCTAssertEqual(title(nil), "Limit")
+        XCTAssertEqual(SubscriptionUsageFormat.title(SubscriptionUsageWindow(id: "token_pass", minutes: nil, usedPercent: nil,
+                                                                             resetsAt: nil, name: "Token Pass")), "Token Pass")
     }
 
     func testShareAndResetText() {
@@ -164,6 +213,25 @@ final class SubscriptionUsageTests: XCTestCase {
         XCTAssertEqual(detail(nil, in: 600), "Not available · Resets in 10 min")
         XCTAssertEqual(detail(nil, in: nil), "Not available")
         XCTAssertEqual(detail(7, in: -60), "7% used")
+
+        // A month away reads as a date, which a weekday alone would not pin down.
+        XCTAssertEqual(detail(5, in: 20 * 86_400), "5% used · Resets 4 Feb at 08:00")
+    }
+
+    func testTokenPassBalanceText() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        func detail(_ dollars: Double?, in seconds: TimeInterval) -> String {
+            SubscriptionUsageFormat.detail(SubscriptionUsageWindow(id: "token_pass", minutes: nil, usedPercent: nil,
+                resetsAt: now.addingTimeInterval(seconds), name: "Token Pass", dollarsLeft: dollars),
+                now: now, calendar: calendar, locale: Locale(identifier: "en_US"))
+        }
+        XCTAssertEqual(detail(12.344, in: 3 * 3_600), "$12.34 left · Resets in 3 h")
+        XCTAssertEqual(detail(0, in: 600), "$0.00 left · Resets in 10 min")
+        XCTAssertEqual(detail(nil, in: 600), "Not available · Resets in 10 min")
+        // No bar: the balance alone gives no share of the allowance.
+        XCTAssertNil(SubscriptionUsageFormat.fraction(SubscriptionUsageWindow(id: "token_pass", minutes: nil, usedPercent: nil,
+                                                                              resetsAt: nil, dollarsLeft: 5)))
     }
 
     func testBarFractionIsClampedAndAbsentWhenNotReported() {

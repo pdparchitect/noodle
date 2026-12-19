@@ -49,7 +49,7 @@ public final class HarnessAccountOperation {
                 connection.onAccountName = { name in
                     Task { @MainActor in if let name = HarnessAccountName.from(name) { onAccount?(name) } }
                 }
-                // Sent by a Codex account check before its reply.
+                // Sent by a Codex or FX account check before its reply.
                 connection.onAccountUsage = { data in
                     Task { @MainActor in
                         if let usage = try? JSONDecoder().decode(SubscriptionUsage.self, from: data) { onUsage?(usage) }

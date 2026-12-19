@@ -10,13 +10,20 @@ public struct SubscriptionUsageWindow: Codable, Hashable, Sendable, Identifiable
     /// Nil when the harness named the window without saying how much of it is used.
     public var usedPercent: Double?
     public var resetsAt: Date?
+    /// The harness's own title for the window, shown instead of one made from its length.
+    public var name: String?
+    /// US dollars left, for an allowance reported as money rather than as a share.
+    public var dollarsLeft: Double?
 
-    public init(id: String, minutes: Int?, model: String? = nil, usedPercent: Double?, resetsAt: Date?) {
+    public init(id: String, minutes: Int?, model: String? = nil, usedPercent: Double?, resetsAt: Date?,
+                name: String? = nil, dollarsLeft: Double? = nil) {
         self.id = id
         self.minutes = minutes
         self.model = model
         self.usedPercent = usedPercent
         self.resetsAt = resetsAt
+        self.name = name
+        self.dollarsLeft = dollarsLeft
     }
 }
 
@@ -39,6 +46,12 @@ public struct SubscriptionUsage: Codable, Hashable, Sendable {
     /// Whether `provider` reports plan limits at all, so Settings shows them only for its accounts.
     public static func isReported(by provider: HarnessProvider) -> Bool {
         provider == .codex || provider == .claudeCode
+    }
+
+    /// Whether Settings shows `usage` for an account of `provider`: always for a harness that
+    /// reports plan limits, otherwise only while there is something to show, as an FX team's Token Pass.
+    public static func isShown(_ usage: SubscriptionUsage?, for provider: HarnessProvider, at date: Date) -> Bool {
+        isReported(by: provider) || usage?.current(at: date).isEmpty == false
     }
 
     /// Whether a runtime message carries plan limits for `provider`.
@@ -91,6 +104,32 @@ public struct SubscriptionUsage: Codable, Hashable, Sendable {
     private static func isDefaultCodexBucket(_ snapshot: [String: Any]) -> Bool {
         guard let id = snapshot["limitId"] as? String else { return true }
         return id == "codex"
+    }
+
+    // MARK: - FX
+
+    /// `fx credits --json`. Its `token_pass` is the selected Vercel team's Token Pass, null
+    /// without one: `remaining` in US dollars, null while the gateway cannot read it, and
+    /// `resets_at`, when the billing period ends. A team without one reads as no windows,
+    /// replacing an earlier team's. The balance is kept as money, never as a share: once it
+    /// runs out FX goes on with the team's AI Gateway credits, so it must not read as a used-up limit.
+    public static func fxCredits(_ credits: [String: Any], at date: Date) -> SubscriptionUsage? {
+        guard credits["kind"] as? String == "credits" else { return nil }
+        guard let pass = credits["token_pass"] as? [String: Any] else { return SubscriptionUsage(windows: [], updatedAt: date) }
+        let remaining = (pass["remaining"] as? String).flatMap(Double.init) ?? number(pass["remaining"])
+        return SubscriptionUsage(windows: [SubscriptionUsageWindow(id: "token_pass", minutes: nil, usedPercent: nil,
+            resetsAt: timestamp(pass["resets_at"]), name: "Token Pass", dollarsLeft: remaining.flatMap { $0.isFinite ? $0 : nil })],
+            updatedAt: date)
+    }
+
+    /// An ISO 8601 time, as the gateway sends it, or Unix seconds.
+    private static func timestamp(_ value: Any?) -> Date? {
+        guard let text = value as? String else { return number(value).map(Date.init(timeIntervalSince1970:)) }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: text) { return date }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: text)
     }
 
     // MARK: - Claude Code
@@ -146,6 +185,7 @@ public enum SubscriptionUsageFormat {
     public static let notAvailable = "Not available"
 
     public static func title(_ window: SubscriptionUsageWindow) -> String {
+        if let name = window.name { return name }
         let length: String
         switch window.minutes {
         case nil: length = "Limit"
@@ -163,13 +203,16 @@ public enum SubscriptionUsageFormat {
         window.usedPercent.map { min(max($0 / 100, 0), 1) }
     }
 
-    public static func used(_ window: SubscriptionUsageWindow) -> String {
-        guard let percent = window.usedPercent else { return notAvailable }
+    public static func used(_ window: SubscriptionUsageWindow, locale: Locale = .current) -> String {
+        guard let percent = window.usedPercent else {
+            return window.dollarsLeft.map { "\($0.formatted(.currency(code: "USD").locale(locale))) left" } ?? notAvailable
+        }
         // A window can run a little past its cap; the bound only keeps a bad reading from overflowing Int.
         return "\(Int(min(max(percent, 0), 999).rounded()))% used"
     }
 
-    /// "Resets in 2 h 14 min" within a day, then the weekday and time, as "Resets Mon 09:00".
+    /// "Resets in 2 h 14 min" within a day, then the weekday and time, as "Resets Mon 09:00",
+    /// and from a week on the date, as "Resets 4 Feb at 09:00".
     public static func reset(_ window: SubscriptionUsageWindow, now: Date, calendar: Calendar = .current,
                              locale: Locale = .current) -> String? {
         guard let date = window.resetsAt, date > now else { return nil }
@@ -183,13 +226,13 @@ public enum SubscriptionUsageFormat {
         formatter.calendar = calendar
         formatter.timeZone = calendar.timeZone
         formatter.locale = locale
-        formatter.setLocalizedDateFormatFromTemplate("EEEjmm")
+        formatter.setLocalizedDateFormatFromTemplate(minutes < 7 * 24 * 60 ? "EEEjmm" : "dMMMjmm")
         return "Resets \(formatter.string(from: date))"
     }
 
     /// One line for a window: how much is used and when it resets.
     public static func detail(_ window: SubscriptionUsageWindow, now: Date, calendar: Calendar = .current,
                               locale: Locale = .current) -> String {
-        [used(window), reset(window, now: now, calendar: calendar, locale: locale)].compactMap { $0 }.joined(separator: " · ")
+        [used(window, locale: locale), reset(window, now: now, calendar: calendar, locale: locale)].compactMap { $0 }.joined(separator: " · ")
     }
 }

@@ -166,6 +166,24 @@ final class FxInspectionTests: XCTestCase {
         XCTAssertThrowsError(try FxInspection.status(executable: root.appendingPathComponent("missing"), environment: [:]))
     }
 
+    func testTokenPassComesFromCreditsAndFailuresSayNothing() throws {
+        let executable = try fixture(#"""
+        [ "$*" = 'credits --json' ] || exit 41
+        if read -r input; then exit 42; fi
+        printf '%s' "$CREDITS"
+        exit "${CODE:-0}"
+        """#)
+        let pass = FxInspection.tokenPass(executable: executable, environment: [
+            "CREDITS": #"{"kind":"credits","balance":1.5,"used":2,"plan":null,"token_pass":{"remaining":"7.50","resets_at":"2027-01-31T18:40:00Z"}}"#])
+        XCTAssertEqual(pass?.windows.map(\.dollarsLeft), [7.5])
+        let none = FxInspection.tokenPass(executable: executable, environment: [
+            "CREDITS": #"{"kind":"credits","balance":1.5,"used":2,"plan":null,"token_pass":null}"#])
+        XCTAssertEqual(none?.windows, [])
+        XCTAssertNil(FxInspection.tokenPass(executable: executable, environment: ["CREDITS": "[credits] no data returned by gateway"]))
+        XCTAssertNil(FxInspection.tokenPass(executable: executable, environment: [
+            "CREDITS": #"{"kind":"credits","token_pass":null}"#, "CODE": "1"]))
+    }
+
     private func fixture(_ body: String) throws -> URL {
         let executable = root.appendingPathComponent("fx-fixture")
         try Data(("#!/bin/sh\n" + body + "\n").utf8).write(to: executable)

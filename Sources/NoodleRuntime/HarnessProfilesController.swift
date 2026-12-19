@@ -270,8 +270,8 @@ public final class HarnessProfilesController {
         let provider = accountProvider(profile)
         let id = profile.id
         let isCurrent = { [weak self] in self?.statusChecks[id] == token || self?.operations[id]?.id == token }
-        HarnessProfileAccounts.codex(provider)?.onUsage = { [weak usage = self.subscriptionUsage] in
-            if isCurrent() { usage?.record($0, provider: .codex, profile: id) }
+        HarnessProfileAccounts.usageReporting(provider)?.onUsage = { [weak usage = self.subscriptionUsage] in
+            if isCurrent() { usage?.record($0, provider: profile.provider, profile: id) }
         }
         reportedAccounts[id] = nil
         provider?.onAccount = { [weak self] name in
@@ -297,10 +297,10 @@ public final class HarnessProfilesController {
         }
     }
 
-    /// Codex's own account check inside a login's setup, which also reads its plan limits.
-    static func codex(_ setup: Any?) -> CodexAccountProvider? {
+    /// The account check inside a login's setup that also reads its plan limits: Codex's, or FX's Token Pass.
+    static func usageReporting(_ setup: Any?) -> (any HarnessUsageReporting)? {
         let account = (setup as? DefaultLoginSetupProvider)?.account ?? setup
-        return ((account as? BedrockOrVendorAccount)?.vendor ?? account) as? CodexAccountProvider
+        return ((account as? BedrockOrVendorAccount)?.vendor ?? account) as? any HarnessUsageReporting
     }
 
     /// Removes a login: a Bedrock sign-in here, a vendor's through the Agent Host, which signed it in.
@@ -395,7 +395,12 @@ public final class HarnessProfilesController {
                 onChallenge: @escaping @MainActor (HarnessSignInChallenge) -> Void) async throws -> HarnessAuthenticationStatus
 }
 
-extension CodexAccountProvider: HarnessProfileAccount {}
+extension CodexAccountProvider: HarnessProfileAccount, HarnessUsageReporting {}
+
+/// An account check that can read the account's plan limits too.
+@MainActor protocol HarnessUsageReporting: AnyObject {
+    var onUsage: (@MainActor (SubscriptionUsage) -> Void)? { get set }
+}
 
 /// A harness that can also reach its models through Amazon Bedrock: the profile's record says which login is
 /// checked and signed in, read each time since the person can switch it while the app runs.
@@ -431,9 +436,10 @@ extension CodexAccountProvider: HarnessProfileAccount {}
 /// Grok Build, Muse Code, Claude Code, FX, Copilot and Devin sign in through the Agent Host, which
 /// resolves the profile's folder itself and runs the harness's own login.
 /// Antigravity and OpenCode have no such login: the host only checks the profile.
-@MainActor private final class HostProfileSetupProvider: HarnessProfileAccount {
+@MainActor private final class HostProfileSetupProvider: HarnessProfileAccount, HarnessUsageReporting {
     private let profile: HarnessProfile
     var onAccount: (@MainActor (String) -> Void)?
+    var onUsage: (@MainActor (SubscriptionUsage) -> Void)?
     init(profile: HarnessProfile) { self.profile = profile }
 
     func status(for installation: HarnessInstallation) async throws -> HarnessAuthenticationStatus {
@@ -450,6 +456,6 @@ extension CodexAccountProvider: HarnessProfileAccount {}
         }
         return try await HarnessAccountOperation().run(executablePath: path, signIn: signIn, provider: profile.provider,
                                                        profile: profile.id, onChallenge: onChallenge,
-                                                       onAccount: onAccount)
+                                                       onUsage: onUsage, onAccount: onAccount)
     }
 }

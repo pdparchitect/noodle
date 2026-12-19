@@ -193,8 +193,9 @@ public struct HarnessInstallationRow: View {
                                 FxTeamMenu(teams: fxTeams.teams[defaultLogin.id] ?? [], busy: fxTeams.busy.contains(defaultLogin.id)) { team in
                                     fxTeams.select(team, profile: defaultLogin.id, executablePath: path) { [store, defaultLogin] in
                                         store.restartAgents(signedInWith: defaultLogin)
-                                        // The model list comes from the Default login.
+                                        // The model list comes from the Default login, and the team's Token Pass.
                                         store.runtime.refreshCapabilities()
+                                        Task { await setup.refresh([liveInstallation ?? installation]) }
                                     }
                                 }
                             }
@@ -226,7 +227,8 @@ public struct HarnessInstallationRow: View {
                 if installation.isAvailable {
                     versionDetails
                 }
-                if installation.isAvailable, setup.authentication[id] == .authenticated, SubscriptionUsage.isReported(by: id),
+                if installation.isAvailable, setup.authentication[id] == .authenticated,
+                   SubscriptionUsage.isShown(store.runtime.subscriptionUsage.usage(id, profile: nil), for: id, at: Date()),
                    defaultBedrock == nil {
                     SubscriptionUsageView(usage: store.runtime.subscriptionUsage.usage(id, profile: nil))
                 }

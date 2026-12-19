@@ -37,8 +37,10 @@ public final class HarnessSetupController {
     /// Where the default login's plan limits go when a sign-in check reads them.
     @ObservationIgnored public var subscriptionUsage: SubscriptionUsageStore? {
         didSet {
-            HarnessProfileAccounts.codex(providers[.codex])?.onUsage = { [weak usage = self.subscriptionUsage] in
-                usage?.record($0, provider: .codex, profile: nil)
+            for provider in [HarnessProvider.codex, .fx] {
+                HarnessProfileAccounts.usageReporting(providers[provider])?.onUsage = { [weak usage = self.subscriptionUsage] in
+                    usage?.record($0, provider: provider, profile: nil)
+                }
             }
         }
     }

@@ -99,7 +99,7 @@ public enum AgentHostIdentity {
     func receive(_ data: Data, isError: Bool)
     func terminated(_ status: Int32)
     func signInChallenge(_ url: String, code: String)
-    /// A Codex account check read the account's plan limits: a JSON-encoded SubscriptionUsage.
+    /// A Codex or FX account check read the account's plan limits: a JSON-encoded SubscriptionUsage.
     func accountUsage(_ data: Data)
     /// An account check read the signed-in account's email address or name.
     func accountName(_ name: String)
@@ -170,7 +170,7 @@ public protocol AgentHostClient: AnyObject {
     func receive(_ data: Data, isError: Bool)
     func terminated(_ status: Int32)
     func signInChallenge(_ url: String, code: String)
-    /// A Codex account check read the account's plan limits: a JSON-encoded SubscriptionUsage.
+    /// A Codex or FX account check read the account's plan limits: a JSON-encoded SubscriptionUsage.
     func accountUsage(_ data: Data)
     /// An account check read the signed-in account's email address or name.
     func accountName(_ name: String)
