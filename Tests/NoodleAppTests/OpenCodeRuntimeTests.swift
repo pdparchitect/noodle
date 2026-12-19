@@ -2,6 +2,7 @@ import Foundation
 import NoodleCore
 import XCTest
 @testable import Noodle
+@testable import NoodleRuntime
 
 @MainActor final class OpenCodeRuntimeTests: XCTestCase {
     func testBrokenProviderOutputReportsCauseAndPreservesSessionAndUnfinishedWork() async throws {
@@ -89,5 +90,71 @@ import XCTest
         try await f.wait { wire.count("session/prompt") == 2 }
         try wire.reply("session/prompt", result: ["stopReason": "end_turn"])
         try await f.wait { runtime.canReceiveHeartbeat }
+    }
+}
+
+/// OpenCode signs a login in here, through the server the Agent Host runs for it.
+@MainActor final class OpenCodeSignInFlowTests: XCTestCase {
+    private let server = OpenCodeSignInServer(url: URL(string: "http://127.0.0.1:50999")!, password: "p")
+
+    func testAKeySignsInAndTheServerEndsWithTheSheet() async throws {
+        let transport = SignInTransport([
+            #"{"data":[{"id":"poe","name":"Poe","methods":[{"type":"key"}],"connections":[]}]}"#, "",
+        ])
+        var stops = 0
+        let flow = OpenCodeSignInFlow(profile: UUID(), executablePath: "/opencode", transport: transport) { [server] in
+            (server, { stops += 1 })
+        }
+        flow.load()
+        try await waitUntil { flow.phase == .choosing }
+        XCTAssertEqual(flow.integrations.map(\.id), ["poe"])
+        let poe = try XCTUnwrap(flow.integrations.first)
+        flow.connect(poe, method: try XCTUnwrap(poe.methods.first), key: " sk-1 ", answers: [:]) { _ in XCTFail("A key opens no page") }
+        try await waitUntil { flow.phase == .signedIn }
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: transport.requests.last?.httpBody ?? Data()) as? [String: Any])
+        XCTAssertEqual(body["key"] as? String, "sk-1")
+        flow.close()
+        XCTAssertEqual(stops, 1)
+    }
+
+    func testABrowserSignInOpensItsPageAndWaits() async throws {
+        let transport = SignInTransport([
+            #"{"data":[{"id":"opencode","name":"OpenCode","methods":[{"id":"device","type":"oauth","label":"OpenCode account"}],"connections":[]}]}"#,
+            #"{"data":{"attemptID":"con_1","url":"https://example.com/device","instructions":"Enter code: AB","mode":"auto","time":{"created":1,"expires":2}}}"#,
+            #"{"data":{"status":"complete","time":{"created":1,"expires":2}}}"#,
+        ])
+        let flow = OpenCodeSignInFlow(profile: UUID(), executablePath: "/opencode", transport: transport) { [server] in (server, {}) }
+        flow.load()
+        try await waitUntil { flow.phase == .choosing }
+        let account = try XCTUnwrap(flow.integrations.first)
+        var opened: [URL] = []
+        flow.connect(account, method: try XCTUnwrap(account.methods.first), key: "", answers: [:]) { opened.append($0) }
+        try await waitUntil { flow.phase == .signedIn }
+        XCTAssertEqual(opened, [URL(string: "https://example.com/device")!])
+    }
+
+    func testAServerThatDoesNotStartOffersTerminal() async throws {
+        let flow = OpenCodeSignInFlow(profile: UUID(), executablePath: "/opencode", transport: SignInTransport([])) {
+            throw HarnessSetupError("OpenCode could not start its sign-in.")
+        }
+        flow.load()
+        try await waitUntil { flow.phase != .loading }
+        XCTAssertEqual(flow.phase, .unavailable("OpenCode could not start its sign-in."))
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(condition())
+    }
+}
+
+private final class SignInTransport: RemoteTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var replies: [String]
+    private(set) var requests: [URLRequest] = []
+    init(_ replies: [String]) { self.replies = replies }
+    func send(_ request: URLRequest) async throws -> RemoteHTTPResponse {
+        let body = lock.withLock { requests.append(request); return replies.isEmpty ? "" : replies.removeFirst() }
+        return RemoteHTTPResponse(status: body.isEmpty ? 204 : 200, headers: [:], lines: AsyncThrowingStream { $0.yield(body); $0.finish() })
     }
 }

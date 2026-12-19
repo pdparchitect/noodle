@@ -114,6 +114,7 @@ public struct HarnessInstallationRow: View {
     @State private var showsAgentIssues = false
     @State private var confirmsSignOut = false
     @State private var setsUpBedrock = false
+    @State private var signsInToOpenCode = false
     @State private var bedrockError: String?
     @State private var fxTeams = FxTeams()
     @Environment(\.openURL) private var openURL
@@ -292,6 +293,13 @@ public struct HarnessInstallationRow: View {
         .sheet(isPresented: $setsUpBedrock) {
             BedrockLoginSheet(profile: defaultLogin, current: defaultBedrock) { useBedrock($0) }
         }
+        .sheet(isPresented: $signsInToOpenCode) {
+            if let live = liveInstallation, let path = live.executablePath {
+                OpenCodeSignInSheet(profile: defaultLogin.id, executablePath: path,
+                                    signedIn: { Task { await setup.signedInElsewhere(live) } },
+                                    useTerminal: { setup.signIn(live) })
+            }
+        }
         .modifier(AgentKickConfirmation(store: store, request: $kickRequest))
         .modifier(NewSessionConfirmation(store: store, agent: $newSessionAgent))
         .alert("Sign Out of \(id.displayName)?", isPresented: $confirmsSignOut) {
@@ -322,7 +330,13 @@ public struct HarnessInstallationRow: View {
     /// A Bedrock login still without its account and role finishes in its sheet.
     private func signInDefault() {
         if defaultBedrock?.isComplete == false { setsUpBedrock = true; return }
-        if let liveInstallation, liveInstallation.isAvailable { setup.signIn(liveInstallation) }
+        guard let liveInstallation, liveInstallation.isAvailable else { return }
+        // OpenCode signs in through its own server, in a sheet. Its login's folders were made by the check that showed this link.
+        if id == .openCode, defaultBedrock == nil {
+            signsInToOpenCode = true
+        } else {
+            setup.signIn(liveInstallation)
+        }
     }
 
     /// Whether the person can choose which copy of the harness runs.

@@ -219,6 +219,15 @@ public final class HarnessSetupController {
         return status != .unauthenticated
     }
 
+    /// A sign-in finished in its own sheet, as OpenCode's does: the login is checked again,
+    /// and the bots waiting for it are retried.
+    public func signedInElsewhere(_ installation: HarnessInstallation) async {
+        terminalSignIns[installation.provider] = nil
+        errors[installation.provider] = nil
+        retireStatusCheck(installation.provider)
+        if await signedIn(installation) == true { onSignedIn?(installation.provider) }
+    }
+
     public func signIn(_ installation: HarnessInstallation) {
         let id = installation.provider
         guard operations[id] == nil, let provider = providers[id] else { return }

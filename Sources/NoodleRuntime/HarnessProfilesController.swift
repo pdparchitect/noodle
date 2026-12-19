@@ -219,6 +219,14 @@ public final class HarnessProfilesController {
         return status
     }
 
+    /// A sign-in finished in its own sheet, as OpenCode's does: the login is checked again,
+    /// and the bots waiting for it are retried.
+    public func signedInElsewhere(_ profile: HarnessProfile, installation: HarnessInstallation) async {
+        terminalSignIns[profile.id] = nil
+        errors[profile.id] = nil
+        if await signedIn(profile.id, installation: installation) == true { onSignedIn?(profile.id) }
+    }
+
     public func signIn(_ profile: HarnessProfile, installation: HarnessInstallation) {
         guard operations[profile.id] == nil, installation.isAvailable, installation.provider == profile.provider else { return }
         let id = profile.id, token = UUID()

@@ -333,6 +333,8 @@ private final class HostSession: NSObject, AgentHostService {
     private var egress: HarnessEgressProxy?
     private var accountProcess: Process?
     private var devinSignIn: DevinSignIn?
+    /// OpenCode's server while the app signs a login in through it; it exits once its input closes.
+    private var openCodeSignIn: (process: Process, input: Pipe)?
     private var codexAccount: Task<Void, Never>?
     private var input: ProcessInputWriter?
     private var stopping = false
@@ -565,6 +567,7 @@ private final class HostSession: NSObject, AgentHostService {
             self.accountProcess = nil
             self.devinSignIn?.cancel()
             self.devinSignIn = nil
+            self.endOpenCodeSignIn()
             self.codexAccount?.cancel()
             self.codexAccount = nil
             self.loginText = ""
@@ -959,6 +962,66 @@ private final class HostSession: NSObject, AgentHostService {
     }
 
     private var accountEnvironment: [String: String] { HostPaths.accountEnvironment }
+
+    /// Only an OpenCode profile's own login, under a password made here; the server answers on this computer only,
+    /// opens no pages itself, and is ended after twenty minutes if the app has not ended it first.
+    func startOpenCodeSignIn(profileID: String, executablePath: String, withReply reply: @escaping (Data?, String?) -> Void) {
+        queue.async { [self] in
+            do {
+                let account = try self.profileAccount(profileID, executablePath: executablePath)
+                guard account.provider == .openCode else { throw HostError("Only OpenCode signs in through its own server.") }
+                self.endOpenCodeSignIn()
+                let password = (0..<2).map { _ in UUID().uuidString.replacingOccurrences(of: "-", with: "") }.joined()
+                let process = Process(), input = Pipe(), output = Pipe()
+                BrowserlessLaunch.configure(process, executable: account.executable, arguments: OpenCodeSignInServer.arguments)
+                process.environment = OpenCodeSignInServer.environment(password: password, over: account.environment)
+                process.currentDirectoryURL = FileManager.default.temporaryDirectory
+                process.standardInput = input
+                process.standardOutput = output
+                process.standardError = FileHandle.nullDevice
+                try process.run()
+                self.openCodeSignIn = (process, input)
+                var answered = false
+                let answer: (OpenCodeSignInServer?) -> Void = { server in
+                    self.queue.async {
+                        guard !answered else { return }
+                        answered = true
+                        guard let server, let data = try? JSONEncoder().encode(server) else {
+                            if self.openCodeSignIn?.process === process { self.endOpenCodeSignIn() }
+                            return reply(nil, "OpenCode could not start its sign-in.")
+                        }
+                        reply(data, nil)
+                    }
+                }
+                DispatchQueue.global().async {
+                    let reader = output.fileHandleForReading
+                    var line = Data()
+                    while line.count < 4_096 {
+                        let byte = reader.readData(ofLength: 1)
+                        if byte.isEmpty || byte == Data([10]) { break }
+                        line.append(byte)
+                    }
+                    answer(OpenCodeSignInServer.listening(String(decoding: line, as: UTF8.self), password: password))
+                    // Whatever else it prints is read and dropped, so it never waits on a full pipe.
+                    while !reader.readData(ofLength: 65_536).isEmpty {}
+                }
+                self.queue.asyncAfter(deadline: .now() + 30) { answer(nil) }
+                self.queue.asyncAfter(deadline: .now() + 1_200) {
+                    if self.openCodeSignIn?.process === process { self.endOpenCodeSignIn() }
+                }
+            } catch { reply(nil, error.localizedDescription) }
+        }
+    }
+
+    func stopOpenCodeSignIn() { queue.async { self.endOpenCodeSignIn() } }
+
+    /// Closing its input ends the server; one that does not end in two seconds is terminated.
+    private func endOpenCodeSignIn() {
+        guard let (process, input) = openCodeSignIn else { return }
+        openCodeSignIn = nil
+        try? input.fileHandleForWriting.close()
+        queue.asyncAfter(deadline: .now() + 2) { if process.isRunning { process.terminate() } }
+    }
 
     func fxModels(profileID: String?, executablePath: String, withReply reply: @escaping (Data?, String?) -> Void) {
         queue.async {

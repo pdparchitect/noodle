@@ -344,7 +344,7 @@ public final class ACPAgentProcess: AgentRuntimeProcess {
         }
         if let error = object["error"] as? [String: Any] {
             if provider == .openCode, error["code"] as? Int == -32000 {
-                pause("OpenCode needs you to sign in. Run opencode auth login in Terminal, then retry.", failure: .authenticationRequired)
+                pause("OpenCode needs you to sign in. Open Harness settings and sign in, then retry.", failure: .authenticationRequired)
                 return
             }
             if provider == .openCode, case .load = purpose, let sessionID,

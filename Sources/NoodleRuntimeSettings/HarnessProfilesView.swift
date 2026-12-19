@@ -13,6 +13,7 @@ public struct HarnessProfilesView: View {
     @State private var deleting: HarnessProfile?
     @State private var signingOut: HarnessProfile?
     @State private var bedrockSetup: HarnessProfile?
+    @State private var openCodeSignIn: HarnessProfile?
     /// The profile whose sign-in popover is open.
     @State private var showsSignIn: UUID?
     @State private var error: String?
@@ -87,6 +88,13 @@ public struct HarnessProfilesView: View {
         .sheet(item: $bedrockSetup) { profile in
             BedrockLoginSheet(profile: profile, current: controller.bedrock(profile)) { useBedrock($0, for: profile) }
         }
+        .sheet(item: $openCodeSignIn) { profile in
+            if let path = installation.executablePath {
+                OpenCodeSignInSheet(profile: profile.id, executablePath: path,
+                                    signedIn: { Task { await controller.signedInElsewhere(profile, installation: installation) } },
+                                    useTerminal: { controller.signIn(profile, installation: installation) })
+            }
+        }
         .alert(namingTitle, isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
             TextField("Profile name", text: $name)
             Button("Cancel", role: .cancel) {}
@@ -110,6 +118,12 @@ public struct HarnessProfilesView: View {
         } message: { _ in
             Text("Bots that use this profile pause until you sign in again.")
         }
+    }
+
+    /// OpenCode signs in through its own server, in a sheet; Bedrock and every other harness sign in here.
+    private func signIn(_ profile: HarnessProfile) {
+        if profile.provider == .openCode, controller.bedrock(profile) == nil, installation.isAvailable { openCodeSignIn = profile }
+        else { controller.signIn(profile, installation: installation) }
     }
 
     /// FX logins whose Vercel team can be read: those signed in.
@@ -140,7 +154,7 @@ public struct HarnessProfilesView: View {
                     Button("Sign In…") {
                         // A Bedrock login still without its account and role finishes in its sheet.
                         if controller.bedrock(profile)?.isComplete == false { bedrockSetup = profile }
-                        else { controller.signIn(profile, installation: installation) }
+                        else { signIn(profile) }
                     }
                 }
                 Menu {
@@ -161,7 +175,7 @@ public struct HarnessProfilesView: View {
                     }
                     if controller.activity[profile.id] == nil, controller.authentication[profile.id] == .authenticated, !waitingForSignIn {
                         // A login can be revoked on the server while still reading as signed in here.
-                        Button("Sign In Again…") { controller.signIn(profile, installation: installation) }
+                        Button("Sign In Again…") { signIn(profile) }
                     }
                     Button("Rename…") { name = profile.displayName; naming = .rename(profile) }
                     Button("Delete", role: .destructive) { deleting = profile }
@@ -207,7 +221,7 @@ public struct HarnessProfilesView: View {
                 HarnessSignInSection(menu: menu, name: profile.displayName, isDefault: false) { action in
                     showsSignIn = nil
                     switch action {
-                    case .signIn, .signInAgain: controller.signIn(profile, installation: installation)
+                    case .signIn, .signInAgain: signIn(profile)
                     case .signOut: signingOut = profile
                     }
                 }

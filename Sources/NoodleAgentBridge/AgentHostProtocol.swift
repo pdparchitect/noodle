@@ -82,6 +82,10 @@ public enum AgentHostIdentity {
     func fxTeams(profileID: String, executablePath: String, selecting slug: String?,
                  withReply reply: @escaping (Data?, String?) -> Void)
     func codexModels(executablePath: String, withReply reply: @escaping (Data?, String?) -> Void)
+    /// Starts OpenCode's own server for an OpenCode profile's login, for this connection only; replies with a
+    /// JSON-encoded OpenCodeSignInServer. It ends with the connection, or when stopped.
+    func startOpenCodeSignIn(profileID: String, executablePath: String, withReply reply: @escaping (Data?, String?) -> Void)
+    func stopOpenCodeSignIn()
     func inspectGrok(withReply reply: @escaping (Data?, String?) -> Void)
     func inspectOpenCode(withReply reply: @escaping (Data?, String?) -> Void)
     func inspectMuse(withReply reply: @escaping (Data?, String?) -> Void)
@@ -153,6 +157,10 @@ public protocol AgentHostService: AnyObject {
     func fxTeams(profileID: String, executablePath: String, selecting slug: String?,
                  withReply reply: @escaping (Data?, String?) -> Void)
     func codexModels(executablePath: String, withReply reply: @escaping (Data?, String?) -> Void)
+    /// Starts OpenCode's own server for an OpenCode profile's login, for this connection only; replies with a
+    /// JSON-encoded OpenCodeSignInServer. It ends with the connection, or when stopped.
+    func startOpenCodeSignIn(profileID: String, executablePath: String, withReply reply: @escaping (Data?, String?) -> Void)
+    func stopOpenCodeSignIn()
     func inspectGrok(withReply reply: @escaping (Data?, String?) -> Void)
     func inspectOpenCode(withReply reply: @escaping (Data?, String?) -> Void)
     func inspectMuse(withReply reply: @escaping (Data?, String?) -> Void)

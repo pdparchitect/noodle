@@ -155,7 +155,7 @@ import XCTest
         XCTAssertEqual(HarnessHostInspection(try openCode(nil, authenticated: true)).capabilityError,
             "OpenCode is not installed")
         XCTAssertEqual(HarnessHostInspection(try openCode("/opencode", authenticated: false)).capabilityError,
-            "Run opencode auth login in Terminal, then check again.")
+            "Sign in to OpenCode in Settings → Harness.")
         XCTAssertNil(HarnessHostInspection(try openCode("/opencode", authenticated: false, models: [model("free")])).capabilityError)
         XCTAssertNil(HarnessHostInspection(try openCode("/opencode", authenticated: true)).capabilityError)
 

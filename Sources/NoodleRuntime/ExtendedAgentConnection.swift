@@ -178,6 +178,10 @@ public final class ExtendedAgentConnection: NSObject, AgentHostClient {
         proxy(failure: { reply(nil, $0) })?.fxTeams(profileID: profile.uuidString, executablePath: executablePath,
                                                     selecting: slug, withReply: reply)
     }
+    func startOpenCodeSignIn(profile: UUID, executablePath: String, reply: @escaping (Data?, String?) -> Void) {
+        proxy(failure: { reply(nil, $0) })?.startOpenCodeSignIn(profileID: profile.uuidString, executablePath: executablePath, withReply: reply)
+    }
+    func stopOpenCodeSignIn() { proxy(failure: { _ in })?.stopOpenCodeSignIn() }
     func codexModels(executablePath: String, reply: @escaping (Data?, String?) -> Void) {
         proxy(failure: { reply(nil, $0) })?.codexModels(executablePath: executablePath, withReply: reply)
     }

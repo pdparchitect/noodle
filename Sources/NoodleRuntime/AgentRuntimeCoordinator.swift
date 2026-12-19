@@ -36,7 +36,7 @@ public struct HarnessHostInspection {
 
     init(_ result: OpenCodeInspectionResult) {
         self.init(executablePath: result.executablePath, models: result.models,
-            capabilityError: result.executablePath == nil ? "OpenCode is not installed" : (result.authenticated || !result.models.isEmpty ? nil : "Run opencode auth login in Terminal, then check again."))
+            capabilityError: result.executablePath == nil ? "OpenCode is not installed" : (result.authenticated || !result.models.isEmpty ? nil : "Sign in to OpenCode in Settings → Harness."))
     }
 
     init(_ result: MuseInspectionResult) {
