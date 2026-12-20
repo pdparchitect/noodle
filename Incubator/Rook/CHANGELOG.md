@@ -4,6 +4,7 @@
 
 ### Added
 
+- **Settings → Hub** lets your phone and other Macs join Rook as they would a Noodle Hub and talk to its agents, groups and Missions from Noodle. **Share** shows them everything or only what you choose, chosen with **Choose…** in Settings or **Share With My Devices** in a conversation’s menu; sharing a group shares its agents too. Tools and computers stay managed in Rook.
 - Command Palette (⌘K, changeable in Settings → Keybindings) switches to any Mission, group, agent or computer and runs commands, such as Edit, Show Graph, Close Mission, Archive, Delete, or Start and Stop for a computer, on the one you're in. Start with > for commands only, @ for agents, # for groups and Missions or ! for computers.
 - The Usage window can group by **Profile**, breaking usage down by each harness login, the Default one included, and counting a temporary fallback login apart. Usage from before this version shows as Earlier Records.
 - A Claude Code profile, the Default one included, can sign in with Amazon Bedrock instead of a Claude subscription. Choose **Sign In With → Amazon Bedrock** in the profile’s actions, enter your AWS access portal link, sign in in the browser, then pick the account and role. Agents on the profile restart on Bedrock.

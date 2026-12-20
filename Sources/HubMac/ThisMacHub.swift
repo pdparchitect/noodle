@@ -2,7 +2,6 @@ import CryptoKit
 import Foundation
 import HubCore
 import HubLink
-import HubMac
 import NoodleCore
 import NoodleToolConnections
 import NoodleRuntime
@@ -10,34 +9,35 @@ import Observation
 
 /// This Mac serving its owner's devices, while they have it switched on in Settings > Hub: a
 /// phone or another Mac joined to it talks to the bots here as it would a Noodle Hub's. The Mac
-/// stays awake meanwhile, since a sleeping Mac answers nobody.
-@MainActor @Observable final class ThisMacHub {
-    private(set) var hub: PersonalHub?
-    var isOn: Bool { hub != nil }
+/// stays awake meanwhile, since a sleeping Mac answers nobody. Every app that keeps bots on the
+/// Mac serves its own this way.
+@MainActor @Observable public final class ThisMacHub {
+    public private(set) var hub: PersonalHub?
+    public var isOn: Bool { hub != nil }
     /// Its key, once it has served its owner's devices, who name this Mac's bots and groups by it; so do spaces.
-    var key: String? = ThisMacHub.savedKey()
-    /// Noodle's image models and grants, which the owner's devices change for its bots.
-    @ObservationIgnored var imageGeneration: ImageGenerationController?
-    /// Runs after a device made, changed or deleted a bot, so Noodle reloads its bots.
-    @ObservationIgnored var onBotsEdited: (() -> Void)?
-    /// Runs after a device changed tools, computers or browsers, so Noodle reads them again.
-    @ObservationIgnored var onToolsEdited: (() -> Void)?
+    public var key: String? = ThisMacHub.savedKey()
+    /// The image models and grants, which the owner's devices change for its bots.
+    @ObservationIgnored public var imageGeneration: ImageGenerationController?
+    /// Runs after a device made, changed or deleted a bot, so the app reloads its bots.
+    @ObservationIgnored public var onBotsEdited: (() -> Void)?
+    /// Runs after a device changed tools, computers or browsers, so the app reads them again.
+    @ObservationIgnored public var onToolsEdited: (() -> Void)?
     /// Runs when the owner read a conversation further on one of their devices.
-    @ObservationIgnored var onRead: ((_ conversationID: UUID, _ upTo: Date) -> Void)?
+    @ObservationIgnored public var onRead: ((_ conversationID: UUID, _ upTo: Date) -> Void)?
     /// Runs when a device changed a conversation's background.
-    @ObservationIgnored var onBackgroundChanged: ((_ conversationID: UUID) -> Void)?
+    @ObservationIgnored public var onBackgroundChanged: ((_ conversationID: UUID) -> Void)?
     /// Runs when the owner pinned or unpinned on one of their devices.
-    @ObservationIgnored var onPinsEdited: (() -> Void)?
+    @ObservationIgnored public var onPinsEdited: (() -> Void)?
     /// Runs when the owner muted or unmuted a group on one of their devices.
-    @ObservationIgnored var onNotificationsEdited: (() -> Void)?
+    @ObservationIgnored public var onNotificationsEdited: (() -> Void)?
     /// A bot here's sharing on the Hubs this Mac joined, and sharing it on one, for the owner's phone.
-    @ObservationIgnored var hubSharing: ((UUID) async throws -> [LinkHubSharing])?
-    @ObservationIgnored var shareOnHub: ((UUID, String, [UUID]) async throws -> [LinkHubSharing])?
+    @ObservationIgnored public var hubSharing: ((UUID) async throws -> [LinkHubSharing])?
+    @ObservationIgnored public var shareOnHub: ((UUID, String, [UUID]) async throws -> [LinkHubSharing])?
     /// Runs when a call from a bot here stopped ringing on the owner's devices: answered or declined on
     /// one, or not answered in time.
-    @ObservationIgnored var onCallStopped: ((_ id: UUID) -> Void)?
+    @ObservationIgnored public var onCallStopped: ((_ id: UUID) -> Void)?
     /// Carries out the owner's decision, made on one of their devices, on a call a bot here holds.
-    @ObservationIgnored var decideApproval: ((_ approval: UUID, _ agent: UUID, _ approve: Bool) async throws -> AgentApproval)?
+    @ObservationIgnored public var decideApproval: ((_ approval: UUID, _ agent: UUID, _ approve: Bool) async throws -> AgentApproval)?
 
     @ObservationIgnored private let repository: WorkspaceRepository
     @ObservationIgnored private let runtime: AgentRuntimeCoordinator
@@ -46,55 +46,84 @@ import Observation
     @ObservationIgnored private let service: ToolConnectionService
     @ObservationIgnored private var awake: NSObjectProtocol?
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let name: String
+    @ObservationIgnored private let devicesManageTools: Bool
+    @ObservationIgnored private let sharing: HubSharing
+    /// Conversations devices never see, such as Pion's Investigations.
+    @ObservationIgnored public var isKeptOff: (UUID) -> Bool = { _ in false }
     private static let enabledKey = "ThisMacHubEnabled"
 
     /// Where it keeps its key and devices, and where devices reach it.
-    struct Placement {
-        var directory = ThisMacHub.directory
-        /// The port this build listens on; nil for its usual one.
-        var port: UInt16? = (Bundle.main.object(forInfoDictionaryKey: "NoodlePersonalHubPort") as? String).flatMap(UInt16.init)
+    public struct Placement {
+        public var directory: URL
+        /// The port this build listens on, from its Info.plist; nil for Noodle's usual one.
+        public var port: UInt16?
         /// As a Noodle Hub does: the router forwards the port, for devices away from home.
-        var router: (any RouterPortMapper)? = SystemRouterPortMapper()
-        var localEndpoints: (UInt16) -> [LinkEndpoint] = LinkEndpoint.local(port:)
+        public var router: (any RouterPortMapper)?
+        public var localEndpoints: (UInt16) -> [LinkEndpoint]
+
+        public init(directory: URL = ThisMacHub.directory,
+                    port: UInt16? = (Bundle.main.object(forInfoDictionaryKey: "NoodlePersonalHubPort") as? String).flatMap(UInt16.init),
+                    router: (any RouterPortMapper)? = SystemRouterPortMapper(),
+                    localEndpoints: @escaping (UInt16) -> [LinkEndpoint] = LinkEndpoint.local(port:)) {
+            self.directory = directory
+            self.port = port
+            self.router = router
+            self.localEndpoints = localEndpoints
+        }
     }
     /// The Mac's own, unless a test gives another before switching it on.
-    @ObservationIgnored var placement = Placement()
+    @ObservationIgnored public var placement = Placement()
 
-    init(repository: WorkspaceRepository, runtime: AgentRuntimeCoordinator, applets: AppletController,
-         profiles: HarnessProfilesController, service: ToolConnectionService, defaults: UserDefaults = .standard) {
+    /// `name` is what devices call it, the Mac's own name unless given. Without `devicesManageTools`, the
+    /// app's tools, computers and browsers are managed only in the app. `sharing` is what devices see until the
+    /// owner chooses otherwise.
+    public init(name: String? = nil, repository: WorkspaceRepository, runtime: AgentRuntimeCoordinator, applets: AppletController,
+                profiles: HarnessProfilesController, service: ToolConnectionService, devicesManageTools: Bool = true,
+                sharing: HubSharing = HubSharing(), defaults: UserDefaults = .standard) {
+        self.name = name ?? Host.current().localizedName ?? "My Mac"
         self.repository = repository
         self.runtime = runtime
         self.applets = applets
         self.profiles = profiles
         self.service = service
+        self.devicesManageTools = devicesManageTools
+        self.sharing = sharing
         self.defaults = defaults
     }
 
+    /// Copies of bots kept on joined Hubs, which are those Hubs', not this Mac's.
+    public func isHidden(_ bot: UUID) -> Bool { runtime.remoteAgentIDs.contains(bot) }
+
+    /// Shares every bot and group with the owner's devices, or only those chosen; kept while it is off.
+    public func setSharing(_ sharing: HubSharing) { hub?.setSharing(sharing) }
+
     /// At launch: on again if it was on.
-    func restore() async {
+    public func restore() async {
         if defaults.bool(forKey: Self.enabledKey) { await setOn(true) }
     }
 
     /// The person's choice; never on while the organisation forbids it.
-    func setOn(_ on: Bool) async {
+    public func setOn(_ on: Bool) async {
         guard !on || Organisation.allows(.hubHosting) else { return }
         defaults.set(on, forKey: Self.enabledKey)
         await serve(on)
     }
 
     /// Stops while the organisation forbids it and comes back after if the person had it on, keeping their choice.
-    func applyOrganisationPolicy() async {
+    public func applyOrganisationPolicy() async {
         await serve(Organisation.allows(.hubHosting) && defaults.bool(forKey: Self.enabledKey))
     }
 
     private func serve(_ on: Bool) async {
         if on, hub == nil {
-            let hub = PersonalHub(name: Host.current().localizedName ?? "My Mac", directory: placement.directory, repository: repository,
+            let hub = PersonalHub(name: name, directory: placement.directory, repository: repository,
                                   runtime: runtime, applets: applets, profiles: profiles, service: service,
-                                  port: placement.port ?? PersonalHub.port, router: placement.router,
-                                  localEndpoints: placement.localEndpoints)
+                                  devicesManageTools: devicesManageTools, sharing: sharing, port: placement.port ?? PersonalHub.port,
+                                  router: placement.router, localEndpoints: placement.localEndpoints)
             // Copies of bots kept on joined Hubs are those Hubs', not this Mac's.
-            hub.bots.isHidden = { [runtime] in runtime.remoteAgentIDs.contains($0) }
+            hub.bots.isHidden = { [weak self] in self?.isHidden($0) ?? true }
+            hub.bots.isKeptOff = { [weak self] in self?.isKeptOff($0) ?? true }
             hub.bots.onBotsEdited = { [weak self] in self?.onBotsEdited?() }
             hub.imageGeneration = imageGeneration
             hub.onRead = { [weak self] in self?.onRead?($0, $1) }
@@ -104,12 +133,12 @@ import Observation
             hub.onNotificationsEdited = { [weak self] in self?.onNotificationsEdited?() }
             hub.link.hubSharing = { [weak self] in try await self?.hubSharing?($0) ?? [] }
             hub.link.shareOnHub = { [weak self] in
-                guard let share = self?.shareOnHub else { throw LinkError("Noodle is closing.") }
+                guard let share = self?.shareOnHub else { throw LinkError("This Mac doesn't share on other Hubs.") }
                 return try await share($0, $1, $2)
             }
             hub.bots.onCallStopped = { [weak self] in self?.onCallStopped?($0) }
             hub.bots.decideElsewhere = { [weak self] id, agent, approve in
-                guard let decide = self?.decideApproval else { throw LinkError("Noodle is closing.") }
+                guard let decide = self?.decideApproval else { throw LinkError("Decide it on the Mac.") }
                 return try await decide(id, agent, approve)
             }
             self.hub = hub
@@ -129,12 +158,12 @@ import Observation
 
     /// Rings a call a bot here placed on the owner's devices too, while it serves them. Whichever rings
     /// it, here or there, the bot's pending call ends once, so its conversation gets one card at most.
-    func ringCall(of agentID: UUID, now: Date = Date()) { hub?.bots.ringCall(of: agentID, now: now) }
+    public func ringCall(of agentID: UUID, now: Date = Date()) { hub?.bots.ringCall(of: agentID, now: now) }
 
     /// Stops a call ringing on the owner's devices once this Mac answered, declined or missed it.
-    func stopRinging(_ id: UUID) { hub?.bots.stopRinging(id) }
+    public func stopRinging(_ id: UUID) { hub?.bots.stopRinging(id) }
 
-    nonisolated private static var directory: URL {
+    nonisolated public static var directory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("This Mac Hub", isDirectory: true)
     }

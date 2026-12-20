@@ -3,7 +3,9 @@ import AppletBridge
 import BrowserBridge
 import ComputerBridge
 import Foundation
+import HubCore
 import HubLink
+import HubMac
 import HubWire
 import NoodleAppletTools
 import NoodleBrand
@@ -31,6 +33,8 @@ import UniformTypeIdentifiers
     let browsers: BrowserController
     let applets: AppletController
     let connectionsController: ToolConnectionsController
+    /// This Mac serving the champion's own devices, such as Noodle on their phone or another Mac, from Settings › Hub.
+    let thisMac: ThisMacHub
     @ObservationIgnored var selectComputerFromProfile: ((UUID) throws -> Void)?
     @ObservationIgnored var selectBrowser: ((UUID, UUID?) throws -> Void)?
     @ObservationIgnored var openApplet: ((UUID) throws -> Void)?
@@ -179,6 +183,10 @@ import UniformTypeIdentifiers
         runtime.harnessProfiles = repository.harnessProfiles
         harnessProfiles = HarnessProfilesController(store: repository.harnessProfiles)
         harnessProfiles.subscriptionUsage = runtime.subscriptionUsage
+        // Pion's tools, computers and browsers are its own, managed only here, and devices see only what the
+        // champion chooses to share.
+        thisMac = ThisMacHub(name: "Pion", repository: repository, runtime: runtime, applets: applets, profiles: harnessProfiles,
+                             service: connectionsController.service, devicesManageTools: false, sharing: HubSharing(onlyChosen: true))
         self.isScripted = isScripted
         defaults = harnessDefaults
         messenger = MessengerBroker(repository: repository)
@@ -188,9 +196,13 @@ import UniformTypeIdentifiers
             Task { @MainActor in self?.leadChangedMembers(from: before, to: after, by: lead) }
         }
         store.onChange = { [weak self] in Task { @MainActor in self?.reloadPion() } }
-        messenger.onTasksChanged = { [weak self] id in Task { @MainActor in self?.reloadTasks(of: id) } }
+        messenger.onTasksChanged = { [weak self] id in
+            // The champion's devices list the agents again to see the change.
+            Task { @MainActor in self?.reloadTasks(of: id); self?.thisMac.hub?.bots.tasksChanged(of: id) }
+        }
         messenger.onApprovalsChanged = { [weak self] id in Task { @MainActor in self?.approvals.reload(agent: id) } }
         connectApprovals()
+        connectThisMac()
         messenger.onWakesChanged = { [weak self] id in
             Task { @MainActor in guard let self else { return }; self.runtime.refreshWakes(for: id, repository: self.repository) }
         }
@@ -276,6 +288,7 @@ import UniformTypeIdentifiers
         }
         launchRead = true
         guard !isScripted, !running else { return }
+        Task { await thisMac.restore() }
         do {
             for id in try repository.synchronizeAgentWorkspaces(agents) {
                 runtime.wake(id, note: AgentWake.skillsUpdatedNote, repository: repository)
@@ -821,6 +834,20 @@ import UniformTypeIdentifiers
         guard unread.unread.contains(id) else { return }
         unread.markRead(id)
         saveUnread()
+        thisMac.hub?.markRead(conversation: id)
+    }
+
+    /// As in Noodle: what the champion does on their devices shows here, and what they decide there is done here.
+    private func connectThisMac() {
+        thisMac.onBotsEdited = { [weak self] in self?.reload() }
+        // Investigations stay in Pion; devices see its groups and agents.
+        thisMac.isKeptOff = { [weak self] in self?.investigation($0) != nil }
+        thisMac.onRead = { [weak self] id, _ in self?.markRead(id) }
+        approvals.onAgentChanged = { [weak self] id in self?.thisMac.hub?.bots.approvalsChanged(of: id) }
+        thisMac.decideApproval = { [weak self] id, agent, approve in
+            guard let self else { throw AgentApprovalError("Pion is closing.") }
+            return try await self.approvals.settle(id, of: agent, approve: approve)
+        }
     }
 
     private func registerUnread(_ messages: [ChatMessage]) {

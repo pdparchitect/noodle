@@ -157,6 +157,33 @@ public struct HubCallPush: Codable, Hashable, Sendable {
     }
 }
 
+/// What devices see of the bots and groups on the Hub: all of them, or only those chosen.
+public struct HubSharing: Codable, Equatable, Sendable {
+    public var onlyChosen: Bool
+    /// The bots and groups chosen. A chosen group's bots are shared too, so its members show.
+    public var chosen: Set<UUID>
+
+    public init(onlyChosen: Bool = false, chosen: Set<UUID> = []) {
+        self.onlyChosen = onlyChosen
+        self.chosen = chosen
+    }
+
+    /// The bots devices see among `conversations`, or nil when they see every bot.
+    public func bots(among conversations: [BotConversation]) -> Set<UUID>? {
+        guard onlyChosen else { return nil }
+        return conversations.filter { $0.kind == .group && chosen.contains($0.id) }
+            .reduce(into: chosen) { $0.formUnion($1.participantIDs) }
+    }
+
+    /// Whether devices see a conversation: a chosen group, or a bot's own conversation with a shared bot.
+    public func shows(_ conversation: BotConversation, among conversations: [BotConversation]) -> Bool {
+        guard onlyChosen else { return true }
+        if conversation.kind == .group { return chosen.contains(conversation.id) }
+        let bots = bots(among: conversations) ?? []
+        return conversation.participantIDs.allSatisfy(bots.contains)
+    }
+}
+
 /// The Hub's users, their devices and plans, kept in one file beside its bots.
 @MainActor @Observable public final class HubAccess {
     public private(set) var users: [HubUser] = []
@@ -172,6 +199,8 @@ public struct HubCallPush: Codable, Hashable, Sendable {
     public private(set) var computerOwners: [UUID: UUID] = [:]
     /// Which user each browser the Hub lends belongs to.
     public private(set) var browserOwners: [UUID: UUID] = [:]
+    /// What devices see; change it through `HubBots.setSharing`, which tells them.
+    public private(set) var sharing = HubSharing()
     @ObservationIgnored private let url: URL
     /// Runs when a bot's, computer's or browser's owner, or an owner's name, changed.
     @ObservationIgnored public var onOwnersChange: (() -> Void)?
@@ -196,15 +225,18 @@ public struct HubCallPush: Codable, Hashable, Sendable {
         var connectionOwners: [UUID: UUID]?
         var computerOwners: [UUID: UUID]?
         var browserOwners: [UUID: UUID]?
+        var sharing: HubSharing?
     }
 
     /// Noodle serving its own owner: one user, who owns every bot and companion on the Mac and
     /// may use every harness. Nobody else can be added.
     public let isPersonal: Bool
 
-    public init(url: URL, personal: Bool = false) {
+    /// `sharing` is what devices see until someone chooses otherwise.
+    public init(url: URL, personal: Bool = false, sharing: HubSharing = HubSharing()) {
         self.url = url
         isPersonal = personal
+        self.sharing = sharing
         if let data = try? Data(contentsOf: url), let stored = try? JSONDecoder().decode(Stored.self, from: data) {
             users = stored.users
             plans = stored.plans
@@ -214,6 +246,7 @@ public struct HubCallPush: Codable, Hashable, Sendable {
             connectionOwners = stored.connectionOwners ?? [:]
             computerOwners = stored.computerOwners ?? [:]
             browserOwners = stored.browserOwners ?? [:]
+            if let stored = stored.sharing { self.sharing = stored }
         }
         if !plans.contains(where: \.isDefault) {
             plans.insert(HubPlan(id: HubPlan.defaultID, name: "Default"), at: 0)
@@ -414,6 +447,12 @@ public struct HubCallPush: Codable, Hashable, Sendable {
         connectionOwners = connectionOwners.filter { $0.value != user.id }
         computerOwners = computerOwners.filter { $0.value != user.id }
         browserOwners = browserOwners.filter { $0.value != user.id }
+        save()
+    }
+
+    func setSharing(_ sharing: HubSharing) {
+        guard sharing != self.sharing else { return }
+        self.sharing = sharing
         save()
     }
 
@@ -641,7 +680,8 @@ public struct HubCallPush: Codable, Hashable, Sendable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? encoder.encode(Stored(users: users, plans: plans, devices: devices, botOwners: botOwners, botHosts: botHosts,
                                                          connectionOwners: connectionOwners, computerOwners: computerOwners,
-                                                         browserOwners: browserOwners)) else { return }
+                                                         browserOwners: browserOwners,
+                                                         sharing: sharing)) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         // Only the Hub reads it: it holds the grants devices gave to ring them and the keys for who is calling.
         try? AtomicFile.write(data, to: url)

@@ -63,6 +63,8 @@ import ProductIdentity
         }
     }
 
+    /// Whether the owner's devices list and change a personal Mac's tools, computers and browsers, or leave them to the app.
+    @ObservationIgnored public var devicesManageTools = true
     /// On the owner's own Mac: the Noodle Hubs it joined that one of its bots can be shared on. Noodle keeps that sharing.
     @ObservationIgnored public var hubSharing: ((UUID) async throws -> [LinkHubSharing])?
     /// On the owner's own Mac: shares one of its bots with exactly these people on one of those Hubs.
@@ -721,9 +723,18 @@ import ProductIdentity
         // On the owner's own Mac these are Noodle's, which changes them too: read them as it left them.
         if access.isPersonal {
             switch request {
-            case .connections, .saveConnection, .deleteConnection, .assignConnections, .signIn, .finishSignIn, .picture,
-                 .computers, .createComputer, .updateComputer, .deleteComputer, .assignComputers,
-                 .browsers, .createBrowser, .updateBrowser, .deleteBrowser, .assignBrowsers:
+            // Kept to the app: devices list none and change none.
+            case .connections where !devicesManageTools: return .connections([])
+            case .computers where !devicesManageTools: return .computers([])
+            case .browsers where !devicesManageTools: return .browsers([])
+            case .saveConnection, .deleteConnection, .assignConnections, .signIn, .finishSignIn,
+                 .createComputer, .updateComputer, .deleteComputer, .assignComputers,
+                 .createBrowser, .updateBrowser, .deleteBrowser, .assignBrowsers:
+                guard devicesManageTools else { throw LinkError("Manage tools, computers and browsers on the Mac.") }
+                try readNoodlesTools()
+            case .connections, .computers, .browsers:
+                try readNoodlesTools()
+            case .picture:
                 try readNoodlesTools()
             default: break
             }

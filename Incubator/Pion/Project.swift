@@ -127,11 +127,14 @@ let project = Project(
                 "PION_APP_BUNDLE_ID": "com.pdparchitect.pion.local",
                 "PION_APP_NAME": "Pion Dev",
                 "PION_URL_SCHEME": "pion-dev",
+                // Beside Noodle's and the Noodle Hubs', so every app can serve its owner's devices from one Mac.
+                "PION_PERSONAL_HUB_PORT": "38420",
             ]),
             .release(name: "Release", settings: [
                 "PION_APP_BUNDLE_ID": "com.pdparchitect.pion",
                 "PION_APP_NAME": "Pion",
                 "PION_URL_SCHEME": "pion",
+                "PION_PERSONAL_HUB_PORT": "38419",
             ]),
         ]
     ),
@@ -291,6 +294,8 @@ let project = Project(
                 .package(product: "NoodleCore"),
                 .package(product: "NoodleRuntime"),
                 .package(product: "NoodleRuntimeSettings"),
+                .package(product: "HubCore"),
+                .package(product: "HubMac"),
                 .package(product: "ComputerBridge"),
                 .package(product: "NoodleComputerTools"),
                 .package(product: "NoodleAudioCapture"),
@@ -349,6 +354,7 @@ let project = Project(
                       "../../Sources/Noodle/CompanionAssignmentPicker.swift", "Sources/PionApp/ScenarioComputers.swift"],
             dependencies: [.package(product: "NoodleCore"), .package(product: "NoodleRuntime"), .package(product: "PionCore"),
                            .package(product: "HubLink"), .package(product: "NoodleBrand"), .package(product: "NoodleRuntimeSettings"),
+                           .package(product: "HubCore"), .package(product: "HubMac"),
                            .package(product: "ComputerBridge"), .package(product: "ComputerCore"), .package(product: "ComputerEngine"),
                            .package(product: "NoodleComputerTools"), .package(product: "NoodleHubClient"),
                            .package(product: "AppletBridge"), .package(product: "NoodleAppletTools"),

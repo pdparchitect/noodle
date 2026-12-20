@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import HubLink
+import HubMac
 import HubWire
 import NoodleBrand
 import NoodleCore
@@ -22,6 +23,8 @@ import UniformTypeIdentifiers
     /// Each agent's spending budget, counted from `usage`, as in Noodle.
     let budgets: BotBudgets
     let connectionsController: ToolConnectionsController
+    /// This Mac serving the champion's own devices, such as Noodle on their phone or another Mac, from Settings › Hub.
+    let thisMac: ThisMacHub
 
     struct AgentResources {
         var folders: [AgentFolder] = []
@@ -128,6 +131,10 @@ import UniformTypeIdentifiers
         runtime.harnessProfiles = repository.harnessProfiles
         harnessProfiles = HarnessProfilesController(store: repository.harnessProfiles)
         harnessProfiles.subscriptionUsage = runtime.subscriptionUsage
+        // Rook has no applets, and its tools and computers are its own, managed only here.
+        thisMac = ThisMacHub(name: "Rook", repository: repository, runtime: runtime,
+                             applets: AppletController(connection: { _ in throw LinkError("Rook has no applets.") }, isInstalled: { false }),
+                             profiles: harnessProfiles, service: connectionsController.service, devicesManageTools: false)
         self.isScripted = isScripted
         defaults = harnessDefaults
         messenger = MessengerBroker(repository: repository)
@@ -137,7 +144,13 @@ import UniformTypeIdentifiers
             Task { @MainActor in self?.leadChangedMembers(from: before, to: after, by: lead) }
         }
         store.onChange = { [weak self] in Task { @MainActor in self?.reloadRook() } }
-        messenger.onTasksChanged = { [weak self] id in Task { @MainActor in self?.reloadTasks(of: id) } }
+        messenger.onTasksChanged = { [weak self] id in
+            // The champion's devices list the agents again to see the change.
+            Task { @MainActor in self?.reloadTasks(of: id); self?.thisMac.hub?.bots.tasksChanged(of: id) }
+        }
+        // As in Noodle: what the champion does on their devices shows here.
+        thisMac.onBotsEdited = { [weak self] in self?.reload() }
+        thisMac.onRead = { [weak self] id, _ in self?.markRead(id) }
         messenger.onWakesChanged = { [weak self] id in
             Task { @MainActor in guard let self else { return }; self.runtime.refreshWakes(for: id, repository: self.repository) }
         }
@@ -198,6 +211,7 @@ import UniformTypeIdentifiers
         }
         launchRead = true
         guard !isScripted, !running else { return }
+        Task { await thisMac.restore() }
         do {
             for id in try repository.synchronizeAgentWorkspaces(agents) {
                 runtime.wake(id, note: AgentWake.skillsUpdatedNote, repository: repository)
@@ -709,6 +723,7 @@ import UniformTypeIdentifiers
         guard unread.unread.contains(id) else { return }
         unread.markRead(id)
         saveUnread()
+        thisMac.hub?.markRead(conversation: id)
     }
 
     private func registerUnread(_ messages: [ChatMessage]) {

@@ -220,6 +220,7 @@ private struct SidebarList: View {
                 Button("Mute") { store.setMuted(true, conversationID: conversation.id) }
             }
         }
+        ShareWithDevicesToggle(thisMac: store.thisMac, conversation: conversation, conversations: store.conversations)
         Menu("Spaces") {
             ForEach(store.customSpaces) { space in
                 Toggle(space.name, isOn: Binding(get: { store.isMember(conversation.id, of: space.id) },

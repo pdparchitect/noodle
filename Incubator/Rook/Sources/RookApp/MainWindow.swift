@@ -485,6 +485,7 @@ struct ConversationRowMenu: View {
                 set: { model.setNotifications($0, conversationID: conversation.id) }),
                 defaultIsMentions: model.groupNotifications == .mentions)
         }
+        ShareWithDevicesToggle(thisMac: model.thisMac, conversation: conversation, conversations: model.conversations)
         Divider()
         Button(mission != nil ? "Edit Mission…" : agent != nil ? "Edit Agent…" : "Edit Group…") {
             window.edit(conversation, in: model)

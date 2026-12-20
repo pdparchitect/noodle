@@ -4,6 +4,7 @@
 
 ### Added
 
+- **Settings → Hub** lets your phone and other Macs join Pion as they would a Noodle Hub and talk to its agents and groups from Noodle. They see only what you share, chosen with **Choose…** in Settings or **Share With My Devices** in a conversation’s menu, unless you set **Share** to Everything; sharing a group shares its agents too. Investigations, tools, computers and browsers stay in Pion.
 - Command Palette (⌘K, changeable in Settings → Keybindings) switches to any Investigation, group, agent, computer or browser and runs commands, such as Edit, Close Investigation, Archive, Delete, or Start and Stop for a computer, on the one you're in. Start with > for commands only, @ for agents, # for groups and Investigations or ! for computers and browsers.
 - **Fastly Detection** reads a Fastly account's event log, the addresses Next-Gen WAF flagged and the requests it kept, DDoS attacks and services. It wakes its agents for high-risk changes, such as new tokens, user and role changes, two-factor authentication turned off or new logging endpoints, and for DDoS attacks.
 - **Fastly Audit** checks whether two-factor authentication and SSO are required, users and roles, API and automation tokens, each service’s backends, HTTPS and logging endpoints, TLS certificates and configurations, and Next-Gen WAF modes.

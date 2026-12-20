@@ -95,6 +95,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>NoodlePersonalHubPort</key>
+	<string>$(PION_PERSONAL_HUB_PORT)</string>
 	<!-- Send to Pion leaves what it sends here, as Noodle's Send to Noodle does. -->
 	<key>NoodleSharedGroup</key>
 	<string>$(DEVELOPMENT_TEAM).$(PION_APP_BUNDLE_ID).sharing</string>

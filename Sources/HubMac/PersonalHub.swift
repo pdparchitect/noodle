@@ -39,15 +39,17 @@ import NoodleVoicePeer
     /// Runs after a device changed tools, computers or browsers, or signed a tool in, so Noodle reads them again.
     public var onToolsEdited: (() -> Void)?
 
-    /// `service` is Noodle's own, which keeps its tools' sign-ins; `computer` and `browser` reach
-    /// Noodle Computer and Browser on this Mac, and tests pass their own.
+    /// `service` is the app's own, which keeps its tools' sign-ins; `computer` and `browser` reach
+    /// Noodle Computer and Browser on this Mac, and tests pass their own. Without `devicesManageTools`,
+    /// devices leave tools, computers and browsers to the app. `sharing` is what they see until the owner chooses.
     public init(name: String, directory: URL, repository: WorkspaceRepository, runtime: AgentRuntimeCoordinator,
                 applets: AppletController, profiles: HarnessProfilesController, service: ToolConnectionService,
+                devicesManageTools: Bool = true, sharing: HubSharing = HubSharing(),
                 computer: ComputerToolProvider.Transport? = nil, browser: BrowserToolProvider.Transport? = nil,
                 port: UInt16 = PersonalHub.port, router: (any RouterPortMapper)? = nil,
                 localEndpoints: @escaping (UInt16) -> [LinkEndpoint] = LinkEndpoint.local(port:)) {
         self.repository = repository
-        access = HubAccess(url: directory.appendingPathComponent("access.json"), personal: true)
+        access = HubAccess(url: directory.appendingPathComponent("access.json"), personal: true, sharing: sharing)
         // Devices change the tools, computers and browsers in Noodle's own files, beside its bots, as
         // a Noodle Hub keeps them beside its own. Noodle's broker serves them to bots; this one serves nothing.
         let tools = ToolProviderRegistry(), assignments = ToolAssignmentStore()
@@ -83,6 +85,7 @@ import NoodleVoicePeer
                               access: access, profiles: profiles, bots: bots, connections: connections, computers: computers,
                               browsers: browsers, port: port, router: router, localEndpoints: localEndpoints,
                               pushes: CloudKitPushes.ifEntitled(), callPushes: NoodlePushTransport())
+        link.devicesManageTools = devicesManageTools
         // After what the Hub's bots and link already do on these, Noodle reads its files again.
         let edited: () -> Void = { [weak self] in self?.onToolsEdited?() }
         let connectionsChanged = connections.onAssignmentsChange, computersChanged = computers.onAssignmentsChange,
@@ -127,6 +130,9 @@ import NoodleVoicePeer
     public func notificationsChanged() {
         bots.notificationsChanged(for: owner)
     }
+
+    /// Shares every bot and group with the owner's devices, or only those chosen.
+    public func setSharing(_ sharing: HubSharing) { bots.setSharing(sharing) }
 
     public func start() async {
         bots.watch()

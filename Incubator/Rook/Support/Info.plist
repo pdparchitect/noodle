@@ -85,6 +85,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>NoodlePersonalHubPort</key>
+	<string>$(ROOK_PERSONAL_HUB_PORT)</string>
 	<!-- Send to Rook leaves what it sends here, as Noodle's Send to Noodle does. -->
 	<key>NoodleSharedGroup</key>
 	<string>$(DEVELOPMENT_TEAM).$(ROOK_APP_BUNDLE_ID).sharing</string>

@@ -10,7 +10,7 @@ import SwiftUI
 
 /// Gives Noodle's shared Harness, Agents and Tools settings what they need from Pion.
 @MainActor @Observable final class PionSettingsHost: BotSettingsHost {
-    enum Tab: Hashable { case general, conversation, harnesses, agents, groups, tools, storage, keybindings, permissions, updates }
+    enum Tab: Hashable { case general, conversation, harnesses, agents, groups, tools, storage, keybindings, permissions, hub, updates }
 
     let model: PionModel
     let setup: HarnessSetupController
@@ -134,6 +134,26 @@ struct PionSettingsView: View {
                 .settingsContentSize(width: Self.width)
                 .tabItem { Label("Permissions", systemImage: "hand.raised") }
                 .tag(PionSettingsHost.Tab.permissions)
+            // The champion's own devices, such as Noodle on their phone or another Mac, and what they see.
+            Form {
+                ThisMacHubSections(thisMac: host.model.thisMac, member: "agent",
+                                   conversations: host.model.conversations.filter { $0.archivedAt == nil },
+                                   look: SharedConversationLook(title: host.model.title(of:), detail: { conversation in
+                                       let model = host.model
+                                       let about = conversation.kind == .direct
+                                           ? model.agent(conversation.participantIDs.first)?.publicDescription ?? ""
+                                           : conversation.publicDescription ?? ""
+                                       // A group without a description is known by its agents.
+                                       guard about.isEmpty, conversation.kind == .group else { return about }
+                                       return model.members(of: conversation).map(\.displayName).joined(separator: ", ")
+                                   }) { conversation in
+                                       AnyView(ConversationPicture(model: host.model, conversation: conversation, size: 28))
+                                   })
+            }
+                .formStyle(.grouped)
+                .settingsContentSize(width: Self.width)
+                .tabItem { Label("Hub", systemImage: "server.rack") }
+                .tag(PionSettingsHost.Tab.hub)
             UpdatesSettingsView()
                 .settingsContentSize(width: Self.width)
                 .tabItem { Label("Update", systemImage: "arrow.triangle.2.circlepath") }

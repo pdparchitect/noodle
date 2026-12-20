@@ -79,6 +79,25 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         get { access.isHidden }
         set { access.isHidden = newValue }
     }
+
+    /// Conversations here that devices never see, whatever is shared, such as an app's own kind of group.
+    public var isKeptOff: (UUID) -> Bool = { _ in false }
+
+    /// Shares everything, or only the bots and groups chosen; the owners' devices list them again.
+    public func setSharing(_ sharing: HubSharing) {
+        guard sharing != access.sharing else { return }
+        access.setSharing(sharing)
+        for user in access.users {
+            onChange?(user.id, .botsChanged)
+            onChange?(user.id, .groupsChanged)
+        }
+    }
+
+    /// Whether devices see a bot: every one, unless only the chosen bots and groups are shared.
+    private func isShared(_ bot: UUID) -> Bool {
+        guard access.sharing.onlyChosen else { return true }
+        return access.sharing.bots(among: (try? repository.loadConversations()) ?? [])?.contains(bot) ?? true
+    }
     /// The last seen size and date of each conversation's messages, their count, how many of the person's are delivered,
     /// and the latest reaction change.
     private var transcripts: [UUID: (size: Int, modified: Date, count: Int, delivered: Int, reactions: Int)] = [:]
@@ -429,18 +448,21 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     public func bots(for user: HubUser) throws -> [LinkBot] {
         let conversations = try repository.loadConversations()
         let agents = try repository.loadAgents().filter { !isHidden($0.id) }
+        let shared = access.sharing.bots(among: conversations)
         // A bot one of their devices hosts is that device's to show.
-        let owned = try agents.filter { access.owner(ofBot: $0.id) == user.id && access.host(ofBot: $0.id) == nil }
+        let owned = try agents.filter {
+            access.owner(ofBot: $0.id) == user.id && access.host(ofBot: $0.id) == nil && shared?.contains($0.id) ?? true
+        }
             .compactMap { try bot($0, conversations: conversations) }
         // An archived bot is its owner's alone until they bring it back.
-        let shared = conversations.compactMap { conversation -> LinkBot? in
+        let guests = conversations.compactMap { conversation -> LinkBot? in
             guard conversation.guest?.id == user.id, let agent = agents.first(where: { conversation.participantIDs == [$0.id] }),
                   agent.archivedAt == nil else {
                 return nil
             }
             return sharedBot(agent, in: conversation)
         }
-        return owned + shared
+        return owned + guests
     }
 
     /// The other people on the Hub, to share a bot with.
@@ -517,6 +539,12 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                 try repository.appendNotice(away.notice, toAgent: created.agent.id)
             }
             access.setOwner(user, ofBot: created.agent.id)
+            // Made on a device, so that device shows it.
+            if access.sharing.onlyChosen {
+                var sharing = access.sharing
+                sharing.chosen.insert(created.agent.id)
+                access.setSharing(sharing)
+            }
         } catch {
             try? repository.deleteAgent(created.agent)
             throw error
@@ -613,6 +641,12 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         if let kept {
             conversation.keptOn = kept
             try repository.updateConversation(conversation)
+        }
+        // Made on a device, so that device shows it.
+        if access.sharing.onlyChosen {
+            var sharing = access.sharing
+            sharing.chosen.insert(conversation.id)
+            access.setSharing(sharing)
         }
         onChange?(user.id, .groupsChanged)
         onBotsEdited?()
@@ -876,7 +910,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     public func searchMessages(_ request: LinkMessageSearch, for user: HubUser) async throws -> [LinkMessageMatch] {
         guard let search = ConversationSearch(request.term) else { return [] }
         let agents = try repository.loadAgents()
-        let readable = try repository.loadConversations().filter { isReadable($0, by: user, among: agents) }.map(\.id)
+        let conversations = try repository.loadConversations()
+        let readable = conversations.filter { isReadable($0, by: user, among: agents, conversations: conversations) }.map(\.id)
         let repository = repository, limit = min(max(1, request.limit), LinkMessageSearch.maximumLimit)
         return try await Task.detached(priority: .userInitiated) {
             let conversations = try readable.map { id in (id: id, messages: try repository.loadMessages(conversationID: id)) }
@@ -1080,7 +1115,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// The calls the user's own bots hold for them, as their devices list them.
     public func pendingApprovalIDs(of user: UUID) -> Set<UUID> {
         let agents = ((try? repository.loadAgents()) ?? []).filter {
-            $0.archivedAt == nil && access.owner(ofBot: $0.id) == user && access.host(ofBot: $0.id) == nil
+            $0.archivedAt == nil && access.owner(ofBot: $0.id) == user && access.host(ofBot: $0.id) == nil && isShared($0.id)
         }
         return Set(agents.flatMap { agent in
             ((try? repository.currentApprovals(agentID: agent.id)) ?? []).filter { $0.state == .pending }.map(\.id)
@@ -1094,7 +1129,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// The owner's decision on a call one of their bots holds: an approved one runs here, once, and the bot hears how
     /// it went. Only the bot's owner decides; someone it is shared with never sees its approvals.
     public func decideApproval(_ decision: LinkApprovalDecision, for user: HubUser) async throws {
-        guard access.owner(ofBot: decision.botID) == user.id, access.host(ofBot: decision.botID) == nil else {
+        guard access.owner(ofBot: decision.botID) == user.id, access.host(ofBot: decision.botID) == nil, isShared(decision.botID) else {
             throw LinkError("There is no such bot.")
         }
         do {
@@ -1574,7 +1609,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// Rings a call one of the bots placed on its owner's devices, or leaves it as missed when it can
     /// no longer ring. Nothing connects to the bot's voice until a device answers it with `startCall`.
     public func ringCall(of agentID: UUID, now: Date = Date()) {
-        guard let request = repository.pendingCall(agentID: agentID), ringing[request.id] == nil else { return }
+        // A bot devices don't see rings only on the Mac.
+        guard let request = repository.pendingCall(agentID: agentID), ringing[request.id] == nil, isShared(agentID) else { return }
         guard request.expiresAt > now, let owner = access.owner(ofBot: agentID) else {
             return endUnansweredCall(request, .missed, at: now)
         }
@@ -1728,7 +1764,9 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     }
 
     private func owned(_ conversations: [BotConversation], among agents: [AgentRecord]) -> [(BotConversation, UUID)] {
-        conversations.compactMap { conversation in person(of: conversation, among: agents).map { (conversation, $0) } }
+        conversations.compactMap { conversation in
+            person(of: conversation, among: agents, conversations: conversations).map { (conversation, $0) }
+        }
     }
 
     /// What a check reads of one conversation. Messages are read only when their file changed
@@ -2270,7 +2308,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     }
 
     private func owned(_ id: UUID, by user: HubUser) throws -> AgentRecord {
-        guard access.owner(ofBot: id) == user.id, !isHidden(id), let agent = try repository.loadAgents().first(where: { $0.id == id }) else {
+        guard access.owner(ofBot: id) == user.id, !isHidden(id), isShared(id),
+              let agent = try repository.loadAgents().first(where: { $0.id == id }) else {
             throw LinkError("There is no such bot.")
         }
         return agent
@@ -2349,8 +2388,9 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         return (conversation, conversation.participantIDs.compactMap { id in agents.first { $0.id == id } })
     }
 
-    private func isReadable(_ conversation: BotConversation, by user: HubUser, among agents: [AgentRecord]) -> Bool {
-        guard person(of: conversation, among: agents) == user.id else { return false }
+    private func isReadable(_ conversation: BotConversation, by user: HubUser, among agents: [AgentRecord],
+                            conversations: [BotConversation]? = nil) -> Bool {
+        guard person(of: conversation, among: agents, conversations: conversations) == user.id else { return false }
         // An archived bot is its owner's alone until they bring it back.
         return conversation.guest == nil
             || !conversation.participantIDs.contains { id in agents.first { $0.id == id }?.archivedAt != nil }
@@ -2376,19 +2416,22 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         return conversation
     }
 
-    /// The user all of a conversation's bots belong to, when they are one user's and shown to devices.
-    private func owner(of conversation: BotConversation, among agents: [AgentRecord]) -> UUID? {
+    /// The user all of a conversation's bots belong to, when they are one user's and shown to devices. A loop over
+    /// conversations passes them all, so what is shared is not read again for each.
+    private func owner(of conversation: BotConversation, among agents: [AgentRecord], conversations: [BotConversation]? = nil) -> UUID? {
         let bots = conversation.participantIDs
         guard !bots.isEmpty, conversation.kind == .group || bots.count == 1,
-              bots.allSatisfy({ id in !isHidden(id) && agents.contains { $0.id == id } }) else { return nil }
+              bots.allSatisfy({ id in !isHidden(id) && agents.contains { $0.id == id } }), !isKeptOff(conversation.id) else { return nil }
+        guard !access.sharing.onlyChosen
+                || access.sharing.shows(conversation, among: conversations ?? (try? repository.loadConversations()) ?? []) else { return nil }
         let owners = Set(bots.map(access.owner(ofBot:)))
         guard owners.count == 1, let owner = owners.first ?? nil else { return nil }
         return owner
     }
 
     /// Whom a conversation devices see is with: someone its bot is shared with, or the user its bots belong to.
-    private func person(of conversation: BotConversation, among agents: [AgentRecord]) -> UUID? {
-        guard let owner = owner(of: conversation, among: agents) else { return nil }
+    private func person(of conversation: BotConversation, among agents: [AgentRecord], conversations: [BotConversation]? = nil) -> UUID? {
+        guard let owner = owner(of: conversation, among: agents, conversations: conversations) else { return nil }
         return conversation.guest?.id ?? owner
     }
 

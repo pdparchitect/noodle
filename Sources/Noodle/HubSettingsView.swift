@@ -15,68 +15,20 @@ struct HubSettingsView: View {
 
     var body: some View {
         Form {
-            Section("This Mac") { ThisMacRows() }
+            ThisMacHubSections(thisMac: store.thisMac, member: "bot",
+                               conversations: store.conversations.filter { $0.archivedAt == nil },
+                               look: SharedConversationLook(title: store.title(for:), detail: { conversation in
+                                   // A group without a description is known by its bots.
+                                   let about = store.publicDescription(for: conversation)
+                                   guard about.isEmpty, conversation.kind == .group else { return about }
+                                   return store.shownParticipants(for: conversation).map(\.displayName).joined(separator: ", ")
+                               }) { conversation in
+                                   AnyView(ConversationAvatar(participants: store.shownParticipants(for: conversation),
+                                                              isGroup: conversation.kind == .group, size: 28))
+                               })
             Section("Noodle Hubs") { JoinedHubRows() }
         }
         .formStyle(.grouped)
-    }
-}
-
-/// Whether the owner's phone and other Macs can reach this Mac, and which have joined.
-private struct ThisMacRows: View {
-    @Environment(NoodleStore.self) private var store
-    @State private var inviting: LinkInvitation?
-    @State private var removing: HubDevice?
-
-    var body: some View {
-        let thisMac = store.thisMac
-        Toggle(isOn: Binding(get: { thisMac.isOn }, set: { on in Task { await thisMac.setOn(on) } })) {
-            Text("Let My Devices Reach This Mac")
-            Text(OrganisationStatus.shared.allows(.hubHosting)
-                 ? "Your phone and other Macs talk to the bots here as they would a Noodle Hub’s. The Mac stays awake while this is on."
-                 : Organisation.managedText)
-        }
-        .disabled(!OrganisationStatus.shared.allows(.hubHosting))
-        if let hub = thisMac.hub {
-            HubLinkRows(link: hub.link)
-            ForEach(hub.access.devices) { device in deviceRow(device, hub: hub) }
-            HStack {
-                Spacer()
-                Button("Add Device…") { inviting = try? hub.link.invite(hub.owner) }
-                    .disabled((try? hub.link.key) == nil || hub.link.state == .stopped || hub.link.state == .starting)
-            }
-            .sheet(isPresented: Binding(get: { inviting != nil }, set: { if !$0 { inviting = nil } })) {
-                if let inviting { HubInvitationSheet(access: hub.access, user: hub.owner, invitation: inviting, title: "Add a Device") }
-            }
-            .alert("Remove \(removing?.name ?? "Device")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-                   presenting: removing) { device in
-                Button("Remove", role: .destructive) { hub.access.remove(device) }
-                Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
-            } message: { device in
-                Text("“\(device.name)” can no longer reach this Mac until it joins again.")
-            }
-        }
-    }
-
-    private func deviceRow(_ device: HubDevice, hub: PersonalHub) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "iphone").foregroundStyle(.secondary).frame(width: 22)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(device.name).lineLimit(1)
-                TimelineView(.periodic(from: .now, by: 15)) { _ in
-                    if hub.link.isConnected(device) {
-                        Text("Connected")
-                    } else if let lastSeen = device.lastSeen {
-                        Text("Last seen \(lastSeen, format: .relative(presentation: .named))")
-                    } else {
-                        Text("Joined \(device.paired, format: .relative(presentation: .named))")
-                    }
-                }
-                .font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 8)
-            Button("Remove") { removing = device }
-        }
     }
 }
 

@@ -110,11 +110,14 @@ let project = Project(
                 "ROOK_APP_BUNDLE_ID": "com.pdparchitect.rook.local",
                 "ROOK_APP_NAME": "Rook Dev",
                 "ROOK_URL_SCHEME": "rook-dev",
+                // Beside Noodle's and the Noodle Hubs', so every app can serve its owner's devices from one Mac.
+                "ROOK_PERSONAL_HUB_PORT": "38422",
             ]),
             .release(name: "Release", settings: [
                 "ROOK_APP_BUNDLE_ID": "com.pdparchitect.rook",
                 "ROOK_APP_NAME": "Rook",
                 "ROOK_URL_SCHEME": "rook",
+                "ROOK_PERSONAL_HUB_PORT": "38421",
             ]),
         ]
     ),
@@ -237,6 +240,8 @@ let project = Project(
                 .package(product: "NoodleCore"),
                 .package(product: "NoodleRuntime"),
                 .package(product: "NoodleRuntimeSettings"),
+                .package(product: "HubCore"),
+                .package(product: "HubMac"),
                 .package(product: "NoodleAudioCapture"),
                 .package(product: "NoodleVoicePeer"),
                 .package(product: "NoodleSettingsUI"),
@@ -297,6 +302,7 @@ let project = Project(
                       "../../Sources/Noodle/AgentSettingsCheckpoint.swift"],
             dependencies: [.package(product: "NoodleCore"), .package(product: "NoodleRuntime"), .package(product: "RookCore"),
                            .package(product: "HubLink"), .package(product: "NoodleBrand"), .package(product: "NoodleRuntimeSettings"),
+                           .package(product: "HubCore"), .package(product: "HubMac"),
                            .package(product: "ComputerCore")],
             settings: .settings(base: ["CODE_SIGNING_ALLOWED": "NO"])
         ),

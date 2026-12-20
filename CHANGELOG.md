@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
+- **Settings → Hub → Share** can show your devices only the bots and groups you choose, rather than everything on this Mac. Pick them with **Choose…**, or choose **Share With My Devices** in a conversation’s menu. Sharing a group shares its bots too, and anything you make from a device is shared.
 - Command Palette (⌘K, changeable in Settings → Keybindings) switches to any bot or group and runs commands such as Edit, Pin, Archive and Delete on the one you're in. Start with > for commands only, @ for bots or # for groups.
 - A Claude Code profile, the Default one included, can sign in with Amazon Bedrock instead of a Claude subscription. Choose **Sign In With → Amazon Bedrock** in the profile’s actions, enter your AWS access portal link, sign in in the browser, then pick the account and role. Bots on the profile restart on Bedrock.
 - An OpenCode profile, the Default one included, can sign in with Amazon Bedrock instead of OpenCode's own sign-ins. Choose **Sign In With → Amazon Bedrock** in the profile's actions, enter your AWS access portal link, sign in in the browser, then pick the account and role. Bots on the profile restart on Bedrock's models.

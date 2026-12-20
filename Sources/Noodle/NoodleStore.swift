@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import HubLink
+import HubMac
 import Observation
 import NoodleAppletTools
 import NoodleBrand

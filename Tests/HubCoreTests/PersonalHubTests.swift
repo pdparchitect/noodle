@@ -25,7 +25,9 @@ import XCTest
     /// Only the harnesses in `installed` are on this Mac, whatever the machine running the test has.
     private func fixture(bots names: [String], runtime: AgentRuntimeCoordinator? = nil, installed: [String] = [],
                          models: [HarnessProvider: [HarnessModel]] = [:],
-                         profiles named: [(HarnessProvider, String)] = []) async throws -> (Fixture, [AgentRecord]) {
+                         profiles named: [(HarnessProvider, String)] = [],
+                         devicesManageTools: Bool = true,
+                         sharing: HubSharing = HubSharing()) async throws -> (Fixture, [AgentRecord]) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodle-personal-hub-\(UUID())")
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let repository = WorkspaceRepository(rootURL: root.appendingPathComponent("Noodle"))
@@ -51,7 +53,8 @@ import XCTest
         for (provider, name) in named { _ = try profiles.create(provider: provider, named: name) }
         let personal = PersonalHub(name: "Studio", directory: root.appendingPathComponent("Remote"), repository: repository,
                                    runtime: runtime, applets: AppletController(),
-                                   profiles: profiles, service: Self.service(),
+                                   profiles: profiles, service: Self.service(), devicesManageTools: devicesManageTools,
+                                   sharing: sharing,
                                    computer: { try computer.call($0) }, browser: { try browser.call($0) }, port: 0,
                                    localEndpoints: { [LinkEndpoint(host: "::1", port: $0)] })
         await personal.start()
@@ -748,6 +751,92 @@ import XCTest
         do {
             _ = try await f.device.request(.messages(conversationID: mirrored.id, after: 0))
             XCTFail("another Hub's bot was readable")
+        } catch {}
+    }
+
+    /// Sharing only what the owner chose: the phone sees a chosen bot and a chosen group with its bots, and nothing
+    /// else, not even by asking for it.
+    func testThePhoneSeesOnlyWhatTheOwnerChose() async throws {
+        let (f, made) = try await fixture(bots: ["Kai", "Eli", "Ada", "Max"])
+        let (kai, eli, ada, max) = (made[0].id, made[1].id, made[2].id, made[3].id)
+        let agents = try f.repository.loadAgents()
+        let house = try f.repository.createGroup(named: "House", publicDescription: "", participantIDs: [eli, ada], existingAgents: agents)
+        let attic = try f.repository.createGroup(named: "Attic", publicDescription: "", participantIDs: [kai, max], existingAgents: agents)
+        XCTAssertEqual(f.personal.access.sharing, HubSharing(), "Everything is shared until the owner chooses")
+
+        f.personal.setSharing(HubSharing(onlyChosen: true, chosen: [kai, house.id]))
+
+        guard case .bots(let bots) = try await f.device.request(.bots) else { return XCTFail("no bots") }
+        XCTAssertEqual(Set(bots.map(\.id)), [kai, eli, ada])
+        guard case .groups(let groups) = try await f.device.request(.groups) else { return XCTFail("no groups") }
+        XCTAssertEqual(groups.map(\.id), [house.id])
+        let maxs = try XCTUnwrap(f.repository.loadConversations().first { $0.participantIDs == [max] })
+        for conversation in [maxs.id, attic.id] {
+            do {
+                _ = try await f.device.request(.messages(conversationID: conversation, after: 0))
+                XCTFail("an unshared conversation was readable")
+            } catch {}
+        }
+        do {
+            _ = try await f.device.request(.newSession(botID: max))
+            XCTFail("an unshared bot was restarted")
+        } catch {}
+
+        f.personal.setSharing(HubSharing())
+        guard case .bots(let all) = try await f.device.request(.bots) else { return XCTFail("no bots") }
+        XCTAssertEqual(Set(all.map(\.id)), [kai, eli, ada, max])
+    }
+
+    /// An app that shares only what is chosen until its owner says otherwise, as Pion does: the phone sees nothing
+    /// at first, and Everything, once chosen, is kept.
+    func testAnAppCanShareOnlyWhatIsChosenUntilToldOtherwise() async throws {
+        let (f, _) = try await fixture(bots: ["Kai"], sharing: HubSharing(onlyChosen: true))
+        guard case .bots(let none) = try await f.device.request(.bots) else { return XCTFail("no bots") }
+        XCTAssertEqual(none, [])
+        f.personal.setSharing(HubSharing())
+        let reread = HubAccess(url: f.hubDirectory.appendingPathComponent("access.json"), personal: true,
+                               sharing: HubSharing(onlyChosen: true))
+        XCTAssertEqual(reread.sharing, HubSharing(), "Everything was forgotten")
+    }
+
+    /// Conversations an app keeps off the Hub, as Pion keeps its Investigations: never listed or readable, even
+    /// when everything else is shared.
+    func testConversationsKeptOffTheHubStayOff() async throws {
+        let (f, made) = try await fixture(bots: ["Kai", "Eli"])
+        let agents = try f.repository.loadAgents()
+        let house = try f.repository.createGroup(named: "House", publicDescription: "", participantIDs: made.map(\.id), existingAgents: agents)
+        let case1 = try f.repository.createGroup(named: "Case", publicDescription: "", participantIDs: made.map(\.id), existingAgents: agents)
+        f.personal.bots.isKeptOff = { $0 == case1.id }
+        guard case .groups(let groups) = try await f.device.request(.groups) else { return XCTFail("no groups") }
+        XCTAssertEqual(groups.map(\.id), [house.id])
+        do {
+            _ = try await f.device.request(.messages(conversationID: case1.id, after: 0))
+            XCTFail("a conversation kept off the Hub was readable")
+        } catch {}
+    }
+
+    /// A group the phone makes while the owner shares only what they chose is shared, so it does not vanish from the phone.
+    func testAGroupThePhoneMakesIsShared() async throws {
+        let (f, made) = try await fixture(bots: ["Kai", "Eli"])
+        f.personal.setSharing(HubSharing(onlyChosen: true, chosen: [made[0].id, made[1].id]))
+        guard case .group(let group) = try await f.device.request(
+            .createGroup(LinkGroupDraft(name: "House", publicDescription: "", botIDs: made.map(\.id)))) else { return XCTFail("no group") }
+        XCTAssertTrue(f.personal.access.sharing.chosen.contains(group.id))
+        guard case .groups(let groups) = try await f.device.request(.groups) else { return XCTFail("no groups") }
+        XCTAssertEqual(groups.map(\.id), [group.id])
+    }
+
+    /// An app that keeps its tools, computers and browsers to itself, as Pion and Rook do: the phone lists none
+    /// and makes none.
+    func testThePhoneLeavesToolsToTheAppThatKeepsThem() async throws {
+        let (f, _) = try await fixture(bots: ["Kai"], devicesManageTools: false)
+        for request in [LinkRequest.connections, .computers, .browsers] {
+            let answer = try await f.device.request(request)
+            XCTAssertTrue([.connections([]), .computers([]), .browsers([])].contains(answer), "\(answer)")
+        }
+        do {
+            _ = try await f.device.request(.createBrowser(LinkBrowserDraft(name: "Work")))
+            XCTFail("the phone made a browser")
         } catch {}
     }
 
