@@ -3,7 +3,7 @@ import NoodleCore
 import NoodleRuntime
 
 /// Signs in again the login a bot waiting for sign-in runs on, over its window: its own profile or Default login, or
-/// its fallback's while it is on one, the same way Settings does. A sign-in retries the bot, and the sheet closes once
+/// its fallback's while it is on one or waits for one to be signed in, the same way Settings does. A sign-in retries the bot, and the sheet closes once
 /// the bot no longer waits.
 struct BotSignInSheet: View {
     let store: any BotSettingsHost
@@ -15,7 +15,9 @@ struct BotSignInSheet: View {
 
     private var setup: HarnessSetupController { store.harnessSetup }
     private var profiles: HarnessProfilesController { store.harnessProfiles }
-    private var target: HarnessFallbackTarget? { store.runtime.runningLogin(for: request.agent, repository: store.repository) }
+    private var target: HarnessFallbackTarget? {
+        request.fallbackLogin ?? store.runtime.runningLogin(for: request.agent, repository: store.repository)
+    }
     /// The bot's named profile; nil for its harness's Default login.
     private var named: HarnessProfile? { target?.profile.flatMap { profiles.profile($0) } }
     private var profile: HarnessProfile? { named ?? target.map { HarnessProfileStore.defaultRecord($0.provider) } }
@@ -38,6 +40,7 @@ struct BotSignInSheet: View {
     }
 
     private var waits: Bool {
+        if let login = request.fallbackLogin { return store.runtime.signedOutFallback(for: request.agent.id) == login }
         let snapshot = store.runtime.snapshot(for: request.agent.id)
         return snapshot.phase == .failed && snapshot.failure == .authenticationRequired
     }

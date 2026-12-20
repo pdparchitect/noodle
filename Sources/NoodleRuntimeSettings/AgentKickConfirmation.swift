@@ -12,7 +12,7 @@ public struct AgentKickConfirmation: ViewModifier {
     @State private var answered: UUID?
 
     private func pending(signIn: Bool) -> AgentKickRequest? {
-        request.flatMap { $0.id != answered && ($0.failure == .authenticationRequired) == signIn ? $0 : nil }
+        request.flatMap { $0.id != answered && ($0.failure == .authenticationRequired || $0.fallbackLogin != nil) == signIn ? $0 : nil }
     }
 
     public func body(content: Content) -> some View {

@@ -23,6 +23,8 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- A bot that moved to another login because its own ran out of usage starts there again after a relaunch, without saying so again in its conversation, until its own login’s usage comes back.
+- A bot paused because its fallback login needs signing in says so, such as “Paused: usage limit reached · Bedrock needs sign-in”, and offers Sign In… for that login instead of Kick; once it is signed in, here or in Settings, the bot continues on it.
 - The quick launcher no longer shows a bot suspended until someone unsuspends it, or a group whose bots all are. A bot suspended until a time still shows.
 - Usage from harnesses that include cached tokens in their input, as newer versions of the Agent Client Protocol do, now counts those tokens as cache reads instead of new input.
 - FX usage now keeps tokens read from the cache apart from new input. They counted as new input before, so FX bots used up their budgets far too fast.

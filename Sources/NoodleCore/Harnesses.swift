@@ -406,6 +406,8 @@ public struct AgentRuntimeSnapshot: Codable, Hashable, Sendable {
     /// For a start refused before it reached the harness, because the harness already refused
     /// the login and nobody has signed in since: when that refusal lapses.
     public var signInRefusedUntil: Date?
+    /// For a usage limit: the login the bot would have continued on, had it been signed in.
+    public var fallbackNeedsSignIn: String?
 
     public var canKick: Bool { phase == .failed || reconnectingSince != nil }
 
@@ -415,7 +417,7 @@ public struct AgentRuntimeSnapshot: Codable, Hashable, Sendable {
         switch failure {
         case .recoveryFailed: return "Paused: recovery interrupted"
         case .missingSession: return "Paused: session missing"
-        case .usageLimit: return "Paused: usage limit reached"
+        case .usageLimit: return "Paused: usage limit reached" + (fallbackNeedsSignIn.map { " · \($0) needs sign-in" } ?? "")
         case .authenticationRequired: return "Paused: sign-in needed"
         case .safetyStop: return "Paused: safety stop"
         case .modelUnavailable: return "Paused: model unavailable"

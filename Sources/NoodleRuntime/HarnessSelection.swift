@@ -113,3 +113,19 @@ public final class HarnessSelection {
         return targets.filter { seen.insert($0).inserted }
     }
 }
+
+/// Kept as its identifier, as the fallback list keeps it.
+extension HarnessFallbackTarget: Codable {
+    public init(from decoder: any Decoder) throws {
+        let identifier = try decoder.singleValueContainer().decode(String.self)
+        guard let target = HarnessFallbackTarget(identifier: identifier) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No such login: \(identifier)"))
+        }
+        self = target
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(identifier)
+    }
+}

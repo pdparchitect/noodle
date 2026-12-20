@@ -3,6 +3,7 @@ import NoodleCore
 import XCTest
 @testable import Noodle
 @testable import NoodleRuntime
+import NoodleRuntimeSettings
 
 /// A bot whose harness runs out of usage continues on the next one in Settings › Harnesses, and comes back later.
 @MainActor final class HarnessFallbackTests: XCTestCase {
@@ -45,6 +46,65 @@ import XCTest
         XCTAssertEqual(f.factory.processes.count, 2)
         XCTAssertNil(f.factory.processes.last?.launch.profileOverride)
         XCTAssertTrue(f.factory.processes.last?.launch.recoverInterruptedWork == true)
+    }
+
+    /// A relaunch keeps what it learned: the bot starts on the login it moved to, while its own is still used up,
+    /// and says nothing new in its conversation.
+    func testARelaunchStartsOnTheFallbackWithoutAnnouncingItAgain() throws {
+        let f = try fixture(), agent = try codexBot(f)
+        var lines: [String] = []
+        f.runtime.onHarnessSwitch = { lines.append($1) }
+        try f.start(agent).transition(.failed, failure: .usageLimit, usageResetsAt: f.clock.date + 3 * 86_400)
+        XCTAssertEqual(f.factory.processes.last?.launch.provider, .claudeCode)
+        XCTAssertEqual(lines.count, 1)
+        f.runtime.stopAll()
+
+        let relaunched = AgentRuntimeCoordinator(discovery: f.discovery, defaults: f.defaults, harnesses: f.runtime.harnesses,
+                                                 makeProcess: { f.factory.make($0) }, now: { f.clock.date })
+        relaunched.onHarnessSwitch = { lines.append($1) }
+        relaunched.start(agent: agent, repository: f.repository)
+        XCTAssertEqual(f.factory.processes.last?.launch.provider, .claudeCode)
+        XCTAssertEqual(relaunched.runningHarness(for: agent.id), .claudeCode)
+        XCTAssertEqual(lines.count, 1)
+        relaunched.stopAll()
+    }
+
+    /// A bot that cannot continue because its fallback login is signed out says so where it shows its pause.
+    func testAPauseSaysWhichFallbackNeedsSignIn() async throws {
+        let f = try fixture(fallbacks: []), agent = try f.agent(harness: .claudeCode)
+        let bedrock = try f.repository.harnessProfiles.create(provider: .claudeCode, named: "Bedrock")
+        f.runtime.harnesses.setUsageRetries(.init(provider: .claudeCode, profile: bedrock.id), on: true)
+        var paused: [UUID] = []
+        f.runtime.onPaused = { paused.append($0) }
+        f.runtime.checkSignIn = { _ in false }
+        try f.start(agent).transition(.failed, failure: .usageLimit, usageResetsAt: f.clock.date + 3600)
+        try await f.clock.waitUntil { !paused.isEmpty }
+        XCTAssertEqual(f.runtime.snapshot(for: agent.id).pauseSummary, "Paused: usage limit reached · Bedrock needs sign-in")
+    }
+
+    /// That pause offers the fallback's sign-in rather than Kick, and signing it in lets the bot go on there.
+    func testAPausedBotSignsInItsFallbackAndContinuesOnIt() async throws {
+        let f = try fixture(fallbacks: []), agent = try f.agent(harness: .claudeCode)
+        let bedrock = try f.repository.harnessProfiles.create(provider: .claudeCode, named: "Bedrock")
+        let login = HarnessFallbackTarget(provider: .claudeCode, profile: bedrock.id)
+        f.runtime.harnesses.setUsageRetries(login, on: true)
+        var paused: [UUID] = [], signedIn = false
+        f.runtime.onPaused = { paused.append($0) }
+        f.runtime.checkSignIn = { $0 != login || signedIn }
+        try f.start(agent).transition(.failed, failure: .usageLimit, usageResetsAt: f.clock.date + 3600)
+        try await f.clock.waitUntil { !paused.isEmpty }
+
+        let pause = ConversationPause.of(BotConversation(displayName: agent.displayName, kind: .direct, participantIDs: [agent.id]),
+                                         participants: [agent], runtime: f.runtime, waitsForKick: { _ in true }, canUnsuspend: { _ in false })
+        XCTAssertEqual(pause?.action, .signIn(agent))
+        XCTAssertEqual(f.runtime.signInRequest(agent: agent)?.fallbackLogin, login)
+
+        signedIn = true
+        f.runtime.retryAfterSignIn(provider: .claudeCode, profile: bedrock.id, agents: [agent], repository: f.repository)
+        try await f.clock.waitUntil { f.factory.processes.count == 2 }
+        try f.factory.processes.last?.transition(.failed, failure: .usageLimit, usageResetsAt: f.clock.date + 3600)
+        try await f.clock.waitUntil { f.factory.processes.count == 3 }
+        XCTAssertEqual(f.factory.processes.last?.launch.profileOverride, bedrock.id)
     }
 
     func testFallbackIsAnnouncedOnlyWhenTheNewRuntimeIsReady() throws {

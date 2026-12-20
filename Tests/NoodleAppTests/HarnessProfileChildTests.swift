@@ -274,9 +274,21 @@ private final class ProfileChildHost: AgentHostServiceFixture {
             // Either outcome ends the retry chain, including an unexpected switch to Codex.
             try await f.clock.waitUntil(timeout: .seconds(15)) { launches.contains(.codex) || !recovery.hasUnfinishedTurn }
             let turns = try requests(at: receipts)
-            XCTAssertEqual(turns.map(\.token), ["quota", "expired-first", attempt == 2 ? "expired-second" : "available"])
+            // A restart remembers that the own login is used up and which one worked, and starts there; once that
+            // one needs signing in, the bot goes on to Codex, since the first spare still needs it too.
+            let expected: [String] = switch attempt {
+            case 0: ["quota", "expired-first", "available"]
+            case 1: ["available"]
+            default: ["expired-second"]
+            }
+            XCTAssertEqual(turns.map(\.token), expected)
             for turn in turns { XCTAssertTrue(turn.text.contains(AgentWakeReason.runtimeRecovered.eventText)) }
-            XCTAssertEqual(launches, attempt == 2 ? [.claudeCode, .claudeCode, .claudeCode, .codex] : [.claudeCode, .claudeCode, .claudeCode])
+            let started: [HarnessProvider] = switch attempt {
+            case 0: [.claudeCode, .claudeCode, .claudeCode]
+            case 1: [.claudeCode]
+            default: [.claudeCode, .codex]
+            }
+            XCTAssertEqual(launches, started)
             XCTAssertNil(try f.repository.loadAgentHarnessProfile(agent))
         }
     }

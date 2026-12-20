@@ -52,7 +52,8 @@ public struct ConversationPause: Equatable {
         var detail = waiting.first.map { runtime.snapshot(for: $0.id).detail }
         if detail == nil { detail = paused.compactMap { heldElsewhere($0)?.detail }.first }
         let action: Action?
-        if let agent = waiting.first, runtime.snapshot(for: agent.id).failure == .authenticationRequired {
+        if let agent = waiting.first,
+           runtime.snapshot(for: agent.id).failure == .authenticationRequired || runtime.signedOutFallback(for: agent.id) != nil {
             action = .signIn(agent)
         } else if let agent = participants.first(where: { $0.isSuspended() && canUnsuspend($0) }) {
             action = .unsuspend(agent)

@@ -75,7 +75,7 @@ public struct HarnessHostInspection {
 }
 
 /// A bot temporarily using another login after a quota limit or sign-in failure.
-public struct HarnessFallback: Equatable, Sendable {
+public struct HarnessFallback: Equatable, Sendable, Codable {
     let savedLogin: HarnessFallbackTarget
     public var primary: HarnessProvider { savedLogin.provider }
     public var current: HarnessProvider
@@ -96,8 +96,11 @@ public struct AgentKickRequest: Identifiable {
     fileprivate let runtimeID: UUID?
     fileprivate let lifecycleID: UUID
     fileprivate let extendedAccess: Bool
+    /// For a bot paused on a usage limit: the signed-out fallback login that signing in lets it continue on.
+    public fileprivate(set) var fallbackLogin: HarnessFallbackTarget?
 
     public var title: String {
+        if fallbackLogin != nil { return "Sign in to reconnect \(agent.displayName)" }
         switch failure {
         case .missingSession: return "Recover \(agent.displayName)?"
         case .usageLimit: return "Usage limit reached"
@@ -299,21 +302,26 @@ public final class AgentRuntimeCoordinator {
     @ObservationIgnored public var onHarnessSwitch: (@MainActor (UUID, String) -> Void)?
     /// Called when the person changes a bot's access, with what it was and is now.
     @ObservationIgnored public var onAccessChanged: (@MainActor (AgentRecord, AgentAccessConfiguration, AgentAccessConfiguration) -> Void)?
-    /// Bots running on another harness because their own ran out of usage. Runtime state only:
-    /// agent.json and Edit Bot keep each bot's own harness.
     /// Whether the host lets `agent` continue on `target` when its own login runs out: a Hub answers from the bot's
     /// owner's plan, so a person's bot never reaches past what they were lent. Nil, as in Noodle, allows any.
     public var fallbackAllowed: (@MainActor (_ agent: AgentRecord, _ target: HarnessFallbackTarget) -> Bool)?
     /// Where `agent` continues, in order, when its own login runs out, in place of the one list in `harnesses`:
     /// noodled gives each bot its owner's plan's. Nil from the host, or for a bot, uses `harnesses`' list.
     public var fallbackTargets: (@MainActor (_ agent: AgentRecord) -> [HarnessFallbackTarget]?)?
+    /// Bots running on another harness because their own ran out of usage. agent.json and Edit Bot keep each
+    /// bot's own harness; this is kept across launches, so a relaunch starts each bot where it continued.
     public private(set) var harnessFallbacks: [UUID: HarnessFallback] = [:] {
         didSet {
             for id in oldValue.keys where harnessFallbacks[id] == nil { activity.clearFallbackLogin(id) }
+            if harnessFallbacks != oldValue { saveFallbacks() }
         }
     }
-    /// Logins found out of usage, keyed like SubscriptionUsageStore, and until when.
-    private(set) var usageExhaustedUntil: [String: Date] = [:]
+    /// Bots paused on a usage limit only because this fallback login is signed out.
+    private var signedOutFallbacks: [UUID: HarnessFallbackTarget] = [:]
+    /// Logins found out of usage, keyed like SubscriptionUsageStore, and until when; kept across launches too.
+    private(set) var usageExhaustedUntil: [String: Date] = [:] {
+        didSet { if usageExhaustedUntil != oldValue { saveFallbacks() } }
+    }
     /// When each bot last came back to its own harness, and how many times in a row it ran out again soon after.
     @ObservationIgnored private var fallbackReturns: [UUID: (date: Date, flaps: Int)] = [:]
     /// The shortest stay on a fallback; it doubles each time the bot's own harness runs out again soon after it came back.
@@ -519,6 +527,12 @@ public final class AgentRuntimeCoordinator {
         lastActiveDates = Self.loadDates(from: defaults, key: Self.lastActiveDatesKey)
         sessionStartDates = Self.loadDates(from: defaults, key: Self.sessionStartDatesKey)
         lastInteractionDates = Self.loadDates(from: defaults, key: Self.lastInteractionDatesKey)
+        if let data = defaults.data(forKey: Self.fallbacksKey), let saved = try? JSONDecoder().decode(SavedFallbacks.self, from: data) {
+            let date = now(), exhausted = saved.exhaustedUntil.filter { $0.value > date }
+            usageExhaustedUntil = exhausted
+            // Only while the bot's own login is still used up: one that needed signing in may work again by now.
+            harnessFallbacks = saved.fallbacks.filter { exhausted[$0.value.primaryKey] != nil }
+        }
         let selection = self.harnesses
         installations = discovery.discover().map { selection.isOn($0.provider) ? $0 : HarnessInstallation(provider: $0.provider, executablePath: nil) }
     }
@@ -751,6 +765,19 @@ public final class AgentRuntimeCoordinator {
             defaults.set(Dictionary(uniqueKeysWithValues: dates.map { ($0.key.uuidString, $0.value.timeIntervalSince1970) }),
                          forKey: key)
         }
+    }
+
+    /// Not "Noodle.harness.fallbacks": HarnessSelection keeps the person's fallback list there.
+    private static let fallbacksKey = "Noodle.runtime.harnessFallbacks"
+
+    private struct SavedFallbacks: Codable {
+        var fallbacks: [UUID: HarnessFallback]
+        var exhaustedUntil: [String: Date]
+    }
+
+    private func saveFallbacks() {
+        guard let data = try? JSONEncoder().encode(SavedFallbacks(fallbacks: harnessFallbacks, exhaustedUntil: usageExhaustedUntil)) else { return }
+        defaults.set(data, forKey: Self.fallbacksKey)
     }
 
     private static let sessionStartDatesKey = "Noodle.session.startDates"
@@ -1467,11 +1494,22 @@ public final class AgentRuntimeCoordinator {
 
     /// What signing in again answers for a bot waiting for sign-in, as Kick's request does but without Kick's own
     /// steps: a bot on a fallback stays on it, since the fallback's login is the one to sign in.
+    /// A bot paused on a usage limit whose fallback is signed out gets that fallback's sign-in instead.
     public func signInRequest(agent: AgentRecord) -> AgentKickRequest? {
-        guard !isStoppingAll, !changingAccess.contains(agent.id), snapshot(for: agent.id).phase == .failed,
-              snapshot(for: agent.id).failure == .authenticationRequired else { return nil }
-        return AgentKickRequest(agent: agent, failure: .authenticationRequired, runtimeID: runtimeIDs[agent.id],
-            lifecycleID: lifecycleID, extendedAccess: accessConfiguration.isExtended(for: agent))
+        guard !isStoppingAll, !changingAccess.contains(agent.id), snapshot(for: agent.id).phase == .failed else { return nil }
+        let fallback = signedOutFallback(for: agent.id)
+        guard snapshot(for: agent.id).failure == .authenticationRequired || fallback != nil else { return nil }
+        var request = AgentKickRequest(agent: agent, failure: snapshot(for: agent.id).failure ?? .authenticationRequired,
+            runtimeID: runtimeIDs[agent.id], lifecycleID: lifecycleID, extendedAccess: accessConfiguration.isExtended(for: agent))
+        request.fallbackLogin = fallback
+        return request
+    }
+
+    /// The fallback login a bot paused on a usage limit would continue on, once signed in; nil for any other pause.
+    public func signedOutFallback(for agentID: UUID) -> HarnessFallbackTarget? {
+        let snapshot = snapshot(for: agentID)
+        guard snapshot.phase == .failed, snapshot.failure == .usageLimit, snapshot.fallbackNeedsSignIn != nil else { return nil }
+        return signedOutFallbacks[agentID]
     }
 
     /// Only harnesses with a saved ACP session have recovery to prepare; the rest simply restart.
@@ -1516,6 +1554,11 @@ public final class AgentRuntimeCoordinator {
             if var fallback = harnessFallbacks[agent.id], fallback.refusedUntil.removeValue(forKey: target) != nil {
                 if target == fallback.savedLogin { fallback.returnAfter = now() }
                 harnessFallbacks[agent.id] = fallback
+            }
+            if signedOutFallback(for: agent.id) == target, !changingAccess.contains(agent.id) {
+                // Its own login is still used up, so the restart moves on to the login just signed in.
+                restart(agent: agent, repository: repository, sessionRecovery: sessionRecovery(.retry, for: agent))
+                continue
             }
             guard snapshot(for: agent.id).phase == .failed, snapshot(for: agent.id).failure == .authenticationRequired,
                   !changingAccess.contains(agent.id),
@@ -1940,9 +1983,16 @@ public final class AgentRuntimeCoordinator {
             if harnessFallbacks[agent.id] != nil { harnessFallbacks[agent.id]?.refusedUntil = refusedUntil }
         }
         return chooseFallback(after: current, primary: primaryTarget, refusedUntil: refusedUntil, agent: agent,
-                              repository: repository) { [weak self] next, refusals in
+                              repository: repository) { [weak self] next, refusals, signedOut in
             guard let self else { return }
             guard let next else {
+                // Said where the pause shows, so the person knows signing in lets the bot go on.
+                var snapshot = snapshot
+                if failure == .usageLimit, let login = signedOut.first {
+                    self.signedOutFallbacks[agent.id] = login
+                    snapshot.fallbackNeedsSignIn = login.profile.flatMap { (try? repository.harnessProfiles.profile($0))?.displayName }
+                        ?? login.provider.displayName
+                }
                 self.acceptSnapshot(snapshot, agent: agent, repository: repository)
                 return
             }
@@ -1960,27 +2010,29 @@ public final class AgentRuntimeCoordinator {
     private func chooseFallback(after current: HarnessFallbackTarget, primary: HarnessFallbackTarget,
                                 refusedUntil: [HarnessFallbackTarget: Date], sameHarnessOnly: Bool = false,
                                 agent: AgentRecord, repository: WorkspaceRepository,
-                                selected: @escaping @MainActor (HarnessFallbackTarget?, [HarnessFallbackTarget: Date]) -> Void) -> Bool {
+                                selected: @escaping @MainActor (HarnessFallbackTarget?, [HarnessFallbackTarget: Date],
+                                                                _ signedOut: [HarnessFallbackTarget]) -> Void) -> Bool {
         func candidate(_ excluded: [HarnessFallbackTarget: Date]) -> HarnessFallbackTarget? {
             nextFallback(after: current, primary: primary, refusedUntil: excluded, sameHarnessOnly: sameHarnessOnly,
                          agent: agent, repository: repository, at: now())
         }
         let id = agent.id
         guard let first = candidate(refusedUntil), let runtime = runtimeIDs[id] else { return false }
-        guard let checkSignIn else { selected(first, refusedUntil); return true }
+        guard let checkSignIn else { selected(first, refusedUntil, []); return true }
         checkingFallback[id] = runtime
         Task { [weak self] in
             guard let self else { return }
             defer { if self.checkingFallback[id] == runtime { self.checkingFallback[id] = nil } }
-            var excluded = refusedUntil, refusals = refusedUntil
+            var excluded = refusedUntil, refusals = refusedUntil, signedOut: [HarnessFallbackTarget] = []
             while let next = candidate(excluded) {
                 let signedIn = await checkSignIn(next)
                 guard self.runtimeIDs[id] == runtime, self.checkingFallback[id] == runtime,
                       !self.neverStarts(id), !self.changingAccess.contains(id) else { return }
                 if signedIn == true, candidate(excluded) == next {
-                    selected(next, refusals)
+                    selected(next, refusals, signedOut)
                     return
                 }
+                if signedIn == false { signedOut.append(next) }
                 excluded[next] = .distantFuture
                 // An idle bot on another harness checks again later, or as soon as the person signs in.
                 if signedIn != true { refusals[next] = self.now().addingTimeInterval(Self.signInCheckInterval) }
@@ -1988,7 +2040,7 @@ public final class AgentRuntimeCoordinator {
             if self.harnessFallbacks[id]?.refusedUntil == refusedUntil {
                 self.harnessFallbacks[id]?.refusedUntil = refusals
             }
-            selected(nil, refusals)
+            selected(nil, refusals, signedOut)
         }
         return true
     }
@@ -2104,7 +2156,7 @@ public final class AgentRuntimeCoordinator {
         }
         guard fallback.current != fallback.primary else { return false }
         return chooseFallback(after: fallback.savedLogin, primary: fallback.savedLogin, refusedUntil: fallback.refusedUntil,
-                              sameHarnessOnly: true, agent: agent, repository: repository) { [weak self] next, refusals in
+                              sameHarnessOnly: true, agent: agent, repository: repository) { [weak self] next, refusals, _ in
             guard let self, let next, self.canReturn(process), self.harnessFallbacks[agent.id] == fallback else { return }
             self.switchLogin(agent, repository: repository, primary: fallback.savedLogin, next: next, refusedUntil: refusals,
                              line: "Back on \(self.fallbackName(next, repository: repository))")
