@@ -40,7 +40,7 @@ public enum PionCatalogue {
         Splunk.preset, Elastic.preset, Sentinel.preset, Cloudflare.preset, Cloudflare.containment, Cloudflare.radar, Wiz.preset, GitHub.preset, GitHub.audit, GitHub.containment, AbuseIPDB.preset,
         URLScan.preset, GreyNoise.preset, CrowdSec.cti, OTX.preset, NVD.preset, CrtSh.preset, DNS.preset, CVENow.preset, SecurityContext.preset, HaveIBeenPwned.preset, AWS.preset, AWS.containment, GoogleCloud.preset, GoogleCloud.audit, Azure.preset, Azure.containment, GoogleWorkspace.preset, GoogleWorkspace.audit, GoogleWorkspace.containment,
         Proofpoint.preset, SumoLogic.preset, Tenable.preset, Censys.preset, Grafana.cloud, Grafana.server, Sentry.cloud, Sentry.server,
-        GoogleCloud.containment, Vercel.preset, Vercel.containment, Vercel.mcp,
+        GoogleCloud.containment, Vercel.preset, Vercel.containment, Vercel.mcp, Fastly.preset, Fastly.audit, Fastly.containment,
         Duo.preset, Duo.containment,
         HuntIO.preset, HuntIO.mcp, GitGuardian.preset, Tracebit.preset,
         Jira.preset, Confluence.preset, Linear.preset, ServiceNow.preset, Notion.preset, Jamf.detection, Jamf.cloud, Jamf.server, Jamf.containment, Kandji.preset, Kandji.audit, Kandji.containment,

@@ -14,6 +14,8 @@ final class ToolCaveatTests: XCTestCase {
             ("Microsoft Azure Detection", ["not its members", "Log Analytics workspace"]),
             ("Cloudflare Detection", ["sampled", "whole account"]),
             ("Vercel Detection", ["Runtime logs", "50 projects"]),
+            ("Fastly Detection", ["no request logs", "365 days", "has bought"]), ("Fastly Audit", ["last sign-in", "SSO", "one version"]),
+            ("Fastly Containment", ["never changes VCL", "cannot be undone", "cannot lock a user"]),
             ("Duo Detection", ["Premier and Advantage", "Trust Monitor"]),
             ("Okta Detection", ["which apps", "first 100"]),
             ("Microsoft Entra ID Detection", ["seven days", "object ID"]),

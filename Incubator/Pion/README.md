@@ -216,7 +216,7 @@ Many built-in tools can also check their access and tell you what is missing.
 | **Devices and passwords** | Jamf Pro Detection, Jamf Pro Audit, Jamf Pro Containment, Kandji Detection, Kandji Audit, Kandji Containment, 1Password |
 | **Compliance platforms** | Vanta, Drata |
 | **Google Workspace content** | Google Drive, Google Docs, Gmail, Google Calendar |
-| **Cloud and code** | AWS Detection, AWS Containment, Google Cloud Detection, Google Cloud Audit, Google Cloud Containment, Microsoft Azure Detection, Microsoft Azure Containment, Cloudflare Detection, Cloudflare Containment, Vercel Detection, Vercel Containment, Vercel, Wiz, GitGuardian, GitHub Detection, GitHub Audit, GitHub Containment, GitLab, Bitbucket |
+| **Cloud and code** | AWS Detection, AWS Containment, Google Cloud Detection, Google Cloud Audit, Google Cloud Containment, Microsoft Azure Detection, Microsoft Azure Containment, Cloudflare Detection, Cloudflare Containment, Vercel Detection, Vercel Containment, Vercel, Fastly Detection, Fastly Audit, Fastly Containment, Wiz, GitGuardian, GitHub Detection, GitHub Audit, GitHub Containment, GitLab, Bitbucket |
 
 You can also connect any MCP server. For services with separate detection and containment
 connections, set each up with its own account or credentials and the access its Setup Steps

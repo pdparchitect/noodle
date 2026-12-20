@@ -114,6 +114,12 @@ final class ToolJobTests: XCTestCase {
                 containmentTools: ["project", "enable-attack-mode", "disable-attack-mode", "block-ip", "block-asn", "block-country", "unblock",
                                    "enable-protection", "remove-member", "rollback", "check-access"],
                 detectionRequests: 4, containmentRequests: 2),
+        Service(name: "Fastly", operations: Fastly.operations, detection: Fastly.adapter, containment: Fastly.containmentAdapter,
+                detectionTools: ["event-log", "services", "waf-events", "waf-requests", "ddos-events", "security-events", "check-access"],
+                containmentTools: ["service", "block-ip", "unblock", "purge", "rollback", "revoke-token", "waf-block-ip", "waf-unblock", "set-waf-mode",
+                                   "check-access"],
+                detectionRequests: 4, containmentRequests: 2, audit: Fastly.auditAdapter,
+                auditTools: ["event-log", "services", "account", "users", "api-tokens", "service-config", "tls", "waf-config", "check-access"]),
         Service(name: "Duo", operations: Duo.operations, detection: Duo.adapter, containment: Duo.containmentAdapter,
                 detectionTools: ["auth-logs", "admin-logs", "telephony-logs", "user", "security-events", "check-access", "users", "admins",
                                  "integrations", "phones", "policies", "bypass-codes"],
@@ -191,7 +197,7 @@ final class ToolJobTests: XCTestCase {
     func testEachToolOffersTheOperationsOfItsJob() async throws {
         for service in Self.services {
             let detection = try await tools(service.detection), containment = try await tools(service.containment)
-            let credentials: Set<String> = ["SentinelOne", "Duo", "Kandji"].contains(service.name) ? [] : ["temporary-credentials"]
+            let credentials: Set<String> = ["SentinelOne", "Duo", "Kandji", "Fastly"].contains(service.name) ? [] : ["temporary-credentials"]
             XCTAssertEqual(Set(detection), service.detectionTools.union(credentials), "\(service.name) Detection")
             XCTAssertEqual(Set(containment), service.containmentTools.union(credentials), "\(service.name) Containment")
             XCTAssertEqual(detection.count, Set(detection).count, "\(service.name) Detection offers a name twice")

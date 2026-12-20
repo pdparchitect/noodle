@@ -978,6 +978,7 @@ public enum PionAdapters {
                                                                   "proofpoint": Proofpoint.adapter, "sumologic": SumoLogic.adapter,
                                                                   "tenable": Tenable.adapter, "censys": Censys.adapter, "grafana": Grafana.adapter, "sentry": Sentry.adapter,
                                                                   "vercel": Vercel.adapter, "vercel-containment": Vercel.containmentAdapter,
+                                                                  "fastly": Fastly.adapter, "fastly-audit": Fastly.auditAdapter, "fastly-containment": Fastly.containmentAdapter,
                                                                   "duo": Duo.adapter, "duo-containment": Duo.containmentAdapter,
                                                                   "huntio": HuntIO.adapter,
                                                                   "jira": Jira.adapter, "confluence": Confluence.adapter, "linear": Linear.adapter, "servicenow": ServiceNow.adapter,

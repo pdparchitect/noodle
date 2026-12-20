@@ -1,7 +1,6 @@
 import Foundation
 import NoodleCore
 import NoodleToolConnections
-import Synchronization
 
 /// Cloudflare Containment: responding in one account, with an OAuth sign-in of its own, through a client of its own
 /// holding only the scopes its actions take, as a member of its own whose role limits it, kept apart from Detection's
@@ -116,49 +115,19 @@ extension Cloudflare {
         let changedSinceCreation: Bool
     }
 
-    struct Book: Sendable {
-        var file: URL? = nil
-        var records: [String: [Owned]] = [:]
-    }
-    static let book = Mutex(Book())
+    static let records = ContainmentRecords<Owned>()
 
-    /// Keeps Pion's record of what Cloudflare Containment made in `file`, reading what it already holds; nil keeps it in
-    /// memory.
-    public static func keepContainmentRecords(at file: URL?) {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let saved = file.flatMap { try? Data(contentsOf: $0) }.flatMap { try? decoder.decode([String: [Owned]].self, from: $0) } ?? [:]
-        book.withLock { $0 = Book(file: file, records: saved) }
-    }
+    /// Keeps Pion's record of what Cloudflare Containment made in `file`, reading what it already holds; nil keeps it in memory.
+    public static func keepContainmentRecords(at file: URL?) { records.keep(at: file) }
 
-    static func recordKey(_ service: ServiceClient) throws -> String {
-        guard let connection = service.account else {
-            throw ServiceError.input("Nothing was changed: Pion cannot tell which connection this is, so it can keep no record of what it makes, and makes nothing.")
-        }
-        return "\(connection.uuidString.lowercased())@\(try account(service))"
-    }
+    static func recordKey(_ service: ServiceClient) throws -> String { try ContainmentRecords<Owned>.key(service, try account(service)) }
 
     static func owned(_ service: ServiceClient, where match: (Owned) -> Bool) throws -> Owned? {
-        let key = try recordKey(service)
-        return book.withLock { $0.records[key]?.first(where: match) }
+        records.first(try recordKey(service), where: match)
     }
 
     static func changeOwned(_ service: ServiceClient, _ change: (inout [Owned]) -> Void) throws {
-        let key = try recordKey(service)
-        try book.withLock { book in
-            var records = book.records[key] ?? []
-            change(&records)
-            var changed = book.records
-            changed[key] = records.isEmpty ? nil : records
-            if let file = book.file {
-                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-                let encoder = JSONEncoder()
-                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-                encoder.dateEncodingStrategy = .iso8601
-                try encoder.encode(changed).write(to: file, options: .atomic)
-            }
-            book.records = changed
-        }
+        try records.change(try recordKey(service), change)
     }
 
     /// How `now` differs from what was made; `required` fields must be given both times, or whether they changed
