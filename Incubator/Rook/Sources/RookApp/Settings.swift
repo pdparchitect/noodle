@@ -99,7 +99,7 @@ struct RookSettingsView: View {
             }
             KeybindingsSettingsView(sections: [
                 KeybindingsSection(title: "Conversations", actions: [RookShortcuts.newMission, RookShortcuts.newGroup, RookShortcuts.newAgent,
-                                                                     RookShortcuts.searchConversations,
+                                                                     RookShortcuts.searchConversations, RookShortcuts.commandPalette,
                                                                      RookShortcuts.capture, RookShortcuts.recordVoice, RookShortcuts.call, RookShortcuts.stop]),
                 KeybindingsSection(title: "Missions", actions: [RookShortcuts.showInspector, RookShortcuts.closeMission]),
                 KeybindingsSection(title: "Windows", actions: [RookShortcuts.usage, .showTasks]),

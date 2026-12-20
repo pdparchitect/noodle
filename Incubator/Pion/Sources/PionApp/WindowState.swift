@@ -112,6 +112,8 @@ import SwiftUI
     var hasSidebar = false
     var sidebarFocusRequest: UUID?
     var searchFocusRequest = UUID()
+    /// The command palette, over the main window.
+    var showsCommandPalette = false
     /// Kick's question, and the agent whose New Session is being confirmed, as in Noodle.
     var kickRequest: AgentKickRequest?
     var newSessionAgent: AgentRecord?

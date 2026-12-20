@@ -183,6 +183,8 @@ final class NoodleStore {
     var spaceBeingDeleted: CustomSpace?
     /// Set Away…, in the main window.
     var setsAway = false
+    /// The command palette, in the main window.
+    var showsCommandPalette = false
     private(set) var backgrounds: [UUID: ConversationBackground] = [:]
     var errorMessage: String?
     private(set) var ownerAway: WorkspaceRepository.OwnerAway?

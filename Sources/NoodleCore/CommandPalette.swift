@@ -1,0 +1,105 @@
+import Foundation
+
+/// What the command palette lists. Bots and groups come first, as the switcher it mostly is, then computers and
+/// browsers, then commands, which act on what the window shows.
+public enum CommandPaletteKind: Sendable {
+    case bot, group, machine, browser, command
+
+    /// Which typed prefix narrows the palette to this kind.
+    public var scope: CommandPaletteScope {
+        switch self {
+        case .bot: .bots
+        case .group: .groups
+        case .machine, .browser: .machines
+        case .command: .commands
+        }
+    }
+
+    fileprivate var section: Int {
+        switch self {
+        case .bot, .group: 0
+        case .machine, .browser: 1
+        case .command: 2
+        }
+    }
+}
+
+/// A first character that narrows the palette to one kind, as `>` narrows Visual Studio Code's to commands.
+public enum CommandPaletteScope: Character, CaseIterable, Sendable {
+    case commands = ">"
+    case bots = "@"
+    /// Groups, and the Investigations and Missions that are groups too.
+    case groups = "#"
+    /// Computers and browsers.
+    case machines = "!"
+}
+
+/// What was typed: an optional scope, then the term.
+public struct CommandPaletteQuery: Equatable, Sendable {
+    public let scope: CommandPaletteScope?
+    public let term: String
+
+    public init(scope: CommandPaletteScope?, term: String) {
+        self.scope = scope
+        self.term = term
+    }
+
+    public init(_ text: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let first = text.first, let scope = CommandPaletteScope(rawValue: first) {
+            self.init(scope: scope, term: text.dropFirst().trimmingCharacters(in: .whitespacesAndNewlines))
+        } else {
+            self.init(scope: nil, term: text)
+        }
+    }
+}
+
+/// One thing the palette can find. Keywords find it too, below a title that matches: a bot's description, a
+/// group's bots, the name of what a command acts on.
+public struct CommandPaletteEntry<ID: Hashable>: Identifiable {
+    public var id: ID
+    public var kind: CommandPaletteKind
+    public var title: String
+    public var keywords: [String]
+
+    public init(id: ID, kind: CommandPaletteKind, title: String, keywords: [String] = []) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.keywords = keywords
+    }
+}
+
+public enum CommandPalette {
+    /// The entries `text` finds, best first. With nothing typed, everything but commands, as given; a prefix alone
+    /// lists all of its kind. Otherwise a title that starts with the term beats one with a word that does, which
+    /// beats one with the term anywhere, which beats a keyword. Case and accents never matter, as in the sidebar's
+    /// search. Ties keep conversations first, then the order given, which callers make the most recent first.
+    public static func results<ID>(_ entries: [CommandPaletteEntry<ID>], for text: String) -> [CommandPaletteEntry<ID>] {
+        let query = CommandPaletteQuery(text)
+        let scoped = entries.enumerated().filter { item in query.scope.map { item.element.kind.scope == $0 } ?? true }
+        let ranked: [(rank: Int, index: Int, entry: CommandPaletteEntry<ID>)] = scoped.compactMap { index, entry in
+            if query.term.isEmpty {
+                return query.scope == nil && entry.kind == .command ? nil : (0, index, entry)
+            }
+            return rank(of: entry, for: query.term).map { ($0, index, entry) }
+        }
+        return ranked.sorted {
+            ($0.rank, $0.entry.kind.section, $0.index) < ($1.rank, $1.entry.kind.section, $1.index)
+        }.map(\.entry)
+    }
+
+    private static func rank<ID>(of entry: CommandPaletteEntry<ID>, for term: String) -> Int? {
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+        let title = entry.title
+        var start = title.startIndex, best: Int?
+        while start < title.endIndex, let found = title.range(of: term, options: options, range: start..<title.endIndex, locale: .current) {
+            if found.lowerBound == title.startIndex { return 0 }
+            let before = title[title.index(before: found.lowerBound)]
+            best = min(best ?? 2, before.isLetter || before.isNumber ? 2 : 1)
+            start = title.index(after: found.lowerBound)
+        }
+        if let best { return best }
+        return entry.keywords.contains { $0.range(of: term, options: options, locale: .current) != nil } ? 3 : nil
+    }
+}

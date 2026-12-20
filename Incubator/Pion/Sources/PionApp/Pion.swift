@@ -477,6 +477,13 @@ struct PionCommands: Commands {
             }
                 .appShortcut(PionShortcuts.searchConversations)
                 .disabled(context?.search == nil && !TasksWindowTracker.isKey)
+            // Over the main window, which it opens if it was closed; it lists what that window can show.
+            Button("Command Palette…") {
+                window.showsCommandPalette = true
+                openWindow(id: "main")
+            }
+                .appShortcut(PionShortcuts.commandPalette)
+                .disabled(model.showsWelcome)
             Divider()
             Button("Open in New Window") { if let conversationID { PionWindows.dock(conversationID) } }
             .disabled(conversationID == nil)

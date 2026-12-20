@@ -13,7 +13,7 @@ struct KeybindingsSection: Identifiable {
 
     /// Noodle's own.
     static let noodle: [KeybindingsSection] = [
-        KeybindingsSection(title: "Conversations", actions: [.newBot, .newGroup, .searchConversations, .capture, .recordVoice, .call, .stopBot]),
+        KeybindingsSection(title: "Conversations", actions: [.newBot, .newGroup, .searchConversations, .commandPalette, .capture, .recordVoice, .call, .stopBot]),
         KeybindingsSection(title: "Any App", actions: [.chooseConversation, .chooseConversationWithContext]),
         KeybindingsSection(title: "Annotations", actions: [.annotateSelection, .annotateRegion, .saveAnnotation],
                            footer: "Select conversation text to add an annotation, or annotate a region of the Noodle window. The same shortcuts work in attachment previews. Escape cancels an annotation."),

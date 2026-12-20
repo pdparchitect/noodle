@@ -17,6 +17,7 @@ struct MainWindow: View {
     let browsers: BrowserPresentation?
     let applets: EmbeddedAppletHost?
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     /// The browsers there when New Browser opened, so the one it made is shown after.
     @State private var browsersBeforeCreating: Set<UUID> = []
     @State private var threatsContainerSize = CGSize(width: 1000, height: 760)
@@ -130,6 +131,7 @@ struct MainWindow: View {
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .modifier(ConversationSheets(model: model, window: window, selection: $model.selection))
         .modifier(RecoveryConfirmations(window: window))
+        .commandPalette(isPresented: $window.showsCommandPalette) { commandPaletteItems }
         .onAppear {
             window.openMain = { openWindow(id: "main") }
             #if PION_DEV_HOOKS
@@ -499,6 +501,145 @@ struct ConversationPicture: View {
         } else {
             GroupSigil(members: model.members(of: conversation).map(\.id), size: size)
         }
+    }
+}
+
+// MARK: Command palette
+
+extension MainWindow {
+    private var computersAllowed: Bool { computers != nil && OrganisationStatus.shared.allows(.computers) }
+    private var browsersAllowed: Bool { browsers != nil && OrganisationStatus.shared.allows(.browsers) }
+
+    /// Every Investigation, group and agent, the most recent first, then the computers and browsers, then the
+    /// commands of the menus and the sidebar's, acting on what the window shows.
+    var commandPaletteItems: [CommandPaletteItem] {
+        var items = model.conversations.sorted { model.lastActivity(of: $0) > model.lastActivity(of: $1) }.map(paletteItem)
+        if computersAllowed, let computers {
+            items += computers.sessions.map { session in
+                CommandPaletteItem(id: session.id.uuidString, kind: .machine, title: session.computer.name,
+                                   detail: session.phase.label, icon: AnyView(ComputerMark(session: session, size: 24))) {
+                    window.selectSidebarItem(.computer(session.id), in: model, fromKeyboard: false)
+                }
+            }
+        }
+        if browsersAllowed, let browsers {
+            items += browsers.library.profiles.map { profile in
+                CommandPaletteItem(id: profile.id.uuidString, kind: .browser, title: profile.name,
+                                   detail: profile.tabs.count == 1 ? "1 tab" : "\(profile.tabs.count) tabs",
+                                   icon: AnyView(BrowserProfileIcon(profile: profile, size: 24))) {
+                    window.selectSidebarItem(.browser(profile.id), in: model, fromKeyboard: false)
+                }
+            }
+        }
+        if !model.agents.isEmpty {
+            items.append(.command("New Investigation", symbol: "plus.magnifyingglass", shortcut: PionShortcuts.newInvestigation) {
+                window.sheet = .newInvestigation
+            })
+            items.append(.command("New Group", symbol: "person.3", shortcut: PionShortcuts.newGroup) { window.sheet = .newGroup })
+        }
+        items.append(.command("New Agent", symbol: "person.crop.circle.badge.plus", shortcut: PionShortcuts.newAgent) {
+            window.sheet = .newAgent
+        })
+        if computersAllowed {
+            for kind in WindowState.ComputerCreation.allCases {
+                items.append(.command(kind.rawValue, symbol: "desktopcomputer") { window.creatingComputer = kind })
+            }
+        }
+        if browsersAllowed { items.append(.command("New Browser", symbol: "globe") { window.creatingBrowser = true }) }
+        items.append(.command("Search Conversations", symbol: "magnifyingglass", shortcut: PionShortcuts.searchConversations) {
+            window.searchFocusRequest = UUID()
+        })
+        if let conversation = model.conversation(model.selection), window.sidebarItem(in: model) == .conversation(conversation.id) {
+            items += paletteCommands(for: conversation)
+        }
+        if let id = window.selectedComputer, computersAllowed, let computers, let session = computers.sessions.first(where: { $0.id == id }),
+           !session.phase.busy {
+            let running = session.phase == .running
+            items.append(.command(running ? "Stop" : "Start", symbol: running ? "power" : "play.fill", on: session.computer.name) {
+                Task { if running { await computers.stop(session) } else { await computers.start(session) } }
+            })
+        }
+        if let id = window.selectedBrowser, browsersAllowed, let browsers, let profile = browsers.library.profiles.first(where: { $0.id == id }) {
+            items.append(.command("Edit Browser…", symbol: "pencil", on: profile.name) { browsers.editing = profile })
+            items.append(.command(profile.paused ? "Resume Agents" : "Pause Agents", symbol: profile.paused ? "play" : "pause",
+                                  on: profile.name) {
+                do { try browsers.runtime.setPaused(!profile.paused, browserID: profile.id) }
+                catch { model.problem = error.localizedDescription }
+            })
+        }
+        items.append(.command("Tasks", symbol: "checklist", shortcut: .showTasks) { openWindow(id: TasksView.windowID) })
+        items.append(.command("Assets", symbol: "server.rack") { openWindow(id: AssetsView.windowID) })
+        items.append(.command("Threats", symbol: "exclamationmark.shield") { openWindow(id: ThreatsView.windowID) })
+        items.append(.command("Usage", symbol: "chart.bar", shortcut: PionShortcuts.usage) {
+            model.usage.agentFilter = nil
+            openWindow(id: UsageView.windowID)
+        })
+        items.append(.command("Settings…", symbol: "gear") { openSettings() })
+        return items
+    }
+
+    private func paletteItem(_ conversation: BotConversation) -> CommandPaletteItem {
+        let members = conversation.kind == .group ? model.members(of: conversation).map(\.displayName) : []
+        let about = conversation.kind == .direct
+            ? model.agent(conversation.participantIDs.first)?.publicDescription ?? ""
+            : conversation.publicDescription ?? ""
+        return CommandPaletteItem(id: conversation.id.uuidString, kind: conversation.kind == .group ? .group : .bot,
+                                  title: model.title(of: conversation),
+                                  detail: model.investigation(conversation.id)?.sidebarDetail ?? about, keywords: [about] + members,
+                                  icon: AnyView(ConversationPicture(model: model, conversation: conversation, size: 24))) {
+            window.selectSidebarItem(.conversation(conversation.id), in: model, fromKeyboard: false)
+        }
+    }
+
+    /// The sidebar menu's commands for the selected conversation.
+    private func paletteCommands(for conversation: BotConversation) -> [CommandPaletteItem] {
+        let name = model.title(of: conversation), id = conversation.id
+        let investigation = model.investigation(id)
+        let agent = conversation.kind == .direct ? model.agent(conversation.participantIDs.first) : nil
+        let closed = investigation?.isClosed == true
+        var items: [CommandPaletteItem] = [
+            .command("Open in New Window", symbol: "macwindow", on: name) { PionWindows.dock(id) },
+            .command("Float on Top", symbol: "pip", on: name) { PionWindows.float(id) },
+        ]
+        if !closed {
+            let pinned = model.isPinned(id)
+            items.append(.command(pinned ? "Unpin" : "Pin", symbol: pinned ? "pin.slash" : "pin", on: name) {
+                model.setPinned(!pinned, conversationID: id)
+            })
+            items.append(.command(investigation != nil ? "Edit Investigation…" : agent != nil ? "Edit Agent…" : "Edit Group…",
+                                  symbol: "pencil", on: name) { window.edit(conversation, in: model) })
+        }
+        if investigation != nil {
+            items.append(.command(window.showsInspector ? "Hide Inspector" : "Show Inspector", symbol: "sidebar.trailing", on: name,
+                                  shortcut: PionShortcuts.showInspector) { window.showsInspector.toggle() })
+        }
+        if let agent { items.append(.command("Show Activity", symbol: "list.bullet.rectangle", on: name) { model.showActivity(for: agent) }) }
+        items.append(.command("Show in Finder", symbol: "folder", on: name) { model.reveal(conversation) })
+        if let investigation {
+            items.append(.command("Export Investigation…", symbol: "square.and.arrow.up", on: name) { model.exportInvestigation(investigation) })
+        }
+        if model.stoppableAgent(in: id) != nil {
+            items.append(.command("Stop", symbol: "stop.circle", on: name, shortcut: PionShortcuts.stop) { model.stop(in: id) })
+        }
+        if let investigation {
+            if closed {
+                items.append(.command("Reopen", symbol: "arrow.uturn.backward", on: name) { model.setStatus(.open, of: investigation) })
+            } else {
+                items.append(.command("Close Investigation…", symbol: "checkmark.seal", on: name, shortcut: PionShortcuts.closeInvestigation) {
+                    window.sheet = .close(investigation)
+                })
+            }
+        } else {
+            let noun = agent != nil ? "Agent" : "Group"
+            items.append(.command("Archive \(noun)", symbol: "archivebox", on: name) {
+                if let agent { model.archive(agent) } else { model.archive(conversation) }
+            })
+            let deletion = CommandPaletteItem.Confirmation(
+                title: "Delete \(noun)?", message: ConversationDeletion.message(name: name, isDirect: agent != nil, bots: "agents"),
+                button: "Delete \(noun)")
+            items.append(.command("Delete \(noun)", symbol: "trash", on: name, confirmation: deletion) { model.delete(conversation) })
+        }
+        return items
     }
 }
 

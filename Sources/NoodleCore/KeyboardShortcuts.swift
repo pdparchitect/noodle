@@ -68,7 +68,7 @@ public struct KeyBinding: Codable, Hashable, Sendable {
 }
 
 public enum NoodleShortcut: String, CaseIterable, Codable, Sendable, Identifiable {
-    case newBot, newGroup, searchConversations, recordVoice, call, capture, annotateSelection, annotateRegion, saveAnnotation
+    case newBot, newGroup, searchConversations, commandPalette, recordVoice, call, capture, annotateSelection, annotateRegion, saveAnnotation
     case chooseConversation, chooseConversationWithContext, showUsage, stopBot, showTasks
     public var id: String { rawValue }
     public var title: String {
@@ -76,6 +76,7 @@ public enum NoodleShortcut: String, CaseIterable, Codable, Sendable, Identifiabl
         case .newBot: "New Bot"
         case .newGroup: "New Group"
         case .searchConversations: "Search Conversations"
+        case .commandPalette: "Command Palette"
         case .recordVoice: "Record / Stop Voice Message"
         case .call: "Call / End Call"
         case .capture: "Capture"
@@ -94,6 +95,7 @@ public enum NoodleShortcut: String, CaseIterable, Codable, Sendable, Identifiabl
         case .newBot: "Create a bot."
         case .newGroup: "Create a group conversation."
         case .searchConversations: "Focus the conversation search field."
+        case .commandPalette: "Switch to a bot or group, or run a command. Start with > for commands, @ for bots, # for groups."
         case .recordVoice: "Start or stop recording in the current chat."
         case .call: "Call the bot in the current chat, or end the call in progress."
         case .capture: "Open the window picker or focus the existing capture preview."
@@ -112,6 +114,7 @@ public enum NoodleShortcut: String, CaseIterable, Codable, Sendable, Identifiabl
         case .newBot: KeyBinding("n")
         case .newGroup: KeyBinding("n", modifiers: [.command, .shift])
         case .searchConversations: KeyBinding("f")
+        case .commandPalette: KeyBinding("k")
         case .recordVoice: KeyBinding("d", modifiers: [.command, .shift])
         case .call: KeyBinding("c", modifiers: [.command, .shift])
         case .capture: KeyBinding("s", modifiers: [.command, .shift])
@@ -169,6 +172,7 @@ extension ShortcutDefinition {
     public static var newBot: Self { NoodleShortcut.newBot.definition }
     public static var newGroup: Self { NoodleShortcut.newGroup.definition }
     public static var searchConversations: Self { NoodleShortcut.searchConversations.definition }
+    public static var commandPalette: Self { NoodleShortcut.commandPalette.definition }
     public static var recordVoice: Self { NoodleShortcut.recordVoice.definition }
     public static var call: Self { NoodleShortcut.call.definition }
     public static var capture: Self { NoodleShortcut.capture.definition }

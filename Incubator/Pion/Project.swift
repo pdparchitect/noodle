@@ -174,6 +174,7 @@ let project = Project(
                 "../../Sources/Noodle/ComposerNameCompletion.swift",
                 "../../Sources/Noodle/ComposerSendButton.swift",
                 "../../Sources/Noodle/KeyboardBindings.swift",
+                "../../Sources/Noodle/CommandPalette.swift",
                 "../../Sources/Noodle/FirstBotSetup.swift",
                 "../../Sources/Noodle/KeybindingsSettingsView.swift",
                 "../../Sources/Noodle/VoiceCall.swift",

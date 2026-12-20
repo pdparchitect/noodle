@@ -15,6 +15,10 @@ public enum RookShortcuts {
     public static let searchConversations = ShortcutDefinition(
         id: ShortcutDefinition.searchConversations.id, title: "Search Conversations", summary: "Focus the conversation search field.",
         defaultBinding: KeyBinding("f"))
+    public static let commandPalette = ShortcutDefinition(
+        id: ShortcutDefinition.commandPalette.id, title: "Command Palette",
+        summary: "Switch to an agent, group or computer, or run a command. Start with > for commands, @ for agents, # for groups and ! for computers.",
+        defaultBinding: KeyBinding("k"))
     public static let capture = ShortcutDefinition(
         id: ShortcutDefinition.capture.id, title: "Capture", summary: "Open the window picker or focus the existing capture preview.",
         defaultBinding: KeyBinding("s", modifiers: [.command, .shift]))
@@ -48,6 +52,6 @@ public enum RookShortcuts {
         id: ShortcutDefinition.saveAnnotation.id, title: "Save Annotation Comment", summary: "Save a new annotation or an unsent comment edit.",
         defaultBinding: KeyBinding("\r"))
 
-    public static let catalog = [newMission, newGroup, newAgent, searchConversations, capture, recordVoice, call, stop,
+    public static let catalog = [newMission, newGroup, newAgent, searchConversations, commandPalette, capture, recordVoice, call, stop,
                                  usage, .showTasks, showInspector, closeMission, annotateSelection, annotateRegion, saveAnnotation]
 }

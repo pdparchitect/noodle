@@ -198,6 +198,9 @@ struct NoodleApp: App {
             ConversationCommands(search: {
                 // In the Tasks window, its own search.
                 NotificationCenter.default.post(name: TasksWindowTracker.isKey ? .focusTaskSearch : .focusSearch, object: nil)
+            }, commandPalette: {
+                store.showsCommandPalette = true
+                store.conversationWindows.showMainWindow()
             }, openInNewWindow: {
                 if let id = store.conversationWindows.conversationID(in: NSApp.keyWindow) { store.dockConversation(id) }
             }, floatOnTop: {
@@ -479,6 +482,96 @@ struct RootView: View {
         else { composerFocusRequest = UUID() }
     }
 
+    /// Every bot and group, the most recent first, then the commands of the sidebar's and the menus', acting on the
+    /// selected conversation.
+    private var commandPaletteItems: [CommandPaletteItem] {
+        let conversations = store.conversations
+            .filter { !store.isArchived($0) }
+            .sorted { $0.updatedAt > $1.updatedAt }
+        var items = conversations.map { conversation in
+            let isGroup = conversation.kind == .group
+            let participants = store.shownParticipants(for: conversation)
+            let about = store.publicDescription(for: conversation)
+            return CommandPaletteItem(
+                id: conversation.id.uuidString, kind: isGroup ? .group : .bot, title: store.title(for: conversation),
+                detail: about, keywords: [about] + (isGroup ? participants.map(\.displayName) : []),
+                icon: AnyView(ConversationAvatar(participants: participants, isGroup: isGroup, size: 24))) {
+                    store.selectedConversationID = conversation.id
+                    DispatchQueue.main.async(execute: focusSelectedComposer)
+                }
+        }
+        if store.canCreateBot { items.append(.command("New Bot", symbol: "person.crop.circle.badge.plus", shortcut: .newBot) { store.showNewBot() }) }
+        if !store.agents.isEmpty {
+            items.append(.command("New Group", symbol: "person.3", shortcut: .newGroup) { store.creationSheet = .group })
+        }
+        items.append(.command("Search Conversations", symbol: "magnifyingglass", shortcut: .searchConversations) {
+            NotificationCenter.default.post(name: .focusSearch, object: nil)
+        })
+        if let conversation = store.selectedConversation { items += commandPaletteItems(for: conversation) }
+        items.append(.command("Tasks", symbol: "checklist", shortcut: .showTasks) { openWindow(id: TasksView.windowID) })
+        items.append(.command("Usage", symbol: "chart.bar", shortcut: .showUsage) {
+            store.usage.agentFilter = nil
+            openWindow(id: UsageView.windowID)
+        })
+        if store.ownerAway != nil {
+            items.append(.command("I’m Back", symbol: "figure.walk.arrival") { store.setOwnerAway(nil) })
+        } else {
+            items.append(.command("Set Away…", symbol: "moon") { store.setsAway = true })
+        }
+        items.append(.command("Settings…", symbol: "gear") { openSettings() })
+        return items
+    }
+
+    /// What the sidebar's menu offers for the selected conversation, as commands.
+    private func commandPaletteItems(for conversation: BotConversation) -> [CommandPaletteItem] {
+        let name = store.title(for: conversation)
+        let id = conversation.id
+        var items: [CommandPaletteItem] = [
+            .command("Open in New Window", symbol: "macwindow", on: name) { store.dockConversation(id) },
+            .command("Float on Top", symbol: "pip", on: name) { store.floatConversation(id) },
+        ]
+        let pinned = store.isPinned(id)
+        items.append(.command(pinned ? "Unpin" : "Pin", symbol: pinned ? "pin.slash" : "pin", on: name) {
+            store.setPinned(!pinned, conversationID: id)
+        })
+        if !store.canNotifyMentions(conversation), store.canMute(conversation) {
+            let muted = store.isMuted(id)
+            items.append(.command(muted ? "Unmute" : "Mute", symbol: muted ? "bell" : "bell.slash", on: name) {
+                store.setMuted(!muted, conversationID: id)
+            })
+        }
+        if let call = store.voiceCalls.call, call.conversationID == id {
+            items.append(.command("End Call", symbol: "phone.down", on: name, shortcut: .call) { store.toggleVoiceCall(in: id) })
+        } else if store.voiceCallTarget(for: conversation) != nil, store.canCallNow(in: conversation) {
+            items.append(.command("Call", symbol: "phone", on: name, shortcut: .call) { store.toggleVoiceCall(in: id) })
+        }
+        let deletion = CommandPaletteItem.Confirmation(title: conversation.kind == .group ? "Delete Group?" : "Delete Bot?",
+                                                       message: store.deletionMessage(for: conversation),
+                                                       button: conversation.kind == .group ? "Delete Group" : "Delete Bot")
+        switch conversation.kind {
+        case .group:
+            items.append(.command("Edit Group…", symbol: "pencil", on: name) { store.groupBeingEdited = conversation })
+            items.append(.command("Change Background…", symbol: "photo", on: name) { store.backgroundBeingEdited = conversation })
+            items.append(.command("Archive Group", symbol: "archivebox", on: name) { store.setArchived(true, conversationID: id) })
+            items.append(.command("Delete Group", symbol: "trash", on: name, confirmation: deletion) { _ = store.delete(conversation) })
+        case .direct:
+            guard let agent = store.participants(for: conversation).first else { break }
+            let owned = !store.isShared(agent.id)
+            if owned { items.append(.command("Edit Bot…", symbol: "pencil", on: name) { store.agentBeingEdited = agent }) }
+            items.append(.command("Change Background…", symbol: "photo", on: name) { store.backgroundBeingEdited = conversation })
+            if store.runsHere(agent.id) || store.canShowActivity(agent.id) {
+                items.append(.command("Show Activity", symbol: "list.bullet.rectangle", on: name) { store.showActivity(for: agent) })
+            }
+            guard owned else { break }
+            if store.canStop(agent.id) {
+                items.append(.command("Stop", symbol: "stop.circle", on: name, shortcut: .stopBot) { store.stop(agentID: agent.id) })
+            }
+            items.append(.command("Archive Bot", symbol: "archivebox", on: name) { store.setArchived(true, agentID: agent.id) })
+            items.append(.command("Delete Bot", symbol: "trash", on: name, confirmation: deletion) { _ = store.delete(conversation) })
+        }
+        return items
+    }
+
     private func content() -> some View {
         @Bindable var store = store
 
@@ -563,6 +656,7 @@ struct RootView: View {
                 store.creationSheet = .group
             }
         }
+        .commandPalette(isPresented: $store.showsCommandPalette) { commandPaletteItems }
     }
 
     private var listDetail: some View {

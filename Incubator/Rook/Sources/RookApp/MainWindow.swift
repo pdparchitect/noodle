@@ -14,6 +14,7 @@ struct MainWindow: View {
     let setup: HarnessSetupController
     @State private var graphContainerSize = CGSize(width: 1000, height: 760)
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @Environment(\.rookComputers) private var computers
 
     var body: some View {
@@ -79,6 +80,7 @@ struct MainWindow: View {
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .modifier(ConversationSheets(model: model, window: window, selection: $model.selection))
         .modifier(RecoveryConfirmations(window: window))
+        .commandPalette(isPresented: $window.showsCommandPalette) { commandPaletteItems }
         .onAppear {
             window.openMain = { openWindow(id: "main") }
             // As in Noodle: the conversations left in windows of their own open again, unless they float.
@@ -337,6 +339,120 @@ struct ConversationPicture: View {
         } else {
             GroupSigil(members: model.members(of: conversation).map(\.id), size: size)
         }
+    }
+}
+
+// MARK: Command palette
+
+extension MainWindow {
+    /// Every Mission, group and agent, the most recent first, then the computers, then the commands of the menus and
+    /// the sidebar's, acting on what the window shows.
+    var commandPaletteItems: [CommandPaletteItem] {
+        var items = model.conversations.sorted { model.lastActivity(of: $0) > model.lastActivity(of: $1) }.map(paletteItem)
+        if let computers {
+            items += computers.computers.map { session in
+                CommandPaletteItem(id: session.id.uuidString, kind: .machine, title: session.computer.name,
+                                   detail: session.phase.label, icon: AnyView(ComputerMark(session: session, size: 24))) {
+                    window.selectedFromKeyboard = false
+                    model.selection = session.id
+                }
+            }
+        }
+        if !model.agents.isEmpty {
+            items.append(.command("New Mission", symbol: "scope", shortcut: RookShortcuts.newMission) { window.sheet = .newMission })
+            items.append(.command("New Group", symbol: "person.3", shortcut: RookShortcuts.newGroup) { window.sheet = .newGroup })
+        }
+        items.append(.command("New Agent", symbol: "person.crop.circle.badge.plus", shortcut: RookShortcuts.newAgent) {
+            window.sheet = .newAgent
+        })
+        items.append(.command("Search Conversations", symbol: "magnifyingglass", shortcut: RookShortcuts.searchConversations) {
+            window.searchFocusRequest = UUID()
+        })
+        if let conversation = model.conversation(model.selection) { items += paletteCommands(for: conversation) }
+        if let computers, let id = model.selection, let session = computers.session(id), !session.phase.busy {
+            let running = session.phase == .running
+            items.append(.command(running ? "Stop" : "Start", symbol: running ? "power" : "play.fill", on: session.computer.name) {
+                Task { if running { await computers.store.stop(session) } else { await computers.store.start(session) } }
+            })
+        }
+        items.append(.command("Tasks", symbol: "checklist", shortcut: .showTasks) { openWindow(id: TasksView.windowID) })
+        items.append(.command("Usage", symbol: "chart.bar", shortcut: RookShortcuts.usage) {
+            model.usage.agentFilter = nil
+            openWindow(id: UsageView.windowID)
+        })
+        items.append(.command("Settings…", symbol: "gear") { openSettings() })
+        return items
+    }
+
+    private func paletteItem(_ conversation: BotConversation) -> CommandPaletteItem {
+        let members = conversation.kind == .group ? model.members(of: conversation).map(\.displayName) : []
+        let about = conversation.kind == .direct
+            ? model.agent(conversation.participantIDs.first)?.publicDescription ?? ""
+            : conversation.publicDescription ?? ""
+        return CommandPaletteItem(id: conversation.id.uuidString, kind: conversation.kind == .group ? .group : .bot,
+                                  title: model.title(of: conversation),
+                                  detail: model.mission(conversation.id)?.sidebarDetail ?? about, keywords: [about] + members,
+                                  icon: AnyView(ConversationPicture(model: model, conversation: conversation, size: 24))) {
+            window.selectedFromKeyboard = false
+            model.selection = conversation.id
+        }
+    }
+
+    /// The sidebar menu's commands for the selected conversation.
+    private func paletteCommands(for conversation: BotConversation) -> [CommandPaletteItem] {
+        let name = model.title(of: conversation), id = conversation.id
+        let mission = model.mission(id)
+        let agent = conversation.kind == .direct ? model.agent(conversation.participantIDs.first) : nil
+        let closed = mission?.isClosed == true
+        var items: [CommandPaletteItem] = [
+            .command("Open in New Window", symbol: "macwindow", on: name) { RookWindows.dock(id) },
+            .command("Float on Top", symbol: "pip", on: name) { RookWindows.float(id) },
+        ]
+        if !closed {
+            let pinned = model.isPinned(id)
+            items.append(.command(pinned ? "Unpin" : "Pin", symbol: pinned ? "pin.slash" : "pin", on: name) {
+                model.setPinned(!pinned, conversationID: id)
+            })
+            items.append(.command(mission != nil ? "Edit Mission…" : agent != nil ? "Edit Agent…" : "Edit Group…",
+                                  symbol: "pencil", on: name) { window.edit(conversation, in: model) })
+        }
+        if mission != nil {
+            items.append(.command(window.showsInspector ? "Hide Inspector" : "Show Inspector", symbol: "sidebar.trailing", on: name,
+                                  shortcut: RookShortcuts.showInspector) { window.showsInspector.toggle() })
+            items.append(.command(window.showsGraph ? "Hide Graph" : "Show Graph", symbol: "point.3.connected.trianglepath.dotted",
+                                  on: name) { window.showsGraph.toggle() })
+        }
+        if let agent { items.append(.command("Show Activity", symbol: "list.bullet.rectangle", on: name) { model.showActivity(for: agent) }) }
+        items.append(.command("Show in Finder", symbol: "folder", on: name) { model.reveal(conversation) })
+        if let mission {
+            items.append(.command("Export Mission…", symbol: "square.and.arrow.up", on: name) { model.exportMission(mission) })
+            if let computers {
+                items.append(.command("Show Network Log", symbol: "network", on: name) { computers.showLog(.network, of: mission) })
+                items.append(.command("Show DNS Log", symbol: "list.bullet", on: name) { computers.showLog(.dns, of: mission) })
+            }
+        }
+        if model.stoppableAgent(in: id) != nil {
+            items.append(.command("Stop", symbol: "stop.circle", on: name, shortcut: RookShortcuts.stop) { model.stop(in: id) })
+        }
+        if let mission {
+            if closed {
+                items.append(.command("Reopen", symbol: "arrow.uturn.backward", on: name) { model.setStatus(.open, of: mission) })
+            } else {
+                items.append(.command("Close Mission…", symbol: "checkmark.seal", on: name, shortcut: RookShortcuts.closeMission) {
+                    window.sheet = .close(mission)
+                })
+            }
+        } else {
+            let noun = agent != nil ? "Agent" : "Group"
+            items.append(.command("Archive \(noun)", symbol: "archivebox", on: name) {
+                if let agent { model.archive(agent) } else { model.archive(conversation) }
+            })
+            let deletion = CommandPaletteItem.Confirmation(
+                title: "Delete \(noun)?", message: ConversationDeletion.message(name: name, isDirect: agent != nil, bots: "agents"),
+                button: "Delete \(noun)")
+            items.append(.command("Delete \(noun)", symbol: "trash", on: name, confirmation: deletion) { model.delete(conversation) })
+        }
+        return items
     }
 }
 

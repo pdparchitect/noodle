@@ -395,6 +395,13 @@ struct RookCommands: Commands {
             }
                 .appShortcut(RookShortcuts.searchConversations)
                 .disabled(context?.search == nil && !TasksWindowTracker.isKey)
+            // Over the main window, which it opens if it was closed; it lists what that window can show.
+            Button("Command Palette…") {
+                window.showsCommandPalette = true
+                openWindow(id: "main")
+            }
+                .appShortcut(RookShortcuts.commandPalette)
+                .disabled(model.showsWelcome)
             Divider()
             Button("Open in New Window") { if let conversationID { RookWindows.dock(conversationID) } }
             .disabled(conversationID == nil)

@@ -7,6 +7,7 @@ import NoodleCore
 struct ConversationCommands: Commands {
     @FocusedValue(\.voiceRecordingCommand) private var command
     let search: () -> Void
+    var commandPalette: () -> Void = {}
     /// Act on the key window's conversation, as the sidebar menu does for its row.
     var openInNewWindow: () -> Void = {}
     var floatOnTop: () -> Void = {}
@@ -21,6 +22,8 @@ struct ConversationCommands: Commands {
         CommandMenu("Conversation") {
             Button("Search Conversations", action: search)
                 .appShortcut(.searchConversations)
+            Button("Command Palette…", action: commandPalette)
+                .appShortcut(.commandPalette)
             Button("Choose Conversation…") { NotificationCenter.default.post(name: .floatConversation, object: nil) }
                 .appShortcut(.chooseConversation)
             Divider()

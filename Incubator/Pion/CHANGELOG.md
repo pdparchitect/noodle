@@ -4,6 +4,7 @@
 
 ### Added
 
+- Command Palette (⌘K, changeable in Settings → Keybindings) switches to any Investigation, group, agent, computer or browser and runs commands, such as Edit, Close Investigation, Archive, Delete, or Start and Stop for a computer, on the one you're in. Start with > for commands only, @ for agents, # for groups and Investigations or ! for computers and browsers.
 - **Fastly Detection** reads a Fastly account's event log, the addresses Next-Gen WAF flagged and the requests it kept, DDoS attacks and services. It wakes its agents for high-risk changes, such as new tokens, user and role changes, two-factor authentication turned off or new logging endpoints, and for DDoS attacks.
 - **Fastly Audit** checks whether two-factor authentication and SSO are required, users and roles, API and automation tokens, each service’s backends, HTTPS and logging endpoints, TLS certificates and configurations, and Next-Gen WAF modes.
 - **Fastly Containment** blocks addresses through a service’s ACL or Next-Gen WAF and removes only the blocks it made. It also purges cached content, rolls a service back, revokes tokens and switches Next-Gen WAF to blocking, each after your approval. Each Fastly tool connects with its own API token.

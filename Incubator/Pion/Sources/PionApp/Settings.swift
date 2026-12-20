@@ -118,7 +118,7 @@ struct PionSettingsView: View {
             }
             KeybindingsSettingsView(sections: [
                 KeybindingsSection(title: "Conversations", actions: [PionShortcuts.newInvestigation, PionShortcuts.newGroup, PionShortcuts.newAgent,
-                                                                     PionShortcuts.searchConversations,
+                                                                     PionShortcuts.searchConversations, PionShortcuts.commandPalette,
                                                                      PionShortcuts.capture, PionShortcuts.recordVoice, PionShortcuts.call, PionShortcuts.stop]),
                 KeybindingsSection(title: "Investigations", actions: [PionShortcuts.showInspector, PionShortcuts.closeInvestigation]),
                 KeybindingsSection(title: "Windows", actions: [PionShortcuts.usage, .showTasks]),

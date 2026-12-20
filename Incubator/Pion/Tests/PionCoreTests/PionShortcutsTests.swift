@@ -25,5 +25,6 @@ final class PionShortcutsTests: XCTestCase {
         XCTAssertNil(preferences.binding(for: .newBot), "Pion's agents come from New Agent")
         XCTAssertNil(preferences.binding(for: .chooseConversation), "Pion has no conversation picker and no keys outside itself")
         XCTAssertEqual(preferences.binding(for: .showUsage)?.displayName, "⇧⌘U")
+        XCTAssertEqual(preferences.binding(for: .commandPalette)?.displayName, "⌘K")
     }
 }
