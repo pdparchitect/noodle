@@ -24,15 +24,15 @@ import WinUI
 
         var detail: (icon: String, summary: String) {
             switch self {
-            case .general: ("E713", "Conversation order and group notifications")
+            case .general: ("E713", "Group notifications and exceptions")
             case .conversation: ("E8BD", "Message delivery, sessions, sounds and @ names")
-            case .harness: ("E756", "Claude Code, Codex and harnesses on your Hubs")
+            case .harness: ("E756", "Install and sign in to Claude Code and Codex")
             case .bots: ("E99A", "Open a bot or change its archive status")
             case .groups: ("E902", "Open a group or change its archive status")
             case .tools: ("E90F", "Add tools and manage connections")
             case .keybindings: ("E765", "Keyboard shortcuts")
             case .permissions: ("E72E", "Windows notification permissions")
-            case .companions: ("E74C", "Availability of companion apps")
+            case .companions: ("E74C", "Applet, Computer, Browser and Mobile")
             case .hub: ("E968", "Join and manage Noodle Hubs")
             case .update: ("E895", "Get the latest version of Noodle")
             }
@@ -49,7 +49,8 @@ import WinUI
     private let work: WorkViews
     private var cards: HarnessCards?
     var opened: ((String) -> Void)?
-    var orderChanged: (() -> Void)?
+    private var backButton: Button?
+    private var desktopHub: DesktopHubSection?
 
     /// Whether a new reply plays the Windows sound for an instant message.
     static var playsReplySound: Bool {
@@ -74,6 +75,8 @@ import WinUI
     func overview() { navigate(to: nil) }
 
     private func show() {
+        backButton = nil
+        desktopHub = nil
         cards = nil
         content.children.clear()
         guard let page else {
@@ -105,30 +108,37 @@ import WinUI
             return
         }
 
-        buttons([button("Back to Settings") { [weak self] in self?.navigate(to: nil) }])
-        heading(page.rawValue, style: "TitleTextBlockStyle")
+        let header = Xaml.load("""
+        <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" ColumnSpacing="12" Margin="0,8,0,12">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+          <Button x:Name="Back" Style="{StaticResource SubtleButtonStyle}" AutomationProperties.Name="Back to Settings"
+                  ToolTipService.ToolTip="Back to Settings" Width="36" Height="36" Padding="0">
+            <FontIcon Glyph="&#xE72B;" FontSize="16"/>
+          </Button>
+          <TextBlock Text="\(page.rawValue)" Grid.Column="1" Style="{StaticResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis"/>
+        </Grid>
+        """) as! Grid
+        let back: Button = Xaml.find(header, "Back")
+        backButton = back
+        back.click.addHandler { [weak self] _, _ in Task { @MainActor in self?.overview() } }
+        content.children.append(header)
         switch page {
         case .general: general()
         case .conversation: chat()
         case .harness: harnessSettings()
         case .bots, .groups: conversations(groups: page == .groups)
-        case .tools:
-            buttons([button("This PC") { [self] in await work.showTools(on: runtime, problem: runtime.toolCredentialProblem) }])
-            for chats in hubs.hubs.chats {
-                buttons([button(chats.hubName) { [work] in await work.showTools(on: chats) }])
-            }
+        case .tools: tools()
         case .keybindings: shortcuts()
         case .permissions:
-            heading("Notifications")
-            line("Choose how Windows shows alerts for new replies.")
-            buttons([button("Open notification settings") { Browser.openNotificationSettings() }])
-        case .companions:
-            line("Noodle Applet, Noodle Computer and Noodle Browser are currently available on Mac only.")
+            content.children.append(card("Notifications", "Choose how Windows shows alerts for new replies.",
+                icon: "EA8F", control: button("Open Settings") { Browser.openNotificationSettings() }))
+        case .companions: companions()
         case .update:
-            line("To update Noodle for Windows, download the latest ZIP and replace the app folder. Your conversations stay on this PC.")
-            buttons([button("Latest release") {
-                Browser.open(URL(string: "https://github.com/pdparchitect/noodle/releases/latest")!)
-            }])
+            content.children.append(card("Noodle for Windows", "Download the latest ZIP and replace the app folder. Your conversations stay on this PC.",
+                icon: "E895", control: button("Latest release") {
+                    Browser.open(URL(string: "https://github.com/pdparchitect/noodle/releases/latest")!)
+                }))
         case .hub: hubSections()
         }
     }
@@ -137,9 +147,84 @@ import WinUI
         self.page = page
         show()
         _ = try? root.changeView(nil, 0, nil)
-        if let first = content.children.getAt(page == nil ? 1 : 0) as? Button {
+        if let back = backButton {
+            _ = try? back.focus(.programmatic)
+        } else if let first = content.children.getAt(1) as? Button {
             _ = try? first.focus(.programmatic)
         }
+    }
+
+    /// Use the same card and alignment for native toggles, pickers and action buttons.
+    private func card(_ title: String, _ detail: String = "", icon: String? = nil, control: FrameworkElement? = nil) -> Grid {
+        let row = Xaml.load("""
+        <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Padding="16,12" MinHeight="60" CornerRadius="8"
+              Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+              BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
+          </Grid.ColumnDefinitions>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+            <TextBlock x:Name="Label" TextWrapping="Wrap" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+            <TextBlock x:Name="Detail" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+          </StackPanel>
+          <StackPanel x:Name="Control" Grid.Column="2" Margin="12,0,0,0" VerticalAlignment="Center"/>
+        </Grid>
+        """) as! Grid
+        (Xaml.find(row, "Label") as TextBlock).text = title
+        let caption: TextBlock = Xaml.find(row, "Detail")
+        caption.text = detail
+        if detail.isEmpty { caption.visibility = .collapsed }
+        if let icon {
+            row.children.append(Xaml.load("""
+            <FontIcon xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                      Glyph="&#x\(icon);" FontSize="20" Width="24" Margin="0,0,16,0"/>
+            """) as! FontIcon)
+        }
+        if let control {
+            let slot: StackPanel = Xaml.find(row, "Control")
+            slot.children.append(control)
+            // Move the action below the label when the window or sidebar leaves too little room.
+            row.sizeChanged.addHandler { sender, _ in
+                MainActor.assumeIsolated {
+                    guard let row = sender as? Grid else { return }
+                    guard let slot = try? row.findName("Control") as? StackPanel else { return }
+                    let compact = row.actualWidth < 500
+                    try? Grid.setColumn(slot, compact ? 1 : 2)
+                    try? Grid.setRow(slot, compact ? 1 : 0)
+                }
+            }
+        }
+        return row
+    }
+
+    private typealias Command = (String, @MainActor () async -> Void)
+
+    private func menu(_ name: String, _ actions: [Command]) -> Button {
+        let button = Button()
+        let flyout = MenuFlyout()
+        for (title, action) in actions {
+            let item = MenuFlyoutItem()
+            item.text = title
+            item.click.addHandler { _, _ in MainActor.assumeIsolated { Task { @MainActor in await action() } } }
+            flyout.items.append(item)
+        }
+        button.content = Xaml.load("""
+        <FontIcon xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Glyph="&#xE712;" FontSize="16"/>
+        """) as! FontIcon
+        try? AutomationProperties.setName(button, name)
+        button.flyout = flyout
+        return button
+    }
+
+    private func actions(_ items: [FrameworkElement]) -> StackPanel {
+        let panel = StackPanel()
+        panel.orientation = .horizontal
+        panel.spacing = 8
+        for item in items { panel.children.append(item) }
+        return panel
     }
 
     // MARK: Pieces
@@ -184,21 +269,21 @@ import WinUI
 
     private func toggle(_ label: String, value: Bool, save: @escaping @MainActor (Bool) -> Void) {
         let control = ToggleSwitch()
-        control.header = label
+        try? AutomationProperties.setName(control, label)
         control.isOn = value
         control.toggled.addHandler { sender, _ in
             MainActor.assumeIsolated {
                 if let control = sender as? ToggleSwitch { save(control.isOn) }
             }
         }
-        content.children.append(control)
+        content.children.append(card(label, control: control))
     }
 
     private func picker<Value: Equatable>(_ label: String, choices: [Value], current: Value,
                                           name: (Value) -> String, box: ComboBox = ComboBox(),
                                           save: @escaping @MainActor (Value) -> Void) {
-        box.header = label
-        box.minWidth = 200
+        box.minWidth = 160
+        box.maxWidth = 260
         try? AutomationProperties.setName(box, label)
         for choice in choices { box.items.append(name(choice)) }
         box.selectedIndex = Int32(choices.firstIndex(of: current) ?? -1)
@@ -208,7 +293,7 @@ import WinUI
                 save(choices[Int(box.selectedIndex)])
             }
         }
-        content.children.append(box)
+        content.children.append(card(label, control: box))
     }
 
     private func chat() {
@@ -247,12 +332,6 @@ import WinUI
     }
 
     private func general() {
-        picker("Conversation order", choices: ConversationOrder.allCases, current: DesktopSource.order, name: { $0.name }) {
-            [weak self] order in
-            UserDefaults.standard.set(order.rawValue, forKey: ConversationOrder.key)
-            UserDefaults.standard.synchronize()
-            self?.orderChanged?()
-        }
         heading("Group notifications")
         picker("In groups, notify me for", choices: [.all, .mentions], current: runtime.everyGroupNotifications,
                name: { $0 == .mentions ? "Only when my name is mentioned" : "All messages" }) { [weak self] value in
@@ -288,7 +367,7 @@ import WinUI
         collect(runtime, place: "This PC")
         for chats in hubs.hubs.chats { collect(chats, place: chats.hubName) }
         guard !overrides.isEmpty else {
-            line("Every group uses the default.", secondary: true)
+            content.children.append(card("Every group uses the default", "Change notifications on a group’s profile to set an exception.", icon: "EA8F"))
             return
         }
         let sorted = overrides.sorted { $0.group.draft.name.localizedStandardCompare($1.group.draft.name) == .orderedAscending }
@@ -329,16 +408,22 @@ import WinUI
             if case .group = row.picture { return groups }
             return !groups
         }
-        if matching.isEmpty { line(groups ? "No groups yet." : "No bots yet.", secondary: true) }
+        if matching.isEmpty {
+            content.children.append(card(groups ? "No groups yet" : "No bots yet",
+                groups ? "Create a group to chat with several bots together." : "Create a bot to start a conversation.",
+                icon: groups ? "E902" : "E99A"))
+        }
         for row in matching {
             let location = DesktopSource.isLocal(row.id) ? "This PC" : (hubs.row(row.id)?.chats.hubName ?? "Hub")
-            let name = button(row.title + "  /  " + location) { [weak self] in self?.opened?(row.id) }
-            name.horizontalAlignment = .stretch
-            name.horizontalContentAlignment = .left
-            content.children.append(name)
-            guard row.isOwned else { continue }
+            let open = button("Open") { [weak self] in self?.opened?(row.id) }
+            guard row.isOwned else {
+                content.children.append(card(row.title, location, control: open))
+                continue
+            }
             let archived = ToggleSwitch()
-            archived.header = "Archived"
+            archived.onContent = "Archived"
+            archived.offContent = "Active"
+            try? AutomationProperties.setName(archived, "Archive \(row.title)")
             archived.isOn = row.isArchived
             archived.toggled.addHandler { [weak self] sender, _ in
                 MainActor.assumeIsolated {
@@ -351,53 +436,177 @@ import WinUI
                     }
                 }
             }
-            content.children.append(archived)
+            content.children.append(card(row.title, location, control: actions([archived, open])))
         }
     }
 
     private func shortcuts() {
-        line("Send: Enter")
-        line("New line: Shift+Enter")
-        line("Send immediately: Ctrl+Enter")
-        line("Complete an @ name: Tab or Enter")
-        for shortcut in Shortcuts.offered {
-            line("\(shortcut.title): \(Shortcuts.text(shortcut) ?? "None")")
+        func shortcut(_ name: String, _ chord: String) {
+            let keys = actions([])
+            for key in chord.components(separatedBy: "+") {
+                let label = Xaml.load("""
+                <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                        Background="{ThemeResource ControlFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1,1,1,2" Padding="8,3" CornerRadius="4" MinWidth="30">
+                  <TextBlock HorizontalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}" Text="\(MessageText.escaped(key))"/>
+                </Grid>
+                """) as! Grid
+                keys.children.append(label)
+            }
+            content.children.append(card(name, control: keys))
         }
-        line("Settings: \(Shortcuts.text(Shortcuts.settings))")
+        heading("Conversations")
+        for item in Shortcuts.offered {
+            if let value = Shortcuts.text(item) { shortcut(item.title, value) }
+        }
+        shortcut("Settings", Shortcuts.text(Shortcuts.settings))
+        heading("Writing messages")
+        shortcut("Send", "Enter")
+        shortcut("New line", "Shift+Enter")
+        shortcut("Send immediately", "Ctrl+Enter")
+        shortcut("Complete an @ name", "Tab or Enter")
+    }
+
+    private func companions() {
+        let project = "https://github.com/pdparchitect/noodle/tree/main/"
+        for (name, icon, detail) in [
+            ("Applet", "ECA5", "Create and run small apps, games and websites."),
+            ("Computer", "E7F8", "Give bots desktops and terminals for working with files."),
+            ("Browser", "E774", "Give bots persistent browsers for websites and signed-in accounts.")
+        ] {
+            content.children.append(card("Noodle \(name)", detail + " Available on Mac.", icon: icon,
+                control: button("View project") { Browser.open(URL(string: project + name)!) }))
+        }
+        content.children.append(card("Noodle Mobile", "Chat with bots on your Hub from iPhone and iPad. Requires iOS 26 or later.",
+            icon: "E8EA", control: button("Join Beta") { Browser.open(URL(string: "https://testflight.apple.com/join/wYKkNSP9")!) }))
     }
 
     private func harnessSettings() {
-        heading("This PC")
         let cards = HarnessCards(runtime: runtime)
         self.cards = cards
         content.children.append(cards.root)
         Task { @MainActor [runtime] in await runtime.checkHarnesses() }
-        for chats in hubs.hubs.chats { harnesses(chats) }
+    }
+
+    // MARK: Tools
+
+    /// Show connections together. Keep the owner alongside each entry so editing a tool cannot
+    /// change a namesake on another machine. A slow or disconnected Hub never blocks local actions.
+    private func tools() {
+        let add = button("Add from Catalog…") { [weak self] in
+            guard let self else { return }
+            await work.addFromCatalog(on: runtime)
+            if page == .tools { show() }
+        }
+        let custom = button("Add Custom…") { [weak self] in
+            guard let self else { return }
+            await work.editConnection(nil, on: runtime)
+            if page == .tools { show() }
+        }
+        var options: [Command] = []
+        for chats in hubs.hubs.chats where chats.isConnected {
+            options.append(("Add from Catalog on \(chats.hubName)…", { [weak self] in
+                await self?.work.addFromCatalog(on: chats)
+                if self?.page == .tools { self?.show() }
+            }))
+            options.append(("Add Custom on \(chats.hubName)…", { [weak self] in
+                await self?.work.editConnection(nil, on: chats)
+                if self?.page == .tools { self?.show() }
+            }))
+        }
+        options.append(("Refresh", { [weak self] in self?.show() }))
+        content.children.append(actions([add, custom, menu("More tool actions", options)]))
+        if let problem = runtime.toolCredentialProblem { line(problem) }
+        heading("Connections")
+        let list = StackPanel()
+        list.spacing = 8
+        content.children.append(list)
+        let joined = hubs.hubs.chats
+        var loading = joined.filter(\.isConnected).count
+        var errors = joined.filter { !$0.isConnected }.map { "\($0.hubName) is offline." }
+        func updateList() {
+            list.children.clear()
+            var entries: [(connection: LinkConnection, owner: any ToolActions, place: String)] =
+                runtime.connections.map { ($0, runtime, "This PC") }
+            for chats in joined where chats.isConnected {
+                for item in chats.connections { entries.append((item, chats, chats.hubName)) }
+            }
+            for entry in entries.sorted(by: { $0.connection.draft.name.localizedStandardCompare($1.connection.draft.name) == .orderedAscending }) {
+                let (connection, owner, place) = entry
+                let status = connection.problem ?? (connection.signedIn ? "Signed in" : "Not signed in")
+                let assignments = connection.botIDs.count
+                let usage = assignments == 1 ? "1 bot" : "\(assignments) bots"
+                let detail = [joined.isEmpty ? nil : place, status, usage].compactMap { $0 }.joined(separator: " · ")
+                var commands: [Command] = [
+                    ("Edit…", { [weak self] in
+                        await self?.work.editConnection(connection, on: owner)
+                        if self?.page == .tools { self?.show() }
+                    }),
+                    ("Delete…", { [weak self] in
+                        await self?.work.deleteConnection(connection, on: owner)
+                        if self?.page == .tools { self?.show() }
+                    })
+                ]
+                let login = connection.signedIn ? "Reconnect" : "Sign In"
+                let signIn: @MainActor () async -> Void = { [weak self] in
+                    await self?.work.signIn(connection, on: owner)
+                    if self?.page == .tools { self?.show() }
+                }
+                var controls: [FrameworkElement] = []
+                if connection.signedIn { commands.insert((login, signIn), at: 0) }
+                else { controls.append(button(login, signIn)) }
+                controls.append(menu("Manage \(connection.draft.name)", commands))
+                list.children.append(card(connection.draft.name, detail, icon: "E90F", control: actions(controls)))
+            }
+            if loading > 0 {
+                list.children.append(Self.text("Checking connections…"))
+            } else if entries.isEmpty {
+                list.children.append(card("No connections yet", "Add a tool, then choose which bots can use it from their profiles.", icon: "E90F"))
+            }
+            for error in errors { list.children.append(Self.text(error)) }
+        }
+        updateList()
+        for chats in joined where chats.isConnected {
+            Task { @MainActor in
+                do { try await chats.loadConnections() }
+                catch { errors.append("\(chats.hubName) · \(error.localizedDescription)") }
+                loading -= 1
+                updateList()
+            }
+        }
     }
 
     // MARK: Hubs
 
     private func hubSections() {
         heading("This PC")
-        line("Bots here run while Noodle is open. Hosting other devices from this app is currently available on Mac only.", secondary: true)
+        let section = DesktopHubSection(runtime: runtime, over: over) { [weak self] invitation in
+            await self?.showLink(invitation, title: "Add a Device",
+                message: "Open this private link in Noodle on your other device within 15 minutes. Anyone with the link can access your bots.")
+        }
+        desktopHub = section
+        content.children.append(section.root)
+        if hubs.hasHubs { heading("Joined Hubs") }
         for chats in hubs.hubs.chats {
-            heading(chats.hubName)
             let status = chats.pairing.status
-            line([chats.isConnected ? "Connected" : "Not connected", status.map { "as \($0.userName) on the \($0.planName) plan" }]
-                .compactMap { $0 }.joined(separator: " "), secondary: true)
-            var actions = [button("Your Picture…") { [self] in await choosePicture(on: chats) }]
+            let detail = [chats.isConnected ? "Connected" : "Not connected", status.map { "\($0.userName) · \($0.planName)" }]
+                .compactMap { $0 }.joined(separator: " · ")
+            var commands: [Command] = [("Your Picture…", { [weak self] in await self?.choosePicture(on: chats) })]
             if chats.pairing.avatar?.image != nil || chats.pairing.avatar?.imageDigest != nil {
-                actions.append(button("Remove Picture") { [self] in await perform { try await chats.pairing.setAvatar(nil) } })
+                commands.append(("Remove Picture", { [weak self] in await self?.perform { try await chats.pairing.setAvatar(nil) } }))
             }
+            commands.append(("Leave Hub…", { [weak self] in await self?.leave(chats) }))
+            var controls: [FrameworkElement] = []
             if status?.canPairDevices == true {
-                actions.append(button("Pair Another Device…") { [self] in await pair(on: chats) })
+                controls.append(button("Pair Another Device…") { [weak self] in await self?.pair(on: chats) })
             }
-            actions.append(button("Leave…") { [self] in await leave(chats) })
-            buttons(actions)
+            controls.append(menu("Manage \(chats.hubName)", commands))
+            content.children.append(card(chats.hubName, detail, icon: "E968", control: actions(controls)))
             if status?.isAdmin == true { people(chats) }
         }
         heading(hubs.hasHubs ? "Join Another Hub" : "Noodle Hubs")
-        buttons([button("Join Hub…") { [self] in await join() }])
+        content.children.append(card("Join with an invitation", "Paste a link shared by the Hub owner.", icon: "E71B",
+            control: button("Join Hub…") { [weak self] in await self?.join() }))
     }
 
     private func choosePicture(on chats: HubChats) async {
@@ -436,20 +645,20 @@ import WinUI
     }
 
     private func leave(_ chats: HubChats) async {
-        guard await Dialog.ask("Leave \(chats.hubName)?", "This PC stops showing its bots and forgets its key; the Hub forgets this PC.",
+        guard await Dialog.ask("Leave \(chats.hubName)?", "This PC will forget the connection. You’ll need another invitation to reconnect.",
                                confirm: "Leave", over: over) == .primary else { return }
         hubs.hubs.leave(chats)
         show()
     }
 
-    private func join() async {
+    func join() async {
         let dialog = Dialog.load("""
         <ContentDialog xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                        Style="{StaticResource DefaultContentDialogStyle}" Title="Join Hub"
                        PrimaryButtonText="Join" CloseButtonText="Cancel" DefaultButton="Primary">
-          <StackPanel Spacing="10" MinWidth="380">
-            <TextBox x:Name="Invitation" PlaceholderText="Invitation link" TextWrapping="Wrap"/>
+          <StackPanel Spacing="10" MinWidth="280" MaxWidth="460">
+            <TextBox x:Name="Invitation" Header="Invitation link" PlaceholderText="Paste your link" TextWrapping="Wrap" MinHeight="76" MaxHeight="180"/>
             <TextBlock x:Name="Problem" TextWrapping="Wrap" Visibility="Collapsed" Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
           </StackPanel>
         </ContentDialog>
@@ -459,25 +668,6 @@ import WinUI
             guard let error = await hubs.join(invitation.text) else { return show() }
             problem.text = error
             problem.visibility = .visible
-        }
-    }
-
-    // MARK: Harnesses
-
-    /// What the Hub lends the person, and how to sign one in on the computer that runs it.
-    private func harnesses(_ chats: HubChats) {
-        let lent = chats.pairing.status?.harnesses ?? []
-        heading(chats.hubName)
-        guard !lent.isEmpty else {
-            line(chats.isConnected ? "No harnesses available for your plan." : "Hub disconnected.", secondary: true)
-            return
-        }
-        for harness in lent {
-            let login = harness.profileName.map { "\(harness.provider)/\($0)" } ?? harness.provider
-            let name = harness.profileName.map { "\(harness.providerName) (\($0))" } ?? harness.providerName
-            heading(name, style: "BodyStrongTextBlockStyle")
-            line(harness.models.count == 1 ? "1 model" : "\(harness.models.count) models", secondary: true)
-            line("To sign in, run on the computer your Hub runs on: noodlectl harness login \(login)", secondary: true)
         }
     }
 
@@ -495,34 +685,31 @@ import WinUI
             await users.load()
             if let error = users.error { list.children.append(Self.text(error)) }
             for user in users.users {
-                let row = StackPanel()
-                row.orientation = .horizontal
-                row.spacing = 8
                 let tags = LinkUserTag.tags(isAdmin: user.isAdmin, isSuspended: user.isSuspended).map(\.title)
                 let words = ([user.name, users.planName(of: user)].compactMap { $0 } + tags).joined(separator: " · ")
-                row.children.append(Self.text(words))
-                row.children.append(button("Invite…") { [self] in
+                var controls: [FrameworkElement] = [button("Invite…") { [self] in
                     guard let invitation = await users.invite(user) else {
                         return await Dialog.tell("That didn't work", users.error ?? "The Hub made no invitation.", over: over)
                     }
                     await showLink(invitation, title: "Invite \(user.name)",
                                    message: "Send \(user.name) this link. It pairs one device and works for 15 minutes.")
-                })
+                }]
                 if !user.isAdmin {
-                    row.children.append(button("Remove") { [self] in
+                    controls.append(button("Remove") { [self] in
                         guard await Dialog.ask("Remove \(user.name)?", "Their bots, devices and conversations are removed from the Hub.",
                                                confirm: "Remove", over: over) == .primary else { return }
                         await users.remove(user)
                         show()
                     })
                 }
-                list.children.append(row)
+                list.children.append(card(words, icon: "E77B", control: actions(controls)))
             }
         }
     }
 
     private static func text(_ words: String) -> TextBlock {
         let block = TextBlock()
+        block.textWrapping = .wrap
         block.text = words
         block.verticalAlignment = .center
         return block

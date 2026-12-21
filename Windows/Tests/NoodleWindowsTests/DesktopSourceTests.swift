@@ -7,6 +7,60 @@ struct DesktopSourceTests {
     private let id = UUID().uuidString
     private var remoteID: String { "hub/" + id }
 
+    @Test func staleRowGeometryCannotScrollTheReaderToTheBottom() {
+        // The list has moved but the row still reports its position from the previous layout.
+        let stale = ConversationPane.restoredOffset(current: 4200, rowTop: 4200, rowHeight: 84,
+                                                    clipped: 12, maximum: 8000)
+        #expect(stale == nil)
+        let measured = ConversationPane.restoredOffset(current: 4200, rowTop: 0, rowHeight: 84,
+                                                       clipped: 12, maximum: 8000)
+        #expect(measured == 4212)
+        #expect(ConversationPane.restoredOffset(current: 4200, rowTop: 0, rowHeight: 10,
+                                                 clipped: 12, maximum: 8000) == nil)
+    }
+
+    @Test func taskRepliesNameTheActualAudienceInEveryGrouping() {
+        for (chat, place) in [(id, "This PC"), (remoteID, "Test Hub")] {
+            let direct = taskEntry(chat: chat, group: false)
+            let group = taskEntry(chat: chat, group: true)
+            for grouping in Int32(0)...3 {
+                #expect(direct.section(grouping) == ["Alder", "Alder", place, "In Progress"][Int(grouping)])
+                #expect(group.section(grouping) == ["Studio", "Alder", place, "In Progress"][Int(grouping)])
+                #expect(direct.destination == "Alder · \(place)")
+                #expect(group.destination == "everyone in Studio · \(place)")
+            }
+        }
+    }
+
+    private func taskEntry(chat: String, group: Bool, message: UUID? = nil) -> TasksPage.Entry {
+        TasksPage.Entry(task: .init(id: UUID(), title: "Review", state: .open,
+                                    conversationID: UUID(uuidString: id)!, updatedAt: Date(), messageID: message),
+                        bot: "Alder", place: chat == id ? "This PC" : "Test Hub", chat: chat,
+                        title: group ? "Studio" : "Alder", isGroup: group, status: "In Progress")
+    }
+
+    @Test func taskOpensTheLinkedMessageBeyondTheFirstLocalOrHubPage() async throws {
+        let pc = Source(), hub = Source()
+        let desktop = DesktopSource(local: pc, remote: hub)
+        for (source, chat) in [(pc, id), (hub, remoteID)] {
+            source.sections = [ChatSection(title: "Bots", rows: [row(chat, 1)])]
+            source.history = (0..<103).map { _ in UUID() }
+            let target = UUID()
+            source.pages = [[target]]
+            var opened: (String, UUID?)?
+            taskEntry(chat: chat, group: true, message: target).open { opened = ($0, $1) }
+            let destination = try #require(opened)
+            #expect(destination.0 == chat)
+            let linked = try #require(destination.1)
+            desktop.show(destination.0)
+            let transcript = try await desktop.transcript(revealing: linked, in: destination.0)
+            #expect(transcript?.messages.first?.id == target)
+            #expect(source.requests == 1)
+            taskEntry(chat: chat, group: false).open { opened = ($0, $1) }
+            #expect(opened?.0 == chat && opened?.1 == nil)
+        }
+    }
+
     @Test func routesByIDWhenSelectionChanges() async throws {
         let pc = Source(), hub = Source()
         let desktop = DesktopSource(local: pc, remote: hub)
@@ -29,8 +83,8 @@ struct DesktopSourceTests {
         hub.sections = [ChatSection(title: "Bots", rows: [row(remoteID, 2)])]
         hub.hasHubs = true
         desktop.show(id)
-        let local = MessageResult(chat: id, row: row("match/local/message", 1))
-        let remote = MessageResult(chat: remoteID, row: row("match/hub/message", 2))
+        let local = MessageResult(chat: id, row: row("match/local/message", 1), messageID: UUID())
+        let remote = MessageResult(chat: remoteID, row: row("match/hub/message", 2), messageID: UUID())
         var hits = [remote, local]
         #expect(desktop.selectedChat(remote.row.id, matches: hits)?.id == remoteID)
         desktop.show(nil) // Settings hides the previously open local composer.
@@ -47,6 +101,54 @@ struct DesktopSourceTests {
         #expect(hits.map(\.chat) == [id])
         #expect(desktop.selectedChat(local.row.id, matches: hits)?.id == id)
         #expect(pc.selected == nil && hub.selected == nil)
+    }
+
+    @Test func revealsExactMessageWithoutConfusingLocalAndHubPages() async throws {
+        let pc = Source(), hub = Source()
+        let desktop = DesktopSource(local: pc, remote: hub)
+        pc.sections = [ChatSection(title: "Bots", rows: [row(id, 1)])]
+        hub.sections = [ChatSection(title: "Bots", rows: [row(remoteID, 2)])]
+        let hit = UUID(), newest = UUID()
+        pc.history = [newest]
+        hub.history = [newest]
+        pc.pages = [[UUID()], [hit]]
+        hub.pages = [[hit]]
+        desktop.show(id)
+        let local = try await desktop.transcript(revealing: hit, in: id)
+        #expect(local?.messages.first?.id == hit)
+        #expect(pc.requests == 2 && hub.requests == 0)
+        let again = try await desktop.transcript(revealing: newest, in: id)
+        #expect(again?.messages.last?.id == newest && pc.requests == 2)
+
+        desktop.show(remoteID)
+        hub.loadingHistory = true
+        let reveal = Task { try await desktop.transcript(revealing: hit, in: remoteID) }
+        await Task.yield()
+        hub.loadingHistory = false
+        let remote = try await reveal.value
+        #expect(remote?.id == remoteID && remote?.messages.first?.id == hit)
+        #expect(hub.requests == 1 && pc.requests == 2)
+    }
+
+    @Test func stopsRevealWhenRemovedCancelledOrPagingStalls() async throws {
+        let hub = Source()
+        hub.sections = [ChatSection(title: "Bots", rows: [row(remoteID, 2)])]
+        hub.loadingHistory = true
+        let hit = UUID()
+        let reveal = Task { try await hub.transcript(revealing: hit, in: remoteID) }
+        reveal.cancel()
+        do {
+            _ = try await reveal.value
+            Issue.record("Cancelled reveal must stop")
+        } catch is CancellationError {}
+        hub.loadingHistory = false
+        hub.history = [UUID()]
+        hub.pages = [[], [hit]]
+        let stalled = try await hub.transcript(revealing: hit, in: remoteID)
+        #expect(stalled == nil && hub.requests == 1)
+        hub.onPage = { [weak hub] in hub?.sections = [] }
+        let removed = try await hub.transcript(revealing: hit, in: remoteID)
+        #expect(removed == nil && hub.requests == 2)
     }
 
     @Test func emptyDesktopFollowsJoinedHubConnectionState() {
@@ -147,12 +249,26 @@ struct DesktopSourceTests {
     let unreadCount = 1
     func show(_ id: String?) { selected = id }
     func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws { sent.append(id) }
+    var loadingHistory = false
+    var history: [UUID] = []
+    var pages: [[UUID]] = []
+    var requests = 0
+    var onPage: (() -> Void)?
     func chat(_ id: String) -> ShownChat? {
         guard listedChatIDs.contains(id) else { return nil }
-        return ShownChat(id: id, title: "Bot", detail: "", status: nil, unavailable: nil, messages: [],
-                         hasEarlier: false, isWorking: false, canStop: false)
+        let messages = history.map { messageID in
+            ShownMessage(id: messageID, author: "Bot", picture: .person("B"), createdAt: Date(), body: "Duplicate text",
+                         isNotice: false, isMine: false, attachments: [], reactions: [], delivery: nil,
+                         canReact: false, canTryAgain: false, canDiscard: false)
+        }
+        return ShownChat(id: id, title: "Bot", detail: "", status: nil, unavailable: nil, messages: messages,
+                         hasEarlier: !pages.isEmpty, isWorking: false, canStop: false, loadingHistory: loadingHistory)
     }
-    func loadEarlier(_ id: String) async throws {}
+    func loadEarlier(_ id: String) async throws {
+        requests += 1
+        history.insert(contentsOf: pages.removeFirst(), at: 0)
+        onPage?()
+    }
     func tryAgain(_ message: UUID, in id: String) async {}
     func discard(_ message: UUID, in id: String) {}
     func stop(_ id: String) async throws {}

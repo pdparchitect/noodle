@@ -1,14 +1,25 @@
 import Foundation
 import HubClient
 import HubLink
+import NoodleCore
 import Observation
 import ProductIdentity
 
 /// The Hubs this PC joined, through the shared HubClient: their bots, groups and conversations as the Hub has them,
-/// followed live. Nothing is kept here but each Hub's pairing and the files opened from it.
+/// followed live. Reading positions are stored alongside the pairing.
 @MainActor final class HubSource: ChatSource {
     let hubs = HubList(directory: HubSource.directory, deviceName: HubSource.deviceName)
     var changed: (() -> Void)?
+    private var positions: [URL: TranscriptPositionStore] = [:]
+    func readingPosition(_ id: String) -> (TranscriptPositionStore, UUID)? {
+        guard let row = row(id) else { return nil }
+        // The sidebar's Hub key is process-local. Use the pairing's own directory across launches.
+        let file = row.chats.pairing.directory.appendingPathComponent("scroll-positions.json")
+        let store = positions[file] ?? TranscriptPositionStore(fileURL: file)
+        positions[file] = store
+        return (store, row.thread.conversationID)
+    }
+
     private var shown: String?
     private var running: Task<Void, Never>?
     private var changeScheduled = false
@@ -130,7 +141,7 @@ import ProductIdentity
             return MessageResult(chat: chat, row: ChatRow(
                 id: "match/\(chat)/\(found.match.messageID)", title: found.match.snippet, lastActivity: found.match.createdAt,
                 picture: picture(of: found.row.thread), isUnread: false, isWorking: false, isPinned: false, isArchived: false,
-                isOwned: true, tip: found.row.thread.name))
+                isOwned: true, tip: found.row.thread.name), messageID: found.match.messageID)
         }
     }
 
@@ -240,7 +251,8 @@ import ProductIdentity
                          unavailable: chats.composerUnavailableReason(for: thread), messages: messages,
                          hasEarlier: chats.hasEarlier(thread), isWorking: working, canStop: thread.bot.map(chats.canStop) ?? false,
                          unreachable: unreachable(chats), background: thread.background?.preset,
-                         isOwnBot: thread.bot.map { $0.owner == nil } ?? false)
+                         isOwnBot: thread.bot.map { $0.owner == nil } ?? false,
+                         loadingHistory: !chats.isLoaded && chats.error == nil)
     }
 
     /// While a Hub that answered before does not, what HubTroubleshooting suggests, in words for a PC.

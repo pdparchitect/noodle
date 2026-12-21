@@ -41,15 +41,20 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
+- Windows can host a personal Hub. In **Settings → Hub**, turn on **Let my devices reach this PC** to pair and manage devices.
+- The Windows Tasks page brings together open and waiting work from local bots and joined Hubs.
 - Windows Settings now offers message delivery, automatic session renewal and group notification overrides. The @ menu can show public bot descriptions.
 - In the Windows composer, Enter sends, Shift+Enter inserts a line break and Ctrl+Enter sends immediately. Tab or Enter accepts an @ suggestion.
 
 ### Changed
 
-- On Windows, bots and groups on this PC and joined Hubs share one sidebar. Join a Hub in **Settings → Hub**, manage connections in **Settings → Tools** and import or export from **File**.
+- Windows sidebar menus now include conversation order, editing, group notifications and backgrounds. Settings shows tool connections together.
+- On Windows, bots and groups on this PC and joined Hubs share one sidebar. Join a Hub in **Settings → Hub**, manage connections in **Settings → Tools** and import or export from **More** beside Search.
 
 ### Fixed
 
+- Windows Tasks shows who will receive a reply while you type. Open Conversation jumps to the message linked to the task.
+- Windows search results identify the conversation and open the matching message, including older messages. Reopening a conversation restores your reading position in the loaded history.
 - On Mac, **Settings → Tools → Assignments** only lists and counts bots that run on this Mac. Bots on a Hub still use the tools assigned in their own **Tools** tab.
 - On Windows, leaving a Hub removes its message search results. An empty sidebar now shows when a joined Hub is connecting or unreachable.
 - On Windows, cancelling a harness installation also stops the programs the installer started.

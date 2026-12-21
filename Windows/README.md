@@ -34,7 +34,15 @@ To remove Noodle, delete its app folder. The app keeps local bots and conversati
 
 Local bots run while the Noodle window is open. To connect to a remote Hub, choose
 **Settings › Hub › Join Hub**, paste its invitation link and choose **Join**.
-Use **Settings › Tools** to connect services and **File** to export or import bots and groups.
+Use **Settings › Tools** to connect services. Open **More** beside Search to change the conversation
+order or import and export bots and groups. Right-click a conversation for its actions.
+
+To pair another device with this PC, open **Settings › Hub**, turn on **Let my devices reach this PC**
+and choose **Add Device**. Hosting is off by default. Keep Noodle open and the PC awake while using it
+from another device. Use **Remove** beside a device to revoke its access.
+
+**Tasks** lists open and waiting work from this PC and joined Hubs. Select a task to reply or open
+its conversation.
 
 Press **Enter** to send, **Shift+Enter** for a new line or **Ctrl+Enter** to send immediately.
 Type **@** and choose a bot with **Tab** or **Enter**. Under **Settings › Conversation**, you can
