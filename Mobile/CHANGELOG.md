@@ -4,10 +4,13 @@
 
 ### Changed
 
+- When a bot asks you to approve a tool call, the tool’s description shows its first three lines, with Show More for the rest, so what the call will do comes right after it. Approve and Decline stay at the bottom of the sheet, and a call with a lot to read opens at full height.
 - A bot’s Harness list shows every harness’s profile below it, **Default** for a harness’s own login, once the Hub lends any under a named profile, such as Bedrock. Before, only the named profiles showed one.
 
 ### What to Test
 
+- Ask a bot to use a tool that needs your approval and has a long description, such as Linear’s save_comment. Check that the sheet shows three lines of the description with Show More, then the call’s values, and that Approve and Decline are in view without scrolling. Tap Show More and Show Less, drag the sheet between half and full height, and approve the call.
+- A call with only a short value, such as an IP address, opens at half height with its buttons in view.
 - On a Hub that lends a harness under a named profile, open a bot’s settings and tap Harness: every row shows its profile, Default for the harness’s own login. On a Hub that lends no profiles, each row shows only the harness.
 
 ## [0.65.1] - 2026-12-16
