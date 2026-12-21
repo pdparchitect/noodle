@@ -170,9 +170,9 @@ Create a Linux computer or connect a server over SSH directly in Pion. Select it
 sidebar to open its detail view, and choose which agents can access it in each agent’s
 **Computers** tab.
 
-An assigned agent can list its computers and download evidence files into its workspace
-to examine alongside the logs and findings from your security tools. Tell it which file
-to collect and start the computer when needed.
+An assigned agent can start and stop its computers, run commands in them, and move files
+between them and its workspace to examine alongside the logs and findings from your
+security tools.
 
 ## Browsers
 

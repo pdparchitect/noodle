@@ -231,15 +231,20 @@ import UniformTypeIdentifiers
             catch { problem = error.localizedDescription }
         }
         if let computerStagingRoot {
-            let evidence = ComputerToolProvider(access: .evidence, stagingRoot: { computerStagingRoot }) { request in
+            let computing = ComputerToolProvider(stagingRoot: { computerStagingRoot }) { request in
                 try await ComputerController.requireAllowed()
                 return try await computerConnection(request)
             }
-            do { try tools.register(evidence) } catch { problem = error.localizedDescription }
+            do { try tools.register(computing) } catch { problem = error.localizedDescription }
         }
         computers.onAssignmentsChange = { [weak self, toolAssignments] granted in
             toolAssignments.replace("computer", with: granted)
             self?.toolBroker?.synchronizeSkills()
+        }
+        // As in Noodle: an agent hears about the computers it started and then left running unused.
+        computers.onIdle = { [weak self] notices in
+            guard let self else { return }
+            for notice in notices { if let agent = notice.agentID { self.runtime.wake(agent, note: notice.note, repository: self.repository) } }
         }
         if let browserStagingRoot {
             let browsing = BrowserToolProvider(embedded: true, stagingRoot: { browserStagingRoot }) { request in
@@ -356,7 +361,14 @@ import UniformTypeIdentifiers
             // Every agent has the case tool; the broker refuses conversations it is not in.
             let assignments = toolAssignments
             let held: @Sendable (UUID) -> Void = { [weak self] id in Task { @MainActor in self?.approvals.reload(agent: id) } }
-            let host = ToolHostServices.repository(repository, approvalsChanged: held, grants: approvals.grants) { assignments.assignments(for: $0) }
+            // A computer unassigned during one of the agent's calls closes what that call opened, as in Noodle.
+            let revoked: @Sendable (String, String, UUID) -> Void = { [weak self] kind, id, agent in
+                guard kind == "computer", let computer = UUID(uuidString: id) else { return }
+                Task { @MainActor in self?.computers.revoke(computer: computer, agent: agent) }
+            }
+            let host = ToolHostServices.repository(repository, revoked: revoked, approvalsChanged: held, grants: approvals.grants) {
+                assignments.assignments(for: $0)
+            }
             let broker = ToolBridgeBroker(registry: tools, host: host) {
                 assignments.assignments(for: $0)
             }

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Agents can start and stop their assigned computers, run commands in them and upload files to them, as in Noodle, instead of only listing them and downloading files.
+
 ## [0.25.0] - 2026-12-21
 
 ### Added

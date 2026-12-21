@@ -74,7 +74,8 @@ import XCTest
         try model.computers.reloadAssignments()
         let first = try agent(resources: .init(computers: [computer.id]))
         let other = try agent("Brisk Otter")
-        XCTAssertTrue(model.toolManifests(for: first.id).contains { $0.id == "computer" })
+        XCTAssertEqual(model.toolManifests(for: first.id).first { $0.id == "computer" }?.title, "Noodle Computer",
+                       "an assigned agent starts, stops and runs commands in its computers, as in Noodle")
         XCTAssertFalse(model.toolManifests(for: other.id).contains { $0.id == "computer" })
         let reopened = PionModel(root: model.repository.rootURL, messenger: nil, isScripted: true)
         XCTAssertEqual(try reopened.resources(for: first).computers, [computer.id])
