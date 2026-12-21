@@ -61,12 +61,13 @@ public struct ClaudeSessionState {
 
 public enum ClaudeProtocol {
     /// Claude Code reports an expired or missing login as a failed turn, not as
-    /// an exit, so the text is the only signal that restarting cannot help.
+    /// an exit, so the text is the only signal that restarting cannot help. On Amazon Bedrock it says it could not
+    /// load AWS credentials when the messenger had no keys to give, because the sign-in ended.
     public static func isAuthenticationFailure(_ text: String) -> Bool {
         let lower = text.lowercased()
         return ["failed to authenticate", "oauth session expired", "401 oauth access token has expired",
                 "not logged in", "please run /login",
-                "invalid api key", "authentication_error"].contains(where: lower.contains)
+                "invalid api key", "authentication_error", "could not load aws credentials"].contains(where: lower.contains)
     }
 
     /// Claude Code ends the turn with this text once the plan's limit is used up. A busy API

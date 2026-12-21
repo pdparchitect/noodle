@@ -223,6 +223,8 @@ final class BedrockLoginTests: XCTestCase {
         XCTAssertEqual(try settings(URL(fileURLWithPath: "/Bots/it's here"))["awsCredentialExport"] as? String,
                        #"'/Bots/it'\''s here/.agents/skills/messenger/messenger' --aws-credentials"#)
         XCTAssertNil(try settings(nil)["awsCredentialExport"])
+        // How Claude Code ends a turn when the messenger has no keys because the sign-in ended: the bot pauses for sign-in.
+        XCTAssertTrue(ClaudeProtocol.isAuthenticationFailure("API Error: Could not load AWS credentials · Could not load credentials from any providers. Check or refresh your AWS credentials and try again."))
     }
 
     func testOpenCodeOnBedrockGetsAnAWSProfileThatAsksTheBotsMessengerForKeys() throws {

@@ -6,6 +6,10 @@
 
 - Agents can start and stop their assigned computers, run commands in them and upload files to them, as in Noodle, instead of only listing them and downloading files.
 
+### Fixed
+
+- A Claude Code agent on Amazon Bedrock whose sign-in has ended now pauses with “Paused: sign-in needed” and offers Sign In…, and continues once you sign in, instead of showing as ready while every turn fails with “Could not load AWS credentials”.
+
 ## [0.25.0] - 2026-12-21
 
 ### Added
