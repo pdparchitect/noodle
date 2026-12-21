@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The Harness menu in a bot’s Edit sheet, in Settings → Bots, shows every harness’s profile, **Default** for a harness’s own login, once the owner’s plan lends any named profile. Before, only the named profiles showed one.
+
 ## [0.70.0] - 2026-12-21
 
 ### Added
