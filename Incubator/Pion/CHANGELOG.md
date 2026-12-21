@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-21
+
 ### Added
 
 - **Settings → Hub** lets your phone and other Macs join Pion as they would a Noodle Hub and talk to its agents and groups from Noodle. They see only what you share, chosen with **Choose…** in Settings or **Share With My Devices** in a conversation’s menu, unless you set **Share** to Everything; sharing a group shares its agents too. Investigations, tools, computers and browsers stay in Pion.

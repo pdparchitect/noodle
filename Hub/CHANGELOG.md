@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.70.0] - 2026-12-21
+
 ### Added
 
 - A Claude Code profile, the Default one included, can sign in with Amazon Bedrock instead of a Claude subscription. Choose **Sign In With → Amazon Bedrock** in the profile’s actions, enter your AWS access portal link, sign in in the browser, then pick the account and role. Bots on the profile restart on Bedrock.
@@ -15,6 +17,8 @@
 
 ### Fixed
 
+- A bot that moved to another login because its own ran out of usage starts there again after the Hub restarts, without saying so again in its conversation, until its own login’s usage comes back.
+- A bot paused because its fallback login needs signing in says so, such as “Paused: usage limit reached · Bedrock needs sign-in”.
 - Usage from harnesses that include cached tokens in their input, as newer versions of the Agent Client Protocol do, now counts those tokens as cache reads instead of new input.
 - FX usage now keeps tokens read from the cache apart from new input. They counted as new input before, so FX bots used up their budgets far too fast.
 - Usage now includes what Codex subagents use, which was left out, so a bot’s budget and its plan’s token limit count it too.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-21
+
 ### Added
 
 - **Settings → Hub** lets your phone and other Macs join Rook as they would a Noodle Hub and talk to its agents, groups and Missions from Noodle. **Share** shows them everything or only what you choose, chosen with **Choose…** in Settings or **Share With My Devices** in a conversation’s menu; sharing a group shares its agents too. Tools and computers stay managed in Rook.

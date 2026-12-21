@@ -2,12 +2,16 @@
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-21
+
 ### Added
 
 - `noodlectl usage --by profile` breaks usage down by each harness login, the default one included, and counts a temporary fallback login apart. Usage from before this version shows as Earlier Records.
 
 ### Fixed
 
+- A bot that moved to another login because its own ran out of usage starts there again after the server restarts, without saying so again in its conversation, until its own login’s usage comes back.
+- A bot paused because its fallback login needs signing in says so, such as “Paused: usage limit reached · Bedrock needs sign-in”.
 - Usage now includes what Codex subagents use, which was left out, so a bot’s budget and its plan’s token limit count it too.
 - Usage no longer counts a Claude Code session’s whole history again each time its bot restarts, which inflated tokens and cost several times over, most of all on Amazon Bedrock. Usage recorded before this version keeps the inflated figures.
 

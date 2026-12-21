@@ -58,10 +58,14 @@ import XCTest
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
             harnesses[provider] = program.path
         }
-        let selection = HarnessSelection()
+        // Its own defaults: the runtime remembers used-up logins there, and another test's must not carry over.
+        let suite = "Noodle.HarnessFallbackPlanTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+        let selection = HarnessSelection(defaults: defaults)
         selection.setFallbackTargets([HarnessFallbackTarget(provider: .claudeCode)])
         selection.setFallback(on: true)
-        let runtime = AgentRuntimeCoordinator(discovery: HarnessDiscovery(fixed: harnesses), harnesses: selection,
+        let runtime = AgentRuntimeCoordinator(discovery: HarnessDiscovery(fixed: harnesses), defaults: defaults, harnesses: selection,
                                               makeProcess: { [unowned self] launch in
             let process = StandInProcess(launch)
             processes.append(process)

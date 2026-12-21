@@ -6,6 +6,8 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.111.0] - 2026-12-21
+
 ### Added
 
 - **Settings → Hub → Share** can show your devices only the bots and groups you choose, rather than everything on this Mac. Pick them with **Choose…**, or choose **Share With My Devices** in a conversation’s menu. Sharing a group shares its bots too, and anything you make from a device is shared.
