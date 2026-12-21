@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- A bot’s Harness list shows every harness’s profile below it, **Default** for a harness’s own login, once the Hub lends any under a named profile, such as Bedrock. Before, only the named profiles showed one.
+
+### What to Test
+
+- On a Hub that lends a harness under a named profile, open a bot’s settings and tap Harness: every row shows its profile, Default for the harness’s own login. On a Hub that lends no profiles, each row shows only the harness.
+
 ## [0.65.1] - 2026-12-16
 
 ### Fixed

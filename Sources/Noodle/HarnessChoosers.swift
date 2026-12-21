@@ -53,6 +53,13 @@ struct RuntimeSelectionRow: View {
 struct HubHarnessSection {
     let name: String
     let choices: [(choice: HubHarnessChoice, harness: LinkHarness)]
+
+    /// Each choice's name: the provider, then its profile once any choice here has one, Default for a harness's own login.
+    var titles: [String] {
+        zip(choices, LinkHarness.profileLabels(choices.map(\.harness))).map { item, profile in
+            profile.map { "\(item.harness.providerName) (\($0))" } ?? item.harness.providerName
+        }
+    }
 }
 
 struct HarnessChooser: View {
@@ -78,8 +85,9 @@ struct HarnessChooser: View {
                     localRows
                 }
                 ForEach(hubs, id: \.name) { hub in
+                    let titles = hub.titles
                     Section(hub.name) {
-                        ForEach(hub.choices, id: \.choice.identifier) { item in
+                        ForEach(Array(hub.choices.enumerated()), id: \.element.choice.identifier) { index, item in
                             Button {
                                 selection = item.choice.identifier
                                 dismiss()
@@ -90,7 +98,7 @@ struct HarnessChooser: View {
                                             .foregroundStyle(.secondary)
                                             .frame(width: 22, height: 22)
                                     }
-                                    Text(item.harness.profileName.map { "\(item.harness.providerName) (\($0))" } ?? item.harness.providerName)
+                                    Text(titles[index])
                                     Spacer()
                                     if selection == item.choice.identifier {
                                         Image(systemName: "checkmark")

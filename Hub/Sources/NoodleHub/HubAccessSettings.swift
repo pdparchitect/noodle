@@ -255,6 +255,8 @@ struct HubPlanEditor: View {
         /// The provider, and the profile when it is not the harness's own login.
         let title: String
         let login: String
+        /// The profile's name; nil for the harness's own login.
+        var profileName: String?
     }
 
     /// Every login the Hub could lend, in the order the Harness tab lists them.
@@ -265,7 +267,7 @@ struct HubPlanEditor: View {
                            login: host.setup.defaultLoginName(provider))]
                 + host.harnessProfiles.profiles(for: provider).map {
                     Entry(harness: HubHarness(provider: provider, profile: $0.id),
-                          title: "\(provider.displayName) (\($0.displayName))", login: $0.displayName)
+                          title: "\(provider.displayName) (\($0.displayName))", login: $0.displayName, profileName: $0.displayName)
                 }
         }
     }

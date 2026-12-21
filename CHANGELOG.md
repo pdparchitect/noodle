@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Changed
+
+- **Choose Harness** in a bot’s settings shows the profile of every harness a Hub lends, **Default** for a harness’s own login, once the Hub lends any under a named profile. Before, only the named profiles showed one.
+
 ## [0.111.0] - 2026-12-21
 
 ### Added

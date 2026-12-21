@@ -230,6 +230,16 @@ struct HubEditBotSheet: View {
         return HubPlanEditor.harnesses(host).filter { lent.contains($0.harness) }.sorted { $0.title < $1.title }
     }
 
+    /// Each lent harness as the picker names it: the provider, then its profile once any has one, Default for a
+    /// harness's own login.
+    private var harnessChoices: [(harness: HubHarness, title: String)] {
+        let entries = harnesses
+        let profiles = HarnessProfileLabel.labels(entries.map { (isOwnLogin: $0.harness.profile == nil, name: $0.profileName) })
+        return zip(entries, profiles).map { entry, profile in
+            (entry.harness, profile.map { "\(entry.harness.provider.displayName) (\($0))" } ?? entry.harness.provider.displayName)
+        }
+    }
+
     /// The models of the chosen harness the plan lends; nil for any, the harness default included.
     private var lentModels: Set<String>? {
         guard let owner, let harness else { return [] }
@@ -270,7 +280,7 @@ struct HubEditBotSheet: View {
                     if harness.map({ current in !harnesses.contains { $0.harness == current } }) ?? true {
                         Text("Not lent").tag(harness)
                     }
-                    ForEach(harnesses, id: \.harness) { Text($0.title).tag(Optional($0.harness)) }
+                    ForEach(harnessChoices, id: \.harness) { Text($0.title).tag(Optional($0.harness)) }
                 }
                 Picker("Model", selection: $model) {
                     if lentModels == nil { Text("Default").tag("") }
