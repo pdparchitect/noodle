@@ -71,9 +71,10 @@ extension App {
             return false
         }
         let current = draft
+        let profiles = LinkHarness.profileLabels(harnesses)
         guard let item = await choose("harnesses", {
             harnesses.enumerated().map { index, lent in
-                Picker.Item(id: "\(index)", label: lent.profileName.map { "\(lent.providerName) · \($0)" } ?? lent.providerName,
+                Picker.Item(id: "\(index)", label: profiles[index].map { "\(lent.providerName) · \($0)" } ?? lent.providerName,
                             current: lent.provider == current.provider && lent.profile == current.profile)
             }
         }), let index = Int(item.id) else { return false }

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The Harness menu in a bot’s Edit sheet, in Settings → Bots, shows every harness’s profile, **Default** for a harness’s own login, once the owner’s plan lends any named profile. Before, only the named profiles showed one.
+
 ### Fixed
 
 - A Claude Code bot on Amazon Bedrock whose sign-in has ended now pauses with “Paused: sign-in needed” and offers Sign In…, and continues once you sign in, instead of showing as ready while every turn fails with “Could not load AWS credentials”.

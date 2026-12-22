@@ -5170,6 +5170,9 @@ struct HubHarnesses: Equatable {
     let name: String
     var harnesses: [LinkHarness]
 
+    /// The line below each harness: its profile once any harness here has one, Default for a harness's own login.
+    var profiles: [String?] { LinkHarness.profileLabels(harnesses) }
+
     /// What the bot editor offers. A new bot can start on any Hub that lends a harness; one already made keeps
     /// to its own Hub, since its workspace and history stay there, and keeps its harness if the plan no longer lends it.
     static func choices(_ hubs: [HubHarnesses], botOn hub: String, existing draft: LinkBotDraft?) -> [HubHarnesses] {
@@ -5185,7 +5188,7 @@ struct HubHarnesses: Equatable {
     }
 }
 
-/// The bot editor's harnesses, under the Hub that lends each, with a profile's name below its harness.
+/// The bot editor's harnesses, under the Hub that lends each, with each harness's profile below it once any has one.
 private struct HarnessList: View {
     let choices: [HubHarnesses]
     /// The Hub the bot is on, or is made on.
@@ -5197,8 +5200,9 @@ private struct HarnessList: View {
     var body: some View {
         List {
             ForEach(choices, id: \.hub) { section in
+                let profiles = section.profiles
                 Section(section.name) {
-                    ForEach(section.harnesses, id: \.self) { harness in
+                    ForEach(Array(section.harnesses.enumerated()), id: \.element) { index, harness in
                         let selected = section.hub == hub && harness == chosen
                         Button {
                             choose(section.hub, harness)
@@ -5207,7 +5211,7 @@ private struct HarnessList: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(harness.providerName).foregroundStyle(.primary)
-                                    if let profile = harness.profileName {
+                                    if let profile = profiles[index] {
                                         Text(profile).font(.subheadline).foregroundStyle(.secondary)
                                     }
                                 }

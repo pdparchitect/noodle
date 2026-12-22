@@ -50,4 +50,10 @@ struct HubHarnessesTests {
         #expect(choices.first?.harnesses.first?.profile == bot.profile)
         #expect(choices.first?.harnesses.first?.providerName == "Codex")
     }
+
+    /// Once a Hub lends a named profile, every harness under it shows its profile; otherwise none does.
+    @Test func everyHarnessShowsItsProfileOnceOneHasOne() {
+        #expect(home.profiles == ["Default", "ada@example.com"])
+        #expect(work.profiles == [nil])
+    }
 }
