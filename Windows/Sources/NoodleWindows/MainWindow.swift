@@ -56,9 +56,13 @@ import WinUI
         self.root = root
         navigation = Xaml.find(root, "Navigation")
         titleBar = Xaml.find(root, "TitleBar")
-        conversation = ConversationPane(source: source)
+        conversation = ConversationPane(source: source, drafts: WindowDrafts())
         navigation.content = conversation.root
         search = Xaml.find(root, "Search")
+        conversation.drafts.changed = { [weak self] id, filesChanged in
+            self?.conversation.syncDraft(id, filesChanged: filesChanged)
+            self?.windows[id]?.pane.syncDraft(id, filesChanged: filesChanged)
+        }
 
         window.title = "Noodle"
         window.systemBackdrop = MicaBackdrop()
@@ -194,6 +198,7 @@ import WinUI
         window.closed.addHandler { [weak self, notifier] _, _ in
             MainActor.assumeIsolated {
                 self?.conversation.savePosition()
+                self?.conversation.cancelReveal()
                 notifier.remove()
                 self?.onClosed?()
             }
@@ -408,8 +413,18 @@ import WinUI
         Task { @MainActor in
             do {
                 switch action {
+                case .copy:
+                    let file = try await source.file(of: attachment, in: id)
+                    let name = attachment.filename
+                    let exported = try await Task.detached { try Clipboard.exportFile(file, named: name) }.value
+                    do {
+                        try Clipboard.copy(file: exported, owner: handle)
+                    } catch {
+                        try? FileManager.default.removeItem(at: exported.deletingLastPathComponent())
+                        throw error
+                    }
                 case .forward:
-                    await work?.showForward(attachment, in: id)
+                    await work?.showForward(attachment, in: id, local: local, source: source)
                 case .saveAs:
                     let file = try await source.file(of: attachment, in: id)
                     await Self.save(file, as: attachment.filename, for: window)
@@ -666,7 +681,7 @@ import WinUI
     /// The conversation in a window of its own, or that window brought forward when it has one.
     private func openWindow(_ id: String, floating: Bool = false) {
         if let opened = windows[id] { return opened.activate(floating: floating) }
-        let opened = ConversationWindow(id: id, source: source)
+        let opened = ConversationWindow(id: id, source: source, drafts: conversation.drafts)
         opened.pane.pickFiles = { [window] in await Self.pickFiles(for: window) }
         opened.pane.saveTable = conversation.saveTable
         opened.pane.attachmentAction = conversation.attachmentAction

@@ -6,13 +6,20 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- On Windows, right-click a file in a conversation to copy it for pasting into Explorer, react to its message or forward it to a bot or group on this PC or a joined Hub.
+
 ### Changed
 
+- On Windows, **New Bot** names the profile of every harness a Hub lends, **Default** for a harness’s own login, once any is a named profile, as on Mac.
 - **Choose Harness** in a bot’s settings shows the profile of every harness a Hub lends, **Default** for a harness’s own login, once the Hub lends any under a named profile. Before, only the named profiles showed one.
 
 ### Fixed
 
 - A Claude Code bot on Amazon Bedrock whose sign-in has ended now pauses with “Paused: sign-in needed” and offers Sign In…, and continues once you sign in, instead of showing as ready while every turn fails with “Could not load AWS credentials”.
+- Windows can return to a saved Hub message beyond the first page when reopening a conversation.
+- On Windows, a chat shares unsent text and attachments across its windows. Sending clears both composers.
 
 ## [0.111.0] - 2026-12-21
 

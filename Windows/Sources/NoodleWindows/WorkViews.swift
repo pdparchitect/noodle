@@ -418,28 +418,63 @@ import WinUI
 
     // MARK: Files and backgrounds
 
-    /// Forward…: the bots and groups a file can go to, with words to send with it; one click sends it there.
-    func showForward(_ attachment: ShownAttachment, in id: String) async {
+    /// Select one visible destination and send independently of its composer draft.
+    func showForward(_ attachment: ShownAttachment, in id: String, local: StoreSource, source: ChatSource) async {
         guard let hubs else { return }
-        let dialog = dialog("Forward \(attachment.filename)", close: "Cancel", content: """
-
-              <TextBox x:Name="Words" PlaceholderText="Add a message" AcceptsReturn="True" TextWrapping="Wrap"/>
-              <StackPanel x:Name="Targets" Spacing="6"/>
+        let dialog = dialog("Forward \(attachment.filename)", primary: "Send", close: "Cancel", content: """
+              <TextBox x:Name="ForwardSearch" PlaceholderText="Search" AutomationProperties.Name="Search conversations"/>
+              <ListView x:Name="Targets" Height="240" SelectionMode="Single" AutomationProperties.Name="Conversations"/>
+              <TextBlock x:Name="NoTargets" Text="No Conversations" HorizontalAlignment="Center"/>
+              <TextBox x:Name="Words" PlaceholderText="Comment" AutomationProperties.Name="Comment" TextWrapping="Wrap"/>
         """)
-        let words: TextBox = Xaml.find(dialog, "Words"), targets: StackPanel = Xaml.find(dialog, "Targets")
-        var chosen: String?
-        for row in hubs.forwardTargets(leaving: id) {
-            targets.children.append(button(row.title) { [weak dialog] in
-                chosen = row.id
-                try? dialog?.hide()
-            })
+        let search: TextBox = Xaml.find(dialog, "ForwardSearch"), words: TextBox = Xaml.find(dialog, "Words")
+        let list: ListView = Xaml.find(dialog, "Targets"), empty: TextBlock = Xaml.find(dialog, "NoTargets")
+        func targets() -> [ChatRow] {
+            local.forwardTargets(leaving: id) + hubs.forwardTargets(leaving: id)
         }
-        while true {
-            chosen = nil
-            _ = await Dialog.show(dialog)
-            guard let target = chosen else { return }
+        let rows = targets()
+        var visible: [ChatRow] = []
+        func filter(_ query: String) {
+            let chosen = visible.indices.contains(Int(list.selectedIndex)) ? visible[Int(list.selectedIndex)].id : nil
+            list.selectedIndex = -1
+            list.items.clear()
+            let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            visible = rows.filter { term.isEmpty || $0.title.localizedCaseInsensitiveContains(term) }
+            for row in visible {
+                let location = hubs.row(row.id)?.chats.hubName ?? "This PC"
+                list.items.append("\(row.title) · \(location)")
+            }
+            empty.visibility = visible.isEmpty ? .visible : .collapsed
+            list.visibility = visible.isEmpty ? .collapsed : .visible
+            list.selectedIndex = Int32(visible.firstIndex { $0.id == chosen } ?? -1)
+            dialog.isPrimaryButtonEnabled = list.selectedIndex >= 0
+        }
+        list.selectionChanged.addHandler { [weak dialog, weak list] _, _ in
+            MainActor.assumeIsolated { dialog?.isPrimaryButtonEnabled = (list?.selectedIndex ?? -1) >= 0 }
+        }
+        let token = search.textChanged.addHandler { _, _ in
+            MainActor.assumeIsolated { filter(search.text) }
+        }
+        defer { token.dispose() }
+        filter("")
+        while await Dialog.show(dialog) == .primary {
+            let index = Int(list.selectedIndex)
+            guard visible.indices.contains(index) else { return }
+            let target = visible[index].id
             do {
-                try await hubs.forward(attachment, in: id, saying: words.text, to: target)
+                guard targets().contains(where: { $0.id == target }) else { throw LinkError("This conversation is unavailable.") }
+                if !DesktopSource.isLocal(id), !DesktopSource.isLocal(target) {
+                    try await hubs.forward(attachment, in: id, saying: words.text, to: target)
+                } else {
+                    let file = try await source.file(of: attachment, in: id)
+                    let name = attachment.filename
+                    let copy = try await Task.detached { try Clipboard.exportFile(file, named: name) }.value
+                    let localTarget = DesktopSource.isLocal(target)
+                    // A Hub outbox can need the temporary file again for Retry.
+                    defer { if localTarget { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) } }
+                    guard targets().contains(where: { $0.id == target }) else { throw LinkError("This conversation is unavailable.") }
+                    try await source.send(words.text, files: [copy], to: target, interrupt: false)
+                }
                 return
             } catch {
                 fail(dialog, error)

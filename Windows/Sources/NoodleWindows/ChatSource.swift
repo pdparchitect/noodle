@@ -92,6 +92,17 @@ extension ChatSource {
         }
     }
 
+    /// A missing or unavailable saved row can fall back to the end. Once the reader scrolls,
+    /// cancellation must suppress even that fallback, including when a request throws late.
+    func restoreTranscript(at messageID: UUID, in id: String,
+                           apply: @escaping @MainActor (ShownChat?) -> Void) -> Task<Void, Never> {
+        Task { @MainActor in
+            let loaded = try? await transcript(revealing: messageID, in: id)
+            guard !Task.isCancelled else { return }
+            apply(loaded)
+        }
+    }
+
     /// A selection event can outlive the row, even after the results have been pruned.
     func selectedChat(_ row: String, matches: [MessageResult]) -> ShownChat? {
         guard row.hasPrefix("match/") else { return chat(row) }

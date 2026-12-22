@@ -7,6 +7,59 @@ struct DesktopSourceTests {
     private let id = UUID().uuidString
     private var remoteID: String { "hub/" + id }
 
+    @Test func clipboardFileKeepsItsNameAndCannotChangeTheOriginal() throws {
+        let manager = FileManager.default
+        let source = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data([1, 2, 3]).write(to: source)
+        defer { try? manager.removeItem(at: source) }
+        let copy = try Clipboard.exportFile(source, named: "Blue lantern.txt")
+        defer { try? manager.removeItem(at: copy.deletingLastPathComponent()) }
+        #expect(copy.lastPathComponent == "Blue lantern.txt")
+        #expect(try Data(contentsOf: copy) == Data([1, 2, 3]))
+        try Data([4]).write(to: copy)
+        #expect(try Data(contentsOf: source) == Data([1, 2, 3]))
+        for (name, expected) in [("..", "__"), ("../escape", ".._escape"), ("a\\b", "a_b"), ("a:stream", "a_stream"),
+                                 ("Q4: plan?.txt", "Q4_ plan_.txt"), ("Notes. ", "Notes__"), ("con.txt", "_con.txt"), ("", "Attachment")] {
+            let renamed = try Clipboard.exportFile(source, named: name)
+            defer { try? manager.removeItem(at: renamed.deletingLastPathComponent()) }
+            #expect(renamed.lastPathComponent == expected)
+            #expect(renamed.deletingLastPathComponent().deletingLastPathComponent().standardizedFileURL
+                    == manager.temporaryDirectory.standardizedFileURL)
+            #expect(try Data(contentsOf: renamed) == Data([1, 2, 3]))
+        }
+    }
+
+    @Test func sharedDraftCanOnlyBeTakenOnceAndKeepsHubSeparate() throws {
+        let drafts = WindowDrafts()
+        let note = URL(fileURLWithPath: "C:/fixture/blue-lantern.txt")
+        var updates: [String] = []
+        drafts.changed = { chat, _ in updates.append(chat) }
+        drafts[id].draft.text = "First line\nSecond line"
+        drafts[id].draft.text = "First line\nSecond line"
+        drafts[id].files = [note]
+        drafts[remoteID].draft.text = "Hub draft"
+        let sent = try #require(drafts.take(id))
+        #expect(sent.draft.text == "First line\nSecond line")
+        #expect(sent.files == [note])
+        #expect(drafts.take(id) == nil)
+        #expect(!drafts[id].canSend)
+        #expect(drafts[remoteID].draft.text == "Hub draft")
+        #expect(updates == [id, id, remoteID, id])
+    }
+
+    @Test func refusedSendRestoresFilesAlongsideNewEdits() throws {
+        let drafts = WindowDrafts()
+        let a = URL(fileURLWithPath: "C:/fixture/one.txt")
+        let b = URL(fileURLWithPath: "C:/fixture/two.txt")
+        drafts[id].files = [a]
+        let sent = try #require(drafts.take(id))
+        drafts[id].draft.text = "New words"
+        drafts[id].files = [a, b]
+        drafts.restore(sent, in: id)
+        #expect(drafts[id].draft.text == "New words")
+        #expect(drafts[id].files == [a, b])
+    }
+
     @Test func staleRowGeometryCannotScrollTheReaderToTheBottom() {
         // The list has moved but the row still reports its position from the previous layout.
         let stale = ConversationPane.restoredOffset(current: 4200, rowTop: 4200, rowHeight: 84,
@@ -128,6 +181,42 @@ struct DesktopSourceTests {
         let remote = try await reveal.value
         #expect(remote?.id == remoteID && remote?.messages.first?.id == hit)
         #expect(hub.requests == 1 && pc.requests == 2)
+    }
+
+    enum HistoryEnd: CaseIterable, Sendable {
+        case missingMessage, unavailable, repeatedPage
+    }
+
+    @Test(arguments: HistoryEnd.allCases, [false, true])
+    func savedPositionStopsPaging(_ end: HistoryEnd, readerScrolled: Bool) async {
+        let hub = Source()
+        hub.sections = [ChatSection(title: "Bots", rows: [row(remoteID, 2)])]
+        let saved = UUID(), first = UUID()
+        hub.history = [first, UUID()]
+        switch end {
+        case .missingMessage:
+            hub.pages = [[UUID()]] // Last page arrived without the saved row.
+        case .unavailable:
+            hub.pages = [[saved]]
+            hub.pageError = URLError(.notConnectedToInternet)
+        case .repeatedPage:
+            hub.pages = [[first], [saved]] // A second request would incorrectly reach the target.
+        }
+
+        var applied = 0
+        var restore: Task<Void, Never>?
+        hub.onPage = {
+            // Simulate the pane's scroll handler before the in-flight request returns.
+            if readerScrolled { restore?.cancel() }
+        }
+        restore = hub.restoreTranscript(at: saved, in: remoteID) { chat in
+            applied += 1
+            #expect(chat == nil)
+        }
+        await restore?.value
+        hub.onPage = nil
+        #expect(hub.requests == 1)
+        #expect(applied == (readerScrolled ? 0 : 1))
     }
 
     @Test func stopsRevealWhenRemovedCancelledOrPagingStalls() async throws {
@@ -254,6 +343,7 @@ struct DesktopSourceTests {
     var pages: [[UUID]] = []
     var requests = 0
     var onPage: (() -> Void)?
+    var pageError: URLError?
     func chat(_ id: String) -> ShownChat? {
         guard listedChatIDs.contains(id) else { return nil }
         let messages = history.map { messageID in
@@ -266,8 +356,9 @@ struct DesktopSourceTests {
     }
     func loadEarlier(_ id: String) async throws {
         requests += 1
-        history.insert(contentsOf: pages.removeFirst(), at: 0)
         onPage?()
+        if let pageError { throw pageError }
+        history.insert(contentsOf: pages.removeFirst(), at: 0)
     }
     func tryAgain(_ message: UUID, in id: String) async {}
     func discard(_ message: UUID, in id: String) {}

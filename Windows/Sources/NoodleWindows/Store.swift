@@ -97,6 +97,14 @@ import NoodleRuntime
         }
     }
 
+    func forwardTargets(leaving id: String) -> [ChatRow] {
+        guard runtime != nil, let store else { return [] }
+        return sections.flatMap(\.rows).filter { row in
+            guard row.id != id, let chat = UUID(uuidString: row.id).flatMap(store.conversation(withID:)) else { return false }
+            return store.composerUnavailableReason(for: chat) == nil
+        }
+    }
+
     let hasHubs = false
     var listedChatIDs: Set<String> { Set(store?.conversations.map { $0.id.uuidString } ?? []) }
 
