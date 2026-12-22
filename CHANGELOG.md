@@ -13,6 +13,8 @@ All notable changes to Noodle are documented here, following
 ### Changed
 
 - Bots on Claude Code can no longer make Claude artifacts, the pages Claude Code can publish on claude.ai. Noodle turns the feature off for every bot, whatever is enabled on the person’s claude.ai account, so a bot’s work stays in its conversations.
+- Bots on Claude Code no longer schedule cloud agents, send notifications to the Claude app, share guides or publish plugins through the Claude account, and no longer keep Claude Code's own hidden memory or in-session schedules. Noodle turns these off for every bot: bots remember in their own memory file and wake themselves with Noodle's wakes, which survive restarts.
+- Bots on other harnesses no longer act on the person's accounts or keep hidden memories either: Copilot sends no session to the GitHub account's history and runs without its built-in GitHub servers, and restricted Copilot bots keep Copilot Memory off; Muse runs with contributor mode off whatever the person set; Grok Build runs without its own memory, cloud agents or feedback tool; and Codex keeps its memories off.
 - On Windows, **New Bot** names the profile of every harness a Hub lends, **Default** for a harness’s own login, once any is a named profile, as on Mac.
 - **Choose Harness** in a bot’s settings shows the profile of every harness a Hub lends, **Default** for a harness’s own login, once the Hub lends any under a named profile. Before, only the named profiles showed one.
 

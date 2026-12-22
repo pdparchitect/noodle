@@ -3,6 +3,10 @@ import ProductIdentity
 
 public enum GrokProtocol {
     public static let efforts: Set<String> = ["low", "medium", "high", "xhigh"]
+    /// A bot remembers in its own memory.md, and works here: Grok's own memory, its cloud agents and its feedback
+    /// tool, which sends to xAI, are off.
+    public static let environment = ["GROK_MEMORY": "0", "GROK_CLOUD_AGENTS": "0",
+                                     "GROK_FEEDBACK_ENABLED": "0", "GROK_SEND_FEEDBACK_TOOL": "0"]
 
     /// A missing saved session needs confirmed context recovery, not a reconnect.
     /// Scope this to session/load; FS_NOT_FOUND elsewhere can describe a tool's input.

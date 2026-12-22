@@ -134,6 +134,11 @@ final class CopilotTests: XCTestCase {
         XCTAssertFalse(HarnessProvider.copilot.isOnByDefault)
     }
 
+    /// No session goes to the GitHub account's history, and the built-in GitHub servers, which act on that account, stay off.
+    func testEveryBotRunsWithoutSessionSyncOrGitHubsBuiltInServers() {
+        XCTAssertEqual(CopilotLaunch.arguments, ["--acp", "--sync-session=off", "--disable-builtin-mcps"])
+    }
+
     func testReleaseRecipeMatchesGitHubsInstaller() throws {
         let copilot = try XCTUnwrap(HarnessDistribution(.copilot))
         let release = try XCTUnwrap(copilot.release(from: Data(#"{"tag_name":"v1.0.116"}"#.utf8)))
@@ -190,6 +195,15 @@ final class CopilotTests: XCTestCase {
                                              secret: { _, _ in nil })
         let privateHome = RestrictedHarnessStorage.home(workspace: workspace)
         XCTAssertEqual(try Data(contentsOf: privateHome.appendingPathComponent(".copilot/config.json")), login)
+        // Copilot Memory keeps facts on GitHub apart from the bot's memory.md: off at every start, keeping what else is set.
+        let settings = privateHome.appendingPathComponent(".copilot/settings.json")
+        func memory() throws -> Bool? { try (JSONSerialization.jsonObject(with: Data(contentsOf: settings)) as? [String: Any])?["memory"] as? Bool }
+        XCTAssertEqual(try memory(), false)
+        try Data(#"{"memory":true,"model":"fixture"}"#.utf8).write(to: settings)
+        try RestrictedHarnessStorage.prepare(provider: .copilot, workspace: workspace, loginHome: store.loginHome(profile),
+                                             secret: { _, _ in nil })
+        XCTAssertEqual(try memory(), false)
+        XCTAssertEqual(try (JSONSerialization.jsonObject(with: Data(contentsOf: settings)) as? [String: Any])?["model"] as? String, "fixture")
         let environment = try RestrictedAgentSandbox.environment(provider: .copilot, home: root, workspace: workspace)
         XCTAssertEqual(environment["HOME"], privateHome.path)
         XCTAssertEqual(environment["COPILOT_AUTO_UPDATE"], "false")

@@ -5,6 +5,8 @@
 ### Changed
 
 - Bots on Claude Code can no longer make Claude artifacts, the pages Claude Code can publish on claude.ai. The Hub turns the feature off for every bot, whatever is enabled on the person’s claude.ai account, so a bot’s work stays in its conversations.
+- Bots on Claude Code no longer schedule cloud agents, send notifications to the Claude app, share guides or publish plugins through the Claude account, and no longer keep Claude Code's own hidden memory or in-session schedules. The Hub turns these off for every bot: bots remember in their own memory file and wake themselves with the Hub's wakes, which survive restarts.
+- Bots on other harnesses no longer act on the person's accounts or keep hidden memories either: Copilot sends no session to the GitHub account's history and runs without its built-in GitHub servers, and restricted Copilot bots keep Copilot Memory off; Muse runs with contributor mode off whatever the person set; Grok Build runs without its own memory, cloud agents or feedback tool; and Codex keeps its memories off.
 - The Harness menu in a bot’s Edit sheet, in Settings → Bots, shows every harness’s profile, **Default** for a harness’s own login, once the owner’s plan lends any named profile. Before, only the named profiles showed one.
 
 ### Fixed

@@ -4,6 +4,10 @@ import Foundation
 public enum MuseProtocol {
     public static let initialize: [String: Any] = ["clientInfo": ["name": "noodle", "version": "1"]]
     public static let efforts = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
+    /// Restricted runs receive the mandatory outer policy; Muse's shell sandbox cannot stack inside it. Contributor
+    /// mode, which offers session content for product improvement, is the person's choice for their own sessions,
+    /// never a bot's.
+    public static let serveArguments = ["serve", "--disable-sandbox", "--trust-workspace", "--contributor-mode", "off"]
 
     /// MSP mutation idempotency handles must be UUIDv7, not Foundation's UUIDv4.
     public static func commandID(now: Date = Date()) -> String {

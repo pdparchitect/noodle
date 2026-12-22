@@ -218,7 +218,7 @@ final class HarnessSessionCleanupTests: XCTestCase {
     func testCodexStartsWithPluginsOffThroughSettingsAnOlderCodexIgnores() {
         for apps in [false, true] {
             let arguments = CodexLaunch.appServerArguments(appsEnabled: apps)
-            for setting in ["features.plugins=false", "features.remote_plugin=false"] {
+            for setting in ["features.plugins=false", "features.remote_plugin=false", "features.memories=false"] {
                 let index = arguments.firstIndex(of: setting)
                 XCTAssertNotNil(index, setting)
                 XCTAssertEqual(index.map { arguments[$0 - 1] }, "-c", setting)

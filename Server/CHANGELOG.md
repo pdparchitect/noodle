@@ -5,6 +5,8 @@
 ### Changed
 
 - Bots on Claude Code can no longer make Claude artifacts, the pages Claude Code can publish on claude.ai. The server turns the feature off for every bot, whatever is enabled on the person’s claude.ai account, so a bot’s work stays in its conversations.
+- Bots on Claude Code no longer schedule cloud agents, send notifications to the Claude app, share guides or publish plugins through the Claude account, and no longer keep Claude Code's own hidden memory or in-session schedules. The server turns these off for every bot: bots remember in their own memory file and wake themselves with the server's wakes, which survive restarts.
+- Bots on Codex keep Codex's memories off, even where the server's own Codex configuration turns them on; a bot remembers in its own memory file.
 
 ## [0.14.0] - 2026-12-21
 

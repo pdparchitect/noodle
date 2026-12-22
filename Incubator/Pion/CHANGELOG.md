@@ -5,6 +5,8 @@
 ### Changed
 
 - Agents on Claude Code can no longer make Claude artifacts, the pages Claude Code can publish on claude.ai. Pion turns the feature off for every agent, whatever is enabled on the person’s claude.ai account, so an agent’s work stays in its conversations.
+- Agents on Claude Code no longer schedule cloud agents, send notifications to the Claude app, share guides or publish plugins through the Claude account, and no longer keep Claude Code's own hidden memory or in-session schedules. Pion turns these off for every agent: agents remember in their own memory file and wake themselves with Pion's wakes, which survive restarts.
+- Agents on other harnesses no longer act on the person's accounts or keep hidden memories either: Copilot sends no session to the GitHub account's history and runs without its built-in GitHub servers, and restricted Copilot agents keep Copilot Memory off; Muse runs with contributor mode off whatever the person set; Grok Build runs without its own memory, cloud agents or feedback tool; and Codex keeps its memories off.
 - Agents can start and stop their assigned computers, run commands in them and upload files to them, as in Noodle, instead of only listing them and downloading files.
 
 ### Fixed

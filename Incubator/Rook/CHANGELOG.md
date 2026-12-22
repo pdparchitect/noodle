@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Agents on Claude Code no longer schedule cloud agents, send notifications to the Claude app, share guides or publish plugins through the Claude account, and no longer keep Claude Code's own hidden memory or in-session schedules. Rook turns these off for every agent: agents remember in their own memory file and wake themselves with Rook's wakes, which survive restarts.
+- Agents on other harnesses no longer act on the person's accounts or keep hidden memories either: Copilot sends no session to the GitHub account's history and runs without its built-in GitHub servers, and restricted Copilot agents keep Copilot Memory off; Muse runs with contributor mode off whatever the person set; Grok Build runs without its own memory, cloud agents or feedback tool; and Codex keeps its memories off.
+
 ## [0.16.0] - 2026-12-21
 
 ### Added

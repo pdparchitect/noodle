@@ -96,6 +96,18 @@ public enum CopilotLaunch {
     /// instead of the one in the executable whose signature was checked.
     public static let environment = ["COPILOT_AUTO_UPDATE": "false"]
 
+    /// No bot's session goes to the GitHub account's history, and the built-in GitHub servers, which act on that
+    /// account out of Noodle's sight, stay off, as account apps are off for other harnesses.
+    public static let arguments = ["--acp", "--sync-session=off", "--disable-builtin-mcps"]
+
+    /// A restricted bot's settings with Copilot Memory off, which keeps facts on GitHub apart from the bot's own
+    /// memory.md. Put back at every start over whatever else the settings hold; Copilot has no flag for it.
+    public static func settings(over existing: Data?) throws -> Data {
+        var settings = existing.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        settings["memory"] = false
+        return try JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys])
+    }
+
     /// Where Copilot unpacks the package inside its executable: one folder in the app's
     /// storage for every login, instead of one in each login's home.
     public static func cacheHome(root: URL) -> URL {

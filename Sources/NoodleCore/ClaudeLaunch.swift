@@ -14,8 +14,13 @@ public enum ClaudeLaunch {
     /// Claude artifacts are never used in Noodle: a bot delivers its work in its conversations, not as pages on
     /// claude.ai. Denying a tool by name takes it out of the session in every permission mode, the Artifact tools
     /// and every tool of the claude-artifacts server alike, and no settings file can allow it again.
+    /// Nor does a bot act on the Claude account out of Noodle's sight: cloud agents, pushes to the account's phone,
+    /// shared guides and published plugins. Its wakes are Noodle's, which outlive a restart and keep their limits, so
+    /// Claude Code's own, which end with the process, are gone too.
     public static let deniedTools = ["Artifact", "ArtifactCheck", "ArtifactComments", "ArtifactData",
-                                     "mcp__claude-artifacts", "mcp__claude-artifacts__*"]
+                                     "mcp__claude-artifacts", "mcp__claude-artifacts__*",
+                                     "RemoteTrigger", "PushNotification", "ShareOnboardingGuide", "PublishPlugin", "SavePlugin",
+                                     "CronCreate", "CronDelete", "CronList", "ScheduleWakeup"]
 
     public static func arguments(sessionID: UUID?, resumeSession: Bool, model: String?,
                                  effort: String?, restricted: Bool, appsEnabled: Bool = false,
@@ -41,8 +46,10 @@ public enum ClaudeLaunch {
         // sync for this run only, so an unrestricted bot leaves the person's own synced copies where they are.
         // A bot's commits and pull requests carry no Claude attribution: no Co-Authored-By, PR text or session link.
         // Artifacts are off whatever the person enabled on claude.ai: given in --settings, no other file turns them on.
+        // A bot remembers in its own memory.md, which the person can read, so Claude Code's hidden memory is off.
         var settings: [String: Any] = ["disableClaudeAiConnectors": !appsEnabled, "syncClaudeAiSkills": false, "syncClaudeAiPlugins": false,
-                                       "attribution": false, "enableArtifact": false, "permissions": ["deny": deniedTools]]
+                                       "attribution": false, "enableArtifact": false, "autoMemoryEnabled": false,
+                                       "permissions": ["deny": deniedTools]]
         if restricted { settings["sandbox"] = ["enabled": false] }
         // On Bedrock, Claude Code asks the bot's Messenger for keys, again whenever they run out. The app mints
         // them from its own sign-in, which never enters the bot.

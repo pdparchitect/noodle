@@ -71,6 +71,26 @@ final class RestrictedClaudeSandboxTests: XCTestCase {
         XCTAssertEqual(ClaudeLaunch.environment["CLAUDE_CODE_DISABLE_ARTIFACT"], "1")
     }
 
+    /// What acts on the Claude account out of Noodle's sight, or quietly stands in for Noodle's own memory and wakes,
+    /// is off for every bot; Workflow, which runs only when the person asks for it, stays.
+    func testEveryClaudeBotRunsWithoutAccountActionsOrItsOwnMemoryAndWakes() throws {
+        for restricted in [false, true] {
+            for apps in [false, true] {
+                let arguments = try ClaudeLaunch.arguments(sessionID: UUID(), resumeSession: false, model: nil, effort: nil,
+                                                           restricted: restricted, appsEnabled: apps)
+                let index = try XCTUnwrap(arguments.firstIndex(of: "--settings"))
+                let settings = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(arguments[index + 1].utf8)) as? [String: Any])
+                XCTAssertEqual(settings["autoMemoryEnabled"] as? Bool, false)
+                let denied = try XCTUnwrap((settings["permissions"] as? [String: Any])?["deny"] as? [String])
+                for tool in ["RemoteTrigger", "PushNotification", "ShareOnboardingGuide", "PublishPlugin", "SavePlugin",
+                             "CronCreate", "CronDelete", "CronList", "ScheduleWakeup"] {
+                    XCTAssertTrue(denied.contains(tool), "\(tool) is denied")
+                }
+                XCTAssertFalse(denied.contains("Workflow"))
+            }
+        }
+    }
+
     func testLaunchValidationAndPrivateEnvironment() throws {
         XCTAssertThrowsError(try ClaudeLaunch.arguments(sessionID: nil, resumeSession: false, model: nil, effort: nil, restricted: true))
         XCTAssertThrowsError(try ClaudeLaunch.arguments(sessionID: UUID(), resumeSession: false, model: "--settings", effort: nil, restricted: true))

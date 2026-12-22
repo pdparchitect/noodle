@@ -2,6 +2,11 @@ import XCTest
 @testable import NoodleCore
 
 final class MuseTests: XCTestCase {
+    /// A person's contributor mode, which offers session content for product improvement, never covers a bot.
+    func testEveryBotServesWithContributorModeOff() {
+        XCTAssertEqual(MuseProtocol.serveArguments, ["serve", "--disable-sandbox", "--trust-workspace", "--contributor-mode", "off"])
+    }
+
     func testTurnFailuresAndRetriesAreVisibleWithoutInventedStatus() {
         let failure = MuseProtocol.turnFailureDetail(["terminal": "failed", "error": ["kind": "projectionError", "message": "Incompatible history", "retryable": false]])
         XCTAssertTrue(failure.contains("Incompatible history"))

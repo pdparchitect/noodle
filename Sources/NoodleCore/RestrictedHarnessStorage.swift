@@ -121,6 +121,8 @@ public enum RestrictedHarnessStorage {
         case .copilot:
             // Out of reach of the Keychain, Copilot keeps the login in its configuration file.
             try share("config.json")
+            let existing = destination.contains("settings.json") ? try? destination.read("settings.json", limit: 1_048_576) : nil
+            try destination.writeData(CopilotLaunch.settings(over: existing), named: "settings.json")
         case .devin:
             try share("credentials.toml")
             // Only the settings Noodle sets, never the person's own configuration, put back at every start.

@@ -2,6 +2,12 @@ import XCTest
 @testable import NoodleCore
 
 final class GrokTests: XCTestCase {
+    /// Grok's own memory, cloud agents and feedback tool are off for every bot.
+    func testEveryBotRunsWithoutItsOwnMemoryCloudAgentsOrFeedback() {
+        XCTAssertEqual(GrokProtocol.environment, ["GROK_MEMORY": "0", "GROK_CLOUD_AGENTS": "0",
+                                                  "GROK_FEEDBACK_ENABLED": "0", "GROK_SEND_FEEDBACK_TOOL": "0"])
+    }
+
     func testMissingSessionClassifiesStorageCodeWithoutExposingProviderDetail() throws {
         let detail = try XCTUnwrap(GrokProtocol.sessionLoadFailureDescription([
             "code": -32603, "message": "Path not found.",
