@@ -104,6 +104,26 @@ private actor FakeHub {
         if let media = background.media { backgroundFiles[media] = compact }
     }
 
+    /// Whether the Hub keeps bots the user's Mac runs for their groups.
+    var hostsGroupMembers = false
+    /// Bots the user's Mac runs, as the Hub offers them for groups, and their pictures.
+    var hosted: [LinkHostedMember] = []
+    var hostedPictures: [UUID: Data] = [:]
+    var hostedPictureFetches = 0
+
+    /// A bot the user's Mac runs, with its picture, in a group beside Scout, as the Hub lists it: the picture apart.
+    func addHostedMember(named name: String, picture: Data) -> UUID {
+        hostsGroupMembers = true
+        var draft = LinkBotDraft(name: name, provider: "")
+        draft.avatarImageDigest = LinkPicture.digest(picture)
+        let member = LinkHostedMember(id: UUID(), draft: draft, available: true, deviceName: "Mac")
+        hosted.append(member)
+        hostedPictures[member.id] = picture
+        groups.append(LinkGroup(id: UUID(), draft: LinkGroupDraft(name: "House", botIDs: [bot.id, member.id]),
+                                createdAt: Date(timeIntervalSince1970: 5), hostedMembers: [member]))
+        return member.id
+    }
+
     /// A group of Scout, made on another device, with something already said in it.
     func addGroup(named name: String, saying body: String) -> LinkGroup {
         let group = LinkGroup(id: UUID(), draft: LinkGroupDraft(name: name, botIDs: [bot.id]), createdAt: Date(timeIntervalSince1970: 5))
@@ -192,13 +212,19 @@ private actor FakeHub {
     func reply(to data: Data) -> LinkResponse {
         switch LinkProtocol.decode(data) {
         case .success(.enroll):
-            return .status(LinkStatus(hubName: "Studio", userName: "Petko", planName: "", harnesses: [], endpoints: endpoints))
+            return .status(LinkStatus(hubName: "Studio", userName: "Petko", planName: "", harnesses: [], endpoints: endpoints,
+                                      hostsGroupMembers: hostsGroupMembers))
         case .success(.bots):
             // As the real Hub answers a device that fetches pictures itself.
             return .bots(([bot] + created).map(\.withoutPicture))
         case .success(.picture(.bot(let id))) where id == bot.id:
             pictureFetches += 1
             return .picture(bot.draft.avatarImageData)
+        case .success(.picture(.bot(let id))) where hostedPictures[id] != nil:
+            hostedPictureFetches += 1
+            return .picture(hostedPictures[id])
+        case .success(.hostedMembers) where hostsGroupMembers:
+            return .hostedMembers(hosted)
         case .success(.updateBot(let id, let draft)) where id == bot.id:
             edits.append(draft)
             let picture = draft.avatarImageData ?? (draft.avatarImageDigest == nil ? nil : bot.draft.avatarImageData)
@@ -764,6 +790,26 @@ private actor RecordedSubscriptions: PushSubscriptions {
         #expect(await hub.edits.last?.avatarImageData == nil)
         #expect(await hub.bot.draft.avatarImageData == picture)
         #expect(await hub.bot.draft.name == "Ranger")
+    }
+
+    /// A bot the user's Mac runs shows its own picture in a group on the Hub, as the Hub's bots do, fetched once
+    /// apart from the lists. It showed a generic symbol.
+    @Test func botsTheUsersMacRunsShowTheirPicturesInGroups() async throws {
+        let hub = FakeHub()
+        let picture = Data(repeating: 7, count: 4_000)
+        let theo = await hub.addHostedMember(named: "Theo", picture: picture)
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+
+        try await chats.reload()
+        try await chats.reload()
+        let house = try #require(chats.groups.first { $0.draft.name == "House" })
+        let member = try #require(chats.members(of: house).first { $0.id == theo })
+        #expect(member.draft.avatarImageData == picture)
+        #expect(chats.hostedBot(theo)?.draft.avatarImageData == picture)
+        #expect(chats.hostedMembers.first { $0.id == theo }?.draft.avatarImageData == picture)
+        // Kept apart from the Hub's bots' pictures, so fetching theirs does not forget it.
+        #expect(await hub.hostedPictureFetches == 1)
     }
 
     /// Computers and browsers on the Hub are renamed and described from the phone, an empty description
