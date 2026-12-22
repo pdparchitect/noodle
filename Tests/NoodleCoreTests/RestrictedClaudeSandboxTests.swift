@@ -53,6 +53,24 @@ final class RestrictedClaudeSandboxTests: XCTestCase {
         XCTAssertTrue(details.contains("PASS: native startup"), details)
     }
 
+    /// Claude artifacts are off for every bot: the switch, a deny for each artifact tool and the environment variable.
+    func testEveryClaudeBotRunsWithArtifactsOff() throws {
+        for restricted in [false, true] {
+            for apps in [false, true] {
+                let arguments = try ClaudeLaunch.arguments(sessionID: UUID(), resumeSession: false, model: nil, effort: nil,
+                                                           restricted: restricted, appsEnabled: apps)
+                let index = try XCTUnwrap(arguments.firstIndex(of: "--settings"))
+                let settings = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(arguments[index + 1].utf8)) as? [String: Any])
+                XCTAssertEqual(settings["enableArtifact"] as? Bool, false)
+                let denied = try XCTUnwrap((settings["permissions"] as? [String: Any])?["deny"] as? [String])
+                for tool in ["Artifact", "ArtifactCheck", "ArtifactComments", "ArtifactData", "mcp__claude-artifacts__*"] {
+                    XCTAssertTrue(denied.contains(tool), "\(tool) is denied")
+                }
+            }
+        }
+        XCTAssertEqual(ClaudeLaunch.environment["CLAUDE_CODE_DISABLE_ARTIFACT"], "1")
+    }
+
     func testLaunchValidationAndPrivateEnvironment() throws {
         XCTAssertThrowsError(try ClaudeLaunch.arguments(sessionID: nil, resumeSession: false, model: nil, effort: nil, restricted: true))
         XCTAssertThrowsError(try ClaudeLaunch.arguments(sessionID: UUID(), resumeSession: false, model: "--settings", effort: nil, restricted: true))
@@ -68,11 +86,12 @@ final class RestrictedClaudeSandboxTests: XCTestCase {
         XCTAssertEqual(try settings(restricted)["disableClaudeAiConnectors"] as? Bool, true)
         XCTAssertEqual(try (settings(restricted)["sandbox"] as? [String: Bool])?["enabled"], false)
         XCTAssertNil(try settings(normal)["sandbox"])
-        XCTAssertEqual(ClaudeLaunch.environment, ["CLAUDE_CODE_ENTRYPOINT": "noodle"])
+        XCTAssertEqual(ClaudeLaunch.environment, ["CLAUDE_CODE_ENTRYPOINT": "noodle", "CLAUDE_CODE_DISABLE_ARTIFACT": "1"])
         for restricted in [false, true] {
             let allowed = try ClaudeLaunch.arguments(sessionID: id, resumeSession: true, model: nil,
                 effort: nil, restricted: restricted, appsEnabled: true)
             XCTAssertEqual(try settings(allowed)["disableClaudeAiConnectors"] as? Bool, false)
+            XCTAssertEqual(try settings(allowed)["enableArtifact"] as? Bool, false, "Apps on claude.ai never bring artifacts back")
             XCTAssertTrue(allowed.contains("--resume"))
         }
         let workspace = URL(fileURLWithPath: "/fixture/bot/workspace"), home = URL(fileURLWithPath: "/fixture/home")

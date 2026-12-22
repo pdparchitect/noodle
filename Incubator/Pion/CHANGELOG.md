@@ -4,6 +4,7 @@
 
 ### Changed
 
+- Agents on Claude Code can no longer make Claude artifacts, the pages Claude Code can publish on claude.ai. Pion turns the feature off for every agent, whatever is enabled on the person’s claude.ai account, so an agent’s work stays in its conversations.
 - Agents can start and stop their assigned computers, run commands in them and upload files to them, as in Noodle, instead of only listing them and downloading files.
 
 ### Fixed
