@@ -1370,13 +1370,30 @@ final class ChatsCacheFile: @unchecked Sendable {
 
     private func listGroups() async throws -> [LinkGroup] {
         guard case .groups(let listed) = try await pairing.request(.groups) else { throw LinkError("The Hub sent an unexpected answer.") }
-        if groups != listed { groups = listed }
+        // The bots the user's Mac runs show at once with the pictures this phone keeps, as the Hub's bots do.
+        let shown = listed.map(withKeptPictures)
+        if groups != shown { groups = shown }
         // The bots the user's Mac runs and keeps here may join a group too; a Hub from before has none.
-        if pairing.status?.hostsGroupMembers == true, case .hostedMembers(let members)? = try? await pairing.request(.hostedMembers),
-           hostedMembers != members {
-            hostedMembers = members
+        if pairing.status?.hostsGroupMembers == true, case .hostedMembers(let members)? = try? await pairing.request(.hostedMembers) {
+            let offered = pairing.keptPictures(members)
+            if hostedMembers != offered { hostedMembers = offered }
         }
+        // Their pictures come apart from the lists, each fetched once. A group may still hold one no longer offered,
+        // such as an archived one, so its pictures are kept too.
+        await pairing.fetchPictures(hostedMembers + listed.flatMap { $0.hostedMembers ?? [] })
+        let filled = groups.map(withKeptPictures)
+        if groups != filled { groups = filled }
+        let pictured = pairing.keptPictures(hostedMembers)
+        if hostedMembers != pictured { hostedMembers = pictured }
         return listed
+    }
+
+    /// `group` with the pictures this phone keeps of its bots the user's devices run.
+    private func withKeptPictures(_ group: LinkGroup) -> LinkGroup {
+        guard let members = group.hostedMembers else { return group }
+        var pictured = group
+        pictured.hostedMembers = pairing.keptPictures(members)
+        return pictured
     }
 
     /// Conversations of bots and groups that are gone.

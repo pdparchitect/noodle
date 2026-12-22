@@ -683,6 +683,20 @@ extension LinkBot: LinkPictured {
     }
 }
 
+/// In a folder of its own: fetching the Hub's bots' pictures forgets those that list no longer shows.
+extension LinkHostedMember: LinkPictured {
+    public static let pictureFolder = "HostedBots"
+    public var pictureOwner: LinkPictureOwner { .bot(id) }
+    public var picture: Data? {
+        get { draft.avatarImageData }
+        set { draft.avatarImageData = newValue }
+    }
+    public var pictureDigest: String? {
+        get { draft.avatarImageDigest }
+        set { draft.avatarImageDigest = newValue }
+    }
+}
+
 extension LinkPerson: LinkPictured {
     public static let pictureFolder = "People"
     public var pictureOwner: LinkPictureOwner { .person(id) }
