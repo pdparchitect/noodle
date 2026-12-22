@@ -137,7 +137,9 @@ import WinUI
         filling = true
         defer { filling = false }
         harness.items.clear()
-        for lent in harnesses { harness.items.append(lent.profileName.map { "\(lent.providerName) (\($0))" } ?? lent.providerName) }
+        for (lent, profile) in zip(harnesses, LinkHarness.profileLabels(harnesses)) {
+            harness.items.append(profile.map { "\(lent.providerName) (\($0))" } ?? lent.providerName)
+        }
         harness.selectedIndex = Int32(harnesses.firstIndex { $0.provider == draft.provider && $0.profile == draft.profile } ?? -1)
         if harnesses.isEmpty { harness.placeholderText = "This Hub lends you no harness" }
         fillModels()
