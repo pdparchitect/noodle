@@ -18,8 +18,14 @@ struct DesktopSourceTests {
         #expect(try Data(contentsOf: copy) == Data([1, 2, 3]))
         try Data([4]).write(to: copy)
         #expect(try Data(contentsOf: source) == Data([1, 2, 3]))
-        for name in ["..", "../escape", "a\\b", "a:stream"] {
-            #expect(throws: CocoaError.self) { try Clipboard.exportFile(source, named: name) }
+        for (name, expected) in [("..", "__"), ("../escape", ".._escape"), ("a\\b", "a_b"), ("a:stream", "a_stream"),
+                                 ("Q4: plan?.txt", "Q4_ plan_.txt"), ("Notes. ", "Notes__"), ("con.txt", "_con.txt"), ("", "Attachment")] {
+            let renamed = try Clipboard.exportFile(source, named: name)
+            defer { try? manager.removeItem(at: renamed.deletingLastPathComponent()) }
+            #expect(renamed.lastPathComponent == expected)
+            #expect(renamed.deletingLastPathComponent().deletingLastPathComponent().standardizedFileURL
+                    == manager.temporaryDirectory.standardizedFileURL)
+            #expect(try Data(contentsOf: renamed) == Data([1, 2, 3]))
         }
     }
 

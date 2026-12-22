@@ -24,26 +24,57 @@ enum Clipboard {
     static func exportFile(_ source: URL, named name: String) throws -> URL {
         let manager = FileManager.default
         let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-        let invalid = CharacterSet(charactersIn: "\\/:*?\"<>|").union(.controlCharacters)
-        guard !name.isEmpty, !name.hasSuffix("."), !name.hasSuffix(" "),
-              name.rangeOfCharacter(from: invalid) == nil,
-              values.isRegularFile == true, values.isSymbolicLink != true else {
-            throw CocoaError(.fileWriteInvalidFileName)
-        }
-        let folder = manager.temporaryDirectory.appendingPathComponent("NoodleCopy-\(UUID())", isDirectory: true)
+        guard values.isRegularFile == true, values.isSymbolicLink != true else { throw CocoaError(.fileWriteInvalidFileName) }
+        removeOldExports()
+        let folder = manager.temporaryDirectory.appendingPathComponent("\(exportPrefix)\(UUID())", isDirectory: true)
         try manager.createDirectory(at: folder, withIntermediateDirectories: false)
-        let file = folder.appendingPathComponent(name)
+        let file = folder.appendingPathComponent(windowsFileName(name))
         do {
             try manager.copyItem(at: source, to: file)
-            // Mark the exported attachment as downloaded so Windows can warn before opening it.
-            guard let path = file.withUnsafeFileSystemRepresentation({ $0.map { String(cString: $0) } }) else {
-                throw CocoaError(.fileWriteInvalidFileName)
+            // Mark the exported attachment as downloaded so Windows can warn before opening it. The copy is still
+            // useful without the mark, on a volume without alternate streams such as FAT32, so a failure is not fatal.
+            if let path = file.withUnsafeFileSystemRepresentation({ $0.map { String(cString: $0) } }) {
+                try? "[ZoneTransfer]\r\nZoneId=3\r\n".write(toFile: path + ":Zone.Identifier", atomically: false, encoding: .utf8)
             }
-            try "[ZoneTransfer]\r\nZoneId=3\r\n".write(toFile: path + ":Zone.Identifier", atomically: false, encoding: .utf8)
             return file
         } catch {
             try? manager.removeItem(at: folder)
             throw error
+        }
+    }
+
+    /// `name` as Windows takes it in a folder of its own: what Windows refuses in a file name (`\ / : * ? " < > |`,
+    /// control characters, dots and spaces at the end) becomes an underscore, a device name such as CON or com1 takes
+    /// one in front, and nothing at all is "Attachment". A name a Mac or a Hub allows, such as "Q4: plan?.txt", still
+    /// copies, as "Q4_ plan_.txt".
+    static func windowsFileName(_ name: String) -> String {
+        let forbidden = CharacterSet(charactersIn: "\\/:*?\"<>|").union(.controlCharacters)
+        var scalars = name.unicodeScalars.map { forbidden.contains($0) ? "_" : $0 }
+        for index in scalars.indices.reversed() {
+            guard scalars[index] == "." || scalars[index] == " " else { break }
+            scalars[index] = "_"
+        }
+        var cleaned = ""
+        cleaned.unicodeScalars.append(contentsOf: scalars)
+        guard !cleaned.isEmpty else { return "Attachment" }
+        let stem = cleaned.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? cleaned
+        let devices = Set(["CON", "PRN", "AUX", "NUL"] + (1...9).flatMap { ["COM\($0)", "LPT\($0)"] })
+        return devices.contains(stem.trimmingCharacters(in: .whitespaces).uppercased()) ? "_" + cleaned : cleaned
+    }
+
+    private static let exportPrefix = "NoodleCopy-"
+
+    /// Copies from earlier days: a day is long enough for any paste, and the clipboard has moved on since.
+    private static func removeOldExports() {
+        let manager = FileManager.default
+        let temporary = manager.temporaryDirectory
+        guard let names = try? manager.contentsOfDirectory(atPath: temporary.path) else { return }
+        let cutoff = Date().addingTimeInterval(-24 * 60 * 60)
+        for name in names where name.hasPrefix(exportPrefix) {
+            let folder = temporary.appendingPathComponent(name, isDirectory: true)
+            guard let created = (try? manager.attributesOfItem(atPath: folder.path))?[.creationDate] as? Date,
+                  created < cutoff else { continue }
+            try? manager.removeItem(at: folder)
         }
     }
 
