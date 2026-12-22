@@ -12,6 +12,7 @@ All notable changes to Noodle are documented here, following
 
 ### Changed
 
+- Bots on Claude Code can no longer make Claude artifacts, the pages Claude Code can publish on claude.ai. Noodle turns the feature off for every bot, whatever is enabled on the person’s claude.ai account, so a bot’s work stays in its conversations.
 - On Windows, **New Bot** names the profile of every harness a Hub lends, **Default** for a harness’s own login, once any is a named profile, as on Mac.
 - **Choose Harness** in a bot’s settings shows the profile of every harness a Hub lends, **Default** for a harness’s own login, once the Hub lends any under a named profile. Before, only the named profiles showed one.
 

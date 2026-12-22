@@ -4,6 +4,7 @@
 
 ### Changed
 
+- Bots on Claude Code can no longer make Claude artifacts, the pages Claude Code can publish on claude.ai. The Hub turns the feature off for every bot, whatever is enabled on the person’s claude.ai account, so a bot’s work stays in its conversations.
 - The Harness menu in a bot’s Edit sheet, in Settings → Bots, shows every harness’s profile, **Default** for a harness’s own login, once the owner’s plan lends any named profile. Before, only the named profiles showed one.
 
 ### Fixed
