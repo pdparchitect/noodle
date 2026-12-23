@@ -13,6 +13,8 @@ All notable changes to Noodle are documented here, following
 ### Fixed
 
 - On Windows, a suspended bot on this PC takes no new turn until it is unsuspended, and its conversation and groups show it paused in grey with Unsuspend, as on the Mac, instead of a warning with Sign in… and Retry when its harness also needs a sign-in.
+- On Windows, a new bot on a Hub whose plan allows only some models starts on the first of them, and its Model list offers no Default, as on the Mac and Mobile, instead of running on the harness’s own default, which the plan may not allow.
+- On Windows, a bot with the Sparkles or Magic Wand icon shows its own symbol instead of the star.
 - On Windows, files sent without any words to a bot or group on this PC are sent, as “Sent 2 attachments” like on the Mac, instead of failing with “Enter a name.” under the conversation’s name.
 
 ## [0.112.0] - 2026-12-23

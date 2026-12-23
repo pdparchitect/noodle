@@ -64,6 +64,7 @@ enum BotAvatar {
     /// The Segoe Fluent Icons glyph nearest each symbol the Mac's bot icon editor offers; a star for any other.
     static func glyph(_ symbol: String?) -> String {
         switch symbol {
+        case "sparkles": "\u{E794}"
         case "bolt.fill": "\u{E945}"
         case "brain.head.profile": "\u{EA80}"
         case "hammer.fill": "\u{E90F}"
@@ -74,6 +75,8 @@ enum BotAvatar {
         case "checkmark.seal.fill": "\u{E930}"
         case "ladybug.fill": "\u{EBE8}"
         case "gearshape.2.fill": "\u{E713}"
+        // A magic hat with sparkles: Segoe Fluent Icons has no wand.
+        case "wand.and.stars": "\u{F133}"
         default: "\u{E735}"
         }
     }

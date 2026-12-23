@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
 import Testing
 @testable import NoodleWindowsApp
 
@@ -73,5 +76,38 @@ struct LocalRuntimeTests {
         #expect(!GroupEditor.canStart(in: [CreationPlace(name: "This PC", chats: runtime)]))
         _ = try runtime.repository.createAgent(named: "Ada")
         #expect(GroupEditor.canStart(in: [CreationPlace(name: "This PC", chats: runtime)]))
+    }
+
+    /// With no harness, New Bot says why Create waits, and says it under the form, not inside a tab: the General tab is
+    /// the one open when New Bot opens, and the Harness tab is hidden.
+    @Test func newBotSaysWhyCreateWaitsWhicheverTabIsOpen() throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: folder) }
+        let runtime = try runtime(in: folder)
+        #expect(runtime.creationHint(for: "") == "Install a harness in Settings to create a bot on this PC.")
+
+        /// The names of each named element's named ancestors, nearest first.
+        final class Ancestry: NSObject, XMLParserDelegate {
+            var open: [String?] = []
+            var ancestors: [String: [String]] = [:]
+            func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?,
+                        attributes: [String: String]) {
+                let own = attributes["x:Name"]
+                if let own { ancestors[own] = open.reversed().compactMap { $0 } }
+                open.append(own)
+            }
+            func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
+                open.removeLast()
+            }
+        }
+        let ancestry = Ancestry()
+        let parser = XMLParser(data: Data(BotEditor.layout(title: "New Bot", save: "Create").utf8))
+        parser.delegate = ancestry
+        #expect(parser.parse())
+        let hint = try #require(ancestry.ancestors["SignInHint"])
+        #expect(!hint.contains("General") && !hint.contains("HarnessTab"))
+        #expect(hint == ancestry.ancestors["Problem"])
     }
 }

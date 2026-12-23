@@ -49,6 +49,30 @@ struct DesktopSourceTests {
         #expect(BotEditor.harnessRows([("This PC", []), ("Studio", [codex])]).map(\.title) == ["Studio", "Codex · Studio"])
     }
 
+    /// A Hub whose plan allows only some models starts a new bot on the first of them, as the Mac and Mobile do, and its
+    /// Model list offers no Default, which would leave the bot on a model the plan may not allow.
+    @Test func aPlanThatRestrictsModelsStartsOnItsFirstModelAndOffersNoDefault() {
+        let models = [LinkModel(id: "gpt-5", name: "GPT-5"), LinkModel(id: "gpt-5-mini", name: "GPT-5 mini")]
+        let plan = LinkHarness(provider: "codex", providerName: "Codex", profileName: nil, models: models, restrictsModels: true)
+        let open = LinkHarness(provider: "claude-code", providerName: "Claude Code", profileName: nil, models: models)
+        var draft = LinkBotDraft(name: "Ada", provider: "")
+        BotEditor.take(plan, into: &draft)
+        #expect(draft.provider == "codex")
+        #expect(draft.model == "gpt-5")
+        #expect(BotEditor.modelChoices(on: plan).map(\.name) == ["GPT-5", "GPT-5 mini"])
+        BotEditor.take(open, into: &draft)
+        #expect(draft.provider == "claude-code")
+        #expect(draft.model == nil)
+        #expect(BotEditor.modelChoices(on: open).map(\.name) == ["Default", "GPT-5", "GPT-5 mini"])
+        #expect(BotEditor.modelChoices(on: open).map(\.id) == [nil, "gpt-5", "gpt-5-mini"])
+    }
+
+    /// Each symbol the icon picker offers looks different, so no two of its buttons show the same glyph.
+    @Test func everyBotSymbolHasItsOwnGlyph() {
+        let glyphs = LinkBotDraft.symbols.map(BotAvatar.glyph)
+        #expect(Set(glyphs).count == glyphs.count)
+    }
+
     @Test func sharedDraftCanOnlyBeTakenOnceAndKeepsHubSeparate() throws {
         let drafts = WindowDrafts()
         let note = URL(fileURLWithPath: "C:/fixture/blue-lantern.txt")

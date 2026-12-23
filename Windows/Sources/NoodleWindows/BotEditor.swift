@@ -33,6 +33,22 @@ import WinUI
         return rows
     }
 
+    /// Puts the draft on `lent`, with the harness's own effort, and its own model unless a Hub's plan allows only some,
+    /// when it starts on the first of them, as the Mac and Mobile do.
+    static func take(_ lent: LinkHarness, into draft: inout LinkBotDraft) {
+        draft.provider = lent.provider
+        draft.profile = lent.profile
+        draft.reasoningEffort = nil
+        draft.setModel(lent.initialModel, on: lent)
+    }
+
+    /// The Model list: Default, then each model the harness offers; no Default when a Hub's plan allows only some, as on
+    /// Mobile.
+    static func modelChoices(on lent: LinkHarness?) -> [(id: String?, name: String)] {
+        let models = (lent?.models ?? []).map { (id: Optional($0.id), name: $0.name) }
+        return lent?.restrictsModels == true && !models.isEmpty ? models : [(nil, "Default")] + models
+    }
+
     private let places: [CreationPlace]
     private let bot: LinkBot?
     private var draft: LinkBotDraft
@@ -45,6 +61,8 @@ import WinUI
     private let name: TextBox, about: TextBox, backstory: TextBox
     private let harness: ComboBox, model: ComboBox, effort: ComboBox
     private let avatar: Button, icons: StackPanel, problem: TextBlock
+    /// The icon picker's symbol and colour buttons, as last built.
+    private var symbolButtons: [Button] = [], colourButtons: [Button] = []
     /// Asks the person for a picture, with the window's picker.
     private let pickPicture: () async -> URL?
     /// Set while lists are refilled, when their selection changes are the editor's own.
@@ -81,8 +99,8 @@ import WinUI
         } else {
             let style = BotNameStyle(rawValue: UserDefaults.standard.string(forKey: BotNameStyle.defaultsKey) ?? "") ?? .real
             draft = LinkBotDraft(name: BotNameGenerator.random(style: style, avoiding: places.flatMap { $0.chats.bots.map(\.draft.name) }),
-                                 provider: lent?.provider ?? "", profile: lent?.profile,
-                                 avatarSymbolName: "sparkles", avatarColorIndex: Int.random(in: 0..<BotAvatar.gradients.count))
+                                 provider: "", avatarSymbolName: "sparkles", avatarColorIndex: Int.random(in: 0..<BotAvatar.gradients.count))
+            if let lent { Self.take(lent, into: &draft) }
         }
         dialog = Dialog.load(Self.layout(title: bot == nil ? "New Bot" : "Edit Bot", save: bot == nil ? "Create" : "Save"), over: root)
         if let host = root as? FrameworkElement {
@@ -102,7 +120,17 @@ import WinUI
                 BorderThickness="0" CornerRadius="32" AutomationProperties.Name="Change Bot Icon"
                 ToolTipService.ToolTip="Change Bot Icon"/>
         """) as! Button
-        (Xaml.find(dialog, "AvatarSlot") as Grid).children.append(avatar)
+        // The pencil badge sits over the button's corner, outside the round button, which would clip it.
+        let slot: Grid = Xaml.find(dialog, "AvatarSlot")
+        slot.children.append(avatar)
+        slot.children.append(Xaml.load("""
+        <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Width="22" Height="22" CornerRadius="11"
+              HorizontalAlignment="Right" VerticalAlignment="Bottom" IsHitTestVisible="False"
+              Background="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="2"
+              BorderBrush="{ThemeResource SolidBackgroundFillColorBaseBrush}">
+          <FontIcon Glyph="&#xE70F;" FontSize="10" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"/>
+        </Grid>
+        """) as! UIElement)
         icons = StackPanel()
         icons.spacing = 12
         icons.width = 252
@@ -227,10 +255,10 @@ import WinUI
         filling = true
         defer { filling = wasFilling }
         let models = chosenHarness?.models ?? []
+        let choices = Self.modelChoices(on: chosenHarness)
         model.items.clear()
-        model.items.append("Default")
-        for offered in models { model.items.append(offered.name) }
-        model.selectedIndex = Int32(models.firstIndex { $0.id == draft.model }.map { $0 + 1 } ?? 0)
+        for choice in choices { model.items.append(choice.name) }
+        model.selectedIndex = Int32(choices.firstIndex { $0.id == draft.model } ?? -1)
         model.isEnabled = !models.isEmpty
         let efforts = models.first { $0.id == draft.model }?.efforts ?? []
         effort.items.clear()
@@ -246,19 +274,17 @@ import WinUI
         guard let index = row.harness else { return }
         let lent = harnesses[row.place][index]
         place = row.place
-        draft.provider = lent.provider
-        draft.profile = lent.profile
+        Self.take(lent, into: &draft)
         updateSignInHint(announce: true)
-        draft.setModel(nil, on: lent)
-        draft.reasoningEffort = nil
         fillModels()
         textChanged()
     }
 
     private func modelChosen() {
         guard !filling, let lent = chosenHarness else { return }
+        let choices = Self.modelChoices(on: lent)
         let index = Int(model.selectedIndex)
-        draft.setModel(index > 0 && index <= lent.models.count ? lent.models[index - 1].id : nil, on: lent)
+        draft.setModel(choices.indices.contains(index) ? choices[index].id : nil, on: lent)
         fillModels()
     }
 
@@ -275,17 +301,7 @@ import WinUI
     private func showIcon() {
         let picture = Picture.bot(id: bot?.id ?? UUID(), symbol: draft.avatarSymbolName, colour: draft.avatarColorIndex,
                                   image: draft.avatarImageData)
-        let face = Xaml.load("""
-        <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Width="64" Height="64">
-          <Grid Width="22" Height="22" CornerRadius="11" HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                Background="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="2"
-                BorderBrush="{ThemeResource SolidBackgroundFillColorBaseBrush}">
-            <FontIcon Glyph="&#xE70F;" FontSize="10" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"/>
-          </Grid>
-        </Grid>
-        """) as! Grid
-        face.children.insertAt(0, BotAvatar.element(picture, name: name.text, size: 64))
-        avatar.content = face
+        avatar.content = BotAvatar.element(picture, name: name.text, size: 64)
 
         icons.children.clear()
         func heading(_ text: String) {
@@ -295,8 +311,11 @@ import WinUI
             block.text = text
             icons.children.append(block)
         }
-        /// Buttons in rows of six, the chosen one in the accent colour.
-        func grid(_ count: Int, chosen: Int?, content: (Int) -> (element: UIElement, name: String), _ choose: @escaping (Int) -> Void) {
+        /// Buttons in rows of six, the chosen one in the accent colour. Choosing one rebuilds the picker, so the new
+        /// button for the same choice takes the focus the chosen one had, from the keyboard or otherwise.
+        func grid(_ count: Int, chosen: Int?, into buttons: ReferenceWritableKeyPath<BotEditor, [Button]>,
+                  content: (Int) -> (element: UIElement, name: String), _ choose: @escaping (Int) -> Void) {
+            var made: [Button] = []
             var row: StackPanel?
             for index in 0..<count {
                 if index % 6 == 0 {
@@ -314,13 +333,22 @@ import WinUI
                 button.content = element
                 button.isEnabled = !draft.hasPicture
                 try? AutomationProperties.setName(button, name)
-                button.click.addHandler { _, _ in MainActor.assumeIsolated { choose(index) } }
+                button.click.addHandler { [weak self] sender, _ in
+                    MainActor.assumeIsolated {
+                        let focus = (sender as? UIElement)?.focusState ?? .unfocused
+                        choose(index)
+                        guard focus != .unfocused, let self else { return }
+                        _ = try? self[keyPath: buttons][index].focus(focus)
+                    }
+                }
                 row?.children.append(button)
+                made.append(button)
             }
+            self[keyPath: buttons] = made
         }
         heading("Symbol")
         let symbols = LinkBotDraft.symbols
-        grid(symbols.count, chosen: symbols.firstIndex { $0 == draft.avatarSymbolName }, content: { index in
+        grid(symbols.count, chosen: symbols.firstIndex { $0 == draft.avatarSymbolName }, into: \.symbolButtons, content: { index in
             (Xaml.load("""
             <FontIcon xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Glyph="\(BotAvatar.glyph(symbols[index]))" FontSize="16"/>
             """) as! FontIcon as UIElement, symbols[index])
@@ -329,7 +357,7 @@ import WinUI
             self?.showIcon()
         }
         heading("Colour")
-        grid(BotAvatar.gradients.count, chosen: BotAvatar.paletteIndex(draft.avatarColorIndex), content: { index in
+        grid(BotAvatar.gradients.count, chosen: BotAvatar.paletteIndex(draft.avatarColorIndex), into: \.colourButtons, content: { index in
             let (from, to) = BotAvatar.gradients[index]
             // In a Grid, which Swift knows, as it has no projection of Ellipse.
             return (Xaml.load("""
@@ -388,7 +416,7 @@ import WinUI
         }
     }
 
-    private static func layout(title: String, save: String) -> String {
+    static func layout(title: String, save: String) -> String {
         """
         <ContentDialog xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -417,8 +445,6 @@ import WinUI
                 </StackPanel>
                 <StackPanel x:Name="HarnessTab" Spacing="12" Visibility="Collapsed">
                   <ComboBox x:Name="Harness" Header="Harness" HorizontalAlignment="Stretch"/>
-                  <TextBlock x:Name="SignInHint" TextWrapping="Wrap" Visibility="Collapsed" Style="{StaticResource CaptionTextBlockStyle}"
-                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                   <Grid ColumnSpacing="12">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="3*"/><ColumnDefinition Width="2*"/></Grid.ColumnDefinitions>
                     <ComboBox x:Name="Model" Header="Model" HorizontalAlignment="Stretch"/>
@@ -426,6 +452,8 @@ import WinUI
                   </Grid>
                 </StackPanel>
               </Grid>
+              <TextBlock x:Name="SignInHint" TextWrapping="Wrap" Visibility="Collapsed" Style="{StaticResource CaptionTextBlockStyle}"
+                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
               <TextBlock x:Name="Problem" TextWrapping="Wrap" Visibility="Collapsed"
                          Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
             </StackPanel>
