@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-23
+
 ### Changed
 
 - Agents on Claude Code no longer schedule cloud agents, send notifications to the Claude app, share guides or publish plugins through the Claude account, and no longer keep Claude Code's own hidden memory or in-session schedules. Rook turns these off for every agent: agents remember in their own memory file and wake themselves with Rook's wakes, which survive restarts.

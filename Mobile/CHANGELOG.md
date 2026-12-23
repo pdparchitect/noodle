@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.66.0] - 2026-12-23
+
 ### Changed
 
 - When a bot asks you to approve a tool call, the tool’s description shows its first three lines, with Show More for the rest, so what the call will do comes right after it. Approve and Decline stay at the bottom of the sheet, and a call with a lot to read opens at full height.

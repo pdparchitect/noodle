@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.71.0] - 2026-12-23
+
 ### Changed
 
 - Bots on Claude Code can no longer make Claude artifacts, the pages Claude Code can publish on claude.ai. The Hub turns the feature off for every bot, whatever is enabled on the person’s claude.ai account, so a bot’s work stays in its conversations.
