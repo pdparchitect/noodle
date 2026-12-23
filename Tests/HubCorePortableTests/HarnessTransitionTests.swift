@@ -119,6 +119,23 @@ import XCTest
         }
     }
 
+    func testASuspendedBotWhoseRuntimeCouldNotStopStillSaysSo() throws {
+        let f = try fixture(), process = try f.start()
+        process.delaysStop = true
+        let agent = try f.repository.setAgentSuspended(until: AgentRecord.indefinitely, agentID: f.agent.id)
+        f.runtime.hold(AgentRecord.suspensions(of: [agent]), for: .suspension)
+        process.finishStop(false)
+        XCTAssertEqual(f.runtime.snapshot(for: agent.id).phase, .failed)
+        for kind in [ConversationKind.direct, .group] {
+            let conversation = BotConversation(displayName: agent.displayName, kind: kind, participantIDs: [agent.id])
+            let pause = try XCTUnwrap(ConversationPause.of(conversation, participants: [agent], runtime: f.runtime,
+                                                           waitsForKick: { _ in true }, canUnsuspend: { _ in true }))
+            // Its process may still run: the pause says so, as it did before suspended sign-ins were left out.
+            XCTAssertEqual(pause.detail, "The previous runtime could not be stopped. Use Kick to retry.")
+            XCTAssertEqual(pause.action, .unsuspend(agent))
+        }
+    }
+
     func testPausedFallbackRetriesAfterItsOwnQuotaResets() throws {
         let f = try fixture(), start = f.clock.date
         try f.start().fail(.usageLimit, reset: start.addingTimeInterval(3 * 3600))

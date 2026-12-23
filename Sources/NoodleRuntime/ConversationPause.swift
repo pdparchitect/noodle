@@ -24,8 +24,14 @@ public struct ConversationPause: Equatable {
                                      waitsForKick: (AgentRecord) -> Bool, canUnsuspend: (AgentRecord) -> Bool,
                                      heldElsewhere: (AgentRecord) -> (summary: String, detail: String?)? = { _ in nil },
                                      namingSuspended: Bool = true) -> ConversationPause? {
-        // A suspended bot waits for Unsuspend, whatever it failed on before it was suspended.
-        let waiting = participants.filter { !$0.isSuspended() && waitsForKick($0) && runtime.snapshot(for: $0.id).phase == .failed }
+        // A suspended bot that failed to sign in waits for Unsuspend, not a sign-in. One whose process may still run,
+        // as after a stop that failed, still needs Kick.
+        func needsSignIn(_ agent: AgentRecord) -> Bool {
+            runtime.snapshot(for: agent.id).failure == .authenticationRequired || runtime.signedOutFallback(for: agent.id) != nil
+        }
+        let waiting = participants.filter { agent in
+            waitsForKick(agent) && runtime.snapshot(for: agent.id).phase == .failed && !(agent.isSuspended() && needsSignIn(agent))
+        }
         let paused = participants.filter { agent in
             waiting.contains { $0.id == agent.id } || agent.isSuspended() || heldElsewhere(agent) != nil
         }
@@ -51,8 +57,7 @@ public struct ConversationPause: Equatable {
         var detail = waiting.first.map { runtime.snapshot(for: $0.id).detail }
         if detail == nil { detail = paused.compactMap { heldElsewhere($0)?.detail }.first }
         let action: Action?
-        if let agent = waiting.first,
-           runtime.snapshot(for: agent.id).failure == .authenticationRequired || runtime.signedOutFallback(for: agent.id) != nil {
+        if let agent = waiting.first, needsSignIn(agent) {
             action = .signIn(agent)
         } else if let agent = participants.first(where: { $0.isSuspended() && canUnsuspend($0) }) {
             action = .unsuspend(agent)
