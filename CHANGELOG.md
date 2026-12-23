@@ -23,6 +23,7 @@ All notable changes to Noodle are documented here, following
 - A Claude Code bot on Amazon Bedrock whose sign-in has ended now pauses with “Paused: sign-in needed” and offers Sign In…, and continues once you sign in, instead of showing as ready while every turn fails with “Could not load AWS credentials”.
 - Windows can return to a saved Hub message beyond the first page when reopening a conversation.
 - On Windows, a chat shares unsent text and attachments across its windows. Sending clears both composers.
+- Noodle for Windows is sharp on displays scaled above 100%. Before, Windows drew it at 100% and stretched it, so text and icons were blurry.
 
 ## [0.111.0] - 2026-12-21
 

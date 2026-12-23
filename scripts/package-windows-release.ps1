@@ -36,6 +36,11 @@ try {
     $usage = (Get-Content -Raw "$stage/messenger.out") + (Get-Content -Raw "$stage/messenger.err")
     if ($check.ExitCode -notin 0, 2 -or $usage -notmatch '--list-conversations') { throw 'Noodle Messenger did not start.' }
     if ((Get-Item "$folder/NoodleWindows.exe").VersionInfo.ProductVersion -ne $version) { throw 'The app does not carry VERSION.' }
+    # Without its manifest Windows stretches the app on scaled displays, and it turns blurry.
+    $image = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$folder/NoodleWindows.exe"))
+    if (-not $image.Contains('<dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>')) {
+        throw 'The app does not carry its per-monitor DPI manifest.'
+    }
 
     $out = "$root/dist/windows-$version"
     $archive = "Noodle-windows-$arch.zip"

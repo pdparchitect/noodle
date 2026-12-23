@@ -1,6 +1,6 @@
 # Builds the app's Windows resources into Bindings\Noodle.res, which Package.swift links into the app when it is
-# there: its icon, from the Mac app's icon (Support\Assets.xcassets, from Git LFS), and its version and name, which
-# Windows shows for its window, taskbar button and notifications. generate-bindings.ps1 runs it.
+# there: its icon, from the Mac app's icon (Support\Assets.xcassets, from Git LFS), its version and name, which
+# Windows shows for its window, taskbar button and notifications, and its manifest. generate-bindings.ps1 runs it.
 $ErrorActionPreference = "Stop"
 $Root = Split-Path $PSScriptRoot
 $Bindings = Join-Path $PSScriptRoot "Bindings"
@@ -57,6 +57,30 @@ BEGIN
   END
 END
 "@
+# The manifest. Without it Windows takes the app as unaware of display scaling: it draws it at 100% and stretches the
+# bitmap, so text and icons are blurry on any display scaled above 100%. Per-monitor v2, as Windows App SDK apps
+# declare it, lets WinUI draw at each display's own scale.
+$ManifestVersion = ($Parts -replace ",", ".") + ".0"
+$Manifest = @"
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity type="win32" name="Noodle" version="$ManifestVersion" />
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}" />
+    </application>
+  </compatibility>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+    </windowsSettings>
+  </application>
+</assembly>
+"@
+Set-Content (Join-Path $Bindings "Noodle.manifest") $Manifest -Encoding ascii
+# 1 is the process's own manifest; 24 is RT_MANIFEST.
+$Resource += "`r`n1 24 `"Noodle.manifest`"`r`n"
 Set-Content (Join-Path $Bindings "Noodle.rc") $Resource -Encoding ascii
 
 # The Swift toolchain's llvm-rc, else the Windows SDK's rc.
