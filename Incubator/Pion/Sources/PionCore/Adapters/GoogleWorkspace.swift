@@ -702,7 +702,7 @@ public enum GoogleWorkspace {
                 return pair.count == 2 && event.parameters[pair[0]] != pair[1]
             } ?? false
             let other = watchedOnly[label].map { only in !only.values.contains(event.parameters[only.parameter] ?? "") } ?? false
-            // A reduction to low-risk access matters when comparing the next grant.
+            // A low-risk grant still adds to what the app holds, which the next grant is compared with.
             return filtered || other || (!forWatch && event.lowRiskGrant) || ((unless[label] ?? nil).map { event.parameters[$0.parameter] == $0.value } ?? false)
         }
         return gathered
@@ -958,6 +958,8 @@ extension GoogleWorkspace {
             }
         }
 
+        /// What a user had granted an app by `time`: every scope of every grant since its last revocation, as Google adds
+        /// each grant to what the app already holds, so an app that asks for one scope at a time still holds the rest.
         private struct Change {
             let time: Date, scopes: Set<String>
         }
@@ -985,12 +987,13 @@ extension GoogleWorkspace {
                     continue
                 }
                 let scopes = event.event == "revoke" ? [] : event.grantScopes
-                let before = history[key]?.last?.scopes
-                if complete, !scopes.isEmpty, let before, scopes.isSubset(of: before), event.impersonated != true {
+                let held = history[key]?.last?.scopes
+                if complete, !scopes.isEmpty, let held, scopes.isSubset(of: held), event.impersonated != true {
                     quiet.insert(event.id)
                 }
-                if scopes != before, let time = ServiceAlert.time(event.time) {
-                    history[key, default: []].append(Change(time: time, scopes: scopes))
+                let holds = event.event == "revoke" ? [] : (held ?? []).union(scopes)
+                if holds != held, let time = ServiceAlert.time(event.time) {
+                    history[key, default: []].append(Change(time: time, scopes: holds))
                 }
             }
             if let account { Self.grants.withLock { $0[account] = complete && !history.isEmpty ? history : nil } }

@@ -169,9 +169,10 @@ extension GoogleCloud {
                                             "roles/resourcemanager.organizationAdmin", "roles/iam.securityAdmin"]
     /// Services whose resources hold data, where a public grant exposes it rather than handing over control.
     static let dataServices: Set<String> = ["storage.googleapis.com", "bigquery.googleapis.com"]
-    /// Where Google's own service agents act from: the Google APIs service agent, which managed instance groups and
-    /// GKE make VMs as.
-    static let serviceAgentDomain = "cloudservices.gserviceaccount.com"
+    /// Where Google's own service agents that make VMs act from: the Google APIs service agent, which managed instance
+    /// groups make them as, and GKE's, which adds a cluster's nodes, as a spot or autoscaled pool does all day. No one
+    /// else's account can be in either domain.
+    static let serviceAgentDomains = ["@cloudservices.gserviceaccount.com", "@container-engine-robot.iam.gserviceaccount.com"]
 
     /// The watched methods, as a Logging filter of the Admin Activity log: each named exactly, which Logging finds by
     /// index, except IAM policy changes, which every service names its own way, and Resource Manager's, which are
@@ -185,7 +186,8 @@ extension GoogleCloud {
         let partly = (["SetIamPolicy", projectDeletion] + orgPolicyV1).map { #"protoPayload.methodName:"\#($0)""# }.joined(separator: " OR ")
         let policies = partly + #" OR protoPayload.methodName="storage.setIamPermissions""#
         let inserts = "(protoPayload.methodName=(" + insertMethods.map { "\"\($0)\"" }.joined(separator: " OR ")
-            + #") AND (protoPayload.request.guestAccelerators:* OR NOT protoPayload.authenticationInfo.principalEmail:"\#(serviceAgentDomain)"))"#
+            + ") AND (protoPayload.request.guestAccelerators:* OR NOT ("
+            + serviceAgentDomains.map { #"protoPayload.authenticationInfo.principalEmail:"\#($0)""# }.joined(separator: " OR ") + ")))"
         var parts = [#"log_id("cloudaudit.googleapis.com/activity")"#, "timestamp>=\"\(since)\""]
         if let until { parts.append("timestamp<=\"\(until)\"") }
         parts += [AuditLogs.statuses["succeeded"] ?? "", "(\(named) OR \(policies) OR \(inserts))"]
@@ -522,7 +524,7 @@ extension GoogleCloud {
         // VMs made by one account other than Google's agents, counted when there are many.
         var madeVMs: [String: Int] = [:]
         for watched in unique where insertMethods.contains(watched.entry.protoPayload?.methodName ?? "") && watched.facts.firstOfOperation && !watched.entry.failed {
-            if let who = watched.entry.protoPayload?.authenticationInfo?.principalEmail, !who.hasSuffix(serviceAgentDomain) { madeVMs[who, default: 0] += 1 }
+            if let who = watched.entry.protoPayload?.authenticationInfo?.principalEmail, !serviceAgentDomains.contains(where: who.lowercased().hasSuffix) { madeVMs[who, default: 0] += 1 }
         }
         for watched in unique {
             let entry = watched.entry
@@ -652,7 +654,7 @@ extension GoogleCloud {
     }
 
     /// What security-events and the watch say they do not cover.
-    static let unwatched = "Admin Activity audit logs are always on and cost nothing, so the changes above are recorded wherever they are made; Data Access audit logs, off by default for every service but BigQuery, are not read here, so tokens minted for a service account, secrets read and data read or copied are not watched: search them with audit-logs and logType data_access. Not watched either: a key used once made, custom roles, a VM's own startup scripts, new log sinks, deny policies, and VMs Google's own service agents make, such as a managed instance group's. Findings come only from what Security Command Center's tier detects, and threats only with Premium or Enterprise."
+    static let unwatched = "Admin Activity audit logs are always on and cost nothing, so the changes above are recorded wherever they are made; Data Access audit logs, off by default for every service but BigQuery, are not read here, so tokens minted for a service account, secrets read and data read or copied are not watched: search them with audit-logs and logType data_access. Not watched either: a key used once made, custom roles, a VM's own startup scripts, new log sinks, deny policies, and VMs Google's own service agents make, such as a managed instance group's or a GKE cluster's nodes. Findings come only from what Security Command Center's tier detects, and threats only with Premium or Enterprise."
 
     struct SecurityEvents: ServiceOperation {
         struct Input: Decodable, Sendable { let since: String?, until: String?, project: String?, resourceNames: [String]? }

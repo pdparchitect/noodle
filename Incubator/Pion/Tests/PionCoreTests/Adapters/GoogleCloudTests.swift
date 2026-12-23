@@ -1382,7 +1382,7 @@ final class GoogleCloudTests: XCTestCase {
             XCTAssertTrue(filter.contains("\"\(method)\""), "\(method) is not watched: \(filter)")
         }
         XCTAssertTrue(filter.contains(#"protoPayload.methodName:"SetIamPolicy" OR protoPayload.methodName:"DeleteProject" OR protoPayload.methodName:"SetOrgPolicy" OR protoPayload.methodName:"ClearOrgPolicy" OR protoPayload.methodName="storage.setIamPermissions""#), filter)
-        XCTAssertTrue(filter.contains(#"protoPayload.request.guestAccelerators:* OR NOT protoPayload.authenticationInfo.principalEmail:"cloudservices.gserviceaccount.com""#), filter)
+        XCTAssertTrue(filter.contains(#"protoPayload.request.guestAccelerators:* OR NOT (protoPayload.authenticationInfo.principalEmail:"@cloudservices.gserviceaccount.com" OR protoPayload.authenticationInfo.principalEmail:"@container-engine-robot.iam.gserviceaccount.com")"#), filter)
         XCTAssertEqual(try json(searches(service).first)["resourceNames"] as? [String], ["projects/kestrel-prod"])
         XCTAssertEqual(searches(service).count, 1)
     }
@@ -1435,6 +1435,11 @@ final class GoogleCloudTests: XCTestCase {
         for index in 0..<GoogleCloud.manyVMs {
             entries.append(Self.activity("spree-\(index)", "v1.compute.instances.insert", service: compute, by: "ci@kestrel-prod.iam.gserviceaccount.com",
                                          resource: "projects/kestrel-prod/zones/europe-west4-a/instances/w\(index)", request: #"{"name":"w\#(index)"}"#, operation: first))
+        }
+        // GKE's own agent adding nodes to a cluster's pools, as a spot pool does all day, is not a spree either.
+        for index in 0..<GoogleCloud.manyVMs {
+            entries.append(Self.activity("gke-\(index)", "v1.compute.instances.insert", service: compute, by: "service-1001@container-engine-robot.iam.gserviceaccount.com",
+                                         resource: "projects/kestrel-prod/zones/europe-west4-a/instances/gke-prod-spot-\(index)", request: #"{"name":"gke-prod-spot-\#(index)"}"#, operation: first))
         }
         for index in 0..<3 {
             entries.append(Self.activity("few-\(index)", "v1.compute.instances.insert", service: compute, by: "bob@kestrel.example",

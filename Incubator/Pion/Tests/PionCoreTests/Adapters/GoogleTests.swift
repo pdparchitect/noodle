@@ -1995,9 +1995,19 @@ final class GoogleTests: XCTestCase {
         service.answers["/admin/reports/v1/activity/users/all/applications/token?eventName=revoke&maxResults=1000&startTime=2026-11-14T00:00:00Z"] =
             (200, #"{"items":[\#(revoke)]}"#)
         let found = try await watch(["token": (200, #"{"items":[\#(grants.reversed().joined(separator: ","))]}"#)], service: service)
-        XCTAssertEqual(found.map { String($0.id.split(separator: "/")[2]) }, ["13", "12", "11", "8", "6", "5", "4", "1"])
+        XCTAssertEqual(found.map { String($0.id.split(separator: "/")[2]) }, ["13", "12", "8", "6", "5", "1"])
         let raw = try await callTool(GoogleWorkspace.adapter, "security-events", #"{"since":"2026-11-14T00:00:00Z"}"#, on: service, in: workspace)
         XCTAssertEqual((raw.structured?["events"] as? [[String: Any]])?.count, grants.count - 1, "Manual reads keep every sensitive grant")
+    }
+
+    /// An app that asks for one scope at a time, as Ashby asks for mail, then calendar, then the directory, still holds
+    /// each it was given until revoked: only a sensitive scope it did not hold yet wakes the agents.
+    func testAnAppAskingForOneScopeAtATimeWakesOnlyForAScopeItDidNotHold() async throws {
+        let mail = "https://www.googleapis.com/auth/gmail.readonly", calendar = "https://www.googleapis.com/auth/calendar"
+        let send = "https://www.googleapis.com/auth/gmail.send"
+        let grants = [grant(1, mail), grant(2, calendar), grant(3, mail), grant(4, calendar), grant(5, mail), grant(6, send), grant(7, calendar)]
+        let found = try await watch(["token": (200, #"{"items":[\#(grants.reversed().joined(separator: ","))]}"#)])
+        XCTAssertEqual(found.map { String($0.id.split(separator: "/")[2]) }, ["6", "1"])
     }
 
     func testPartialRevocationOnlyResetsGrantsItCouldMatch() async throws {

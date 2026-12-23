@@ -6,6 +6,11 @@
 
 - Agents work a new alert or report in an Investigation they are in only when it concerns the same incident or shares an entity or actor with its case. An unrelated one gets its own Investigation instead of piling onto an open one.
 
+### Fixed
+
+- Google Workspace Detection no longer wakes agents every few minutes for apps that ask for one permission at a time, such as Ashby's Gmail and Calendar add-ons. Each grant is now compared with everything the user had already granted that app, so only access the app did not hold yet wakes them.
+- Google Cloud Detection no longer wakes agents when GKE adds nodes to a cluster, as spot and autoscaled node pools do all day. VMs made with GPUs still wake them, whoever makes them.
+
 ## [0.26.0] - 2026-12-23
 
 ### Changed
