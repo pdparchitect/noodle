@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-23
+
 ### Changed
 
 - Choosing a bot’s harness shows every harness’s profile, Default for a harness’s own login, once the Hub lends any under a named profile. Before, only the named profiles showed one.

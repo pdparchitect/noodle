@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-23
+
 ### Changed
 
 - Agents on Claude Code can no longer make Claude artifacts, the pages Claude Code can publish on claude.ai. Pion turns the feature off for every agent, whatever is enabled on the person’s claude.ai account, so an agent’s work stays in its conversations.

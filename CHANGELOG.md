@@ -6,6 +6,8 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.112.0] - 2026-12-23
+
 ### Added
 
 - On Windows, right-click a file in a conversation to copy it for pasting into Explorer, react to its message or forward it to a bot or group on this PC or a joined Hub.

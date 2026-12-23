@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.34.11] - 2026-12-23
+
+### Changed
+
+- The library’s cards and search are now shared with Pion’s Applets window. Noodle Applet looks and works as before.
+
 ## [0.34.10] - 2026-12-18
 
 ### Fixed
