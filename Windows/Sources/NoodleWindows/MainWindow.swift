@@ -187,6 +187,15 @@ import WinUI
                     Task { @MainActor in await Dialog.tell("That didn't work", error.localizedDescription, over: over) }
                 }
             }
+            // A suspended bot says so over the composer, with Unsuspend, as its profile card offers.
+            conversation.unsuspend = { id, over in
+                Task { @MainActor in
+                    guard let bot = runtime.bots.first(where: { $0.id == id }) else { return }
+                    do { try await runtime.setSuspended(until: nil, bot) } catch {
+                        await Dialog.tell("That didn't work", error.localizedDescription, over: over)
+                    }
+                }
+            }
             window.closed.addHandler { _, _ in
                 MainActor.assumeIsolated {
                     hubs.stop()
@@ -687,6 +696,7 @@ import WinUI
         opened.pane.attachmentAction = conversation.attachmentAction
         opened.pane.signIn = conversation.signIn
         opened.pane.retryAfterSignIn = conversation.retryAfterSignIn
+        opened.pane.unsuspend = conversation.unsuspend
         opened.closed = { [weak self] in self?.windows[id] = nil }
         windows[id] = opened
         // Shown first, so the list it draws is measured and opens at its newest message.

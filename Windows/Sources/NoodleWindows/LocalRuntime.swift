@@ -25,7 +25,7 @@ import WinSDK
     /// Why tool sign-ins cannot be kept on this PC, when the key for them cannot be unlocked.
     let toolCredentialProblem: String?
     let owner: HubUser
-    private let coordinator: AgentRuntimeCoordinator
+    let coordinator: AgentRuntimeCoordinator
     /// Sign-ins this PC started, until the shared flow for each ends, worked or not.
     private var signInWaits: [Foundation.UUID: SignInWait] = [:]
     /// Connections whose sign-in flow just returned, which `onSignInEnded`, coming right after, ends the waits of.
@@ -36,7 +36,8 @@ import WinSDK
     let harnessSetup: HarnessSetupController
     let harnessLogins: [HarnessProvider: LocalHarnessLogin]
 
-    init(root: URL, messenger: URL) throws {
+    /// `credentialKey` unwraps this PC's key for tool sign-ins; tests give their own, so the person's key is left alone.
+    init(root: URL, messenger: URL, credentialKey loadCredentialKey: @MainActor () throws -> Data = ToolCredentialKey.load) throws {
         let repository = WorkspaceRepository(rootURL: root, launcherExecutableURL: messenger)
         try repository.prepare()
         let profiles = repository.harnessProfiles
@@ -67,7 +68,7 @@ import WinSDK
         // locked, with no systemd key to fall back on: saved sign-ins can still be removed, and no new one is accepted.
         let credentialKey: Data?
         do {
-            credentialKey = try ToolCredentialKey.load()
+            credentialKey = try loadCredentialKey()
             toolCredentialProblem = nil
         } catch {
             NoodleApp.log.error("Tool sign-ins are unavailable: \(error.localizedDescription, privacy: .public)")
@@ -86,6 +87,8 @@ import WinSDK
                        readMarks: root.appendingPathComponent("read.json"),
                        pins: root.appendingPathComponent("pins.json"),
                        notifications: root.appendingPathComponent("notifications.json"))
+        // This PC holds its suspended bots itself, as Noodle on a Mac does: they take no new turn until unsuspended.
+        hub.appliesSuspensions = true
         desktopHub = DesktopHub(repository: repository, access: access, bots: hub, connections: connections)
         self.repository = repository
         self.owner = owner
@@ -200,35 +203,23 @@ import WinSDK
         [.claudeCode, .codex].filter { installations[$0] != nil }
     }
 
-    /// Why the conversation's bot, or bots of the group, don't answer for now, as the Mac's bar over a conversation
-    /// says it: a bot's own conversation says why it waits, a group names the bots that wait. Nil while all answer.
+    /// Why the conversation's bot, or bots of the group, don't answer for now, as every app works it out. Nil while all
+    /// answer. Every bot here runs on this PC, and its owner may unsuspend it.
     func pause(of conversationID: Foundation.UUID) -> ShownChat.Pause? {
-        let bots = self.bots
-        let participants: [LinkBot]
-        var isGroup = false
-        if let bot = bots.first(where: { $0.conversationID == conversationID }) {
-            participants = [bot]
-        } else if let group = groups.first(where: { $0.id == conversationID }) {
-            participants = group.draft.botIDs.compactMap { id in bots.first { $0.id == id } }
-            isGroup = true
-        } else {
-            return nil
+        guard let conversation = try? repository.loadConversations().first(where: { $0.id == conversationID }),
+              let agents = try? repository.loadAgents(),
+              let pause = ConversationPause.of(conversation, participants: conversation.shownParticipants(among: agents),
+                                               runtime: coordinator, waitsForKick: { _ in true }, canUnsuspend: { _ in true })
+        else { return nil }
+        var needsSignIn = false
+        var unsuspend: Foundation.UUID?
+        switch pause.action {
+        case .signIn: needsSignIn = true
+        case .unsuspend(let agent): unsuspend = agent.id
+        case .kick, nil: break
         }
-        let paused = participants.filter { $0.pause != nil }
-        guard let first = paused.first, let firstPause = first.pause else { return nil }
-        // Signing in brings back the first that waits for it; Retry, every one.
-        let signingIn = paused.first { needsSignIn($0.id) }
-        let shown = signingIn ?? first
-        let detail = shown.pause?.detail.map { paused.count > 1 ? "\(shown.draft.name): \($0)" : $0 }
-        return ShownChat.Pause(summary: isGroup ? "Paused: " + paused.map(\.draft.name).joined(separator: ", ") : firstPause.summary,
-                               detail: detail, needsSignIn: signingIn != nil,
-                               isProblem: paused.contains { $0.pause?.kickable == true })
-    }
-
-    /// Whether the bot stopped because its harness needs the person to sign in.
-    private func needsSignIn(_ bot: Foundation.UUID) -> Bool {
-        let snapshot = coordinator.snapshot(for: bot)
-        return snapshot.phase == .failed && snapshot.failure == .authenticationRequired
+        return ShownChat.Pause(summary: pause.summary, detail: pause.detail, needsSignIn: needsSignIn, unsuspend: unsuspend,
+                               isProblem: pause.tone != .suspended)
     }
 
     func retryAfterSignIn() throws {

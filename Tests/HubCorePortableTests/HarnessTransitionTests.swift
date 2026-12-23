@@ -102,6 +102,23 @@ import XCTest
         return f
     }
 
+    /// A suspended bot whose harness last failed on its sign-in reads as suspended, in its own conversation and in a
+    /// group, and offers Unsuspend, not Sign In: suspending it was the person's choice, and a sign-in would not bring it back.
+    func testASuspendedBotWithAFailedSignInOffersUnsuspend() throws {
+        let f = try fixture()
+        f.runtime.harnesses.setFallback(on: false)
+        try f.start().fail(.authenticationRequired)
+        let agent = try f.repository.setAgentSuspended(until: AgentRecord.indefinitely, agentID: f.agent.id)
+        XCTAssertEqual(f.runtime.snapshot(for: agent.id).failure, .authenticationRequired)
+        for kind in [ConversationKind.direct, .group] {
+            let conversation = BotConversation(displayName: agent.displayName, kind: kind, participantIDs: [agent.id])
+            let pause = try XCTUnwrap(ConversationPause.of(conversation, participants: [agent], runtime: f.runtime,
+                                                           waitsForKick: { _ in true }, canUnsuspend: { _ in true }))
+            XCTAssertEqual(pause.tone, .suspended)
+            XCTAssertEqual(pause.action, .unsuspend(agent))
+        }
+    }
+
     func testPausedFallbackRetriesAfterItsOwnQuotaResets() throws {
         let f = try fixture(), start = f.clock.date
         try f.start().fail(.usageLimit, reset: start.addingTimeInterval(3 * 3600))

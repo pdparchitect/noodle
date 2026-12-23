@@ -24,7 +24,8 @@ public struct ConversationPause: Equatable {
                                      waitsForKick: (AgentRecord) -> Bool, canUnsuspend: (AgentRecord) -> Bool,
                                      heldElsewhere: (AgentRecord) -> (summary: String, detail: String?)? = { _ in nil },
                                      namingSuspended: Bool = true) -> ConversationPause? {
-        let waiting = participants.filter { waitsForKick($0) && runtime.snapshot(for: $0.id).phase == .failed }
+        // A suspended bot waits for Unsuspend, whatever it failed on before it was suspended.
+        let waiting = participants.filter { !$0.isSuspended() && waitsForKick($0) && runtime.snapshot(for: $0.id).phase == .failed }
         let paused = participants.filter { agent in
             waiting.contains { $0.id == agent.id } || agent.isSuspended() || heldElsewhere(agent) != nil
         }
