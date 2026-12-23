@@ -1,5 +1,6 @@
 import SwiftUI
 import NoodleRuntimeSettings
+import NoodleRuntime
 
 enum SidebarItemDensity: Sendable {
     case standard, compact

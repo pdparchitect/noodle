@@ -86,6 +86,8 @@ import WinUI
     var signIn: ((UIElement) -> Void)?
     /// Starts the bots that waited for a sign-in again, saying over the pane's window if that failed.
     var retryAfterSignIn: ((UIElement) -> Void)?
+    /// Lets a suspended bot take new turns again, saying over the pane's window if that failed.
+    var unsuspend: ((UUID, UIElement) -> Void)?
     private let titleButton: Button
     private let source: ChatSource
     private let title: TextBlock
@@ -100,6 +102,9 @@ import WinUI
     /// Why the bot, or a bot of the group, doesn't answer for now, over the composer, while one does not.
     private let pause: InfoBar
     private let pauseActions: StackPanel
+    private let signInButton = Button()
+    private let retryButton = Button()
+    private let unsuspendButton = Button()
     /// The composer and its buttons, hidden while no conversation is shown.
     private let composerBar: Grid
     private let composer: TextBox
@@ -210,7 +215,7 @@ import WinUI
         }
         (Xaml.find(root, "BannerActions") as StackPanel).children.append(tryAgain)
         // Made here, as the banner's: a click on a button found in markup does not always arrive.
-        let signIn = Button()
+        let signIn = signInButton
         signIn.content = "Sign in…"
         signIn.click.addHandler { [weak self] _, _ in
             MainActor.assumeIsolated {
@@ -218,7 +223,7 @@ import WinUI
                 self.signIn?(self.root)
             }
         }
-        let retry = Button()
+        let retry = retryButton
         retry.content = "Retry"
         try? ToolTipService.setToolTip(retry, "Start the bots waiting for a sign-in again")
         retry.click.addHandler { [weak self] _, _ in
@@ -227,8 +232,16 @@ import WinUI
                 self.retryAfterSignIn?(self.root)
             }
         }
+        unsuspendButton.content = "Unsuspend"
+        unsuspendButton.click.addHandler { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, let bot = self.shown?.pause?.unsuspend else { return }
+                self.unsuspend?(bot, self.root)
+            }
+        }
         pauseActions.children.append(signIn)
         pauseActions.children.append(retry)
+        pauseActions.children.append(unsuspendButton)
         composer.selectionChanged.addHandler { [weak self] _, _ in
             MainActor.assumeIsolated { self?.offerMentions() }
         }
@@ -362,7 +375,8 @@ import WinUI
         else if follows { scrollToEnd() }
     }
 
-    /// The InfoBar over the composer: why the bot waits, and Sign in… and Retry while it waits for a sign-in.
+    /// The InfoBar over the composer: why the bot waits, Sign in… and Retry while it waits for a sign-in, and Unsuspend
+    /// while it is suspended. A suspension is informational, as the Mac shows it in grey.
     private func showPause(_ paused: ShownChat.Pause?) {
         guard let paused else {
             pause.isOpen = false
@@ -371,7 +385,12 @@ import WinUI
         pause.title = paused.summary
         pause.message = paused.detail ?? ""
         pause.severity = paused.isProblem || paused.needsSignIn ? .warning : .informational
-        pauseActions.visibility = paused.needsSignIn && signIn != nil ? .visible : .collapsed
+        let signsIn = paused.needsSignIn && signIn != nil
+        let unsuspends = paused.unsuspend != nil && unsuspend != nil
+        signInButton.visibility = signsIn ? .visible : .collapsed
+        retryButton.visibility = signsIn ? .visible : .collapsed
+        unsuspendButton.visibility = unsuspends ? .visible : .collapsed
+        pauseActions.visibility = signsIn || unsuspends ? .visible : .collapsed
         pause.isOpen = true
     }
 
