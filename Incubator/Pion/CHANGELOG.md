@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Agents work a new alert or report in an Investigation they are in only when it concerns the same incident or shares an entity or actor with its case. An unrelated one gets its own Investigation instead of piling onto an open one.
+
 ## [0.26.0] - 2026-12-23
 
 ### Changed

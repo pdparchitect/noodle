@@ -26,6 +26,19 @@ final class CaseToolBrokerTests: XCTestCase {
         return ((object?["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
     }
 
+    func testAnUnrelatedSignalGetsItsOwnInvestigationRatherThanOneTheAgentIsIn() async throws {
+        let provider = CaseToolProvider(store: PionStore(root: root), leadOf: { _ in nil }, open: { _, _ in
+            throw CaseError("Not opened in this test.")
+        }, agentName: { _ in nil })
+        let instructions = provider.manifest.instructions
+        XCTAssertTrue(instructions.contains("Never add an unrelated alert or report to an Investigation"))
+        let context = ToolCallContext(agentID: UUID(), workspace: root)
+        let data = try await provider.tools(context: context)
+        let tools = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])["tools"] as? [[String: Any]]
+        let open = try XCTUnwrap(tools?.first { $0["name"] as? String == "open" })
+        XCTAssertTrue((open["description"] as? String ?? "").contains("unrelated to every Investigation you are in"))
+    }
+
     func testAnAgentRecordsInItsInvestigationAndIsRefusedAnyOther() async throws {
         let repository = WorkspaceRepository(rootURL: root.appendingPathComponent("Pion", isDirectory: true))
         let store = PionStore(root: root.appendingPathComponent("Store", isDirectory: true))
