@@ -37,4 +37,29 @@ struct LocalRuntimeTests {
         #expect(runtime.coordinator.heldAgents[ben.id] == nil)
         #expect(runtime.pause(of: created.conversation.id) == nil)
     }
+
+    /// Files sent without words say how many went, as the Mac's do, and words still go as they were typed.
+    /// Nothing here can start a harness, even on a PC signed in to Claude Code or Codex: Ada has no harness, and the
+    /// runtime is never started, so its Hub wakes no bot for a message, as `HubBots.send` only does once running.
+    @Test func filesWithoutWordsAreSentAsTheMacSendsThem() throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: folder) }
+        let runtime = try runtime(in: folder)
+        let conversation = try runtime.repository.createAgent(named: "Ada").conversation
+        let files = try ["floor-plan-v2.pdf", "floor-plan-v3.pdf"].map { name in
+            let file = folder.appendingPathComponent(name)
+            try Data("%PDF-1.4\n".utf8).write(to: file)
+            return file
+        }
+
+        try runtime.send("  ", files: files, to: conversation.id, interrupt: false)
+        try runtime.send("", files: [files[0]], to: conversation.id, interrupt: false)
+        try runtime.send("Floor plans", files: files, to: conversation.id, interrupt: false)
+
+        let sent = try runtime.repository.loadMessages(conversationID: conversation.id).filter { $0.author == .user }
+        #expect(sent.map(\.body) == ["Sent 2 attachments", "Sent 1 attachment", "Floor plans"])
+        #expect(sent.map { $0.attachmentIDs?.count ?? 0 } == [2, 1, 2])
+    }
 }

@@ -238,7 +238,8 @@ extension LocalRuntime: ConversationActions {
             for file in files {
                 attachments.append(try repository.importAttachment(from: file, into: conversationID, mediaType: HubChats.mediaType(of: file)))
             }
-            _ = try hub.send(text, id: Foundation.UUID(), attachmentIDs: attachments.map { $0.id }, in: conversationID, for: owner,
+            // Files sent without words say how many went, as on the Mac: a message is never empty.
+            _ = try hub.send(PersonMessage.body(text, files: attachments.count), id: Foundation.UUID(), attachmentIDs: attachments.map { $0.id }, in: conversationID, for: owner,
                              interrupt: interrupt)
         } catch {
             for attachment in attachments { try? repository.removeAttachment(attachment) }

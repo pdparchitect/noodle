@@ -9,6 +9,7 @@ All notable changes to Noodle are documented here, following
 ### Fixed
 
 - On Windows, a suspended bot on this PC takes no new turn until it is unsuspended, and its conversation and groups show it paused in grey with Unsuspend, as on the Mac, instead of a warning with Sign in… and Retry when its harness also needs a sign-in.
+- On Windows, files sent without any words to a bot or group on this PC are sent, as “Sent 2 attachments” like on the Mac, instead of failing with “Enter a name.” under the conversation’s name.
 
 ## [0.112.0] - 2026-12-23
 
