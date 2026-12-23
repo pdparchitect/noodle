@@ -54,3 +54,6 @@ Incubator/Rook/Scenarios/.cache/
 
 # Python bytecode from running the scripts and their tests.
 __pycache__/
+
+# Written beside the package by SwiftPM on Windows when it builds NoodleBrand's resources for the Windows app.
+Shared/Brand/Info.plist

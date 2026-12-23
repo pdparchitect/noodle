@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Changed
+
+- On Windows, New Bot and its settings look and work as on the Mac: the harness also says where the bot runs, this PC or a joined Hub, with no separate Location step; the editor has General and Harness tabs, a suggested name and an icon picker under the bot’s picture. New Group chooses where it is made inside its editor, and waits for a bot. The sidebar has a full-width search box with one Create button beside it, Harness settings keep Check Again at the bottom, and Let my devices reach this PC lines up with the other Hub settings.
+
 ### Fixed
 
 - On Windows, a suspended bot on this PC takes no new turn until it is unsuspended, and its conversation and groups show it paused in grey with Unsuspend, as on the Mac, instead of a warning with Sign in… and Retry when its harness also needs a sign-in.

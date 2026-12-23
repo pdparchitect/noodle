@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import SwiftUI
 
 /// The Noodle wordmark as one pen stroke, which the apps' first screens write on as the website does.
@@ -136,3 +137,4 @@ public struct Wordmark: Shape {
         return length
     }
 }
+#endif

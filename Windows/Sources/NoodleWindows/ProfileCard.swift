@@ -20,8 +20,6 @@ import WinUI
     /// Tool, sharing and background dialogs for this window.
     private let work: WorkViews?
     private let find: (String) -> Subject?
-    /// Called with a bot or group just made, to open its conversation.
-    var opened: ((String) -> Void)?
     /// Exports a bot or group of this PC, by its ID, to move it to another machine.
     var export: ((Foundation.UUID) -> Void)?
 
@@ -45,22 +43,6 @@ import WinUI
                 return Subject(actions: runtime, thread: .bot(bot), chat: id)
             }
             return runtime.groups.first { $0.id == conversation }.map { Subject(actions: runtime, thread: .group($0), chat: id) }
-        }
-    }
-
-    // MARK: Making
-
-    func newBot(on chats: HubChats) {
-        Task { @MainActor in
-            guard let bot = await BotEditor.run(nil, on: chats, over: root, pickPicture: pickPicture) else { return }
-            opened?(HubSource.id(HubList.Row(chats: chats, thread: .bot(bot)).id))
-        }
-    }
-
-    func newGroup(on chats: HubChats) {
-        Task { @MainActor in
-            guard let group = await GroupEditor.run(nil, on: chats, over: root) else { return }
-            opened?(HubSource.id(HubList.Row(chats: chats, thread: .group(group)).id))
         }
     }
 
@@ -123,7 +105,7 @@ import WinUI
             line("Runs", [runsOn, model ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
             // A bot someone shared is only talked with.
             guard bot.owner == nil else { break }
-            action("Edit…") { [self] in _ = await BotEditor.run(bot, on: chats, over: root, pickPicture: pickPicture) }
+            action("Edit…") { [self] in _ = await BotEditor.run(bot, in: [CreationPlace(name: chats.keptOn, chats: chats)], over: root, pickPicture: pickPicture) }
             if let work, let tools = chats as? any ToolActions {
                 action("Tools…") { await work.showBotTools(bot, on: tools) }
             }
@@ -140,7 +122,7 @@ import WinUI
             line("Members", chats.members(of: group).map { group.draft.leadID == $0.id ? "\($0.draft.name) (lead)" : $0.draft.name }
                 .joined(separator: ", "))
             if chats.mutesGroups { addNotifications(group, on: chats, to: card) }
-            action("Edit…") { [self] in _ = await GroupEditor.run(group, on: chats, over: root) }
+            action("Edit…") { [self] in _ = await GroupEditor.run(group, in: [CreationPlace(name: chats.keptOn, chats: chats)], over: root) }
             if let export { action("Export…") { export(group.id) } }
             action("Delete Group") { [self] in await delete(group, on: chats) }
         }
@@ -240,9 +222,9 @@ import WinUI
         }
         menu.items.append(MenuFlyoutSeparator())
         if let group = subject.thread.group {
-            add("Edit Group…") { [root] in _ = await GroupEditor.run(group, on: chats, over: root) }
+            add("Edit Group…") { [root] in _ = await GroupEditor.run(group, in: [CreationPlace(name: chats.keptOn, chats: chats)], over: root) }
         } else if let bot = subject.thread.bot, bot.owner == nil {
-            add("Edit Bot…") { [root, pickPicture] in _ = await BotEditor.run(bot, on: chats, over: root, pickPicture: pickPicture) }
+            add("Edit Bot…") { [root, pickPicture] in _ = await BotEditor.run(bot, in: [CreationPlace(name: chats.keptOn, chats: chats)], over: root, pickPicture: pickPicture) }
         }
         if let work { add("Change Background…") { await work.changeBackground(for: subject) } }
         guard let bot = subject.thread.bot, bot.owner == nil else { return }

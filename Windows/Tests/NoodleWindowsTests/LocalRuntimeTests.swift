@@ -62,4 +62,16 @@ struct LocalRuntimeTests {
         #expect(sent.map(\.body) == ["Sent 2 attachments", "Sent 1 attachment", "Floor plans"])
         #expect(sent.map { $0.attachmentIDs?.count ?? 0 } == [2, 1, 2])
     }
+
+    /// New Group waits for a bot, as on the Mac: it is offered once this PC or a joined Hub has one.
+    @Test func newGroupIsOfferedOnceThereIsABot() throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: folder) }
+        let runtime = try runtime(in: folder)
+        #expect(!GroupEditor.canStart(in: [CreationPlace(name: "This PC", chats: runtime)]))
+        _ = try runtime.repository.createAgent(named: "Ada")
+        #expect(GroupEditor.canStart(in: [CreationPlace(name: "This PC", chats: runtime)]))
+    }
 }

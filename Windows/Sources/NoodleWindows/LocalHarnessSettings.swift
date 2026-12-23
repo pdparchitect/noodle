@@ -13,17 +13,31 @@ import WinUI
     let root: StackPanel
     private let runtime: LocalRuntime
     private let cards: StackPanel
-    init(runtime: LocalRuntime) {
+    /// Check Again, with a ring while a check runs, as the Mac's Harness settings end.
+    private let footer: StackPanel
+
+    /// `bar` holds Check Again where a page pins it under its scrolling cards; without one it follows the cards.
+    init(runtime: LocalRuntime, footerIn bar: Grid? = nil) {
         self.runtime = runtime
         root = Xaml.load("""
         <StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Spacing="8">
           <StackPanel x:Name="Cards" Spacing="4"/>
-          <Button x:Name="Check" Content="Check Again"/>
         </StackPanel>
         """) as! StackPanel
         cards = Xaml.find(root, "Cards")
-        Xaml.onClick(root, "Check") { [runtime] _, _ in
+        footer = Xaml.load("""
+        <StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right">
+          <Grid x:Name="Checking" Visibility="Collapsed" VerticalAlignment="Center">
+            <ProgressRing IsActive="True" Width="20" Height="20" AutomationProperties.Name="Checking for harnesses"/>
+          </Grid>
+          <Button x:Name="Check" Content="Check Again"/>
+        </StackPanel>
+        """) as! StackPanel
+        if let bar { bar.children.append(footer) } else { root.children.append(footer) }
+        Xaml.onClick(footer, "Check") { [runtime] _, _ in
             MainActor.assumeIsolated { Task { @MainActor in await runtime.checkHarnesses() } }
         }
         draw()
@@ -34,6 +48,9 @@ import WinUI
         withObservationTracking {
             cards.children.clear()
             for provider in LocalRuntime.offeredHarnesses { cards.children.append(card(provider, setup)) }
+            let checking = !setup.checking.isEmpty
+            (Xaml.find(footer, "Checking") as Grid).visibility = checking ? .visible : .collapsed
+            (Xaml.find(footer, "Check") as Button).isEnabled = !checking
         } onChange: { [weak self] in
             Task { @MainActor in self?.draw() }
         }
@@ -42,14 +59,16 @@ import WinUI
     private func card(_ provider: HarnessProvider, _ setup: HarnessSetupController) -> Grid {
         let card = Xaml.load("""
         <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Padding="16,12" CornerRadius="8" ColumnSpacing="16"
+              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Padding="16,12" MinHeight="60" CornerRadius="8"
               Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
               BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
           <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
             <ColumnDefinition Width="*"/>
             <ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
-          <StackPanel Spacing="2" VerticalAlignment="Center">
+          <FontIcon Glyph="&#xE756;" FontSize="20" Width="24" Margin="0,0,16,0" VerticalAlignment="Center"/>
+          <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
             <TextBlock x:Name="Name" Style="{StaticResource BodyStrongTextBlockStyle}"/>
             <Grid>
               <Grid.ColumnDefinitions>
@@ -65,7 +84,7 @@ import WinUI
                        Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
             <StackPanel x:Name="Links" Orientation="Horizontal" Spacing="16"/>
           </StackPanel>
-          <StackPanel x:Name="Actions" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"/>
+          <StackPanel x:Name="Actions" Grid.Column="2" Margin="12,0,0,0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"/>
         </Grid>
         """) as! Grid
         (Xaml.find(card, "Name") as TextBlock).text = provider.displayName

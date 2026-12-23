@@ -1,19 +1,50 @@
 import Foundation
 import HubLink
+import NoodleBrand
 import WindowsFoundation
 import WinUI
 
-/// New Bot and Edit Bot: its name, what it is for and its backstory, the harness, model and effort the Hub lends it,
-/// and its icon, a symbol on a colour or a picture. It saves through HubClient once the Hub takes it.
+/// New Bot and Edit Bot, as the Mac's bot sheet: the icon and name, then General (what it is for and its backstory) and
+/// Harness (the harness, model and effort it runs on). A new bot's harness also says where it runs, this PC or a joined
+/// Hub, as the Mac's harness chooser does. It saves through the place's runtime or HubClient once it takes it.
 @MainActor final class BotEditor {
-    private let chats: any ConversationEditing
+    /// A row of the Harness list: a place's heading, or one of the harnesses it offers.
+    struct HarnessRow: Equatable {
+        let title: String
+        let place: Int
+        /// The harness among its place's; nil for the place's heading.
+        let harness: Int?
+    }
+
+    /// Each place's harnesses under its name, as the Mac's chooser lists This Mac and then each Hub: This PC's heading
+    /// only once a Hub lends any, and a Hub that lends none left out. A Hub's harness says which Hub it is, as the Mac's
+    /// Harness row does, since the closed list shows only the harness.
+    static func harnessRows(_ places: [(name: String, harnesses: [LinkHarness])]) -> [HarnessRow] {
+        let lending = places.indices.filter { !places[$0].harnesses.isEmpty }
+        var rows: [HarnessRow] = []
+        for place in lending {
+            let (name, harnesses) = places[place]
+            if place > 0 || lending.count > 1 { rows.append(HarnessRow(title: name, place: place, harness: nil)) }
+            for (index, profile) in LinkHarness.profileLabels(harnesses).enumerated() {
+                let title = profile.map { "\(harnesses[index].providerName) (\($0))" } ?? harnesses[index].providerName
+                rows.append(HarnessRow(title: place > 0 ? "\(title) · \(name)" : title, place: place, harness: index))
+            }
+        }
+        return rows
+    }
+
+    private let places: [CreationPlace]
     private let bot: LinkBot?
     private var draft: LinkBotDraft
-    private let harnesses: [LinkHarness]
+    /// Each place's harnesses, and the rows the Harness list shows them in.
+    private let harnesses: [[LinkHarness]]
+    private let rows: [HarnessRow]
+    /// Where the bot is made, or is: the place of the harness chosen.
+    private var place = 0
     private let dialog: ContentDialog
     private let name: TextBox, about: TextBox, backstory: TextBox
-    private let harness: ComboBox, model: ComboBox, effort: ComboBox, symbol: ComboBox, colour: ComboBox
-    private let preview: Grid, removePicture: Button, problem: TextBlock
+    private let harness: ComboBox, model: ComboBox, effort: ComboBox
+    private let avatar: Button, icons: StackPanel, problem: TextBlock
     /// Asks the person for a picture, with the window's picker.
     private let pickPicture: () async -> URL?
     /// Set while lists are refilled, when their selection changes are the editor's own.
@@ -22,30 +53,41 @@ import WinUI
     /// Set while an editor is open.
     private static var isOpen = false
 
-    /// Opens the editor for `bot`, or for a new bot on `chats`'s Hub. Returns the bot as the Hub saved it, if it did.
-    /// Nothing while an editor is already open: asked for twice, as New Bot chosen through UI Automation is, it
-    /// opens once.
-    static func run(_ bot: LinkBot?, on chats: any ConversationEditing, over root: UIElement, pickPicture: @escaping () async -> URL?) async -> LinkBot? {
-        guard !isOpen else { return nil }
+    /// Opens the editor for `bot` in its one place, or for a new bot in any of `places`, this PC first. Returns the bot
+    /// as it was saved and where. Nothing while an editor is already open: asked for twice, as New Bot chosen through
+    /// UI Automation is, it opens once.
+    static func run(_ bot: LinkBot?, in places: [CreationPlace], over root: UIElement,
+                    pickPicture: @escaping () async -> URL?) async -> (bot: LinkBot, place: CreationPlace)? {
+        guard !isOpen, !places.isEmpty else { return nil }
         isOpen = true
         defer { isOpen = false }
-        return await BotEditor(bot, on: chats, over: root, pickPicture: pickPicture).run()
+        return await BotEditor(bot, in: places, over: root, pickPicture: pickPicture).run()
     }
 
-    private init(_ bot: LinkBot?, on chats: any ConversationEditing, over root: UIElement, pickPicture: @escaping () async -> URL?) {
-        self.chats = chats
+    private init(_ bot: LinkBot?, in places: [CreationPlace], over root: UIElement, pickPicture: @escaping () async -> URL?) {
+        self.places = places
         self.bot = bot
         self.pickPicture = pickPicture
-        harnesses = chats.harnesses(keeping: bot?.draft)
-        let first = harnesses.first
-        draft = bot?.draft ?? LinkBotDraft(name: "", provider: first?.provider ?? "", profile: first?.profile,
-                                           avatarSymbolName: LinkBotDraft.symbols.randomElement(),
-                                           avatarColorIndex: Int.random(in: 0..<BotAvatar.gradients.count))
+        let lists = places.map { $0.chats.harnesses(keeping: bot?.draft) }
+        harnesses = lists
+        let rows = Self.harnessRows(zip(places, lists).map { ($0.name, $1) })
+        self.rows = rows
+        // This PC's first harness, else the first a Hub lends, as the Mac starts with the first one installed.
+        let first = rows.first { $0.harness != nil }
+        place = first?.place ?? 0
+        let lent = first.flatMap { row in row.harness.map { lists[row.place][$0] } }
+        if let bot {
+            draft = bot.draft
+        } else {
+            let style = BotNameStyle(rawValue: UserDefaults.standard.string(forKey: BotNameStyle.defaultsKey) ?? "") ?? .real
+            draft = LinkBotDraft(name: BotNameGenerator.random(style: style, avoiding: places.flatMap { $0.chats.bots.map(\.draft.name) }),
+                                 provider: lent?.provider ?? "", profile: lent?.profile,
+                                 avatarSymbolName: "sparkles", avatarColorIndex: Int.random(in: 0..<BotAvatar.gradients.count))
+        }
         dialog = Dialog.load(Self.layout(title: bot == nil ? "New Bot" : "Edit Bot", save: bot == nil ? "Create" : "Save"), over: root)
         if let host = root as? FrameworkElement {
-            let form: Grid = Xaml.find(dialog, "Form")
-            form.width = min(604, max(260, host.actualWidth - 128))
-            form.maxHeight = min(680, max(180, host.actualHeight - 224))
+            (Xaml.find(dialog, "Form") as StackPanel).width = min(472, max(260, host.actualWidth - 96))
+            (Xaml.find(dialog, "Scroller") as ScrollViewer).maxHeight = max(180, host.actualHeight - 200)
         }
         name = Xaml.find(dialog, "Name")
         about = Xaml.find(dialog, "About")
@@ -53,55 +95,64 @@ import WinUI
         harness = Xaml.find(dialog, "Harness")
         model = Xaml.find(dialog, "Model")
         effort = Xaml.find(dialog, "Effort")
-        symbol = Xaml.find(dialog, "Symbol")
-        colour = Xaml.find(dialog, "Colour")
-        preview = Xaml.find(dialog, "Preview")
-        // Made here: a click on a button found in a dialog's markup does not always arrive.
-        let choosePicture = Button()
-        choosePicture.content = "Choose Picture…"
-        removePicture = Button()
-        removePicture.content = "Remove Picture"
-        let pictureButtons: StackPanel = Xaml.find(dialog, "PictureButtons")
-        if ((root as? FrameworkElement)?.actualWidth ?? 720) < 480 { pictureButtons.orientation = .vertical }
-        pictureButtons.children.append(choosePicture)
-        pictureButtons.children.append(removePicture)
         problem = Xaml.find(dialog, "Problem")
+        // Made here: a click on a button found in a dialog's markup does not always arrive.
+        avatar = Xaml.load("""
+        <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Padding="0" Background="Transparent"
+                BorderThickness="0" CornerRadius="32" AutomationProperties.Name="Change Bot Icon"
+                ToolTipService.ToolTip="Change Bot Icon"/>
+        """) as! Button
+        (Xaml.find(dialog, "AvatarSlot") as Grid).children.append(avatar)
+        icons = StackPanel()
+        icons.spacing = 12
+        icons.width = 252
+        let flyout = Flyout()
+        flyout.content = icons
+        avatar.flyout = flyout
+        if bot == nil {
+            let another = Xaml.load("""
+            <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Width="32" Height="32" Padding="0"
+                    VerticalAlignment="Bottom" AutomationProperties.Name="Try Another Name" ToolTipService.ToolTip="Try Another Name">
+              <FontIcon Glyph="&#xE72C;" FontSize="14"/>
+            </Button>
+            """) as! Button
+            (Xaml.find(dialog, "AnotherName") as Grid).children.append(another)
+            another.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.anotherName() } }
+        }
         name.text = draft.name
         about.text = draft.publicDescription
         backstory.text = draft.backstory
-        fillLists()
+        fillHarnesses()
+        let tabs: SelectorBar = Xaml.find(dialog, "Tabs")
+        tabs.selectionChanged.addHandler { [weak self] sender, _ in
+            MainActor.assumeIsolated {
+                // The bar's own choice: an item's IsSelected can still be the old one as this is raised.
+                let chosen = ((sender as? SelectorBar)?.selectedItem as? FrameworkElement)?.name
+                self?.showTab(general: chosen != "HarnessItem")
+            }
+        }
         name.textChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.textChanged() } }
         harness.selectionChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.harnessChosen() } }
         model.selectionChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.modelChosen() } }
         effort.selectionChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.effortChosen() } }
-        symbol.selectionChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.iconChosen() } }
-        colour.selectionChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.iconChosen() } }
-        choosePicture.click.addHandler { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.choosePicture() }
-        }
-        removePicture.click.addHandler { [weak self] _, _ in
-            MainActor.assumeIsolated {
-                self?.draft.removePicture()
-                self?.showIcon()
-            }
-        }
         textChanged()
         updateSignInHint()
         showIcon()
     }
 
-    /// Shows the form until it is saved or cancelled; a save the Hub refuses says why and keeps the form open.
-    private func run() async -> LinkBot? {
+    /// Shows the form until it is saved or cancelled; a save refused says why and keeps the form open.
+    private func run() async -> (bot: LinkBot, place: CreationPlace)? {
+        let chats = { [self] in places[place].chats }
         while await Dialog.show(dialog) == .primary {
             draft.name = name.text.trimmingCharacters(in: .whitespacesAndNewlines)
             draft.publicDescription = about.text.trimmingCharacters(in: .whitespacesAndNewlines)
             draft.backstory = backstory.text.trimmingCharacters(in: .whitespacesAndNewlines)
             do {
                 if let bot {
-                    try await chats.update(bot, to: draft)
-                    return chats.bots.first { $0.id == bot.id }
+                    try await chats().update(bot, to: draft)
+                    return chats().bots.first { $0.id == bot.id }.map { ($0, places[place]) }
                 }
-                return try await chats.create(draft)
+                return (try await chats().create(draft), places[place])
             } catch {
                 problem.text = error.localizedDescription
                 problem.visibility = .visible
@@ -110,10 +161,21 @@ import WinUI
         return nil
     }
 
+    private func showTab(general: Bool) {
+        (Xaml.find(dialog, "General") as StackPanel).visibility = general ? .visible : .collapsed
+        (Xaml.find(dialog, "HarnessTab") as StackPanel).visibility = general ? .collapsed : .visible
+    }
+
+    /// Another of the names the Mac gives new bots, as its Try Another Name does.
+    private func anotherName() {
+        let style = BotNameStyle(rawValue: UserDefaults.standard.string(forKey: BotNameStyle.defaultsKey) ?? "") ?? .real
+        name.text = BotNameGenerator.random(style: style, excluding: name.text, avoiding: places.flatMap { $0.chats.bots.map(\.draft.name) })
+        _ = try? name.focus(.programmatic)
+    }
+
     private func updateSignInHint(announce: Bool = false) {
-        guard bot == nil, let runtime = chats as? LocalRuntime else { return }
         let hint: TextBlock = Xaml.find(dialog, "SignInHint")
-        let message = runtime.creationHint(for: draft.provider)
+        let message = bot == nil ? (places[place].chats as? LocalRuntime)?.creationHint(for: draft.provider) : nil
         let changed = hint.text != (message ?? "")
         try? AutomationProperties.setHelpText(harness, message ?? "")
         hint.text = message ?? ""
@@ -130,44 +192,33 @@ import WinUI
     // MARK: Harness, model and effort
 
     private var chosenHarness: LinkHarness? {
-        harnesses.first { $0.provider == draft.provider && $0.profile == draft.profile }
+        harnesses[place].first { $0.provider == draft.provider && $0.profile == draft.profile }
     }
 
-    private func fillLists() {
+    private func fillHarnesses() {
         filling = true
         defer { filling = false }
         harness.items.clear()
-        for (lent, profile) in zip(harnesses, LinkHarness.profileLabels(harnesses)) {
-            harness.items.append(profile.map { "\(lent.providerName) (\($0))" } ?? lent.providerName)
+        for row in rows {
+            if row.harness == nil {
+                // A place's name over its harnesses, which cannot be chosen itself.
+                harness.items.append(Xaml.load("""
+                <ComboBoxItem xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" IsEnabled="False">
+                  <TextBlock Text="\(MessageText.escaped(row.title))" Style="{StaticResource CaptionTextBlockStyle}"
+                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                </ComboBoxItem>
+                """))
+            } else {
+                harness.items.append(row.title)
+            }
         }
-        harness.selectedIndex = Int32(harnesses.firstIndex { $0.provider == draft.provider && $0.profile == draft.profile } ?? -1)
-        if harnesses.isEmpty { harness.placeholderText = "This Hub lends you no harness" }
+        harness.selectedIndex = Int32(rows.firstIndex { row in
+            row.place == place && row.harness.map { harnesses[place][$0] }.map {
+                $0.provider == draft.provider && $0.profile == draft.profile
+            } == true
+        } ?? -1)
+        if rows.isEmpty { harness.placeholderText = bot == nil ? "Install a harness in Settings" : "This Hub lends you no harness" }
         fillModels()
-        symbol.items.clear()
-        for name in LinkBotDraft.symbols {
-            symbol.items.append(Xaml.load("""
-            <FontIcon xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Glyph="\(BotAvatar.glyph(name))" FontSize="18"
-                      AutomationProperties.Name="\(MessageText.escaped(name))"/>
-            """))
-        }
-        symbol.selectedIndex = Int32(LinkBotDraft.symbols.firstIndex { $0 == draft.avatarSymbolName } ?? 0)
-        colour.items.clear()
-        for (index, (from, to)) in BotAvatar.gradients.enumerated() {
-            colour.items.append(Xaml.load("""
-            <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Width="20" Height="20"
-                  AutomationProperties.Name="Colour \(index + 1)">
-              <Ellipse>
-                <Ellipse.Fill>
-                  <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                    <GradientStop Color="\(from)" Offset="0"/>
-                    <GradientStop Color="\(to)" Offset="1"/>
-                  </LinearGradientBrush>
-                </Ellipse.Fill>
-              </Ellipse>
-            </Grid>
-            """))
-        }
-        colour.selectedIndex = Int32(BotAvatar.paletteIndex(draft.avatarColorIndex))
     }
 
     /// The chosen harness's models, Default first, and the chosen model's efforts.
@@ -190,11 +241,14 @@ import WinUI
     }
 
     private func harnessChosen() {
-        guard !filling, harness.selectedIndex >= 0, Int(harness.selectedIndex) < harnesses.count else { return }
-        let lent = harnesses[Int(harness.selectedIndex)]
+        guard !filling, rows.indices.contains(Int(harness.selectedIndex)) else { return }
+        let row = rows[Int(harness.selectedIndex)]
+        guard let index = row.harness else { return }
+        let lent = harnesses[row.place][index]
+        place = row.place
         draft.provider = lent.provider
-        updateSignInHint(announce: true)
         draft.profile = lent.profile
+        updateSignInHint(announce: true)
         draft.setModel(nil, on: lent)
         draft.reasoningEffort = nil
         fillModels()
@@ -217,27 +271,109 @@ import WinUI
 
     // MARK: Icon
 
-    private func iconChosen() {
-        guard !filling else { return }
-        if symbol.selectedIndex >= 0 { draft.avatarSymbolName = LinkBotDraft.symbols[Int(symbol.selectedIndex)] }
-        if colour.selectedIndex >= 0 { draft.avatarColorIndex = Int(colour.selectedIndex) }
-        showIcon()
-    }
-
+    /// The avatar, and the icon picker it opens: a symbol, a colour, or a picture instead, as the Mac's Bot Icon sheet.
     private func showIcon() {
-        preview.children.clear()
         let picture = Picture.bot(id: bot?.id ?? UUID(), symbol: draft.avatarSymbolName, colour: draft.avatarColorIndex,
                                   image: draft.avatarImageData)
-        preview.children.append(BotAvatar.element(picture, name: draft.name, size: 64))
-        removePicture.visibility = draft.hasPicture ? .visible : .collapsed
-        symbol.isEnabled = !draft.hasPicture
-        colour.isEnabled = !draft.hasPicture
+        let face = Xaml.load("""
+        <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Width="64" Height="64">
+          <Grid Width="22" Height="22" CornerRadius="11" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                Background="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="2"
+                BorderBrush="{ThemeResource SolidBackgroundFillColorBaseBrush}">
+            <FontIcon Glyph="&#xE70F;" FontSize="10" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"/>
+          </Grid>
+        </Grid>
+        """) as! Grid
+        face.children.insertAt(0, BotAvatar.element(picture, name: name.text, size: 64))
+        avatar.content = face
+
+        icons.children.clear()
+        func heading(_ text: String) {
+            let block = Xaml.load("""
+            <TextBlock xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+            """) as! TextBlock
+            block.text = text
+            icons.children.append(block)
+        }
+        /// Buttons in rows of six, the chosen one in the accent colour.
+        func grid(_ count: Int, chosen: Int?, content: (Int) -> (element: UIElement, name: String), _ choose: @escaping (Int) -> Void) {
+            var row: StackPanel?
+            for index in 0..<count {
+                if index % 6 == 0 {
+                    let next = StackPanel()
+                    next.orientation = .horizontal
+                    next.spacing = 4
+                    icons.children.append(next)
+                    row = next
+                }
+                let button = Xaml.load("""
+                <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Width="38" Height="38" Padding="0"\(
+                    index == chosen ? #" Style="{StaticResource AccentButtonStyle}""# : "")/>
+                """) as! Button
+                let (element, name) = content(index)
+                button.content = element
+                button.isEnabled = !draft.hasPicture
+                try? AutomationProperties.setName(button, name)
+                button.click.addHandler { _, _ in MainActor.assumeIsolated { choose(index) } }
+                row?.children.append(button)
+            }
+        }
+        heading("Symbol")
+        let symbols = LinkBotDraft.symbols
+        grid(symbols.count, chosen: symbols.firstIndex { $0 == draft.avatarSymbolName }, content: { index in
+            (Xaml.load("""
+            <FontIcon xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Glyph="\(BotAvatar.glyph(symbols[index]))" FontSize="16"/>
+            """) as! FontIcon as UIElement, symbols[index])
+        }) { [weak self] index in
+            self?.draft.avatarSymbolName = symbols[index]
+            self?.showIcon()
+        }
+        heading("Colour")
+        grid(BotAvatar.gradients.count, chosen: BotAvatar.paletteIndex(draft.avatarColorIndex), content: { index in
+            let (from, to) = BotAvatar.gradients[index]
+            // In a Grid, which Swift knows, as it has no projection of Ellipse.
+            return (Xaml.load("""
+            <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Width="20" Height="20">
+              <Ellipse>
+                <Ellipse.Fill>
+                  <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                    <GradientStop Color="\(from)" Offset="0"/>
+                    <GradientStop Color="\(to)" Offset="1"/>
+                  </LinearGradientBrush>
+                </Ellipse.Fill>
+              </Ellipse>
+            </Grid>
+            """) as! Grid, "Colour \(index + 1)")
+        }) { [weak self] index in
+            self?.draft.avatarColorIndex = index
+            self?.showIcon()
+        }
+        let pictures = StackPanel()
+        pictures.orientation = .horizontal
+        pictures.spacing = 8
+        let choose = Button()
+        choose.content = "Choose Picture…"
+        choose.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.choosePicture() } }
+        pictures.children.append(choose)
+        if draft.hasPicture {
+            let remove = Button()
+            remove.content = "Remove Picture"
+            remove.click.addHandler { [weak self] _, _ in
+                MainActor.assumeIsolated {
+                    self?.draft.removePicture()
+                    self?.showIcon()
+                }
+            }
+            pictures.children.append(remove)
+        }
+        icons.children.append(pictures)
     }
 
     /// The largest picture taken, as the Hub keeps pictures small.
     static let pictureLimit = 1_000_000
 
     private func choosePicture() {
+        try? avatar.flyout?.hide()
         Task { @MainActor in
             guard let url = await pickPicture() else { return }
             guard let data = try? Data(contentsOf: url), data.count <= Self.pictureLimit else {
@@ -258,47 +394,49 @@ import WinUI
                        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                        Style="{StaticResource DefaultContentDialogStyle}" Title="\(title)"
                        PrimaryButtonText="\(save)" CloseButtonText="Cancel" DefaultButton="Primary">
-          <ContentDialog.Resources>
-            <x:Double x:Key="ContentDialogMaxWidth">680</x:Double>
-          </ContentDialog.Resources>
-          <Grid x:Name="Form" RowSpacing="12">
-            <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-            <ScrollViewer HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
-                          HorizontalContentAlignment="Stretch">
-              <StackPanel Spacing="16" Padding="0,4,12,4">
-                <Grid ColumnSpacing="16" RowSpacing="12">
-                  <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                  <Grid x:Name="Preview" Width="64" Height="64" VerticalAlignment="Center"/>
-                  <TextBox x:Name="Name" Grid.Column="1" Header="Name" PlaceholderText="Bot name" VerticalAlignment="Center"/>
-                  <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Spacing="12" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                              Padding="14" CornerRadius="8">
-                    <Grid ColumnSpacing="12">
-                      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
-                      <ComboBox x:Name="Symbol" Header="Symbol" HorizontalAlignment="Stretch"/>
-                      <ComboBox x:Name="Colour" Grid.Column="1" Header="Colour" HorizontalAlignment="Stretch"/>
-                    </Grid>
-                    <StackPanel x:Name="PictureButtons" Orientation="Horizontal" Spacing="8"/>
-                  </StackPanel>
+          <ScrollViewer x:Name="Scroller" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel x:Name="Form" Width="472" Spacing="16">
+              <Grid ColumnSpacing="16">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Grid x:Name="AvatarSlot" VerticalAlignment="Center"/>
+                <Grid Grid.Column="1" ColumnSpacing="4" VerticalAlignment="Center">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <TextBox x:Name="Name" Header="Name" PlaceholderText="Bot name"/>
+                  <Grid x:Name="AnotherName" Grid.Column="1" VerticalAlignment="Bottom"/>
                 </Grid>
-                <TextBox x:Name="About" Header="Description" PlaceholderText="What this bot does"/>
-                <TextBox x:Name="Backstory" Header="Backstory" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="120" MaxHeight="220"
-                         PlaceholderText="How this bot should work and what it should know"/>
-              </StackPanel>
-            </ScrollViewer>
-            <StackPanel Grid.Row="1" Spacing="8" Padding="0,0,12,0">
-              <ComboBox x:Name="Harness" Header="Harness" HorizontalAlignment="Stretch"/>
-              <TextBlock x:Name="SignInHint" TextWrapping="Wrap" Visibility="Collapsed"/>
-              <Grid ColumnSpacing="12">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="3*"/><ColumnDefinition Width="2*"/></Grid.ColumnDefinitions>
-                <ComboBox x:Name="Model" Header="Model" HorizontalAlignment="Stretch"/>
-                <ComboBox x:Name="Effort" Grid.Column="1" Header="Effort" HorizontalAlignment="Stretch"/>
+              </Grid>
+              <SelectorBar x:Name="Tabs" AutomationProperties.Name="Bot settings">
+                <SelectorBarItem x:Name="GeneralItem" Text="General" IsSelected="True"/>
+                <SelectorBarItem x:Name="HarnessItem" Text="Harness"/>
+              </SelectorBar>
+              <Grid MinHeight="252">
+                <StackPanel x:Name="General" Spacing="12">
+                  <TextBox x:Name="About" Header="Description" PlaceholderText="What this bot does" TextWrapping="Wrap"/>
+                  <TextBox x:Name="Backstory" Header="Backstory" AcceptsReturn="True" TextWrapping="Wrap" Height="164"
+                           PlaceholderText="How this bot should work and what it should know"/>
+                </StackPanel>
+                <StackPanel x:Name="HarnessTab" Spacing="12" Visibility="Collapsed">
+                  <ComboBox x:Name="Harness" Header="Harness" HorizontalAlignment="Stretch"/>
+                  <TextBlock x:Name="SignInHint" TextWrapping="Wrap" Visibility="Collapsed" Style="{StaticResource CaptionTextBlockStyle}"
+                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                  <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="3*"/><ColumnDefinition Width="2*"/></Grid.ColumnDefinitions>
+                    <ComboBox x:Name="Model" Header="Model" HorizontalAlignment="Stretch"/>
+                    <ComboBox x:Name="Effort" Grid.Column="1" Header="Effort" HorizontalAlignment="Stretch"/>
+                  </Grid>
+                </StackPanel>
               </Grid>
               <TextBlock x:Name="Problem" TextWrapping="Wrap" Visibility="Collapsed"
                          Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
             </StackPanel>
-          </Grid>
+          </ScrollViewer>
         </ContentDialog>
         """
     }
+}
+
+/// Where a new bot or group can be made, and where one is: this PC, or a Hub it joined.
+struct CreationPlace {
+    let name: String
+    let chats: any ConversationEditing
 }

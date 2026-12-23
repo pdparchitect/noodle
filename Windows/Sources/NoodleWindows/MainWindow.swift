@@ -1,4 +1,5 @@
 import Foundation
+import HubClient
 import HubLink
 import NoodleCore
 import UWP
@@ -23,7 +24,8 @@ import WinUI
     private var archivedItem: NavigationViewItem?
     private let notifier = Notifier()
     private var badgeCount = 0
-    private let search: TextBox
+    private let search: AutoSuggestBox
+    private let createMenu = MenuFlyout()
     /// What the search box says, and the messages the Hubs found for it.
     private var searchText = ""
     private var foundMessages: [MessageResult] = []
@@ -97,7 +99,6 @@ import WinUI
             let work = WorkViews(hubs: hubs, root: root)
             self.work = work
             let card = ProfileCard(hubs: hubs, root: root, work: work) { [window] in await Self.pickPicture(for: window) }
-            card.opened = { [weak self] chat in self?.open(chat) }
             self.card = card
             let settings = SettingsPage(hubs: hubs, source: source, runtime: runtime, work: work, over: root) { [window] in
                 await Self.pickPicture(for: window)
@@ -132,9 +133,24 @@ import WinUI
             }
             (Xaml.find(root, "SidebarHeader") as Grid).visibility = .visible
             (Xaml.find(root, "Tasks") as NavigationViewItem).visibility = .visible
-            for (name, shortcut) in [("NewBot", NoodleShortcut.newBot), ("NewGroup", .newGroup)] {
-                let button: Button = Xaml.find(root, name)
-                button.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.perform(shortcut) } }
+            // One Create button for New Bot and New Group, as the Mac's toolbar has; New Group waits for a bot.
+            createMenu.placement = .bottomEdgeAlignedLeft
+            (Xaml.find(root, "Create") as Button).flyout = createMenu
+            for shortcut in [NoodleShortcut.newBot, .newGroup] {
+                let item = MenuFlyoutItem()
+                item.text = shortcut.title
+                item.icon = Xaml.load("""
+                <FontIcon xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Glyph="\(shortcut == .newBot ? "&#xE8FA;" : "&#xE716;")"/>
+                """) as? IconElement
+                item.keyboardAcceleratorTextOverride = Shortcuts.text(shortcut) ?? ""
+                item.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.perform(shortcut) } }
+                createMenu.items.append(item)
+            }
+            createMenu.opening.addHandler { [weak self] _, _ in
+                MainActor.assumeIsolated {
+                    guard let self, let newGroup = self.createMenu.items.getAt(1) as? MenuFlyoutItem else { return }
+                    newGroup.isEnabled = GroupEditor.canStart(in: self.places)
+                }
             }
             let more: Button = Xaml.find(root, "More")
             more.click.addHandler { [weak self] _, _ in
@@ -216,14 +232,6 @@ import WinUI
         refresh()
     }
 
-    private func newLocalBot(_ runtime: LocalRuntime) {
-        Task { @MainActor in
-            if let bot = await BotEditor.run(nil, on: runtime, over: root, pickPicture: { await Self.pickPicture(for: self.window) }) {
-                self.open(bot.conversationID.uuidString)
-            }
-        }
-    }
-
     /// This PC's first page while it has no bots: its harnesses, then New Bot. Gone once it has one.
     private func showWelcome(_ show: Bool) {
         guard let runtime = local.runtime else { return }
@@ -247,39 +255,17 @@ import WinUI
 
     private func perform(_ shortcut: NoodleShortcut) {
         switch shortcut {
-        case .newBot, .newGroup:
-            guard let runtime = local.runtime else { return }
+        case .newBot:
             Task { @MainActor in
-                if let hubs, hubs.hasHubs {
-                    let joined = hubs.hubs.chats
-                    let dialog = Dialog.load("""
-                    <ContentDialog xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                                   xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                                   Style="{StaticResource DefaultContentDialogStyle}" PrimaryButtonText="Next"
-                                   DefaultButton="Primary" CloseButtonText="Cancel">
-                      <ComboBox x:Name="Location" Header="Location" HorizontalAlignment="Stretch"/>
-                    </ContentDialog>
-                    """, over: root)
-                    dialog.title = shortcut.title
-                    let location: ComboBox = Xaml.find(dialog, "Location")
-                    location.items.append("This PC")
-                    for chats in joined { location.items.append(chats.hubName) }
-                    location.selectedIndex = 0
-                    guard await Dialog.show(dialog) == .primary else { return }
-                    let index = Int(location.selectedIndex) - 1
-                    if joined.indices.contains(index) {
-                        let chats = joined[index]
-                        guard hubs.hubs.chats.contains(where: { $0 === chats }) else { return }
-                        if shortcut == .newBot { card?.newBot(on: chats) } else { card?.newGroup(on: chats) }
-                        return
-                    }
-                    guard index == -1 else { return }
-                }
-                if shortcut == .newBot {
-                    newLocalBot(runtime)
-                } else if let group = await GroupEditor.run(nil, on: runtime, over: root) {
-                    open(group.id.uuidString)
-                }
+                guard let made = await BotEditor.run(nil, in: places, over: root, pickPicture: { [window] in await Self.pickPicture(for: window) })
+                else { return }
+                open(.bot(made.bot), in: made.place)
+            }
+        case .newGroup:
+            guard GroupEditor.canStart(in: places) else { return }
+            Task { @MainActor in
+                guard let made = await GroupEditor.run(nil, in: places, over: root) else { return }
+                open(.group(made.group), in: made.place)
             }
         case .searchConversations:
             if let tasks, page === tasks.root { return tasks.focusSearch() }
@@ -289,6 +275,21 @@ import WinUI
         case .showUsage: showUsage()
         case .stopBot: if page == nil { conversation.stopBot() }
         default: break
+        }
+    }
+
+    /// Where a new bot or group can be made: this PC, then each joined Hub.
+    private var places: [CreationPlace] {
+        guard let runtime = local.runtime else { return [] }
+        return [CreationPlace(name: "This PC", chats: runtime)] + (hubs?.hubs.chats ?? []).map { CreationPlace(name: $0.hubName, chats: $0) }
+    }
+
+    /// The conversation of a bot or group just made, once the sidebar lists it.
+    private func open(_ thread: HubThread, in place: CreationPlace) {
+        if let chats = place.chats as? HubChats {
+            open(HubSource.id(HubList.Row(chats: chats, thread: thread).id))
+        } else {
+            open(thread.conversationID.uuidString)
         }
     }
 
@@ -769,18 +770,20 @@ import WinUI
       <NavigationView x:Name="Navigation" Grid.Row="1" PaneDisplayMode="Left" OpenPaneLength="280"
                       IsSettingsVisible="False" IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False">
         <NavigationView.PaneCustomContent>
-          <Grid x:Name="SidebarHeader" Margin="12,4,12,8" ColumnSpacing="6" RowSpacing="8" Visibility="Collapsed">
-            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-            <TextBox x:Name="Search" PlaceholderText="Search" AutomationProperties.Name="Search"/>
-            <Button x:Name="More" Grid.Column="1" AutomationProperties.Name="More" ToolTipService.ToolTip="Conversation order, import, export and more">
-              <FontIcon Glyph="&#xE712;" FontSize="16"/>
+          <Grid x:Name="SidebarHeader" Margin="12,4,12,8" ColumnSpacing="4" Visibility="Collapsed">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <AutoSuggestBox x:Name="Search" PlaceholderText="Search" QueryIcon="Find" VerticalAlignment="Center"
+                            AutomationProperties.Name="Search"/>
+            <Button x:Name="Create" Grid.Column="1" Width="32" Height="32" Padding="0" VerticalAlignment="Center"
+                    AutomationProperties.Name="Create" ToolTipService.ToolTip="Create Bot or Group">
+              <FontIcon Glyph="&#xE710;" FontSize="14"/>
             </Button>
-            <Grid Grid.Row="1" Grid.ColumnSpan="2" ColumnSpacing="6">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-              <Button x:Name="NewBot" Content="New Bot" HorizontalAlignment="Stretch" AutomationProperties.Name="New Bot"/>
-              <Button x:Name="NewGroup" Grid.Column="1" Content="New Group" HorizontalAlignment="Stretch" AutomationProperties.Name="New Group"/>
-            </Grid>
+            <Button x:Name="More" Grid.Column="2" Width="32" Height="32" Padding="0" VerticalAlignment="Center"
+                    AutomationProperties.Name="More" ToolTipService.ToolTip="Conversation order, import, export and more">
+              <FontIcon Glyph="&#xE712;" FontSize="14"/>
+            </Button>
           </Grid>
         </NavigationView.PaneCustomContent>
         <NavigationView.FooterMenuItems>

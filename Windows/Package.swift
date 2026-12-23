@@ -19,6 +19,7 @@ let package = Package(
     dependencies: [
         // Named, so it does not matter what the checkout folder is called.
         .package(name: "Noodle", path: ".."),
+        .package(path: "../Shared/Brand"),
         .package(path: "../Shared/HubLink"),
         .package(path: "../Shared/Product"),
         .package(path: "../Shared/Wallpaper"),
@@ -47,6 +48,7 @@ let package = Package(
                 .product(name: "HubClient", package: "HubLink"),
                 .product(name: "ProductIdentity", package: "Product"),
                 .product(name: "NoodleWallpaperCore", package: "Wallpaper"),
+                .product(name: "NoodleBrand", package: "Brand"),
             ],
             path: "Sources/NoodleWindows",
             swiftSettings: [.swiftLanguageMode(.v5)],
