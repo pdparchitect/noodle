@@ -852,6 +852,10 @@ import UniformTypeIdentifiers
     /// As in Noodle: what the champion does on their devices shows here, and what they decide there is done here.
     private func connectThisMac() {
         thisMac.onBotsEdited = { [weak self] in self?.reload() }
+        // Pion draws agents with marks of its own; devices show their pictures, so each gets a face for them, unless the
+        // champion chose its icon on a device. The starter team's symbols are Pion's choice, not the champion's.
+        thisMac.symbolsNobodyChose = Set(PionStarterTeam.members.map(\.symbol))
+        thisMac.chooseFaces = { names, worn in await AppleVoicePresentationGuesser().faces(for: names, avoiding: worn) }
         // Investigations stay in Pion; devices see its groups and agents.
         thisMac.isKeptOff = { [weak self] in self?.investigation($0) != nil }
         thisMac.onRead = { [weak self] id, _ in self?.markRead(id) }
@@ -1189,6 +1193,7 @@ import UniformTypeIdentifiers
             runtime.authorizeSelectedHarness(created.agent, repository: repository)
             runtime.start(agent: created.agent, repository: repository)
         }
+        thisMac.hub?.bots.giveFaces()
         return created.agent
     }
 

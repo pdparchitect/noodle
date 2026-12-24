@@ -58,6 +58,22 @@ import XCTest
         XCTAssertEqual(again, ["Elsewhere"], "Each only once")
     }
 
+    /// An app that gave its bots symbols itself, as Pion does its starter team, names them; one a person chose still stays.
+    func testAFaceReplacesTheSymbolsAnAppGaveItsBotsItself() async throws {
+        let repository = try repository()
+        let lead = try repository.createAgent(named: "Lead", avatarSymbolName: "star.fill").agent
+        let chosen = try repository.createAgent(named: "Chosen", avatarSymbolName: "bolt.fill").agent
+        try save(chosen, picture: nil, symbol: "star.fill", in: repository)
+        _ = try repository.createAgent(named: "Bolt", avatarSymbolName: "bolt.fill")
+        _ = try repository.createAgent(named: "Plain")
+
+        let given = await repository.giveFaces(where: { _ in true }, replacing: ["star.fill"],
+                                               choosing: { names, _ in names.map { Data($0.utf8) } })
+        XCTAssertEqual(given.map(\.displayName).sorted(), ["Lead", "Plain"])
+        XCTAssertEqual(try agent(lead.id, repository).avatarImageData, Data("Lead".utf8))
+        XCTAssertNil(try agent(chosen.id, repository).avatarImageData)
+    }
+
     func testGivingAFaceChangesNothingElse() async throws {
         let repository = try repository()
         let made = try repository.createAgent(named: "Ada", backstory: "Counts.", now: Date(timeIntervalSince1970: 1_000_000))

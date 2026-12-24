@@ -51,9 +51,11 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// Whether this Hub holds its suspended bots itself. On the owner's own Mac, Noodle does, for every bot there.
     public var appliesSuspensions = false
     /// Chooses a face for each of these names, none of those worn already, for the bots kept here that nobody chose an
-    /// icon for: Noodle's drawn faces, `BotFaces.faces(for:avoiding:)`, set before `start` by a host that has them. Nil
-    /// leaves the bots their symbols: on Noodle Server, which has none, and on the owner's own Mac, where Noodle gives them.
+    /// icon for: Noodle's drawn faces, `BotFaces.faces(for:avoiding:)`, set before `start` or `watch` by a host that has
+    /// them. Nil leaves the bots their symbols: on Noodle Server, which has none, and in Noodle, which gives them itself.
     public var chooseFaces: (@Sendable (_ names: [String], _ worn: Set<Data>) async -> [Data?])?
+    /// Symbols the app gave its bots itself, which a face replaces as it does the default one.
+    public var symbolsNobodyChose: Set<String> = []
     private var givingFaces: Task<Void, Never>?
     /// The default image model's name, which devices show beside the tool. Nil while none is downloaded.
     public var imageModel: String? { imageGeneration?.currentModel?.name }
@@ -67,7 +69,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     private var watching = false
     private var loop: Task<Void, Never>?
     private var nextAwayExpiryCheck = Date.distantPast
-    /// Runs after a device made, changed or deleted a bot or group, for whatever runs the bots.
+    /// Runs after a device made, changed or deleted a bot or group, or bots were given faces, for whatever runs the bots.
     public var onBotsEdited: (() -> Void)?
     /// Where the device that hosts a bot is told that one of its conversations changed.
     public var onHostChange: ((_ device: UUID, LinkEvent) -> Void)?
@@ -263,7 +265,10 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         let task = Task { [weak self] in
             await previous?.value
             guard let self else { return }
-            let given = await self.repository.giveFaces(where: { self.access.runsHere($0) }, choosing: chooseFaces)
+            let given = await self.repository.giveFaces(where: { self.access.runsHere($0) }, replacing: self.symbolsNobodyChose,
+                                                        choosing: chooseFaces)
+            guard !given.isEmpty else { return }
+            self.onBotsEdited?()
             self.picturesChanged(of: given.map(\.id))
         }
         givingFaces = task
@@ -324,6 +329,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                 await self.checkForChangesInBackground()
             }
         }
+        giveFaces()
     }
 
     public func stopWatching() {

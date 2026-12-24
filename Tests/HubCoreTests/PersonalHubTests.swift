@@ -1003,6 +1003,32 @@ import XCTest
         XCTAssertNil(browser.owner(of: madeBrowser.id))
     }
 
+    /// Pion and Rook draw marks of their own, so the hub on their Mac gives their agents faces for the owner's devices,
+    /// in place of the symbols they gave a starter team too, and has them read their agents again.
+    func testThisMacGivesTheBotsOfAnAppWithoutFacesTheirs() async throws {
+        let (f, made) = try await fixture(bots: ["Kai"])
+        let lead = try f.repository.createAgent(named: "Ada", avatarSymbolName: "star.fill").agent
+        let bolt = try f.repository.createAgent(named: "Bolt", avatarSymbolName: "bolt.fill").agent
+        let chosen = try f.repository.createAgent(named: "Eli", avatarSymbolName: "star.fill", iconChosen: true).agent
+        let bots = f.personal.bots
+        XCTAssertNil(bots.giveFaces(), "Noodle gives its bots theirs itself")
+
+        bots.stopWatching()
+        var edits = 0
+        bots.onBotsEdited = { edits += 1 }
+        bots.chooseFaces = { names, _ in names.map { Data($0.utf8) } }
+        bots.symbolsNobodyChose = ["star.fill"]
+        bots.watch()
+        // Waits for the round `watch` began; this one finds nobody left.
+        await bots.giveFaces()?.value
+        let pictures = try Dictionary(uniqueKeysWithValues: f.repository.loadAgents().map { ($0.id, $0.avatarImageData) })
+        XCTAssertEqual(pictures[made[0].id], Data("Kai".utf8))
+        XCTAssertEqual(pictures[lead.id], Data("Ada".utf8))
+        XCTAssertEqual(pictures[bolt.id], .some(nil))
+        XCTAssertEqual(pictures[chosen.id], .some(nil), "Its owner chose the star")
+        XCTAssertEqual(edits, 1)
+    }
+
     /// Noodle passes its own Applet controller to This Mac as a Hub. Noodle's broker serves
     /// Noodle's bots the applet tool; the Hub it serves devices with must not take that over.
     func testThisMacAsAHubLeavesNoodlesAppletToolAlone() throws {

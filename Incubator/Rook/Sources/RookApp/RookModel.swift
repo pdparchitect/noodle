@@ -150,6 +150,10 @@ import UniformTypeIdentifiers
         }
         // As in Noodle: what the champion does on their devices shows here.
         thisMac.onBotsEdited = { [weak self] in self?.reload() }
+        // Rook draws agents with marks of its own; devices show their pictures, so each gets a face for them, unless the
+        // champion chose its icon on a device. The starter team's symbols are Rook's choice, not the champion's.
+        thisMac.symbolsNobodyChose = Set(RookStarterTeam.members.map(\.symbol))
+        thisMac.chooseFaces = { names, worn in await AppleVoicePresentationGuesser().faces(for: names, avoiding: worn) }
         thisMac.onRead = { [weak self] id, _ in self?.markRead(id) }
         messenger.onWakesChanged = { [weak self] id in
             Task { @MainActor in guard let self else { return }; self.runtime.refreshWakes(for: id, repository: self.repository) }
@@ -1025,6 +1029,7 @@ import UniformTypeIdentifiers
             runtime.authorizeSelectedHarness(created.agent, repository: repository)
             runtime.start(agent: created.agent, repository: repository)
         }
+        thisMac.hub?.bots.giveFaces()
         return created.agent
     }
 

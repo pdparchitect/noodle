@@ -20,9 +20,11 @@ public struct AgentRecord: Identifiable, Codable, Hashable, Sendable {
     public var iconChosen: Bool?
     /// The symbol a bot wears until it is given another, or a picture.
     public static let defaultSymbol = "sparkles"
-    /// Whether it still looks as a bot does that nobody chose a picture or a symbol for.
-    public var needsFace: Bool {
-        avatarImageData == nil && iconChosen != true && (avatarSymbolName ?? Self.defaultSymbol) == Self.defaultSymbol
+    /// Whether it still looks as a bot does that nobody chose a picture or a symbol for. `symbols` are others an app gave
+    /// its bots itself, as Pion does its starter team.
+    public func needsFace(replacing symbols: Set<String> = []) -> Bool {
+        let symbol = avatarSymbolName ?? Self.defaultSymbol
+        return avatarImageData == nil && iconChosen != true && (symbol == Self.defaultSymbol || symbols.contains(symbol))
     }
     /// One short line the bot sets itself through Messenger, such as what it is busy with.
     public var status: String?

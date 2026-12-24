@@ -383,20 +383,22 @@ public struct WorkspaceRepository: Sendable {
     /// Gives each bot kept here that still needs a face one of its own, saved as its picture, once. `faces` chooses one
     /// for each name, none of those worn already, as NoodleBrand's `BotFaces.faces(for:avoiding:)` does; it runs off
     /// the main actor. `isKeptHere` leaves out the bots another app keeps, which gives them theirs, so two never choose
-    /// differently. Returns the bots given one. A bot whose face can't be saved is left for the next time.
+    /// differently. `symbols` are those the app gave bots itself, which a face replaces as it does the default. Returns the
+    /// bots given one. A bot whose face can't be saved is left for the next time.
     @MainActor public func giveFaces(
         where isKeptHere: (UUID) -> Bool,
+        replacing symbols: Set<String> = [],
         choosing faces: @Sendable (_ names: [String], _ worn: Set<Data>) async -> [Data?]
     ) async -> [AgentRecord] {
         guard let agents = try? loadAgents() else { return [] }
-        let plain = agents.filter { $0.needsFace && isKeptHere($0.id) }
+        let plain = agents.filter { $0.needsFace(replacing: symbols) && isKeptHere($0.id) }
         guard !plain.isEmpty else { return [] }
         let chosen = await faces(plain.map(\.displayName), Set(agents.compactMap(\.avatarImageData)))
         var given: [AgentRecord] = []
         for (agent, face) in zip(plain, chosen) {
             guard let face else { continue }
             do {
-                if let updated = try giveFace(face, toAgent: agent.id) { given.append(updated) }
+                if let updated = try giveFace(face, toAgent: agent.id, replacing: symbols) { given.append(updated) }
             } catch {
                 ProductLog(.runtime, .bots).error("face-not-saved bot=\(agent.id.uuidString, privacy: .public) error=\(error.localizedDescription)")
             }
@@ -406,10 +408,10 @@ public struct WorkspaceRepository: Sendable {
 
     /// Only the picture changes, not even when the bot was edited, so nothing moves or starts again. Nil when the bot no
     /// longer needs a face, because its icon was chosen meanwhile, or moved to another machine, which gives it one.
-    private func giveFace(_ picture: Data, toAgent id: UUID) throws -> AgentRecord? {
+    private func giveFace(_ picture: Data, toAgent id: UUID, replacing symbols: Set<String>) throws -> AgentRecord? {
         let layout = storage(for: id)
         var configuration = try AgentConfiguration.load(from: layout)
-        guard configuration.agent.needsFace, configuration.movedAt == nil else { return nil }
+        guard configuration.agent.needsFace(replacing: symbols), configuration.movedAt == nil else { return nil }
         configuration.agent.avatarImageData = picture
         try configuration.save(to: layout)
         return configuration.agent

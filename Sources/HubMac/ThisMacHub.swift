@@ -18,8 +18,12 @@ import Observation
     public var key: String? = ThisMacHub.savedKey()
     /// The image models and grants, which the owner's devices change for its bots.
     @ObservationIgnored public var imageGeneration: ImageGenerationController?
-    /// Runs after a device made, changed or deleted a bot, so the app reloads its bots.
+    /// Runs after a device made, changed or deleted a bot, or bots were given faces, so the app reloads its bots.
     @ObservationIgnored public var onBotsEdited: (() -> Void)?
+    /// For an app that draws its bots its own way and so gives them no faces: gives them some for the owner's devices to
+    /// show, as `HubBots.chooseFaces`, also in place of the symbols the app gave them itself. Set before switching it on.
+    @ObservationIgnored public var chooseFaces: (@Sendable (_ names: [String], _ worn: Set<Data>) async -> [Data?])?
+    @ObservationIgnored public var symbolsNobodyChose: Set<String> = []
     /// Runs after a device changed tools, computers or browsers, so the app reads them again.
     @ObservationIgnored public var onToolsEdited: (() -> Void)?
     /// Runs when the owner read a conversation further on one of their devices.
@@ -125,6 +129,8 @@ import Observation
             hub.bots.isHidden = { [weak self] in self?.isHidden($0) ?? true }
             hub.bots.isKeptOff = { [weak self] in self?.isKeptOff($0) ?? true }
             hub.bots.onBotsEdited = { [weak self] in self?.onBotsEdited?() }
+            hub.bots.chooseFaces = chooseFaces
+            hub.bots.symbolsNobodyChose = symbolsNobodyChose
             hub.imageGeneration = imageGeneration
             hub.onRead = { [weak self] in self?.onRead?($0, $1) }
             hub.bots.onBackgroundChanged = { [weak self] in self?.onBackgroundChanged?($0) }
