@@ -83,7 +83,7 @@ public enum ComputerDisplayMode: String {
             // Every surface tied to the old one goes with it.
             fileBrowser?.disappear(); fileBrowser?.cancelTransfer(); fileBrowser = nil
             terminalConnection?.close(); terminalConnection = nil
-            terminal = nil; showingTerminal = false; showingFiles = false
+            display = nil; terminal = nil; showingTerminal = false; showingFiles = false
             waitingForWindows = runtime.map { !$0.servicesReady } ?? false
         }
     }
@@ -554,6 +554,8 @@ public enum ComputerDisplayMode: String {
             }
             session.runtime = runtime
             try await runtime.start(in: session, store: self)
+            // One that already ended by itself has said how.
+            guard session.runtime === runtime else { return }
             session.phase = .running
         } catch {
             if let runtime = session.runtime, await runtime.cleanUpFailedStart() {

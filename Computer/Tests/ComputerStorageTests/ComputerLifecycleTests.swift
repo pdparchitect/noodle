@@ -288,9 +288,11 @@ import XCTest
         let session = makeSession()
 
         await store.start(session)
+        session.display = NativeDisplay { throw ComputerError("There is no guest.") }
         runtime.onEnd?(.stopped(ComputerError("The guest crashed.")))
         XCTAssertEqual(session.phase, .failed("The guest crashed."))
         XCTAssertNil(session.runtime)
+        XCTAssertNil(session.display, "Its screen goes with it")
 
         await store.start(session)
         runtime.onEnd?(.disconnected("The connection closed."))
@@ -305,6 +307,18 @@ import XCTest
         let old = StandInRuntime()
         session.runtimeEnded(old, .stopped(nil))
         XCTAssertTrue(session.runtime === runtime, "An old runtime's word is ignored")
+    }
+
+    /// One that ends while it starts is not shown as running afterwards.
+    func testARuntimeThatEndsWhileStartingStaysEnded() async throws {
+        let runtime = StandInRuntime()
+        let (store, root) = try makeStore(runtime)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = makeSession()
+        runtime.whileStarting = { _ in runtime.onEnd?(.stopped(ComputerError("The guest crashed."))) }
+        await store.start(session)
+        XCTAssertEqual(session.phase, .failed("The guest crashed."))
+        XCTAssertNil(session.runtime)
     }
 
     func testQuittingAsksThoseThatMustShutDownBeforeForceStoppingTheRest() async throws {
@@ -344,6 +358,40 @@ import XCTest
         XCTAssertTrue(store.sessions.isEmpty)
         XCTAssertNil(store.selection)
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.library.directory(for: session.id).path))
+    }
+}
+
+/// When a container has ended by itself, which it is watched for while it runs.
+final class ContainerEndTests: XCTestCase {
+    func testTheEndOfItsWorkspaceIsTheComputersEnd() async throws {
+        let shutDown = await ContainerComputer.waitForEnd(workspace: { 0 }, machineEnded: { false })
+        XCTAssertEqual(describe(shutDown), "stopped", "Shut down from inside")
+        let killed = await ContainerComputer.waitForEnd(workspace: { 137 }, machineEnded: { false })
+        XCTAssertEqual(describe(killed), "needs attention", "Killed, as when it runs out of memory")
+    }
+
+    private func describe(_ end: ComputerRuntimeEnd?) -> String {
+        guard let end else { return "still running" }
+        guard case .stopped(let error) = end else { return "disconnected" }
+        return error == nil ? "stopped" : "needs attention"
+    }
+
+    /// Losing the connection that waits is not the computer's end: it would stop a running computer.
+    func testOnlyALostConnectionIsNotTheEnd() async throws {
+        var looks = 0
+        let end = await ContainerComputer.waitForEnd(workspace: { throw ComputerError("The connection closed.") },
+                                                     machineEnded: { looks += 1; return looks == 3 }, every: .milliseconds(1))
+        XCTAssertEqual(looks, 3, "Its machine is looked at until it has gone")
+        XCTAssertEqual(describe(end), "needs attention")
+    }
+
+    func testStopEndsTheWatch() async {
+        let watch = Task {
+            await ContainerComputer.waitForEnd(workspace: { throw ComputerError("The connection closed.") }, machineEnded: { false })
+        }
+        watch.cancel()
+        let end = await watch.value
+        XCTAssertEqual(describe(end), "still running", "One asked to stop did not end by itself")
     }
 }
 

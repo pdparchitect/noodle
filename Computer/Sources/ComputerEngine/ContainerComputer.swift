@@ -23,6 +23,11 @@ public actor ContainerComputer {
     private var terminalMonitor: Task<Void, Never>?
     private var guestConfiguration = LinuxProcessConfiguration()
     private(set) var display: NativeDisplay?
+    /// Waits for the computer to end by itself, until Stop.
+    private var endWatch: Task<Void, Never>?
+    /// Stops what is left of a computer that ended by itself.
+    private var cleanUp: Task<Void, Never>?
+    private let endReport = ContainerEndReport()
 
     static func prepare(computer: Computer, directory: URL, cache: URL,
                         status: @escaping @Sendable (String, TransferProgress?) async -> Void) async throws {
@@ -373,8 +378,65 @@ public actor ContainerComputer {
         return try await ContainerProcesses.file(in: pod, guest: guestConfiguration, arguments: arguments, input: input, output: output, errors: errors)
     }
 
-    public func stop() async throws {
+    /// Tells `report` when the computer ends by itself, once what is left of it is stopped: its machine may still run,
+    /// and must let go of the disks before the computer starts again.
+    private func watchForEnd(_ report: @escaping @MainActor @Sendable (ComputerRuntimeEnd) -> Void) {
         guard let pod else { return }
+        endWatch = Task { [weak self] in
+            let end = await ContainerComputer.waitForEnd(workspace: { try await pod.waitContainer("workspace").exitCode },
+                                                         machineEnded: { await ContainerComputer.machineEnded(pod) })
+            guard let end, let self, await self.cleanUpEnded(pod) else { return }
+            await report(end)
+        }
+    }
+
+    /// How the computer ended by itself; nil once cancelled. Its workspace container runs for as long as it does. Losing
+    /// only the connection that waits for the container says nothing about the computer, so its machine is then looked
+    /// at every `interval`.
+    static func waitForEnd(workspace: () async throws -> Int32, machineEnded: () async -> Bool,
+                           every interval: Duration = .seconds(5)) async -> ComputerRuntimeEnd? {
+        while !Task.isCancelled {
+            let code = try? await workspace()
+            var ended = code != nil
+            if !ended { ended = await machineEnded() }
+            guard !Task.isCancelled else { return nil }
+            // Zero is the computer shut down from inside.
+            if ended { return .stopped(code == 0 ? nil : ComputerError("The computer stopped unexpectedly. It may have run out of memory.")) }
+            try? await Task.sleep(for: interval)
+        }
+        return nil
+    }
+
+    private static func machineEnded(_ pod: LinuxPod) async -> Bool {
+        let ended = try? await pod.withVirtualMachineInstance { instance -> Bool in
+            guard let machine = instance as? VZVirtualMachineInstance else { return false }
+            let vm = machine.vzVirtualMachine
+            return machine.vmQueue.sync { vm.state == .stopped || vm.state == .error }
+        }
+        return ended ?? false
+    }
+
+    /// False once Stop has taken over.
+    private func cleanUpEnded(_ ended: LinuxPod) async -> Bool {
+        guard !Task.isCancelled, pod === ended else { return false }
+        // Not cancelled by the clean-up, which runs in it.
+        endWatch = nil
+        let task = Task { _ = try? await self.tearDown(ended) }
+        cleanUp = task
+        await task.value
+        cleanUp = nil
+        return true
+    }
+
+    public func stop() async throws {
+        if let cleanUp { return await cleanUp.value }
+        guard let pod else { return }
+        endWatch?.cancel()
+        endWatch = nil
+        try await tearDown(pod)
+    }
+
+    private func tearDown(_ pod: LinuxPod) async throws {
         // Invalidate before awaiting cleanup: an exiting shell must not reopen
         // itself while the computer is being stopped.
         terminalID = nil
@@ -428,6 +490,7 @@ extension ContainerComputer: ComputerRuntime {
             session.terminal = terminal
             try await store.connectTerminal(terminal, session: session, runtime: self)
         }
+        await watchForEnd { [weak self] end in self?.onEnd?(end) }
     }
 
     @MainActor public func stop(force: Bool) async throws -> ComputerStopOutcome {
@@ -440,10 +503,9 @@ extension ContainerComputer: ComputerRuntime {
         return true
     }
 
-    /// A container stops only when asked, so it never says it ended.
-    nonisolated public var onEnd: ((ComputerRuntimeEnd) -> Void)? {
-        get { nil }
-        set {}
+    @MainActor public var onEnd: ((ComputerRuntimeEnd) -> Void)? {
+        get { endReport.handler }
+        set { endReport.handler = newValue }
     }
 
     @MainActor public func openShell() async throws -> any ComputerShell {
@@ -500,6 +562,12 @@ extension ContainerComputer: ComputerRuntime {
             try await display.surface.send(input)
         })
     }
+}
+
+/// Keeps a container's `onEnd`, which is the main actor's, for its runtime, an actor of its own.
+@MainActor private final class ContainerEndReport {
+    var handler: ((ComputerRuntimeEnd) -> Void)?
+    nonisolated init() {}
 }
 
 struct ContainerKindBehavior: ComputerKindBehavior {
