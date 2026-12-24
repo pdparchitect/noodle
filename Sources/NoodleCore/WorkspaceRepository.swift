@@ -475,9 +475,7 @@ public struct WorkspaceRepository: Sendable {
         #endif
         if let launcherExecutableURL {
             #if os(Windows)
-            if messengerFiles.linkDestination(MessengerCLI.executableName) != launcherExecutableURL.path {
-                try messengerFiles.copy(from: launcherExecutableURL, named: MessengerCLI.executableName)
-            }
+            try copyMessenger(from: launcherExecutableURL, into: messengerFiles, of: agent.id)
             #else
             try messengerFiles.symlink(MessengerCLI.executableName, destination: launcherExecutableURL.path)
             #endif
@@ -495,6 +493,22 @@ public struct WorkspaceRepository: Sendable {
         guard previous != digest else { return false }
         try Data(digest.utf8).write(to: url, options: .atomic)
         return hadSkills
+    }
+
+    /// Gives a bot a copy of the app's messenger where it cannot have a link, as on Windows. Copying it at every sync took
+    /// most of a launch, so the size and date of the app's program and of the bot's copy are kept beside its workspace,
+    /// and it is copied again only when either differs: an update, or a copy the bot changed or deleted.
+    @discardableResult
+    func copyMessenger(from program: URL, into files: WorkspaceMailbox, of agentID: UUID) throws -> Bool {
+        let url = storage(for: agentID).package.appendingPathComponent("messenger.stamp")
+        let source = try WorkspaceMailbox(workspace: program.deletingLastPathComponent(), path: "").stamp(program.lastPathComponent)
+        if let source, let copy = files.stamp(MessengerCLI.executableName),
+           (try? String(contentsOf: url, encoding: .utf8)) == source + "\n" + copy { return false }
+        try files.copy(from: program, named: MessengerCLI.executableName)
+        if let source, let copy = files.stamp(MessengerCLI.executableName) {
+            try Data((source + "\n" + copy).utf8).write(to: url, options: .atomic)
+        }
+        return true
     }
 
     public func loadAgentBackstory(_ agent: AgentRecord) throws -> String {
