@@ -56,14 +56,16 @@ final class QUICListenerTests: XCTestCase {
         return (client, LinkCertificate.key(of: peer.takeUnretainedValue().certificate))
     }
 
-    private func open(_ client: OpaquePointer, _ bytes: Data, finish: Bool = true) -> OpaquePointer {
-        let stream = bytes.withUnsafeBytes { nq_client_open(client, $0.baseAddress, $0.count, finish ? 1 : 0) }!
+    /// Nil when the connection is closed already, as it can be by the time a refused client opens one.
+    private func open(_ client: OpaquePointer, _ bytes: Data, finish: Bool = true) -> OpaquePointer? {
+        guard let stream = bytes.withUnsafeBytes({ nq_client_open(client, $0.baseAddress, $0.count, finish ? 1 : 0) }) else { return nil }
         addTeardownBlock { nq_stream_release(stream) }
         return stream
     }
 
-    /// Everything until the server finishes; nil if the stream fails or goes quiet.
-    private func readAll(_ stream: OpaquePointer, timeout: Int32 = 5_000) -> Data? {
+    /// Everything until the server finishes; nil if the stream never opened, fails or goes quiet.
+    private func readAll(_ stream: OpaquePointer?, timeout: Int32 = 5_000) -> Data? {
+        guard let stream else { return nil }
         var data = Data(), buffer = [UInt8](repeating: 0, count: 65_536)
         while true {
             let count = nq_client_read(stream, &buffer, buffer.count, timeout)
@@ -161,7 +163,7 @@ final class QUICListenerTests: XCTestCase {
             .stream { stream in stream.onFrame { stream.send(request + Data(":".utf8) + $0) } }
         }
         let (client, _) = try connect(to: listener)
-        let channel = open(client, frame(Data("ch".utf8)) + frame(Data("x".utf8)), finish: false)
+        let channel = try XCTUnwrap(open(client, frame(Data("ch".utf8)) + frame(Data("x".utf8)), finish: false))
         var buffer = [UInt8](repeating: 0, count: 64)
         var received = Data()
         while received.count < 8 {
