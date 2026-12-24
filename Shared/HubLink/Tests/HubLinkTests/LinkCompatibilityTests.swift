@@ -314,6 +314,10 @@ final class LinkCompatibilityTests: XCTestCase {
 
         let draft = try decode(LinkBotDraft.self, #"{"name":"Alfred","provider":"codex"}"#)
         XCTAssertEqual(draft, LinkBotDraft(name: "Alfred", provider: "codex"))
+        XCTAssertNil(draft.hubPicksFace, "A device that does not say keeps the icon it sent")
+        var faceless = draft
+        faceless.hubPicksFace = true
+        XCTAssertEqual(try decode(LinkBotDraft.self, String(decoding: try LinkProtocol.encoder.encode(faceless), as: UTF8.self)), faceless)
 
         let file = try decode(LinkAttachment.self, #"{"id":"\#(id)","filename":"a.caf","mediaType":"audio/x-caf","byteCount":3}"#)
         XCTAssertNil(file.voice)

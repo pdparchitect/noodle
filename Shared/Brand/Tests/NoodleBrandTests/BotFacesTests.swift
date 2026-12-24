@@ -32,6 +32,22 @@ import Testing
         #expect(BotFaces.random(for: .feminine, avoiding: Set(women)).map { women.contains($0) } == true)
     }
 
+    @Test func facesForSeveralNamesSuitThemAndAreNeverSharedWhileAnyIsLeft() {
+        let men = BotFaces.all.filter { $0.presentation == .masculine }.map(\.imageData)
+        // All but two men are worn; a name nobody knows takes any face.
+        let faces = BotFaces.faces(for: ["Oscar", "Theo", "Ada", "Alfred"], avoiding: Set(men.dropFirst(2)))
+        #expect(Set(faces[0...1].compactMap { $0 }) == Set(men.prefix(2)))
+        #expect(faces[2].flatMap(BotFaces.face(for:))?.presentation == .feminine)
+        #expect(Set(faces.compactMap { $0 }).count == 4)
+        // Someone who knows the name says who it reads as.
+        let alfred = BotFaces.faces(for: ["Alfred"], avoiding: []) { $0 == "Alfred" ? .masculine : nil }
+        #expect(alfred[0].flatMap(BotFaces.face(for:))?.presentation == .masculine)
+        // More bots than faces: every one still gets one.
+        let crowd = BotFaces.faces(for: Array(repeating: "Alfred", count: BotFaces.all.count + 5), avoiding: [])
+        #expect(crowd.allSatisfy { $0 != nil })
+        #expect(Set(crowd.compactMap { $0 }).count == BotFaces.all.count)
+    }
+
     @Test func aChosenFaceStaysWhileItStillFitsTheName() {
         let woman = BotFaces.all.first { $0.presentation == .feminine }!.imageData
         #expect(BotFaces.fits(woman, presentation: .feminine))

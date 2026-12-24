@@ -5,6 +5,8 @@
 ### Changed
 
 - Bots keep tasks for what is still to be done, not for news. A task that waits on you is titled with the thing you need to do, such as “Pick a date for the offsite”, and its note says how and what happens next.
+- Bots the Hub keeps that still have the default sparkles icon and no picture, archived ones included, each get one of Noodle’s drawn faces, one that suits their name and that no other bot wears while any is left. It happens once, and everyone who talks to the bot sees the same face: a bot whose icon someone chose keeps it, and one whose face is taken off never gets another. Bots made in Noodle Terminal and imported ones get one too. A bot that runs on someone’s Mac gets its face there.
+
 ### Fixed
 
 - The Hub no longer stalls while several bots wait on Noodle Computer at once, as when a computer is being made and large files are copied to or from others.

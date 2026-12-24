@@ -459,7 +459,12 @@ final class NoodleStore {
             }
         }
         connectApprovals()
-        thisMac.onBotsEdited = { [weak self] in self?.reload() }
+        thisMac.onBotsEdited = { [weak self] in
+            guard let self else { return }
+            self.reload()
+            // One made in Noodle Terminal comes without an icon.
+            if self.connectsServices { self.giveFaces() }
+        }
         // A call from a bot here was answered, declined or missed on the owner's phone.
         thisMac.onCallStopped = { [weak self] in self?.stopRinging($0) }
         noodletAnnotations.present = { [weak self] capture in
@@ -1476,6 +1481,7 @@ final class NoodleStore {
             let contents = try runtime.importExport(from: bundle, repository: repository)
             reload()
             if agentsStarted { for agent in contents.bots { runtime.start(agent: agent, repository: repository) } }
+            if connectsServices { giveFaces() }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -1599,7 +1605,8 @@ final class NoodleStore {
                     named: name, harnessIdentifier: harnessIdentifier,
                     modelIdentifier: modelIdentifier, reasoningEffort: reasoningEffort,
                     publicDescription: publicDescription, avatarSymbolName: avatarSymbolName,
-                    avatarColorIndex: avatarColorIndex, avatarImageData: avatarImageData, backstory: backstory
+                    avatarColorIndex: avatarColorIndex, avatarImageData: avatarImageData, backstory: backstory,
+                    iconChosen: true
                 )
                 created = result
                 if !folders.isEmpty { try repository.updateAgentFolders(result.agent, folders: folders) }
@@ -2256,18 +2263,37 @@ final class NoodleStore {
     /// The face a new bot wears until one is chosen for it: `current` while that still suits the name,
     /// otherwise one no other bot wears. Names the generator made need no guess.
     func fittingFace(forBotNamed name: String, current: Data?) async -> Data? {
-        let presentation: BotFacePresentation?
-        if let known = BotNameGenerator.presentation(of: name) {
-            presentation = known
-        } else {
-            presentation = switch await voiceGuesser.presentation(forName: name) {
-            case .feminine: .feminine
-            case .masculine: .masculine
-            case nil: nil
-            }
-        }
+        let presentation = await voiceGuesser.facePresentation(ofName: name)
         return BotFaces.fitting(presentation, current: current, avoiding: Set(agents.compactMap(\.avatarImageData)))
     }
+
+    /// Gives each of this Mac's own bots that nobody chose an icon for a face, once. The copies of a Hub's bots get
+    /// theirs from that Hub; a bot this Mac runs and shares through a Hub shows people there the face it gets here.
+    /// Runs in the background, one round at a time so no two give the same face.
+    @discardableResult
+    func giveFaces() -> Task<Void, Never> {
+        let previous = givingFaces
+        let task = Task { [weak self] in
+            await previous?.value
+            guard let self else { return }
+            let guesser = self.voiceGuesser
+            // Asked of the mirrors, which know a bot of their Hub's from the moment they copy it.
+            let given = await self.repository.giveFaces(
+                where: { id in !self.hubMirrors.contains { $0.remoteAgentIDs.contains(id) } },
+                choosing: { await guesser.faces(for: $0, avoiding: $1) })
+            guard !given.isEmpty else { return }
+            for bot in given {
+                if let index = self.agents.firstIndex(where: { $0.id == bot.id }) {
+                    self.agents[index].avatarImageData = bot.avatarImageData
+                }
+            }
+            self.refreshAppShortcuts()
+            self.thisMac.hub?.bots.picturesChanged(of: given.map(\.id))
+        }
+        givingFaces = task
+        return task
+    }
+    @ObservationIgnored private var givingFaces: Task<Void, Never>?
 
     /// The card of the call in progress in a conversation. A Hub's card arrives once the call
     /// connects, so until then it is the newest call there still going.
@@ -3162,6 +3188,7 @@ final class NoodleStore {
         wakeObserver = runtime.reconcileOnWake(agents: { [weak self] in self?.agents ?? [] }, repository: repository)
         hubCheckInTask = Task { [hubs] in await hubs.stayConnected() }
         refreshHubMirrors()
+        if connectsServices { giveFaces() }
     }
 
     func stopMonitoring() {

@@ -1457,6 +1457,9 @@ public struct LinkBotDraft: Codable, Equatable, Sendable {
     public var voice: String?
     /// Whether it may make images with the Hub's image models.
     public var imageGeneration = false
+    /// Sent when making a bot without asking the person for its icon, which the Hub then picks where it can. Nil, as from a
+    /// device that asks or one from before this, keeps the icon as it is here. Read only when the bot is made.
+    public var hubPicksFace: Bool?
 
     public init(name: String, provider: String, profile: UUID? = nil, model: String? = nil, reasoningEffort: String? = nil,
                 publicDescription: String = "", backstory: String = "", avatarSymbolName: String? = nil,
@@ -1475,7 +1478,7 @@ public struct LinkBotDraft: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case name, provider, profile, model, reasoningEffort, publicDescription, backstory, avatarSymbolName, avatarColorIndex, avatarImageData,
-             avatarImageDigest, voice, imageGeneration
+             avatarImageDigest, voice, imageGeneration, hubPicksFace
     }
 
     public init(from decoder: Decoder) throws {
@@ -1493,6 +1496,7 @@ public struct LinkBotDraft: Codable, Equatable, Sendable {
         avatarImageDigest = try c.decodeIfPresent(String.self, forKey: .avatarImageDigest)
         voice = try c.decodeIfPresent(String.self, forKey: .voice)
         imageGeneration = try c.decode(.imageGeneration, or: false)
+        hubPicksFace = try c.decodeIfPresent(Bool.self, forKey: .hubPicksFace)
     }
 
     /// Puts the bot on `model` of `harness`. Its effort stays while that model offers it; otherwise it
