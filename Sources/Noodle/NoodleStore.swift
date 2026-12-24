@@ -2512,6 +2512,7 @@ final class NoodleStore {
             guard let self else { throw AgentApprovalError("Noodle is closing.") }
             return try await self.approvals.settle(id, of: agent, approve: approve)
         }
+        thisMac.approvalGranting = approvals.granting
     }
 
     func openConversation(for approval: AgentApproval, of agentID: UUID) {

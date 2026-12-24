@@ -135,6 +135,10 @@ enum LinkWireSamples {
                 approvals: approvals)
     }
 
+    static let grantingBot = LinkBot(id: id(0x02), conversationID: id(0x12), draft: minimalDraft, createdAt: date(), approvalGrants: [
+        LinkApprovalGrant(id: id(0x47), providerTitle: "Linear", tool: "save_issue", until: date(3600)),
+    ])
+
     static let minimalBot = LinkBot(id: id(0x02), conversationID: id(0x12), draft: minimalDraft, createdAt: date())
 
     static let sharedBot = LinkBot(id: id(0x03), conversationID: id(0x13),
@@ -320,6 +324,8 @@ enum LinkWireSamples {
             S.request("markRead", .markRead(LinkReadMark(conversationID: id(0x11), messageID: id(0x80)))),
             S.request("pin", .pin(LinkPin(conversationID: id(0x11), pinned: false))),
             S.request("decideApproval", .decideApproval(LinkApprovalDecision(botID: id(0x01), approvalID: id(0x43), approve: true))),
+            S.request("allowApprovals", .allowApprovals(LinkApprovalAllowance(botID: id(0x01), approvalID: id(0x43), seconds: 3600))),
+            S.request("stopApprovals", .stopApprovals(LinkApprovalStop(botID: id(0x01), grantID: id(0x47)))),
             S.request("setNotifications", .setNotifications(LinkNotificationsChange(conversationID: id(0x60), notifications: .muted))),
             S.request("setNotifications.default", .setNotifications(LinkNotificationsChange(conversationID: id(0x60),
                                                                                              notifications: .default))),
@@ -431,6 +437,7 @@ enum LinkWireSamples {
             S.response("bots", .bots([fullBot, minimalBot, sharedBot])),
             S.response("bot", .bot(fullBot)),
             S.response("bot.minimal", .bot(minimalBot)),
+            S.response("bot.approvalGrants", .bot(grantingBot)),
             S.response("groups", .groups([fullGroup, minimalGroup])),
             S.response("group", .group(fullGroup)),
             S.response("group.hosted", .group(hostedGroup)),

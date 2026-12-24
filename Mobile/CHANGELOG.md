@@ -6,6 +6,8 @@
 
 - In a patch’s review, comments made on it show under the lines they quote, whether sent or still waiting above the message field, and each file in the list shows how many it has, as on the Mac. An older comment shows once its message has loaded.
 - Comment… at the top of a patch’s review comments on the whole patch, and Mark Up in a file marks a part of what shows to comment on.
+- Approve a tool’s calls for a while from your phone, as on the Mac: in a held call, the **⋯** button beside Decline offers Approve for 15 Minutes, 1 Hour, 4 Hours or the Rest of Today. The bot’s waiting calls to that tool are approved, and new ones run without asking until then. The Approvals section shows each tool approved this way and until when, with **Stop**, also when no call waits. For bots that run in Noodle on your Mac or in Pion, once either is updated; bots a Hub runs still ask each time.
+- Decide several held calls at once: the **⋯** button beside the Approvals title, and the one in a held call, approve or decline every call listed, or one bot’s calls to one tool, and say how many. Only calls the list shows are decided, oldest first.
 
 ### Changed
 
@@ -23,6 +25,9 @@
 - In the review’s file list, tap Comment… and comment on the whole patch. In a file, tap Mark Up, drag a box over a few lines and comment on it: the picture shows the lines as you saw them, in light and dark appearance.
 - With VoiceOver, double-tap a line to pick it, and use its Comment action. On a Hub that hasn’t been updated to keep comments, lines can’t be picked and nothing says they can.
 - Have a bot hold a call for your approval, then choose a space that bot isn’t in. Check that Approvals doesn’t show the call but says “1 more in another space”, also when the space is empty, and that tapping it shows All with the call. In a space with the bot, the call shows as before.
+- With Noodle on your Mac or Pion updated, have one of its bots hold two calls to the same tool. Open one, tap **⋯** and choose Approve for 15 Minutes: both calls leave the list and Approvals shows the tool, until when and Stop. Have the bot call the tool again: it runs without asking. Tap Stop and have it call once more: the call waits for you.
+- Have bots hold three or more calls, two of them one bot’s to the same tool. In **⋯** beside Approvals, check that each choice says how many calls it covers, then choose Approve All: they leave the list. Decide one on the Mac while the menu is open: the rest still go through and no error shows.
+- In a space that hides some held calls, check that Approve All counts only those listed. For a bot a Noodle Hub runs, check that **⋯** offers no Approve for choices.
 
 ## [0.66.0] - 2026-12-23
 

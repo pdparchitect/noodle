@@ -613,6 +613,57 @@ final class HubHarnessChoiceTests: XCTestCase {
     }
 }
 
+/// The owner's phone, joined to this Mac as a Hub, approves a tool's calls by a bot here for a while, which this Mac's own
+/// Approvals then show, and stops it: over real QUIC on this Mac.
+@MainActor final class ThisMacHubApprovalTests: XCTestCase {
+    func testThePhoneApprovesForAWhileThroughThisMacsApprovals() async throws {
+        let f = try StoreFixture()
+        defer { f.cleanUp() }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodle-this-mac-approvals-\(UUID())")
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let desk = f.store.approvals, repository = f.repository
+        // No system notification, tool or bot runs here.
+        desk.onPending = { _, _ in }
+        desk.onDecided = { _, _ in }
+        desk.withdrawNotification = { _ in }
+        desk.decide = { approval, agent, approve in
+            try repository.claimApproval(agentID: agent.id, id: approval.id, approve: approve, by: "Ada")
+        }
+        f.store.thisMac.placement = .init(directory: root.appendingPathComponent("This Mac"), port: 0, router: nil,
+                                          localEndpoints: { [LinkEndpoint(host: "::1", port: $0)] })
+        await f.store.thisMac.setOn(true)
+        addTeardownBlock { await f.store.thisMac.setOn(false) }
+        let personal = try XCTUnwrap(f.store.thisMac.hub)
+        guard case .listening = personal.link.state else { throw XCTSkip("Could not listen: \(personal.link.state)") }
+        let phone = HubPairing(directory: root.appendingPathComponent("Phone"), deviceName: "iPhone")
+        await phone.join(try personal.link.invite(personal.owner).url().absoluteString)
+        XCTAssertNil(phone.error)
+        func bot() async throws -> LinkBot? {
+            guard case .bots(let bots) = try await phone.request(.bots) else { return nil }
+            return bots.first { $0.id == f.a.id }
+        }
+
+        let held = try repository.addApproval(AgentApprovalRequest(
+            agentID: f.a.id, conversationID: nil, provider: "linear", providerTitle: "Linear", tool: "save_issue", input: "{}", reason: "Files it"))
+        desk.reload(agent: f.a.id)
+        let before = try await bot()
+        XCTAssertEqual(before?.approvals.map(\.id), [held.id])
+        XCTAssertEqual(before?.approvalGrants, [])
+
+        let answer = try await phone.request(.allowApprovals(LinkApprovalAllowance(botID: f.a.id, approvalID: held.id, seconds: 3600)))
+        XCTAssertEqual(answer, .done)
+        let running = try await bot()
+        XCTAssertEqual(running?.approvals, [])
+        XCTAssertEqual(running?.approvalGrants?.map(\.tool), ["save_issue"])
+        let grant = try XCTUnwrap(desk.grant(of: f.a.id, provider: "linear", tool: "save_issue"), "This Mac's own menu shows it")
+
+        _ = try await phone.request(.stopApprovals(LinkApprovalStop(botID: f.a.id, grantID: grant.id)))
+        XCTAssertNil(desk.grant(of: f.a.id, provider: "linear", tool: "save_issue"))
+        let stopped = try await bot()
+        XCTAssertEqual(stopped?.approvalGrants, [])
+    }
+}
+
 /// The owner's phone, joined to this Mac as a Hub, shares a bot that runs here with people on a Noodle Hub this Mac
 /// joined: through Noodle, over real QUIC on this Mac.
 @MainActor final class ThisMacHubSharingTests: XCTestCase {

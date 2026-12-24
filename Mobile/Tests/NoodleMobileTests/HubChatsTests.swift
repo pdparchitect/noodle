@@ -88,6 +88,16 @@ private actor FakeHub {
     func setPicture(_ data: Data) { bot.draft.avatarImageData = data }
 
     func setStatus(_ status: String?) { bot.status = status }
+
+    /// Held calls the Hub refuses to decide, and the decisions it took, in order.
+    var failingApprovals: Set<UUID> = []
+    var decisions: [LinkApprovalDecision] = []
+    var allowances: [LinkApprovalAllowance] = []
+    func hold(_ approvals: [LinkApproval], failing: Set<UUID> = [], grants: [LinkApprovalGrant]? = nil) {
+        bot.approvals = approvals
+        bot.approvalGrants = grants
+        failingApprovals = failing
+    }
     func give(_ task: LinkTask) { bot.tasks.append(task) }
     func suspend(until date: Date?) { bot.suspendedUntil = date }
     func setArchived(_ archived: Bool) { bot.archivedAt = archived ? Date() : nil }
@@ -400,6 +410,22 @@ private actor FakeHub {
             guard files[id] != nil else { return .failure("No such file.") }
             previewFetches += 1
             return .picture(Self.preview)
+        case .success(.decideApproval(let decision)):
+            guard bot.approvals.contains(where: { $0.id == decision.approvalID }) else { return .failure("This approval was already decided.") }
+            guard !failingApprovals.contains(decision.approvalID) else { return .failure("The service is down.") }
+            decisions.append(decision)
+            bot.approvals.removeAll { $0.id == decision.approvalID }
+            return .done
+        case .success(.allowApprovals(let allowance)):
+            guard let held = bot.approvals.first(where: { $0.id == allowance.approvalID }) else { return .failure("This approval was already decided.") }
+            allowances.append(allowance)
+            bot.approvals.removeAll { $0.tool == held.tool }
+            bot.approvalGrants = [LinkApprovalGrant(id: UUID(), providerTitle: held.providerTitle, tool: held.tool,
+                                                    until: Date().addingTimeInterval(allowance.seconds))]
+            return .done
+        case .success(.stopApprovals(let stop)):
+            bot.approvalGrants?.removeAll { $0.id == stop.grantID }
+            return .done
         default:
             return .failure("Not in this test.")
         }
@@ -1069,6 +1095,101 @@ private actor RecordedSubscriptions: PushSubscriptions {
 
         #expect(LinkApproval.elsewhere(1) == "1 more in another space")
         #expect(LinkApproval.elsewhere(2) == "2 more in other spaces")
+    }
+
+    private func held(_ tool: String, at seconds: TimeInterval, title: String = "Linear") -> LinkApproval {
+        LinkApproval(id: UUID(), conversationID: UUID(), providerTitle: title, tool: tool, input: "{}", reason: "r",
+                     createdAt: Date(timeIntervalSince1970: 1_800_000_000 + seconds))
+    }
+
+    /// Approve All decides the calls it was given, oldest first, skips one decided elsewhere, and says once how many failed.
+    @Test func severalHeldCallsAreDecidedOldestFirst() async throws {
+        let hub = FakeHub()
+        let first = held("suspend", at: 1), gone = held("suspend", at: 2), failing = held("delete", at: 3), last = held("suspend", at: 4)
+        await hub.hold([last, failing, gone, first], failing: [failing.id])
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        try await chats.reload()
+        let entries = ApprovalEntry.listed(in: [chats])
+        #expect(entries.map(\.id) == [first.id, gone.id, failing.id, last.id])
+        #expect(ApprovalEntry.groups(entries).map { $0.map(\.id) } == [[first.id, gone.id, last.id], [failing.id]])
+
+        // Decided on the Mac meanwhile, and one held since, which nobody saw here.
+        let unseen = held("suspend", at: 5)
+        await hub.hold([last, failing, first, unseen], failing: [failing.id])
+        let problem = await ApprovalEntry.decideAll(entries.shuffled(), approve: true)
+        #expect(problem == "1 of 3 could not be approved: The service is down.")
+        let approved = await hub.decisions
+        #expect(approved.map(\.approvalID) == [first.id, last.id])
+        #expect(approved.allSatisfy { $0.approve })
+        #expect(Set(ApprovalEntry.listed(in: [chats]).map(\.id)) == [failing.id, unseen.id])
+
+        let declined = await ApprovalEntry.decideAll(ApprovalEntry.listed(in: [chats]).filter { $0.id == unseen.id }, approve: false)
+        #expect(declined == nil)
+        let decision = await hub.decisions.last, scout = await hub.bot
+        #expect(decision == LinkApprovalDecision(botID: scout.id, approvalID: unseen.id, approve: false))
+    }
+
+    /// Once a Hub cannot be reached, the rest of its calls are counted but not tried one by one.
+    @Test func aHubOutOfReachIsAskedOnce() async throws {
+        let hub = FakeHub()
+        await hub.hold([held("a", at: 1), held("b", at: 2), held("c", at: 3)])
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        try await chats.reload()
+        @MainActor final class Tries { var count = 0 }
+        let tries = Tries()
+        let problem = await ApprovalEntry.decideAll(ApprovalEntry.listed(in: [chats]), approve: false, isWaiting: { _ in true }, decide: { _ in
+            tries.count += 1
+            throw LinkError("The Hub did not answer in time.")
+        }, listAgain: { _ in false })
+        #expect(tries.count == 1)
+        #expect(problem == "3 of 3 could not be declined: The Hub did not answer in time.")
+    }
+
+    /// Calls to tools of two connections stay apart, and the menu says how many each choice decides.
+    @Test func severalHeldCallsAreNamedAsOnTheMac() async throws {
+        let hub = FakeHub()
+        await hub.hold([held("save_issue", at: 1), held("save_issue", at: 2, title: "Jira"), held("save_issue", at: 3)])
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        try await chats.reload()
+        let groups = ApprovalEntry.groups(ApprovalEntry.listed(in: [chats]))
+        #expect(groups.map(\.count) == [2, 1])
+        #expect(ApprovalSeveralItems.title(approve: true, count: 2, scope: groups[0][0].scope) == "Approve All 2 from Scout · save_issue")
+        #expect(ApprovalSeveralItems.title(approve: false, count: 3, scope: nil) == "Decline All 3")
+    }
+
+    /// Approving for a while names the call that waits, and what runs shows in the bot's spaces until it is stopped or ends.
+    @Test func aToolApprovedForAWhileShowsUntilStopped() async throws {
+        let hub = FakeHub()
+        let group = await hub.addGroup(named: "House", saying: "Hi all")
+        let call = held("save_issue", at: 1)
+        await hub.hold([call, held("save_issue", at: 2)], grants: [])
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        try await chats.reload()
+        let scout = try #require(chats.agents.first), house = try #require(chats.groups.first { $0.id == group.id })
+        #expect(scout.approvalGrants == [])
+        try await chats.allow(call, of: scout, for: .hour)
+        let allowances = await hub.allowances
+        #expect(allowances == [LinkApprovalAllowance(botID: scout.id, approvalID: call.id, seconds: 3600)])
+        #expect(ApprovalEntry.listed(in: [chats]).isEmpty)
+
+        func running(_ members: [CustomSpace.Member]?, now: Date = Date()) -> [String] {
+            let threads = members.map { HubChats.threads(in: CustomSpace(name: "Work", members: $0), of: [chats]).map { (chats: $0, thread: $1) } }
+            return ApprovalGrantEntry.running(in: [chats], threads: threads, now: now).map(\.grant.tool)
+        }
+        #expect(running(nil) == ["save_issue"])
+        #expect(running([chats.spaceMember(of: scout)]) == ["save_issue"])
+        #expect(running([chats.spaceMember(of: house)]) == ["save_issue"], "a group of the bot's")
+        #expect(running([]).isEmpty)
+        #expect(running(nil, now: Date().addingTimeInterval(3700)).isEmpty, "ended, though the Hub was not heard from since")
+
+        let grant = try #require(ApprovalGrantEntry.running(in: [chats], threads: nil).first)
+        try await chats.stopAllowing(grant.grant, of: grant.bot)
+        #expect(running(nil).isEmpty)
+        #expect(chats.agents.first?.approvalGrants == [])
     }
 
     /// The widgets offer each space's bots as the list orders them, with the Hub's pins in its space and a space's own

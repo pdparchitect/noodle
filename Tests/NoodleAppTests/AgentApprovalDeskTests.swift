@@ -86,6 +86,54 @@ import XCTest
         XCTAssertNil(desk.grants.matching(agent: oscar.id, provider: "workspace", tool: "suspend"))
     }
 
+    /// The owner's phone names a call that waits; the bot and tool approved are that call's. It lists what runs, is told of
+    /// each change, and stops it.
+    func testADeviceApprovesTheToolOfACallThatWaitsForAWhileAndStopsIt() async throws {
+        let (desk, log) = makeDesk()
+        let first = held("suspend", at: 1), other = held("delete", at: 2), second = held("suspend", at: 3)
+        desk.reload([oscar.id: [first, other, second]])
+        let granting = desk.granting
+        XCTAssertEqual(granting.running(oscar.id), [])
+        try await granting.allow(second.id, oscar.id, 90 * 60)
+        XCTAssertEqual(log.decided.map(\.id), [first.id, second.id])
+        XCTAssertEqual(desk.pending([oscar]).map(\.approval.id), [other.id])
+        let grant = try XCTUnwrap(granting.running(oscar.id)?.first)
+        XCTAssertEqual([grant.provider, grant.providerTitle, grant.tool, grant.grantedBy], ["workspace", "Workspace", "suspend", "Petko"])
+        XCTAssertEqual(grant.until.timeIntervalSinceNow, 90 * 60, accuracy: 60)
+        XCTAssertEqual(desk.grants.matching(agent: oscar.id, provider: "workspace", tool: "suspend")?.id, grant.id)
+        XCTAssertEqual(granting.running(nora.id), [])
+
+        var changed: [UUID] = []
+        desk.onAgentChanged = { changed.append($0) }
+        granting.stop(grant.id, nora.id)
+        XCTAssertEqual(granting.running(oscar.id)?.count, 1, "another bot's is left alone")
+        granting.stop(grant.id, oscar.id)
+        granting.stop(grant.id, oscar.id)
+        XCTAssertEqual(granting.running(oscar.id), [])
+        XCTAssertNil(desk.grants.matching(agent: oscar.id, provider: "workspace", tool: "suspend"))
+        XCTAssertEqual(changed, [oscar.id], "devices list the bot again, once")
+    }
+
+    func testADeviceApprovesNothingForAWhileWithoutACallThatWaits() async throws {
+        let (desk, log) = makeDesk()
+        let done = held("suspend", at: 1, state: .done), waiting = held("delete", at: 2)
+        desk.reload([oscar.id: [done, waiting]])
+        for (id, agent) in [(done.id, oscar.id), (UUID(), oscar.id), (waiting.id, nora.id), (waiting.id, UUID())] {
+            do {
+                try await desk.granting.allow(id, agent, 3600)
+                XCTFail("approved without a call that waits")
+            } catch {}
+        }
+        desk.canGrant = { _ in false }
+        XCTAssertNil(desk.granting.running(oscar.id), "a Hub holds this bot's calls")
+        do {
+            try await desk.granting.allow(waiting.id, oscar.id, 3600)
+            XCTFail("approved for a bot whose calls a Hub holds")
+        } catch {}
+        XCTAssertTrue(log.decided.isEmpty)
+        XCTAssertTrue(desk.activeGrants.isEmpty)
+    }
+
     /// A Hub holds the calls of a bot it runs, where this Mac's grants cannot run them.
     func testABotWhoseCallsAHubHoldsIsNotApprovedForAWhile() async throws {
         let (desk, log) = makeDesk()

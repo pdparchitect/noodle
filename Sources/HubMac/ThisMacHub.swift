@@ -38,6 +38,8 @@ import Observation
     @ObservationIgnored public var onCallStopped: ((_ id: UUID) -> Void)?
     /// Carries out the owner's decision, made on one of their devices, on a call a bot here holds.
     @ObservationIgnored public var decideApproval: ((_ approval: UUID, _ agent: UUID, _ approve: Bool) async throws -> AgentApproval)?
+    /// Approving a tool's calls by a bot here for a while, from the owner's devices. Nil for an app that holds no calls.
+    @ObservationIgnored public var approvalGranting: AgentApprovalGranting?
 
     @ObservationIgnored private let repository: WorkspaceRepository
     @ObservationIgnored private let runtime: AgentRuntimeCoordinator
@@ -141,6 +143,7 @@ import Observation
                 guard let decide = self?.decideApproval else { throw LinkError("Decide it on the Mac.") }
                 return try await decide(id, agent, approve)
             }
+            hub.bots.approvalGranting = approvalGranting
             self.hub = hub
             key = try? hub.link.key.x963.base64EncodedString()
             await hub.start()
