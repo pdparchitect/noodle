@@ -15,6 +15,21 @@ import Testing
     func confirm(_ launcher: ExternalLauncher, message: String, action: String) async -> Bool { asked.append("confirm " + action); return confirm }
 }
 
+/// Leaves its question open until told to answer yes.
+@MainActor private final class OpenPrompts: ExternalPrompting {
+    private(set) var questions = 0
+    private var asked: CheckedContinuation<Void, Never>?
+    private var answer: CheckedContinuation<Bool, Never>?
+    func untilAsked() async { if questions == 0 { await withCheckedContinuation { asked = $0 } } }
+    func sayYes() { answer?.resume(returning: true); answer = nil }
+    func approve(_ launcher: ExternalLauncher) async -> Bool { true }
+    func pick(_ launcher: ExternalLauncher, from items: [ExternalItem]) async -> UUID? { questions += 1; return items.first?.id }
+    func confirm(_ launcher: ExternalLauncher, message: String, action: String) async -> Bool {
+        questions += 1
+        return await withCheckedContinuation { answer = $0; asked?.resume(); asked = nil }
+    }
+}
+
 /// Answers yes, but only after a moment, as a person would.
 @MainActor private final class SlowPrompts: ExternalPrompting {
     var approvals = 0, questions = 0
@@ -136,14 +151,15 @@ private let codex = ExternalLauncher(key: "team:2DC432GLL2:com.openai.codex", na
         #expect(gate.grants.callers.count == 1)
     }
 
-    @Test func aCallerCannotStackQuestions() async throws {
-        let prompts = SlowPrompts(), gate = ExternalGate(url: nil, prompter: prompts)
+    @Test(.timeLimit(.minutes(1))) func aCallerCannotStackQuestions() async throws {
+        let prompts = OpenPrompts(), gate = ExternalGate(url: nil, prompter: prompts)
         gate.enabled = true
         let caller = try await gate.admit(claude)
         async let open = gate.confirm(for: caller.id, message: "Make one?", action: "Create")
         // The first question is still open: the second fails at once instead of piling up.
-        await Task.yield()
+        await prompts.untilAsked()
         await #expect(throws: ExternalToolsError.self) { try await gate.borrow(for: caller.id, from: [ExternalItem(id: UUID(), name: "A")]) }
+        prompts.sayYes()
         try await open
         #expect(prompts.questions == 1)
     }
