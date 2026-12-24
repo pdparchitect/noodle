@@ -173,19 +173,12 @@ struct AttachmentPreviewScreen: View {
         }
     }
 
-    /// Mark Up freezes what shows to drag a box on; its menu comments on the whole file. The one
-    /// annotation button in the apps: on the Mac annotating stays by keyboard shortcut only, which a
-    /// phone has no keyboard for.
     private var markUp: some View {
-        Menu {
-            Button("Comment…", systemImage: "text.bubble") {
-                snapshot = nil
-                saved = false
-                commenting = .attachment(item.attachment)
-            }
-        } label: {
-            Label("Mark Up", systemImage: snapshot == nil ? "pencil.tip.crop.circle" : "pencil.tip.crop.circle.fill")
-        } primaryAction: {
+        MarkUpMenu(isOn: snapshot != nil) {
+            snapshot = nil
+            saved = false
+            commenting = .attachment(item.attachment)
+        } toggle: {
             if snapshot != nil {
                 snapshot = nil
                 selection = nil
@@ -194,8 +187,6 @@ struct AttachmentPreviewScreen: View {
                 Task { snapshot = await still() }
             }
         }
-        .tint(snapshot == nil ? nil : .accentColor)
-        .accessibilityValue(snapshot == nil ? "Off" : "On")
     }
 
     /// A picture is marked on itself, as it shows before zooming, and a PDF on the page showing. Quick Look draws
@@ -222,6 +213,27 @@ struct AttachmentPreviewScreen: View {
             return await MarkUpStill.document(item.url, fitting: size.width > 0 ? size : CGSize(width: 1024, height: 1024),
                                               scale: displayScale)
         }
+    }
+}
+
+/// Mark Up freezes what shows to drag a box on; its menu comments on the whole file. The one
+/// annotation button in the apps: on the Mac annotating stays by keyboard shortcut only, which a
+/// phone has no keyboard for.
+struct MarkUpMenu: View {
+    let isOn: Bool
+    let comment: () -> Void
+    let toggle: () -> Void
+
+    var body: some View {
+        Menu {
+            Button("Comment…", systemImage: "text.bubble", action: comment)
+        } label: {
+            Label("Mark Up", systemImage: isOn ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
+        } primaryAction: {
+            toggle()
+        }
+        .tint(isOn ? Color.accentColor : nil)
+        .accessibilityValue(isOn ? "On" : "Off")
     }
 }
 
@@ -276,9 +288,14 @@ enum MarkUpStill {
 
     var currentIndex: Int? { quickLook?.currentPreviewItemIndex }
 
-    func snapshot() -> UIImage? {
-        guard let view, view.bounds.width > 0, view.bounds.height > 0 else { return nil }
-        return UIGraphicsImageRenderer(bounds: view.bounds).image { _ in
+    /// The view as it shows, or `part` of its bounds, on the screen's background where it has none of its own.
+    func snapshot(of part: CGRect? = nil) -> UIImage? {
+        guard let view else { return nil }
+        let part = part ?? view.bounds
+        guard part.width > 0, part.height > 0 else { return nil }
+        return UIGraphicsImageRenderer(bounds: part).image { context in
+            UIColor.systemBackground.resolvedColor(with: view.traitCollection).setFill()
+            context.fill(part)
             _ = view.drawHierarchy(in: view.bounds, afterScreenUpdates: false)
         }
     }

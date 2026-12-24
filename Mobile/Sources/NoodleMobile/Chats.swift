@@ -1784,6 +1784,13 @@ final class ChatsCacheFile: @unchecked Sendable {
         try? patchReviews.save(paths, attachment: attachment.id, in: conversation.conversationID)
     }
 
+    /// Comments on a file, sent or still waiting above the composer, as far back as the conversation has loaded.
+    func annotations(on attachment: LinkAttachment, in conversation: some HubConversation) -> [LinkAnnotation] {
+        let sent = messages(of: conversation).flatMap(\.attachments).compactMap(\.annotation)
+        let waiting = annotationDrafts.drafts(in: conversation.conversationID).map(\.annotation)
+        return (sent + waiting).filter { $0.sourceAttachmentID == attachment.id }
+    }
+
     /// The file on this phone if it is already downloaded.
     func downloadedFile(for attachment: LinkAttachment, in conversation: some HubConversation) -> URL? {
         let url = cachedFileURL(for: attachment, in: conversation.conversationID)
@@ -3898,7 +3905,8 @@ struct ChatView: View {
         .sheet(item: $forwarding) { ForwardSheet(request: $0, hubs: joinedHubs.isEmpty ? [chats] : joinedHubs).formSheetSizing() }
         .sheet(item: $reviewing) { request in
             PatchReviewScreen(request: request, viewed: chats.viewedPatchFiles(request.attachment, in: thread),
-                              annotating: annotating(in: thread)) {
+                              annotating: annotating(in: thread),
+                              notes: { chats.annotations(on: request.attachment, in: thread) }) {
                 chats.saveViewedPatchFiles($0, for: request.attachment, in: thread)
             }
         }

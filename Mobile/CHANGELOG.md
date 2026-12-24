@@ -2,12 +2,26 @@
 
 ## [Unreleased]
 
+### Added
+
+- In a patch’s review, comments made on it show under the lines they quote, whether sent or still waiting above the message field, and each file in the list shows how many it has, as on the Mac. An older comment shows once its message has loaded.
+- Comment… at the top of a patch’s review comments on the whole patch, and Mark Up in a file marks a part of what shows to comment on.
+
+### Changed
+
+- In a patch’s review, tap anywhere on a line to pick it for a comment, not only on its numbers; tap it again to let it go. To pick several, hold a line and drag up or down, or drag down the numbers as before. The list scrolls when you drag near its top or bottom, and a line at the bottom says how while nothing is picked.
+
 ### Fixed
 
 - Approvals follow the space shown, as tasks do: a space lists only the calls held in its own conversations, where it listed every bot’s. A line under them, such as “2 more in other spaces”, counts the rest and shows All when tapped, so none is missed. All still lists every one.
 
 ### What to Test
 
+- Ask a bot for a .patch file with a long change and open a file in its review. Tap a line’s code to pick it and tap it again to let it go. Swipe over the code: it scrolls and picks nothing. Hold a line until you feel a tap, then drag down to the bottom edge: the list scrolls and keeps picking until the end of that change, and Comment… and Copy show when you lift. Do the same upwards, and by dragging down the line numbers straight away.
+- Swipe back from the left edge over the line numbers, and pull the review down from the top of a file: both still work. Neither happens while you are dragging to pick lines.
+- Save a comment on some lines. Check that it shows under them and that the file shows 1 in the list, before and after you send the message. Comment on the same patch from the Mac and check that it shows here too.
+- In the review’s file list, tap Comment… and comment on the whole patch. In a file, tap Mark Up, drag a box over a few lines and comment on it: the picture shows the lines as you saw them, in light and dark appearance.
+- With VoiceOver, double-tap a line to pick it, and use its Comment action. On a Hub that hasn’t been updated to keep comments, lines can’t be picked and nothing says they can.
 - Have a bot hold a call for your approval, then choose a space that bot isn’t in. Check that Approvals doesn’t show the call but says “1 more in another space”, also when the space is empty, and that tapping it shows All with the call. In a space with the bot, the call shows as before.
 
 ## [0.66.0] - 2026-12-23

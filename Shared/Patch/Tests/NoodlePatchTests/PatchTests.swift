@@ -189,6 +189,12 @@ final class PatchTests: XCTestCase {
         XCTAssertEqual(removed, "README.md:1 (removed)\n-# Noodle")
         XCTAssertEqual(patch.place(of: removed)?.path, "README.md")
         XCTAssertNil(patch.place(of: "README.md:9\n+not in the patch"))
+
+        // Comments go by file, in the order they were made; one on the whole patch has no place in it.
+        let placed = patch.placed([(two, "Why both?"), (nil, "Looks good"), (removed, "Keep it"), (one, "Rename this")])
+        XCTAssertEqual(Set(placed.keys), ["Sources/Noodle/ChatView.swift", "README.md"])
+        XCTAssertEqual(placed["Sources/Noodle/ChatView.swift"]?.map(\.text), ["Why both?", "Rename this"])
+        XCTAssertEqual(placed["Sources/Noodle/ChatView.swift"]?.map(\.line), [2, 1])
     }
 
     func testPatchFilesAreToldByNameOrMediaType() {
