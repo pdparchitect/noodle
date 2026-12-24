@@ -1,4 +1,5 @@
 import Foundation
+import HubLink
 import Testing
 @testable import NoodleWindowsApp
 
@@ -27,6 +28,49 @@ struct DesktopSourceTests {
                     == manager.temporaryDirectory.standardizedFileURL)
             #expect(try Data(contentsOf: renamed) == Data([1, 2, 3]))
         }
+    }
+
+    /// New Bot's Harness list says where the bot runs, as the Mac's harness chooser: This PC's harnesses, then each
+    /// joined Hub's under its name, a Hub lending none left out. The chosen row gives the place the bot is made in.
+    @Test func harnessChoicesListThisPCThenEachHubAndSayWhereTheBotRuns() {
+        let claude = LinkHarness(provider: "claude-code", providerName: "Claude Code", profileName: nil)
+        let codex = LinkHarness(provider: "codex", providerName: "Codex", profileName: nil)
+        let work = LinkHarness(provider: "claude-code", providerName: "Claude Code", profile: UUID(), profileName: "Work")
+        let rows = BotEditor.harnessRows([("This PC", [claude, codex]), ("Empty Hub", []), ("Studio", [claude, work])])
+        #expect(rows.map(\.title) == ["This PC", "Claude Code", "Codex",
+                                      "Studio", "Claude Code (Default) · Studio", "Claude Code (Work) · Studio"])
+        #expect(rows.map(\.place) == [0, 0, 0, 2, 2, 2])
+        #expect(rows.map(\.harness) == [nil, 0, 1, nil, 0, 1])
+        // On this PC alone, or editing a bot where it is, the list has no headings.
+        let alone = BotEditor.harnessRows([("This PC", [claude, codex])])
+        #expect(alone.map(\.title) == ["Claude Code", "Codex"])
+        #expect(alone.map(\.harness) == [0, 1])
+        // With no harness on this PC, a Hub's harnesses are still offered under its name.
+        #expect(BotEditor.harnessRows([("This PC", []), ("Studio", [codex])]).map(\.title) == ["Studio", "Codex · Studio"])
+    }
+
+    /// A Hub whose plan allows only some models starts a new bot on the first of them, as the Mac and Mobile do, and its
+    /// Model list offers no Default, which would leave the bot on a model the plan may not allow.
+    @Test func aPlanThatRestrictsModelsStartsOnItsFirstModelAndOffersNoDefault() {
+        let models = [LinkModel(id: "gpt-5", name: "GPT-5"), LinkModel(id: "gpt-5-mini", name: "GPT-5 mini")]
+        let plan = LinkHarness(provider: "codex", providerName: "Codex", profileName: nil, models: models, restrictsModels: true)
+        let open = LinkHarness(provider: "claude-code", providerName: "Claude Code", profileName: nil, models: models)
+        var draft = LinkBotDraft(name: "Ada", provider: "")
+        BotEditor.take(plan, into: &draft)
+        #expect(draft.provider == "codex")
+        #expect(draft.model == "gpt-5")
+        #expect(BotEditor.modelChoices(on: plan).map(\.name) == ["GPT-5", "GPT-5 mini"])
+        BotEditor.take(open, into: &draft)
+        #expect(draft.provider == "claude-code")
+        #expect(draft.model == nil)
+        #expect(BotEditor.modelChoices(on: open).map(\.name) == ["Default", "GPT-5", "GPT-5 mini"])
+        #expect(BotEditor.modelChoices(on: open).map(\.id) == [nil, "gpt-5", "gpt-5-mini"])
+    }
+
+    /// Each symbol the icon picker offers looks different, so no two of its buttons show the same glyph.
+    @Test func everyBotSymbolHasItsOwnGlyph() {
+        let glyphs = LinkBotDraft.symbols.map(BotAvatar.glyph)
+        #expect(Set(glyphs).count == glyphs.count)
     }
 
     @Test func sharedDraftCanOnlyBeTakenOnceAndKeepsHubSeparate() throws {

@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import SwiftUI
 
 /// A name stamped one letter at a time: each letter drops onto the page, lands with a jolt that shakes the
@@ -146,3 +147,4 @@ extension StampedWordmark.Letter {
         self.init(width: width, shape: shape)
     }
 }
+#endif

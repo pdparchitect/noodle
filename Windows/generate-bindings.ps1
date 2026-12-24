@@ -57,11 +57,20 @@ $Include = @(
     "Microsoft.UI.Xaml.Controls.CheckBox"
     "Microsoft.UI.Xaml.Controls.ToggleSwitch"
     "Microsoft.UI.Xaml.Controls.Flyout"
+    "Microsoft.UI.Xaml.Controls.AutoSuggestBox"
+    "Microsoft.UI.Xaml.Controls.SelectorBar"
     "Microsoft.UI.Xaml.Controls.MenuFlyoutSubItem"
     "Microsoft.UI.Xaml.Automation.AutomationProperties"
     "Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer"
     "Microsoft.UI.Xaml.Media.MicaBackdrop"
     "Microsoft.UI.Xaml.Markup.XamlReader"
+    "Microsoft.UI.Xaml.Controls.GridView"
+    "Windows.Storage.StorageFile"
+    "Windows.Storage.StorageFolder"
+    "Windows.Graphics.Imaging.BitmapDecoder"
+    "Windows.Graphics.Imaging.BitmapEncoder"
+    "Windows.Graphics.Imaging.BitmapTransform"
+    "Windows.Graphics.Imaging.SoftwareBitmap"
 )
 
 New-Item -ItemType Directory -Force $Packages | Out-Null

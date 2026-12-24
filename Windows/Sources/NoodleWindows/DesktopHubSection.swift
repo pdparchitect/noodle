@@ -27,18 +27,6 @@ import WinUI
         root = Xaml.load("""
         <StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Spacing="4">
-          <Grid Padding="16,14" ColumnSpacing="16" CornerRadius="8"
-                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-            <StackPanel VerticalAlignment="Center" Spacing="4">
-              <TextBlock Text="Let my devices reach this PC" TextWrapping="Wrap" Style="{StaticResource BodyStrongTextBlockStyle}"/>
-              <TextBlock x:Name="Status" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}"
-                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-            </StackPanel>
-            <ToggleSwitch x:Name="Hosting" Grid.Column="1" VerticalAlignment="Center"
-                          AutomationProperties.Name="Let my devices reach this PC"/>
-          </Grid>
           <Grid x:Name="Actions" Margin="0,8,0,8" ColumnSpacing="8">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <Button x:Name="Manage" Content="Connection settings…"/>
@@ -47,9 +35,17 @@ import WinUI
           <StackPanel x:Name="Devices" Spacing="4"/>
         </StackPanel>
         """) as! StackPanel
-        toggle = Xaml.find(root, "Hosting")
+        // The switch alone, flush with the other rows' buttons, as the Mac shows one. Its template keeps 12 px after
+        // the switch for On and Off, which it does not show here.
+        toggle = Xaml.load("""
+        <ToggleSwitch xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" OnContent="" OffContent="" MinWidth="0"
+                      Margin="0,0,-12,0" HorizontalAlignment="Right" AutomationProperties.Name="Let my devices reach this PC"/>
+        """) as! ToggleSwitch
+        let card = SettingsPage.card("Let my devices reach this PC", icon: "E7F4", control: toggle)
+        root.children.insertAt(0, card)
+        status = Xaml.find(card, "Detail")
+        status.visibility = .visible
         actions = Xaml.find(root, "Actions")
-        status = Xaml.find(root, "Status")
         devices = Xaml.find(root, "Devices")
         toggle.toggled.addHandler { [weak self] _, _ in
             MainActor.assumeIsolated {
@@ -95,24 +91,12 @@ import WinUI
     }
 
     private func row(_ device: HubDevice, on service: HubLinkService) -> Grid {
-        let row = Xaml.load("""
-        <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Padding="16,12" ColumnSpacing="16" CornerRadius="8"
-              Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
-          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-          <StackPanel Spacing="2">
-            <TextBlock x:Name="DeviceName" TextWrapping="Wrap"/>
-            <TextBlock x:Name="Seen" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-          </StackPanel>
-          <Button x:Name="RemoveDevice" Grid.Column="1" Content="Remove" VerticalAlignment="Center"/>
-        </Grid>
-        """) as! Grid
-        (Xaml.find(row, "DeviceName") as TextBlock).text = device.name
-        let seen: TextBlock = Xaml.find(row, "Seen")
-        if service.isConnected(device) { seen.text = "Connected" }
-        else if let last = device.lastSeen { seen.text = "Last seen " + last.formatted(.relative(presentation: .named)) }
-        else { seen.text = "Joined " + device.paired.formatted(.relative(presentation: .named)) }
-        let remove: Button = Xaml.find(row, "RemoveDevice")
+        let seen: String
+        if service.isConnected(device) { seen = "Connected" }
+        else if let last = device.lastSeen { seen = "Last seen " + last.formatted(.relative(presentation: .named)) }
+        else { seen = "Joined " + device.paired.formatted(.relative(presentation: .named)) }
+        let remove = Button()
+        remove.content = "Remove"
         try? AutomationProperties.setName(remove, "Remove " + device.name)
         remove.click.addHandler { [weak self] _, _ in
             Task { @MainActor in
@@ -121,7 +105,7 @@ import WinUI
                 self.host.access.remove(device)
             }
         }
-        return row
+        return SettingsPage.card(device.name, seen, icon: "E8EA", control: remove)
     }
 
     private func pair() async {

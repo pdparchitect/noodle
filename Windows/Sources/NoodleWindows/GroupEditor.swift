@@ -3,9 +3,11 @@ import HubLink
 import WindowsFoundation
 import WinUI
 
-/// New Group and Edit Group: its name, what it is for, which of the Hub's bots are in it and which of them leads.
+/// New Group and Edit Group: its name, what it is for, which bots are in it and which of them leads. A new group also
+/// says where it is made, this PC or a joined Hub, as the Mac's New Group does, and offers that place's bots.
 @MainActor final class GroupEditor {
-    private let chats: any ConversationEditing
+    private let places: [CreationPlace]
+    private var place: Int
     private let group: LinkGroup?
     private let dialog: ContentDialog
     private let name: TextBox, about: TextBox, lead: ComboBox, problem: TextBlock
@@ -14,47 +16,66 @@ import WinUI
     /// The lead list's bots after None, as last filled.
     private var leads: [LinkBot] = []
     private var leadID: UUID?
+    /// The conversation's background, set once the group is saved.
+    private let background: BackgroundRow
+    private let root: UIElement
 
     /// Set while an editor is open.
     private static var isOpen = false
 
-    /// Opens the editor; nothing while one is already open, as for New Group asked for twice.
-    static func run(_ group: LinkGroup?, on chats: any ConversationEditing, over root: UIElement) async -> LinkGroup? {
-        guard !isOpen else { return nil }
+    /// Whether New Group can start: a group needs a bot, as the Mac's New Group waits for one.
+    static func canStart(in places: [CreationPlace]) -> Bool { places.contains { !$0.chats.bots.isEmpty } }
+
+    /// Opens the editor for `group` in its one place, or for a new group in any of `places`; nothing while one is
+    /// already open, as for New Group asked for twice. Returns the group as it was saved and where.
+    static func run(_ group: LinkGroup?, in places: [CreationPlace], over root: UIElement,
+                    pickPicture: @escaping () async -> URL?) async -> (group: LinkGroup, place: CreationPlace)? {
+        guard !isOpen, !places.isEmpty else { return nil }
         isOpen = true
         defer { isOpen = false }
-        return await GroupEditor(group, on: chats, over: root).run()
+        return await GroupEditor(group, in: places, over: root, pickPicture: pickPicture).run()
     }
 
-    private init(_ group: LinkGroup?, on chats: any ConversationEditing, over root: UIElement) {
-        self.chats = chats
+    private init(_ group: LinkGroup?, in places: [CreationPlace], over root: UIElement, pickPicture: @escaping () async -> URL?) {
+        self.places = places
         self.group = group
+        self.root = root
+        background = BackgroundRow(group.map { BackgroundChoice(.group($0), on: places[0].chats) } ?? .none, pickPicture: pickPicture)
+        // The first place with a bot to put in it, this PC first.
+        place = places.firstIndex { !$0.chats.bots.isEmpty } ?? 0
         leadID = group?.draft.leadID
         dialog = Dialog.load(Self.layout(title: group == nil ? "New Group" : "Edit Group", save: group == nil ? "Create" : "Save"), over: root)
         if let host = root as? FrameworkElement {
             let form: ScrollViewer = Xaml.find(dialog, "Form")
-            form.width = min(604, max(260, host.actualWidth - 128))
-            form.maxHeight = min(680, max(180, host.actualHeight - 224))
+            form.width = min(472, max(260, host.actualWidth - 96))
+            form.maxHeight = max(180, host.actualHeight - 200)
         }
         name = Xaml.find(dialog, "Name")
         about = Xaml.find(dialog, "About")
         lead = Xaml.find(dialog, "Lead")
         problem = Xaml.find(dialog, "Problem")
+        (Xaml.find(dialog, "BackgroundSlot") as Grid).children.append(background.button)
+        background.changed = { [weak self] in
+            guard let self else { return }
+            self.background.report(to: self.problem)
+            self.membersChanged()
+        }
         name.text = group?.draft.name ?? ""
         about.text = group?.draft.publicDescription ?? ""
-        let members: StackPanel = Xaml.find(dialog, "Members")
-        let chosen = Set(group?.draft.botIDs ?? [])
-        // Archived bots stay members but are not offered.
-        for bot in chats.bots where bot.archivedAt == nil || chosen.contains(bot.id) {
-            let box = CheckBox()
-            box.content = bot.draft.name
-            box.isChecked = chosen.contains(bot.id)
-            box.checked.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.membersChanged() } }
-            box.unchecked.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.membersChanged() } }
-            members.children.append(box)
-            boxes.append((bot, box))
+        let location: ComboBox = Xaml.find(dialog, "Location")
+        if places.count > 1 {
+            for shown in places { location.items.append(shown.name) }
+            location.selectedIndex = Int32(place)
+            location.visibility = .visible
+            location.selectionChanged.addHandler { [weak self] sender, _ in
+                MainActor.assumeIsolated {
+                    guard let self, let index = (sender as? ComboBox)?.selectedIndex, index >= 0, Int(index) != self.place else { return }
+                    self.place = Int(index)
+                    self.leadID = nil
+                    self.fillMembers()
+                }
+            }
         }
-        if boxes.isEmpty { (Xaml.find(dialog, "NoBots") as TextBlock).visibility = .visible }
         name.textChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.membersChanged() } }
         lead.selectionChanged.addHandler { [weak self] _, _ in
             MainActor.assumeIsolated {
@@ -63,6 +84,25 @@ import WinUI
                 self.leadID = index > 0 && index <= self.leads.count ? self.leads[index - 1].id : nil
             }
         }
+        fillMembers()
+    }
+
+    /// The place's bots, each with its box; archived bots stay members but are not offered.
+    private func fillMembers() {
+        let members: StackPanel = Xaml.find(dialog, "Members")
+        members.children.clear()
+        boxes = []
+        let chosen = Set(group?.draft.botIDs ?? [])
+        for bot in places[place].chats.bots where bot.archivedAt == nil || chosen.contains(bot.id) {
+            let box = CheckBox()
+            box.content = bot.draft.name
+            box.isChecked = chosen.contains(bot.id)
+            box.checked.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.membersChanged() } }
+            box.unchecked.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.membersChanged() } }
+            members.children.append(box)
+            boxes.append((bot, box))
+        }
+        (Xaml.find(dialog, "NoBots") as TextBlock).visibility = boxes.isEmpty ? .visible : .collapsed
         membersChanged()
     }
 
@@ -82,10 +122,13 @@ import WinUI
         lead.selectedIndex = Int32(chosen.firstIndex { $0.id == kept }.map { $0 + 1 } ?? 0)
         leadID = kept
         dialog.isPrimaryButtonEnabled = !name.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !chosen.isEmpty
+            && !background.isPreparing
     }
 
-    private func run() async -> LinkGroup? {
+    private func run() async -> (group: LinkGroup, place: CreationPlace)? {
+        defer { background.finish() }
         while await Dialog.show(dialog) == .primary {
+            let chats = places[place].chats
             var draft = group?.draft ?? LinkGroupDraft(name: "", botIDs: [])
             draft.name = name.text.trimmingCharacters(in: .whitespacesAndNewlines)
             draft.publicDescription = about.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -94,9 +137,12 @@ import WinUI
             do {
                 if let group {
                     try await chats.updateGroup(group, to: draft)
-                    return chats.groups.first { $0.id == group.id }
+                    await background.apply(to: .group(group), on: chats, over: root)
+                    return chats.groups.first { $0.id == group.id }.map { ($0, places[place]) }
                 }
-                return try await chats.createGroup(draft)
+                let made = try await chats.createGroup(draft)
+                await background.apply(to: .group(made), on: chats, over: root)
+                return (made, places[place])
             } catch {
                 problem.text = error.localizedDescription
                 problem.visibility = .visible
@@ -111,12 +157,10 @@ import WinUI
                        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                        Style="{StaticResource DefaultContentDialogStyle}" Title="\(title)"
                        PrimaryButtonText="\(save)" CloseButtonText="Cancel" DefaultButton="Primary">
-          <ContentDialog.Resources>
-            <x:Double x:Key="ContentDialogMaxWidth">680</x:Double>
-          </ContentDialog.Resources>
           <ScrollViewer x:Name="Form" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
                         HorizontalContentAlignment="Stretch">
             <StackPanel Spacing="16" Padding="0,4,12,4">
+              <ComboBox x:Name="Location" Header="Location" HorizontalAlignment="Stretch" Visibility="Collapsed"/>
               <TextBox x:Name="Name" Header="Name" PlaceholderText="Group name"/>
               <TextBox x:Name="About" Header="Description" PlaceholderText="What this group is for"/>
               <StackPanel Spacing="8" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="14" CornerRadius="8">
@@ -130,6 +174,7 @@ import WinUI
                 <TextBlock Text="The lead hears your messages first and can add or remove bots." TextWrapping="Wrap"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}"/>
               </StackPanel>
+              <Grid x:Name="BackgroundSlot"/>
               <TextBlock x:Name="Problem" TextWrapping="Wrap" Visibility="Collapsed"
                          Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
             </StackPanel>

@@ -24,6 +24,8 @@ import ProductIdentity
     private var running: Task<Void, Never>?
     private var changeScheduled = false
     private var downloads: [UUID: Task<URL, Error>] = [:]
+    /// Background pictures being fetched, by the name each is kept under.
+    private var fetchingBackgrounds: Set<String> = []
 
     private static let log = ProductLog(.app, .link)
 
@@ -36,6 +38,9 @@ import ProductIdentity
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("AppData/Local", isDirectory: true))
             .appendingPathComponent("Noodle", isDirectory: true)
     }
+
+    /// The small copies of Hubs' background pictures, each under its Hub's own name for it, which changes with the picture.
+    static var backgroundsFolder: URL { folder.appendingPathComponent("Backgrounds", isDirectory: true) }
 
     /// Each Hub's folder and this PC's key for it, readable only under the person's profile.
     static var directory: URL { folder.appendingPathComponent("Hubs", isDirectory: true) }
@@ -250,9 +255,35 @@ import ProductIdentity
         return ShownChat(id: id, title: thread.name, detail: detail, status: status,
                          unavailable: chats.composerUnavailableReason(for: thread), messages: messages,
                          hasEarlier: chats.hasEarlier(thread), isWorking: working, canStop: thread.bot.map(chats.canStop) ?? false,
-                         unreachable: unreachable(chats), background: thread.background?.preset,
+                         unreachable: unreachable(chats), background: background(of: thread, on: chats),
                          isOwnBot: thread.bot.map { $0.owner == nil } ?? false,
                          loadingHistory: !chats.isLoaded && chats.error == nil)
+    }
+
+    /// The conversation's gradient, or its picture once it is here: one not here yet is fetched, as a phone fetches it,
+    /// and shown when it arrives.
+    private func background(of thread: HubThread, on chats: HubChats) -> ShownBackground? {
+        let picture = chats.backgroundPicture(of: thread)
+        if picture == nil, let kept = thread.background, let media = kept.media, let name = kept.compactFilename,
+           name.hasSuffix(".jpg"), !fetchingBackgrounds.contains(name) {
+            fetchingBackgrounds.insert(name)
+            let target = Self.backgroundsFolder.appendingPathComponent(name)
+            Task { @MainActor [weak self] in
+                let staging = Self.backgroundsFolder.appendingPathComponent(".\(Foundation.UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: staging) }
+                do {
+                    try FileManager.default.createDirectory(at: Self.backgroundsFolder, withIntermediateDirectories: true)
+                    try await chats.pairing.downloadBackground(media, of: thread.conversationID, compact: true, to: staging)
+                    try FileManager.default.moveItem(at: staging, to: target)
+                    self?.scheduleChange()
+                } catch {
+                    Self.log.error("A background could not be fetched: \(error.localizedDescription, privacy: .public)")
+                }
+                // Tried again when the conversation is next drawn.
+                self?.fetchingBackgrounds.remove(name)
+            }
+        }
+        return ShownBackground(thread.background, picture: picture)
     }
 
     /// While a Hub that answered before does not, what HubTroubleshooting suggests, in words for a PC.
@@ -400,12 +431,6 @@ import ProductIdentity
         try await row.chats.forward(file, of: message, saying: words, to: to.thread, in: to.chats)
     }
 
-    /// A picture as the background of its own conversation, where the Hub keeps pictures.
-    func useAsBackground(_ attachment: ShownAttachment, in id: String) async throws {
-        guard let row = row(id) else { return }
-        try await row.chats.setBackground(file: try await file(of: attachment, in: id), for: row.thread)
-    }
-
     /// A picture as the icon of the bot whose conversation it is in.
     func useAsIcon(_ attachment: ShownAttachment, in id: String) async throws {
         guard let row = row(id), let bot = row.thread.bot else { return }
@@ -415,11 +440,6 @@ import ProductIdentity
         draft.avatarImageData = data
         draft.avatarImageDigest = nil
         try await row.chats.update(bot, to: draft)
-    }
-
-    func setBackground(preset: String?, in id: String) async throws {
-        guard let row = row(id) else { return }
-        try await row.chats.setBackground(preset: preset, for: row.thread)
     }
 
     func mentions(in id: String) -> [MentionCandidate] {

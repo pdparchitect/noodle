@@ -6,9 +6,19 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- On Windows, conversations have backgrounds as on the Mac, drawn the Windows way: one of Noodle’s gradients or a picture behind the messages, under a light or dark wash, with the conversation’s name and each message on an acrylic card so words stay clear; a background that arrives or goes away keeps your place in the conversation. Choose one under Conversation Background in New Bot, Edit Bot, New Group and Edit Group, or with Change Background…, which now also takes a picture, turned upright and made at most 2560 pixels on its longer side; right-click a picture in a conversation on this PC or a Hub for Use as Background. Hub conversations show their pictures too.
+
+### Changed
+
+- On Windows, New Bot and its settings look and work as on the Mac: the harness also says where the bot runs, this PC or a joined Hub, with no separate Location step; the editor has General and Harness tabs, a suggested name and an icon picker under the bot’s picture. New Group chooses where it is made inside its editor, and waits for a bot. The sidebar has a full-width search box with one Create button beside it, Harness settings keep Check Again at the bottom, and Let my devices reach this PC lines up with the other Hub settings.
+
 ### Fixed
 
 - On Windows, a suspended bot on this PC takes no new turn until it is unsuspended, and its conversation and groups show it paused in grey with Unsuspend, as on the Mac, instead of a warning with Sign in… and Retry when its harness also needs a sign-in.
+- On Windows, a new bot on a Hub whose plan allows only some models starts on the first of them, and its Model list offers no Default, as on the Mac and Mobile, instead of running on the harness’s own default, which the plan may not allow.
+- On Windows, a bot with the Sparkles or Magic Wand icon shows its own symbol instead of the star.
 - On Windows, files sent without any words to a bot or group on this PC are sent, as “Sent 2 attachments” like on the Mac, instead of failing with “Enter a name.” under the conversation’s name.
 
 ## [0.112.0] - 2026-12-23

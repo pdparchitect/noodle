@@ -68,12 +68,16 @@ extension WorkspaceRepository {
         return try setBackground(conversationID: conversationID ?? attachment.conversationID, imageData: Data(contentsOf: url))
     }
 
-    /// A picture background is kept as a JPEG; where pictures cannot be redrawn, only presets are.
+    /// A picture background is kept as a JPEG. Where pictures cannot be redrawn, the app makes the JPEG, as Noodle for
+    /// Windows does with its own imaging, and it is kept as it comes; any other picture is refused.
     private static func backgroundJPEG(_ imageData: Data) throws -> Data {
         #if canImport(AVFoundation)
         return try BackgroundMedia.jpegData(from: imageData)
         #else
-        throw ConversationBackgroundError.invalidImage
+        guard imageData.count <= 50 * 1024 * 1024, Pictures.mediaType(of: imageData) == "image/jpeg" else {
+            throw ConversationBackgroundError.invalidImage
+        }
+        return imageData
         #endif
     }
 

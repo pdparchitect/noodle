@@ -13,9 +13,22 @@ import NoodleCore
     func update(_ bot: LinkBot, to draft: LinkBotDraft) async throws
     func createGroup(_ draft: LinkGroupDraft) async throws -> LinkGroup
     func updateGroup(_ group: LinkGroup, to draft: LinkGroupDraft) async throws
+    /// One of Noodle's gradients by name, or none, as the conversation's background.
+    func setBackground(preset: String?, for thread: HubThread) async throws
+    /// A JPEG made on this PC as the conversation's background.
+    func setBackground(file: URL, for thread: HubThread) async throws
+    /// Where the conversation's background picture is on this PC, once it is here: nil for none, or a video or shader.
+    func backgroundPicture(of thread: HubThread) -> URL?
 }
 
-extension HubChats: ConversationEditing {}
+extension HubChats: ConversationEditing {
+    /// The small copy of the picture, once HubSource fetched it: a still picture's, or a dynamic one's first.
+    func backgroundPicture(of thread: HubThread) -> URL? {
+        guard let name = thread.background?.compactFilename, name.hasSuffix(".jpg") else { return nil }
+        let url = HubSource.backgroundsFolder.appendingPathComponent(name)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+}
 
 /// What a person does in a conversation on this PC, through the runtime the app runs, as the Mac's store does it.
 @MainActor protocol ConversationActions {

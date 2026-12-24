@@ -210,8 +210,8 @@ struct ShownChat: Equatable {
     let canStop: Bool
     /// Why the conversation's Hub cannot be reached, with what to try, while it cannot.
     var unreachable: Unreachable? = nil
-    /// The gradient behind the conversation, by its name, if it has one.
-    var background: String? = nil
+    /// What is drawn behind the conversation, if anything.
+    var background: ShownBackground? = nil
     /// Whether it is the person's own bot, whose icon a picture can become.
     var isOwnBot: Bool = false
     /// Why its bot, or bots of the group, don't answer for now, while one does not.

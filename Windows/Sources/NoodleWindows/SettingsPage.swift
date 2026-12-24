@@ -8,7 +8,10 @@ import WinUI
 
 /// Settings pages in the window beside the conversation sidebar.
 @MainActor final class SettingsPage {
-    let root: ScrollViewer
+    /// The page, scrolling, over a bar pinned to its bottom while a page has one, as Harness's Check Again.
+    let root: Grid
+    private let scroller: ScrollViewer
+    private let footer: Grid
     private enum Page: String, CaseIterable {
         case general = "General"
         case conversation = "Conversation"
@@ -68,8 +71,20 @@ import WinUI
         self.work = work
         self.over = over
         self.pickPicture = pickPicture
-        root = Xaml.page()
-        content = Xaml.find(root, "Content")
+        scroller = Xaml.page()
+        content = Xaml.find(scroller, "Content")
+        root = Xaml.load("""
+        <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+          <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <Grid x:Name="Footer" Grid.Row="1" Visibility="Collapsed" Padding="24,12" BorderThickness="0,1,0,0"
+                BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="880"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          </Grid>
+        </Grid>
+        """) as! Grid
+        footer = Xaml.find(root, "Footer")
+        root.children.append(scroller)
     }
 
     func overview() { navigate(to: nil) }
@@ -79,6 +94,8 @@ import WinUI
         desktopHub = nil
         cards = nil
         content.children.clear()
+        footer.children.clear()
+        footer.visibility = .collapsed
         guard let page else {
             heading("Settings", style: "TitleTextBlockStyle")
             for destination in Page.allCases {
@@ -131,11 +148,11 @@ import WinUI
         case .tools: tools()
         case .keybindings: shortcuts()
         case .permissions:
-            content.children.append(card("Notifications", "Choose how Windows shows alerts for new replies.",
+            content.children.append(Self.card("Notifications", "Choose how Windows shows alerts for new replies.",
                 icon: "EA8F", control: button("Open Settings") { Browser.openNotificationSettings() }))
         case .companions: companions()
         case .update:
-            content.children.append(card("Noodle for Windows", "Download the latest ZIP and replace the app folder. Your conversations stay on this PC.",
+            content.children.append(Self.card("Noodle for Windows", "Download the latest ZIP and replace the app folder. Your conversations stay on this PC.",
                 icon: "E895", control: button("Latest release") {
                     Browser.open(URL(string: "https://github.com/pdparchitect/noodle/releases/latest")!)
                 }))
@@ -146,7 +163,7 @@ import WinUI
     private func navigate(to page: Page?) {
         self.page = page
         show()
-        _ = try? root.changeView(nil, 0, nil)
+        _ = try? scroller.changeView(nil, 0, nil)
         if let back = backButton {
             _ = try? back.focus(.programmatic)
         } else if let first = content.children.getAt(1) as? Button {
@@ -155,7 +172,7 @@ import WinUI
     }
 
     /// Use the same card and alignment for native toggles, pickers and action buttons.
-    private func card(_ title: String, _ detail: String = "", icon: String? = nil, control: FrameworkElement? = nil) -> Grid {
+    static func card(_ title: String, _ detail: String = "", icon: String? = nil, control: FrameworkElement? = nil) -> Grid {
         let row = Xaml.load("""
         <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
               xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Padding="16,12" MinHeight="60" CornerRadius="8"
@@ -276,7 +293,7 @@ import WinUI
                 if let control = sender as? ToggleSwitch { save(control.isOn) }
             }
         }
-        content.children.append(card(label, control: control))
+        content.children.append(Self.card(label, control: control))
     }
 
     private func picker<Value: Equatable>(_ label: String, choices: [Value], current: Value,
@@ -293,7 +310,7 @@ import WinUI
                 save(choices[Int(box.selectedIndex)])
             }
         }
-        content.children.append(card(label, control: box))
+        content.children.append(Self.card(label, control: box))
     }
 
     private func chat() {
@@ -367,7 +384,7 @@ import WinUI
         collect(runtime, place: "This PC")
         for chats in hubs.hubs.chats { collect(chats, place: chats.hubName) }
         guard !overrides.isEmpty else {
-            content.children.append(card("Every group uses the default", "Change notifications on a group’s profile to set an exception.", icon: "EA8F"))
+            content.children.append(Self.card("Every group uses the default", "Change notifications on a group’s profile to set an exception.", icon: "EA8F"))
             return
         }
         let sorted = overrides.sorted { $0.group.draft.name.localizedStandardCompare($1.group.draft.name) == .orderedAscending }
@@ -409,7 +426,7 @@ import WinUI
             return !groups
         }
         if matching.isEmpty {
-            content.children.append(card(groups ? "No groups yet" : "No bots yet",
+            content.children.append(Self.card(groups ? "No groups yet" : "No bots yet",
                 groups ? "Create a group to chat with several bots together." : "Create a bot to start a conversation.",
                 icon: groups ? "E902" : "E99A"))
         }
@@ -417,7 +434,7 @@ import WinUI
             let location = DesktopSource.isLocal(row.id) ? "This PC" : (hubs.row(row.id)?.chats.hubName ?? "Hub")
             let open = button("Open") { [weak self] in self?.opened?(row.id) }
             guard row.isOwned else {
-                content.children.append(card(row.title, location, control: open))
+                content.children.append(Self.card(row.title, location, control: open))
                 continue
             }
             let archived = ToggleSwitch()
@@ -436,7 +453,7 @@ import WinUI
                     }
                 }
             }
-            content.children.append(card(row.title, location, control: actions([archived, open])))
+            content.children.append(Self.card(row.title, location, control: actions([archived, open])))
         }
     }
 
@@ -453,7 +470,7 @@ import WinUI
                 """) as! Grid
                 keys.children.append(label)
             }
-            content.children.append(card(name, control: keys))
+            content.children.append(Self.card(name, control: keys))
         }
         heading("Conversations")
         for item in Shortcuts.offered {
@@ -474,15 +491,16 @@ import WinUI
             ("Computer", "E7F8", "Give bots desktops and terminals for working with files."),
             ("Browser", "E774", "Give bots persistent browsers for websites and signed-in accounts.")
         ] {
-            content.children.append(card("Noodle \(name)", detail + " Available on Mac.", icon: icon,
+            content.children.append(Self.card("Noodle \(name)", detail + " Available on Mac.", icon: icon,
                 control: button("View project") { Browser.open(URL(string: project + name)!) }))
         }
-        content.children.append(card("Noodle Mobile", "Chat with bots on your Hub from iPhone and iPad. Requires iOS 26 or later.",
+        content.children.append(Self.card("Noodle Mobile", "Chat with bots on your Hub from iPhone and iPad. Requires iOS 26 or later.",
             icon: "E8EA", control: button("Join Beta") { Browser.open(URL(string: "https://testflight.apple.com/join/wYKkNSP9")!) }))
     }
 
     private func harnessSettings() {
-        let cards = HarnessCards(runtime: runtime)
+        footer.visibility = .visible
+        let cards = HarnessCards(runtime: runtime, footerIn: footer)
         self.cards = cards
         content.children.append(cards.root)
         Task { @MainActor [runtime] in await runtime.checkHarnesses() }
@@ -556,12 +574,12 @@ import WinUI
                 if connection.signedIn { commands.insert((login, signIn), at: 0) }
                 else { controls.append(button(login, signIn)) }
                 controls.append(menu("Manage \(connection.draft.name)", commands))
-                list.children.append(card(connection.draft.name, detail, icon: "E90F", control: actions(controls)))
+                list.children.append(Self.card(connection.draft.name, detail, icon: "E90F", control: actions(controls)))
             }
             if loading > 0 {
                 list.children.append(Self.text("Checking connections…"))
             } else if entries.isEmpty {
-                list.children.append(card("No connections yet", "Add a tool, then choose which bots can use it from their profiles.", icon: "E90F"))
+                list.children.append(Self.card("No connections yet", "Add a tool, then choose which bots can use it from their profiles.", icon: "E90F"))
             }
             for error in errors { list.children.append(Self.text(error)) }
         }
@@ -601,11 +619,11 @@ import WinUI
                 controls.append(button("Pair Another Device…") { [weak self] in await self?.pair(on: chats) })
             }
             controls.append(menu("Manage \(chats.hubName)", commands))
-            content.children.append(card(chats.hubName, detail, icon: "E968", control: actions(controls)))
+            content.children.append(Self.card(chats.hubName, detail, icon: "E968", control: actions(controls)))
             if status?.isAdmin == true { people(chats) }
         }
         heading(hubs.hasHubs ? "Join Another Hub" : "Noodle Hubs")
-        content.children.append(card("Join with an invitation", "Paste a link shared by the Hub owner.", icon: "E71B",
+        content.children.append(Self.card("Join with an invitation", "Paste a link shared by the Hub owner.", icon: "E71B",
             control: button("Join Hub…") { [weak self] in await self?.join() }))
     }
 
@@ -702,7 +720,7 @@ import WinUI
                         show()
                     })
                 }
-                list.children.append(card(words, icon: "E77B", control: actions(controls)))
+                list.children.append(Self.card(words, icon: "E77B", control: actions(controls)))
             }
         }
     }
