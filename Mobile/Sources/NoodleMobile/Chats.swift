@@ -3970,7 +3970,7 @@ struct ChatView: View {
                                   .filter { $0.liveKind == .noodlet },
                               playing: attachment, requested: watchingAt)
             } else {
-                LiveSurfaceScreen(chats: chats, thread: thread, attachment: attachment)
+                LiveSurfaceScreen(chats: chats, thread: thread, attachment: attachment, annotating: annotating(in: thread))
             }
         }
         return withComments(presenting, in: thread)

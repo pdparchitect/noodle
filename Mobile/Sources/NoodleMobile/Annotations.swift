@@ -99,6 +99,13 @@ enum AnnotationNotes {
                                      width: box.width / image.width, height: box.height / image.height)
     }
 
+    /// A region marked on `part` of a picture, as the same region of the whole picture. A part counts from the top-left
+    /// corner, from 0 to 1; a region from the bottom-left.
+    static func region(_ region: LinkAnnotation.Region, onPart part: CGRect) -> LinkAnnotation.Region {
+        LinkAnnotation.Region(x: part.minX + region.x * part.width, y: 1 - part.maxY + region.y * part.height,
+                              width: region.width * part.width, height: region.height * part.height)
+    }
+
     /// The part of a picture of `size` pixels to show around a region in the comment sheet, top-left origin:
     /// the region with room around it, so it reads in its place.
     static func focus(on region: LinkAnnotation.Region, in size: CGSize) -> CGRect {

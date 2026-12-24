@@ -288,6 +288,22 @@ public enum SurfaceSamples {
         return status == noErr ? format : nil
     }
 
+    /// A key frame on its own as a picture, such as for a still of what a live view shows.
+    public static func picture(_ packet: SurfacePacket) -> CGImage? {
+        guard packet.keyFrame, let format = format(packet), let sample = sample(packet, format: format) else { return nil }
+        var session: VTDecompressionSession?
+        guard VTDecompressionSessionCreate(allocator: nil, formatDescription: format, decoderSpecification: nil, imageBufferAttributes: nil,
+                                           outputCallback: nil, decompressionSessionOut: &session) == noErr, let session else { return nil }
+        defer { VTDecompressionSessionInvalidate(session) }
+        var picture: CGImage?
+        // Without the asynchronous flag the frame is decoded before this returns.
+        VTDecompressionSessionDecodeFrame(session, sampleBuffer: sample, flags: [], infoFlagsOut: nil) { status, _, buffer, _, _ in
+            if status == noErr, let buffer { VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &picture) }
+        }
+        VTDecompressionSessionWaitForAsynchronousFrames(session)
+        return picture
+    }
+
     public static func sample(_ packet: SurfacePacket, format: CMVideoFormatDescription) -> CMSampleBuffer? {
         var block: CMBlockBuffer?
         let length = packet.sample.count

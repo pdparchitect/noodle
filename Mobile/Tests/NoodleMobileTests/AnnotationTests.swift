@@ -53,6 +53,21 @@ import UIKit
         #expect(AnnotationNotes.focus(on: region, in: CGSize(width: 400, height: 400)) == CGRect(x: 144, y: 244, width: 212, height: 156))
     }
 
+    /// A box drawn on the part of a live view in sight is the same box on the whole of it, which the bot gets.
+    @Test func aBoxOnThePartInViewIsPlacedOnTheWholePicture() throws {
+        let part = CGRect(x: 0.25, y: 0.125, width: 0.5, height: 0.75)
+        #expect(AnnotationNotes.region(.init(x: 0, y: 0, width: 1, height: 1), onPart: part) == .init(x: 0.25, y: 0.125, width: 0.5, height: 0.75))
+        #expect(AnnotationNotes.region(.init(x: 0.5, y: 0, width: 0.5, height: 0.5), onPart: part) == .init(x: 0.5, y: 0.125, width: 0.25, height: 0.375))
+        let whole = CGRect(x: 0, y: 0, width: 1, height: 1), region = LinkAnnotation.Region(x: 0.25, y: 0.5, width: 0.25, height: 0.125)
+        #expect(AnnotationNotes.region(region, onPart: whole) == region)
+
+        let context = try #require(CGContext(data: nil, width: 80, height: 40, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let still = try #require(LiveStill(try #require(context.makeImage()), part: part))
+        #expect(still.shown.size == CGSize(width: 40, height: 30))
+        #expect(still.part == part)
+    }
+
     /// The still goes as a PNG with the region outlined in orange, where the region is from the bottom left.
     @Test func theMarkedStillOutlinesTheRegionInOrange() throws {
         let still = try #require(UIGraphicsImageRenderer(size: CGSize(width: 100, height: 100), format: {

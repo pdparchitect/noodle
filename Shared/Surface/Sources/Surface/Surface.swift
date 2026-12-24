@@ -49,6 +49,15 @@ struct SurfaceTouches {
                       width: size.width, height: size.height)
     }
 
+    /// The part of the picture inside the view, from 0 to 1 from its top-left corner.
+    func visiblePart(_ surface: CGSize, in view: CGSize) -> CGRect {
+        let frame = frame(surface, in: view)
+        let shown = frame.intersection(CGRect(origin: .zero, size: view))
+        guard frame.width > 0, frame.height > 0, !shown.isEmpty else { return CGRect(x: 0, y: 0, width: 1, height: 1) }
+        return CGRect(x: (shown.minX - frame.minX) / frame.width, y: (shown.minY - frame.minY) / frame.height,
+                      width: shown.width / frame.width, height: shown.height / frame.height)
+    }
+
     private func target(_ point: CGPoint, surface: CGSize, view: CGSize) -> CGPoint? {
         let frame = frame(surface, in: view)
         guard frame.width > 0, frame.contains(point) else { return nil }

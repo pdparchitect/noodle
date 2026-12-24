@@ -8,6 +8,7 @@
 - Comment… at the top of a patch’s review comments on the whole patch, and Mark Up in a file marks a part of what shows to comment on.
 - Approve a tool’s calls for a while from your phone, as on the Mac: in a held call, the **⋯** button beside Decline offers Approve for 15 Minutes, 1 Hour, 4 Hours or the Rest of Today. The bot’s waiting calls to that tool are approved, and new ones run without asking until then. The Approvals section shows each tool approved this way and until when, with **Stop**, also when no call waits. For bots that run in Noodle on your Mac or in Pion, once either is updated; bots a Hub runs still ask each time.
 - Decide several held calls at once: the **⋯** button beside the Approvals title, and the one in a held call, approve or decline every call listed, or one bot’s calls to one tool, and say how many. Only calls the list shows are decided, oldest first.
+- Mark Up in a live view of a computer or browser, as in a file: it freezes the picture, you drag a box on it and write a comment, which waits above the message field. The bot gets the whole screen with your box on it. Zoom in first to mark something small. Comment… in its menu comments without a box.
 
 ### Changed
 
@@ -21,6 +22,7 @@
 
 ### What to Test
 
+- Open a bot’s computer, tap Mark Up, drag a box and save a comment. Check that the comment waits above the message field with its picture, and that the box sits where you drew it. Zoom in and do it again: you mark the part you see, and the picture sent shows the whole screen. Try it in a browser, sideways, and on a desktop where nothing moves.
 - Open a Windows computer’s desktop and tap an icon twice, without zooming in: it opens. Tap one icon, wait a second and tap another: each is only selected. Tap twice on a word in a text editor there: the word is selected. Try the same on a Mac computer and in a browser.
 - Ask a bot for a .patch file with a long change and open a file in its review. Tap a line’s code to pick it and tap it again to let it go. Swipe over the code: it scrolls and picks nothing. Hold a line until you feel a tap, then drag down to the bottom edge: the list scrolls and keeps picking until the end of that change, and Comment… and Copy show when you lift. Do the same upwards, and by dragging down the line numbers straight away.
 - Swipe back from the left edge over the line numbers, and pull the review down from the top of a file: both still work. Neither happens while you are dragging to pick lines.
