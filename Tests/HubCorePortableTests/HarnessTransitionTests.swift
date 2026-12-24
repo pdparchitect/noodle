@@ -578,4 +578,75 @@ import XCTest
         XCTAssertEqual(f.runtime.snapshot(for: agent.id).phase, .ready)
     }
 
+    // The launch synchronizes every bot's workspace; the start that follows does it again only where that may have
+    // missed something. Whether a start synchronized shows in the AGENTS.md it writes, removed beforehand.
+    private func instructions(of agent: AgentRecord, in f: Fixture) -> URL {
+        f.repository.directory(for: agent).appendingPathComponent("AGENTS.md")
+    }
+    private func removeInstructions(of agents: [AgentRecord], in f: Fixture) throws {
+        for agent in agents { try FileManager.default.removeItem(at: instructions(of: agent, in: f)) }
+    }
+    private func synchronized(_ agent: AgentRecord, in f: Fixture) -> Bool {
+        FileManager.default.fileExists(atPath: instructions(of: agent, in: f).path)
+    }
+
+    func testABotSynchronizedAtLaunchIsNotSynchronizedAgainWhenItFirstStarts() throws {
+        let f = try fixture()
+        try f.runtime.synchronizeWorkspaces(of: [f.agent], repository: f.repository)
+        try removeInstructions(of: [f.agent], in: f)
+        f.runtime.startAll(agents: [f.agent], repository: f.repository)
+        XCTAssertEqual(f.factory.processes.count, 1)
+        XCTAssertFalse(synchronized(f.agent, in: f))
+    }
+
+    func testARestartSynchronizesTheBotAgain() throws {
+        let f = try fixture()
+        try f.runtime.synchronizeWorkspaces(of: [f.agent], repository: f.repository)
+        f.runtime.startAll(agents: [f.agent], repository: f.repository)
+        try removeInstructions(of: [f.agent], in: f)
+        f.runtime.restart(agent: f.agent, repository: f.repository)
+        XCTAssertEqual(f.factory.processes.count, 2)
+        XCTAssertTrue(synchronized(f.agent, in: f))
+    }
+
+    func testABotMadeAfterTheLaunchIsSynchronizedWhenItStarts() throws {
+        let f = try fixture()
+        try f.runtime.synchronizeWorkspaces(of: [f.agent], repository: f.repository)
+        let made = try f.repository.createAgent(named: "Ada", harnessIdentifier: HarnessProvider.codex.rawValue).agent
+        try removeInstructions(of: [f.agent, made], in: f)
+        f.runtime.startAll(agents: [f.agent, made], repository: f.repository)
+        XCTAssertEqual(f.factory.processes.count, 2)
+        XCTAssertFalse(synchronized(f.agent, in: f))
+        XCTAssertTrue(synchronized(made, in: f))
+    }
+
+    /// Its backstory is not in its record, so the record alone would not show the change.
+    func testABotEditedAfterTheLaunchIsSynchronizedWhenItStarts() throws {
+        let f = try fixture()
+        try f.runtime.synchronizeWorkspaces(of: [f.agent], repository: f.repository)
+        try f.repository.updateAgentBackstory(f.agent, backstory: "Ports Noodle to Windows.")
+        try removeInstructions(of: [f.agent], in: f)
+        f.runtime.startAll(agents: [f.agent], repository: f.repository)
+        XCTAssertEqual(f.factory.processes.count, 1)
+        XCTAssertTrue(synchronized(f.agent, in: f))
+        XCTAssertTrue(try String(contentsOf: instructions(of: f.agent, in: f), encoding: .utf8).contains("Ports Noodle to Windows."))
+    }
+
+    /// The launch stops at the first bot it cannot synchronize; that bot and those after it are left to their start.
+    func testABotTheLaunchCouldNotSynchronizeIsSynchronizedWhenItStarts() throws {
+        let f = try fixture()
+        let failing = try f.repository.createAgent(named: "Ada", harnessIdentifier: HarnessProvider.codex.rawValue).agent
+        let after = try f.repository.createAgent(named: "Alan", harnessIdentifier: HarnessProvider.codex.rawValue).agent
+        let workspace = f.repository.directory(for: failing), away = workspace.appendingPathExtension("away")
+        try FileManager.default.moveItem(at: workspace, to: away)
+        XCTAssertThrowsError(try f.runtime.synchronizeWorkspaces(of: [f.agent, failing, after], repository: f.repository))
+        try FileManager.default.moveItem(at: away, to: workspace)
+        try removeInstructions(of: [f.agent, failing, after], in: f)
+        f.runtime.startAll(agents: [f.agent, failing, after], repository: f.repository)
+        XCTAssertEqual(f.factory.processes.count, 3)
+        XCTAssertFalse(synchronized(f.agent, in: f))
+        XCTAssertTrue(synchronized(failing, in: f))
+        XCTAssertTrue(synchronized(after, in: f))
+    }
+
 }
