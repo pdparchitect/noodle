@@ -58,12 +58,13 @@ import UIKit
         let part = CGRect(x: 0.25, y: 0.125, width: 0.5, height: 0.75)
         #expect(AnnotationNotes.region(.init(x: 0, y: 0, width: 1, height: 1), onPart: part) == .init(x: 0.25, y: 0.125, width: 0.5, height: 0.75))
         #expect(AnnotationNotes.region(.init(x: 0.5, y: 0, width: 0.5, height: 0.5), onPart: part) == .init(x: 0.5, y: 0.125, width: 0.25, height: 0.375))
-        let whole = CGRect(x: 0, y: 0, width: 1, height: 1), region = LinkAnnotation.Region(x: 0.25, y: 0.5, width: 0.25, height: 0.125)
-        #expect(AnnotationNotes.region(region, onPart: whole) == region)
+        let all = CGRect(x: 0, y: 0, width: 1, height: 1), region = LinkAnnotation.Region(x: 0.25, y: 0.5, width: 0.25, height: 0.125)
+        #expect(AnnotationNotes.region(region, onPart: all) == region)
 
         let context = try #require(CGContext(data: nil, width: 80, height: 40, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        let still = try #require(LiveStill(try #require(context.makeImage()), part: part))
+        let whole = try #require(context.makeImage())
+        let still = try #require(LiveStill(whole, part: part))
         #expect(still.shown.size == CGSize(width: 40, height: 30))
         #expect(still.part == part)
     }
