@@ -14,10 +14,15 @@ import NoodleRuntime
     }
     let folder: URL
     let runtime: LocalRuntime?
+    private let repository: WorkspaceRepository
     var changed: (() -> Void)?
     private var store: Store?
+    /// The store being read again, while it is, and whether a change came meanwhile that it may have missed.
+    private var reading: Task<Void, Never>?
+    private var readsAgain = false
     private var problem: String?
-    /// The conversations whose bot is working, read with the store.
+    /// This PC's bots as the Hub lists them, and the conversations whose bot is working, read with the store.
+    private var bots: [LinkBot] = []
     private var working: Set<UUID> = []
     /// The conversations with bots' replies the person has not read, read with the store.
     private var unreadIDs: Set<UUID> = []
@@ -40,23 +45,46 @@ import NoodleRuntime
     init(folder: URL, runtime: LocalRuntime? = nil) {
         self.folder = folder
         self.runtime = runtime
-        load()
+        repository = runtime?.repository ?? WorkspaceRepository(rootURL: folder)
+        // Read here, so the window opens with the conversations.
+        let bots = runtime?.bots ?? []
+        apply(Result { try Store(repository: repository, pinnedIDs: runtime?.pinnedConversations(among: bots)) }, bots: bots)
         runtime?.hub.onChange = { [weak self] _, _ in self?.refresh() }
     }
 
+    /// Reads the store again and then tells the window. Every conversation's messages are read, so off the main thread,
+    /// where the window would stop answering meanwhile; changes that come during a read, such as the runtime's for every
+    /// conversation as it starts, are read together once it is done.
     private func refresh() {
-        load()
+        guard reading == nil else {
+            readsAgain = true
+            return
+        }
+        reading = Task { [weak self] in
+            repeat {
+                self?.readsAgain = false
+                await self?.readInBackground()
+            } while self?.readsAgain == true
+            self?.reading = nil
+        }
+    }
+
+    private func readInBackground() async {
+        // Listed once for the read, as listing them reads each bot's files.
+        let repository = repository, bots = runtime?.bots ?? [], pinned = runtime?.pinnedConversations(among: bots)
+        apply(await Task.detached(priority: .userInitiated) { Result { try Store(repository: repository, pinnedIDs: pinned) } }.value,
+              bots: bots)
         changed?()
     }
 
-    private func load() {
+    private func apply(_ read: Result<Store, Error>, bots: [LinkBot]) {
+        self.bots = bots
         do {
-            let store = try Store(repository: runtime?.repository ?? WorkspaceRepository(rootURL: folder),
-                                  pinnedIDs: runtime?.pinnedConversations)
+            let store = try read.get()
             self.store = store
-            working = runtime?.working ?? []
+            working = LocalRuntime.working(among: bots)
             if let runtime {
-                unreadIDs = Set(store.conversations.map(\.id).filter { runtime.unread(in: $0) > 0 })
+                unreadIDs = Set(store.conversations.filter { runtime.hub.unread(in: $0.id, among: store.messages(in: $0)) > 0 }.map(\.id))
                 announce(in: store, through: runtime)
             } else {
                 unreadIDs = store.unread
@@ -99,7 +127,7 @@ import NoodleRuntime
 
     /// The open tasks of the bots on this PC.
     var tasks: [ListedTask] {
-        (runtime?.bots ?? []).filter { $0.archivedAt == nil }.flatMap { bot in bot.tasks.map { ListedTask($0, of: bot) } }
+        bots.filter { $0.archivedAt == nil }.flatMap { bot in bot.tasks.map { ListedTask($0, of: bot) } }
     }
 
     func forwardTargets(leaving id: String) -> [ChatRow] {
@@ -278,7 +306,7 @@ import NoodleRuntime
 }
 
 /// What a store folder holds, read once through NoodleCore.
-struct Store {
+struct Store: Sendable {
     let repository: WorkspaceRepository
     let agents: [AgentRecord]
     /// The sidebar's sections, ordered as the Mac app orders them by default.

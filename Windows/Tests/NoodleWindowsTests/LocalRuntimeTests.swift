@@ -101,6 +101,32 @@ struct LocalRuntimeTests {
         #expect(sent.map { $0.attachmentIDs?.count ?? 0 } == [2, 1, 2])
     }
 
+    /// The runtime reports a change for every conversation when it first looks after launch. The window is not made to
+    /// wait while the store is read again for each: the events return at once, and the store is read off the main thread,
+    /// once for them all, before the window is told.
+    @Test func aBurstOfChangesIsReadOnceWithoutHoldingTheWindow() async throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: folder) }
+        let runtime = try runtime(in: folder)
+        let conversations = try ["Ada", "Ben", "Cy"].map { try runtime.repository.createAgent(named: $0).conversation.id }
+        let source = StoreSource(folder: folder, runtime: runtime)
+        var changes = 0
+        source.changed = { changes += 1 }
+        for id in conversations {
+            try runtime.repository.append(ChatMessage(conversationID: id, author: .user, body: "Hello", delivery: .delivered))
+        }
+
+        runtime.hub.checkForChanges()
+
+        #expect(changes == 0)
+        for _ in 0..<500 where changes == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(changes == 1)
+        #expect(conversations.allSatisfy { source.chat($0.uuidString)?.messages.map(\.body) == ["Hello"] })
+    }
+
     /// New Group waits for a bot, as on the Mac: it is offered once this PC or a joined Hub has one.
     @Test func newGroupIsOfferedOnceThereIsABot() throws {
         let manager = FileManager.default
