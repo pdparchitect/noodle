@@ -260,7 +260,7 @@ final class SurfaceUIView: UIView, UIKeyInput {
     func deleteBackward() { send(.key(.backspace)) }
 
     @objc private func tap(_ gesture: UITapGestureRecognizer) {
-        touches.tap(gesture.location(in: self), surface: feed.size, view: bounds.size).forEach(send)
+        touches.tap(gesture.location(in: self), at: ProcessInfo.processInfo.systemUptime, surface: feed.size, view: bounds.size).forEach(send)
     }
 
     @objc private func pan(_ gesture: UIPanGestureRecognizer) {

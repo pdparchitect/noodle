@@ -13,10 +13,12 @@
 
 ### Fixed
 
+- Tap twice to double-click in a live view of a computer or browser, such as an icon on a Windows desktop. Each tap clicked where the finger landed, a little beside the last one, so two never counted as a double click.
 - Approvals follow the space shown, as tasks do: a space lists only the calls held in its own conversations, where it listed every bot’s. A line under them, such as “2 more in other spaces”, counts the rest and shows All when tapped, so none is missed. All still lists every one.
 
 ### What to Test
 
+- Open a Windows computer’s desktop and tap an icon twice, without zooming in: it opens. Tap one icon, wait a second and tap another: each is only selected. Tap twice on a word in a text editor there: the word is selected. Try the same on a Mac computer and in a browser.
 - Ask a bot for a .patch file with a long change and open a file in its review. Tap a line’s code to pick it and tap it again to let it go. Swipe over the code: it scrolls and picks nothing. Hold a line until you feel a tap, then drag down to the bottom edge: the list scrolls and keeps picking until the end of that change, and Comment… and Copy show when you lift. Do the same upwards, and by dragging down the line numbers straight away.
 - Swipe back from the left edge over the line numbers, and pull the review down from the top of a file: both still work. Neither happens while you are dragging to pick lines.
 - Save a comment on some lines. Check that it shows under them and that the file shows 1 in the list, before and after you send the message. Comment on the same patch from the Mac and check that it shows here too.

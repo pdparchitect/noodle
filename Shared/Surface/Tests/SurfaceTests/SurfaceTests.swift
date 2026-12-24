@@ -652,10 +652,39 @@ final class SurfaceTests: XCTestCase {
         var touches = SurfaceTouches()
         touches.zoom(by: 2, around: CGPoint(x: 320, y: 300), moved: .zero, surface: surface, view: view)
         XCTAssertEqual(touches.frame(surface, in: view), CGRect(x: -320, y: -100, width: 1280, height: 800))
-        XCTAssertEqual(touches.tap(CGPoint(x: 320, y: 300), surface: surface, view: view).first, .pointer(.down, x: 640, y: 400))
-        XCTAssertEqual(touches.tap(CGPoint(x: 0, y: 300), surface: surface, view: view).first, .pointer(.down, x: 320, y: 400))
+        XCTAssertEqual(touches.tap(CGPoint(x: 320, y: 300), at: 1, surface: surface, view: view).first, .pointer(.down, x: 640, y: 400))
+        XCTAssertEqual(touches.tap(CGPoint(x: 0, y: 300), at: 2, surface: surface, view: view).first, .pointer(.down, x: 320, y: 400))
         XCTAssertEqual(touches.scroll(CGPoint(x: 320, y: 300), by: CGPoint(x: 0, y: 10), surface: surface, view: view),
                        [.scroll(x: 640, y: 400, dx: 0, dy: -10)], "a finger scrolls as far as it moves over the zoomed picture")
+    }
+
+    /// Two quick taps are a double click, though the finger lands a little beside: both click the very same spot.
+    func testTappingTwiceQuicklyDoubleClicksOneSpot() {
+        let (surface, view) = (CGSize(width: 1280, height: 800), CGSize(width: 640, height: 600))
+        var touches = SurfaceTouches()
+        func tap(_ x: CGFloat, _ y: CGFloat, at time: TimeInterval) -> [SurfaceInput] {
+            touches.tap(CGPoint(x: x, y: y), at: time, surface: surface, view: view)
+        }
+        func click(_ x: Double, _ y: Double, _ count: Int) -> [SurfaceInput] {
+            [.pointer(.down, x: x, y: y, clickCount: count), .pointer(.up, x: x, y: y, clickCount: count)]
+        }
+        XCTAssertEqual(tap(320, 300, at: 1), click(640, 400, 1))
+        XCTAssertEqual(tap(328, 306, at: 1.3), click(640, 400, 2))
+        XCTAssertEqual(tap(314, 296, at: 1.6), click(640, 400, 3))
+        // Too late, or too far away: a click of its own, where the finger is.
+        XCTAssertEqual(tap(330, 300, at: 2.5), click(660, 400, 1))
+        XCTAssertEqual(tap(360, 300, at: 2.7), click(720, 400, 1))
+        // Not after scrolling, dragging or zooming in between.
+        _ = touches.scroll(CGPoint(x: 360, y: 300), by: CGPoint(x: 0, y: 10), surface: surface, view: view)
+        XCTAssertEqual(tap(365, 300, at: 2.8), click(730, 400, 1))
+        _ = touches.hold(.began, at: CGPoint(x: 365, y: 300), surface: surface, view: view)
+        _ = touches.hold(.ended, at: CGPoint(x: 365, y: 300), surface: surface, view: view)
+        XCTAssertEqual(tap(370, 300, at: 2.9), click(740, 400, 1))
+        touches.zoom(by: 1, around: CGPoint(x: 320, y: 300), moved: .zero, surface: surface, view: view)
+        XCTAssertEqual(tap(375, 300, at: 3), click(750, 400, 1))
+        // A tap beside the picture clicks nothing, and starts nothing.
+        XCTAssertEqual(tap(320, 95, at: 5), [])
+        XCTAssertEqual(tap(320, 105, at: 5.1), click(640, 10, 1))
     }
 
     /// Two fingers move around the zoomed picture, up to its edges.
