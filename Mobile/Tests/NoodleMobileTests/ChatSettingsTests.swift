@@ -54,6 +54,17 @@ import Testing
         #expect(WebLinkPreview.previewed(web, enabled: true, onMac: true) == nil)
     }
 
+    /// A link its site's own app takes shows no preview; any other does.
+    @Test @MainActor func aLinkOpensInItsAppOrElseInThePreview() async throws {
+        let web = try #require(URL(string: "https://github.com/pdparchitect/noodle"))
+        var asked: [URL] = [], previewed: [URL] = []
+        for installed in [true, false] {
+            await WebLinkPreview.open(web, inApp: { asked.append($0); return installed }, preview: { previewed.append($0) })
+            #expect(previewed == (installed ? [] : [web]))
+        }
+        #expect(asked == [web, web])
+    }
+
     @Test func attachedWebLinksShowAsLinkCards() throws {
         func link(_ address: String) throws -> LinkAttachment {
             LinkAttachment(id: UUID(), filename: "Link.webloc", mediaType: "application/x-webloc", byteCount: 7,
