@@ -1,0 +1,1615 @@
+{
+  "version": 1,
+  "title": "A consent phish, from alert to containment",
+  "summary": "A full working day at Kestrel. An app grant alert becomes a critical Investigation: a consent-phishing email, a key found in a runbook, customer exports read and an export blocked by policy. A related alert is worked in the same case, an unrelated one gets its own, three approvals wait, and the team, the lead and triage talk it through. All data is fictional.",
+  "clock": "17:40",
+  "appearance": "dark",
+  "champion": "Avery Lin",
+  "settings": {
+    "PionBackdropEffect": "grid",
+    "PionWindowSurface": "frosted",
+    "PionSidebarShowsClosed": true,
+    "sidebarTasks": "allOpen"
+  },
+  "agents": [
+    {
+      "key": "margot",
+      "name": "Lunar Fox",
+      "harness": "claude-code",
+      "model": "opus",
+      "description": "Lead investigator",
+      "avatar": {
+        "symbol": "star.fill",
+        "color": 0
+      },
+      "status": {
+        "phase": "working",
+        "detail": "Waiting on Avery"
+      },
+      "tasks": [
+        {
+          "title": "Approve disabling deploy-bot's key",
+          "in": "consent",
+          "on": "user",
+          "note": "The key leaked in a Drive file and was used from 203.0.113.77 at 11:14."
+        },
+        {
+          "title": "Block SignFlow Review in the Admin console",
+          "in": "consent",
+          "on": "user",
+          "note": "Security › API controls › App access control. m.diaz granted it at 16:58 after the purge; only a person can block it for everyone."
+        },
+        {
+          "title": "Send Avery the incident summary",
+          "in": "consent",
+          "state": "done"
+        }
+      ],
+      "approvals": [
+        {
+          "provider": "Google Cloud Containment",
+          "tool": "disable-sa-key",
+          "in": "consent",
+          "at": "16:52",
+          "description": "Turn off one user-managed service account key, ending whatever authenticates with it, saying when it was made. Tokens already minted with it last until they expire. To undo: enable-sa-key with the same key name turns it back on as it was.",
+          "input": {
+            "key": "projects/kestrel-prod/serviceAccounts/deploy-bot@kestrel-prod.iam.gserviceaccount.com/keys/7f3c19a2e4b80d6c51f2a9e0b7d4c3e1a5f60b28"
+          },
+          "reason": "This key was copied out of platform-runbook.docx through SignFlow Review and used from 203.0.113.77 at 11:14 to list kestrel-exports and start a BigQuery export. Disabling it stops every new sign-in with it; the deploy pipeline uses the other key, 2b91…, so deploys keep working. enable-sa-key undoes it."
+        }
+      ]
+    },
+    {
+      "key": "juno",
+      "name": "Brisk Otter",
+      "harness": "claude-code",
+      "model": "sonnet",
+      "description": "Triage",
+      "avatar": {
+        "symbol": "line.3.horizontal.decrease",
+        "color": 1
+      },
+      "status": {
+        "phase": "ready"
+      },
+      "tasks": [
+        {
+          "title": "Triage the 13:21 firewall alert",
+          "in": "sandbox",
+          "state": "done"
+        },
+        {
+          "title": "Triage the 08:52 app grant",
+          "in": "consent",
+          "state": "done"
+        }
+      ]
+    },
+    {
+      "key": "ines",
+      "name": "Clever Heron",
+      "harness": "claude-code",
+      "model": "opus",
+      "description": "Identity and sign-ins",
+      "avatar": {
+        "symbol": "person.badge.key.fill",
+        "color": 3
+      },
+      "status": {
+        "phase": "working",
+        "detail": "Checking r.osei's sessions since 08:40"
+      },
+      "approvals": [
+        {
+          "provider": "Google Workspace Containment",
+          "tool": "revoke-token",
+          "in": "consent",
+          "at": "17:05",
+          "description": "Revoke every token a user granted one app, by its client ID from tokens.",
+          "input": {
+            "user": "m.diaz@kestrel.example",
+            "clientId": "551930284716-q8v2n4kt0s7c1e9m3h6r5d2a8f0p4l7x.apps.googleusercontent.com"
+          },
+          "reason": "m.diaz opened the same consent page at 09:31 and Google logged a grant to SignFlow Review at 16:58, after she reopened the email. No mail or Drive reads by the app yet. Revoking it ends the app's access to her account; she can grant it again, so the domain block Lunar Fox asked for is still needed."
+        }
+      ],
+      "tasks": [
+        {
+          "title": "Check the other two people who opened the consent page",
+          "in": "consent",
+          "state": "done"
+        },
+        {
+          "title": "Reset r.osei's password and sign her out everywhere",
+          "in": "consent",
+          "state": "done",
+          "note": "Her password was not phished, but the attacker tried it at 13:18."
+        }
+      ]
+    },
+    {
+      "key": "theo",
+      "name": "Silver Kite",
+      "harness": "codex",
+      "model": "gpt-5.2-codex",
+      "description": "Google Cloud",
+      "avatar": {
+        "symbol": "cloud.fill",
+        "color": 5
+      },
+      "status": {
+        "phase": "working",
+        "detail": "Reading deploy-bot's activity since July"
+      },
+      "tasks": [
+        {
+          "title": "Find every use of key 7f3c… since it was made",
+          "in": "consent"
+        },
+        {
+          "title": "Check the workshop firewall rule",
+          "in": "sandbox",
+          "state": "done"
+        }
+      ]
+    },
+    {
+      "key": "odile",
+      "name": "Copper Finch",
+      "harness": "codex",
+      "model": "gpt-5.2-codex",
+      "description": "Email analysis",
+      "avatar": {
+        "symbol": "envelope.fill",
+        "color": 2
+      },
+      "status": {
+        "phase": "ready"
+      },
+      "tasks": [
+        {
+          "title": "Purge the nine copies of the signing email",
+          "in": "consent",
+          "state": "done"
+        }
+      ]
+    },
+    {
+      "key": "sasha",
+      "name": "Indigo Moth",
+      "harness": "claude-code",
+      "model": "sonnet",
+      "description": "Threat intelligence",
+      "avatar": {
+        "symbol": "binoculars.fill",
+        "color": 6
+      },
+      "status": {
+        "phase": "ready"
+      }
+    },
+    {
+      "key": "rafe",
+      "name": "Quiet Lynx",
+      "harness": "codex",
+      "model": "gpt-5.2-codex",
+      "description": "Endpoints and forensics",
+      "avatar": {
+        "symbol": "desktopcomputer",
+        "color": 4
+      },
+      "status": {
+        "phase": "ready"
+      }
+    }
+  ],
+  "computers": [
+    {
+      "key": "lab",
+      "name": "Forensic Lab",
+      "agents": [
+        "odile",
+        "rafe"
+      ],
+      "terminal": "\u001b[1mINV-0081  /  SIGNING EMAIL AND CONSENT PAGE\u001b[0m\n\u001b[2mForensic Lab  ·  Copper Finch  ·  /workspace/INV-0081\u001b[0m\n\n\u001b[32magent@forensic-lab:~/INV-0081$\u001b[0m grep -iE '^(from|reply-to|return-path|message-id|authentication-results):' contract.eml\nFrom: \"Harbourline Billing\" <billing@harbourline.example>\nReply-To: contracts@docs-sign.example\nReturn-Path: <billing@harbourline.example>\nMessage-ID: <20261224081944.4F1C2@mail.harbourline.example>\nAuthentication-Results: mx.kestrel.example; spf=pass; dkim=pass header.d=harbourline.example; dmarc=pass\n\n\u001b[32magent@forensic-lab:~/INV-0081$\u001b[0m extract-links contract.eml\n  1  https://docs-sign.example/r/8KQ2-ROSEI          \"Review and sign\"\n  2  https://accounts.google.com/o/oauth2/auth?client_id=551930284716-q8v2…&scope=gmail.modify+drive.readonly\n\n\u001b[32magent@forensic-lab:~/INV-0081$\u001b[0m curl -sI https://docs-sign.example/r/8KQ2-ROSEI | head -3\nHTTP/2 302\nlocation: https://accounts.google.com/o/oauth2/auth?client_id=551930284716-q8v2…\nserver: nginx\n\n\u001b[32magent@forensic-lab:~/INV-0081$\u001b[0m cat verdict.txt\n  SENDER           billing@harbourline.example (real partner, mailbox taken over)\n  AUTHENTICATION   SPF, DKIM and DMARC pass: the partner's own server sent it\n  LURE             \"Contract ready for signature\", 9 recipients at kestrel.example\n  PAYLOAD          Google consent page for SignFlow Review\n  SCOPES ASKED     gmail.modify, drive.readonly\n\n  VERDICT  Consent phishing. No password page; the app asks for mail and Drive.\n\n  Saved            contract.eml.sha256  /  links.txt  /  verdict.txt\n  Case reference   INV-0081 · V-3, V-4\n\n\u001b[32magent@forensic-lab:~/INV-0081$\u001b[0m "
+    }
+  ],
+  "browsers": [
+    {
+      "key": "consoles",
+      "name": "Admin Consoles",
+      "description": "Signed in to the Google Admin and Cloud consoles, read-only.",
+      "symbol": "globe",
+      "agents": [
+        "ines",
+        "theo"
+      ]
+    }
+  ],
+  "conversations": [
+    {
+      "key": "consent",
+      "pinned": true,
+      "group": {
+        "name": "SignFlow Review consent phish",
+        "members": [
+          "margot",
+          "juno",
+          "ines",
+          "odile",
+          "sasha",
+          "theo",
+          "rafe"
+        ]
+      },
+      "messages": [
+        {
+          "at": "08:58",
+          "from": "juno",
+          "text": "Workspace Detection woke me at 08:52: **r.osei granted an app called SignFlow Review Gmail modify and Drive read** at 08:47. The name looks like a signing service, but the app's publisher is unverified. Opening this as an Investigation; I lead for now."
+        },
+        {
+          "at": "09:06",
+          "from": "juno",
+          "text": "The grant came from her home address, so she clicked it herself. The app is busy: it has already read **412 messages and 38 Drive files** as her, all from 203.0.113.77, a VPS, not from her. It searched her mail for *key*, *credentials* and *gcloud*. Severity **high** until we know what it found."
+        },
+        {
+          "at": "09:09",
+          "from": "user",
+          "text": "@Lunar Fox take the lead please. I'm on it with you all morning."
+        },
+        {
+          "at": "09:12",
+          "from": "margot",
+          "text": "Leading. Split:\n\n- @Copper Finch: the email that delivered it, who else got it, who clicked.\n- @Clever Heron: what the app changed in her account and what it read in Drive.\n- @Indigo Moth: docs-sign.example and 203.0.113.77.\n\n@Avery Lin, the first containment step is revoking the app's token for r.osei. It's held for you now; it ends the app's access and changes nothing else."
+        },
+        {
+          "at": "09:20",
+          "from": "odile",
+          "text": "The lure is **\"Contract ready for signature\"**, 9 recipients at 08:21. It came from `billing@harbourline.example` and **passes SPF, DKIM and DMARC**: that's Harbourline's real mailbox, so their account is compromised, not spoofed. Three people clicked: r.osei, m.diaz, a.kumar."
+        },
+        {
+          "at": "09:24",
+          "from": "odile",
+          "text": "Ran it apart in the Forensic Lab. No password form anywhere. The link goes to docs-sign.example, which redirects straight to Google's consent page for SignFlow Review. Classic consent phishing."
+        },
+        {
+          "at": "09:35",
+          "from": "sasha",
+          "text": "docs-sign.example was registered **three days ago** through a privacy service; its certificate is from 21 December. 203.0.113.77 has six abuse reports this month, all for OAuth app abuse against Microsoft 365 and Google tenants. This is a running campaign, not something aimed only at us. Medium confidence."
+        },
+        {
+          "at": "09:47",
+          "from": "ines",
+          "text": "The app made a Gmail filter at 08:51 that **deletes anything mentioning \"security alert\" or \"new sign-in\"**. It was hiding Google's own warnings from her."
+        },
+        {
+          "at": "09:58",
+          "from": "user",
+          "text": "Approved the revoke."
+        },
+        {
+          "at": "10:01",
+          "from": "ines",
+          "text": "Done: SignFlow Review's access to r.osei is revoked and its activity stopped at 09:59. I've also removed the filter."
+        },
+        {
+          "at": "10:12",
+          "from": "odile",
+          "text": "Purged all 9 copies of the email."
+        },
+        {
+          "at": "10:41",
+          "from": "ines",
+          "text": "Something worse in the Drive reads. At 08:58 the app opened **platform-runbook.docx** in the Platform shared drive. Its revision history shows a.ferris pasted a **JSON service account key for deploy-bot** into the *Emergency deploy* section in July."
+        },
+        {
+          "at": "10:58",
+          "from": "theo",
+          "text": "deploy-bot has two keys. **7f3c19a2** matches the document, made 28 July and never rotated. The other, 2b91…, is the one the pipeline actually uses."
+        },
+        {
+          "at": "11:20",
+          "from": "theo",
+          "text": "The key was used. **11:14, from 203.0.113.77**: listed kestrel-exports (1,284 objects) and read three of them at 11:17. Those are customer billing exports."
+        },
+        {
+          "at": "11:24",
+          "from": "theo",
+          "text": "At 11:19 it started a **BigQuery export of the analytics dataset to gs://bk-transfer-77**, a bucket outside our organisation. The job failed: VPC Service Controls refused a destination outside our perimeter."
+        },
+        {
+          "at": "11:27",
+          "from": "margot",
+          "text": "Raising severity to **critical**: customer billing data was read. @Avery Lin, two decisions:\n\n1. Disable key 7f3c19a2. The pipeline uses the other key, so deploys keep working. @Silver Kite, check that before I hold it.\n2. Legal needs to hear now that three billing exports were read. I can draft the note.\n\nThe export block held, which is the one good news of the morning."
+        },
+        {
+          "at": "11:31",
+          "from": "user",
+          "text": "Draft the note for legal and send it to me directly. Which three files?"
+        },
+        {
+          "at": "11:34",
+          "from": "theo",
+          "text": "`exports/2026-12-21.csv.gz`, `exports/2026-12-22.csv.gz`, `exports/2026-12-23.csv.gz`: the last three nights, about 18,400 customer rows each. Names, billing addresses, plan and amount; no card numbers."
+        },
+        {
+          "at": "11:42",
+          "from": "theo",
+          "text": "Confirmed the control: since September, a VPC Service Controls perimeter keeps BigQuery and Storage data inside kestrel-prod, with no egress rule to outside buckets. I've recorded it against that step of the route, with the failed job as evidence. It needs your approval to count."
+        },
+        {
+          "at": "12:10",
+          "from": "rafe",
+          "text": "r.osei's laptop LT-0231 is clean: up to date, FileVault on, nothing new installed or set to start since the 20th. The whole thing happened in her Google account, not on her Mac."
+        },
+        {
+          "at": "13:26",
+          "from": "ines",
+          "text": "New alert at 13:20, and it belongs here: a sign-in to r.osei **from 203.0.113.77** at 13:18, with her **correct password**, stopped at 2-step verification. Same address as the app. Her password wasn't on the consent page, so they got it elsewhere, probably from her mail. She needs a reset."
+        },
+        {
+          "at": "13:30",
+          "from": "margot",
+          "text": "Agreed, this one stays in this Investigation: same address, same account. @Avery Lin, a password reset and sign-out for r.osei is on your list. The firewall alert at 13:21 is unrelated, so Brisk Otter is working it separately as INV-0082."
+        },
+        {
+          "at": "14:40",
+          "from": "user",
+          "text": "Reset done, I called her. She's fine, a bit shaken. Is anyone else exposed?"
+        },
+        {
+          "at": "14:52",
+          "from": "ines",
+          "text": "Of the three who clicked: a.kumar cancelled the consent page. m.diaz closed it at 09:31 without granting. Nobody else granted the app."
+        },
+        {
+          "at": "15:20",
+          "from": "theo",
+          "text": "Read deploy-bot's Data Access logs back to July. Key 7f3c19a2 was **never used before 11:14 today**, so nothing earlier to chase. Its last call was 11:19."
+        },
+        {
+          "at": "15:45",
+          "from": "margot",
+          "text": "Moving status to **contained**: the app has no access, the lure is gone, the export was blocked and r.osei is reset. The open item is key 7f3c19a2, still enabled; I'll hold its disable for you once Silver Kite has checked the pipeline."
+        },
+        {
+          "at": "16:52",
+          "from": "margot",
+          "text": "Holding **disable-sa-key** on 7f3c19a2 for you. Silver Kite confirmed the pipeline's last 40 deploys all used 2b91…, so nothing breaks."
+        },
+        {
+          "at": "17:04",
+          "from": "ines",
+          "text": "Correction to 14:52: **m.diaz granted the app at 16:58**. She reopened the email from her phone's notification history after the purge. No reads by the app yet. I've held a revoke for her token. A domain-wide block of SignFlow Review would stop this happening again."
+        },
+        {
+          "at": "17:20",
+          "from": "margot",
+          "text": "**Summary for Avery**\n\n- **What happened:** a consent-phishing email from Harbourline's compromised mailbox got r.osei to grant SignFlow Review her mail and Drive. The app found a deploy-bot key in a runbook, and the attacker used it to read three nights of customer billing exports. Their export of the analytics dataset was blocked by VPC Service Controls.\n- **Contained:** app revoked for r.osei, email purged, password reset, no laptop involvement.\n- **Waiting on you:** disable key 7f3c19a2 and revoke m.diaz's grant, both held; block SignFlow Review in the Admin console, which only you can do.\n- **Next week:** tell Harbourline their mailbox is taken over; legal's notification decision; remove keys from documents (a Drive search for `\"private_key\"` finds 2 more); let only verified apps ask for mail and Drive."
+        }
+      ],
+      "investigation": {
+        "number": 81,
+        "title": "SignFlow Review consent phish",
+        "objective": "Find what the app reached through r.osei's grant, stop it, and establish whether customer data left.",
+        "severity": "critical",
+        "status": "contained",
+        "source": "Google Workspace Detection: app granted mail and Drive",
+        "opened": "08:58",
+        "lead": "margot",
+        "library": [
+          "containment"
+        ],
+        "case": {
+          "entities": [
+            {
+              "kind": "identity",
+              "name": "r.osei@kestrel.example",
+              "detail": "Finance operations; granted SignFlow Review at 08:47",
+              "at": "08:58",
+              "by": "juno",
+              "identifiers": [
+                "r.osei@kestrel.example"
+              ]
+            },
+            {
+              "kind": "service",
+              "name": "SignFlow Review",
+              "detail": "OAuth app asking for Gmail modify and Drive read",
+              "at": "08:58",
+              "by": "juno",
+              "identifiers": [
+                "551930284716-q8v2n4kt0s7c1e9m3h6r5d2a8f0p4l7x.apps.googleusercontent.com"
+              ]
+            },
+            {
+              "kind": "indicator",
+              "name": "203.0.113.77",
+              "detail": "VPS address the app called Google from; later used the leaked key",
+              "at": "09:12",
+              "by": "juno"
+            },
+            {
+              "kind": "identity",
+              "name": "billing@harbourline.example",
+              "detail": "Partner's billing mailbox, taken over; sent the lure",
+              "at": "09:20",
+              "by": "odile",
+              "identifiers": [
+                "billing@harbourline.example"
+              ]
+            },
+            {
+              "kind": "indicator",
+              "name": "docs-sign.example",
+              "detail": "Lure domain, registered 3 days ago; redirects to the consent page",
+              "at": "09:24",
+              "by": "odile",
+              "identifiers": [
+                "docs-sign.example"
+              ]
+            },
+            {
+              "kind": "indicator",
+              "name": "Contract ready for signature",
+              "detail": "The lure email, 9 recipients",
+              "at": "09:24",
+              "by": "odile",
+              "identifiers": [
+                "<20261224081944.4F1C2@mail.harbourline.example>"
+              ]
+            },
+            {
+              "kind": "other",
+              "name": "platform-runbook.docx",
+              "detail": "Shared Drive file holding a JSON key for deploy-bot",
+              "at": "10:41",
+              "by": "ines",
+              "identifiers": [
+                "drive:1sR7f0qL2mC4vXk9pT3wN8bY6eH5aZ1uJ"
+              ]
+            },
+            {
+              "kind": "identity",
+              "name": "deploy-bot@kestrel-prod.iam.gserviceaccount.com",
+              "detail": "Deploy pipeline's service account",
+              "at": "10:55",
+              "by": "theo",
+              "identifiers": [
+                "deploy-bot@kestrel-prod.iam.gserviceaccount.com"
+              ]
+            },
+            {
+              "kind": "other",
+              "name": "Key 7f3c19a2",
+              "detail": "User-managed key of deploy-bot made 2026-07-28, never rotated",
+              "at": "10:58",
+              "by": "theo",
+              "identifiers": [
+                "projects/kestrel-prod/serviceAccounts/deploy-bot@kestrel-prod.iam.gserviceaccount.com/keys/7f3c19a2e4b80d6c51f2a9e0b7d4c3e1a5f60b28"
+              ]
+            },
+            {
+              "kind": "service",
+              "name": "kestrel-exports",
+              "detail": "Bucket of nightly customer billing exports",
+              "at": "11:20",
+              "by": "theo",
+              "identifiers": [
+                "gs://kestrel-exports"
+              ]
+            },
+            {
+              "kind": "service",
+              "name": "analytics dataset",
+              "detail": "BigQuery dataset kestrel-prod:analytics",
+              "at": "11:22",
+              "by": "theo",
+              "identifiers": [
+                "kestrel-prod:analytics"
+              ]
+            },
+            {
+              "kind": "indicator",
+              "name": "gs://bk-transfer-77",
+              "detail": "Bucket outside kestrel.example the export job named",
+              "at": "11:24",
+              "by": "theo",
+              "identifiers": [
+                "gs://bk-transfer-77"
+              ]
+            },
+            {
+              "kind": "identity",
+              "name": "m.diaz@kestrel.example",
+              "detail": "Clicked the lure; opened the consent page at 09:31",
+              "at": "14:52",
+              "by": "ines",
+              "identifiers": [
+                "m.diaz@kestrel.example"
+              ]
+            },
+            {
+              "kind": "host",
+              "name": "LT-0231",
+              "detail": "r.osei's laptop",
+              "at": "12:10",
+              "by": "rafe",
+              "identifiers": [
+                "LT-0231"
+              ]
+            }
+          ],
+          "evidence": [
+            {
+              "source": "Google Workspace Detection",
+              "method": "Alert wake 08:52; security-events 08:40–08:52, token/authorize",
+              "result": "r.osei@kestrel.example granted SignFlow Review (client 551930284716-q8v2…) gmail.modify and drive.readonly at 08:47 from 198.51.100.14 (her home ISP).",
+              "at": "08:58",
+              "by": "juno"
+            },
+            {
+              "source": "Google Workspace Detection",
+              "method": "app-activity --client 551930284716-q8v2… since 08:47",
+              "result": "The app read 412 messages and 38 Drive files as r.osei between 08:49 and 09:06, all from 203.0.113.77. It searched mail for \"key\", \"credentials\", \"gcloud\" and \"invoice\".",
+              "at": "09:12",
+              "by": "juno"
+            },
+            {
+              "source": "Mail gateway",
+              "method": "Message trace: subject \"Contract ready for signature\", last 24 h",
+              "result": "9 copies delivered at 08:21 from billing@harbourline.example; SPF, DKIM and DMARC pass. 3 recipients clicked: r.osei, m.diaz, a.kumar.",
+              "at": "09:20",
+              "by": "odile"
+            },
+            {
+              "source": "Forensic Lab",
+              "method": "extract-links and curl -sI on the saved contract.eml",
+              "result": "The only link goes to docs-sign.example, which redirects to Google's consent page for SignFlow Review. No password form.",
+              "at": "09:24",
+              "by": "odile"
+            },
+            {
+              "source": "crt.sh and RDAP",
+              "method": "Certificates and registration for docs-sign.example",
+              "result": "Registered 2026-12-21 through a privacy service; first certificate issued 2026-12-21 22:40.",
+              "at": "09:35",
+              "by": "sasha"
+            },
+            {
+              "source": "GreyNoise and AbuseIPDB",
+              "method": "Lookups for 203.0.113.77",
+              "result": "VPS at a small hosting provider; 6 abuse reports for OAuth abuse against Microsoft 365 and Google tenants this month; not a scanner.",
+              "at": "09:38",
+              "by": "sasha"
+            },
+            {
+              "source": "Google Workspace Detection",
+              "method": "Gmail settings changes for r.osei since 08:40",
+              "result": "A filter made at 08:51 by SignFlow Review deletes mail containing \"security alert\" or \"new sign-in\".",
+              "at": "09:47",
+              "by": "ines"
+            },
+            {
+              "source": "Google Workspace Containment",
+              "method": "revoke-token r.osei / 551930284716-q8v2…, approved by Avery at 09:58",
+              "result": "Revoked SignFlow Review's access to r.osei. App activity stopped at 09:59.",
+              "at": "10:01",
+              "by": "ines"
+            },
+            {
+              "source": "Mail gateway",
+              "method": "Search and purge, subject \"Contract ready for signature\"",
+              "result": "9 copies removed from 9 mailboxes at 10:12.",
+              "at": "10:12",
+              "by": "odile"
+            },
+            {
+              "source": "Google Workspace Detection",
+              "method": "Drive access by SignFlow Review, file titles",
+              "result": "platform-runbook.docx was opened at 08:58; r.osei can view it through the Platform shared drive.",
+              "at": "10:41",
+              "by": "ines"
+            },
+            {
+              "source": "Google Drive",
+              "method": "Revision history of platform-runbook.docx",
+              "result": "Section \"Emergency deploy\" holds a JSON service account key for deploy-bot@kestrel-prod, pasted on 2026-07-28 by a.ferris.",
+              "at": "10:50",
+              "by": "ines"
+            },
+            {
+              "source": "Google Cloud Detection",
+              "method": "sa-keys for deploy-bot@kestrel-prod",
+              "result": "Two user-managed keys: 7f3c19a2… (2026-07-28, matches the document) and 2b91e0d4… (2026-11-02, used by the deploy pipeline).",
+              "at": "10:58",
+              "by": "theo"
+            },
+            {
+              "source": "Google Cloud Detection",
+              "method": "audit-logs: principal deploy-bot, 11:00–11:30, Admin Activity and Data Access",
+              "result": "Key 7f3c19a2 authenticated from 203.0.113.77 at 11:14; storage.objects.list on kestrel-exports at 11:15 (1,284 objects); 3 objects read at 11:17.",
+              "at": "11:20",
+              "by": "theo"
+            },
+            {
+              "source": "Google Cloud Detection",
+              "method": "audit-logs: BigQuery jobs by deploy-bot, 11:00–11:30",
+              "result": "Export job at 11:19 from kestrel-prod:analytics to gs://bk-transfer-77 failed: VPC Service Controls refused it, as the destination is outside the kestrel-prod perimeter.",
+              "at": "11:24",
+              "by": "theo"
+            },
+            {
+              "source": "Google Cloud Audit",
+              "method": "VPC Service Controls: perimeter kestrel-prod, its services and egress rules",
+              "result": "BigQuery and Cloud Storage are restricted since 2026-09-14; no egress rule allows buckets outside kestrel.example's projects.",
+              "at": "11:40",
+              "by": "theo"
+            },
+            {
+              "source": "Kandji",
+              "method": "LT-0231 device details, apps and startup items",
+              "result": "Up to date, FileVault on, no new apps or startup items since 2026-12-20. Nothing suggests the laptop was touched.",
+              "at": "12:10",
+              "by": "rafe"
+            },
+            {
+              "source": "Google Workspace Detection",
+              "method": "Alert wake 13:20; login events for r.osei since 12:00",
+              "result": "Suspicious sign-in for r.osei from 203.0.113.77 at 13:18 with her correct password; stopped at 2-step verification. No other sign-ins from that address.",
+              "at": "13:26",
+              "by": "ines"
+            },
+            {
+              "source": "Google Workspace Detection",
+              "method": "token/authorize for client 551930284716-q8v2… since 08:00, all users",
+              "result": "Only r.osei (08:47) and m.diaz (16:58) granted it. a.kumar opened the page and cancelled.",
+              "at": "17:02",
+              "by": "ines"
+            }
+          ],
+          "findings": [
+            {
+              "claim": "r.osei granted SignFlow Review mail and Drive access from a consent-phishing email; no password was taken through the lure.",
+              "evidence": [
+                "V-1",
+                "V-3",
+                "V-4"
+              ],
+              "confidence": "high",
+              "entities": [
+                "r.osei@kestrel.example",
+                "SignFlow Review"
+              ],
+              "at": "09:30",
+              "by": "margot"
+            },
+            {
+              "claim": "The email came from Harbourline's real billing mailbox, which has been taken over: it passed SPF, DKIM and DMARC.",
+              "evidence": [
+                "V-3",
+                "V-4"
+              ],
+              "confidence": "high",
+              "entities": [
+                "billing@harbourline.example"
+              ],
+              "at": "09:31",
+              "by": "odile"
+            },
+            {
+              "claim": "The app searched r.osei's mail for keys and credentials and hid security notifications with a filter.",
+              "evidence": [
+                "V-2",
+                "V-7"
+              ],
+              "confidence": "high",
+              "entities": [
+                "SignFlow Review",
+                "r.osei@kestrel.example"
+              ],
+              "at": "09:50",
+              "by": "ines"
+            },
+            {
+              "claim": "docs-sign.example and 203.0.113.77 are infrastructure built for this campaign, used against other tenants this month.",
+              "evidence": [
+                "V-5",
+                "V-6"
+              ],
+              "confidence": "medium",
+              "entities": [
+                "docs-sign.example",
+                "203.0.113.77"
+              ],
+              "at": "09:40",
+              "by": "sasha"
+            },
+            {
+              "claim": "deploy-bot's key 7f3c19a2 leaked through platform-runbook.docx, which the app read as r.osei.",
+              "evidence": [
+                "V-10",
+                "V-11",
+                "V-12"
+              ],
+              "confidence": "high",
+              "entities": [
+                "platform-runbook.docx",
+                "Key 7f3c19a2"
+              ],
+              "at": "11:02",
+              "by": "margot"
+            },
+            {
+              "claim": "The attacker used the key at 11:14 to list kestrel-exports and read 3 objects of customer billing data.",
+              "evidence": [
+                "V-13"
+              ],
+              "confidence": "high",
+              "entities": [
+                "Key 7f3c19a2",
+                "kestrel-exports"
+              ],
+              "at": "11:25",
+              "by": "theo"
+            },
+            {
+              "claim": "The attempt to export the analytics dataset outside kestrel.example failed: VPC Service Controls refused it.",
+              "evidence": [
+                "V-14",
+                "V-15"
+              ],
+              "confidence": "high",
+              "entities": [
+                "analytics dataset",
+                "gs://bk-transfer-77"
+              ],
+              "at": "11:42",
+              "by": "theo"
+            },
+            {
+              "claim": "The 13:18 sign-in attempt on r.osei came from the same address and her password was right; 2-step verification stopped it. Her password was taken some other way and must be reset.",
+              "evidence": [
+                "V-17",
+                "V-1"
+              ],
+              "confidence": "medium",
+              "entities": [
+                "r.osei@kestrel.example",
+                "203.0.113.77"
+              ],
+              "at": "13:30",
+              "by": "ines"
+            },
+            {
+              "claim": "r.osei's laptop shows no sign of compromise.",
+              "evidence": [
+                "V-16"
+              ],
+              "confidence": "medium",
+              "entities": [
+                "LT-0231"
+              ],
+              "at": "12:12",
+              "by": "rafe"
+            },
+            {
+              "claim": "m.diaz granted the app at 16:58 after reopening the email from her phone's notification history; the app has not used her grant yet.",
+              "evidence": [
+                "V-18"
+              ],
+              "confidence": "high",
+              "entities": [
+                "m.diaz@kestrel.example",
+                "SignFlow Review"
+              ],
+              "at": "17:04",
+              "by": "ines"
+            }
+          ],
+          "links": [
+            {
+              "from": "r.osei@kestrel.example",
+              "to": "SignFlow Review",
+              "requires": "use",
+              "grants": "read",
+              "how": "Her consent gave the app Gmail modify and Drive read on her account.",
+              "confidence": "verified",
+              "likelihood": "very-likely",
+              "evidence": [
+                "V-1",
+                "V-2"
+              ],
+              "at": "09:30",
+              "by": "ines"
+            },
+            {
+              "from": "SignFlow Review",
+              "to": "platform-runbook.docx",
+              "requires": "read",
+              "grants": "read",
+              "how": "Drive read reaches every file r.osei can open, including the Platform shared drive.",
+              "confidence": "verified",
+              "likelihood": "very-likely",
+              "evidence": [
+                "V-10"
+              ],
+              "at": "10:45",
+              "by": "ines"
+            },
+            {
+              "from": "platform-runbook.docx",
+              "to": "deploy-bot@kestrel-prod.iam.gserviceaccount.com",
+              "requires": "read",
+              "grants": "use",
+              "how": "The document holds a working JSON key for deploy-bot.",
+              "confidence": "verified",
+              "likelihood": "very-likely",
+              "evidence": [
+                "V-11",
+                "V-12",
+                "V-13"
+              ],
+              "at": "11:02",
+              "by": "theo"
+            },
+            {
+              "from": "deploy-bot@kestrel-prod.iam.gserviceaccount.com",
+              "to": "kestrel-exports",
+              "requires": "use",
+              "grants": "read",
+              "how": "deploy-bot holds storage.objectViewer on kestrel-exports for a billing reconciliation job it once ran.",
+              "confidence": "verified",
+              "likelihood": "very-likely",
+              "evidence": [
+                "V-13"
+              ],
+              "at": "11:25",
+              "by": "theo"
+            },
+            {
+              "from": "deploy-bot@kestrel-prod.iam.gserviceaccount.com",
+              "to": "analytics dataset",
+              "requires": "use",
+              "grants": "read",
+              "how": "bigquery.dataViewer on the analytics dataset, granted for release metrics.",
+              "confidence": "inferred",
+              "likelihood": "likely",
+              "evidence": [
+                "V-14"
+              ],
+              "at": "11:26",
+              "by": "theo"
+            },
+            {
+              "from": "analytics dataset",
+              "to": "gs://bk-transfer-77",
+              "requires": "read",
+              "grants": "write",
+              "how": "An export job can write a dataset to any bucket the caller may write to.",
+              "confidence": "verified",
+              "likelihood": "likely",
+              "evidence": [
+                "V-14"
+              ],
+              "at": "11:42",
+              "by": "theo",
+              "controls": [
+                {
+                  "control": "VPC Service Controls keep BigQuery and Storage data inside the kestrel-prod perimeter",
+                  "evidence": [
+                    "V-14",
+                    "V-15"
+                  ],
+                  "at": "11:45",
+                  "by": "theo"
+                }
+              ]
+            }
+          ],
+          "marks": [
+            {
+              "entity": "r.osei@kestrel.example",
+              "access": "use",
+              "entry": true,
+              "exposure": "anyone",
+              "why": "Anyone who can email staff can send a consent page; one click grants the app.",
+              "at": "09:32",
+              "by": "margot"
+            },
+            {
+              "entity": "kestrel-exports",
+              "access": "read",
+              "target": "critical",
+              "why": "Holds every customer's billing records, names and addresses; reading it is a reportable breach.",
+              "at": "11:30",
+              "by": "margot"
+            },
+            {
+              "entity": "analytics dataset",
+              "access": "read",
+              "target": "high",
+              "why": "Usage data for every customer account, without payment details.",
+              "at": "11:31",
+              "by": "margot"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "key": "sandbox",
+      "group": {
+        "name": "SSH opened in kestrel-sandbox",
+        "members": [
+          "juno",
+          "theo"
+        ]
+      },
+      "messages": [
+        {
+          "at": "13:25",
+          "from": "juno",
+          "text": "Cloud Detection woke me at 13:21: **t.nguyen opened SSH to the whole internet** in kestrel-sandbox at 13:17. Nothing in common with INV-0081: different person, different project, no link to 203.0.113.77. Opening it as its own Investigation; severity **medium** for now."
+        },
+        {
+          "at": "13:28",
+          "from": "juno",
+          "text": "@Silver Kite can you check what the rule covers? I'll ask t.nguyen what it's for."
+        },
+        {
+          "at": "13:40",
+          "from": "theo",
+          "text": "It covers one VM, **workshop-vm-1**, made by t.nguyen at 13:08. Sandbox project only: no network path to production, no service accounts with production access."
+        },
+        {
+          "at": "13:52",
+          "from": "juno",
+          "text": "t.nguyen replied: it's for Thursday's workshop, so attendees can SSH in from their laptops. She didn't know the office range would work."
+        },
+        {
+          "at": "14:00",
+          "from": "juno",
+          "text": "Lowering severity to **low**. The VM accepts keys only, but an internet-wide rule still draws scanners. @Avery Lin, I suggest she limits it to the office range; I can't change it myself."
+        },
+        {
+          "at": "14:04",
+          "from": "user",
+          "text": "Fine, I've asked her to."
+        },
+        {
+          "at": "15:05",
+          "from": "theo",
+          "text": "Flow logs since 13:17: 62 SSH attempts from 9 known scanners, **none succeeded**."
+        },
+        {
+          "at": "15:18",
+          "from": "theo",
+          "text": "t.nguyen replaced the rule at 15:12; it now allows only the office range."
+        },
+        {
+          "at": "15:22",
+          "from": "juno",
+          "text": "Nothing more to do here. @Avery Lin, ready to close as resolved."
+        },
+        {
+          "at": "15:30",
+          "from": "user",
+          "text": "Closing it. Thanks both."
+        }
+      ],
+      "investigation": {
+        "number": 82,
+        "title": "SSH opened in kestrel-sandbox",
+        "objective": "Find who opened SSH to the internet in kestrel-sandbox, why, and whether anyone got in.",
+        "severity": "low",
+        "status": "closed",
+        "outcome": "resolved",
+        "closingNote": "Workshop rule by t.nguyen; limited to the office range at 15:12. No successful sign-ins.",
+        "source": "Google Cloud Detection: firewall opened to 0.0.0.0/0",
+        "opened": "13:25",
+        "lead": "juno",
+        "case": {
+          "entities": [
+            {
+              "kind": "other",
+              "name": "allow-ssh-workshop",
+              "detail": "Firewall rule in kestrel-sandbox opening port 22 to 0.0.0.0/0",
+              "at": "13:25",
+              "by": "juno",
+              "identifiers": [
+                "projects/kestrel-sandbox/global/firewalls/allow-ssh-workshop"
+              ]
+            },
+            {
+              "kind": "identity",
+              "name": "t.nguyen@kestrel.example",
+              "detail": "Developer advocate; made the rule",
+              "at": "13:25",
+              "by": "juno",
+              "identifiers": [
+                "t.nguyen@kestrel.example"
+              ]
+            },
+            {
+              "kind": "host",
+              "name": "workshop-vm-1",
+              "detail": "e2-small VM for Thursday's workshop",
+              "at": "13:40",
+              "by": "theo",
+              "identifiers": [
+                "projects/kestrel-sandbox/zones/europe-west2-a/instances/workshop-vm-1"
+              ]
+            }
+          ],
+          "evidence": [
+            {
+              "source": "Google Cloud Detection",
+              "method": "Alert wake 13:21; security-events 13:10–13:21",
+              "result": "t.nguyen made firewall rule allow-ssh-workshop in kestrel-sandbox at 13:17, ingress tcp:22 from 0.0.0.0/0.",
+              "at": "13:25",
+              "by": "juno"
+            },
+            {
+              "source": "Google Cloud Detection",
+              "method": "audit-logs for kestrel-sandbox, 13:00–13:40",
+              "result": "The rule targets one VM, workshop-vm-1, made by t.nguyen at 13:08. No other changes; nothing reached production.",
+              "at": "13:40",
+              "by": "theo"
+            },
+            {
+              "source": "Google Cloud Detection",
+              "method": "VPC flow logs for workshop-vm-1, 13:17–15:00",
+              "result": "62 SSH attempts from 9 scanners, none succeeded; the VM accepts keys only.",
+              "at": "15:05",
+              "by": "theo"
+            },
+            {
+              "source": "Google Cloud Detection",
+              "method": "audit-logs for kestrel-sandbox, 15:00–15:20",
+              "result": "t.nguyen replaced the rule at 15:12 with one open only to the office range.",
+              "at": "15:18",
+              "by": "theo"
+            }
+          ],
+          "findings": [
+            {
+              "claim": "The open SSH rule was a workshop set-up by t.nguyen, not part of INV-0081, and no one got in.",
+              "evidence": [
+                "V-1",
+                "V-2",
+                "V-3"
+              ],
+              "confidence": "high",
+              "entities": [
+                "allow-ssh-workshop",
+                "t.nguyen@kestrel.example"
+              ],
+              "at": "14:00",
+              "by": "theo"
+            },
+            {
+              "claim": "The rule is now limited to the office range.",
+              "evidence": [
+                "V-4"
+              ],
+              "confidence": "high",
+              "entities": [
+                "allow-ssh-workshop"
+              ],
+              "at": "15:18",
+              "by": "theo"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "key": "team",
+      "pinned": true,
+      "group": {
+        "name": "Team",
+        "description": "Ask the team anything; the lead investigator brings in whoever fits.",
+        "members": [
+          "margot",
+          "juno",
+          "ines",
+          "theo",
+          "odile",
+          "sasha",
+          "rafe"
+        ]
+      },
+      "messages": [
+        {
+          "at": "08:55",
+          "from": "juno",
+          "text": "Workspace alert: r.osei granted an unverified app mail and Drive. Opening INV-0081."
+        },
+        {
+          "at": "09:10",
+          "from": "margot",
+          "text": "I'm leading INV-0081. @Copper Finch, @Clever Heron, @Indigo Moth, you're in it. Everyone else, carry on."
+        },
+        {
+          "at": "10:20",
+          "from": "sasha",
+          "text": "For anyone triaging today: the same campaign hit two other Google tenants this week, per abuse reports. Lure subjects are about contracts and invoices."
+        },
+        {
+          "at": "10:46",
+          "from": "margot",
+          "text": "INV-0081 now involves a leaked service account key. @Silver Kite, joining you to it."
+        },
+        {
+          "at": "11:30",
+          "from": "margot",
+          "text": "INV-0081 is **critical**: customer billing exports were read. Please hold other work that needs Avery today."
+        },
+        {
+          "at": "13:22",
+          "from": "juno",
+          "text": "Two alerts just in, at 13:20 and 13:21. One is a sign-in to r.osei from 203.0.113.77; does that go in INV-0081?"
+        },
+        {
+          "at": "13:24",
+          "from": "margot",
+          "text": "Yes: same account and same address, so @Clever Heron works it there. Rule of thumb: new alerts go in an open Investigation only if they share an entity, actor or incident with it."
+        },
+        {
+          "at": "13:25",
+          "from": "juno",
+          "text": "The second, an SSH firewall opened in kestrel-sandbox, shares nothing with INV-0081. Opening INV-0082 for it, and asking @Silver Kite for a look."
+        },
+        {
+          "at": "13:26",
+          "from": "margot",
+          "text": "Right call."
+        },
+        {
+          "at": "15:31",
+          "from": "juno",
+          "text": "INV-0082 closed: workshop rule, now limited to the office."
+        },
+        {
+          "at": "15:46",
+          "from": "margot",
+          "text": "INV-0081 contained. Disabling the leaked key is next, once Silver Kite has checked the pipeline."
+        },
+        {
+          "at": "17:08",
+          "from": "ines",
+          "text": "m.diaz granted the SignFlow app at 16:58, after the purge, from her phone's notification history. Revoke held for Avery in INV-0081."
+        },
+        {
+          "at": "17:22",
+          "from": "rafe",
+          "text": "Free now if anyone needs a forensic pair of hands."
+        }
+      ]
+    },
+    {
+      "key": "lead",
+      "direct": "margot",
+      "messages": [
+        {
+          "at": "09:14",
+          "from": "user",
+          "text": "How bad does this look from where you sit?"
+        },
+        {
+          "at": "09:16",
+          "from": "margot",
+          "text": "Too early to say. The app had 20 minutes with her mail and Drive before anyone noticed, and it was searching for keys. What it found decides how bad. I'll tell you as soon as Clever Heron has the Drive reads."
+        },
+        {
+          "at": "11:29",
+          "from": "margot",
+          "text": "It found a key, and the key was used. Three customer billing exports were read. That's a likely notifiable breach, so legal should hear it from you today."
+        },
+        {
+          "at": "11:33",
+          "from": "user",
+          "text": "Understood. Send me the draft."
+        },
+        {
+          "at": "11:48",
+          "from": "margot",
+          "text": "Draft for legal:\n\n> At 11:14 today an attacker used a leaked cloud key to read three files of customer billing data (names, addresses, plan, amounts; about 55,000 rows; no card data). An attempt to copy our analytics data out was blocked. The key came from a document reached through a phishing email. We are containing it now and will confirm scope by end of day.\n\nThe row count will firm up once Silver Kite has counted them; I'll tell you if it changes."
+        },
+        {
+          "at": "11:52",
+          "from": "user",
+          "text": "Sent. What do you need from me next?"
+        },
+        {
+          "at": "11:53",
+          "from": "margot",
+          "text": "Two approvals as they come up: the key, and later possibly a domain-wide app block. And r.osei's password reset, which Clever Heron will explain."
+        },
+        {
+          "at": "16:02",
+          "from": "user",
+          "text": "Should we tell Harbourline?"
+        },
+        {
+          "at": "16:05",
+          "from": "margot",
+          "text": "Yes, today. Their billing mailbox is sending phishing to their customers, us among them. Tell their security contact the sender, subject, time and that SPF, DKIM and DMARC passed, which points to a taken-over account rather than spoofing. I've put it under *Next week* in the summary, but it shouldn't wait."
+        },
+        {
+          "at": "17:24",
+          "from": "margot",
+          "text": "The summary is in INV-0081. Two calls are held for you, the key and m.diaz's grant; the key is the important one. The domain block is a setting only you can change."
+        }
+      ]
+    },
+    {
+      "key": "triage",
+      "direct": "juno",
+      "messages": [
+        {
+          "at": "08:53",
+          "from": "juno",
+          "text": "Morning. An alert at 08:52 I'm looking at now: r.osei granted an unverified app mail and Drive access. Details in INV-0081 as soon as I have them."
+        },
+        {
+          "at": "08:54",
+          "from": "user",
+          "text": "Thanks. Anything else overnight?"
+        },
+        {
+          "at": "08:55",
+          "from": "juno",
+          "text": "Two overnight alerts, both checked: a new starter's first Zoom add-on grant, and Kandji flagging a Homebrew update. Both routine. Nothing else."
+        },
+        {
+          "at": "13:27",
+          "from": "juno",
+          "text": "Another alert just now, a sandbox firewall opened to the internet. It has nothing to do with r.osei's case, so it's INV-0082."
+        },
+        {
+          "at": "15:32",
+          "from": "juno",
+          "text": "INV-0082 is closed. Quiet otherwise."
+        },
+        {
+          "at": "15:33",
+          "from": "user",
+          "text": "Good. Keep an eye out for that lure in other mailboxes."
+        }
+      ]
+    },
+    {
+      "key": "spray",
+      "group": {
+        "name": "Password spray against the VPN",
+        "members": [
+          "margot",
+          "ines",
+          "sasha"
+        ]
+      },
+      "messages": [
+        {
+          "at": "-3d 07:40",
+          "from": "juno",
+          "text": "The VPN gateway logged 1,940 failed sign-ins in 30 minutes across 212 accounts."
+        },
+        {
+          "at": "-3d 08:10",
+          "from": "ines",
+          "text": "No successful sign-ins from any of the 41 addresses, and no account locked out for good."
+        },
+        {
+          "at": "-3d 08:25",
+          "from": "sasha",
+          "text": "All 41 addresses are in a known residential-proxy pool used for spraying this month."
+        },
+        {
+          "at": "-3d 09:00",
+          "from": "margot",
+          "text": "No account was taken. Avery approved the edge block at 08:50; attempts stopped at 08:52."
+        }
+      ],
+      "investigation": {
+        "number": 76,
+        "title": "Password spray against the VPN",
+        "objective": "Find whether any account was taken in the spray.",
+        "severity": "medium",
+        "status": "closed",
+        "outcome": "resolved",
+        "closingNote": "1,940 attempts on 212 accounts from 41 addresses; none succeeded. Blocked at the edge.",
+        "source": "VPN gateway: failed sign-in burst",
+        "opened": "-3d 07:40",
+        "lead": "margot",
+        "case": {
+          "entities": [
+            {
+              "kind": "service",
+              "name": "VPN gateway",
+              "detail": "Staff remote access",
+              "at": "-3d 07:45",
+              "by": "juno"
+            },
+            {
+              "kind": "indicator",
+              "name": "Residential proxy pool",
+              "detail": "41 addresses",
+              "at": "-3d 08:25",
+              "by": "sasha"
+            }
+          ],
+          "evidence": [
+            {
+              "source": "VPN gateway",
+              "method": "Failed sign-ins, 07:00–07:40",
+              "result": "1,940 failures, 212 accounts, 41 addresses.",
+              "at": "-3d 07:45",
+              "by": "juno"
+            },
+            {
+              "source": "Okta",
+              "method": "Sign-ins from the 41 addresses",
+              "result": "None succeeded.",
+              "at": "-3d 08:10",
+              "by": "ines"
+            }
+          ],
+          "findings": [
+            {
+              "claim": "The spray took no account.",
+              "evidence": [
+                "V-1",
+                "V-2"
+              ],
+              "confidence": "high",
+              "entities": [
+                "VPN gateway"
+              ],
+              "at": "-3d 08:30",
+              "by": "margot"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "key": "gist",
+      "group": {
+        "name": "Token in a public gist",
+        "members": [
+          "margot",
+          "theo"
+        ]
+      },
+      "messages": [
+        {
+          "at": "-2d 13:15",
+          "from": "juno",
+          "text": "GitHub secret scanning: a personal access token of j.okafor's in a public gist."
+        },
+        {
+          "at": "-2d 13:30",
+          "from": "theo",
+          "text": "The token had repo scope on 14 private repositories. It was public for 40 minutes."
+        },
+        {
+          "at": "-2d 13:42",
+          "from": "theo",
+          "text": "The audit log shows no use of it outside our office range in that time."
+        },
+        {
+          "at": "-2d 13:50",
+          "from": "margot",
+          "text": "Revoked by j.okafor at 13:44. Closing once Avery agrees."
+        }
+      ],
+      "investigation": {
+        "number": 78,
+        "title": "Token in a public gist",
+        "objective": "Find what the token reached and make sure it is dead.",
+        "severity": "high",
+        "status": "closed",
+        "outcome": "resolved",
+        "closingNote": "A GitHub token with repo scope in a public gist for 40 minutes; revoked; no use from outside.",
+        "source": "GitHub secret scanning",
+        "opened": "-2d 13:15",
+        "lead": "margot",
+        "case": {
+          "entities": [
+            {
+              "kind": "identity",
+              "name": "j.okafor@kestrel.example",
+              "detail": "Owner of the token",
+              "at": "-2d 13:15",
+              "by": "juno"
+            }
+          ],
+          "evidence": [
+            {
+              "source": "GitHub",
+              "method": "Audit log for the token, 12:30–13:44",
+              "result": "Only calls from the office range.",
+              "at": "-2d 13:42",
+              "by": "theo"
+            }
+          ],
+          "findings": [
+            {
+              "claim": "The leaked token was not used by anyone else.",
+              "evidence": [
+                "V-1"
+              ],
+              "confidence": "high",
+              "entities": [
+                "j.okafor@kestrel.example"
+              ],
+              "at": "-2d 13:48",
+              "by": "theo"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "key": "travel",
+      "group": {
+        "name": "Impossible travel for j.park",
+        "members": [
+          "ines"
+        ]
+      },
+      "messages": [
+        {
+          "at": "-1d 10:05",
+          "from": "ines",
+          "text": "j.park signed in from Lisbon and London 20 minutes apart."
+        },
+        {
+          "at": "-1d 10:20",
+          "from": "ines",
+          "text": "Lisbon is her phone on roaming; London is the office VPN exit. Same device IDs she always uses."
+        },
+        {
+          "at": "-1d 10:22",
+          "from": "ines",
+          "text": "Nothing to do. Suggest closing as a false positive."
+        }
+      ],
+      "investigation": {
+        "number": 79,
+        "title": "Impossible travel for j.park",
+        "objective": "Decide whether j.park's sign-ins from two countries are one person.",
+        "severity": "low",
+        "status": "closed",
+        "outcome": "false-positive",
+        "closingNote": "Both sign-ins were j.park: her phone on roaming and her laptop on the office VPN.",
+        "source": "Okta: impossible travel",
+        "opened": "-1d 10:05",
+        "lead": "ines",
+        "case": {
+          "entities": [
+            {
+              "kind": "identity",
+              "name": "j.park@kestrel.example",
+              "detail": "Travelling this week",
+              "at": "-1d 10:05",
+              "by": "ines"
+            }
+          ],
+          "evidence": [
+            {
+              "source": "Okta",
+              "method": "Sign-ins for j.park, 24 h",
+              "result": "Two devices, both hers; VPN exit in London.",
+              "at": "-1d 10:20",
+              "by": "ines"
+            }
+          ],
+          "findings": [
+            {
+              "claim": "Both sign-ins were j.park herself.",
+              "evidence": [
+                "V-1"
+              ],
+              "confidence": "high",
+              "entities": [
+                "j.park@kestrel.example"
+              ],
+              "at": "-1d 10:21",
+              "by": "ines"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "present": {
+    "window": {
+      "size": [
+        1440,
+        900
+      ]
+    },
+    "select": "consent",
+    "inspector": "case"
+  },
+  "timeline": [
+    {
+      "capture": "01-investigation"
+    },
+    {
+      "present": {
+        "inspector": "audit"
+      }
+    },
+    {
+      "capture": "02-audit"
+    },
+    {
+      "present": {
+        "inspector": "hidden"
+      }
+    },
+    {
+      "capture": "03-approvals"
+    },
+    {
+      "present": {
+        "threats": true
+      }
+    },
+    {
+      "capture": "04-threats"
+    },
+    {
+      "present": {
+        "threats": false
+      }
+    },
+    {
+      "present": {
+        "select": "sandbox",
+        "inspector": "case"
+      }
+    },
+    {
+      "capture": "05-unrelated-alert"
+    },
+    {
+      "present": {
+        "select": "team",
+        "inspector": "hidden"
+      }
+    },
+    {
+      "capture": "06-team"
+    },
+    {
+      "present": {
+        "select": "lead"
+      }
+    },
+    {
+      "capture": "07-lead"
+    },
+    {
+      "present": {
+        "select": "lab"
+      }
+    },
+    {
+      "capture": "08-forensic-lab"
+    },
+    {
+      "present": {
+        "opens": "assets"
+      }
+    },
+    {
+      "capture": "09-assets"
+    }
+  ]
+}
