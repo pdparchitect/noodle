@@ -57,6 +57,24 @@ struct LocalRuntimeTests {
         #expect(runtime.pause(of: created.conversation.id) == nil)
     }
 
+    /// A bot nobody chose an icon for, still on the default symbol, gets one of Noodle's faces; one whose symbol was
+    /// chosen keeps it. Nothing here starts a harness: the runtime is never started.
+    @Test func olderBotsOnTheDefaultSymbolGetAFace() async throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: folder) }
+        let runtime = try runtime(in: folder)
+        let plain = try runtime.repository.createAgent(named: "Ada").agent
+        let chosen = try runtime.repository.createAgent(named: "Bram", avatarSymbolName: "bolt.fill").agent
+
+        await runtime.hub.giveFaces()?.value
+
+        let agents = try runtime.repository.loadAgents()
+        #expect(agents.first { $0.id == plain.id }?.avatarImageData != nil)
+        #expect(agents.first { $0.id == chosen.id }?.avatarImageData == nil)
+    }
+
     /// Files sent without words say how many went, as the Mac's do, and words still go as they were typed.
     /// Nothing here can start a harness, even on a PC signed in to Claude Code or Codex: Ada has no harness, and the
     /// runtime is never started, so its Hub wakes no bot for a message, as `HubBots.send` only does once running.
@@ -192,23 +210,5 @@ struct LocalRuntimeTests {
         #expect(runtime.hub.background(of: conversation) == LinkBackground(preset: "ocean"))
         #expect(!manager.fileExists(atPath: kept.path))
         #expect(StoreSource(folder: folder, runtime: runtime).chat(conversation.uuidString)?.background == ShownBackground(preset: .ocean))
-    }
-
-    /// A bot nobody chose an icon for, still on the default symbol, gets one of Noodle's faces; one whose symbol was
-    /// chosen keeps it. Nothing here starts a harness: the runtime is never started.
-    @Test func olderBotsOnTheDefaultSymbolGetAFace() async throws {
-        let manager = FileManager.default
-        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? manager.removeItem(at: folder) }
-        let runtime = try runtime(in: folder)
-        let plain = try runtime.repository.createAgent(named: "Ada").agent
-        let chosen = try runtime.repository.createAgent(named: "Bram", avatarSymbolName: "bolt.fill").agent
-
-        await runtime.hub.giveFaces()?.value
-
-        let agents = try runtime.repository.loadAgents()
-        #expect(agents.first { $0.id == plain.id }?.avatarImageData != nil)
-        #expect(agents.first { $0.id == chosen.id }?.avatarImageData == nil)
     }
 }
