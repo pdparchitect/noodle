@@ -1974,10 +1974,13 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
 
     /// How many of the bot's replies its owner has not read.
     public func unread(in conversationID: UUID) throws -> Int {
+        unread(in: conversationID, among: try repository.loadMessages(conversationID: conversationID))
+    }
+
+    /// The same among the conversation's messages, for an app that read them already.
+    public func unread(in conversationID: UUID, among messages: [ChatMessage]) -> Int {
         let mark = readMarks[conversationID] ?? .distantPast
-        return try repository.loadMessages(conversationID: conversationID).filter {
-            if case .agent = $0.author { $0.createdAt > mark } else { false }
-        }.count
+        return messages.filter { if case .agent = $0.author { $0.createdAt > mark } else { false } }.count
     }
 
     private func saveReadMarks() throws {

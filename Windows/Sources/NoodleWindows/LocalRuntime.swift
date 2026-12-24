@@ -247,7 +247,10 @@ extension LocalRuntime: ConversationActions {
         }
     }
 
-    var working: Set<Foundation.UUID> { Set(bots.filter { $0.isWorking }.map { $0.conversationID }) }
+    var working: Set<Foundation.UUID> { Self.working(among: bots) }
+
+    /// The conversations of those of this PC's bots working on a turn.
+    static func working(among bots: [LinkBot]) -> Set<Foundation.UUID> { Set(bots.filter { $0.isWorking }.map { $0.conversationID }) }
 
     func stop(_ conversationID: Foundation.UUID) throws {
         guard let bot = bots.first(where: { $0.conversationID == conversationID }) else { throw LinkError("There is no such bot.") }
@@ -323,8 +326,8 @@ extension LocalRuntime: ConversationEditing {
 // MARK: Pinning, archiving, export and import
 
 extension LocalRuntime {
-    /// The conversations pinned here, in the order they were pinned.
-    var pinnedConversations: [Foundation.UUID] {
+    /// The conversations pinned here, in the order they were pinned, with this PC's bots as listed already.
+    func pinnedConversations(among bots: [LinkBot]) -> [Foundation.UUID] {
         let pins = bots.compactMap { bot in bot.pinnedAt.map { (bot.conversationID, $0) } }
             + groups.compactMap { group in group.pinnedAt.map { (group.id, $0) } }
         return pins.sorted { $0.1 < $1.1 }.map(\.0)

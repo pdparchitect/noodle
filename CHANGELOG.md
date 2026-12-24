@@ -31,6 +31,7 @@ All notable changes to Noodle are documented here, following
 - On Windows, the message box stays readable over a conversation background, such as a pale picture in dark mode, while it does not have the focus.
 - On Windows, Settings › Hub says whether a joined Hub is connected now, while the page stays open, instead of what it was when the page opened, such as Not connected just after Noodle started.
 - On Windows, Noodle starts with a user profile that lacks its AppData folders, and makes them, instead of closing at once.
+- On Windows, the window keeps answering in the first seconds after Noodle starts, instead of freezing for several seconds while the bots on this PC start, and pauses much less when a bot writes: Noodle reads its conversations in the background.
 
 ## [0.112.0] - 2026-12-23
 
