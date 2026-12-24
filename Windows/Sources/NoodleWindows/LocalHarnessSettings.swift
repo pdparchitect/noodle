@@ -345,9 +345,7 @@ import WinUI
                         </ContentDialog>
                         """, over: root)
                         guard await Dialog.show(confirm) == .primary else { return }
-                        // A running bot would lose the tools beside its executable mid-turn.
-                        runtime.stopBots(on: provider)
-                        setup.removeManaged(provider, runtime: runtime.coordinator)
+                        runtime.removeHarness(provider)
                     }
                 }
             }

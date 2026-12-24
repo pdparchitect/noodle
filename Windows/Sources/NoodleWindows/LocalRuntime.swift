@@ -247,9 +247,14 @@ import WinSDK
         ((try? repository.loadAgents()) ?? []).filter { $0.harnessIdentifier == provider.rawValue && coordinator.runsHere($0.id) }
     }
 
-    /// Stops the harness's bots, as before its copy is removed, so none loses the files it runs from mid-turn.
-    func stopBots(on provider: HarnessProvider) {
-        for agent in bots(on: provider) { coordinator.stop(agentID: agent.id, revokeAccess: false) }
+    /// Removes Noodle's copy of the harness. Windows deletes no program while it runs, so its bots are held first, as for
+    /// an update, and it goes once nothing runs from it; one still at work after `updateWait` is named and the copy stays.
+    /// Cancel on the card ends the wait. `done` says whether it was removed.
+    func removeHarness(_ provider: HarnessProvider, then done: @escaping @MainActor (Bool) -> Void = { _ in }) {
+        let folder = managedHarnesses.folder(provider)
+        harnessSetup.removeManaged(provider, runtime: coordinator, holding: { [weak self] in
+            try await self?.holdBots(on: provider, while: .removal, program: { Self.within(folder, $0) }) ?? {}
+        }, then: done)
     }
 
     /// Starts the harness's bots again on the copy now found, as after the person chose which copy runs.
@@ -257,45 +262,76 @@ import WinSDK
         for agent in bots(on: provider) { coordinator.restart(agent: agent, repository: repository) }
     }
 
+    /// What the harness's bots are held for, which they show, and which the card names when one is still at work.
+    enum HoldPurpose {
+        case update, removal
+        func reason(_ provider: HarnessProvider) -> String {
+            self == .update ? "Held while \(provider.displayName) updates" : "Held while \(provider.displayName) is removed"
+        }
+        var outcome: String { self == .update ? "updated" : "removed" }
+    }
+
     /// Windows replaces no program while it runs, so a vendor's update of the person's own installation would fail
     /// while a bot runs it: its bots are held for the update, as an export holds them on the Mac, each saying why. One at
     /// work finishes its turn first; one still at work after `updateWait` keeps working, and the update does not run.
-    /// Answers what lets them go and starts them again on the version then installed.
-    func holdBots(on provider: HarnessProvider) async throws -> @MainActor () -> Void {
+    /// Then it waits until no process runs the harness's program, or what `program` matches. Cancelling ends either wait
+    /// at once and lets the bots go. Answers what lets them go and starts them again on the version then installed.
+    func holdBots(on provider: HarnessProvider, while purpose: HoldPurpose = .update,
+                  program: ((String) -> Bool)? = nil) async throws -> @MainActor () -> Void {
         let agents = bots(on: provider)
-        coordinator.hold(Dictionary(agents.map { ($0.id, "Held while \(provider.displayName) updates") }) { first, _ in first },
-                         for: .update)
+        coordinator.hold(Dictionary(agents.map { ($0.id, purpose.reason(provider)) }) { first, _ in first }, for: .update)
         let release: @MainActor () -> Void = { [weak self] in
             guard let self else { return }
             let released = self.coordinator.hold([:], for: .update)
             for agent in agents where released.contains(agent.id) { self.coordinator.start(agent: agent, repository: self.repository) }
         }
-        let clock = ContinuousClock(), deadline = clock.now + updateWait
-        var working = agents
-        while true {
-            working = agents.filter { coordinator.snapshot(for: $0.id).phase == .working }
-            guard !working.isEmpty, clock.now < deadline else { break }
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        guard working.isEmpty else {
+        do {
+            let clock = ContinuousClock(), deadline = clock.now + updateWait
+            var working = agents
+            while true {
+                working = agents.filter { coordinator.snapshot(for: $0.id).phase == .working }
+                guard !working.isEmpty, clock.now < deadline else { break }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            guard working.isEmpty else {
+                let names = working.map(\.displayName), one = names.count == 1
+                let who = one ? names[0] : names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
+                throw HarnessSetupError("\(who) \(one ? "is" : "are") still working, so \(provider.displayName) was not \(purpose.outcome). "
+                                        + "Try again when \(one ? who + " finishes" : "they finish").")
+            }
+            if let program {
+                try await Self.waitUntilNoneRuns(program)
+            } else if let path = installation(provider).executablePath {
+                try await Self.waitUntilNotRunning(path)
+            }
+            try Task.checkCancellation()
+        } catch {
             release()
-            let names = working.map(\.displayName), one = names.count == 1
-            let who = one ? names[0] : names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
-            throw HarnessSetupError("\(who) \(one ? "is" : "are") still working, so \(provider.displayName) was not updated. "
-                                    + "Try again when \(one ? who + " finishes" : "they finish").")
+            throw error
         }
-        if let program = installation(provider).executablePath { await Self.waitUntilNotRunning(program) }
         return release
     }
 
-    /// Until no process runs from `program`, or 15 seconds have passed and the update may say why it failed.
-    static func waitUntilNotRunning(_ program: String, timeout: Duration = .seconds(15)) async {
-        let path = ManagedHarnessStore.comparable(program), clock = ContinuousClock(), deadline = clock.now + timeout
+    /// Until no process runs from `program`, or 15 seconds have passed and the update may say why it failed. Throws once
+    /// its task is cancelled.
+    static func waitUntilNotRunning(_ program: String, timeout: Duration = .seconds(15)) async throws {
+        let path = ManagedHarnessStore.comparable(program)
+        try await waitUntilNoneRuns(timeout: timeout) { ManagedHarnessStore.comparable($0) == path }
+    }
+
+    /// Until no running process's executable matches, or `timeout` has passed. Throws once its task is cancelled.
+    static func waitUntilNoneRuns(timeout: Duration = .seconds(15), _ matches: @escaping (String) -> Bool) async throws {
+        let clock = ContinuousClock(), deadline = clock.now + timeout
         while clock.now < deadline {
             let running = await Task.detached { ManagedHarnessStore.runningExecutables() }.value
-            guard running.contains(where: { ManagedHarnessStore.comparable($0) == path }) else { return }
-            try? await Task.sleep(for: .milliseconds(200))
+            guard running.contains(where: matches) else { return }
+            try await Task.sleep(for: .milliseconds(200))
         }
+    }
+
+    /// Whether the executable at `path` is inside `folder`.
+    nonisolated static func within(_ folder: URL, _ path: String) -> Bool {
+        ManagedHarnessStore.comparable(path).hasPrefix(ManagedHarnessStore.comparable(folder.path) + "/")
     }
 
     func start() throws {

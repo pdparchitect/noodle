@@ -150,6 +150,28 @@ struct ManagedHarnessTests {
         #expect(bot.isRunning)
     }
 
+    /// Removing Noodle's copy, or one version of it, moves its folder aside whole before deleting it, as replacing one
+    /// does: Windows deletes no running program, so deleting in place would leave half a folder, the program and no tools.
+    @Test func removingACopyABotRunsTakesItAwayWhole() throws {
+        defer { cleanUp() }
+        let older = try place(.codex, "0.170.0")
+        let newer = try place(.codex, "0.180.0")
+        let bot = try run(as: older)
+        defer { if bot.isRunning { bot.terminate() } }
+
+        try store.remove(.codex, version: "0.170.0")
+        #expect(!FileManager.default.fileExists(atPath: older.deletingLastPathComponent().deletingLastPathComponent().path))
+        #expect(store.versions(.codex).map(\.text) == ["0.180.0"])
+        #expect(bot.isRunning)
+
+        let other = try run(as: newer)
+        defer { if other.isRunning { other.terminate() } }
+        try ManagedHarnessInstaller(store: store).remove(.codex)
+        #expect(!FileManager.default.fileExists(atPath: store.folder(.codex).path))
+        #expect(store.versions(.codex).isEmpty)
+        #expect(other.isRunning)
+    }
+
     /// Downloads in progress share Windows's lock on the staging folder, so a second one, or cleaning up, leaves theirs;
     /// once the last has let go, what was abandoned is swept.
     @Test func stagingLocksAcrossDownloads() async throws {
@@ -373,7 +395,7 @@ struct ManagedHarnessTests {
             #expect(provider == .claudeCode)
             stopped = true
             bot.terminate()
-            await LocalRuntime.waitUntilNotRunning(own.path)
+            try await LocalRuntime.waitUntilNotRunning(own.path)
             return { started = true }
         }, elevated: false) { _, _, _, command in
             #expect(command == "claude update")
@@ -461,6 +483,151 @@ struct ManagedHarnessTests {
         #expect(runtime.coordinator.heldAgents.isEmpty)
     }
 
+    /// Cancel on the card ends an update's wait for a bot's turn at once, rather than once the wait is over: the bots are
+    /// let go, the one at work keeps working, and the update does not run.
+    @Test func cancellingAnUpdateEndsItsWaitAtOnce() async throws {
+        defer { cleanUp() }
+        let suite = "ManagedHarnessTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let own = folder.appendingPathComponent("home/.local/bin/claude.exe")
+        try file(own)
+        let bots = StandInBots()
+        let runtime = try runtime(own: [.claudeCode: own.path], defaults: defaults, bots: bots)
+        defer { runtime.coordinator.stopAll() }
+        let ada = try runtime.repository.createAgent(named: "Ada", harnessIdentifier: HarnessProvider.claudeCode.rawValue).agent
+        runtime.coordinator.start(agent: ada, repository: runtime.repository)
+        let bot = try #require(bots.started.first)
+        bot.work()
+        var ran = 0
+        let installer = LocalHarnessInstaller(managed: ManagedHarnessInstaller(store: runtime.managedHarnesses),
+                                              rescan: { [.claudeCode: own.path] },
+                                              pauseBots: { try await runtime.holdBots(on: $0) }, elevated: false) { _, _, _, _ in
+            ran += 1
+            return (0, "Successfully updated")
+        }
+        runtime.updateWait = .seconds(20)
+        installer.byVendor = [.claudeCode]
+
+        let update = Task { try await installer.install(.claudeCode) { _ in } }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(runtime.coordinator.heldAgents[ada.id] == "Held while Claude Code updates")
+        let clock = ContinuousClock(), cancelled = clock.now
+        update.cancel()
+        await #expect(throws: CancellationError.self) { try await update.value }
+
+        #expect(clock.now - cancelled < .seconds(10), "It ends well before the wait would.")
+        #expect(ran == 0)
+        #expect(runtime.coordinator.heldAgents.isEmpty)
+        #expect(bot.stops == 0, "Its turn was not cut short.")
+        bot.finishTurn()
+        runtime.coordinator.reconcile(agents: try runtime.repository.loadAgents(), repository: runtime.repository, immediately: true)
+        #expect(runtime.coordinator.snapshot(for: ada.id).phase == .ready, "Nothing holds it once its turn ends.")
+        #expect(bot.stops == 0)
+    }
+
+    /// Waiting for a harness's program to end stops when its task is cancelled, rather than after the 15 seconds.
+    @Test func cancellingTheWaitForAProgramEndsItAtOnce() async throws {
+        defer { cleanUp() }
+        let program = folder.appendingPathComponent("home/.local/bin/claude.exe")
+        try FileManager.default.createDirectory(at: program.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let bot = try run(as: program)
+        defer { if bot.isRunning { bot.terminate() } }
+
+        let wait = Task { try await LocalRuntime.waitUntilNotRunning(program.path, timeout: .seconds(20)) }
+        try await Task.sleep(for: .milliseconds(300))
+        let clock = ContinuousClock(), cancelled = clock.now
+        wait.cancel()
+        await #expect(throws: CancellationError.self) { try await wait.value }
+        #expect(clock.now - cancelled < .seconds(10))
+        #expect(bot.isRunning)
+    }
+
+    /// Remove holds the harness's bots, as an update does, and waits for their turns and for its program to end before it
+    /// takes Noodle's copy away; then it lets them go. One still at work once the wait is over is named, and the copy stays.
+    @Test func removingWaitsForTheBotsAndNamesOneStillWorking() async throws {
+        defer { cleanUp() }
+        let suite = "ManagedHarnessTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let copy = try place(.claudeCode, "2.1.300")
+        let bots = StandInBots()
+        let runtime = try runtime(defaults: defaults, bots: bots)
+        defer { runtime.coordinator.stopAll() }
+        #expect(runtime.installation(.claudeCode).executablePath == copy.path)
+        let ada = try runtime.repository.createAgent(named: "Ada", harnessIdentifier: HarnessProvider.claudeCode.rawValue).agent
+        runtime.coordinator.start(agent: ada, repository: runtime.repository)
+        let bot = try #require(bots.started.first)
+        bot.work()
+        func remove() async -> Bool {
+            await withCheckedContinuation { done in runtime.removeHarness(.claudeCode) { done.resume(returning: $0) } }
+        }
+
+        runtime.updateWait = .milliseconds(300)
+        #expect(await remove() == false)
+        #expect(runtime.harnessSetup.errors[.claudeCode] == "Ada is still working, so Claude Code was not removed. Try again when Ada finishes.")
+        #expect(runtime.managedHarnesses.versions(.claudeCode).map(\.text) == ["2.1.300"])
+        #expect(bot.stops == 0, "Its turn was not cut short.")
+        #expect(runtime.coordinator.heldAgents.isEmpty)
+
+        // The bot's harness, here ping.exe run as the copy's program, ends once the bot stops.
+        let harness = try run(as: copy)
+        defer { if harness.isRunning { harness.terminate() } }
+        runtime.updateWait = .seconds(30)
+        let seen = Seen()
+        Task {
+            try? await Task.sleep(for: .milliseconds(200))
+            bot.finishTurn()
+            while bot.stops == 0 { try? await Task.sleep(for: .milliseconds(20)) }
+            seen.held = runtime.coordinator.heldAgents[ada.id]
+            seen.stillThere = FileManager.default.fileExists(atPath: copy.path)
+            harness.terminate()
+        }
+        #expect(await remove())
+        #expect(seen.held == "Held while Claude Code is removed")
+        #expect(seen.stillThere, "Nothing is removed before its bots are held.")
+        #expect(!FileManager.default.fileExists(atPath: runtime.managedHarnesses.folder(.claudeCode).path))
+        #expect(runtime.harnessSetup.errors[.claudeCode] == nil)
+        #expect(runtime.harnessSetup.activity[.claudeCode] == nil)
+        #expect(runtime.coordinator.heldAgents.isEmpty)
+    }
+
+    /// Cancel on the card while Remove waits for a bot's turn ends the wait at once: the copy stays and the bots go free.
+    @Test func cancellingARemovalLeavesTheCopy() async throws {
+        defer { cleanUp() }
+        let suite = "ManagedHarnessTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        _ = try place(.claudeCode, "2.1.300")
+        let bots = StandInBots()
+        let runtime = try runtime(defaults: defaults, bots: bots)
+        defer { runtime.coordinator.stopAll() }
+        let ada = try runtime.repository.createAgent(named: "Ada", harnessIdentifier: HarnessProvider.claudeCode.rawValue).agent
+        runtime.coordinator.start(agent: ada, repository: runtime.repository)
+        let bot = try #require(bots.started.first)
+        bot.work()
+        runtime.updateWait = .seconds(20)
+        let clock = ContinuousClock(), seen = Seen()
+
+        let removed = await withCheckedContinuation { done in
+            runtime.removeHarness(.claudeCode) { done.resume(returning: $0) }
+            Task {
+                try? await Task.sleep(for: .milliseconds(300))
+                #expect(runtime.harnessSetup.activity[.claudeCode] != nil, "The card offers Cancel.")
+                seen.cancelled = clock.now
+                runtime.harnessSetup.cancel(.claudeCode)
+            }
+        }
+
+        #expect(!removed)
+        #expect(clock.now - (seen.cancelled ?? clock.now) < .seconds(10))
+        #expect(runtime.managedHarnesses.versions(.claudeCode).map(\.text) == ["2.1.300"])
+        #expect(runtime.harnessSetup.errors[.claudeCode] == nil)
+        #expect(runtime.harnessSetup.activity[.claudeCode] == nil)
+        #expect(runtime.coordinator.heldAgents.isEmpty)
+        #expect(bot.stops == 0)
+    }
+
     /// Install Manually… or Update that does not start leaves no vendor install waiting: the next install, such as an
     /// automatic update of Noodle's copy, would otherwise run the vendor's script unasked. Copilot cannot be installed on
     /// Windows, so nothing starts and nothing runs.
@@ -476,6 +643,13 @@ struct ManagedHarnessTests {
         #expect(runtime.harnessSetup.activity[.copilot] == nil)
         #expect(runtime.harnessInstaller.byVendor.isEmpty)
     }
+}
+
+/// What a test's own task saw, for the test to check once it is done.
+@MainActor private final class Seen {
+    var held: String?
+    var stillThere = false
+    var cancelled: ContinuousClock.Instant?
 }
 
 /// Bots' harnesses that run nothing, made by the runtime's own coordinator in place of the real ones.

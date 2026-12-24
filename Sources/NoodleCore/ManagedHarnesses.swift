@@ -109,15 +109,18 @@ public struct ManagedHarnessStore: Sendable {
         #endif
     }
 
-    /// Undoes an update that turned out not to work with Noodle.
+    /// Undoes an update that turned out not to work with Noodle. It goes as `discard` has it go.
     public func remove(_ provider: HarnessProvider, version: String) throws {
         guard let version = HarnessVersion(version), AgentStorageLayout.exists(folder(provider, version: version)) else { return }
-        try FileManager.default.removeItem(at: folder(provider, version: version))
+        guard discard(folder(provider, version: version)) else {
+            throw HarnessSetupError("Could not remove \(provider.displayName) \(version.text).")
+        }
     }
 
+    /// Every version, as `discard` has each go.
     public func remove(_ provider: HarnessProvider) throws {
         guard AgentStorageLayout.exists(folder(provider)) else { return }
-        try FileManager.default.removeItem(at: folder(provider))
+        guard discard(folder(provider)) else { throw HarnessSetupError("Could not remove \(provider.displayName).") }
     }
 
     public func staging(_ id: Foundation.UUID) -> URL {
@@ -177,7 +180,8 @@ public struct ManagedHarnessStore: Sendable {
     }
     #endif
 
-    func folder(_ provider: HarnessProvider) -> URL {
+    /// Where the harness's versions are.
+    public func folder(_ provider: HarnessProvider) -> URL {
         directory.appendingPathComponent(provider.rawValue, isDirectory: true)
     }
 
@@ -246,7 +250,7 @@ public struct ManagedHarnessStore: Sendable {
         }
     }
 
-    /// Moves a version's folder aside, then deletes it: Windows deletes no file that is open or runs, but lets its folder
+    /// Moves a folder of versions aside, then deletes it: Windows deletes no file that is open or runs, but lets its folder
     /// move, so it is never left half there. Whatever cannot be deleted now goes with the next sweep of abandoned
     /// downloads. False when it could not be moved, and it is left as it was.
     @discardableResult

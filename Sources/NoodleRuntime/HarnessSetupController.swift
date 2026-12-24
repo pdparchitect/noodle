@@ -50,6 +50,7 @@ public final class HarnessSetupController {
     @ObservationIgnored private let versionChecker: (any HarnessVersionChecking)?
     @ObservationIgnored private let installer: (any HarnessInstalling)?
     @ObservationIgnored private var installs: [HarnessProvider: UUID] = [:]
+    @ObservationIgnored private var removals: [HarnessProvider: UUID] = [:]
     /// Counts installs and removals, so a refresh that looked earlier cannot undo one.
     @ObservationIgnored private var changes: [HarnessProvider: Int] = [:]
     /// Why the last install failed. A refresh clears a missing harness's error,
@@ -446,13 +447,45 @@ public final class HarnessSetupController {
         }
     }
 
-    public func removeManaged(_ id: HarnessProvider, runtime: AgentRuntimeCoordinator) {
-        guard operations[id] == nil, let installer else { return }
-        var failure: String?
-        do { try installer.remove(id) } catch { failure = error.localizedDescription }
-        Task {
-            await refreshAfterChange(id, runtime: runtime)
-            if let failure { errors[id] = failure }
+    /// Removes the copy Noodle installed. `hold`, where the platform needs it, holds the harness's bots and waits until
+    /// nothing runs the copy, answering what lets them go once it is removed, or throws why it cannot go now; Cancel ends
+    /// that wait and leaves the copy. `then` reports whether it was removed.
+    public func removeManaged(_ id: HarnessProvider, runtime: AgentRuntimeCoordinator,
+                              holding hold: (@MainActor () async throws -> @MainActor () -> Void)? = nil,
+                              then done: @escaping @MainActor (Bool) -> Void = { _ in }) {
+        guard operations[id] == nil, let installer else { return done(false) }
+        guard let hold else {
+            var failure: String?
+            do { try installer.remove(id) } catch { failure = error.localizedDescription }
+            Task {
+                await refreshAfterChange(id, runtime: runtime)
+                if let failure { errors[id] = failure }
+                done(failure == nil)
+            }
+            return
+        }
+        let token = UUID()
+        removals[id] = token
+        errors[id] = nil
+        activity[id] = "Removing…"
+        operations[id] = Task { [weak self] in
+            var failure: String?, release: (@MainActor () -> Void)?, removed = false
+            do {
+                release = try await hold()
+                try Task.checkCancellation()
+                try installer.remove(id)
+                removed = true
+            } catch {
+                if !(error is CancellationError), !Task.isCancelled { failure = error.localizedDescription }
+            }
+            // Its bots start again on what is found once it is gone.
+            if removed { await self?.refreshAfterChange(id, runtime: runtime) }
+            release?()
+            if let self, self.removals[id] == token {
+                self.finishRemoval(id)
+                if let failure { self.errors[id] = failure }
+            }
+            done(removed)
         }
     }
 
@@ -465,6 +498,10 @@ public final class HarnessSetupController {
         let installation = await runtime.rediscover(id)
         await refresh([installation])
         await refreshVersions([installation], forceLatest: true)
+    }
+
+    private func finishRemoval(_ id: HarnessProvider) {
+        removals[id] = nil; activity[id] = nil; operations[id] = nil
     }
 
     private func finishInstall(_ id: HarnessProvider) {
@@ -485,6 +522,7 @@ public final class HarnessSetupController {
         operations[id]?.cancel()
         if let token = signInAttempts[id]?.id { finishSignIn(id, token: token) }
         if installs[id] != nil { finishInstall(id) }
+        if removals[id] != nil { finishRemoval(id) }
     }
     public func cancelAll() { for id in Array(operations.keys) { cancel(id) } }
 }
