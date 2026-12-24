@@ -63,4 +63,16 @@ public enum BotFaces {
         if let current, fits(current, presentation: presentation) { return current }
         return random(for: presentation, avoiding: used)
     }
+
+    /// A face for each of `names`, as a new bot of that name gets: one that suits who `presentation` says the name reads
+    /// as, nil suiting any face, and none that is `worn` or given to another name here while any is left.
+    public static func faces(for names: [String], avoiding worn: Set<Data>,
+                             presentation: (String) -> BotFacePresentation? = { BotNameGenerator.presentation(of: $0) ?? nil }) -> [Data?] {
+        var worn = worn
+        return names.map { name in
+            let face = random(for: presentation(name), avoiding: worn)
+            if let face { worn.insert(face) }
+            return face
+        }
+    }
 }

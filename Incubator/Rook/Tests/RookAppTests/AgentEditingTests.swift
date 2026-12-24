@@ -1,4 +1,5 @@
 import HubLink
+import HubMac
 import NoodleBrand
 import NoodleCore
 import RookCore
@@ -135,6 +136,31 @@ import XCTest
         XCTAssertEqual(saved.publicDescription, "After")
         XCTAssertEqual(Set(saved.participantIDs), [first.id, second.id])
         XCTAssertTrue(model.messages(in: group.id).contains { $0.body == "Keep the evidence." })
+    }
+
+    /// Rook's windows draw their own marks. The champion's devices show pictures, so the hub on this Mac gives each agent a
+    /// face, also in place of the starter team's symbols, and Rook keeps it when the agent is edited after.
+    func testTheHubGivesAgentsFacesForTheChampionsDevices() async throws {
+        let model = model!
+        model.start()
+        let team = try XCTUnwrap(model.createStarterTeamIfFirst(on: .codex)).team
+        XCTAssertTrue(model.agents.allSatisfy { $0.avatarImageData == nil }, "Nothing shows them while the hub is off")
+        model.thisMac.placement = .init(directory: root.appendingPathComponent("This Mac"), port: 0, router: nil,
+                                        localEndpoints: { [LinkEndpoint(host: "::1", port: $0)] })
+        await model.thisMac.setOn(true)
+        addTeardownBlock { await model.thisMac.setOn(false) }
+        let bots = try XCTUnwrap(model.thisMac.hub).bots
+        await bots.giveFaces()?.value
+        let faces = model.agents.compactMap(\.avatarImageData)
+        XCTAssertEqual(faces.count, team.count)
+        XCTAssertEqual(Set(faces).count, team.count, "Each its own")
+        XCTAssertTrue(faces.allSatisfy { BotFaces.face(for: $0) != nil })
+
+        let later = try model.createAgent(name: "Oscar", description: nil, instructions: "", provider: .codex, model: nil)
+        await bots.giveFaces()?.value
+        let face = try XCTUnwrap(model.agent(later.id)?.avatarImageData)
+        let edited = try model.updateAgent(later, name: "Morgan", description: nil, instructions: "", provider: .codex, model: nil)
+        XCTAssertEqual(edited.avatarImageData, face)
     }
 
     func testAnAgentWithNoCustomInstructionsDoesNotDuplicateRooksRulesOnSave() throws {

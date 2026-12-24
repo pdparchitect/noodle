@@ -50,6 +50,13 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     public var tokenLimits: HubTokenLimits?
     /// Whether this Hub holds its suspended bots itself. On the owner's own Mac, Noodle does, for every bot there.
     public var appliesSuspensions = false
+    /// Chooses a face for each of these names, none of those worn already, for the bots kept here that nobody chose an
+    /// icon for: Noodle's drawn faces, `BotFaces.faces(for:avoiding:)`, set before `start` or `watch` by a host that has
+    /// them. Nil leaves the bots their symbols: on Noodle Server, which has none, and in Noodle, which gives them itself.
+    public var chooseFaces: (@Sendable (_ names: [String], _ worn: Set<Data>) async -> [Data?])?
+    /// Symbols the app gave its bots itself, which a face replaces as it does the default one.
+    public var symbolsNobodyChose: Set<String> = []
+    private var givingFaces: Task<Void, Never>?
     /// The default image model's name, which devices show beside the tool. Nil while none is downloaded.
     public var imageModel: String? { imageGeneration?.currentModel?.name }
     /// Serves bots the tools their owners assigned them from the Hub's own connections.
@@ -62,7 +69,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     private var watching = false
     private var loop: Task<Void, Never>?
     private var nextAwayExpiryCheck = Date.distantPast
-    /// Runs after a device made, changed or deleted a bot or group, for whatever runs the bots.
+    /// Runs after a device made, changed or deleted a bot or group, or bots were given faces, for whatever runs the bots.
     public var onBotsEdited: (() -> Void)?
     /// Where the device that hosts a bot is told that one of its conversations changed.
     public var onHostChange: ((_ device: UUID, LinkEvent) -> Void)?
@@ -246,6 +253,32 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                 await self.checkForChangesInBackground()
             }
         }
+        giveFaces()
+    }
+
+    /// Gives each bot kept here that nobody chose an icon for a face, once, and tells the devices that show it. One a
+    /// device runs gets its face on that device, which sends it here. Runs in the background, one round at a time so no
+    /// two give the same face.
+    @discardableResult public func giveFaces() -> Task<Void, Never>? {
+        guard let chooseFaces else { return nil }
+        let previous = givingFaces
+        let task = Task { [weak self] in
+            await previous?.value
+            guard let self else { return }
+            let given = await self.repository.giveFaces(where: { self.access.runsHere($0) }, replacing: self.symbolsNobodyChose,
+                                                        choosing: chooseFaces)
+            guard !given.isEmpty else { return }
+            self.onBotsEdited?()
+            self.picturesChanged(of: given.map(\.id))
+        }
+        givingFaces = task
+        return task
+    }
+
+    /// Tells the devices that show these bots, their owners' and those of the people they are shared with, to list them again.
+    public func picturesChanged(of bots: [UUID]) {
+        Set(bots.compactMap { access.owner(ofBot: $0) }).forEach { onChange?($0, .botsChanged) }
+        bots.forEach { tellGuests(of: $0) }
     }
 
     /// Wakes a bot with a note from the Hub; a busy one hears it once free. A bot one of its owner's devices runs
@@ -296,6 +329,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                 await self.checkForChangesInBackground()
             }
         }
+        giveFaces()
     }
 
     public func stopWatching() {
@@ -529,7 +563,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             named: draft.name, harnessIdentifier: provider.rawValue, modelIdentifier: draft.model,
             reasoningEffort: draft.reasoningEffort, publicDescription: draft.publicDescription,
             avatarSymbolName: draft.avatarSymbolName, avatarColorIndex: draft.avatarColorIndex,
-            avatarImageData: draft.avatarImageData, backstory: draft.backstory)
+            avatarImageData: draft.avatarImageData, backstory: draft.backstory, iconChosen: draft.hubPicksFace != true)
         do {
             if let profile = draft.profile { try repository.updateAgentHarnessProfile(created.agent, profile: profile) }
             if let voice = provider.validVoice(draft.voice) { try repository.updateAgentVoice(created.agent, voice: voice) }
@@ -560,6 +594,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         if running { applets?.start(agents: (try? localAgents()) ?? []) }
         onChange?(user.id, .botsChanged)
         onBotsEdited?()
+        giveFaces()
         // As saved, so it matches every later read of the same bot.
         guard let saved = try repository.loadAgents().first(where: { $0.id == created.agent.id }),
               let bot = try bot(saved, conversations: [created.conversation]) else {
@@ -2747,6 +2782,7 @@ extension HubBots {
         onChange?(user.id, .botsChanged)
         if !contents.groups.isEmpty { onChange?(user.id, .groupsChanged) }
         onBotsEdited?()
+        giveFaces()
         for agent in saved { noteAdmin("Imported", agent) }
         return (saved.map(summary), NoodleExport.Contents(bots: saved, groups: contents.groups))
     }

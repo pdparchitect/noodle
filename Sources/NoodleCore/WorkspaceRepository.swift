@@ -248,6 +248,7 @@ public struct WorkspaceRepository: Sendable {
         conversationDirectory(id: conversationID).appendingPathComponent("Attachments", isDirectory: true)
     }
 
+    /// `iconChosen` when an editor offered its icon to a person, whose choice then stays, a plain symbol included.
     public func createAgent(
         named rawName: String,
         harnessIdentifier: String? = nil,
@@ -258,13 +259,14 @@ public struct WorkspaceRepository: Sendable {
         avatarColorIndex: Int? = nil,
         avatarImageData: Data? = nil,
         backstory: String = "",
+        iconChosen: Bool = false,
         id: UUID = UUID(),
         now: Date = Date()
     ) throws -> CreatedAgentWorkspace {
         let name = try ConversationName.validated(rawName)
         try prepare()
 
-        let agent = AgentRecord(
+        var agent = AgentRecord(
             id: id,
             displayName: name,
             createdAt: now,
@@ -277,6 +279,7 @@ public struct WorkspaceRepository: Sendable {
             avatarColorIndex: avatarColorIndex,
             avatarImageData: avatarImageData
         )
+        if iconChosen { agent.iconChosen = true }
         let layout = storage(for: agent.id)
         try layout.create()
         var createdConversationID: UUID?
@@ -352,6 +355,11 @@ public struct WorkspaceRepository: Sendable {
         renamed.avatarSymbolName = avatarSymbolName
         renamed.avatarColorIndex = avatarColorIndex
         renamed.avatarImageData = avatarImageData
+        // Taking its picture off, or going back to the default symbol, is a choice too, so it is not given a face after.
+        if avatarImageData != agent.avatarImageData
+            || (avatarSymbolName ?? AgentRecord.defaultSymbol) != (agent.avatarSymbolName ?? AgentRecord.defaultSymbol) {
+            renamed.iconChosen = true
+        }
         try saveAgentRecord(renamed, harnessProfile: harnessProfile)
         return renamed
     }
@@ -370,6 +378,43 @@ public struct WorkspaceRepository: Sendable {
         agent.updatedAt = Date()
         try saveAgentRecord(agent)
         return agent
+    }
+
+    /// Gives each bot kept here that still needs a face one of its own, saved as its picture, once. `faces` chooses one
+    /// for each name, none of those worn already, as NoodleBrand's `BotFaces.faces(for:avoiding:)` does; it runs off
+    /// the main actor. `isKeptHere` leaves out the bots another app keeps, which gives them theirs, so two never choose
+    /// differently. `symbols` are those the app gave bots itself, which a face replaces as it does the default. Returns the
+    /// bots given one. A bot whose face can't be saved is left for the next time.
+    @MainActor public func giveFaces(
+        where isKeptHere: (UUID) -> Bool,
+        replacing symbols: Set<String> = [],
+        choosing faces: @Sendable (_ names: [String], _ worn: Set<Data>) async -> [Data?]
+    ) async -> [AgentRecord] {
+        guard let agents = try? loadAgents() else { return [] }
+        let plain = agents.filter { $0.needsFace(replacing: symbols) && isKeptHere($0.id) }
+        guard !plain.isEmpty else { return [] }
+        let chosen = await faces(plain.map(\.displayName), Set(agents.compactMap(\.avatarImageData)))
+        var given: [AgentRecord] = []
+        for (agent, face) in zip(plain, chosen) {
+            guard let face else { continue }
+            do {
+                if let updated = try giveFace(face, toAgent: agent.id, replacing: symbols) { given.append(updated) }
+            } catch {
+                ProductLog(.runtime, .bots).error("face-not-saved bot=\(agent.id.uuidString, privacy: .public) error=\(error.localizedDescription)")
+            }
+        }
+        return given
+    }
+
+    /// Only the picture changes, not even when the bot was edited, so nothing moves or starts again. Nil when the bot no
+    /// longer needs a face, because its icon was chosen meanwhile, or moved to another machine, which gives it one.
+    private func giveFace(_ picture: Data, toAgent id: UUID, replacing symbols: Set<String>) throws -> AgentRecord? {
+        let layout = storage(for: id)
+        var configuration = try AgentConfiguration.load(from: layout)
+        guard configuration.agent.needsFace(replacing: symbols), configuration.movedAt == nil else { return nil }
+        configuration.agent.avatarImageData = picture
+        try configuration.save(to: layout)
+        return configuration.agent
     }
 
     /// Returns the bots whose skills this build changed, to be told to reread them.
@@ -668,10 +713,13 @@ public struct WorkspaceRepository: Sendable {
         // Archiving has its own call for the same reason.
         let status = configuration.agent.status, statusSetAt = configuration.agent.statusSetAt
         let archivedAt = configuration.agent.archivedAt
+        let iconChosen = configuration.agent.iconChosen
         configuration.agent = agent
         configuration.agent.status = status
         configuration.agent.statusSetAt = statusSetAt
         configuration.agent.archivedAt = archivedAt
+        // Once chosen it stays so, whatever an older copy says.
+        configuration.agent.iconChosen = agent.iconChosen ?? iconChosen
         if let harnessProfile { configuration.harnessProfile = harnessProfile }
         try configuration.save(to: layout)
     }

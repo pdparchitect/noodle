@@ -331,6 +331,8 @@ extension HubAdministration {
             let owner = try person(typed)
             guard let name = settings.name, settings.harness != nil else { throw LinkError("A new bot needs a name and a harness.") }
             var draft = LinkBotDraft(name: name, provider: "")
+            // Nobody is asked for its icon here.
+            draft.hubPicksFace = true
             let harness = try configure(&draft, with: settings, for: owner)
             let bot = try bots.adminCreate(draft, for: owner)
             return HubAdminAnswer(message: "Created \(bot.name) for \(owner.name), on \(Self.login(harness)).", bots: [bot])

@@ -109,6 +109,24 @@ import XCTest
         XCTAssertEqual(woken.count, 1)
     }
 
+    /// The Mac a bot runs on gives it its face; the Hub it is shared through gives it none and shows that one.
+    func testABotSharedFromThisMacShowsTheFaceItGotHere() async throws {
+        let f = try await fixture()
+        let hosting = f.hosting()
+        try await hosting.share(f.alfred, with: [f.grace.id])
+        await hosting.sync()
+        f.hub.bots.chooseFaces = { names, _ in names.map { _ in Data("hub".utf8) } }
+        await f.hub.bots.giveFaces()?.value
+        XCTAssertNil(try f.hub.repository.loadAgents().first { $0.id == f.alfred.id }?.avatarImageData)
+
+        let given = await f.local.giveFaces(where: { _ in true }, choosing: { names, _ in names.map { _ in Data("mac".utf8) } })
+        XCTAssertEqual(given.map(\.id), [f.alfred.id])
+        await hosting.step()
+        XCTAssertNil(hosting.error)
+        let graces = try await bots(of: f.gracesPhone)
+        XCTAssertEqual(graces.first?.draft.avatarImageDigest, LinkPicture.digest(Data("mac".utf8)))
+    }
+
     /// Messages that arrive while this Mac is away, or after Noodle quit, are picked up once, and
     /// what the bot already said is not sent again.
     func testWhatArrivedMeanwhileIsPickedUpOnce() async throws {

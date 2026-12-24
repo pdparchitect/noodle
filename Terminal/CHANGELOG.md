@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- A bot made here gets one of Noodle’s drawn faces from a Hub or Mac that gives them, instead of keeping the default sparkles icon on people’s other devices.
+
 ## [0.5.2] - 2026-12-23
 
 ### Changed

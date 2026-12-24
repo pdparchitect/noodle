@@ -10,7 +10,7 @@ public enum BotAvatarPalette {
 
 /// Shared by conversations, profiles and the native name menu.
 public struct BotAvatar: View {
-    public static let defaultSymbol = "sparkles"
+    public static let defaultSymbol = AgentRecord.defaultSymbol
     let agent: AgentRecord
     let size: CGFloat
     var showsShadow = true

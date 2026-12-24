@@ -4,6 +4,7 @@
 
 ### Changed
 
+- On your phone and other devices joined in Settings → Hub, each agent now has one of Noodle’s drawn faces instead of a plain symbol, the starter team included. No two share one while any is left. An agent whose icon you change on a device keeps yours, and Rook’s own windows still show its marks.
 - Agents keep tasks for what is still to be done, not for news. A task that waits on you is titled with the thing you need to do, such as “Pick a date for the offsite”, and its note says how and what happens next.
 
 ## [0.17.0] - 2026-12-23

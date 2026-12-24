@@ -46,6 +46,8 @@ extension App {
         let title = "New bot"
         guard let chats = await chooseHub(for: title) else { return }
         var draft = LinkBotDraft(name: "", provider: "", avatarSymbolName: "sparkles", avatarColorIndex: Int.random(in: 0..<Self.colourNames.count))
+        // The form asks for no icon.
+        draft.hubPicksFace = true
         guard let name = await askRequired(title, "Name"),
               let about = await ask(title, "Description", placeholder: "Description, optional"),
               let backstory = await ask(title, "Backstory", placeholder: "Backstory: who this bot is, its role, tone or priorities; optional")
