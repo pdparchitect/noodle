@@ -2072,7 +2072,10 @@ struct AgentsView: View {
     /// The task being written about, from the Tasks section.
     @State private var feedbackTask: TaskEntry?
     /// The held call being decided, from the Approvals section.
-    @State private var decidingApproval: ApprovalEntry?
+    @State private var decidingApproval: ApprovalChoice?
+    /// Several held calls being decided from the section's menu, and what went wrong with some.
+    @State private var decidingSeveral = false
+    @State private var approvalProblem: String?
     @State private var showsAllTasks = false
     @State private var showingConsole = false
     @State private var creating = false
@@ -2335,6 +2338,8 @@ struct AgentsView: View {
         let tasks = TaskEntry.listed(in: shownThreads, filter: taskFilter)
         let showsAllSpaces = customSpace == nil && spaceChats == nil
         let (approvals, elsewhere) = ApprovalEntry.shown(ApprovalEntry.listed(in: chats), in: showsAllSpaces ? nil : shownThreads)
+        let grants = ApprovalGrantEntry.running(in: chats, threads: showsAllSpaces ? nil : shownThreads)
+        let showsApprovals = !approvals.isEmpty || elsewhere > 0 || !grants.isEmpty
         return Group {
             if ConversationListStyle(rawValue: listStyle) == .icons {
                 // As on the Mac: each section a grid of pictures, with what each bot is doing under its name. Not a
@@ -2342,12 +2347,12 @@ struct AgentsView: View {
                 // first one's menu and preview.
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        if !approvals.isEmpty || elsewhere > 0 {
-                            Text("Approvals")
+                        if showsApprovals {
+                            ApprovalsHeader(listed: approvals, isDeciding: decidingSeveral, decide: decideSeveral)
                                 .font(.headline)
                                 .padding(.horizontal, 8)
                                 .padding(.top, 8)
-                            VStack(alignment: .leading, spacing: 10) { approvalRows(approvals, elsewhere: elsewhere) }
+                            VStack(alignment: .leading, spacing: 10) { approvalRows(approvals, elsewhere: elsewhere, grants: grants) }
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 8)
                         }
@@ -2373,7 +2378,13 @@ struct AgentsView: View {
                 }
             } else {
                 List {
-                    if !approvals.isEmpty || elsewhere > 0 { Section("Approvals") { approvalRows(approvals, elsewhere: elsewhere) } }
+                    if showsApprovals {
+                        Section {
+                            approvalRows(approvals, elsewhere: elsewhere, grants: grants)
+                        } header: {
+                            ApprovalsHeader(listed: approvals, isDeciding: decidingSeveral, decide: decideSeveral)
+                        }
+                    }
                     if !tasks.isEmpty { Section("Tasks") { taskRows(tasks) } }
                     if !pinned.isEmpty, layout.pinsInList {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 16) {
@@ -2540,12 +2551,13 @@ struct AgentsView: View {
                     navigation.open(ChatLink(hub: CurrentHub.name(of: entry.chats.pairing), thread: entry.thread.id), in: layout)
                 }
             }
-            .sheet(item: $decidingApproval) { entry in
-                ApprovalSheet(entry: entry) {
-                    guard let thread = entry.thread else { return }
-                    navigation.open(ChatLink(hub: CurrentHub.name(of: entry.chats.pairing), thread: thread.id), in: layout)
+            .sheet(item: $decidingApproval) { choice in
+                ApprovalSheet(choice: choice) {
+                    guard let thread = choice.entry.thread else { return }
+                    navigation.open(ChatLink(hub: CurrentHub.name(of: choice.entry.chats.pairing), thread: thread.id), in: layout)
                 }
             }
+            .approvalProblem($approvalProblem)
             .fullScreenCover(isPresented: $showingConsole) { ConsoleView(hubs: chats) }
             // On the Hub whose space is shown, so the new bot or group shows there; its Hub picker still offers the others.
             .sheet(isPresented: $creating) {
@@ -2694,16 +2706,29 @@ struct AgentsView: View {
         }
     }
 
-    /// The shown space's held calls, never cut short, then how many wait in others, which shows All. Tapping a call shows
-    /// it in full to decide.
+    /// The shown space's held calls, never cut short, then how many wait in others, which shows All, and the tools approved
+    /// for a while, each to stop. Tapping a call shows it in full to decide.
     @ViewBuilder
-    private func approvalRows(_ approvals: [ApprovalEntry], elsewhere: Int) -> some View {
+    private func approvalRows(_ approvals: [ApprovalEntry], elsewhere: Int, grants: [ApprovalGrantEntry]) -> some View {
         ForEach(approvals) { entry in
-            Button { decidingApproval = entry } label: { ApprovalListRow(entry: entry) }
+            Button { decidingApproval = ApprovalChoice(entry: entry, listed: approvals) } label: { ApprovalListRow(entry: entry) }
                 .buttonStyle(.plain)
         }
         if elsewhere > 0 {
             Button(LinkApproval.elsewhere(elsewhere)) { space = "" }
+        }
+        ForEach(grants) { entry in
+            ApprovalGrantRow(entry: entry) { approvalProblem = $0 }
+        }
+    }
+
+    /// Several of the listed calls, from the section's menu.
+    private func decideSeveral(_ entries: [ApprovalEntry], _ approve: Bool) {
+        guard !decidingSeveral else { return }
+        decidingSeveral = true
+        Task {
+            approvalProblem = await ApprovalEntry.decideAll(entries, approve: approve)
+            decidingSeveral = false
         }
     }
 
@@ -2868,7 +2893,9 @@ struct AgentsView: View {
               let thread = hub.listedThreads.first(where: { $0.conversationID == route.conversation }) else { return }
         navigation.open(ChatLink(hub: CurrentHub.name(of: hub.pairing), thread: thread.id), in: layout)
         opening = nil
-        if let approval = route.approval { decidingApproval = ApprovalEntry.listed(in: [hub]).first { $0.id == approval } }
+        if let approval = route.approval {
+            decidingApproval = ApprovalEntry.listed(in: [hub]).first { $0.id == approval }.map { ApprovalChoice(entry: $0, listed: [$0]) }
+        }
         if Self.startsCall(route, to: thread, calling: hub.calls.call?.threadID,
                            canCallNow: thread.bot.map { hub.canCallNow(hub.agent($0.id) ?? $0) } ?? false) {
             hub.calls.start(threadID: thread.id, conversationID: thread.conversationID, name: thread.name)

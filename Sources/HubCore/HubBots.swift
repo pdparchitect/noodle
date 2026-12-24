@@ -1164,9 +1164,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// The owner's decision on a call one of their bots holds: an approved one runs here, once, and the bot hears how
     /// it went. Only the bot's owner decides; someone it is shared with never sees its approvals.
     public func decideApproval(_ decision: LinkApprovalDecision, for user: HubUser) async throws {
-        guard access.owner(ofBot: decision.botID) == user.id, access.host(ofBot: decision.botID) == nil, isShared(decision.botID) else {
-            throw LinkError("There is no such bot.")
-        }
+        try checkDecides(decision.botID, user)
         do {
             if let decideElsewhere {
                 _ = try await decideElsewhere(decision.approvalID, decision.botID, decision.approve)
@@ -1185,6 +1183,39 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             }
         } catch let error as AgentApprovalError { throw LinkError(error.errorDescription ?? "") }
         approvalsChanged(of: decision.botID)
+    }
+
+    /// Only a bot's owner decides its calls, and only where its calls are held here.
+    private func checkDecides(_ bot: UUID, _ user: HubUser) throws {
+        guard access.owner(ofBot: bot) == user.id, access.host(ofBot: bot) == nil, isShared(bot) else {
+            throw LinkError("There is no such bot.")
+        }
+    }
+
+    /// Approving a bot's calls to one tool for a while, for bots something else runs, as Noodle serving its own owner.
+    /// Nil where the Hub runs its bots' tools, whose owners decide each call.
+    public var approvalGranting: AgentApprovalGranting?
+    /// The longest a device can approve a bot's calls to a tool for.
+    static let longestAllowance: TimeInterval = 24 * 60 * 60
+
+    /// The owner approves a bot's calls to the tool of one that waits, for a while.
+    public func allowApprovals(_ allowance: LinkApprovalAllowance, for user: HubUser) async throws {
+        try checkDecides(allowance.botID, user)
+        guard let approvalGranting, approvalGranting.running(allowance.botID) != nil else {
+            throw LinkError("This bot's calls can only be approved one at a time.")
+        }
+        guard allowance.seconds > 0 else { throw LinkError("Choose how long to approve for.") }
+        do {
+            try await approvalGranting.allow(allowance.approvalID, allowance.botID, min(allowance.seconds, Self.longestAllowance))
+        } catch let error as AgentApprovalError { throw LinkError(error.errorDescription ?? "") }
+        approvalsChanged(of: allowance.botID)
+    }
+
+    /// The owner stops approving a tool's calls before the time is up.
+    public func stopApprovals(_ stop: LinkApprovalStop, for user: HubUser) throws {
+        try checkDecides(stop.botID, user)
+        approvalGranting?.stop(stop.grantID, stop.botID)
+        approvalsChanged(of: stop.botID)
     }
 
     /// `taskID` names a task of one of the conversation's bots that the message is about.
@@ -2507,7 +2538,10 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                        pinnedAt: pins[conversation.id], pause: pause(of: agent),
                        suspendedUntil: agent.isSuspended() ? agent.suspendedUntil : nil,
                        tasks: tasks(of: agent, direct: conversation.id, conversations: conversations),
-                       approvals: approvals(of: agent, direct: conversation.id, conversations: conversations))
+                       approvals: approvals(of: agent, direct: conversation.id, conversations: conversations),
+                       approvalGrants: approvalGranting?.running(agent.id)?.map {
+                           LinkApprovalGrant(id: $0.id, providerTitle: $0.providerTitle, tool: $0.tool, until: $0.until)
+                       })
     }
 
     /// The calls the bot holds for its owner's approval, each with the conversation it was asked in.

@@ -1,24 +1,47 @@
 import Foundation
 
 /// The person's approval of one bot's calls to one tool for a while: until it ends, such a call runs at once instead of
-/// waiting, and is recorded as approved by them. Only the app's own window makes one, and it is kept in the app's memory
-/// alone, never in a file a bot could write, so quitting the app ends every grant.
+/// waiting, and is recorded as approved by them. Only the person makes one, in the app's own window or on a device of
+/// theirs the app serves, and it is kept in the app's memory alone, never in a file a bot could write, so quitting the app
+/// ends every grant.
 public struct AgentApprovalGrant: Hashable, Identifiable, Sendable {
     public let id: UUID
     public let agentID: UUID
     /// The tool provider, as bots name it and `AgentApproval.provider` records it.
     public let provider: String
+    /// The provider as the person knows it, for their devices; empty when not known.
+    public let providerTitle: String
     public let tool: String
     /// Who approved, recorded as each call's `decidedBy`.
     public let grantedBy: String
     public let until: Date
 
-    public init(id: UUID = UUID(), agentID: UUID, provider: String, tool: String, grantedBy: String, until: Date) {
-        self.id = id; self.agentID = agentID; self.provider = provider; self.tool = tool; self.grantedBy = grantedBy; self.until = until
+    public init(id: UUID = UUID(), agentID: UUID, provider: String, providerTitle: String = "", tool: String, grantedBy: String, until: Date) {
+        self.id = id; self.agentID = agentID; self.provider = provider; self.providerTitle = providerTitle; self.tool = tool
+        self.grantedBy = grantedBy; self.until = until
     }
 
     public func covers(agent: UUID, provider: String, tool: String, at now: Date) -> Bool {
         agentID == agent && self.provider == provider && self.tool == tool && now < until
+    }
+}
+
+/// What the devices an app serves may do about its grants, through the hub on its Mac. Whether a call may run under one is
+/// still only the app's tool broker's to say.
+@MainActor public struct AgentApprovalGranting {
+    /// A bot's running grants, the first to end first. Nil for a bot whose calls the app cannot approve for a while.
+    public let running: (_ agent: UUID) -> [AgentApprovalGrant]?
+    /// Approves the calls of the bot to the tool the held call `approval` is to, for `seconds`.
+    public let allow: (_ approval: UUID, _ agent: UUID, _ seconds: TimeInterval) async throws -> Void
+    /// Stops one; nothing when it had ended.
+    public let stop: (_ grant: UUID, _ agent: UUID) -> Void
+
+    public init(running: @escaping (_ agent: UUID) -> [AgentApprovalGrant]?,
+                allow: @escaping (_ approval: UUID, _ agent: UUID, _ seconds: TimeInterval) async throws -> Void,
+                stop: @escaping (_ grant: UUID, _ agent: UUID) -> Void) {
+        self.running = running
+        self.allow = allow
+        self.stop = stop
     }
 }
 
@@ -50,8 +73,9 @@ public final class AgentApprovalGrants: @unchecked Sendable {
 
     /// Approves the bot's calls to the tool until `until`, in place of any grant it already had for them.
     @discardableResult
-    public func grant(agent: UUID, provider: String, tool: String, by person: String, until: Date, now: Date = Date()) -> AgentApprovalGrant {
-        let grant = AgentApprovalGrant(agentID: agent, provider: provider, tool: tool, grantedBy: person, until: until)
+    public func grant(agent: UUID, provider: String, providerTitle: String = "", tool: String, by person: String, until: Date,
+                      now: Date = Date()) -> AgentApprovalGrant {
+        let grant = AgentApprovalGrant(agentID: agent, provider: provider, providerTitle: providerTitle, tool: tool, grantedBy: person, until: until)
         let minutes = Int((until.timeIntervalSince(now) / 60).rounded())
         lock.withLock {
             _ = take { $0.agentID == agent && $0.provider == provider && $0.tool == tool }

@@ -12,6 +12,7 @@ All notable changes to Noodle are documented here, following
 - On Windows, the x86_64 version offers the arm64 download once when it runs on a Windows on Arm PC, where Windows emulates it and it runs much slower. The Windows README says which download each PC needs.
 - On Windows, the sidebar has a Tasks section, as on the Mac: the open tasks of bots on this PC and on joined Hubs, the first five, then Show All. The sidebar’s “…” menu chooses Hide Tasks, Show Tasks Waiting on Me or Show All Open Tasks, and opens the Tasks page, with its shortcut, instead of the Tasks item at the foot of the sidebar.
 - On Windows, bots wear Noodle’s drawn faces, as on the Mac: a new bot gets one that suits its name and that no other bot wears, and Try Another Name brings another, until you choose a picture. Choose Face… in the icon picker shows them all, and choosing a symbol or colour there puts the symbol back.
+- From your phone, approve a bot’s calls to a tool for 15 minutes, 1 hour, 4 hours or the rest of today, for bots that run on this Mac: Noodle on the Mac now lets your own devices do that, and stop it again. It shows in the held call’s ⋯ menu here as well, still ends when Noodle quits, and lasts a day at most from a device.
 
 ### Changed
 

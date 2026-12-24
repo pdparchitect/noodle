@@ -902,6 +902,56 @@ import XCTest
         XCTAssertEqual(after?.approvals, [])
     }
 
+    /// A Hub that runs its bots' tools has each call decided on its own. Where an app grants instead, only the bot's owner
+    /// may, for a day at most, and someone it is shared with never hears of it.
+    func testOnlyTheOwnerApprovesForAWhileAndOnlyWhereTheAppCan() async throws {
+        let f = try await fixture()
+        let bot = try await createBot(f)
+        XCTAssertNil(bot.approvalGrants)
+        let grace = try await person("Grace", f)
+        _ = try await share(bot, with: [grace.user], f)
+        let approval = UUID()
+        func allow(_ seconds: TimeInterval, on device: HubPairing) async -> Bool {
+            (try? await device.request(.allowApprovals(LinkApprovalAllowance(botID: bot.id, approvalID: approval, seconds: seconds)))) == .done
+        }
+        let onAHub = await allow(3600, on: f.device)
+        XCTAssertFalse(onAHub)
+
+        var allowed: [(approval: UUID, agent: UUID, seconds: TimeInterval)] = [], stopped: [UUID] = []
+        let grant = AgentApprovalGrant(agentID: bot.id, provider: "workspace", providerTitle: "Workspace", tool: "suspend", grantedBy: "Ada",
+                                       until: Date(timeIntervalSince1970: 1_900_000_000))
+        f.hub.bots.approvalGranting = AgentApprovalGranting(running: { $0 == bot.id ? [grant] : nil }, allow: { approval, agent, seconds in
+            if seconds == 60 { throw AgentApprovalError("This approval was already decided.") }
+            allowed.append((approval, agent, seconds))
+        }, stop: { grant, _ in stopped.append(grant) })
+
+        let asked = await allow(3600, on: f.device), long = await allow(90 * 86_400, on: f.device)
+        XCTAssertTrue(asked)
+        XCTAssertTrue(long)
+        XCTAssertEqual(allowed.map(\.seconds), [3600, 86_400], "never longer than a day")
+        XCTAssertEqual(allowed.first?.approval, approval)
+        XCTAssertEqual(allowed.first?.agent, bot.id)
+        for (seconds, device) in [(0, f.device), (-5, f.device), (60, f.device), (3600, grace.device)] as [(TimeInterval, HubPairing)] {
+            let answer = await allow(seconds, on: device)
+            XCTAssertFalse(answer)
+        }
+        XCTAssertEqual(allowed.count, 2)
+
+        let owners = try await bots(of: f.device).first { $0.id == bot.id }
+        XCTAssertEqual(owners?.approvalGrants, [LinkApprovalGrant(id: grant.id, providerTitle: "Workspace", tool: "suspend", until: grant.until)])
+        let theirs = try await bots(of: grace.device).first { $0.id == bot.id }
+        XCTAssertNotNil(theirs)
+        XCTAssertNil(theirs?.approvalGrants)
+
+        let stop = LinkRequest.stopApprovals(LinkApprovalStop(botID: bot.id, grantID: grant.id))
+        let refused = try? await grace.device.request(stop)
+        XCTAssertNil(refused)
+        XCTAssertEqual(stopped, [])
+        let done = try await f.device.request(stop)
+        XCTAssertEqual(done, .done)
+        XCTAssertEqual(stopped, [grant.id])
+    }
+
     /// Someone a bot is shared with talks with it and nothing else: its owner's held calls never reach them.
     func testSomeoneABotIsSharedWithNeverSeesItsHeldCalls() async throws {
         let f = try await fixture()

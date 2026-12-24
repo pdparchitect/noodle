@@ -461,6 +461,20 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.allowApprovals" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "allowApprovals" : {
+        "_0" : {
+          "approvalID" : "00000000-0000-0000-0000-000000000043",
+          "botID" : "00000000-0000-0000-0000-000000000001",
+          "seconds" : 3600
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.archive" : {
     "fetchesPictures" : true,
     "request" : {
@@ -1894,6 +1908,19 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.stopApprovals" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "stopApprovals" : {
+        "_0" : {
+          "botID" : "00000000-0000-0000-0000-000000000001",
+          "grantID" : "00000000-0000-0000-0000-000000000047"
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.subscribe" : {
     "fetchesPictures" : true,
     "request" : {
@@ -2281,6 +2308,41 @@
               }
             }
           }
+        ]
+      }
+    }
+  },
+  "response.bot.approvalGrants" : {
+    "bot" : {
+      "_0" : {
+        "approvalGrants" : [
+          {
+            "id" : "00000000-0000-0000-0000-000000000047",
+            "providerTitle" : "Linear",
+            "tool" : "save_issue",
+            "until" : 1700003600
+          }
+        ],
+        "approvals" : [
+
+        ],
+        "canCall" : false,
+        "conversationID" : "00000000-0000-0000-0000-000000000012",
+        "createdAt" : 1700000000,
+        "draft" : {
+          "avatarColorIndex" : 0,
+          "backstory" : "",
+          "imageGeneration" : false,
+          "name" : "Bo",
+          "provider" : "codex",
+          "publicDescription" : ""
+        },
+        "id" : "00000000-0000-0000-0000-000000000002",
+        "sharedWith" : [
+
+        ],
+        "tasks" : [
+
         ]
       }
     }

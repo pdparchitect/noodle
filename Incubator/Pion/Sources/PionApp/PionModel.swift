@@ -864,6 +864,7 @@ import UniformTypeIdentifiers
             guard let self else { throw AgentApprovalError("Pion is closing.") }
             return try await self.approvals.settle(id, of: agent, approve: approve)
         }
+        thisMac.approvalGranting = approvals.granting
     }
 
     private func registerUnread(_ messages: [ChatMessage]) {

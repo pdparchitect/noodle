@@ -5,6 +5,7 @@
 ### Added
 
 - A consent phish scenario covering a full working day. An app grant alert becomes a critical Investigation of about 30 messages, with a full case record, a threat route that a control blocks, and the containment Library item. A related alert is worked in the same case and an unrelated one gets its own Investigation. Calls are held for approval, and the Team chat, the lead's and triage's direct conversations, a forensic computer, a browser, tasks and older closed Investigations fill out the rest.
+- From your phone, approve an agent’s calls to a tool for 15 minutes, 1 hour, 4 hours or the rest of today, and stop it again, as in Pion’s own Approvals. Calls approved this way go into the audit log as before, and quitting Pion still ends every such approval.
 
 ### Changed
 

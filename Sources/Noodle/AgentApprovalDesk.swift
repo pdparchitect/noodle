@@ -166,10 +166,41 @@ import Observation
     func allow(_ group: AgentApprovalGroup, for length: AgentApprovalGrantLength) async -> String? {
         guard canGrant(group.agent.id) else { return nil }
         let now = Date()
-        grants.grant(agent: group.agent.id, provider: group.provider, tool: group.tool, by: person(), until: length.until(from: now), now: now)
+        return await allow(group.approvals[0], of: group.agent, until: length.until(from: now), now: now)
+    }
+
+    /// The same from one of the owner's devices, by a call that waits: the bot and tool are the call's own, so a device
+    /// can approve none the bot did not ask for.
+    func allow(_ id: UUID, of agentID: UUID, for seconds: TimeInterval) async throws {
+        guard let agent = agent(agentID) else { throw AgentApprovalError("There is no such bot.") }
+        guard canGrant(agentID) else { throw AgentApprovalError("This bot's calls can only be approved one at a time.") }
+        guard let approval = (byAgent[agentID] ?? load(agentID)).first(where: { $0.id == id }), approval.state == .pending else {
+            throw AgentApprovalError("This approval was already decided.")
+        }
+        let now = Date()
+        if let error = await allow(approval, of: agent, until: now.addingTimeInterval(seconds), now: now) { throw AgentApprovalError(error) }
+    }
+
+    private func allow(_ call: AgentApproval, of agent: AgentRecord, until: Date, now: Date) async -> String? {
+        grants.grant(agent: agent.id, provider: call.provider, providerTitle: call.providerTitle, tool: call.tool, by: person(), until: until,
+                     now: now)
         refreshGrants()
-        let waiting = pending([group.agent]).filter { $0.approval.provider == group.provider && $0.approval.tool == group.tool }
+        let waiting = pending([agent]).filter { $0.approval.provider == call.provider && $0.approval.tool == call.tool }
         return await settleAll(waiting, approve: true)
+    }
+
+    /// What the owner's devices this Mac serves may do about grants.
+    var granting: AgentApprovalGranting {
+        AgentApprovalGranting(running: { [weak self] agentID in
+            guard let self, self.canGrant(agentID) else { return nil }
+            return self.activeGrants.filter { $0.agentID == agentID }.sorted { $0.until < $1.until }
+        }, allow: { [weak self] id, agentID, seconds in
+            guard let self else { throw AgentApprovalError("The app is closing.") }
+            try await self.allow(id, of: agentID, for: seconds)
+        }, stop: { [weak self] id, agentID in
+            guard let self, let grant = self.activeGrants.first(where: { $0.id == id && $0.agentID == agentID }) else { return }
+            self.revoke(grant)
+        })
     }
 
     /// Stop Auto-Approving: the bot's next call to the tool waits for the person again.
@@ -184,9 +215,12 @@ import Observation
         refreshGrants()
     }
 
-    /// Lists the running grants again, and again when the next one ends, so the Approve menu offers lengths once more.
+    /// Lists the running grants again, and again when the next one ends, so the Approve menu offers lengths once more and
+    /// the owner's devices list them as they are.
     private func refreshGrants() {
+        let before = Set(activeGrants)
         activeGrants = grants.active()
+        for id in Set(before.symmetricDifference(activeGrants).map(\.agentID)) { onAgentChanged(id) }
         grantsEnd?.cancel()
         guard let next = activeGrants.map(\.until).min() else { return }
         grantsEnd = Task { [weak self] in

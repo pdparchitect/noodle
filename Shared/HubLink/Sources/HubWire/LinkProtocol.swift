@@ -179,6 +179,12 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     /// Approves or declines a call one of this user's bots is holding for them, listed in `LinkBot.approvals`.
     /// An approved one runs on the Hub before this answers `done`; the bot is woken with the outcome.
     case decideApproval(LinkApprovalDecision)
+    /// Approves a bot's calls to one tool for a while: those waiting, before this answers `done`, and new ones as the bot
+    /// makes them. Only for a bot listed with `approvalGrants`.
+    case allowApprovals(LinkApprovalAllowance)
+    /// Stops one of those before it ends; the bot's next call to the tool waits again. Answered with `done`, also when it
+    /// had ended.
+    case stopApprovals(LinkApprovalStop)
     /// Sets how one of this user's groups notifies them, for all their devices. The Hub pushes
     /// `notificationsChanged`. Only a Hub whose status says `mutesGroups` knows it.
     case setNotifications(LinkNotificationsChange)
@@ -1576,11 +1582,15 @@ public struct LinkBot: Codable, Equatable, Identifiable, Sendable {
     /// For its owner: the calls it is holding for their approval, oldest first. Empty for someone it is shared with,
     /// and from a Hub without approvals.
     public var approvals: [LinkApproval]
+    /// For its owner: the tools they approved for a while, the first to end first. Nil where that can't be done, as for a
+    /// bot the Hub itself runs, for someone it is shared with, and from a Hub from before it.
+    public var approvalGrants: [LinkApprovalGrant]?
 
     public init(id: UUID, conversationID: UUID, draft: LinkBotDraft, createdAt: Date, phase: LinkBotPhase? = nil,
                 readUpTo: Date? = nil, status: String? = nil, archivedAt: Date? = nil, background: LinkBackground? = nil,
                 sharedWith: [UUID] = [], owner: String? = nil, canCall: Bool = false, pinnedAt: Date? = nil, pause: LinkBotPause? = nil,
-                suspendedUntil: Date? = nil, tasks: [LinkTask] = [], approvals: [LinkApproval] = []) {
+                suspendedUntil: Date? = nil, tasks: [LinkTask] = [], approvals: [LinkApproval] = [],
+                approvalGrants: [LinkApprovalGrant]? = nil) {
         self.id = id
         self.conversationID = conversationID
         self.draft = draft
@@ -1598,11 +1608,12 @@ public struct LinkBot: Codable, Equatable, Identifiable, Sendable {
         self.suspendedUntil = suspendedUntil
         self.tasks = tasks
         self.approvals = approvals
+        self.approvalGrants = approvalGrants
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, conversationID, draft, createdAt, phase, readUpTo, status, archivedAt, background, sharedWith, owner, canCall, pinnedAt, pause,
-             suspendedUntil, tasks, approvals
+             suspendedUntil, tasks, approvals, approvalGrants
     }
 
     public init(from decoder: Decoder) throws {
@@ -1624,6 +1635,7 @@ public struct LinkBot: Codable, Equatable, Identifiable, Sendable {
         suspendedUntil = try c.decodeIfPresent(Date.self, forKey: .suspendedUntil)
         tasks = try c.decode(.tasks, or: [])
         approvals = try c.decode(.approvals, or: [])
+        approvalGrants = try c.decodeIfPresent([LinkApprovalGrant].self, forKey: .approvalGrants)
     }
 
     /// Whether it waits for someone to unsuspend it, rather than for a time: suspended until
@@ -1699,6 +1711,69 @@ public struct LinkApprovalDecision: Codable, Equatable, Sendable {
     public var approve: Bool
 
     public init(botID: UUID, approvalID: UUID, approve: Bool) { self.botID = botID; self.approvalID = approvalID; self.approve = approve }
+}
+
+/// The owner's approval of a bot's calls to one tool for a while. It names a call that waits, which says the tool, so a
+/// device can approve none the bot did not ask for.
+public struct LinkApprovalAllowance: Codable, Equatable, Sendable {
+    public var botID: UUID
+    public var approvalID: UUID
+    /// How long for, from when the Hub hears it, so the device's clock does not matter. The Hub allows a day at most.
+    public var seconds: TimeInterval
+
+    public init(botID: UUID, approvalID: UUID, seconds: TimeInterval) {
+        self.botID = botID; self.approvalID = approvalID; self.seconds = seconds
+    }
+}
+
+/// One of a bot's `approvalGrants` to stop.
+public struct LinkApprovalStop: Codable, Equatable, Sendable {
+    public var botID: UUID
+    public var grantID: UUID
+
+    public init(botID: UUID, grantID: UUID) { self.botID = botID; self.grantID = grantID }
+}
+
+/// A tool whose calls by one bot its owner approved until a time.
+public struct LinkApprovalGrant: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    /// The tool's connection, as `LinkApproval.providerTitle`.
+    public var providerTitle: String
+    public var tool: String
+    public var until: Date
+
+    public init(id: UUID, providerTitle: String, tool: String, until: Date) {
+        self.id = id; self.providerTitle = providerTitle; self.tool = tool; self.until = until
+    }
+
+    /// Whole minutes left, never less than one while it runs.
+    public func minutesLeft(at now: Date = Date()) -> Int { max(1, Int((until.timeIntervalSince(now) / 60).rounded(.up))) }
+}
+
+/// How long a bot's calls to a tool may be approved for from a device: the Mac's own choices, as `AgentApprovalGrantLength`
+/// in NoodleCore, which this module cannot use.
+public enum LinkApprovalLength: CaseIterable, Sendable {
+    case quarterHour, hour, fourHours, restOfToday
+
+    public var title: String {
+        switch self {
+        case .quarterHour: "Approve for 15 Minutes"
+        case .hour: "Approve for 1 Hour"
+        case .fourHours: "Approve for 4 Hours"
+        case .restOfToday: "Approve for Rest of Today"
+        }
+    }
+
+    /// Worked out on the device, so the rest of today ends at its person's midnight.
+    public func seconds(from now: Date = Date(), calendar: Calendar = .current) -> TimeInterval {
+        switch self {
+        case .quarterHour: 15 * 60
+        case .hour: 60 * 60
+        case .fourHours: 4 * 60 * 60
+        case .restOfToday:
+            calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))?.timeIntervalSince(now) ?? 24 * 60 * 60
+        }
+    }
 }
 
 /// A piece of work a bot keeps, as its owner's devices show it. Only the bot changes it; a device
