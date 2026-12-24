@@ -25,6 +25,7 @@ All notable changes to Noodle are documented here, following
 - On Windows, files sent without any words to a bot or group on this PC are sent, as “Sent 2 attachments” like on the Mac, instead of failing with “Enter a name.” under the conversation’s name.
 - On Windows, the arrow keys move between the icon picker’s symbols and between its colours in New Bot and Edit Bot, and Tab moves to the next group.
 - On Windows, the message box stays readable over a conversation background, such as a pale picture in dark mode, while it does not have the focus.
+- On Windows, Settings › Hub says whether a joined Hub is connected now, while the page stays open, instead of what it was when the page opened, such as Not connected just after Noodle started.
 - On Windows, Noodle starts with a user profile that lacks its AppData folders, and makes them, instead of closing at once.
 
 ## [0.112.0] - 2026-12-23
