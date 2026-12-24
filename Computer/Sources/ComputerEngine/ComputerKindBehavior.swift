@@ -121,7 +121,7 @@ public struct WindowsScreen {
 }
 
 /// How a runtime ended by itself. It says so once, through `onEnd`.
-public enum ComputerRuntimeEnd {
+public enum ComputerRuntimeEnd: Sendable {
     /// The computer stopped, with the error it stopped with. Its session lets it go, whatever it was doing.
     case stopped(Error?)
     /// The connection closed while the computer was running. Its session lets it go and needs attention.

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- On the Mac, a Desktop or Shell computer that stops by itself, as when it runs out of memory, is shown as stopped and can be started again, where it stayed Running though nothing in it answered.
+- On the Mac, watching a computer live ends as soon as the computer stops. A view left open could keep bots off the computer, and show its old screen after it was started again.
+
 ## [0.39.0] - 2026-12-18
 
 ### Changed

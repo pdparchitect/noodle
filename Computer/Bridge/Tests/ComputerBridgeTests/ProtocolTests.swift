@@ -362,6 +362,42 @@ final class ProtocolTests: XCTestCase {
         XCTAssertNil(older.assigned)
     }
 
+    /// Calls waiting on slow computers, more of them than this machine has cores, leave Swift's own threads, about one
+    /// a core, to everything else.
+    func testSlowCallsLeaveOtherTasksRunning() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("c.sock")
+        let (held, release) = AsyncStream.makeStream(of: Void.self)
+        let released = Task { for await _ in held {} }
+        defer { release.finish() }
+        let arrived = DispatchSemaphore(value: 0), ran = DispatchSemaphore(value: 0), answered = DispatchSemaphore(value: 0)
+        let server = try ComputerConnectionServer(socket: url, authenticate: { _ in "test" }) { _, _ in
+            arrived.signal()
+            await released.value
+            return .init()
+        }
+        let calls = ProcessInfo.processInfo.activeProcessorCount + 2
+        for call in 1...calls {
+            Task.detached(priority: .userInitiated) {
+                _ = try await ComputerConnection.call(.init(.list), socket: url) { _ in "provider" }
+                answered.signal()
+            }
+            // One at a time: the provider reads only so many requests at once.
+            guard arrived.wait(timeout: .now() + 10) == .success else {
+                XCTFail("Call \(call) could not be answered while \(call - 1) others waited")
+                return
+            }
+        }
+        Task.detached(priority: .userInitiated) { ran.signal() }
+        XCTAssertEqual(ran.wait(timeout: .now() + 10), .success, "An unrelated task waited for the calls")
+        XCTAssertEqual(answered.wait(timeout: .now()), .timedOut, "The calls were all still waiting")
+        release.finish()
+        for _ in 1...calls { XCTAssertEqual(answered.wait(timeout: .now() + 10), .success, "Every call gets its answer") }
+        withExtendedLifetime(server) {}
+    }
+
     /// Requests waiting on a computer that never answers must not turn other callers away.
     func testStuckRequestsLeaveRoomForOthers() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

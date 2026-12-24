@@ -1,5 +1,6 @@
 import ComputerBridge
 import ComputerCore
+import Darwin
 import XCTest
 @testable import ComputerEngine
 @testable import NoodleComputer
@@ -55,6 +56,10 @@ import XCTest
         shells.append(shell)
         return shell
     }
+
+    /// What a person watching remotely sees; a shell without it.
+    var screen: ComputerLiveScreen?
+    func liveScreen(in session: ComputerSession) -> ComputerLiveScreen? { screen }
 
     var terminalError: Error?
     func openTerminal(in session: ComputerSession, store: ComputerStore) async throws {
@@ -283,9 +288,11 @@ import XCTest
         let session = makeSession()
 
         await store.start(session)
+        session.display = NativeDisplay { throw ComputerError("There is no guest.") }
         runtime.onEnd?(.stopped(ComputerError("The guest crashed.")))
         XCTAssertEqual(session.phase, .failed("The guest crashed."))
         XCTAssertNil(session.runtime)
+        XCTAssertNil(session.display, "Its screen goes with it")
 
         await store.start(session)
         runtime.onEnd?(.disconnected("The connection closed."))
@@ -300,6 +307,18 @@ import XCTest
         let old = StandInRuntime()
         session.runtimeEnded(old, .stopped(nil))
         XCTAssertTrue(session.runtime === runtime, "An old runtime's word is ignored")
+    }
+
+    /// One that ends while it starts is not shown as running afterwards.
+    func testARuntimeThatEndsWhileStartingStaysEnded() async throws {
+        let runtime = StandInRuntime()
+        let (store, root) = try makeStore(runtime)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = makeSession()
+        runtime.whileStarting = { _ in runtime.onEnd?(.stopped(ComputerError("The guest crashed."))) }
+        await store.start(session)
+        XCTAssertEqual(session.phase, .failed("The guest crashed."))
+        XCTAssertNil(session.runtime)
     }
 
     func testQuittingAsksThoseThatMustShutDownBeforeForceStoppingTheRest() async throws {
@@ -342,6 +361,40 @@ import XCTest
     }
 }
 
+/// When a container has ended by itself, which it is watched for while it runs.
+final class ContainerEndTests: XCTestCase {
+    func testTheEndOfItsWorkspaceIsTheComputersEnd() async throws {
+        let shutDown = await ContainerComputer.waitForEnd(workspace: { 0 }, machineEnded: { false })
+        XCTAssertEqual(describe(shutDown), "stopped", "Shut down from inside")
+        let killed = await ContainerComputer.waitForEnd(workspace: { 137 }, machineEnded: { false })
+        XCTAssertEqual(describe(killed), "needs attention", "Killed, as when it runs out of memory")
+    }
+
+    private func describe(_ end: ComputerRuntimeEnd?) -> String {
+        guard let end else { return "still running" }
+        guard case .stopped(let error) = end else { return "disconnected" }
+        return error == nil ? "stopped" : "needs attention"
+    }
+
+    /// Losing the connection that waits is not the computer's end: it would stop a running computer.
+    func testOnlyALostConnectionIsNotTheEnd() async throws {
+        var looks = 0
+        let end = await ContainerComputer.waitForEnd(workspace: { throw ComputerError("The connection closed.") },
+                                                     machineEnded: { looks += 1; return looks == 3 }, every: .milliseconds(1))
+        XCTAssertEqual(looks, 3, "Its machine is looked at until it has gone")
+        XCTAssertEqual(describe(end), "needs attention")
+    }
+
+    func testStopEndsTheWatch() async {
+        let watch = Task {
+            await ContainerComputer.waitForEnd(workspace: { throw ComputerError("The connection closed.") }, machineEnded: { false })
+        }
+        watch.cancel()
+        let end = await watch.value
+        XCTAssertEqual(describe(end), "still running", "One asked to stop did not end by itself")
+    }
+}
+
 /// Clients' requests take one path whatever the kind: shells come from the runtime, belong to the agent that
 /// opened them, and go with the runtime they ran in.
 @MainActor final class ComputerProviderRequestTests: XCTestCase {
@@ -371,6 +424,53 @@ import XCTest
     private func open(_ provider: ComputerProvider, _ session: ComputerSession, agent: UUID) async throws -> UUID {
         let reply = try await provider.handle(.init(.terminalOpen, computerID: session.id, agentID: agent), peer: peer)
         return try XCTUnwrap(reply.terminalID)
+    }
+
+    /// A live view goes with the run it showed, as soon as that ends and without a request to notice it. One kept showed
+    /// the stopped run's screen when the computer started again, and held bots off.
+    func testALiveViewEndsWithTheRunItShowed() async throws {
+        let runtime = StandInRuntime()
+        let (store, provider, session) = try make(runtime)
+        var viewers: [Int32] = []
+        defer { viewers.forEach { _ = Darwin.close($0) } }
+        func watch(showing shown: XCTestExpectation) async throws -> SurfaceSocket {
+            runtime.screen = ComputerLiveScreen(key: "display", capture: { shown.fulfill(); return nil }, apply: { _ in })
+            var fds: [Int32] = [0, 0]
+            XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds), 0)
+            viewers.append(fds[1])
+            let socket = SurfaceSocket(fd: fds[0])
+            _ = try await provider.handle(.init(.surfaceStream, computerID: session.id), peer: peer, surface: socket)
+            return socket
+        }
+        func shown(_ run: String) -> XCTestExpectation {
+            let seen = expectation(description: "the \(run) run's screen was shown")
+            seen.assertForOverFulfill = false
+            return seen
+        }
+
+        await store.start(session)
+        let first = shown("first")
+        let crashed = try await watch(showing: first)
+        await fulfillment(of: [first], timeout: 10)
+        XCTAssertFalse(crashed.isClosed)
+        runtime.onEnd?(.stopped(ComputerError("The guest crashed.")))
+        XCTAssertTrue(crashed.isClosed)
+
+        // Started and stopped in Noodle Computer's window, where the provider is not asked.
+        await store.start(session)
+        let second = shown("second")
+        let stopped = try await watch(showing: second)
+        await fulfillment(of: [second], timeout: 10)
+        await store.stop(session)
+        XCTAssertTrue(stopped.isClosed)
+
+        await store.start(session)
+        _ = try await open(provider, session, agent: UUID())
+        let third = shown("third")
+        let running = try await watch(showing: third)
+        await fulfillment(of: [third], timeout: 10)
+        XCTAssertFalse(running.isClosed)
+        running.close()
     }
 
     func testAShellIsItsAgentsFromOpenToClose() async throws {
