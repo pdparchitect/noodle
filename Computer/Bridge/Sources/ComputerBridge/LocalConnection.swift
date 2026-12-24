@@ -178,13 +178,23 @@ public enum ComputerConnection {
             }
         }
     }
+    /// Runs `exchange`, which waits on a socket, on a thread of its own. Swift's own threads, about one a core, serve
+    /// everything asynchronous in the app: a few slow calls waiting on those would hold up all of it. A caller's
+    /// cancellation does not cut the wait short; the socket's timeouts end it.
+    private static func onOwnThread<T: Sendable>(_ exchange: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            let thread = Thread { continuation.resume(with: Result { try exchange() }) }
+            thread.qualityOfService = .userInitiated
+            thread.start()
+        }
+    }
     /// Asks the provider at `url`, once `authenticate` accepts whoever answers there. On Linux, a file transfer
     /// staged in the caller's own folder `staging` hands its file over on the connection, for a provider that runs
     /// as another account; without `staging` the provider looks in the folder both share.
     public static func call(_ request: ComputerRequest, socket url: URL, staging: URL? = nil,
                             authenticate: @escaping @Sendable (Int32) throws -> String) async throws -> ComputerResponse {
         try request.validate()
-        return try await Task.detached(priority: .userInitiated) {
+        return try await onOwnThread {
             let fd = streamSocket()
             guard fd >= 0 else { throw ComputerBridgeError("Cannot open computer connection.") }
             defer { closeSocket(fd) }
@@ -207,7 +217,7 @@ public enum ComputerConnection {
                 throw error
             }
             return try JSONDecoder().decode(ComputerResponse.self, from: receive(fd)).checked()
-        }.value
+        }
     }
 
     /// Opens a live view of a computer: once it agrees, the connection carries its video down and
@@ -215,7 +225,7 @@ public enum ComputerConnection {
     public static func openSurface(_ request: ComputerRequest, socket url: URL,
                                    authenticate: @escaping @Sendable (Int32) throws -> String) async throws -> SurfaceSocket {
         try request.validate()
-        return try await Task.detached(priority: .userInitiated) {
+        return try await onOwnThread {
             let fd = streamSocket()
             guard fd >= 0 else { throw ComputerBridgeError("Cannot open computer connection.") }
             do {
@@ -232,7 +242,7 @@ public enum ComputerConnection {
                 closeSocket(fd)
                 throw error
             }
-        }.value
+        }
     }
 }
 

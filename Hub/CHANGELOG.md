@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The Hub no longer stalls while several bots wait on Noodle Computer at once, as when a computer is being made and large files are copied to or from others.
+
 ## [0.71.0] - 2026-12-23
 
 ### Changed
