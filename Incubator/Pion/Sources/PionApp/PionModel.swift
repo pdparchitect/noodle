@@ -295,9 +295,7 @@ import UniformTypeIdentifiers
         guard !isScripted, !running else { return }
         Task { await thisMac.restore() }
         do {
-            for id in try repository.synchronizeAgentWorkspaces(agents) {
-                runtime.wake(id, note: AgentWake.skillsUpdatedNote, repository: repository)
-            }
+            try runtime.synchronizeWorkspaces(of: agents, repository: repository)
             try messenger.start(agents: agents)
             // As in Noodle: from what was last said, so a quiet agent checks in on its first heartbeat.
             runtime.seedHeartbeatActivity(for: agents, conversations: conversations) { id in

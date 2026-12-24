@@ -182,6 +182,8 @@ public final class AgentRuntimeCoordinator {
     /// Bots whose agent.json could not take the settings the Mac's preferences kept: they run with those, loaded at
     /// init, until a later move writes them. TODO(0.102.0, Hub 0.65.0): remove with moveBotSettings. Milestone: Noodle 0.101.0, Hub 0.64.0.
     @ObservationIgnored private var unmovedBotSettings: Set<UUID> = []
+    /// The agent.json of each bot `synchronizeWorkspaces` brought up to date, as it was then, for the next `startAll`.
+    @ObservationIgnored private var synchronizedWorkspaces: [UUID: Data] = [:]
     /// Whether unrestricted access was allowed when the running bots started, so a change
     /// restarts those it grants to with the access allowed now.
     @ObservationIgnored private var unrestrictedAccessAllowed = false
@@ -1267,17 +1269,39 @@ public final class AgentRuntimeCoordinator {
         }
     }
 
+    /// Brings every bot's workspace up to date, as a launch does, and tells each bot whose skills this build changed.
+    /// The `startAll` that follows does not do it again for a bot done here whose agent.json is as it was; any other
+    /// start does, as do those of a bot made or edited since, or one this stopped before, failing on it or an earlier one.
+    public func synchronizeWorkspaces(of agents: [AgentRecord], repository: WorkspaceRepository) throws {
+        synchronizedWorkspaces = [:]
+        var changed: [UUID] = []
+        for agent in agents {
+            if try repository.synchronizeAgentWorkspace(agent) { changed.append(agent.id) }
+            synchronizedWorkspaces[agent.id] = try? Data(contentsOf: repository.storage(for: agent.id).configuration)
+        }
+        // A bot's session keeps the skills it read; tell it once when this build changed them.
+        for id in changed { wake(id, note: AgentWake.skillsUpdatedNote, repository: repository) }
+    }
+
     public func startAll(agents: [AgentRecord], repository: WorkspaceRepository) {
         // TODO(0.102.0, Hub 0.65.0): remove with moveBotSettings. Milestone: Noodle 0.101.0, Hub 0.64.0.
         moveBotSettings(agents: agents, repository: repository)
         isStoppingAll = false
         installations = discoveredInstallations()
+        let synchronized = synchronizedWorkspaces
+        synchronizedWorkspaces = [:]
         for agent in agents {
-            start(agent: agent, repository: repository)
+            start(agent: agent, repository: repository, synchronized: synchronized[agent.id])
         }
     }
 
     public func start(agent configured: AgentRecord, repository: WorkspaceRepository) {
+        start(agent: configured, repository: repository, synchronized: nil)
+    }
+
+    /// `synchronized` is the bot's agent.json when the launch brought its workspace up to date; unchanged, it is not
+    /// done again.
+    private func start(agent configured: AgentRecord, repository: WorkspaceRepository, synchronized: Data?) {
         guard !isStoppingAll else { return }
         let agent = runningAgent(configured)
         loadBotSettings(agent.id, repository: repository)
@@ -1295,8 +1319,11 @@ public final class AgentRuntimeCoordinator {
                 detail: "This harness requires unrestricted access. Allow it in Settings → Bots before starting this bot.")
             return
         }
-        do { try repository.synchronizeAgentWorkspace(agent) }
-        catch {
+        do {
+            if synchronized == nil || synchronized != (try? Data(contentsOf: repository.storage(for: agent.id).configuration)) {
+                try repository.synchronizeAgentWorkspace(agent)
+            }
+        } catch {
             snapshots[agent.id] = AgentRuntimeSnapshot(agentID: agent.id, phase: .failed,
                 detail: "Could not prepare the bot's workspace. Check its managed skill directories before retrying.")
             return

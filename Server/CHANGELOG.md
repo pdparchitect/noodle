@@ -5,6 +5,7 @@
 ### Changed
 
 - Bots keep tasks for what is still to be done, not for news. A task that waits on you is titled with the thing you need to do, such as “Pick a date for the offsite”, and its note says how and what happens next.
+- Bots start sooner after the server starts: each bot’s workspace is brought up to date once at launch instead of twice.
 
 ## [0.15.0] - 2026-12-23
 
