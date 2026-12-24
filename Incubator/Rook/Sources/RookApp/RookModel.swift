@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import HubCore
 import HubLink
 import HubMac
 import HubWire

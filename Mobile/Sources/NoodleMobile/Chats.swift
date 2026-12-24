@@ -1069,14 +1069,8 @@ final class ChatsCacheFile: @unchecked Sendable {
 
     /// The line under a name in the list, as the person chose, the same as on the Mac.
     func line(for thread: HubThread, showing detail: ConversationRowDetail) -> String {
-        detail.line(isGroup: thread.group != nil, description: thread.about, status: thread.bot?.status,
-                    latestReply: {
-                        self.messages(of: thread).last { if case .bot = $0.author { true } else { false } }
-                            .map { MessageRendering.previewText($0.body).split(whereSeparator: \.isWhitespace).joined(separator: " ") }
-                    },
-                    // What was last said: the Hub's own notices, such as a bot being back on its first harness, are left out.
-                    latestMessage: messages(of: thread).last { $0.author != .system }
-                        .map { MessageRendering.previewText($0.body) } ?? thread.about)
+        detail.line(isGroup: thread.group != nil, about: thread.about, status: thread.bot?.status, messages: messages(of: thread),
+                    preview: { MessageRendering.previewText($0) })
     }
 
     /// What the bubble over a pinned circle says: the start of an unread reply, or else the bot's status.

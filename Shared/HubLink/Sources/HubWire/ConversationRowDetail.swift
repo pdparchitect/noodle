@@ -1,5 +1,3 @@
-import HubWire
-
 /// What the line under a bot's or group's name in the conversation list says.
 public enum ConversationRowDetail: String, CaseIterable, Identifiable, Sendable {
     case latestMessage, description, status
@@ -15,6 +13,9 @@ public enum ConversationRowDetail: String, CaseIterable, Identifiable, Sendable 
         case .status: "Status"
         }
     }
+
+    /// The choice as a sidebar menu offers it.
+    public var menuName: String { "Show \(name)" }
 
     /// The line for a row: its latest message, or what the bot or group is for, or, as the widgets say, the status
     /// the bot set or else the start of its own latest reply. A group has a status per bot, so it keeps its latest
@@ -33,5 +34,18 @@ public enum ConversationRowDetail: String, CaseIterable, Identifiable, Sendable 
         case .description: return shown(description) ?? latestMessage
         case .status: return isGroup ? latestMessage : shown(status) ?? shown(latestReply()) ?? latestMessage
         }
+    }
+
+    /// The line for a conversation on a Hub, from the messages the device has of it: what was last said, leaving out
+    /// the Hub's own notices, such as a bot being back on its first harness, or else what the bot or group is for.
+    /// `preview` gives a message's one-line preview.
+    public func line(isGroup: Bool, about: String, status: String?, messages: [LinkMessage],
+                     preview: (String) -> String = MessageSegment.previewText) -> String {
+        line(isGroup: isGroup, description: about, status: status,
+             latestReply: {
+                 messages.last { if case .bot = $0.author { true } else { false } }
+                     .map { preview($0.body).split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+             },
+             latestMessage: messages.last { $0.author != .system }.map { preview($0.body) } ?? about)
     }
 }
