@@ -1,0 +1,36 @@
+import Foundation
+import Testing
+@testable import NoodleWindowsApp
+
+/// What the app checks as it starts: the PC's processor against the build's, and the folders of the person's profile.
+struct StartupTests {
+    /// Only an x64 build on an Arm PC runs emulated. An x64 process on Arm is not WOW64, so the PC is told by its native
+    /// machine, never the process's.
+    @Test func onlyAnX64BuildOnAnArmPCOffersTheArmBuild() {
+        let arm: UInt16 = 0xAA64, x64: UInt16 = 0x8664, unknown: UInt16 = 0
+        #expect(ArmBuild.isEmulated(nativeMachine: arm, builtFor: x64))
+        #expect(!ArmBuild.isEmulated(nativeMachine: arm, builtFor: arm))
+        #expect(!ArmBuild.isEmulated(nativeMachine: x64, builtFor: x64))
+        #expect(!ArmBuild.isEmulated(nativeMachine: unknown, builtFor: x64))
+        // These tests run natively, as a build made for the PC they run on.
+        let native = ArmBuild.nativeMachine
+        #expect(native == ArmBuild.builtFor)
+        #expect(!ArmBuild.isEmulated(nativeMachine: native ?? unknown, builtFor: ArmBuild.builtFor))
+    }
+
+    /// A profile without its AppData folders gets them, and one that has them keeps what is in them.
+    @Test func aBareProfileGetsItsAppDataFolders() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        try NoodleApp.prepareProfile(home: home)
+        for folder in ["AppData/Local", "AppData/Roaming"] {
+            var isFolder: ObjCBool = false
+            #expect(FileManager.default.fileExists(atPath: home.appendingPathComponent(folder).path, isDirectory: &isFolder) && isFolder.boolValue)
+        }
+        let kept = home.appendingPathComponent("AppData/Local/kept.txt")
+        try Data("kept".utf8).write(to: kept)
+        try NoodleApp.prepareProfile(home: home)
+        #expect(try Data(contentsOf: kept) == Data("kept".utf8))
+    }
+}

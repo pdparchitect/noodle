@@ -9,6 +9,7 @@ All notable changes to Noodle are documented here, following
 ### Added
 
 - On Windows, conversations have backgrounds as on the Mac, drawn the Windows way: one of Noodle’s gradients or a picture behind the messages, under a light or dark wash, with the conversation’s name and each message on an acrylic card so words stay clear; a background that arrives or goes away keeps your place in the conversation. Choose one under Conversation Background in New Bot, Edit Bot, New Group and Edit Group, or with Change Background…, which now also takes a picture, turned upright and made at most 2560 pixels on its longer side; right-click a picture in a conversation on this PC or a Hub for Use as Background. Hub conversations show their pictures too.
+- On Windows, the x86_64 version offers the arm64 download once when it runs on a Windows on Arm PC, where Windows emulates it and it runs much slower. The Windows README says which download each PC needs.
 - On Windows, the sidebar has a Tasks section, as on the Mac: the open tasks of bots on this PC and on joined Hubs, the first five, then Show All. The sidebar’s “…” menu chooses Hide Tasks, Show Tasks Waiting on Me or Show All Open Tasks, and opens the Tasks page, with its shortcut, instead of the Tasks item at the foot of the sidebar.
 
 ### Changed
@@ -24,6 +25,7 @@ All notable changes to Noodle are documented here, following
 - On Windows, files sent without any words to a bot or group on this PC are sent, as “Sent 2 attachments” like on the Mac, instead of failing with “Enter a name.” under the conversation’s name.
 - On Windows, the arrow keys move between the icon picker’s symbols and between its colours in New Bot and Edit Bot, and Tab moves to the next group.
 - On Windows, the message box stays readable over a conversation background, such as a pale picture in dark mode, while it does not have the focus.
+- On Windows, Noodle starts with a user profile that lacks its AppData folders, and makes them, instead of closing at once.
 
 ## [0.112.0] - 2026-12-23
 

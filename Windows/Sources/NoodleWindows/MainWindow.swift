@@ -224,6 +224,13 @@ import WinUI
                 }
             }
             Task { @MainActor in await runtime.checkHarnesses() }
+            // Once the window is up: on an Arm PC, an x64 build offers the Arm one.
+            root.loaded.addHandler { [weak self] _, _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    Task { @MainActor in await ArmBuild.offer(over: self.root) }
+                }
+            }
         }
         window.closed.addHandler { [weak self, notifier] _, _ in
             MainActor.assumeIsolated {

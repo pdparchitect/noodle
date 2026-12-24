@@ -2,6 +2,7 @@ import Foundation
 import HubLink
 import ProductIdentity
 import WinSDK
+import WinUI
 
 /// The person's own browser.
 enum Browser {
@@ -116,6 +117,55 @@ struct LoopbackError: LocalizedError {
     let message: String
     init(_ message: String) { self.message = message }
     var errorDescription: String? { message }
+}
+
+/// This build of Noodle against the PC's processor: an x64 build on an Arm PC runs under emulation, much slower than the
+/// Arm build, which is offered once.
+enum ArmBuild {
+    /// The Arm build's download, as the README links it.
+    static let download = URL(string: "https://github.com/pdparchitect/noodle/releases/latest/download/Noodle-windows-arm64.zip")!
+    static let offeredKey = "OfferedArmBuild"
+
+    /// The processor this build is made for, as Windows numbers machines.
+    static var builtFor: UInt16 {
+        #if arch(x86_64)
+        UInt16(IMAGE_FILE_MACHINE_AMD64)
+        #else
+        UInt16(IMAGE_FILE_MACHINE_ARM64)
+        #endif
+    }
+
+    /// The PC's own processor. An x64 process on Arm is not WOW64, so the process's own machine comes back unknown; the
+    /// native machine is the PC's.
+    static var nativeMachine: UInt16? {
+        var process: USHORT = 0, native: USHORT = 0
+        guard IsWow64Process2(GetCurrentProcess(), &process, &native) else { return nil }
+        return native
+    }
+
+    /// Whether a build for `builtFor` runs emulated on a PC whose processor is `nativeMachine`, so the Arm build is
+    /// worth offering.
+    static func isEmulated(nativeMachine: UInt16, builtFor: UInt16) -> Bool {
+        nativeMachine == UInt16(IMAGE_FILE_MACHINE_ARM64) && builtFor != UInt16(IMAGE_FILE_MACHINE_ARM64)
+    }
+
+    /// Once, while this build runs emulated: the Arm build's download.
+    @MainActor static func offer(over root: UIElement) async {
+        guard !UserDefaults.standard.bool(forKey: offeredKey), let native = nativeMachine,
+              isEmulated(nativeMachine: native, builtFor: builtFor) else { return }
+        UserDefaults.standard.set(true, forKey: offeredKey)
+        UserDefaults.standard.synchronize()
+        let dialog = Dialog.load("""
+        <ContentDialog xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                       Style="{StaticResource DefaultContentDialogStyle}" Title="Get Noodle for Arm"
+                       PrimaryButtonText="Download" CloseButtonText="Not Now" DefaultButton="Primary">
+          <TextBlock TextWrapping="Wrap" MaxWidth="420"
+                     Text="This PC has an Arm processor, but this copy of Noodle is made for x64 PCs, so Windows emulates it and it runs slowly. Download the Arm version and use it instead."/>
+        </ContentDialog>
+        """, over: root)
+        guard await Dialog.show(dialog) == .primary else { return }
+        Browser.open(download)
+    }
 }
 
 /// Windows' own sounds.
