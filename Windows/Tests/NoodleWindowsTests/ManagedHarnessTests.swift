@@ -438,6 +438,70 @@ struct ManagedHarnessTests {
         #expect(bots.started.count == 2, "Once the update ends, it starts again.")
     }
 
+    /// Updates of two harnesses at once each hold only their own bots, each saying why: the one ending first lets its bots
+    /// go and leaves the other's held until that update ends too.
+    @Test func overlappingUpdatesHoldEachHarnesssBotsUntilItsOwnEnds() async throws {
+        defer { cleanUp() }
+        let suite = "ManagedHarnessTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let claude = folder.appendingPathComponent("home/.local/bin/claude.exe"), codex = folder.appendingPathComponent("home/bin/codex.exe")
+        try file(claude)
+        try file(codex)
+        let bots = StandInBots()
+        let runtime = try runtime(own: [.claudeCode: claude.path, .codex: codex.path], defaults: defaults, bots: bots)
+        defer { runtime.coordinator.stopAll() }
+        let ada = try runtime.repository.createAgent(named: "Ada", harnessIdentifier: HarnessProvider.claudeCode.rawValue).agent
+        let bob = try runtime.repository.createAgent(named: "Bob", harnessIdentifier: HarnessProvider.codex.rawValue).agent
+        runtime.coordinator.start(agent: ada, repository: runtime.repository)
+        runtime.coordinator.start(agent: bob, repository: runtime.repository)
+        func starts(_ id: Foundation.UUID) -> Int { bots.started.filter { $0.configuration.id == id }.count }
+
+        let releaseClaude = try await runtime.holdBots(on: .claudeCode)
+        let releaseCodex = try await runtime.holdBots(on: .codex)
+        #expect(runtime.coordinator.heldAgents == [ada.id: "Held while Claude Code updates", bob.id: "Held while Codex updates"])
+
+        releaseCodex()
+        runtime.coordinator.reconcile(agents: try runtime.repository.loadAgents(), repository: runtime.repository, immediately: true)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(runtime.coordinator.heldAgents == [ada.id: "Held while Claude Code updates"], "Claude Code still updates.")
+        #expect(runtime.coordinator.snapshot(for: ada.id).detail == "Held while Claude Code updates")
+        #expect(starts(ada.id) == 1)
+        #expect(starts(bob.id) == 2, "Codex's bot starts again once its update ends.")
+
+        releaseClaude()
+        #expect(runtime.coordinator.heldAgents.isEmpty)
+        #expect(starts(ada.id) == 2)
+        #expect(starts(bob.id) == 2)
+    }
+
+    /// Removing one harness while another updates holds each harness's bots for its own reason, and the update ending
+    /// first leaves the removal's bots held.
+    @Test func aRemovalDuringAnotherHarnesssUpdateKeepsItsBotsHeld() async throws {
+        defer { cleanUp() }
+        let suite = "ManagedHarnessTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let claude = folder.appendingPathComponent("home/.local/bin/claude.exe")
+        try file(claude)
+        let bots = StandInBots()
+        let runtime = try runtime(own: [.claudeCode: claude.path], defaults: defaults, bots: bots)
+        defer { runtime.coordinator.stopAll() }
+        let ada = try runtime.repository.createAgent(named: "Ada", harnessIdentifier: HarnessProvider.claudeCode.rawValue).agent
+        let bob = try runtime.repository.createAgent(named: "Bob", harnessIdentifier: HarnessProvider.codex.rawValue).agent
+        runtime.coordinator.start(agent: ada, repository: runtime.repository)
+        runtime.coordinator.start(agent: bob, repository: runtime.repository)
+
+        let releaseRemoval = try await runtime.holdBots(on: .codex, while: .removal, program: { _ in false })
+        let releaseUpdate = try await runtime.holdBots(on: .claudeCode)
+        #expect(runtime.coordinator.heldAgents == [ada.id: "Held while Claude Code updates", bob.id: "Held while Codex is removed"])
+
+        releaseUpdate()
+        #expect(runtime.coordinator.heldAgents == [bob.id: "Held while Codex is removed"], "Codex is still being removed.")
+        releaseRemoval()
+        #expect(runtime.coordinator.heldAgents.isEmpty)
+    }
+
     /// A bot at work finishes its turn before its harness updates. One still at work once the wait is over keeps working,
     /// and the update does not run: the card says which bot it waited for. A turn ending in time lets the update run.
     @Test func anUpdateWaitsForABotsTurnAndDoesNotRunWhileItWorks() async throws {

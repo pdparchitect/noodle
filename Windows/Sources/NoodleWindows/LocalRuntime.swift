@@ -279,10 +279,12 @@ import WinSDK
     func holdBots(on provider: HarnessProvider, while purpose: HoldPurpose = .update,
                   program: ((String) -> Bool)? = nil) async throws -> @MainActor () -> Void {
         let agents = bots(on: provider)
-        coordinator.hold(Dictionary(agents.map { ($0.id, purpose.reason(provider)) }) { first, _ in first }, for: .update)
+        heldForHarness[provider] = Dictionary(agents.map { ($0.id, purpose.reason(provider)) }) { first, _ in first }
+        holdHarnessesBots()
         let release: @MainActor () -> Void = { [weak self] in
             guard let self else { return }
-            let released = self.coordinator.hold([:], for: .update)
+            self.heldForHarness[provider] = nil
+            let released = self.holdHarnessesBots()
             for agent in agents where released.contains(agent.id) { self.coordinator.start(agent: agent, repository: self.repository) }
         }
         do {
@@ -310,6 +312,15 @@ import WinSDK
             throw error
         }
         return release
+    }
+
+    /// The bots each harness's update or removal holds, with why. The coordinator holds exactly the bots it is last given
+    /// for a reason, so it is always given all of these: one harness's update ending lets only its own bots go.
+    private var heldForHarness: [HarnessProvider: [Foundation.UUID: String]] = [:]
+
+    /// Holds the bots of every harness updating or being removed, and answers those no longer held.
+    @discardableResult private func holdHarnessesBots() -> Set<Foundation.UUID> {
+        coordinator.hold(heldForHarness.values.reduce(into: [:]) { all, held in all.merge(held) { first, _ in first } }, for: .update)
     }
 
     /// Until no process runs from `program`, or 15 seconds have passed and the update may say why it failed. Throws once
