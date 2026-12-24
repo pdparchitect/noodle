@@ -338,12 +338,14 @@ import WinUI
                   content: (Int) -> (element: UIElement, name: String), _ choose: @escaping (Int) -> Void) {
             var made: [Button] = []
             var row: StackPanel?
+            let rows = Xaml.load(Self.iconGrid) as! StackPanel
+            icons.children.append(rows)
             for index in 0..<count {
                 if index % 6 == 0 {
                     let next = StackPanel()
                     next.orientation = .horizontal
                     next.spacing = 4
-                    icons.children.append(next)
+                    rows.children.append(next)
                     row = next
                 }
                 let button = Xaml.load("""
@@ -436,6 +438,13 @@ import WinUI
             showIcon()
         }
     }
+
+    /// The rows of one of the icon picker's grids, which Tab enters once and the arrow keys move within, as a Fluent
+    /// grid.
+    static let iconGrid = """
+    <StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Spacing="4"
+                XYFocusKeyboardNavigation="Enabled" TabFocusNavigation="Once"/>
+    """
 
     static func layout(title: String, save: String) -> String {
         """

@@ -257,7 +257,7 @@ extension ConversationEditing {
     }
 }
 
-/// Choosing a conversation's background, as the Mac's background sheet does: a preview with two messages over it, Noodle's
+/// Choosing a conversation's background, as the Mac's background sheet does: a preview of a conversation over it, Noodle's
 /// gradients in a grid, a row of ten for each family, and Choose Picture… and None. Hosted in a dialog or a flyout.
 @MainActor final class BackgroundChooser {
     let panel: StackPanel
@@ -316,6 +316,14 @@ extension ConversationEditing {
     private func show() {
         art.children.clear()
         if let shown = choice.shown { art.children.append(BackgroundArt.element(shown)) }
+        // Drawn as the conversation pane draws it: the name and each message on a card over a background, plain over none.
+        (Xaml.find(panel, "HeaderCard") as Grid).visibility = choice.shown == nil ? .collapsed : .visible
+        let messages: StackPanel = Xaml.find(panel, "Messages")
+        messages.children.clear()
+        for sample in Self.samples {
+            let row = ConversationPane.messageElement(sample)
+            messages.children.append(choice.shown == nil ? row : BackgroundArt.card(row, notice: false))
+        }
         filling = true
         defer { filling = false }
         if case .preset(let preset) = choice {
@@ -338,22 +346,20 @@ extension ConversationEditing {
         }
     }
 
-    private static let layout = """
+    private static var layout: String { """
     <StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Spacing="12" Width="408">
-      <Grid Height="132" CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+      <Grid CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
             Background="{ThemeResource LayerFillColorDefaultBrush}">
         <Grid x:Name="Art"/>
-        <StackPanel Spacing="10" Padding="16" VerticalAlignment="Center" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
-          <Border HorizontalAlignment="Left" Padding="12,6" CornerRadius="8" BorderThickness="1"
-                  BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}">
-            <TextBlock Text="Make this space your own."/>
-          </Border>
-          <Border HorizontalAlignment="Right" Padding="12,6" CornerRadius="8" BorderThickness="1"
-                  BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}">
-            <TextBlock Text="Looks good!"/>
-          </Border>
-        </StackPanel>
+        <Viewbox Stretch="Uniform" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+          <Grid Width="560" Padding="0,0,0,8">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            \(ConversationPane.headerCard(shown: true))
+            <TextBlock Text="Noodle" Margin="24,16,24,12" Style="{StaticResource SubtitleTextBlockStyle}"/>
+            <StackPanel x:Name="Messages" Grid.Row="1" Margin="24,0,20,0"/>
+          </Grid>
+        </Viewbox>
       </Grid>
       <GridView x:Name="Presets" SelectionMode="Single" AutomationProperties.Name="Backgrounds" Padding="0"
                 ScrollViewer.VerticalScrollBarVisibility="Disabled">
@@ -377,7 +383,17 @@ extension ConversationEditing {
       </StackPanel>
       <TextBlock x:Name="Problem" TextWrapping="Wrap" Visibility="Collapsed" Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
     </StackPanel>
-    """
+    """ }
+
+    /// The person and a bot, as the preview shows them.
+    private static let samples = [
+        ShownMessage(id: Foundation.UUID(), author: "You", picture: .person("Y"), createdAt: Date(), body: "Make this space your own.",
+                     isNotice: false, isMine: true, attachments: [], reactions: [], delivery: nil, canReact: false,
+                     canTryAgain: false, canDiscard: false),
+        ShownMessage(id: Foundation.UUID(), author: "Noodle", picture: .bot(id: Foundation.UUID(), symbol: "sparkles", colour: 0, image: nil),
+                     createdAt: Date(), body: "Looks good!", isNotice: false, isMine: false, attachments: [], reactions: [],
+                     delivery: nil, canReact: false, canTryAgain: false, canDiscard: false),
+    ]
 }
 
 private extension BackgroundChoice {

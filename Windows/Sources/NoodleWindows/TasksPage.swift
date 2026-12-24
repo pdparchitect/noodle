@@ -96,7 +96,7 @@ import WinUI
         }
         collect(runtime.bots, groups: runtime.groups, on: nil)
         for chats in hubs.hubs.chats { collect(chats.bots, groups: chats.groups, on: chats) }
-        return result.sorted { $0.waiting != $1.waiting ? $0.waiting : LinkTask.precedes($0.task, $1.task) }
+        return TaskListFilter.allOpen.list(result) { $0.task }
     }
 
     func refresh(focusing task: UUID? = nil) {

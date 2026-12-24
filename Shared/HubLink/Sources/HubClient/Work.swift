@@ -98,20 +98,12 @@ extension HubList {
     /// The tasks the filter shows across every Hub: those waiting on the person first, then by priority, then the most
     /// recently changed.
     public func tasks(_ filter: TaskListFilter) -> [TaskRow] {
-        guard filter != .hidden else { return [] }
-        let all = shownChats.flatMap { chats in
+        filter.list(shownChats.flatMap { chats in
             chats.bots.filter { $0.archivedAt == nil }.flatMap { bot in
                 bot.tasks.map { TaskRow(row: Row(chats: chats, thread: .bot(bot)), task: $0) }
             }
-        }
-        let shown = filter == .waitingOnMe ? all.filter { Self.waitsOnYou($0.task) } : all
-        return shown.sorted { lhs, rhs in
-            let left = Self.waitsOnYou(lhs.task), right = Self.waitsOnYou(rhs.task)
-            return left != right ? left : LinkTask.precedes(lhs.task, rhs.task)
-        }
+        }) { $0.task }
     }
-
-    static func waitsOnYou(_ task: LinkTask) -> Bool { task.state == .waiting && task.waitingOn == .you }
 }
 
 /// A conversation's background, and a file sent on to another conversation, as the Mac and phone offer them.

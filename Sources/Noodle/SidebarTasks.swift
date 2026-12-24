@@ -26,12 +26,10 @@ struct SidebarTasks: View {
     @State private var isExpanded = true
     @State private var showsAll = false
 
-    private static let collapsedCount = 5
-
     var body: some View {
         let tasks = store.openTasks(waitingOnMeOnly: filter == .waitingOnMe)
         if filter != .hidden, !tasks.isEmpty {
-            let shown = showsAll ? tasks : Array(tasks.prefix(Self.collapsedCount))
+            let shown = showsAll ? tasks : Array(tasks.prefix(TaskListFilter.collapsedCount))
             if inList {
                 Section(isExpanded: $isExpanded) {
                     rows(shown, total: tasks.count)
@@ -58,7 +56,7 @@ struct SidebarTasks: View {
                 .selectionDisabled()
                 .listRowInsets(EdgeInsets(top: 2, leading: 14, bottom: 2, trailing: 10))
         }
-        if total > Self.collapsedCount {
+        if total > TaskListFilter.collapsedCount {
             Button(showsAll ? "Show Fewer" : "Show All \(total)") { showsAll.toggle() }
                 .buttonStyle(.accentLink)
                 .selectionDisabled()
