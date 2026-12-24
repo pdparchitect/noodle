@@ -26,7 +26,10 @@ final class LinkApprovalTests: XCTestCase {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Tokyo")!
         let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 24, hour: 21, minute: 30))!
-        XCTAssertEqual(LinkApprovalLength.allCases.map { $0.seconds(from: now, calendar: calendar) }, [15 * 60, 60 * 60, 4 * 60 * 60, 2.5 * 60 * 60])
+        // A quarter of an hour, one hour, four, and the two and a half left of the day.
+        let expected: [TimeInterval] = [900, 3_600, 14_400, 9_000]
+        let seconds: [TimeInterval] = LinkApprovalLength.allCases.map { $0.seconds(from: now, calendar: calendar) }
+        XCTAssertEqual(seconds, expected)
         XCTAssertEqual(LinkApprovalLength.allCases.map(\.title),
                        ["Approve for 15 Minutes", "Approve for 1 Hour", "Approve for 4 Hours", "Approve for Rest of Today"])
     }

@@ -121,17 +121,24 @@ struct ApprovalGrantEntry: Identifiable {
     /// Those of the shown space, the first to end first: of bots whose own conversation or one of whose groups is among
     /// `threads`. Nil is All, which lists every one.
     @MainActor static func running(in hubs: [HubChats], threads: [(chats: HubChats, thread: HubThread)]?, now: Date = Date()) -> [ApprovalGrantEntry] {
-        hubs.flatMap { chats in
-            chats.agents.filter { bot in
-                guard bot.owner == nil, bot.archivedAt == nil else { return false }
-                guard let threads else { return true }
-                return threads.contains {
-                    $0.chats === chats && ($0.thread.conversationID == bot.conversationID || $0.thread.group?.draft.botIDs.contains(bot.id) == true)
+        var running: [ApprovalGrantEntry] = []
+        for chats in hubs {
+            for bot in chats.agents where bot.owner == nil && bot.archivedAt == nil && isShown(bot, on: chats, in: threads) {
+                for grant in bot.approvalGrants ?? [] where grant.until > now {
+                    running.append(ApprovalGrantEntry(chats: chats, bot: bot, grant: grant))
                 }
-            }.flatMap { bot in
-                (bot.approvalGrants ?? []).filter { $0.until > now }.map { ApprovalGrantEntry(chats: chats, bot: bot, grant: $0) }
             }
-        }.sorted { $0.grant.until < $1.grant.until }
+        }
+        return running.sorted { $0.grant.until < $1.grant.until }
+    }
+
+    @MainActor private static func isShown(_ bot: LinkBot, on chats: HubChats, in threads: [(chats: HubChats, thread: HubThread)]?) -> Bool {
+        guard let threads else { return true }
+        for shown in threads where shown.chats === chats {
+            if shown.thread.conversationID == bot.conversationID { return true }
+            if let group = shown.thread.group, group.draft.botIDs.contains(bot.id) { return true }
+        }
+        return false
     }
 }
 
