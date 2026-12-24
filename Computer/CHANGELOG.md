@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- On the Mac, watching a computer live ends as soon as the computer stops. A view left open could keep bots off the computer, and show its old screen after it was started again.
+
 ## [0.39.0] - 2026-12-18
 
 ### Changed

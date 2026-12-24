@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import ComputerBridge
 import ComputerCore
 import ComputerService
@@ -21,7 +22,7 @@ public enum ComputerExternalPeer {
     private let terminals = ClientTerminals()
     /// Where a person watching remotely types and clicks, one per desktop view.
     /// Live views of displays and terminals. While one is watched, bots are kept off its computer.
-    private var surfaces: [String: (computer: UUID, streamer: SurfaceStreamer)] = [:]
+    private var surfaces: [String: (computer: UUID, streamer: SurfaceStreamer, end: AnyCancellable)] = [:]
     private let transferRoot: URL
     private var idle = ComputerIdleWatch()
     /// Computers seen before they finished installing, as Windows does on its first start.
@@ -330,17 +331,11 @@ public enum ComputerExternalPeer {
         return terminals.add(shell, computer: session.id, owner: owner, person: person, run: runtime, at: now())
     }
 
-    /// Forgets shells on a computer that stopped or started again, whose runtime they went with, and its live views.
+    /// Forgets shells on a computer that stopped or started again, whose runtime they went with.
     private func pruneTerminals() {
         guard let store else { return }
         terminals.prune { terminal in
             store.sessions.contains { $0.id == terminal.computerID && $0.runtime === terminal.run && $0.phase == .running }
-        }
-        // A live view goes with the run it showed, however the computer stopped, as ncomputerd ends its own: one kept
-        // would show a stopped run's screen when the computer started again.
-        for (key, entry) in surfaces where !store.sessions.contains(where: { $0.id == entry.computer && $0.phase == .running }) {
-            entry.streamer.stop()
-            surfaces[key] = nil
         }
     }
 
@@ -355,7 +350,7 @@ public enum ComputerExternalPeer {
     private func surface(_ request: ComputerRequest, session: ComputerSession, runtime: any ComputerRuntime, owner: String,
                          socket: SurfaceSocket) async throws {
         if let screen = runtime.liveScreen(in: session) {
-            streamer(screen.key, computer: session.id, capture: screen.capture, apply: screen.apply).attach(socket)
+            streamer(screen.key, session: session, runtime: runtime, capture: screen.capture, apply: screen.apply).attach(socket)
             return
         }
         // The terminal the card showed, else another of the bot's, else a new one: a terminal does
@@ -366,7 +361,7 @@ public enum ComputerExternalPeer {
         else if let other = open.max(by: { $0.value.touched < $1.value.touched })?.key { id = other }
         else { id = try await openTerminal(on: session, runtime: runtime, owner: owner, person: request.agentID == nil) }
         guard let terminal = terminals.terminal(id) else { throw ComputerBridgeError("The terminal is closed.") }
-        streamer("terminal:\(id)", computer: session.id, capture: { [weak terminal] in
+        streamer("terminal:\(id)", session: session, runtime: runtime, capture: { [weak terminal] in
             guard let shell = terminal?.shell else { return nil }
             return TerminalSurface.picture((try? await shell.recent(16_000))?.data ?? Data())
         }, apply: { [weak terminal] input in
@@ -376,12 +371,19 @@ public enum ComputerExternalPeer {
         }).attach(socket)
     }
 
-    private func streamer(_ key: String, computer: UUID,
+    private func streamer(_ key: String, session: ComputerSession, runtime: any ComputerRuntime,
                           capture: @escaping @MainActor () async throws -> (image: CGImage, size: CGSize)?,
                           apply: @escaping @MainActor (SurfaceInput) async throws -> Void) -> SurfaceStreamer {
         if let existing = surfaces[key] { return existing.streamer }
         let streamer = SurfaceStreamer(capture: capture, apply: apply)
-        surfaces[key] = (computer, streamer)
+        // A live view goes with the run it showed, at once and however that ended, as ncomputerd ends its own: one kept
+        // would hold bots off, and show the stopped run's screen when the computer started again.
+        let end = session.$phase.combineLatest(session.$runtime).sink { [weak self] phase, current in
+            guard phase != .running || current !== runtime else { return }
+            self?.surfaces[key] = nil
+            streamer.stop()
+        }
+        surfaces[key] = (session.id, streamer, end)
         return streamer
     }
 

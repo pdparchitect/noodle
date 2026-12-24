@@ -1,5 +1,6 @@
 import ComputerBridge
 import ComputerCore
+import Darwin
 import XCTest
 @testable import ComputerEngine
 @testable import NoodleComputer
@@ -55,6 +56,10 @@ import XCTest
         shells.append(shell)
         return shell
     }
+
+    /// What a person watching remotely sees; a shell without it.
+    var screen: ComputerLiveScreen?
+    func liveScreen(in session: ComputerSession) -> ComputerLiveScreen? { screen }
 
     var terminalError: Error?
     func openTerminal(in session: ComputerSession, store: ComputerStore) async throws {
@@ -371,6 +376,53 @@ import XCTest
     private func open(_ provider: ComputerProvider, _ session: ComputerSession, agent: UUID) async throws -> UUID {
         let reply = try await provider.handle(.init(.terminalOpen, computerID: session.id, agentID: agent), peer: peer)
         return try XCTUnwrap(reply.terminalID)
+    }
+
+    /// A live view goes with the run it showed, as soon as that ends and without a request to notice it. One kept showed
+    /// the stopped run's screen when the computer started again, and held bots off.
+    func testALiveViewEndsWithTheRunItShowed() async throws {
+        let runtime = StandInRuntime()
+        let (store, provider, session) = try make(runtime)
+        var viewers: [Int32] = []
+        defer { viewers.forEach { _ = Darwin.close($0) } }
+        func watch(showing shown: XCTestExpectation) async throws -> SurfaceSocket {
+            runtime.screen = ComputerLiveScreen(key: "display", capture: { shown.fulfill(); return nil }, apply: { _ in })
+            var fds: [Int32] = [0, 0]
+            XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds), 0)
+            viewers.append(fds[1])
+            let socket = SurfaceSocket(fd: fds[0])
+            _ = try await provider.handle(.init(.surfaceStream, computerID: session.id), peer: peer, surface: socket)
+            return socket
+        }
+        func shown(_ run: String) -> XCTestExpectation {
+            let seen = expectation(description: "the \(run) run's screen was shown")
+            seen.assertForOverFulfill = false
+            return seen
+        }
+
+        await store.start(session)
+        let first = shown("first")
+        let crashed = try await watch(showing: first)
+        await fulfillment(of: [first], timeout: 10)
+        XCTAssertFalse(crashed.isClosed)
+        runtime.onEnd?(.stopped(ComputerError("The guest crashed.")))
+        XCTAssertTrue(crashed.isClosed)
+
+        // Started and stopped in Noodle Computer's window, where the provider is not asked.
+        await store.start(session)
+        let second = shown("second")
+        let stopped = try await watch(showing: second)
+        await fulfillment(of: [second], timeout: 10)
+        await store.stop(session)
+        XCTAssertTrue(stopped.isClosed)
+
+        await store.start(session)
+        _ = try await open(provider, session, agent: UUID())
+        let third = shown("third")
+        let running = try await watch(showing: third)
+        await fulfillment(of: [third], timeout: 10)
+        XCTAssertFalse(running.isClosed)
+        running.close()
     }
 
     func testAShellIsItsAgentsFromOpenToClose() async throws {
