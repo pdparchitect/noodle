@@ -217,10 +217,21 @@ enum AgentPickerLayout {
     }
 
     private func handle(_ event: NSEvent) {
-        let keyPresses = Int(CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown))
-        guard let modifier = detector.update(held: KeyBinding.Modifiers(event.modifierFlags), keyPresses: keyPresses,
+        guard let modifier = detector.update(held: KeyBinding.Modifiers(event.modifierFlags), lastInput: Self.lastInput(),
                                              at: event.timestamp) else { return }
         actions[modifier]?()
+    }
+
+    /// When a key or mouse button was last pressed in any app, on the clock of an event's timestamp: only when, never which.
+    /// The later of what the hardware and the session say, as a key a system shortcut or another app took may reach only one.
+    private static func lastInput() -> TimeInterval {
+        let now = ProcessInfo.processInfo.systemUptime
+        let since = [CGEventSourceStateID.hidSystemState, .combinedSessionState].flatMap { state in
+            [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].map {
+                CGEventSource.secondsSinceLastEventType(state, eventType: $0)
+            }
+        }
+        return now - (since.min() ?? .infinity)
     }
 
     func stop() {

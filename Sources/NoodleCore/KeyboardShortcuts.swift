@@ -256,36 +256,39 @@ public enum ShortcutError: LocalizedError {
     }
 }
 
-/// Tells a quick double tap of one modifier on its own from the same modifier used in a shortcut. Fed every
-/// change of the held modifiers with a running count of key presses, it answers the modifier on the second tap.
+/// Tells a quick double tap of one modifier on its own from the same modifier used in a shortcut or a ⌘-click. Fed every
+/// change of the held modifiers with when a key or mouse button was last pressed, it answers the modifier on the second
+/// tap. Times, not a count read on hearing of a change, as an app that was busy hears of a whole shortcut at once.
 public struct ModifierDoubleTap: Sendable {
     /// Longest press that still counts as a tap, and longest time between the two releases.
     public static let tapLimit: TimeInterval = 0.35
     public static let pairLimit: TimeInterval = 0.5
-    private var pressed: (modifier: KeyBinding.Modifiers, at: TimeInterval, keyPresses: Int)?
-    private var lastTap: (modifier: KeyBinding.Modifiers, at: TimeInterval, keyPresses: Int)?
+    private var pressed: (modifier: KeyBinding.Modifiers, at: TimeInterval)?
+    private var lastTap: (modifier: KeyBinding.Modifiers, pressedAt: TimeInterval, at: TimeInterval)?
     /// After a combination of modifiers, nothing counts until all are let go.
     private var waitsForRelease = false
 
     public init() {}
 
-    public mutating func update(held: KeyBinding.Modifiers, keyPresses: Int, at time: TimeInterval) -> KeyBinding.Modifiers? {
+    /// `lastInput` is when a key or mouse button was last pressed, as known now, on the same clock as `time`, when the
+    /// modifiers changed. One pressed since the first tap began, even after this change, makes it no double tap.
+    public mutating func update(held: KeyBinding.Modifiers, lastInput: TimeInterval, at time: TimeInterval) -> KeyBinding.Modifiers? {
         if held.isEmpty {
             defer { pressed = nil; waitsForRelease = false }
-            guard !waitsForRelease, let press = pressed, time - press.at <= Self.tapLimit, keyPresses == press.keyPresses else {
+            guard !waitsForRelease, let press = pressed, time - press.at <= Self.tapLimit, lastInput < press.at else {
                 lastTap = nil
                 return nil
             }
             if let last = lastTap, last.modifier == press.modifier, time - last.at <= Self.pairLimit,
-               last.keyPresses == press.keyPresses {
+               lastInput < last.pressedAt {
                 lastTap = nil
                 return press.modifier
             }
-            lastTap = (press.modifier, time, keyPresses)
+            lastTap = (press.modifier, press.at, time)
             return nil
         }
         if KeyBinding.doubleTap(held).isValid, pressed == nil, !waitsForRelease {
-            pressed = (held, time, keyPresses)
+            pressed = (held, time)
         } else if pressed?.modifier != held {
             pressed = nil; lastTap = nil; waitsForRelease = true
         }

@@ -134,7 +134,8 @@ private struct ShortcutRecorder: NSViewRepresentable {
     private var monitor: Any?
     private weak var previousResponder: NSResponder?
     private var doubleTap = ModifierDoubleTap()
-    private var keyPresses = 0
+    /// When a key was last pressed while recording.
+    private var lastKey = -TimeInterval.infinity
 
     init(action: ShortcutDefinition, bindings: KeyboardBindings, onError: @escaping (String?) -> Void) {
         shortcutAction = action; self.bindings = bindings; self.onError = onError
@@ -191,7 +192,7 @@ private struct ShortcutRecorder: NSViewRepresentable {
         guard monitor != nil else { return event }
         if event.type == .flagsChanged {
             guard shortcutAction.allowsDoubleTap,
-                  let modifier = doubleTap.update(held: KeyBinding.Modifiers(event.modifierFlags), keyPresses: keyPresses,
+                  let modifier = doubleTap.update(held: KeyBinding.Modifiers(event.modifierFlags), lastInput: lastKey,
                                                   at: event.timestamp) else { return nil }
             do {
                 try bindings.set(.doubleTap(modifier), for: shortcutAction)
@@ -201,7 +202,7 @@ private struct ShortcutRecorder: NSViewRepresentable {
         }
         guard event.type == .keyDown || event.type == .keyUp else { return event }
         if event.type == .keyUp || event.isARepeat { return nil }
-        keyPresses += 1
+        lastKey = event.timestamp
         if event.keyCode == 53 { stopRecording(); return nil }
         let modifiers = event.modifierFlags.intersection([.command, .control, .shift, .option])
         if event.keyCode == 48 && modifiers.isEmpty { stopRecording(); return event }
