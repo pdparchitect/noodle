@@ -9,6 +9,9 @@ import SwiftUI
     public private(set) var hasPicture = false
     fileprivate var show: ((SurfacePacket) -> Void)?
     fileprivate var keyboard: (() -> Void)?
+    fileprivate var askForKeyFrame: (() -> Void)?
+    fileprivate var part: (() -> CGRect)?
+    private var stills: [UUID: CheckedContinuation<SurfacePacket?, Never>] = [:]
     public var onFirstPicture: (() -> Void)?
 
     public init() {}
@@ -16,11 +19,36 @@ import SwiftUI
     /// Shows or hides the phone's keyboard, which types into whatever the person tapped.
     public func toggleKeyboard() { keyboard?() }
 
+    /// The part of the surface the view shows, which zooming in makes smaller: from 0 to 1 from its top-left corner.
+    public var visiblePart: CGRect { part?() ?? CGRect(x: 0, y: 0, width: 1, height: 1) }
+
+    /// The whole surface as it looks now, or nil when no picture comes in time. It asks for a key frame, which comes even
+    /// while nothing on the surface changes, as the layer that shows the video does not give out its picture.
+    public func still(within limit: Duration = .seconds(6)) async -> CGImage? {
+        guard hasPicture, let askForKeyFrame else { return nil }
+        let id = UUID()
+        let packet = await withCheckedContinuation { waiting in
+            stills[id] = waiting
+            askForKeyFrame()
+            Task { [weak self] in
+                try? await Task.sleep(for: limit)
+                self?.stills.removeValue(forKey: id)?.resume(returning: nil)
+            }
+        }
+        guard let packet else { return nil }
+        return await Task.detached(priority: .userInitiated) { SurfaceSamples.picture(packet) }.value
+    }
+
     public func receive(_ packets: [SurfacePacket]) {
         for packet in packets {
             size = packet.size
             show?(packet)
             if !hasPicture, packet.keyFrame { hasPicture = true; onFirstPicture?() }
+            if packet.keyFrame, !stills.isEmpty {
+                let waiting = stills.values
+                stills = [:]
+                waiting.forEach { $0.resume(returning: packet) }
+            }
         }
     }
 }
@@ -127,6 +155,7 @@ final class SurfaceNSView: NSView {
             self?.control(.shown(sequence: packet.sequence))
         }
         display.needsKeyFrame = { [weak self] in self?.control(.keyFrame) }
+        feed.askForKeyFrame = display.needsKeyFrame
     }
     required init?(coder: NSCoder) { nil }
 
@@ -230,7 +259,11 @@ final class SurfaceUIView: UIView, UIKeyInput {
             self?.control(.shown(sequence: packet.sequence))
         }
         display.needsKeyFrame = { [weak self] in self?.control(.keyFrame) }
+        feed.askForKeyFrame = display.needsKeyFrame
         feed.keyboard = { [weak self] in self?.toggleKeyboard() }
+        feed.part = { [weak self] in
+            self.map { $0.touches.visiblePart($0.feed.size, in: $0.bounds.size) } ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+        }
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tap)))
         let pan = UIPanGestureRecognizer(target: self, action: #selector(pan))
         pan.maximumNumberOfTouches = 1

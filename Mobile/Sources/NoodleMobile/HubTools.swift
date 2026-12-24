@@ -906,11 +906,32 @@ private struct CustomToolForm: View {
     }
 }
 
+/// What Mark Up froze of a live view: the whole surface, which the comment is sent with, and the part on screen, which
+/// shows to drag a box on.
+struct LiveStill {
+    let whole: CGImage
+    let part: CGRect
+    let shown: UIImage
+
+    /// `part` counts from the top-left corner, from 0 to 1.
+    init?(_ whole: CGImage, part: CGRect) {
+        let size = CGSize(width: whole.width, height: whole.height)
+        let pixels = CGRect(x: part.minX * size.width, y: part.minY * size.height, width: part.width * size.width, height: part.height * size.height)
+            .integral.intersection(CGRect(origin: .zero, size: size))
+        guard !pixels.isEmpty, let cut = whole.cropping(to: pixels) else { return nil }
+        self.whole = whole
+        self.part = CGRect(x: pixels.minX / size.width, y: pixels.minY / size.height, width: pixels.width / size.width, height: pixels.height / size.height)
+        shown = UIImage(cgImage: cut)
+    }
+}
+
 /// A link a bot shared to a browser tab, computer or noodlet, shown live and usable from the phone.
 struct LiveSurfaceScreen: View {
     let chats: HubChats
     let thread: HubThread
     let attachment: LinkAttachment
+    /// How a comment on what shows is kept. Nil offers no Mark Up.
+    var annotating: Annotating?
     /// For a noodlet this phone can run itself, switches to running it here.
     var runHere: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
@@ -934,6 +955,14 @@ struct LiveSurfaceScreen: View {
     @State private var signInForm: LinkSignInForm?
     @State private var findingSignIn = false
     @State private var signInProblem: String?
+    /// What is being marked, while Mark Up is on.
+    @State private var still: LiveStill?
+    @State private var freezing = false
+    @State private var cannotFreeze = false
+    @State private var selection: CGRect?
+    @State private var commenting: AnnotationRequest?
+    /// Whether the comment last open was saved, which ends Mark Up.
+    @State private var commented = false
     @Environment(\.noodletMenu) private var noodletMenu
     @Environment(\.verticalSizeClass) private var verticalSize
 
@@ -974,6 +1003,52 @@ struct LiveSurfaceScreen: View {
         if let runHere { Button("Run on \(UIDevice.current.model)", systemImage: ThisDevice.symbol(), action: runHere) }
     }
 
+    /// As in a file's preview: it freezes what shows to drag a box on, and its menu comments on the whole.
+    @ViewBuilder private var markUp: some View {
+        if annotating != nil, showing, !onTV {
+            MarkUpMenu(isOn: still != nil) {
+                still = nil
+                commented = false
+                commenting = AnnotationRequest(sourceAttachmentID: attachment.id, sourceFilename: title)
+            } toggle: {
+                toggleMarkUp()
+            }
+            .disabled(freezing)
+        }
+    }
+
+    /// Nothing but Mark Up while something is being marked.
+    @ViewBuilder private var buttons: some View {
+        if still == nil { inputButtons }
+        markUp
+    }
+
+    private var title: String { attachment.card?.title ?? "Live" }
+
+    private func toggleMarkUp() {
+        guard still == nil else {
+            still = nil
+            selection = nil
+            return
+        }
+        freezing = true
+        let part = feed.visiblePart
+        Task {
+            let picture = await feed.still()
+            freezing = false
+            still = picture.flatMap { LiveStill($0, part: part) }
+            cannotFreeze = still == nil
+        }
+    }
+
+    /// The bot gets the whole surface with the box on it, also when only a part showed.
+    private func comment(on region: LinkAnnotation.Region, of still: LiveStill) {
+        let region = AnnotationNotes.region(region, onPart: still.part)
+        commented = false
+        commenting = AnnotationRequest(sourceAttachmentID: attachment.id, sourceFilename: title, region: region,
+                                       markedPNG: AnnotationNotes.markedPNG(still.whole, region: region))
+    }
+
     var body: some View {
         NavigationStack {
             ZStack {
@@ -990,6 +1065,10 @@ struct LiveSurfaceScreen: View {
                     if let failure { Text(failure).foregroundStyle(.secondary).padding() }
                     else { ProgressView().tint(.white) }
                 }
+                if let still {
+                    RegionMarkingCanvas(snapshot: still.shown, selection: $selection) { comment(on: $0, of: still) }
+                        .ignoresSafeArea(edges: fullScreen ? .all : .bottom)
+                }
             }
             .background(.black)
             // Under the buttons that float over the top corners of a full-screen view.
@@ -999,18 +1078,18 @@ struct LiveSurfaceScreen: View {
                     HStack {
                         Button("Done", action: close)
                         Spacer()
-                        inputButtons.labelStyle(.iconOnly)
+                        buttons.labelStyle(.iconOnly)
                     }
                     .buttonStyle(.glass).padding(.horizontal, 12)
                 }
             }
-            .navigationTitle(attachment.card?.title ?? "Live")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(fullScreen ? .hidden : .visible, for: .navigationBar)
             .statusBarHidden(fullScreen)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done", action: close) }
-                ToolbarItemGroup(placement: .primaryAction) { inputButtons }
+                ToolbarItemGroup(placement: .primaryAction) { buttons }
             }
         }
         // The TV's view tells the Hub its size, so the game is drawn for the TV.
@@ -1029,6 +1108,18 @@ struct LiveSurfaceScreen: View {
         .alert("Can't Sign In", isPresented: Binding(get: { signInProblem != nil }, set: { if !$0 { signInProblem = nil } })) {
             Button("OK") {}
         } message: { Text(signInProblem ?? "") }
+        .sheet(item: $commenting, onDismiss: {
+            if commented { still = nil }
+            selection = nil
+        }) { request in
+            AnnotationCommentSheet(request: request) { words in
+                try annotating?.save(request, words)
+                commented = true
+            }
+        }
+        .alert("Can't Mark Up", isPresented: $cannotFreeze) {
+            Button("OK") {}
+        } message: { Text("The picture didn't arrive in time. Try again.") }
         .task { await follow() }
         // The phone turns sideways as a controller does.
         .onChange(of: onTV) {

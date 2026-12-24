@@ -495,6 +495,45 @@ final class SurfaceTests: XCTestCase {
         XCTAssertEqual(controls, [.shown(sequence: 0), .shown(sequence: 7)])
     }
 
+    /// A still is the next whole picture, which the viewer asks for: the right way up and in its own colours.
+    @MainActor func testAStillIsTheWholePictureAskedFor() async throws {
+        let size = CGSize(width: 640, height: 400), feed = SurfaceFeed(), view = SurfaceNSView(feed: feed)
+        var asked = 0
+        view.control = { if $0 == .keyFrame { asked += 1 } }
+        let nothing = await feed.still()
+        XCTAssertNil(nothing, "nothing shows yet")
+        XCTAssertEqual(asked, 0)
+
+        let encoder = SurfaceEncoder(maxPixelSize: 640, fps: 30)
+        let first = try XCTUnwrap(try encoder.encode(image(width: 640, height: 400, gray: 0.2), size: size))
+        let second = try XCTUnwrap(try encoder.encode(image(width: 640, height: 400, gray: 0.4), size: size))
+        let whole = try XCTUnwrap(try SurfaceEncoder(maxPixelSize: 640, fps: 30).encode(marked(width: 640, height: 400, webKitLayout: true), size: size))
+        func packet(_ frame: SurfaceEncoder.Frame, _ sequence: UInt64) -> SurfacePacket {
+            SurfacePacket(sequence: sequence, keyFrame: frame.keyFrame, width: 640, height: 400, parameterSets: frame.parameterSets, sample: frame.sample)
+        }
+        feed.receive([packet(first, 1)])
+        let still = Task { await feed.still() }
+        for _ in 0..<200 where asked == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(asked, 1)
+        // A frame that builds on others is no picture of its own.
+        feed.receive([packet(second, 2)])
+        feed.receive([packet(whole, 3)])
+        let answer = await still.value
+        let picture = try XCTUnwrap(answer)
+        XCTAssertEqual([picture.width, picture.height], [640, 400])
+        let context = try XCTUnwrap(CGContext(data: nil, width: 640, height: 400, bitsPerComponent: 8, bytesPerRow: 640 * 4,
+                                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(picture, in: CGRect(origin: .zero, size: size))
+        let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        func isRed(_ x: Int, _ y: Int) -> Bool { let at = (y * 640 + x) * 4; return pixels[at] > 200 && pixels[at + 1] < 80 && pixels[at + 2] < 80 }
+        XCTAssertTrue(isRed(100, 100))
+        XCTAssertFalse(isRed(500, 100))
+        XCTAssertFalse(isRed(100, 300))
+
+        let late = await feed.still(within: .milliseconds(20))
+        XCTAssertNil(late, "none came in time")
+    }
+
     /// Recovery frames say so, and so do frames from a companion that can make them. A key
     /// frame's flags stay exactly what older Hubs and viewers look for.
     func testPacketsCarryRecoveryFlags() throws {
@@ -685,6 +724,15 @@ final class SurfaceTests: XCTestCase {
         // A tap beside the picture clicks nothing, and starts nothing.
         XCTAssertEqual(tap(320, 95, at: 5), [])
         XCTAssertEqual(tap(320, 105, at: 5.1), click(640, 10, 1))
+    }
+
+    /// What a still is cut to: all of the picture, or once zoomed in the part in view.
+    func testZoomingInLeavesAPartInView() {
+        let (surface, view) = (CGSize(width: 1280, height: 800), CGSize(width: 640, height: 600))
+        var touches = SurfaceTouches()
+        XCTAssertEqual(touches.visiblePart(surface, in: view), CGRect(x: 0, y: 0, width: 1, height: 1))
+        touches.zoom(by: 2, around: CGPoint(x: 320, y: 300), moved: .zero, surface: surface, view: view)
+        XCTAssertEqual(touches.visiblePart(surface, in: view), CGRect(x: 0.25, y: 0.125, width: 0.5, height: 0.75))
     }
 
     /// Two fingers move around the zoomed picture, up to its edges.
