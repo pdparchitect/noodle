@@ -139,28 +139,38 @@ final class KeyboardShortcutsTests: XCTestCase {
         XCTAssertTrue(KeyboardShortcutPreferences(data: Data(saved.utf8)).isDefault)
     }
 
-    /// Two quick taps of one modifier on its own, with no key pressed in between, and nothing else.
+    /// Two quick taps of one modifier on its own, with no key or mouse button pressed in between, and nothing else.
     func testADoubleTapIsTwoQuickTapsOfOneModifierAlone() {
-        func taps(_ steps: [(KeyBinding.Modifiers, Int, TimeInterval)]) -> [KeyBinding.Modifiers] {
+        /// Each change of the held modifiers and when; `input` is when keys and buttons were pressed. Heard at once, or
+        /// all `late`, once the app is no longer busy.
+        func taps(_ steps: [(KeyBinding.Modifiers, TimeInterval)], input: [TimeInterval] = [], late: Bool = false) -> [KeyBinding.Modifiers] {
             var detector = ModifierDoubleTap()
-            return steps.compactMap { detector.update(held: $0.0, keyPresses: $0.1, at: $0.2) }
+            return steps.compactMap { held, time in
+                detector.update(held: held, lastInput: input.last { late || $0 <= time } ?? -.infinity, at: time)
+            }
         }
-        XCTAssertEqual(taps([(.command, 0, 0), ([], 0, 0.1), (.command, 0, 0.2), ([], 0, 0.3)]), [.command])
-        XCTAssertEqual(taps([(.option, 0, 0), ([], 0, 0.1), (.option, 0, 0.2), ([], 0, 0.3)]), [.option])
-        // ⌘C then ⌘V.
-        XCTAssertEqual(taps([(.command, 0, 0), ([], 1, 0.1), (.command, 1, 0.2), ([], 2, 0.3)]), [])
-        // A key between the taps.
-        XCTAssertEqual(taps([(.command, 0, 0), ([], 0, 0.1), (.command, 1, 0.2), ([], 1, 0.3)]), [])
+        let command: [(KeyBinding.Modifiers, TimeInterval)] = [(.command, 0), ([], 0.1), (.command, 0.2), ([], 0.3)]
+        for late in [false, true] {
+            XCTAssertEqual(taps(command, late: late), [.command])
+            XCTAssertEqual(taps(command, input: [-0.1], late: late), [.command], "Typed just before")
+            XCTAssertEqual(taps([(.option, 0), ([], 0.1), (.option, 0.2), ([], 0.3)], late: late), [.option])
+            // ⌘C then ⌘V, or two ⌘-clicks, also when the app was busy and hears of it all afterwards.
+            XCTAssertEqual(taps(command, input: [0.05, 0.25], late: late), [])
+            // One shortcut beside a tap, and a key between the taps.
+            XCTAssertEqual(taps(command, input: [0.05], late: late), [])
+            XCTAssertEqual(taps(command, input: [0.25], late: late), [])
+            XCTAssertEqual(taps(command, input: [0.15], late: late), [])
+        }
+        // A shortcut, then a double tap.
+        XCTAssertEqual(taps([(.command, 0), ([], 0.1), (.command, 0.2), ([], 0.3), (.command, 0.4), ([], 0.5)], input: [0.05]), [.command])
         // Too slow, or held too long.
-        XCTAssertEqual(taps([(.command, 0, 0), ([], 0, 0.1), (.command, 0, 1.0), ([], 0, 1.1)]), [])
-        XCTAssertEqual(taps([(.command, 0, 0), ([], 0, 0.8), (.command, 0, 0.9), ([], 0, 1.0)]), [])
+        XCTAssertEqual(taps([(.command, 0), ([], 0.1), (.command, 1.0), ([], 1.1)]), [])
+        XCTAssertEqual(taps([(.command, 0), ([], 0.8), (.command, 0.9), ([], 1.0)]), [])
         // Two different modifiers.
-        XCTAssertEqual(taps([(.command, 0, 0), ([], 0, 0.1), (.option, 0, 0.2), ([], 0, 0.3)]), [])
+        XCTAssertEqual(taps([(.command, 0), ([], 0.1), (.option, 0.2), ([], 0.3)]), [])
         // Letting go of ⌘ while ⌥ stays down after ⌘⌥ is not a tap of ⌥.
-        XCTAssertEqual(taps([(.command, 0, 0), ([.command, .option], 0, 0.05), (.option, 0, 0.1), ([], 0, 0.15),
-                             (.option, 0, 0.2), ([], 0, 0.25)]), [])
+        XCTAssertEqual(taps([(.command, 0), ([.command, .option], 0.05), (.option, 0.1), ([], 0.15), (.option, 0.2), ([], 0.25)]), [])
         // A third tap starts over instead of firing again.
-        XCTAssertEqual(taps([(.command, 0, 0), ([], 0, 0.1), (.command, 0, 0.2), ([], 0, 0.3),
-                             (.command, 0, 0.4), ([], 0, 0.5)]), [.command])
+        XCTAssertEqual(taps([(.command, 0), ([], 0.1), (.command, 0.2), ([], 0.3), (.command, 0.4), ([], 0.5)]), [.command])
     }
 }
