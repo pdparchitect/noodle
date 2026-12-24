@@ -189,18 +189,81 @@ extension ConversationEditing {
     }
 }
 
+/// What a background chooser holds, apart from its controls: the choice, a picture chosen that is still being made a
+/// JPEG, and why the last picture was refused. Saving takes `settled()`, so a picture still being made is kept.
+@MainActor final class BackgroundSelection {
+    private(set) var choice: BackgroundChoice {
+        didSet { if case .picture(let old) = oldValue, old != choice.pictureChosen { BackgroundPicture.discard(old) } }
+    }
+    /// Why the last picture chosen could not be a background, until the next choice.
+    private(set) var problem: String?
+    /// Runs after each change of choice, problem or preparation.
+    var changed: (() -> Void)?
+    private let prepare: @Sendable (URL) async throws -> URL
+    private var preparing: Task<Void, Never>?
+    /// Counts the choices made, so a picture made after another choice, or after the chooser is done, is not taken.
+    private var attempt = 0
+    private var isFinished = false
+
+    init(_ choice: BackgroundChoice, prepare: @escaping @Sendable (URL) async throws -> URL = BackgroundPicture.prepare) {
+        self.choice = choice
+        self.prepare = prepare
+    }
+
+    /// A picture chosen is still being made a JPEG.
+    var isPreparing: Bool { preparing != nil }
+
+    func choose(_ choice: BackgroundChoice) {
+        attempt += 1
+        preparing = nil
+        problem = nil
+        self.choice = choice
+        changed?()
+    }
+
+    /// Makes the picture at `source` the choice once it is a JPEG, or says why it cannot be.
+    func pick(_ source: URL) {
+        attempt += 1
+        let current = attempt
+        problem = nil
+        preparing = Task { [weak self, prepare] in
+            let made: Result<URL, Swift.Error>
+            do { made = .success(try await prepare(source)) } catch { made = .failure(error) }
+            guard let self, current == self.attempt, !self.isFinished else {
+                if case .success(let picture) = made { BackgroundPicture.discard(picture) }
+                if let self, current == self.attempt { self.preparing = nil }
+                return
+            }
+            self.preparing = nil
+            switch made {
+            case .success(let picture): self.choice = .picture(picture)
+            case .failure(let error): self.problem = error.localizedDescription
+            }
+            self.changed?()
+        }
+        changed?()
+    }
+
+    /// The choice once a picture still being made is ready: what saving keeps.
+    func settled() async -> BackgroundChoice {
+        while let preparing { await preparing.value }
+        return choice
+    }
+
+    /// Removes a picture chosen here that was not kept, and one still being made; call once the chooser is done with.
+    func finish() {
+        isFinished = true
+        if case .picture(let picture) = choice { BackgroundPicture.discard(picture) }
+    }
+}
+
 /// Choosing a conversation's background, as the Mac's background sheet does: a preview with two messages over it, Noodle's
 /// gradients in a grid, a row of ten for each family, and Choose Picture… and None. Hosted in a dialog or a flyout.
 @MainActor final class BackgroundChooser {
     let panel: StackPanel
-    private(set) var choice: BackgroundChoice {
-        didSet {
-            if case .picture(let old) = oldValue, old != choice.pictureChosen { BackgroundPicture.discard(old) }
-            show()
-            changed?()
-        }
-    }
-    /// Runs after each change of choice.
+    let selection: BackgroundSelection
+    var choice: BackgroundChoice { selection.choice }
+    /// Runs after each change of choice, problem or preparation.
     var changed: (() -> Void)?
     /// Runs before the picture picker opens, such as to close the flyout the chooser is in.
     var willPick: (() -> Void)?
@@ -209,15 +272,17 @@ extension ConversationEditing {
     private let presets: GridView
     private let none = Button(), choose = Button()
     private let problem: TextBlock
+    private let preparing: Grid
     private var filling = false
 
     init(_ choice: BackgroundChoice, pickPicture: @escaping () async -> URL?) {
-        self.choice = choice
+        selection = BackgroundSelection(choice)
         self.pickPicture = pickPicture
         panel = Xaml.load(Self.layout) as! StackPanel
         art = Xaml.find(panel, "Art")
         presets = Xaml.find(panel, "Presets")
         problem = Xaml.find(panel, "Problem")
+        preparing = Xaml.find(panel, "Preparing")
         for preset in ConversationBackgroundPreset.allCases {
             presets.items.append(Xaml.load("""
             <GridViewItem xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" AutomationProperties.Name="\(preset.name)"
@@ -230,29 +295,22 @@ extension ConversationEditing {
                 let index = Int(self.presets.selectedIndex)
                 let all = ConversationBackgroundPreset.allCases
                 guard all.indices.contains(index) else { return }
-                self.problem.visibility = .collapsed
-                self.choice = .preset(all[index])
+                self.selection.choose(.preset(all[index]))
             }
         }
         // Made here: a click on a button found in markup does not always arrive.
         choose.content = "Choose Picture…"
         choose.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.choosePicture() } }
         none.content = "None"
-        none.click.addHandler { [weak self] _, _ in
-            MainActor.assumeIsolated {
-                self?.problem.visibility = .collapsed
-                self?.choice = .none
-            }
-        }
+        none.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.selection.choose(.none) } }
         let buttons: StackPanel = Xaml.find(panel, "Buttons")
         buttons.children.append(choose)
         buttons.children.append(none)
+        selection.changed = { [weak self] in
+            self?.show()
+            self?.changed?()
+        }
         show()
-    }
-
-    /// Removes a picture chosen here that was not kept; call once the chooser is done with.
-    func finish() {
-        if case .picture(let picture) = choice { BackgroundPicture.discard(picture) }
     }
 
     private func show() {
@@ -266,22 +324,17 @@ extension ConversationEditing {
             presets.selectedIndex = -1
         }
         none.isEnabled = choice != .none
+        choose.isEnabled = !selection.isPreparing
+        preparing.visibility = selection.isPreparing ? .visible : .collapsed
+        problem.text = selection.problem ?? ""
+        problem.visibility = selection.problem == nil ? .collapsed : .visible
     }
 
     private func choosePicture() {
         willPick?()
         Task { @MainActor in
             guard let url = await pickPicture() else { return }
-            choose.isEnabled = false
-            defer { choose.isEnabled = true }
-            do {
-                let picture = try await BackgroundPicture.prepare(url)
-                problem.visibility = .collapsed
-                choice = .picture(picture)
-            } catch {
-                problem.text = error.localizedDescription
-                problem.visibility = .visible
-            }
+            selection.pick(url)
         }
     }
 
@@ -316,7 +369,12 @@ extension ConversationEditing {
           </Style>
         </GridView.ItemContainerStyle>
       </GridView>
-      <StackPanel x:Name="Buttons" Orientation="Horizontal" Spacing="8"/>
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <StackPanel x:Name="Buttons" Orientation="Horizontal" Spacing="8"/>
+        <Grid x:Name="Preparing" Visibility="Collapsed">
+          <ProgressRing IsActive="True" Width="16" Height="16" AutomationProperties.Name="Preparing Picture"/>
+        </Grid>
+      </StackPanel>
       <TextBlock x:Name="Problem" TextWrapping="Wrap" Visibility="Collapsed" Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
     </StackPanel>
     """
@@ -360,21 +418,44 @@ private extension BackgroundChoice {
         flyout.content = chooser.panel
         button.flyout = flyout
         chooser.willPick = { [weak flyout] in try? flyout?.hide() }
-        chooser.changed = { [weak self] in self?.show() }
+        chooser.changed = { [weak self] in
+            self?.show()
+            self?.changed?()
+        }
         show()
     }
 
-    /// Whether the person chose another background than the conversation's.
-    var hasChanged: Bool { chooser.choice != initial }
+    /// Runs after each change, for the editor to call `report(to:)` and to keep Create or Save off while a picture is
+    /// being made.
+    var changed: (() -> Void)?
+    var isPreparing: Bool { chooser.selection.isPreparing }
+    /// The refusal last shown in the editor's Problem line.
+    private var reported: String?
+
+    /// Shows why a picture was refused in the editor's own Problem line, as the flyout is closed by then, and takes it
+    /// away once another choice is made.
+    func report(to line: TextBlock) {
+        if let problem = chooser.selection.problem {
+            line.text = problem
+            line.visibility = .visible
+            reported = problem
+        } else if let reported, line.text == reported {
+            line.visibility = .collapsed
+            self.reported = nil
+        }
+    }
 
     /// Sets the background chosen, once the bot or group it is for is saved; one that cannot be set says why, as the
     /// rest is saved already.
     func apply(to thread: HubThread, on chats: any ConversationEditing, over root: UIElement) async {
-        guard hasChanged else { return }
-        do { try await chats.apply(chooser.choice, to: thread) } catch {
+        let choice = await chooser.selection.settled()
+        guard choice != initial else { return }
+        do { try await chats.apply(choice, to: thread) } catch {
             await Dialog.tell("The background didn't change", error.localizedDescription, over: root)
         }
     }
+
+    func finish() { chooser.selection.finish() }
 
     private func show() {
         let swatch: Grid = Xaml.find(button, "Swatch")
@@ -384,7 +465,8 @@ private extension BackgroundChoice {
             """) as! UIElement) }
         swatch.visibility = chooser.choice.shown == nil ? .collapsed : .visible
         let value: TextBlock = Xaml.find(button, "Value")
-        value.text = chooser.choice.title
-        try? AutomationProperties.setName(button, "Conversation Background: \(chooser.choice.title)")
+        let title = isPreparing ? "Preparing…" : chooser.choice.title
+        value.text = title
+        try? AutomationProperties.setName(button, "Conversation Background: \(title)")
     }
 }

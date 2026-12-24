@@ -489,13 +489,15 @@ import WinUI
         let initial = BackgroundChoice(subject.thread, on: chats)
         let dialog = dialog("Change Background", primary: "Save", close: "Cancel", content: "")
         let chooser = BackgroundChooser(initial, pickPicture: pickPicture)
-        defer { chooser.finish() }
+        defer { chooser.selection.finish() }
         (Xaml.find(dialog, "Body") as StackPanel).children.insertAt(0, chooser.panel)
         dialog.isPrimaryButtonEnabled = false
-        chooser.changed = { [weak dialog, weak chooser] in dialog?.isPrimaryButtonEnabled = chooser?.choice != initial }
+        chooser.changed = { [weak dialog, weak chooser] in
+            dialog?.isPrimaryButtonEnabled = chooser.map { $0.choice != initial && !$0.selection.isPreparing } ?? false
+        }
         while await Dialog.show(dialog) == .primary {
             do {
-                try await chats.apply(chooser.choice, to: subject.thread)
+                try await chats.apply(await chooser.selection.settled(), to: subject.thread)
                 return
             } catch {
                 fail(dialog, error)

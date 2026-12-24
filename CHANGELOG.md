@@ -8,7 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
-- On Windows, conversations have backgrounds as on the Mac, drawn the Windows way: one of Noodle’s gradients or a picture behind the messages, under a light or dark wash with each message on an acrylic card so words stay clear. Choose one under Conversation Background in New Bot, Edit Bot, New Group and Edit Group, or with Change Background…, which now also takes a picture; right-click a picture in a conversation on this PC or a Hub for Use as Background. Hub conversations show their pictures too.
+- On Windows, conversations have backgrounds as on the Mac, drawn the Windows way: one of Noodle’s gradients or a picture behind the messages, under a light or dark wash, with the conversation’s name and each message on an acrylic card so words stay clear; a background that arrives or goes away keeps your place in the conversation. Choose one under Conversation Background in New Bot, Edit Bot, New Group and Edit Group, or with Change Background…, which now also takes a picture, turned upright and made at most 2560 pixels on its longer side; right-click a picture in a conversation on this PC or a Hub for Use as Background. Hub conversations show their pictures too.
 
 ### Changed
 

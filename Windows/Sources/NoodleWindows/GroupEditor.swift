@@ -55,6 +55,11 @@ import WinUI
         lead = Xaml.find(dialog, "Lead")
         problem = Xaml.find(dialog, "Problem")
         (Xaml.find(dialog, "BackgroundSlot") as Grid).children.append(background.button)
+        background.changed = { [weak self] in
+            guard let self else { return }
+            self.background.report(to: self.problem)
+            self.membersChanged()
+        }
         name.text = group?.draft.name ?? ""
         about.text = group?.draft.publicDescription ?? ""
         let location: ComboBox = Xaml.find(dialog, "Location")
@@ -117,10 +122,11 @@ import WinUI
         lead.selectedIndex = Int32(chosen.firstIndex { $0.id == kept }.map { $0 + 1 } ?? 0)
         leadID = kept
         dialog.isPrimaryButtonEnabled = !name.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !chosen.isEmpty
+            && !background.isPreparing
     }
 
     private func run() async -> (group: LinkGroup, place: CreationPlace)? {
-        defer { background.chooser.finish() }
+        defer { background.finish() }
         while await Dialog.show(dialog) == .primary {
             let chats = places[place].chats
             var draft = group?.draft ?? LinkGroupDraft(name: "", botIDs: [])

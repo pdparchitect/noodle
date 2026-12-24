@@ -153,6 +153,11 @@ import WinUI
             another.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.anotherName() } }
         }
         (Xaml.find(dialog, "BackgroundSlot") as Grid).children.append(background.button)
+        background.changed = { [weak self] in
+            guard let self else { return }
+            self.background.report(to: self.problem)
+            self.textChanged()
+        }
         name.text = draft.name
         about.text = draft.publicDescription
         backstory.text = draft.backstory
@@ -180,7 +185,7 @@ import WinUI
     /// Shows the form until it is saved or cancelled; a save refused says why and keeps the form open.
     private func run() async -> (bot: LinkBot, place: CreationPlace)? {
         let chats = { [self] in places[place].chats }
-        defer { background.chooser.finish() }
+        defer { background.finish() }
         while await Dialog.show(dialog) == .primary {
             draft.name = name.text.trimmingCharacters(in: .whitespacesAndNewlines)
             draft.publicDescription = about.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -228,6 +233,7 @@ import WinUI
 
     private func textChanged() {
         dialog.isPrimaryButtonEnabled = !name.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !draft.provider.isEmpty
+            && !background.isPreparing
     }
 
     // MARK: Harness, model and effort

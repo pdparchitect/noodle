@@ -67,6 +67,9 @@ import WinUI
         let backdrop: Grid = Xaml.find(root, "Backdrop")
         backdrop.children.clear()
         if let background { backdrop.children.append(BackgroundArt.element(background)) }
+        // The name and its lines on a card too, as small text over a light gradient in dark mode, or a dark one in light
+        // mode, is too faint to read.
+        (Xaml.find(root, "HeaderCard") as Grid).visibility = background == nil ? .collapsed : .visible
         guard carded, !rows.isEmpty else { return false }
         rows = []
         messages.items.clear()
@@ -340,6 +343,11 @@ import WinUI
             status.visibility = .collapsed
         }
         working.visibility = chat.isWorking ? .visible : .collapsed
+        // A background shown or taken away draws the rows again: keep the reader's place, or the newest message for one
+        // at the bottom, as switching conversations does. One being restored already is kept.
+        if !isNew, !followsNext, readingOnLoad == nil, !followOnLoad, (chat.background == nil) != (backgroundShown == nil) {
+            readingOnLoad = currentPosition()
+        }
         let restyled = showBackground(chat.background)
         if let unreachable = chat.unreachable {
             (Xaml.find(root, "BannerTitle") as TextBlock).text = unreachable.title
@@ -549,11 +557,18 @@ import WinUI
 
     /// Store the first visible message, independent of the list's estimated total height.
     func savePosition() {
-        guard messages.isLoaded, !followOnLoad, let chat = shown, readingOnLoad == nil, let (store, id) = source.readingPosition(chat.id),
-              let scroll = scroller, scroll.viewportHeight > 0, !rows.isEmpty else { return }
+        guard !followOnLoad, let chat = shown, readingOnLoad == nil, let (store, id) = source.readingPosition(chat.id),
+              let position = currentPosition() else { return }
+        do { try store.save(position, for: id) }
+        catch { showFailure(error.localizedDescription) }
+    }
+
+    /// Where the reader is in the rows shown: the first visible message, or the bottom.
+    private func currentPosition() -> TranscriptViewport? {
+        guard messages.isLoaded, let scroll = scroller, scroll.viewportHeight > 0, !rows.isEmpty else { return nil }
         var position = TranscriptViewport()
         if !isAtEnd {
-            guard let children = messages.itemsPanelRoot?.children else { return }
+            guard let children = messages.itemsPanelRoot?.children else { return nil }
             var first: (index: Int, id: UUID, clipped: Double)?
             for index in 0..<children.size {
                 guard let child = children.getAt(index),
@@ -571,8 +586,7 @@ import WinUI
             position = TranscriptViewport(offset: first?.clipped ?? scroll.verticalOffset,
                                           isAtBottom: false, messageID: first?.id)
         }
-        do { try store.save(position, for: id) }
-        catch { showFailure(error.localizedDescription) }
+        return position
     }
 
     /// A virtualized container can still report its old coordinates after scrollIntoView.
@@ -951,6 +965,8 @@ import WinUI
         <RowDefinition Height="Auto"/>
       </Grid.RowDefinitions>
       <Grid x:Name="Backdrop" Grid.RowSpan="3"/>
+      <Grid x:Name="HeaderCard" Margin="12,6,12,0" CornerRadius="8" BorderThickness="1" Visibility="Collapsed"
+              Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"/>
       <Grid Padding="24,16,24,8" ColumnSpacing="12">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*"/>
