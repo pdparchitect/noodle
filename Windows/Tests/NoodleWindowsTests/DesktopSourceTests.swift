@@ -1,5 +1,6 @@
 import Foundation
 import HubLink
+import NoodleBrand
 import Testing
 @testable import NoodleWindowsApp
 
@@ -47,6 +48,21 @@ struct DesktopSourceTests {
         #expect(alone.map(\.harness) == [0, 1])
         // With no harness on this PC, a Hub's harnesses are still offered under its name.
         #expect(BotEditor.harnessRows([("This PC", []), ("Studio", [codex])]).map(\.title) == ["Studio", "Codex · Studio"])
+    }
+
+    /// New Bot's bot wears one of the Mac's faces, one that suits its generated name and that no other bot wears while
+    /// any is left. The faces are the Brand package's resources, so this also says they load on Windows, as JPEGs.
+    @Test func aNewBotWearsAFaceThatSuitsItsName() throws {
+        #expect(BotFaces.all.count == 149)
+        #expect(BotFaces.all.allSatisfy { $0.imageData.starts(with: [0xFF, 0xD8]) })
+        let men = BotFaces.all.filter { $0.presentation == .masculine }.map(\.imageData)
+        let others = men.dropFirst().map {
+            LinkBot(id: UUID(), conversationID: UUID(), draft: LinkBotDraft(name: "Leo", provider: "codex", avatarImageData: $0),
+                    createdAt: Date())
+        }
+        #expect(BotEditor.newBot(named: "Oscar", others: others).draft.avatarImageData == men[0])
+        let alex = try #require(BotEditor.newBot(named: "Alex", others: []).draft.avatarImageData)
+        #expect(BotFaces.face(for: alex) != nil)
     }
 
     /// A Hub whose plan allows only some models starts a new bot on the first of them, as the Mac and Mobile do, and its

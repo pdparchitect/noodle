@@ -646,6 +646,12 @@ public enum LinkPicture {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Whether any of `pictured` shows a picture: listed with it, or with only its digest, as a Hub lists them.
+    public static func shown(by pictured: [some LinkPictured]) -> (Data) -> Bool {
+        let digests = Set(pictured.compactMap { $0.pictureDigest ?? $0.picture.map(digest) })
+        return { digests.contains(digest($0)) }
+    }
+
     package static func isDigest(_ text: String) -> Bool {
         text.count == 64 && text.allSatisfy { $0.isHexDigit && !$0.isUppercase }
     }
