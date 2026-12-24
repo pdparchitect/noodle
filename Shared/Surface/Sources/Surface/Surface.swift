@@ -25,11 +25,16 @@ public enum SurfaceGeometry {
 struct SurfaceTouches {
     enum Hold { case began, moved, ended }
     static let deepest: CGFloat = 8
+    /// How soon after a tap, and how many points of the view from it, another still counts as the same finger tapping again.
+    static let againWithin: TimeInterval = 0.4
+    static let againNear: CGFloat = 20
 
     private var scale: CGFloat = 1
     /// Where the zoomed picture's corner sits in the view.
     private var origin: CGPoint?
     private var holding = false
+    /// Where a run of taps began, when its last one was, and how many it has.
+    private var tapped: (point: CGPoint, at: TimeInterval, count: Int)?
 
     /// Where the picture sits in the view, zoomed and kept covering it.
     func frame(_ surface: CGSize, in view: CGSize) -> CGRect {
@@ -50,12 +55,25 @@ struct SurfaceTouches {
         return CGPoint(x: (point.x - frame.minX) * surface.width / frame.width, y: (point.y - frame.minY) * surface.height / frame.height)
     }
 
-    func tap(_ point: CGPoint, surface: CGSize, view: CGSize) -> [SurfaceInput] {
-        guard let target = target(point, surface: surface, view: view) else { return [] }
-        return [.pointer(.down, x: target.x, y: target.y), .pointer(.up, x: target.x, y: target.y)]
+    /// A click where the finger tapped. Tapping again quickly beside it clicks the same spot, as the next click of a double
+    /// click: a finger never lands twice in the same place, and Windows takes two clicks for one only a few pixels apart.
+    mutating func tap(_ point: CGPoint, at time: TimeInterval, surface: CGSize, view: CGSize) -> [SurfaceInput] {
+        var point = point, count = 1
+        if let last = tapped, time - last.at <= Self.againWithin,
+           hypot(point.x - last.point.x, point.y - last.point.y) <= Self.againNear {
+            point = last.point
+            count = last.count + 1
+        }
+        guard let target = target(point, surface: surface, view: view) else {
+            tapped = nil
+            return []
+        }
+        tapped = (point, time, count)
+        return [.pointer(.down, x: target.x, y: target.y, clickCount: count), .pointer(.up, x: target.x, y: target.y, clickCount: count)]
     }
 
-    func scroll(_ point: CGPoint, by moved: CGPoint, surface: CGSize, view: CGSize) -> [SurfaceInput] {
+    mutating func scroll(_ point: CGPoint, by moved: CGPoint, surface: CGSize, view: CGSize) -> [SurfaceInput] {
+        tapped = nil
         guard let target = target(point, surface: surface, view: view) else { return [] }
         let scale = surface.width / max(1, frame(surface, in: view).width)
         return [.scroll(x: target.x, y: target.y, dx: -moved.x * scale, dy: -moved.y * scale)]
@@ -64,6 +82,7 @@ struct SurfaceTouches {
     /// A drag starts on the picture; once it has, it keeps to the picture's edge and always lets go.
     mutating func hold(_ phase: Hold, at point: CGPoint, surface: CGSize, view: CGSize) -> [SurfaceInput] {
         if phase == .began {
+            tapped = nil
             guard let target = target(point, surface: surface, view: view) else { return [] }
             holding = true
             return [.pointer(.down, x: target.x, y: target.y)]
@@ -79,6 +98,7 @@ struct SurfaceTouches {
 
     /// Zooms by `factor` keeping what is under `point` there, then moves the picture with the fingers.
     mutating func zoom(by factor: CGFloat, around point: CGPoint, moved: CGPoint, surface: CGSize, view: CGSize) {
+        tapped = nil
         let before = frame(surface, in: view)
         let next = min(max(1, scale * factor), Self.deepest)
         let ratio = next / scale
