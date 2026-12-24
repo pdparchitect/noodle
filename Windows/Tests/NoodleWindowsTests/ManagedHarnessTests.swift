@@ -19,12 +19,14 @@ struct ManagedHarnessTests {
 
     private func cleanUp() { try? FileManager.default.removeItem(at: folder) }
 
-    /// A runtime in this test's folder, whose person has `own` installed.
-    private func runtime(own: [HarnessProvider: String] = [:], defaults: UserDefaults = .standard) throws -> LocalRuntime {
+    /// A runtime in this test's folder, whose person has `own` installed, its bots on `bots` where given.
+    private func runtime(own: [HarnessProvider: String] = [:], defaults: UserDefaults = .standard,
+                         bots: StandInBots? = nil) throws -> LocalRuntime {
         let messenger = folder.appendingPathComponent("NoodleWindowsMessenger.exe")
         try Data("MZ".utf8).write(to: messenger)
         return try LocalRuntime(root: folder.appendingPathComponent("Workspace", isDirectory: true), messenger: messenger,
-                                credentialKey: { Data(repeating: 7, count: 32) }, defaults: defaults, findOwn: { own })
+                                credentialKey: { Data(repeating: 7, count: 32) }, defaults: defaults, findOwn: { own },
+                                makeProcess: bots.map { bots in { bots.make($0) } })
     }
 
     private func file(_ url: URL, _ text: String = "MZ stand-in") throws {
@@ -123,6 +125,31 @@ struct ManagedHarnessTests {
         #expect(store.versions(.codex).map(\.text) == ["0.180.0", "0.181.0"])
     }
 
+    /// Installing the version a bot runs again replaces its folder whole: Windows deletes no running program, so the old
+    /// folder is moved aside, the bot keeping it, rather than deleted around the program and left half there.
+    @Test func reinstallingTheVersionABotRunsReplacesItsFolderWhole() throws {
+        defer { cleanUp() }
+        let running = try place(.claudeCode, "2.1.300")
+        let bot = try run(as: running)
+        defer { if bot.isRunning { bot.terminate() } }
+        let id = UUID(), again = Data("MZ the same release again".utf8)
+        try FileManager.default.createDirectory(at: store.staging(id), withIntermediateDirectories: true)
+        try again.write(to: store.staging(id).appendingPathComponent("claude.exe"))
+        let claude = HarnessDistribution.claudeCode
+        // The stand-in release passes as signed: no vendor signed it.
+        let unchecked = HarnessDistribution(provider: claude.provider, executablePath: claude.executablePath, isArchive: false,
+                                            latest: claude.latest, hosts: claude.hosts, version: claude.version,
+                                            addresses: claude.addresses, expectation: claude.expectation, verify: { _, _ in })
+
+        let published = try store.publish(.claudeCode, version: "2.1.300", staging: id, running: { [] }, distribution: unchecked)
+
+        #expect(try Data(contentsOf: published) == again)
+        #expect(!FileManager.default.fileExists(atPath: published.deletingLastPathComponent().appendingPathComponent("codex-path/rg.exe").path),
+                "The folder is the new one only.")
+        #expect(store.versions(.claudeCode).map(\.text) == ["2.1.300"])
+        #expect(bot.isRunning)
+    }
+
     /// Downloads in progress share Windows's lock on the staging folder, so a second one, or cleaning up, leaves theirs;
     /// once the last has let go, what was abandoned is swept.
     @Test func stagingLocksAcrossDownloads() async throws {
@@ -212,6 +239,34 @@ struct ManagedHarnessTests {
         }
         #expect(ClaudeExecutableTrust.windowsPublisher == "Anthropic, PBC")
         #expect(CodexExecutableTrust.windowsPublisher == "OpenAI OpCo, LLC")
+    }
+
+    /// Noodle's copy is checked again each time a bot starts on it, as the Mac's Agent Host does, so one changed since it
+    /// was installed, here replaced by a copy of Windows's ping.exe, which carries no signature, is refused with the
+    /// reason. It never runs: the check comes first.
+    @Test func aManagedCopyThatNoLongerVerifiesIsRefusedAtStart() async throws {
+        defer { cleanUp() }
+        let suite = "ManagedHarnessTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let copy = try place(.claudeCode, "2.1.300")
+        let system = ProcessInfo.processInfo.environment["SystemRoot"] ?? #"C:\Windows"#
+        try FileManager.default.removeItem(at: copy)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: system + #"\System32\PING.EXE"#), to: copy)
+        let runtime = try runtime(defaults: defaults)
+        defer { runtime.coordinator.stopAll() }
+        #expect(runtime.installation(.claudeCode).executablePath == copy.path)
+        let ada = try runtime.repository.createAgent(named: "Ada", harnessIdentifier: HarnessProvider.claudeCode.rawValue).agent
+
+        runtime.coordinator.start(agent: ada, repository: runtime.repository)
+
+        var detail = ""
+        for _ in 0..<200 {
+            detail = runtime.coordinator.snapshot(for: ada.id).detail
+            if detail.contains("signature") { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(detail.contains("Claude Code’s Anthropic signature could not be verified: it is not signed"), "\(detail)")
     }
 
     // MARK: Installing and choosing
@@ -331,6 +386,131 @@ struct ManagedHarnessTests {
         #expect(try Data(contentsOf: own) == update)
         #expect(installer.byVendor.isEmpty)
     }
+
+    /// The bots of an update are held, not stopped: HubBots' check each second, which starts again a bot whose runtime
+    /// went away, leaves them waiting, each saying why, until the update ends and they start again.
+    @Test func botsHeldForAnUpdateWaitUntilItEnds() async throws {
+        defer { cleanUp() }
+        let suite = "ManagedHarnessTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let own = folder.appendingPathComponent("home/.local/bin/claude.exe")
+        try file(own)
+        let bots = StandInBots()
+        let runtime = try runtime(own: [.claudeCode: own.path], defaults: defaults, bots: bots)
+        defer { runtime.coordinator.stopAll() }
+        let ada = try runtime.repository.createAgent(named: "Ada", harnessIdentifier: HarnessProvider.claudeCode.rawValue).agent
+        runtime.coordinator.start(agent: ada, repository: runtime.repository)
+        #expect(bots.started.count == 1)
+
+        let release = try await runtime.holdBots(on: .claudeCode)
+        #expect(bots.started.first?.stops == 1)
+        runtime.coordinator.reconcile(agents: try runtime.repository.loadAgents(), repository: runtime.repository, immediately: true)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(bots.started.count == 1, "A held bot is not started again while its harness updates.")
+        #expect(runtime.coordinator.heldAgents[ada.id] == "Held while Claude Code updates")
+        #expect(runtime.coordinator.snapshot(for: ada.id).detail == "Held while Claude Code updates")
+
+        release()
+        #expect(runtime.coordinator.heldAgents.isEmpty)
+        #expect(bots.started.count == 2, "Once the update ends, it starts again.")
+    }
+
+    /// A bot at work finishes its turn before its harness updates. One still at work once the wait is over keeps working,
+    /// and the update does not run: the card says which bot it waited for. A turn ending in time lets the update run.
+    @Test func anUpdateWaitsForABotsTurnAndDoesNotRunWhileItWorks() async throws {
+        defer { cleanUp() }
+        let suite = "ManagedHarnessTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let own = folder.appendingPathComponent("home/.local/bin/claude.exe")
+        try file(own)
+        let bots = StandInBots()
+        let runtime = try runtime(own: [.claudeCode: own.path], defaults: defaults, bots: bots)
+        defer { runtime.coordinator.stopAll() }
+        let ada = try runtime.repository.createAgent(named: "Ada", harnessIdentifier: HarnessProvider.claudeCode.rawValue).agent
+        runtime.coordinator.start(agent: ada, repository: runtime.repository)
+        let bot = try #require(bots.started.first)
+        bot.work()
+        var ran = 0
+        let installer = LocalHarnessInstaller(managed: ManagedHarnessInstaller(store: runtime.managedHarnesses),
+                                              rescan: { [.claudeCode: own.path] },
+                                              pauseBots: { try await runtime.holdBots(on: $0) }, elevated: false) { _, _, _, _ in
+            ran += 1
+            return (0, "Successfully updated")
+        }
+
+        runtime.updateWait = .milliseconds(300)
+        installer.byVendor = [.claudeCode]
+        await #expect {
+            try await installer.install(.claudeCode) { _ in }
+        } throws: {
+            $0.localizedDescription == "Ada is still working, so Claude Code was not updated. Try again when Ada finishes."
+        }
+        #expect(ran == 0)
+        #expect(bot.stops == 0, "Its turn was not cut short.")
+        #expect(runtime.coordinator.heldAgents.isEmpty, "Nothing holds it once the update gave up.")
+
+        runtime.updateWait = .seconds(30)
+        installer.byVendor = [.claudeCode]
+        Task { try? await Task.sleep(for: .milliseconds(200)); bot.finishTurn() }
+        try await installer.install(.claudeCode) { _ in }
+        #expect(ran == 1)
+        #expect(bot.stops == 1)
+        #expect(bots.started.count == 2, "It starts again after the update.")
+        #expect(runtime.coordinator.heldAgents.isEmpty)
+    }
+
+    /// Install Manually… or Update that does not start leaves no vendor install waiting: the next install, such as an
+    /// automatic update of Noodle's copy, would otherwise run the vendor's script unasked. Copilot cannot be installed on
+    /// Windows, so nothing starts and nothing runs.
+    @Test func aVendorInstallThatDidNotStartIsForgotten() throws {
+        defer { cleanUp() }
+        let suite = "ManagedHarnessTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let runtime = try runtime(defaults: defaults)
+
+        runtime.installHarness(.copilot, byVendor: true)
+
+        #expect(runtime.harnessSetup.activity[.copilot] == nil)
+        #expect(runtime.harnessInstaller.byVendor.isEmpty)
+    }
+}
+
+/// Bots' harnesses that run nothing, made by the runtime's own coordinator in place of the real ones.
+@MainActor final class StandInBots {
+    private(set) var started: [StandInBot] = []
+    func make(_ launch: AgentRuntimeLaunch) -> any AgentRuntimeProcess {
+        let bot = StandInBot(launch)
+        started.append(bot)
+        return bot
+    }
+}
+
+/// Ready as soon as it starts; at work from `work()` until `finishTurn()`.
+@MainActor final class StandInBot: @MainActor AgentRuntimeProcess {
+    private let launch: AgentRuntimeLaunch
+    var configuration: AgentRecord { launch.agent }
+    private(set) var snapshot: AgentRuntimeSnapshot
+    private(set) var isAlive = false
+    var hasInterruptedWork: Bool { false }
+    var canReceiveHeartbeat: Bool { false }
+    private(set) var stops = 0
+    init(_ launch: AgentRuntimeLaunch) {
+        self.launch = launch
+        snapshot = AgentRuntimeSnapshot(agentID: launch.agent.id, phase: .offline, detail: "Stand-in")
+    }
+    func start() { isAlive = true; report(.ready) }
+    func work() { report(.working) }
+    func finishTurn() { report(.ready) }
+    private func report(_ phase: AgentRuntimePhase) { snapshot.phase = phase; launch.onSnapshot(snapshot) }
+    func stop(completion: @escaping (Bool) -> Void) { stops += 1; isAlive = false; completion(true) }
+    func notify(immediately: Bool) -> UUID { UUID() }
+    func promoteNotification(_ id: UUID) {}
+    func heartbeat() {}
+    func wake() {}
+    func organize() {}
 }
 
 /// The installed version is the copy's folder, and the vendor's latest is `latest`, with no harness run and nothing asked.

@@ -522,14 +522,15 @@ struct WindowsHarness {
     var byVendor: Set<HarnessProvider> = []
     /// Looks for the harnesses again once one is installed, answering where the person's own now are.
     private let rescan: @MainActor () -> [HarnessProvider: String]
-    /// Stops the harness's bots for an update of the person's own installation, answering what starts them again.
-    private let pauseBots: @MainActor (HarnessProvider) async -> @MainActor () -> Void
+    /// Holds the harness's bots for an update of the person's own installation, answering what starts them again, or
+    /// throws why the update cannot run now.
+    private let pauseBots: @MainActor (HarnessProvider) async throws -> @MainActor () -> Void
     private let elevated: Bool
     private let run: Run
 
     /// `run` runs the command in PowerShell, as HarnessCommand does unless a test stands in for it.
     init(managed: any HarnessInstalling, rescan: @escaping @MainActor () -> [HarnessProvider: String],
-         pauseBots: @escaping @MainActor (HarnessProvider) async -> @MainActor () -> Void = { _ in {} },
+         pauseBots: @escaping @MainActor (HarnessProvider) async throws -> @MainActor () -> Void = { _ in {} },
          elevated: Bool = LocalHarnessInstaller.isElevated, run: Run? = nil) {
         self.managed = managed
         self.rescan = rescan
@@ -571,9 +572,9 @@ struct WindowsHarness {
             let folder = installed[..<(installed.lastIndex { $0 == "\\" || $0 == "/" } ?? installed.startIndex)]
             environment[key] = String(folder) + ";" + (environment[key] ?? "")
         }
-        // Windows replaces no program while it runs: the bots running this one stop until the update has ended.
+        // Windows replaces no program while it runs: the bots running this one are held until the update has ended.
         var resume: @MainActor () -> Void = {}
-        if installed != nil { resume = await pauseBots(provider) }
+        if installed != nil { resume = try await pauseBots(provider) }
         defer { resume() }
         let ran = try await run(powerShell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"],
                                 environment, command)

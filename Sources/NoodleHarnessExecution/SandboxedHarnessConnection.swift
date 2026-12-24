@@ -23,6 +23,8 @@ import NoodleRuntime
     private let requireLogin: (HarnessProvider, HarnessProfile) throws -> Void
     /// A login the bot runs on for now, in place of its own, as when its own ran out.
     private let profileOverride: UUID?
+    /// Checks the program before each start, as the Mac's Agent Host does, throwing why it may not run.
+    private let trustProgram: (@Sendable (HarnessProvider, URL) throws -> Void)?
     private let messenger: URL?
     private let isolation: any HarnessIsolation
     var makeLauncher: () -> any HarnessLauncher = { PlatformHarnessLauncher() }
@@ -41,13 +43,15 @@ import NoodleRuntime
                 loginEnvironment: @escaping (HarnessProfile) -> [String: String],
                 prepareLogin: @escaping (HarnessProvider, HarnessProfile, URL) throws -> Void,
                 missingLogin: @escaping (HarnessProvider) -> HarnessSetupError,
-                requireLogin: @escaping (HarnessProvider, HarnessProfile) throws -> Void = { _, _ in }) {
+                requireLogin: @escaping (HarnessProvider, HarnessProfile) throws -> Void = { _, _ in },
+                trustProgram: (@Sendable (HarnessProvider, URL) throws -> Void)? = nil) {
         self.workspace = workspace
         self.profiles = profiles
         self.loginEnvironment = loginEnvironment
         self.prepareLogin = prepareLogin
         self.missingLogin = missingLogin
         self.requireLogin = requireLogin
+        self.trustProgram = trustProgram
         self.profileOverride = profileOverride
         self.messenger = messenger
         self.isolation = isolation
@@ -58,13 +62,39 @@ import NoodleRuntime
                              modelIdentifier: String?, effortIdentifier: String?,
                              reply: @escaping (Int32, String?) -> Void) {
         guard launcher == nil, !starting, !stopping else { return reply(0, "Runtime already started or stopping.") }
+        let program = URL(fileURLWithPath: executablePath).resolvingSymlinksInPath()
+        guard FileManager.default.isExecutableFile(atPath: program.path) else {
+            return reply(0, HarnessSetupError("\(provider.displayName) is not at \(executablePath).").localizedDescription)
+        }
+        guard let trustProgram else {
+            return prepare(provider: provider, program: program, sessionID: sessionID, resumeSession: resumeSession,
+                           modelIdentifier: modelIdentifier, effortIdentifier: effortIdentifier, reply: reply)
+        }
+        // The program is checked first, away from the main thread: the check reads all of it.
+        starting = true
+        Task { @MainActor [weak self] in
+            let refusal = await withCheckedContinuation { (checked: CheckedContinuation<String?, Never>) in
+                Thread {
+                    do { try trustProgram(provider, program); checked.resume(returning: nil) } catch {
+                        checked.resume(returning: error.localizedDescription)
+                    }
+                }.start()
+            }
+            guard let self else { return reply(0, "Runtime stopped while it started.") }
+            self.starting = false
+            if let refusal { return reply(0, refusal) }
+            guard !self.stopping else { return reply(0, "Runtime stopped while it started.") }
+            self.prepare(provider: provider, program: program, sessionID: sessionID, resumeSession: resumeSession,
+                         modelIdentifier: modelIdentifier, effortIdentifier: effortIdentifier, reply: reply)
+        }
+    }
+
+    /// Readies the bot's home and login for `program`, then starts it.
+    private func prepare(provider: HarnessProvider, program: URL, sessionID: UUID?, resumeSession: Bool,
+                         modelIdentifier: String?, effortIdentifier: String?, reply: @escaping (Int32, String?) -> Void) {
         do {
             let command = try HarnessSandbox.command(provider: provider, workspace: workspace, sessionID: sessionID,
                                                      resumeSession: resumeSession, model: modelIdentifier, effort: effortIdentifier)
-            let program = URL(fileURLWithPath: executablePath).resolvingSymlinksInPath()
-            guard FileManager.default.isExecutableFile(atPath: program.path) else {
-                throw HarnessSetupError("\(provider.displayName) is not at \(executablePath).")
-            }
             let home = HarnessSandbox.home(workspace: workspace)
             for folder in [home.appendingPathComponent(provider.accountFolder ?? ".codex"),
                            workspace.appendingPathComponent(".noodle/tmp")] {

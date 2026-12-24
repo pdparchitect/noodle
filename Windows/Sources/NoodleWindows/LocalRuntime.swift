@@ -43,11 +43,15 @@ import WinSDK
     let harnessInstaller: LocalHarnessInstaller
     /// Keeps the copies Noodle installed current while the app runs.
     private var harnessUpdates: Task<Void, Never>?
+    /// How long an update of the person's own installation waits for its bots to finish their turns.
+    var updateWait: Duration = .seconds(120)
 
     /// `credentialKey` unwraps this PC's key for tool sign-ins; tests give their own, so the person's key is left alone, and
-    /// their own `defaults`, where the harnesses turned on and their last check are kept, and their own `findOwn`.
+    /// their own `defaults`, where the harnesses turned on and their last check are kept, their own `findOwn`, and with
+    /// `makeProcess` stand-ins for the bots' harnesses, which then run nothing.
     init(root: URL, messenger: URL, credentialKey loadCredentialKey: @MainActor () throws -> Data = ToolCredentialKey.load,
-         defaults: UserDefaults = .standard, findOwn: @escaping @MainActor () -> [HarnessProvider: String] = LocalRuntime.findHarnesses) throws {
+         defaults: UserDefaults = .standard, findOwn: @escaping @MainActor () -> [HarnessProvider: String] = LocalRuntime.findHarnesses,
+         makeProcess: (@MainActor (AgentRuntimeLaunch) -> any AgentRuntimeProcess)? = nil) throws {
         let repository = WorkspaceRepository(rootURL: root, launcherExecutableURL: messenger)
         try repository.prepare()
         let profiles = repository.harnessProfiles
@@ -68,12 +72,16 @@ import WinSDK
                                                      loginHome: profiles.loginHome(login), secret: { _, _ in nil })
             }, missingLogin: { provider in
                 RestrictedHarnessStorage.missingLogin("Sign in to \(provider.displayName) in Noodle Settings.")
+            }, trustProgram: { provider, program in
+                // Noodle's copy is held to its vendor's signature at each start, as on a Mac; an unchanged one is
+                // checked once while the app runs.
+                _ = try managedHarnesses.trustedExecutable(at: program.path, provider: provider)
             })
         }
         // Claude Code and Codex are on until the person turns one off, and the choice is kept, as on the Mac.
         let selection = HarnessSelection(defaults: defaults, onByDefault: Set(Self.harnesses.map(\.provider)))
         let runtime = AgentRuntimeCoordinator(discovery: HarnessDiscovery(fixed: own, managedHarnesses: managedHarnesses), defaults: defaults,
-                                              harnesses: selection, makeProcess: { launch in
+                                              harnesses: selection, makeProcess: makeProcess ?? { launch in
             launch.makeProcess { connection(launch.workspaceURL, profile: launch.profileOverride) }
         }, connectHarness: { _, workspace in
             connection(workspace, profile: nil)
@@ -113,9 +121,9 @@ import WinSDK
         self.repository = repository
         self.owner = owner
         var rescan: @MainActor () -> [HarnessProvider: String] = { [:] }
-        var pauseBots: @MainActor (HarnessProvider) async -> @MainActor () -> Void = { _ in {} }
+        var holdBots: @MainActor (HarnessProvider) async throws -> @MainActor () -> Void = { _ in {} }
         let installer = LocalHarnessInstaller(managed: ManagedHarnessInstaller(store: managedHarnesses), rescan: { rescan() },
-                                              pauseBots: { await pauseBots($0) })
+                                              pauseBots: { try await holdBots($0) })
         harnessInstaller = installer
         harnessLogins = Dictionary(uniqueKeysWithValues: Self.harnesses.map { harness in
             (harness.provider, LocalHarnessLogin(harness, profiles: profiles))
@@ -139,7 +147,7 @@ import WinSDK
             self.findHarnessesAgain()
             return self.own
         }
-        pauseBots = { [weak self] provider in await self?.pauseBots(provider) ?? {} }
+        holdBots = { [weak self] provider in try await self?.holdBots(on: provider) ?? {} }
         runtime.connectSignIns(setup: harnessSetup, repository: repository) {
             (try? repository.loadAgents()) ?? []
         }
@@ -230,6 +238,8 @@ import WinSDK
         guard harnessSetup.activity[provider] == nil else { return }
         if byVendor { harnessInstaller.byVendor.insert(provider) }
         harnessSetup.install(provider, runtime: coordinator)
+        // One that did not start leaves no vendor install waiting for the next install, such as an automatic update.
+        if harnessSetup.activity[provider] == nil { harnessInstaller.byVendor.remove(provider) }
     }
 
     /// The bots of this PC that run on the harness.
@@ -248,15 +258,34 @@ import WinSDK
     }
 
     /// Windows replaces no program while it runs, so a vendor's update of the person's own installation would fail
-    /// while a bot runs it: its bots stop until the update ends, then start again on the version then installed.
-    private func pauseBots(_ provider: HarnessProvider) async -> @MainActor () -> Void {
+    /// while a bot runs it: its bots are held for the update, as an export holds them on the Mac, each saying why. One at
+    /// work finishes its turn first; one still at work after `updateWait` keeps working, and the update does not run.
+    /// Answers what lets them go and starts them again on the version then installed.
+    func holdBots(on provider: HarnessProvider) async throws -> @MainActor () -> Void {
         let agents = bots(on: provider)
-        for agent in agents { coordinator.stop(agentID: agent.id, revokeAccess: false) }
-        if let program = installation(provider).executablePath { await Self.waitUntilNotRunning(program) }
-        return { [weak self] in
+        coordinator.hold(Dictionary(agents.map { ($0.id, "Held while \(provider.displayName) updates") }) { first, _ in first },
+                         for: .update)
+        let release: @MainActor () -> Void = { [weak self] in
             guard let self else { return }
-            for agent in agents { self.coordinator.start(agent: agent, repository: self.repository) }
+            let released = self.coordinator.hold([:], for: .update)
+            for agent in agents where released.contains(agent.id) { self.coordinator.start(agent: agent, repository: self.repository) }
         }
+        let clock = ContinuousClock(), deadline = clock.now + updateWait
+        var working = agents
+        while true {
+            working = agents.filter { coordinator.snapshot(for: $0.id).phase == .working }
+            guard !working.isEmpty, clock.now < deadline else { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard working.isEmpty else {
+            release()
+            let names = working.map(\.displayName), one = names.count == 1
+            let who = one ? names[0] : names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
+            throw HarnessSetupError("\(who) \(one ? "is" : "are") still working, so \(provider.displayName) was not updated. "
+                                    + "Try again when \(one ? who + " finishes" : "they finish").")
+        }
+        if let program = installation(provider).executablePath { await Self.waitUntilNotRunning(program) }
+        return release
     }
 
     /// Until no process runs from `program`, or 15 seconds have passed and the update may say why it failed.

@@ -194,7 +194,8 @@ public struct ManagedHarnessStore: Sendable {
         let url = URL(fileURLWithPath: path).standardizedFileURL
         guard let distribution = HarnessDistribution(provider),
               let version = versions(provider).first(where: {
-                  folder(provider, version: $0).appendingPathComponent(distribution.executablePath).path == url.path
+                  Self.comparable(folder(provider, version: $0).appendingPathComponent(distribution.executablePath).path)
+                      == Self.comparable(url.path)
               }) else {
             throw HarnessSetupError("This \(provider.displayName) installation is not one \(ProductIdentity.current.name) installed.")
         }
@@ -205,10 +206,16 @@ public struct ManagedHarnessStore: Sendable {
     }
 
     /// Moves a staged download into place after checking the vendor's signature.
-    /// Only identifiers arrive from the app; every path is derived here.
+    /// Only identifiers arrive from the app; every path is derived here. Tests give
+    /// a `distribution` whose check passes their stand-in, which no vendor signed.
     public func publish(_ provider: HarnessProvider, version text: String, staging id: Foundation.UUID,
                         running: () -> [String] = ManagedHarnessStore.runningExecutables) throws -> URL {
-        guard let distribution = HarnessDistribution(provider), let version = HarnessVersion(text) else {
+        try publish(provider, version: text, staging: id, running: running, distribution: HarnessDistribution(provider))
+    }
+
+    func publish(_ provider: HarnessProvider, version text: String, staging id: Foundation.UUID,
+                 running: () -> [String] = ManagedHarnessStore.runningExecutables, distribution: HarnessDistribution?) throws -> URL {
+        guard let distribution, let version = HarnessVersion(text) else {
             throw HarnessSetupError("\(ProductIdentity.current.name) cannot install this harness version.")
         }
         let staged = staging(id)
@@ -220,7 +227,10 @@ public struct ManagedHarnessStore: Sendable {
         let destination = folder(provider, version: version)
         try FileManager.default.createDirectory(at: folder(provider), withIntermediateDirectories: true)
         try AgentStorageLayout.requireDirectory(folder(provider))
-        if AgentStorageLayout.exists(destination) { try FileManager.default.removeItem(at: destination) }
+        // The same version again replaces the folder whole, even one a bot runs from.
+        if AgentStorageLayout.exists(destination), !discard(destination) {
+            throw HarnessSetupError("Could not replace \(provider.displayName) \(version.text).")
+        }
         try FileManager.default.moveItem(at: staged, to: destination)
         prune(provider, running: running())
         return destination.appendingPathComponent(distribution.executablePath)
@@ -228,18 +238,24 @@ public struct ManagedHarnessStore: Sendable {
 
     /// Keeps the previous version, and any older one a bot is still running from:
     /// bots run for days, and the tools beside the executable are started on demand.
-    /// A version is moved aside before it is deleted, so one Windows cannot delete all of, as
-    /// while a file in it is open, is never left half there; the rest goes with a later sweep.
+    /// Each goes as `discard` has it go.
     public func prune(_ provider: HarnessProvider, running: [String] = ManagedHarnessStore.runningExecutables()) {
         for old in versions(provider).dropLast(2) {
             let prefix = Self.comparable(folder(provider, version: old).path) + "/"
-            guard !running.contains(where: { Self.comparable($0).hasPrefix(prefix) }) else { continue }
-            let aside = staging(Foundation.UUID())
-            guard (try? FileManager.default.createDirectory(at: aside.deletingLastPathComponent(), withIntermediateDirectories: true)) != nil,
-                  (try? FileManager.default.moveItem(at: folder(provider, version: old), to: aside)) != nil else { continue }
-            // Whatever cannot be deleted now goes with the next sweep of abandoned downloads.
-            try? FileManager.default.removeItem(at: aside)
+            if !running.contains(where: { Self.comparable($0).hasPrefix(prefix) }) { discard(folder(provider, version: old)) }
         }
+    }
+
+    /// Moves a version's folder aside, then deletes it: Windows deletes no file that is open or runs, but lets its folder
+    /// move, so it is never left half there. Whatever cannot be deleted now goes with the next sweep of abandoned
+    /// downloads. False when it could not be moved, and it is left as it was.
+    @discardableResult
+    private func discard(_ folder: URL) -> Bool {
+        let aside = staging(Foundation.UUID())
+        guard (try? FileManager.default.createDirectory(at: aside.deletingLastPathComponent(), withIntermediateDirectories: true)) != nil,
+              (try? FileManager.default.moveItem(at: folder, to: aside)) != nil else { return false }
+        try? FileManager.default.removeItem(at: aside)
+        return true
     }
 
     /// Executable paths of this user's running processes, as the unsandboxed Agent Host sees them.
