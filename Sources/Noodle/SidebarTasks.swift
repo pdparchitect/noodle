@@ -343,7 +343,7 @@ struct SidebarListPickers: View {
 
     var body: some View {
         Picker("Line", selection: $detail) {
-            ForEach(ConversationRowDetail.allCases) { Text("Show \($0.name)").tag($0.rawValue) }
+            ForEach(ConversationRowDetail.allCases) { Text($0.menuName).tag($0.rawValue) }
         }
         .pickerStyle(.inline)
         .labelsHidden()

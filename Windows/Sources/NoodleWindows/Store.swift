@@ -145,7 +145,8 @@ import NoodleRuntime
                        lastActivity: store.lastMessageDate(of: conversation), picture: store.picture(of: conversation),
                        isUnread: !isArchived && unreadIDs.contains(conversation.id), isWorking: working.contains(conversation.id),
                        isPinned: store.pinned.contains { $0.id == conversation.id }, isArchived: isArchived, isOwned: true,
-                       tip: [store.about(conversation), store.statusLine(of: conversation)?.line].compactMap { $0 }.joined(separator: "\n"))
+                       tip: [store.about(conversation), store.statusLine(of: conversation)?.line].compactMap { $0 }.joined(separator: "\n"),
+                       detail: store.line(for: conversation))
     }
 
     var emptyState: (title: String, detail: String) {
@@ -348,6 +349,14 @@ struct Store {
         let heartbeat = TimeInterval(AgentHeartbeatConfiguration.load(from: .standard).intervalMinutes * 60)
         let line = bot.statusSetAt.map { "\(status) \u{00B7} set \($0.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))" } ?? status
         return (line, bot.isStatusStale(at: now, after: heartbeat))
+    }
+
+    /// The line under the conversation's name in the sidebar, as the Mac decides it.
+    func line(for conversation: BotConversation) -> String {
+        let messages = messages(in: conversation)
+        return ConversationRowDetail.shown.line(for: conversation,
+                                                agent: conversation.kind == .direct ? conversation.participants(among: agents).first : nil,
+                                                messages: messages, latestMessage: ConversationRowDetail.latestMessage(in: messages))
     }
 
     /// What the bot or group is for.

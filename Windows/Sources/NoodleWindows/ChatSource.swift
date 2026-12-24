@@ -209,6 +209,19 @@ struct ChatRow: Equatable, Identifiable {
     let isOwned: Bool
     /// What it is for and what it is doing, for its tooltip.
     let tip: String
+    /// The line under its name, as the "…" menu's Line chooses.
+    var detail = ""
+}
+
+extension ConversationRowDetail {
+    /// The line the sidebar shows under each name, as its "…" menu sets it and the Mac keeps it.
+    static var shown: ConversationRowDetail {
+        get { ConversationRowDetail(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .standard }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: key)
+            UserDefaults.standard.synchronize()
+        }
+    }
 }
 
 /// A conversation as the pane shows it.

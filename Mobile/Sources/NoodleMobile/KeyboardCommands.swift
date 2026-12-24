@@ -56,7 +56,7 @@ struct NoodleCommands: Commands {
             Section {
                 Menu("Sidebar") {
                     Section { choices($listStyle, ConversationListStyle.allCases) { $0.name } }
-                    Section { choices($rowDetail, ConversationRowDetail.allCases) { "Show \($0.name)" } }
+                    Section { choices($rowDetail, ConversationRowDetail.allCases) { $0.menuName } }
                     Section { choices($conversationOrder, ConversationOrder.allCases) { $0.name } }
                     Section { choices($taskFilter, TaskListFilter.allCases) { $0.menuName } }
                 }

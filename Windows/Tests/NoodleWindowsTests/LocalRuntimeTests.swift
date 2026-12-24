@@ -3,6 +3,7 @@ import Foundation
 import FoundationXML
 #endif
 import HubLink
+import NoodleCore
 import Testing
 @testable import NoodleWindowsApp
 
@@ -192,5 +193,41 @@ struct LocalRuntimeTests {
         #expect(runtime.hub.background(of: conversation) == LinkBackground(preset: "ocean"))
         #expect(!manager.fileExists(atPath: kept.path))
         #expect(StoreSource(folder: folder, runtime: runtime).chat(conversation.uuidString)?.background == ShownBackground(preset: .ocean))
+    }
+
+    /// The line under each name in the sidebar is the one the "…" menu's Line chooses, decided as the Mac decides it: the
+    /// latest message, the bot's description, or its status, else the start of its latest reply. The choice is kept
+    /// where the Mac keeps it, and is the latest message until one is made.
+    @Test func sidebarRowsShowTheLineTheMacWould() throws {
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: "sidebarRowDetail")
+        defer { defaults.removeObject(forKey: "sidebarRowDetail") }
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: folder) }
+        let runtime = try runtime(in: folder)
+        let repository = runtime.repository
+        let created = try repository.createAgent(named: "Ada")
+        let ada = try repository.updateAgent(created.agent, displayName: "Ada", harnessIdentifier: created.agent.harnessIdentifier,
+                                             modelIdentifier: nil, reasoningEffort: nil,
+                                             publicDescription: "Writes the release notes")
+        let conversation = created.conversation.id
+        try repository.append(ChatMessage(conversationID: conversation, author: .agent(ada.id), body: "**Drafted** the notes",
+                                          delivery: .delivered))
+        try repository.append(ChatMessage(conversationID: conversation, author: .user, body: "Thanks", delivery: .delivered))
+        func line() -> String? {
+            StoreSource(folder: folder, runtime: runtime).sections.flatMap(\.rows).first { $0.id == conversation.uuidString }?.detail
+        }
+
+        #expect(ConversationRowDetail.shown == .latestMessage)
+        #expect(line() == "Thanks")
+        ConversationRowDetail.shown = .description
+        #expect(defaults.string(forKey: "sidebarRowDetail") == "description")
+        #expect(line() == "Writes the release notes")
+        ConversationRowDetail.shown = .status
+        #expect(line() == "Drafted the notes")
+        _ = try repository.setAgentStatus("Checking the dates", agentID: ada.id)
+        #expect(line() == "Checking the dates")
     }
 }

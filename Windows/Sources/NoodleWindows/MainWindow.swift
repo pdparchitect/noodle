@@ -314,14 +314,30 @@ import WinUI
             item.click.addHandler { _, _ in MainActor.assumeIsolated { action() } }
             menu.items.append(item)
         }
+        // The line under each name, as the Mac's View › Sidebar offers it.
+        let line = MenuFlyoutSubItem()
+        line.text = "Line under names"
+        for choice in ConversationRowDetail.allCases {
+            let item = RadioMenuFlyoutItem()
+            item.text = choice.menuName
+            item.groupName = "Line"
+            item.isChecked = choice == ConversationRowDetail.shown
+            item.click.addHandler { [weak self] _, _ in
+                MainActor.assumeIsolated {
+                    ConversationRowDetail.shown = choice
+                    self?.refresh()
+                }
+            }
+            line.items.append(item)
+        }
+        menu.items.append(line)
         let order = MenuFlyoutSubItem()
         order.text = "Conversation order"
         for choice in ConversationOrder.allCases {
-            let item = MenuFlyoutItem()
+            let item = RadioMenuFlyoutItem()
             item.text = choice.name
-            if choice == DesktopSource.order {
-                item.icon = Xaml.load(#"<FontIcon xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Glyph="&#xE73E;"/>"#) as? IconElement
-            }
+            item.groupName = "Order"
+            item.isChecked = choice == DesktopSource.order
             item.click.addHandler { [weak self] _, _ in
                 MainActor.assumeIsolated {
                     UserDefaults.standard.set(choice.rawValue, forKey: ConversationOrder.key)
@@ -338,16 +354,20 @@ import WinUI
             add("Tasks") { [weak self] in self?.showTasks() }
             (menu.items.getAt(menu.items.size - 1) as? MenuFlyoutItem)?.keyboardAcceleratorTextOverride = Shortcuts.text(.showTasks) ?? ""
             for filter in TaskListFilter.allCases {
-                add(filter.menuName) { [weak self] in
-                    UserDefaults.standard.set(filter.rawValue, forKey: TaskListFilter.key)
-                    UserDefaults.standard.synchronize()
-                    desktop.taskFilter = filter
-                    desktop.showsAllTasks = false
-                    self?.refresh()
+                let item = RadioMenuFlyoutItem()
+                item.text = filter.menuName
+                item.groupName = "Tasks"
+                item.isChecked = filter == desktop.taskFilter
+                item.click.addHandler { [weak self] _, _ in
+                    MainActor.assumeIsolated {
+                        UserDefaults.standard.set(filter.rawValue, forKey: TaskListFilter.key)
+                        UserDefaults.standard.synchronize()
+                        desktop.taskFilter = filter
+                        desktop.showsAllTasks = false
+                        self?.refresh()
+                    }
                 }
-                if filter == desktop.taskFilter, let item = menu.items.getAt(menu.items.size - 1) as? MenuFlyoutItem {
-                    item.icon = Xaml.load(#"<FontIcon xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Glyph="&#xE73E;"/>"#) as? IconElement
-                }
+                menu.items.append(item)
             }
         }
         if let hubs, hubs.hasHubs, let work {
@@ -726,9 +746,11 @@ import WinUI
         let match = chat.id.hasPrefix("match/") && !chat.tip.isEmpty
         let title = match ? chat.tip : chat.title
         (Xaml.find(row, "Title") as TextBlock).text = title
-        if match {
+        // Under the name: a found message's words, or the line the "…" menu's Line chooses.
+        let line = match ? chat.title : chat.detail
+        if !line.isEmpty {
             let snippet: TextBlock = Xaml.find(row, "Snippet")
-            snippet.text = chat.title
+            snippet.text = line
             snippet.visibility = .visible
         }
         (Xaml.find(row, "Time") as TextBlock).text = SidebarTimestamp.text(for: chat.lastActivity)

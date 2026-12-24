@@ -1,11 +1,13 @@
+import Foundation
+import HubWire
 import XCTest
-@testable import HubLink
 
 final class ConversationRowDetailTests: XCTestCase {
     func testLatestMessageIsTheDefaultOfThreeChoices() {
         XCTAssertEqual(ConversationRowDetail.standard, .latestMessage)
         XCTAssertEqual(ConversationRowDetail.key, "sidebarRowDetail")
         XCTAssertEqual(ConversationRowDetail.allCases.map(\.name), ["Latest Message", "Description", "Status"])
+        XCTAssertEqual(ConversationRowDetail.allCases.map(\.menuName), ["Show Latest Message", "Show Description", "Show Status"])
     }
 
     func testEachChoiceFallsBackToTheLatestMessage() {
@@ -39,4 +41,26 @@ final class ConversationRowDetailTests: XCTestCase {
                         latestReply: { reply }, latestMessage: "**Group** update"), "Group update")
     }
 
+    /// A Hub conversation's line, as Mobile and Windows read it from the messages the device has: the Hub's own notices
+    /// are left out, the status falls back to the start of the bot's latest reply, and a conversation with no messages
+    /// says what the bot is for.
+    func testHubConversationLineFromItsMessages() {
+        let conversation = UUID(), bot = UUID()
+        func message(_ author: LinkMessage.Author, _ body: String) -> LinkMessage {
+            LinkMessage(id: UUID(), conversationID: conversation, author: author, body: body, createdAt: Date(), delivered: true)
+        }
+        let messages = [message(.you, "Plan the week"), message(.bot(bot), "**Drafted**  the\nplan"), message(.you, "Thanks"),
+                        message(.system, "Back on Claude Code")]
+        func line(_ detail: ConversationRowDetail, isGroup: Bool = false, status: String? = nil,
+                  messages: [LinkMessage] = messages) -> String {
+            detail.line(isGroup: isGroup, about: "Plans the release", status: status, messages: messages)
+        }
+        XCTAssertEqual(line(.latestMessage), "Thanks")
+        XCTAssertEqual(line(.description), "Plans the release")
+        XCTAssertEqual(line(.status, status: "Drafting notes"), "Drafting notes")
+        XCTAssertEqual(line(.status), "Drafted the plan")
+        XCTAssertEqual(line(.status, isGroup: true, status: "Busy"), "Thanks")
+        XCTAssertEqual(line(.latestMessage, messages: []), "Plans the release")
+        XCTAssertEqual(line(.status, messages: [message(.system, "Back on Claude Code")]), "Plans the release")
+    }
 }

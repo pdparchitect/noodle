@@ -199,7 +199,9 @@ import ProductIdentity
         return ChatRow(id: Self.id(row.id), title: row.thread.name, lastActivity: row.chats.recency(of: row.thread),
                        picture: picture(of: row.thread), isUnread: row.chats.countsAsUnread(row.thread),
                        isWorking: row.thread.bot?.isWorking == true, isPinned: row.thread.pinnedAt != nil,
-                       isArchived: row.thread.isArchived, isOwned: row.thread.bot?.owner == nil, tip: tip)
+                       isArchived: row.thread.isArchived, isOwned: row.thread.bot?.owner == nil, tip: tip,
+                       detail: ConversationRowDetail.shown.line(isGroup: row.thread.group != nil, about: row.thread.about,
+                                                                status: row.thread.bot?.status, messages: row.chats.messages(of: row.thread)))
     }
 
     private func picture(of thread: HubThread) -> Picture {
