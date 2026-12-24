@@ -1036,6 +1036,41 @@ private actor RecordedSubscriptions: PushSubscriptions {
         #expect(!chats.isPinned(scout))
     }
 
+    /// A space lists only the held calls whose conversation is in it, by the rule tasks go by, and counts the others, as
+    /// they expire; All lists every one. Calls of bots outside the space used to show in it.
+    @Test func heldCallsFollowTheShownSpace() async throws {
+        let hub = FakeHub()
+        let group = await hub.addGroup(named: "House", saying: "Hi all")
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        try await chats.reload()
+        let scout = try #require(chats.agents.first), house = try #require(chats.groups.first)
+        let calls = [("direct", scout.conversationID), ("in_group", group.id), ("unknown", UUID())]
+        let held = calls.map { tool, conversation in
+            ApprovalEntry(chats: chats, bot: scout, approval: LinkApproval(id: UUID(), conversationID: conversation, providerTitle: "Linear",
+                                                                           tool: tool, input: "{}", reason: "r", createdAt: Date()))
+        }
+        func shown(_ members: [CustomSpace.Member]) -> (tools: [String], elsewhere: Int) {
+            let threads = HubChats.threads(in: CustomSpace(name: "Work", members: members), of: [chats]).map { (chats: $0, thread: $1) }
+            let shown = ApprovalEntry.shown(held, in: threads)
+            return (shown.listed.map(\.approval.tool), shown.elsewhere)
+        }
+
+        let all = ApprovalEntry.shown(held, in: nil)
+        #expect(all.listed.map(\.approval.tool) == ["direct", "in_group", "unknown"])
+        #expect(all.elsewhere == 0)
+        // One whose conversation is not known here goes with its bot's own.
+        let withScout = shown([chats.spaceMember(of: scout)])
+        #expect(withScout.tools == ["direct", "unknown"] && withScout.elsewhere == 1)
+        let withHouse = shown([chats.spaceMember(of: house)])
+        #expect(withHouse.tools == ["in_group"] && withHouse.elsewhere == 2)
+        let empty = shown([])
+        #expect(empty.tools.isEmpty && empty.elsewhere == 3)
+
+        #expect(LinkApproval.elsewhere(1) == "1 more in another space")
+        #expect(LinkApproval.elsewhere(2) == "2 more in other spaces")
+    }
+
     /// The widgets offer each space's bots as the list orders them, with the Hub's pins in its space and a space's own
     /// in one the person made. Groups are left out. A widget's bot opens on its Hub, named by its key.
     @Test func widgetsListTheBotsOfEachSpace() async throws {

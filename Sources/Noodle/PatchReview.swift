@@ -436,12 +436,6 @@ struct PatchReviewView: View {
         var frames: [Hunk: [Int: CGRect]] = [:]
     }
 
-    private struct Comment {
-        var hunk: Int
-        var line: Int
-        var text: String
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -588,17 +582,11 @@ struct PatchReviewView: View {
     }
 
     /// Comments on this patch, sent or still in the composer, by file, under the lines they quote.
-    private var comments: [String: [Comment]] {
-        let notes = store.patchAnnotations(on: model.attachment)
-        var placed: [String: [Comment]] = [:]
-        for note in notes {
-            guard let quote = note.quote, let place = model.patch.place(of: quote) else { continue }
-            placed[place.path, default: []].append(Comment(hunk: place.hunk, line: place.line, text: note.comment))
-        }
-        return placed
+    private var comments: [String: [Patch.Comment]] {
+        model.patch.placed(store.patchAnnotations(on: model.attachment).map { ($0.quote, $0.comment) })
     }
 
-    private func rows(comments: [String: [Comment]]) -> [Row] {
+    private func rows(comments: [String: [Patch.Comment]]) -> [Row] {
         let patch = model.patch
         let shown = patch.files.filter { file in
             (model.filter.isEmpty || file.path.localizedCaseInsensitiveContains(model.filter)) &&
@@ -622,7 +610,7 @@ struct PatchReviewView: View {
         return rows
     }
 
-    private func content(of file: Patch.File, comments: [Comment]) -> [Row] {
+    private func content(of file: Patch.File, comments: [Patch.Comment]) -> [Row] {
         if file.isTooLarge {
             return [.note("Too large to show here: +\(file.added) −\(file.removed)", id: "note:\(file.path)")]
         }

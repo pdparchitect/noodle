@@ -11,14 +11,25 @@ struct ApprovalEntry: Identifiable {
     let approval: LinkApproval
     var id: UUID { approval.id }
 
-    /// Every held call of the person's own bots, on every Hub, oldest first. Unlike tasks they are never filtered or
-    /// left to one space: a held call waits until the person decides it.
+    /// Every held call of the person's own bots, on every Hub, oldest first.
     @MainActor static func listed(in hubs: [HubChats]) -> [ApprovalEntry] {
         hubs.flatMap { chats in
             chats.agents.filter { $0.owner == nil && $0.archivedAt == nil }.flatMap { bot in
                 bot.approvals.map { ApprovalEntry(chats: chats, bot: bot, approval: $0) }
             }
         }.sorted { $0.approval.createdAt < $1.approval.createdAt }
+    }
+
+    /// The calls the shown space lists, of all those held, and how many wait outside it. As a task, a call is in the space
+    /// when its conversation is among `threads`: its own, or else the person's direct one with its bot. Nil is All, which
+    /// lists every one. Those outside are counted, as a held call expires unless the person decides it.
+    @MainActor static func shown(_ held: [ApprovalEntry], in threads: [(chats: HubChats, thread: HubThread)]?) -> (listed: [ApprovalEntry], elsewhere: Int) {
+        guard let threads else { return (held, 0) }
+        let listed = held.filter { entry in
+            let conversationID = entry.thread?.conversationID ?? entry.bot.conversationID
+            return threads.contains { $0.chats === entry.chats && $0.thread.conversationID == conversationID }
+        }
+        return (listed, held.count - listed.count)
     }
 
     /// The call in a few words, from the call itself: the tool and the first value it is given, such as who.

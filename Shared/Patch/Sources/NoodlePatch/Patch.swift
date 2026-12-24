@@ -259,6 +259,24 @@ extension Patch {
         }
         return nil
     }
+
+    /// What someone wrote about lines of a file, under the last line it quotes.
+    public struct Comment: Equatable, Sendable {
+        public var hunk: Int
+        public var line: Int
+        public var text: String
+    }
+
+    /// Comments by the path of the file they are on. One that quotes no lines of this patch, as on the whole of it or on
+    /// a marked region, has no place in it.
+    public func placed(_ notes: [(quote: String?, comment: String)]) -> [String: [Comment]] {
+        var placed: [String: [Comment]] = [:]
+        for note in notes {
+            guard let quote = note.quote, let place = place(of: quote) else { continue }
+            placed[place.path, default: []].append(Comment(hunk: place.hunk, line: place.line, text: note.comment))
+        }
+        return placed
+    }
 }
 
 // MARK: - Reading

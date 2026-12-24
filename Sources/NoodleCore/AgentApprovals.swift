@@ -302,6 +302,11 @@ extension AgentApproval {
         return groups
     }
 
+    /// Where the call's conversation is, as a task's: its own, or else the person's direct one with its bot.
+    public func conversationID(in conversations: [BotConversation], agentID: UUID) -> UUID? {
+        BotConversation.home(of: conversationID, agentID: agentID, in: conversations)
+    }
+
     /// The call it holds, as the broker runs it once approved.
     var call: ToolBridgeRequest {
         ToolBridgeRequest(session: "", action: .call, provider: provider, tool: tool, arguments: Data(input.utf8), currentDirectory: currentDirectory)

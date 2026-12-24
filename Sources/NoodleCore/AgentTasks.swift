@@ -265,7 +265,15 @@ extension AgentTask {
 
     /// Where a task's conversation is: its own, or else the person's direct one with its bot.
     public func conversationID(in conversations: [BotConversation], agentID: UUID) -> UUID? {
-        if let id = conversationID, conversations.contains(where: { $0.id == id }) { return id }
+        BotConversation.home(of: conversationID, agentID: agentID, in: conversations)
+    }
+}
+
+extension BotConversation {
+    /// Where something of a bot's is, such as a task or a held call: the conversation it names, or else the person's
+    /// direct one with the bot.
+    static func home(of id: UUID?, agentID: UUID, in conversations: [BotConversation]) -> UUID? {
+        if let id, conversations.contains(where: { $0.id == id }) { return id }
         return conversations.first { $0.kind == .direct && $0.participantIDs == [agentID] }?.id
     }
 }
