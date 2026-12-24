@@ -32,6 +32,7 @@ All notable changes to Noodle are documented here, following
 - On Windows, a bot with the Sparkles or Magic Wand icon shows its own symbol instead of the star.
 - On Windows, files sent without any words to a bot or group on this PC are sent, as “Sent 2 attachments” like on the Mac, instead of failing with “Enter a name.” under the conversation’s name.
 - Noodle no longer stalls while several bots wait on Noodle Computer at once, as when a computer is being made and large files are copied to or from others.
+- On Windows, signing in to Claude Code or Codex, installing one and checking them no longer open command windows: they run out of sight, as on the Mac, and you see only your browser or the code to enter there.
 - On Windows, the arrow keys move between the icon picker’s symbols and between its colours in New Bot and Edit Bot, and Tab moves to the next group.
 - On Windows, the message box stays readable over a conversation background, such as a pale picture in dark mode, while it does not have the focus.
 - On Windows, Settings › Hub says whether a joined Hub is connected now, while the page stays open, instead of what it was when the page opened, such as Not connected just after Noodle started.
