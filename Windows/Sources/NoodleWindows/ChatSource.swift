@@ -10,6 +10,8 @@ import NoodleCore
     var changed: (() -> Void)? { get set }
     /// The sidebar's sections, top to bottom.
     var sections: [ChatSection] { get }
+    /// The open tasks of its bots, in no particular order.
+    var tasks: [ListedTask] { get }
     /// Conversations eligible for search hits, without loading their transcripts.
     var listedChatIDs: Set<String> { get }
     var hasHubs: Bool { get }
@@ -165,11 +167,32 @@ enum Picture: Equatable {
     case bot(id: UUID, symbol: String?, colour: Int, image: Data?)
     case group(UUID)
     case person(String)
+
+    init(_ bot: LinkBot) {
+        self = .bot(id: bot.id, symbol: bot.draft.avatarSymbolName, colour: bot.draft.avatarColorIndex, image: bot.draft.avatarImageData)
+    }
 }
 
 struct ChatSection: Equatable {
     let title: String
     let rows: [ChatRow]
+    /// Show All or Show Fewer under the rows, for a section that lists only some.
+    var more: String? = nil
+}
+
+/// One of a bot's open tasks, with its sidebar row, which opens it on the Tasks page.
+struct ListedTask: Equatable {
+    let row: ChatRow
+    let task: LinkTask
+}
+
+extension ListedTask {
+    init(_ task: LinkTask, of bot: LinkBot) {
+        self.init(row: ChatRow(id: "task/\(task.id)", title: MarkdownPlainText.convert(task.title), lastActivity: task.updatedAt,
+                               picture: Picture(bot), isUnread: false, isWorking: false, isPinned: false, isArchived: false,
+                               isOwned: true, tip: bot.draft.name),
+                  task: task)
+    }
 }
 
 /// A bot or group in the sidebar.
@@ -325,13 +348,28 @@ struct ShownReaction: Equatable {
         ConversationOrder(rawValue: UserDefaults.standard.string(forKey: ConversationOrder.key) ?? "") ?? .standard
     }
 
+    /// Which tasks the sidebar lists, as its "…" menu sets it and the Mac keeps it.
+    var taskFilter = TaskListFilter(rawValue: UserDefaults.standard.string(forKey: TaskListFilter.key) ?? "") ?? .standard
+    /// Whether the sidebar lists every task the filter shows rather than the first few.
+    var showsAllTasks = false
+
+    var tasks: [ListedTask] { local.tasks + remote.tasks }
+
+    /// The tasks the filter shows, of this PC's bots and the Hubs' together: the first few, then Show All, as on the Mac.
+    private var taskSection: ChatSection {
+        let tasks = taskFilter.list(self.tasks) { $0.task }
+        let limit = TaskListFilter.collapsedCount
+        return ChatSection(title: "Tasks", rows: (showsAllTasks ? tasks : Array(tasks.prefix(limit))).map(\.row),
+                           more: tasks.count > limit ? (showsAllTasks ? "Show Fewer" : "Show All \(tasks.count)") : nil)
+    }
+
     var sections: [ChatSection] {
         let all = local.sections + remote.sections
         let chats = all.filter { ["Pinned", "Bots", "Groups"].contains($0.title) }.flatMap(\.rows)
         let ordered = Self.order.sections(chats, pinned: chats.filter(\.isPinned).map(\.id),
                                           lastActivity: { $0.lastActivity }, isUnread: { $0.isUnread })
         let groups = Set(all.filter { $0.title == "Groups" }.flatMap(\.rows).map(\.id))
-        return all.filter { $0.title == "Approvals" || $0.title == "Waiting on You" }
+        return (all.filter { $0.title == "Approvals" } + [taskSection]).filter { !$0.rows.isEmpty }
             + [ChatSection(title: "Pinned", rows: ordered.pinned),
                ChatSection(title: "Unread", rows: ordered.unread),
                ChatSection(title: "Bots", rows: ordered.rest.filter { !groups.contains($0.id) }),

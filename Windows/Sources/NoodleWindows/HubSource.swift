@@ -150,13 +150,11 @@ import ProductIdentity
         }
     }
 
-    /// The calls bots hold for approval and the tasks waiting on the person, then pinned, bots and groups, each newest
-    /// first, across every Hub.
+    /// The calls bots hold for approval, then pinned, bots and groups, each newest first, across every Hub.
     var sections: [ChatSection] {
         let rows = hubs.rows
         let pinned = rows.filter { $0.thread.pinnedAt != nil }, rest = rows.filter { $0.thread.pinnedAt == nil }
-        return [ChatSection(title: "Approvals", rows: approvalRows), ChatSection(title: "Waiting on You", rows: taskRows)]
-            .filter { !$0.rows.isEmpty }
+        return [ChatSection(title: "Approvals", rows: approvalRows)].filter { !$0.rows.isEmpty }
             + [("Pinned", pinned), ("Bots", rest.filter { $0.thread.bot != nil }), ("Groups", rest.filter { $0.thread.group != nil })]
             .filter { !$0.1.isEmpty }
             .map { ChatSection(title: $0.0, rows: $0.1.map(chatRow)) }
@@ -186,17 +184,10 @@ import ProductIdentity
     /// The approval a sidebar row stands for, if it is one.
     func held(_ id: String) -> Held? { allHeld.first { "approval/\($0.approval.id)" == id } }
 
-    /// Tasks waiting on the person, the five most recent; the Tasks page lists every one.
-    private var taskRows: [ChatRow] {
-        hubs.tasks(.waitingOnMe).prefix(5).map { item in
-            ChatRow(id: "task/\(item.task.id)", title: item.task.title, lastActivity: item.task.updatedAt,
-                    picture: picture(of: item.row.thread), isUnread: false, isWorking: false, isPinned: false, isArchived: false,
-                    isOwned: true, tip: item.row.thread.name)
-        }
+    /// The open tasks of the bots on every Hub.
+    var tasks: [ListedTask] {
+        hubs.tasks(.allOpen).compactMap { item in item.row.thread.bot.map { ListedTask(item.task, of: $0) } }
     }
-
-    /// The task a sidebar row stands for, if it is one.
-    func task(_ id: String) -> HubList.TaskRow? { hubs.tasks(.allOpen).first { "task/\($0.task.id)" == id } }
 
     /// Whether the person said they are away, on any Hub.
     var ownerAway: LinkOwnerAway? { hubs.chats.compactMap(\.ownerAway).first }
@@ -221,9 +212,7 @@ import ProductIdentity
         }
     }
 
-    private func picture(of bot: LinkBot) -> Picture {
-        .bot(id: bot.id, symbol: bot.draft.avatarSymbolName, colour: bot.draft.avatarColorIndex, image: bot.draft.avatarImageData)
-    }
+    private func picture(of bot: LinkBot) -> Picture { Picture(bot) }
 
     /// While nothing is listed: whether the Hubs are still being reached, cannot be, or have no bots yet.
     var emptyState: (title: String, detail: String) {
@@ -421,7 +410,7 @@ import ProductIdentity
 
     /// Where a file can be forwarded: every bot and group that takes messages now, but its own conversation.
     func forwardTargets(leaving id: String) -> [ChatRow] {
-        sections.filter { !["Approvals", "Waiting on You"].contains($0.title) }.flatMap(\.rows).filter { row in
+        sections.filter { $0.title != "Approvals" }.flatMap(\.rows).filter { row in
             row.id != id && self.row(row.id).map { $0.chats.composerUnavailableReason(for: $0.thread) == nil } == true
         }
     }

@@ -127,6 +127,42 @@ struct LocalRuntimeTests {
         #expect(hint == ancestry.ancestors["Problem"])
     }
 
+    /// Each element of some markup, in order, with its attributes.
+    private func elements(_ markup: String) -> [(name: String, attributes: [String: String])] {
+        final class Elements: NSObject, XMLParserDelegate {
+            var all: [(name: String, attributes: [String: String])] = []
+            func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?,
+                        attributes: [String: String]) {
+                all.append((name, attributes))
+            }
+        }
+        let found = Elements()
+        let parser = XMLParser(data: Data(markup.utf8))
+        parser.delegate = found
+        #expect(parser.parse())
+        return found.all
+    }
+
+    /// Tab enters each of the icon picker's grids, its symbols and its colours, once, and the arrow keys move between
+    /// its buttons, as in a Fluent grid.
+    @Test func theIconPickersGridsTakeTabOnceAndTheArrowKeysWithin() throws {
+        let grid = try #require(elements(BotEditor.iconGrid).first)
+        #expect(grid.attributes["XYFocusKeyboardNavigation"] == "Enabled")
+        #expect(grid.attributes["TabFocusNavigation"] == "Once")
+    }
+
+    /// Over a background, the message box sits on the same acrylic card as the messages, so its placeholder stays
+    /// readable without the focus; with none it is the plain box. The card is behind the box, in its cell.
+    @Test func theMessageBoxSitsOnACardOverABackground() throws {
+        let all = elements(ConversationPane.layout)
+        let card = try #require(all.firstIndex { $0.attributes["x:Name"] == "ComposerCard" })
+        let box = try #require(all.firstIndex { $0.attributes["x:Name"] == "Composer" })
+        #expect(card < box)
+        for key in ["Grid.Row", "Grid.Column"] { #expect(all[card].attributes[key] == all[box].attributes[key]) }
+        #expect(all[card].attributes["Visibility"] == "Collapsed")
+        #expect(all[card].attributes["Background"] == "{ThemeResource AcrylicInAppFillColorDefaultBrush}")
+    }
+
     /// A picture chosen for a conversation on this PC becomes its background through the workspace store, as a Mac keeps
     /// one, and devices and the pane see it; a gradient chosen next replaces it and removes the picture. The picture is a
     /// JPEG, as BackgroundPicture makes every picture before it is kept.

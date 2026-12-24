@@ -132,7 +132,6 @@ import WinUI
                 }
             }
             (Xaml.find(root, "SidebarHeader") as Grid).visibility = .visible
-            (Xaml.find(root, "Tasks") as NavigationViewItem).visibility = .visible
             // One Create button for New Bot and New Group, as the Mac's toolbar has; New Group waits for a bot.
             createMenu.placement = .bottomEdgeAlignedLeft
             (Xaml.find(root, "Create") as Button).flyout = createMenu
@@ -184,8 +183,14 @@ import WinUI
                                   self.source.selectedChat(id, matches: self.foundMessages)?.id == selected else { return }
                             _ = try? (Xaml.find(self.conversation.root, "Composer") as TextBox).focus(.programmatic)
                         }
-                    } else if let item = args?.invokedItemContainer as? FrameworkElement, item.name == "Tasks" {
-                        self?.showTasks()
+                    } else if let item = args?.invokedItemContainer as? FrameworkElement, item.name == "MoreTasks",
+                              let desktop = self?.source as? DesktopSource {
+                        // After the click is handled: redrawing the sidebar removes the item clicked, which WinUI is
+                        // still using until then.
+                        Task { @MainActor [weak self] in
+                            desktop.showsAllTasks.toggle()
+                            self?.refresh()
+                        }
                     }
                 }
             }
@@ -320,6 +325,24 @@ import WinUI
             order.items.append(item)
         }
         menu.items.append(order)
+        if let desktop = source as? DesktopSource {
+            // Tasks, then which of them the sidebar lists, as the Mac's View › Sidebar offers them.
+            menu.items.append(MenuFlyoutSeparator())
+            add("Tasks") { [weak self] in self?.showTasks() }
+            (menu.items.getAt(menu.items.size - 1) as? MenuFlyoutItem)?.keyboardAcceleratorTextOverride = Shortcuts.text(.showTasks) ?? ""
+            for filter in TaskListFilter.allCases {
+                add(filter.menuName) { [weak self] in
+                    UserDefaults.standard.set(filter.rawValue, forKey: TaskListFilter.key)
+                    UserDefaults.standard.synchronize()
+                    desktop.taskFilter = filter
+                    desktop.showsAllTasks = false
+                    self?.refresh()
+                }
+                if filter == desktop.taskFilter, let item = menu.items.getAt(menu.items.size - 1) as? MenuFlyoutItem {
+                    item.icon = Xaml.load(#"<FontIcon xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Glyph="&#xE73E;"/>"#) as? IconElement
+                }
+            }
+        }
         if let hubs, hubs.hasHubs, let work {
             menu.items.append(MenuFlyoutSeparator())
             add("Usage") { [weak self] in self?.showUsage() }
@@ -599,11 +622,11 @@ import WinUI
     private func select(_ id: String) {
         // A held call or a task opens on its own, and the conversation on screen stays.
         if let hubs, let work, Self.opensOnItsOwn(id) {
-            let held = hubs.held(id), task = hubs.task(id)
+            let held = hubs.held(id), task = id.hasPrefix("task/") ? Foundation.UUID(uuidString: String(id.dropFirst(5))) : nil
             sections = []
             refresh()
             if let held { Task { @MainActor in await work.showApproval(held) } }
-            if let task { showTasks(focusing: task.task.id) }
+            if let task { showTasks(focusing: task) }
             return
         }
         // Resolve the target before replacing Settings or Usage with a writable conversation.
@@ -645,6 +668,7 @@ import WinUI
                 if row.id == selection { selected = item }
                 items.append(item)
             }
+            if let more = section.more { items.append(moreItem(more)) }
         }
         // Archived bots and groups last, folded away until opened.
         if !archived.isEmpty {
@@ -673,6 +697,19 @@ import WinUI
             navigation.selectedItem = first.1
             select(first.0)
         }
+    }
+
+    /// Show All or Show Fewer under a section's rows, a link in the accent colour, as the Mac's.
+    private func moreItem(_ title: String) -> NavigationViewItem {
+        let item = Xaml.load("""
+        <NavigationViewItem xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Name="MoreTasks" SelectsOnInvoked="False">
+          <TextBlock Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+        </NavigationViewItem>
+        """) as! NavigationViewItem
+        (item.content as? TextBlock)?.text = title
+        try? AutomationProperties.setName(item, title)
+        return item
     }
 
     private func item(for chat: ChatRow) -> NavigationViewItem {
@@ -803,16 +840,11 @@ import WinUI
               <FontIcon Glyph="&#xE710;" FontSize="14"/>
             </Button>
             <Button x:Name="More" Grid.Column="2" Width="32" Height="32" Padding="0" VerticalAlignment="Center"
-                    AutomationProperties.Name="More" ToolTipService.ToolTip="Conversation order, import, export and more">
+                    AutomationProperties.Name="More" ToolTipService.ToolTip="Conversation order, tasks, import, export and more">
               <FontIcon Glyph="&#xE712;" FontSize="14"/>
             </Button>
           </Grid>
         </NavigationView.PaneCustomContent>
-        <NavigationView.FooterMenuItems>
-          <NavigationViewItem x:Name="Tasks" Content="Tasks" SelectsOnInvoked="False" Visibility="Collapsed">
-            <NavigationViewItem.Icon><FontIcon Glyph="&#xE9D5;"/></NavigationViewItem.Icon>
-          </NavigationViewItem>
-        </NavigationView.FooterMenuItems>
       </NavigationView>
     </Grid>
     """
