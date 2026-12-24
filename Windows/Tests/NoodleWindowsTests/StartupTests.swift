@@ -33,4 +33,17 @@ struct StartupTests {
         try NoodleApp.prepareProfile(home: home)
         #expect(try Data(contentsOf: kept) == Data("kept".utf8))
     }
+
+    /// Only AppData\Local is needed: a Roaming folder that cannot be made, as when a company PC redirects it, does not
+    /// stop the app.
+    @Test func aRoamingFolderThatCannotBeMadeDoesNotStopTheApp() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: home.appendingPathComponent("AppData", isDirectory: true), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        // A file where the folder would go, so it cannot be made.
+        try Data().write(to: home.appendingPathComponent("AppData/Roaming"))
+        try NoodleApp.prepareProfile(home: home)
+        var isFolder: ObjCBool = false
+        #expect(FileManager.default.fileExists(atPath: home.appendingPathComponent("AppData/Local").path, isDirectory: &isFolder) && isFolder.boolValue)
+    }
 }
