@@ -3909,7 +3909,7 @@ struct ChatView: View {
         }
         .environment(\.openURL, OpenURLAction { url in
             guard let link = WebLinkPreview.previewed(url, enabled: previewsLinks) else { return .systemAction }
-            previewing = PreviewedLink(url: link)
+            Task { await WebLinkPreview.open(link) { previewing = PreviewedLink(url: $0) } }
             return .handled
         })
         .sheet(item: $previewing) { WebPreview(url: $0.url).ignoresSafeArea() }

@@ -10,6 +10,7 @@
 ### Changed
 
 - In a patch’s review, tap anywhere on a line to pick it for a comment, not only on its numbers; tap it again to let it go. To pick several, hold a line and drag up or down, or drag down the numbers as before. The list scrolls when you drag near its top or bottom, and a line at the bottom says how while nothing is picked.
+- A link opens straight in the app for its site when you have it, such as GitHub’s, instead of in the web preview. Other links still open in the preview, if Preview Web Links is on in Settings.
 
 ### Fixed
 
@@ -19,6 +20,7 @@
 
 - Ask a bot for a .patch file with a long change and open a file in its review. Tap a line’s code to pick it and tap it again to let it go. Swipe over the code: it scrolls and picks nothing. Hold a line until you feel a tap, then drag down to the bottom edge: the list scrolls and keeps picking until the end of that change, and Comment… and Copy show when you lift. Do the same upwards, and by dragging down the line numbers straight away.
 - Swipe back from the left edge over the line numbers, and pull the review down from the top of a file: both still work. Neither happens while you are dragging to pick lines.
+- With the GitHub app installed and Preview Web Links on, tap a GitHub link in a message, and its card: the GitHub app opens each time, with no web page first. Tap a link to a site without an app: the preview opens as before. With the GitHub app removed, its links open in the preview too.
 - Save a comment on some lines. Check that it shows under them and that the file shows 1 in the list, before and after you send the message. Comment on the same patch from the Mac and check that it shows here too.
 - In the review’s file list, tap Comment… and comment on the whole patch. In a file, tap Mark Up, drag a box over a few lines and comment on it: the picture shows the lines as you saw them, in light and dark appearance.
 - With VoiceOver, double-tap a line to pick it, and use its Comment action. On a Hub that hasn’t been updated to keep comments, lines can’t be picked and nothing says they can.

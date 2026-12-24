@@ -507,7 +507,8 @@ struct AttachmentRows: Layout {
     }
 }
 
-/// Web links open in a preview first, whose Safari button continues in the browser, as on the Mac.
+/// Web links open in the app for their site, such as GitHub's, where the person has it. Others open in a preview first,
+/// whose Safari button continues in the browser, as on the Mac.
 enum WebLinkPreview {
     static let key = "webLinksPreview"
 
@@ -516,6 +517,17 @@ enum WebLinkPreview {
     static func previewed(_ url: URL, enabled: Bool, onMac: Bool = ProcessInfo.processInfo.isiOSAppOnMac) -> URL? {
         guard enabled, !onMac, ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host?.isEmpty == false else { return nil }
         return url
+    }
+
+    /// Opens the link in the app that handles it, or else previews it. iOS knows which app that is, if any, and whether the
+    /// person wants its links opened there.
+    @MainActor static func open(
+        _ url: URL,
+        inApp: @MainActor (URL) async -> Bool = { await UIApplication.shared.open($0, options: [.universalLinksOnly: true]) },
+        preview: @MainActor (URL) -> Void
+    ) async {
+        if await inApp(url) { return }
+        preview(url)
     }
 }
 
