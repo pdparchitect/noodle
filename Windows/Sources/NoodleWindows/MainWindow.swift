@@ -35,10 +35,11 @@ import WinUI
     private var contextMenus: [String: MenuFlyout] = [:]
     private var work: WorkViews?
     private let sidebarMenu = MenuFlyout()
-    private var tasks: TasksPage?
     private var previousChat: String?
     /// Conversations open in windows of their own, by their sidebar ID.
     private var windows: [String: ConversationWindow] = [:]
+    /// Made when first shown, so the window opens sooner.
+    private var tasks: TasksPage?
     private var settings: SettingsPage?
     private var usage: UsagePage?
     /// The page beside the sidebar instead of the conversation, such as Settings, while one is.
@@ -100,23 +101,7 @@ import WinUI
             self.work = work
             let card = ProfileCard(hubs: hubs, root: root, work: work) { [window] in await Self.pickPicture(for: window) }
             self.card = card
-            let settings = SettingsPage(hubs: hubs, source: source, runtime: runtime, work: work, over: root) { [window] in
-                await Self.pickPicture(for: window)
-            }
-            settings.opened = { [weak self] in self?.open($0) }
             navigation.isSettingsVisible = true
-            self.settings = settings
-            usage = UsagePage(hubs: hubs)
-            let tasks = TasksPage(runtime: runtime, hubs: hubs)
-            tasks.opened = { [weak self] id, messageID in
-                guard let self, self.page === self.tasks?.root, self.source.chat(id) != nil else { return }
-                self.open(id)
-                if let messageID, self.selection == id {
-                    self.conversation.revealMessage(messageID, in: id)
-                }
-            }
-            tasks.back = { [weak self] in self?.returnToChat() }
-            self.tasks = tasks
             // Shortcuts, seen before the focused control takes the key.
             root.previewKeyDown.addHandler { [weak self] _, args in
                 MainActor.assumeIsolated {
@@ -250,7 +235,7 @@ import WinUI
         if show {
             guard page == nil else { return }
             let shown = welcome ?? LocalHarnessPage(runtime: runtime) { [weak self] in
-                Task { @MainActor in await self?.settings?.join() }
+                Task { @MainActor in await self?.settingsPage()?.join() }
             }
             welcome = shown
             showPage(shown.root)
@@ -388,7 +373,7 @@ import WinUI
     }
 
     private func showTasks(focusing task: Foundation.UUID? = nil) {
-        guard let tasks else { return }
+        guard let tasks = tasksPage() else { return }
         tasks.refresh(focusing: task)
         showPage(tasks.root)
     }
@@ -416,15 +401,50 @@ import WinUI
     }
 
     private func showSettings() {
-        guard let settings else { return }
+        guard let settings = settingsPage() else { return }
         settings.overview()
         showPage(settings.root, selecting: true)
     }
 
     private func showUsage() {
-        guard hubs?.hasHubs == true, let usage else { return }
+        guard hubs?.hasHubs == true, let usage = usagePage() else { return }
         usage.show()
         showPage(usage.root)
+    }
+
+    private func tasksPage() -> TasksPage? {
+        if let tasks { return tasks }
+        guard let hubs, let runtime = local.runtime else { return nil }
+        let tasks = TasksPage(runtime: runtime, hubs: hubs)
+        tasks.opened = { [weak self] id, messageID in
+            guard let self, self.page === self.tasks?.root, self.source.chat(id) != nil else { return }
+            self.open(id)
+            if let messageID, self.selection == id {
+                self.conversation.revealMessage(messageID, in: id)
+            }
+        }
+        tasks.back = { [weak self] in self?.returnToChat() }
+        self.tasks = tasks
+        return tasks
+    }
+
+    private func settingsPage() -> SettingsPage? {
+        if let settings { return settings }
+        guard let hubs, let runtime = local.runtime, let work else { return nil }
+        let settings = SettingsPage(hubs: hubs, source: source, runtime: runtime, work: work, over: root) { [window] in
+            await Self.pickPicture(for: window)
+        }
+        settings.opened = { [weak self] in self?.open($0) }
+        self.settings = settings
+        return settings
+    }
+
+    private func usagePage() -> UsagePage? {
+        if let usage { return usage }
+        guard let hubs else { return nil }
+        let usage = UsagePage(hubs: hubs)
+        self.usage = usage
+        return usage
     }
 
     func activate() { try? window.activate() }
