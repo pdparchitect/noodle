@@ -14,6 +14,7 @@ All notable changes to Noodle are documented here, following
 - On Windows, each bot and group in the sidebar has a line under its name, as on the Mac: its latest message, its description, or the bot’s status, else the start of its latest reply, for bots and groups on this PC and on joined Hubs. Choose it under Line under names in the sidebar’s “…” menu, which keeps the Mac’s choice of Show Latest Message until you change it. That menu’s choices now show as radio items.
 - On Windows, bots wear Noodle’s drawn faces, as on the Mac: a new bot gets one that suits its name and that no other bot wears, and Try Another Name brings another, until you choose a picture. Choose Face… in the icon picker shows them all, and choosing a symbol or colour there puts the symbol back.
 - From your phone, approve a bot’s calls to a tool for 15 minutes, 1 hour, 4 hours or the rest of today, for bots that run on this Mac: Noodle on the Mac now lets your own devices do that, and stop it again. It shows in the held call’s ⋯ menu here as well, still ends when Noodle quits, and lasts a day at most from a device.
+- On Windows, Settings › Harness shows each harness’s version, as on the Mac, with Update available or Update required when there is one. Update shows the vendor’s own command first, `claude update` or OpenAI’s installer for Windows, then runs it without a window. Choose Harnesses… turns Claude Code and Codex on and off; one turned off leaves Settings and New Bot, and the choice is kept.
 
 ### Changed
 

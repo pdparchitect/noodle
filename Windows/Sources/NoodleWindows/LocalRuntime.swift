@@ -37,8 +37,10 @@ import WinSDK
     let harnessSetup: HarnessSetupController
     let harnessLogins: [HarnessProvider: LocalHarnessLogin]
 
-    /// `credentialKey` unwraps this PC's key for tool sign-ins; tests give their own, so the person's key is left alone.
-    init(root: URL, messenger: URL, credentialKey loadCredentialKey: @MainActor () throws -> Data = ToolCredentialKey.load) throws {
+    /// `credentialKey` unwraps this PC's key for tool sign-ins; tests give their own, so the person's key is left alone, and
+    /// their own `defaults`, where the harnesses turned on and their last check are kept.
+    init(root: URL, messenger: URL, credentialKey loadCredentialKey: @MainActor () throws -> Data = ToolCredentialKey.load,
+         defaults: UserDefaults = .standard) throws {
         let repository = WorkspaceRepository(rootURL: root, launcherExecutableURL: messenger)
         try repository.prepare()
         let profiles = repository.harnessProfiles
@@ -56,7 +58,10 @@ import WinSDK
                 RestrictedHarnessStorage.missingLogin("Sign in to \(provider.displayName) in Noodle Settings.")
             })
         }
-        let runtime = AgentRuntimeCoordinator(discovery: HarnessDiscovery(fixed: installations), makeProcess: { launch in
+        // Claude Code and Codex are on until the person turns one off, and the choice is kept, as on the Mac.
+        let selection = HarnessSelection(defaults: defaults, onByDefault: Set(Self.harnesses.map(\.provider)))
+        let runtime = AgentRuntimeCoordinator(discovery: HarnessDiscovery(fixed: installations), defaults: defaults,
+                                              harnesses: selection, makeProcess: { launch in
             launch.makeProcess { connection(launch.workspaceURL, profile: launch.profileOverride) }
         }, connectHarness: { _, workspace in
             connection(workspace, profile: nil)
@@ -96,11 +101,21 @@ import WinSDK
         self.repository = repository
         self.owner = owner
         var rescan: @MainActor () -> [HarnessProvider: String] = { [:] }
-        harnessLogins = Dictionary(uniqueKeysWithValues: Self.offeredHarnesses.map { provider in
-            (provider, LocalHarnessLogin(provider, profiles: profiles))
+        harnessLogins = Dictionary(uniqueKeysWithValues: Self.harnesses.map { harness in
+            (harness.provider, LocalHarnessLogin(harness, profiles: profiles))
         })
         harnessSetup = HarnessSetupController(
-            providers: harnessLogins,
+            providers: harnessLogins, defaults: defaults,
+            // The Mac's version check, with the harness asked here rather than by an Agent Host, off the main thread
+            // as it waits for the harness to answer.
+            versionChecker: HarnessVersionChecker(inspect: { installation in
+                guard let path = installation.executablePath else { throw HarnessSetupError("Install the harness first.") }
+                let environment = ProcessInfo.processInfo.environment
+                return try await Task.detached {
+                    try HarnessVersionInspection.inspect(provider: installation.provider, executable: URL(fileURLWithPath: path),
+                                                         environment: environment)
+                }.value
+            }),
             installer: LocalHarnessInstaller(rescan: { rescan() }),
             profiles: profiles, signOut: { login in try profiles.signOut(login, deleteSecret: { _, _ in }) })
         rescan = { [weak self] in
@@ -137,24 +152,32 @@ import WinSDK
         signInsEnding = []
     }
 
-    /// The harnesses this PC's bots run on.
-    static let offeredHarnesses: [HarnessProvider] = [.claudeCode, .codex]
+    /// The harnesses this PC can run, in the order their cards are shown.
+    static let harnesses: [WindowsHarness] = [
+        WindowsHarness(provider: .claudeCode, program: "claude.exe", folder: ("USERPROFILE", ".local/bin"),
+                       installer: URL(string: "https://claude.ai/install.ps1")!, vendor: "Anthropic",
+                       guide: ClaudeCodeSetupProvider.installationGuide),
+        WindowsHarness(provider: .codex, program: "codex.exe", folder: ("LOCALAPPDATA", "Programs/OpenAI/Codex/bin"),
+                       installer: URL(string: "https://chatgpt.com/codex/install.ps1")!, vendor: "OpenAI",
+                       guide: CodexSetupProvider(codexHome: HarnessStorage.codexHome).installationGuide),
+    ]
 
-    /// Claude Code and Codex, each where its own installer puts it or on the PATH. The PATH is the one the app started
-    /// with, so a harness installed since is found where its installer puts it.
+    /// The harnesses this PC's bots run on: those it can run that the person has on, as Choose Harnesses sets.
+    var offeredHarnesses: [HarnessProvider] {
+        Self.harnesses.map(\.provider).filter(coordinator.harnesses.isOn)
+    }
+
+    /// Each harness where its own installer puts it or on the PATH. The PATH is the one the app started with, so a
+    /// harness installed since is found where its installer puts it.
     private static func findHarnesses() -> [HarnessProvider: String] {
         let environment = ProcessInfo.processInfo.environment
-        func folder(_ variable: String, _ path: String) -> [URL] {
-            environment[variable].map { [URL(fileURLWithPath: $0, isDirectory: true).appendingPathComponent(path, isDirectory: true)] } ?? []
-        }
         let path = (environment["PATH"] ?? environment["Path"] ?? "").split(separator: ";").map { URL(fileURLWithPath: String($0)) }
-        let installers: [HarnessProvider: [URL]] = [
-            .claudeCode: folder("USERPROFILE", ".local/bin"),
-            .codex: folder("LOCALAPPDATA", "Programs/OpenAI/Codex/bin"),
-        ]
         var found: [HarnessProvider: String] = [:]
-        for (provider, program) in [(HarnessProvider.claudeCode, "claude.exe"), (.codex, "codex.exe")] {
-            found[provider] = ((installers[provider] ?? []) + path).map { $0.appendingPathComponent(program) }
+        for harness in harnesses {
+            let installer = environment[harness.folder.variable].map {
+                [URL(fileURLWithPath: $0, isDirectory: true).appendingPathComponent(harness.folder.path, isDirectory: true)]
+            } ?? []
+            found[harness.provider] = (installer + path).map { $0.appendingPathComponent(harness.program) }
                 .first { FileManager.default.isExecutableFile(atPath: $0.path) }?.path
         }
         return found
@@ -173,10 +196,13 @@ import WinSDK
         HarnessInstallation(provider: provider, executablePath: installations[provider])
     }
 
-    /// Looks for the harnesses again and checks their sign-ins, as Check Again does.
-    func checkHarnesses() async {
+    /// Looks for the harnesses again and checks their sign-ins, then their versions, as Check Again does. `forceLatest`
+    /// asks each vendor for its latest release even when it was asked in the last six hours, as Check Again does.
+    func checkHarnesses(forceLatest: Bool = false) async {
         findHarnessesAgain()
-        await harnessSetup.refresh(Self.offeredHarnesses.map(installation))
+        let installations = offeredHarnesses.map(installation)
+        await harnessSetup.refresh(installations)
+        await harnessSetup.refreshVersions(installations, forceLatest: forceLatest)
     }
 
     func installHarness(_ provider: HarnessProvider) { harnessSetup.install(provider, runtime: coordinator) }
@@ -203,7 +229,7 @@ import WinSDK
     }
 
     var installedHarnesses: [HarnessProvider] {
-        [.claudeCode, .codex].filter { installations[$0] != nil }
+        offeredHarnesses.filter { installations[$0] != nil }
     }
 
     /// Why the conversation's bot, or bots of the group, don't answer for now, as every app works it out. Nil while all

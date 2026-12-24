@@ -30,7 +30,7 @@ import WinUI
             switch self {
             case .general: ("E713", "Group notifications and exceptions")
             case .conversation: ("E8BD", "Message delivery, sessions, sounds and @ names")
-            case .harness: ("E756", "Install and sign in to Claude Code and Codex")
+            case .harness: ("E756", "Install, update and sign in to harnesses")
             case .bots: ("E99A", "Open a bot or change its archive status")
             case .groups: ("E902", "Open a group or change its archive status")
             case .tools: ("E90F", "Add tools and manage connections")
