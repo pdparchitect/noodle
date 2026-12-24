@@ -193,4 +193,22 @@ struct LocalRuntimeTests {
         #expect(!manager.fileExists(atPath: kept.path))
         #expect(StoreSource(folder: folder, runtime: runtime).chat(conversation.uuidString)?.background == ShownBackground(preset: .ocean))
     }
+
+    /// A bot nobody chose an icon for, still on the default symbol, gets one of Noodle's faces; one whose symbol was
+    /// chosen keeps it. Nothing here starts a harness: the runtime is never started.
+    @Test func olderBotsOnTheDefaultSymbolGetAFace() async throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: folder) }
+        let runtime = try runtime(in: folder)
+        let plain = try runtime.repository.createAgent(named: "Ada").agent
+        let chosen = try runtime.repository.createAgent(named: "Bram", avatarSymbolName: "bolt.fill").agent
+
+        await runtime.hub.giveFaces()?.value
+
+        let agents = try runtime.repository.loadAgents()
+        #expect(agents.first { $0.id == plain.id }?.avatarImageData != nil)
+        #expect(agents.first { $0.id == chosen.id }?.avatarImageData == nil)
+    }
 }

@@ -2,6 +2,7 @@ import Foundation
 import HubClient
 import HubCore
 import HubLink
+import NoodleBrand
 import NoodleCore
 import NoodleHarnessExecution
 import NoodleRuntime
@@ -89,6 +90,8 @@ import WinSDK
                        notifications: root.appendingPathComponent("notifications.json"))
         // This PC holds its suspended bots itself, as Noodle on a Mac does: they take no new turn until unsuspended.
         hub.appliesSuspensions = true
+        // Bots nobody chose an icon for get one of Noodle's faces, once, as on the Mac.
+        hub.chooseFaces = { BotFaces.faces(for: $0, avoiding: $1) }
         desktopHub = DesktopHub(repository: repository, access: access, bots: hub, connections: connections)
         self.repository = repository
         self.owner = owner
