@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Approvals follow the space shown, as tasks do: a space lists only the calls held in its own conversations, where it listed every bot’s. A line under them, such as “2 more in other spaces”, counts the rest and shows All when tapped, so none is missed. All still lists every one.
+
+### What to Test
+
+- Have a bot hold a call for your approval, then choose a space that bot isn’t in. Check that Approvals doesn’t show the call but says “1 more in another space”, also when the space is empty, and that tapping it shows All with the call. In a space with the bot, the call shows as before.
+
 ## [0.66.0] - 2026-12-23
 
 ### Changed

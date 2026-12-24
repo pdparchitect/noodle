@@ -756,6 +756,13 @@ final class NoodleStore {
         shownSpaceConversationIDs?.contains(conversationID) != false
     }
 
+    /// Whether the shown space holds a bot's call that waits for the person, as it does a task: when it holds the
+    /// call's conversation. All holds every one.
+    func spaceHoldsCall(_ approval: AgentApproval, of agentID: UUID) -> Bool {
+        guard let space = shownSpaceConversationIDs else { return true }
+        return approval.conversationID(in: conversations, agentID: agentID).map { space.contains($0) } ?? false
+    }
+
     /// The bots and groups the sidebar lists: those of the shown space that are not archived.
     var filteredConversations: [BotConversation] {
         let space = shownSpaceConversationIDs
@@ -2508,9 +2515,7 @@ final class NoodleStore {
     }
 
     func openConversation(for approval: AgentApproval, of agentID: UUID) {
-        let conversation = approval.conversationID.flatMap { id in conversations.first { $0.id == id } }
-            ?? conversations.first { $0.kind == .direct && $0.participantIDs == [agentID] }
-        if let conversation { selectedConversationID = conversation.id }
+        if let id = approval.conversationID(in: conversations, agentID: agentID) { selectedConversationID = id }
     }
 
     func markConversationRead(_ conversationID: UUID?) {

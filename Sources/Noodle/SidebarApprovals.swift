@@ -11,23 +11,28 @@ import SwiftUI
     func openConversation(for approval: AgentApproval, of agentID: UUID)
 }
 
-/// The sidebar's Approvals section: every call a bot is waiting on the person to approve. It cannot be hidden or
-/// collapsed, as a held call waits until someone decides it, and it shows only while one waits. One bot's calls to one
-/// tool sit together, and past the first few the rest fold under Show More.
+/// The sidebar's Approvals section: the calls in the shown space a bot is waiting on the person to approve. It cannot be
+/// hidden or collapsed, as a held call expires unless someone decides it, and it shows only while one waits: those outside
+/// the space are counted on a last line, which shows them all. One bot's calls to one tool sit together, and past the
+/// first few the rest fold under Show More.
 struct SidebarApprovals: View {
     let store: any AgentApprovalHost
     let agents: [AgentRecord]
     /// In a list, a section; in the icon grid, plain rows under a title.
     let inList: Bool
+    /// Whether the shown space holds a bot's call; an app without spaces shows every one.
+    var holds: (AgentApproval, UUID) -> Bool = { _, _ in true }
+    /// Leaves the space for All, where every call shows.
+    var showAllSpaces: () -> Void = {}
     @State private var showsAll = false
     private static let shown = 5
 
     var body: some View {
-        let groups = store.approvals.groups(agents)
-        if !groups.isEmpty {
+        let (groups, elsewhere) = store.approvals.groups(agents, holds: holds)
+        if !groups.isEmpty || elsewhere > 0 {
             if inList {
                 Section {
-                    rows(groups)
+                    rows(groups, elsewhere: elsewhere)
                 } header: {
                     Text("Approvals")
                 }
@@ -38,14 +43,14 @@ struct SidebarApprovals: View {
                         .foregroundStyle(.secondary)
                         .padding(.top, 10)
                         .padding(.bottom, 4)
-                    rows(groups)
+                    rows(groups, elsewhere: elsewhere)
                 }
             }
         }
     }
 
     @ViewBuilder
-    private func rows(_ groups: [AgentApprovalGroup]) -> some View {
+    private func rows(_ groups: [AgentApprovalGroup], elsewhere: Int) -> some View {
         let all = groups.flatMap { group in group.approvals.map { (agent: group.agent, approval: $0) } }
         let entries = groups.flatMap { group in group.approvals.map { (group: group, approval: $0) } }
         ForEach(showsAll ? entries : Array(entries.prefix(Self.shown)), id: \.approval.id) { entry in
@@ -59,6 +64,12 @@ struct SidebarApprovals: View {
                 .selectionDisabled()
                 .listRowInsets(EdgeInsets(top: 2, leading: 14, bottom: 2, trailing: 10))
         }
+        if elsewhere > 0 {
+            Button(LinkApproval.elsewhere(elsewhere), action: showAllSpaces)
+                .buttonStyle(.accentLink)
+                .selectionDisabled()
+                .listRowInsets(EdgeInsets(top: 2, leading: 14, bottom: 2, trailing: 10))
+        }
     }
 }
 
@@ -67,7 +78,7 @@ private struct ApprovalRow: View {
     /// The bot's calls to this tool that wait, this one among them.
     let group: AgentApprovalGroup
     let approval: AgentApproval
-    /// Every call that waits.
+    /// Every call the section lists.
     let all: [(agent: AgentRecord, approval: AgentApproval)]
     @State private var isPresented = false
 
@@ -175,7 +186,7 @@ struct ApprovalPopover: View {
     /// The bot's calls to this tool that wait, this one among them.
     let group: AgentApprovalGroup
     let approval: AgentApproval
-    /// Every call that waits.
+    /// Every call the section lists.
     let all: [(agent: AgentRecord, approval: AgentApproval)]
     @Binding var isPresented: Bool
 

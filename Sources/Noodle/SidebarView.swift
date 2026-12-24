@@ -56,6 +56,8 @@ private struct SidebarEmptyState: View {
         } else if !store.conversations.isEmpty && store.filteredConversations.isEmpty {
             // A space with nothing in it yet.
             ContentUnavailableView("No Bots", systemImage: "square.stack")
+                // Calls held in other spaces may be listed under it.
+                .allowsHitTesting(false)
         }
     }
 }
@@ -90,7 +92,7 @@ private struct SidebarList: View {
                 // Not a list: in a list a whole grid is one row, which gives every picture the first one's menu.
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        SidebarApprovals(store: store, agents: store.agents, inList: false)
+                        approvals(inList: false)
                         SidebarTasks(store: store, filter: taskFilter, inList: false)
                         grid("Pinned", sections.pinned)
                         grid("Unread", sections.unread)
@@ -103,7 +105,7 @@ private struct SidebarList: View {
                 }
             } else {
                 List(selection: Binding(get: { store.selectedConversationID }, set: select)) {
-                    SidebarApprovals(store: store, agents: store.agents, inList: true)
+                    approvals(inList: true)
                     SidebarTasks(store: store, filter: taskFilter, inList: true)
                     section("Pinned", sections.pinned)
                     section("Unread", sections.unread)
@@ -124,6 +126,11 @@ private struct SidebarList: View {
         .onChange(of: store.selectedConversationID) { _, conversationID in
             store.markConversationRead(conversationID)
         }
+    }
+
+    private func approvals(inList: Bool) -> some View {
+        SidebarApprovals(store: store, agents: store.agents, inList: inList,
+                         holds: { store.spaceHoldsCall($0, of: $1) }, showAllSpaces: { store.showSpace(nil) })
     }
 
     /// A conversation clicked starts in its input; one reached with the arrow keys leaves the list focused.

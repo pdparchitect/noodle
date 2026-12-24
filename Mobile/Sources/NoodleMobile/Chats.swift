@@ -2327,8 +2327,10 @@ struct AgentsView: View {
         let listing = listing(rows)
         let (searching, pinned, unread, rest) = (listing.searching, listing.pinned, listing.unread, listing.rest)
         let mentions = shownMentions(listing, rows: rows)
-        let tasks = TaskEntry.listed(in: rows.map { (chats: $0.chats, thread: $0.thread) }, filter: taskFilter)
-        let approvals = ApprovalEntry.listed(in: chats)
+        let shownThreads = rows.map { (chats: $0.chats, thread: $0.thread) }
+        let tasks = TaskEntry.listed(in: shownThreads, filter: taskFilter)
+        let showsAllSpaces = customSpace == nil && spaceChats == nil
+        let (approvals, elsewhere) = ApprovalEntry.shown(ApprovalEntry.listed(in: chats), in: showsAllSpaces ? nil : shownThreads)
         return Group {
             if ConversationListStyle(rawValue: listStyle) == .icons {
                 // As on the Mac: each section a grid of pictures, with what each bot is doing under its name. Not a
@@ -2336,12 +2338,12 @@ struct AgentsView: View {
                 // first one's menu and preview.
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        if !approvals.isEmpty {
+                        if !approvals.isEmpty || elsewhere > 0 {
                             Text("Approvals")
                                 .font(.headline)
                                 .padding(.horizontal, 8)
                                 .padding(.top, 8)
-                            VStack(spacing: 10) { approvalRows(approvals) }
+                            VStack(alignment: .leading, spacing: 10) { approvalRows(approvals, elsewhere: elsewhere) }
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 8)
                         }
@@ -2367,7 +2369,7 @@ struct AgentsView: View {
                 }
             } else {
                 List {
-                    if !approvals.isEmpty { Section("Approvals") { approvalRows(approvals) } }
+                    if !approvals.isEmpty || elsewhere > 0 { Section("Approvals") { approvalRows(approvals, elsewhere: elsewhere) } }
                     if !tasks.isEmpty { Section("Tasks") { taskRows(tasks) } }
                     if !pinned.isEmpty, layout.pinsInList {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 16) {
@@ -2451,6 +2453,8 @@ struct AgentsView: View {
                     }
                 } else {
                     ContentUnavailableView("No Bots", systemImage: "bubble.left.and.bubble.right")
+                        // Calls held in other spaces may be listed under it.
+                        .allowsHitTesting(false)
                 }
             }
         }
@@ -2686,11 +2690,16 @@ struct AgentsView: View {
         }
     }
 
-    /// Every held call, never cut short. Tapping one shows it in full to decide.
-    private func approvalRows(_ approvals: [ApprovalEntry]) -> some View {
+    /// The shown space's held calls, never cut short, then how many wait in others, which shows All. Tapping a call shows
+    /// it in full to decide.
+    @ViewBuilder
+    private func approvalRows(_ approvals: [ApprovalEntry], elsewhere: Int) -> some View {
         ForEach(approvals) { entry in
             Button { decidingApproval = entry } label: { ApprovalListRow(entry: entry) }
                 .buttonStyle(.plain)
+        }
+        if elsewhere > 0 {
+            Button(LinkApproval.elsewhere(elsewhere)) { space = "" }
         }
     }
 

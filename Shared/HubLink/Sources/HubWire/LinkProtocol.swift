@@ -1653,6 +1653,11 @@ public struct LinkApproval: Codable, Equatable, Identifiable, Sendable {
         return "\(tool) \(first)"
     }
 
+    /// The line that ends a space's held calls when more wait outside it.
+    public static func elsewhere(_ count: Int) -> String {
+        count == 1 ? "1 more in another space" : "\(count) more in other spaces"
+    }
+
     /// The input as one line per value, for the person to read before deciding.
     public var inputLines: [(name: String, value: String)] {
         guard let object = try? JSONSerialization.jsonObject(with: Data(input.utf8)) as? [String: Any] else { return [] }

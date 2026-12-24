@@ -26,6 +26,29 @@ import XCTest
         }
     }
 
+    /// Calls held outside the shown space are counted on a line that leaves it for All, even when the space has none of its
+    /// own, as they expire. An app without spaces, such as Pion, lists every call and shows no such line.
+    func testCallsHeldInOtherSpacesAreCounted() async throws {
+        let oscar = AgentRecord(displayName: "Oscar"), store = Host()
+        store.approvals.reload(["create_issue", "close_issue"].map { tool in
+            AgentApproval(conversationID: nil, provider: "tracker", providerTitle: "Tracker", tool: tool, input: "{}",
+                          reason: "r", createdAt: Date())
+        }, of: oscar.id)
+        var left = 0
+        let none = host(SidebarApprovals(store: store, agents: [oscar], inList: false, holds: { _, _ in false }, showAllSpaces: { left += 1 }))
+        press(try await control("2 more in other spaces", in: none))
+        try await wait { left == 1 }
+        XCTAssertFalse(hasControl("Oscar · Tracker", in: none))
+
+        let one = host(SidebarApprovals(store: store, agents: [oscar], inList: false, holds: { call, _ in call.tool == "create_issue" }))
+        _ = try await control("1 more in another space", in: one)
+        _ = try await control("Oscar · Tracker", in: one)
+
+        let all = host(SidebarApprovals(store: store, agents: [oscar], inList: false))
+        _ = try await control("Oscar · Tracker", in: all)
+        XCTAssertFalse(hasControl("1 more in another space", in: all))
+    }
+
     /// AppKit keeps a closed popover's window, and its default button with it: a Return meant for the message field
     /// decided the call again, or approved one whose popover was closed without deciding.
     func testAClosedApprovalNoLongerTakesReturn() async throws {
