@@ -163,6 +163,9 @@ import WinUI
         harness.selectionChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.harnessChosen() } }
         model.selectionChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.modelChosen() } }
         effort.selectionChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.effortChosen() } }
+        // In the name, as the Mac's sheet opens: WinUI would focus the icon button, the first control, and its tooltip
+        // would cover the title.
+        dialog.opened.addHandler { [weak self] _, _ in MainActor.assumeIsolated { _ = try? self?.name.focus(.programmatic) } }
         textChanged()
         updateSignInHint()
         showIcon()
@@ -260,6 +263,8 @@ import WinUI
         for choice in choices { model.items.append(choice.name) }
         model.selectedIndex = Int32(choices.firstIndex { $0.id == draft.model } ?? -1)
         model.isEnabled = !models.isEmpty
+        // No Default when a Hub's plan allows only some models, so a bot on none yet asks for one, as on Mobile.
+        model.placeholderText = chosenHarness?.restrictsModels == true ? "Choose" : ""
         let efforts = models.first { $0.id == draft.model }?.efforts ?? []
         effort.items.clear()
         effort.items.append("Default")
