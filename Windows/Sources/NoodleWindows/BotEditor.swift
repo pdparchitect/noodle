@@ -49,9 +49,23 @@ import WinUI
         return lent?.restrictsModels == true && !models.isEmpty ? models : [(nil, "Default")] + models
     }
 
+    /// A new bot with `name` and, until a picture is chosen, a face that suits it and that none of `others` wears while
+    /// any is left, as on the Mac and Mobile.
+    static func newBot(named name: String, others: [LinkBot]) -> (draft: LinkBotDraft, face: AutomaticFace) {
+        var draft = LinkBotDraft(name: name, provider: "", avatarSymbolName: "sparkles",
+                                 avatarColorIndex: Int.random(in: 0..<BotAvatar.gradients.count))
+        var face = AutomaticFace()
+        face.follow(name: name, picture: &draft.avatarImageData, isWorn: LinkPicture.shown(by: others))
+        return (draft, face)
+    }
+
     private let places: [CreationPlace]
     private let bot: LinkBot?
     private var draft: LinkBotDraft
+    /// A new bot's face, which follows its name until a picture is chosen.
+    private var face = AutomaticFace()
+    /// The icon picker's flyout of faces, as last built.
+    private var faceFlyout: Flyout?
     /// Each place's harnesses, and the rows the Harness list shows them in.
     private let harnesses: [[LinkHarness]]
     private let rows: [HarnessRow]
@@ -103,8 +117,10 @@ import WinUI
             draft = bot.draft
         } else {
             let style = BotNameStyle(rawValue: UserDefaults.standard.string(forKey: BotNameStyle.defaultsKey) ?? "") ?? .real
-            draft = LinkBotDraft(name: BotNameGenerator.random(style: style, avoiding: places.flatMap { $0.chats.bots.map(\.draft.name) }),
-                                 provider: "", avatarSymbolName: "sparkles", avatarColorIndex: Int.random(in: 0..<BotAvatar.gradients.count))
+            let others = places.flatMap { $0.chats.bots }
+            let made = Self.newBot(named: BotNameGenerator.random(style: style, avoiding: others.map(\.draft.name)), others: others)
+            draft = made.draft
+            face = made.face
             if let lent { Self.take(lent, into: &draft) }
         }
         dialog = Dialog.load(Self.layout(title: bot == nil ? "New Bot" : "Edit Bot", save: bot == nil ? "Create" : "Save"), over: root)
@@ -170,7 +186,12 @@ import WinUI
                 self?.showTab(general: chosen != "HarnessItem")
             }
         }
-        name.textChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.textChanged() } }
+        name.textChanged.addHandler { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                self?.textChanged()
+                self?.followName()
+            }
+        }
         harness.selectionChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.harnessChosen() } }
         model.selectionChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.modelChosen() } }
         effort.selectionChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.effortChosen() } }
@@ -216,7 +237,18 @@ import WinUI
     private func anotherName() {
         let style = BotNameStyle(rawValue: UserDefaults.standard.string(forKey: BotNameStyle.defaultsKey) ?? "") ?? .real
         name.text = BotNameGenerator.random(style: style, excluding: name.text, avoiding: places.flatMap { $0.chats.bots.map(\.draft.name) })
+        // Another name, another face, unless a picture was chosen.
+        followName(fresh: true)
         _ = try? name.focus(.programmatic)
+    }
+
+    /// Until a picture is chosen, a new bot wears a face that suits its name, as on the Mac.
+    private func followName(fresh: Bool = false) {
+        guard bot == nil else { return }
+        let worn = draft.avatarImageData
+        face.follow(name: name.text, picture: &draft.avatarImageData, isWorn: LinkPicture.shown(by: places.flatMap { $0.chats.bots }),
+                    fresh: fresh)
+        if draft.avatarImageData != worn { showIcon() }
     }
 
     private func updateSignInHint(announce: Bool = false) {
@@ -318,7 +350,8 @@ import WinUI
 
     // MARK: Icon
 
-    /// The avatar, and the icon picker it opens: a symbol, a colour, or a picture instead, as the Mac's Bot Icon sheet.
+    /// The avatar, and the icon picker it opens: a symbol on a colour, or a picture or face instead, as the Mac's Bot Icon
+    /// sheet; choosing a symbol or colour puts the symbol back, as its Symbol side does.
     private func showIcon() {
         let picture = Picture.bot(id: bot?.id ?? UUID(), symbol: draft.avatarSymbolName, colour: draft.avatarColorIndex,
                                   image: draft.avatarImageData)
@@ -332,8 +365,9 @@ import WinUI
             block.text = text
             icons.children.append(block)
         }
-        /// Buttons in rows of six, the chosen one in the accent colour. Choosing one rebuilds the picker, so the new
-        /// button for the same choice takes the focus the chosen one had, from the keyboard or otherwise.
+        /// Buttons in rows of six, the chosen one in the accent colour while the bot shows no picture. Choosing one
+        /// rebuilds the picker, so the new button for the same choice takes the focus the chosen one had, from the
+        /// keyboard or otherwise.
         func grid(_ count: Int, chosen: Int?, into buttons: ReferenceWritableKeyPath<BotEditor, [Button]>,
                   content: (Int) -> (element: UIElement, name: String), _ choose: @escaping (Int) -> Void) {
             var made: [Button] = []
@@ -354,7 +388,6 @@ import WinUI
                 """) as! Button
                 let (element, name) = content(index)
                 button.content = element
-                button.isEnabled = !draft.hasPicture
                 try? AutomationProperties.setName(button, name)
                 button.click.addHandler { [weak self] sender, _ in
                     MainActor.assumeIsolated {
@@ -371,16 +404,17 @@ import WinUI
         }
         heading("Symbol")
         let symbols = LinkBotDraft.symbols
-        grid(symbols.count, chosen: symbols.firstIndex { $0 == draft.avatarSymbolName }, into: \.symbolButtons, content: { index in
+        grid(symbols.count, chosen: draft.hasPicture ? nil : symbols.firstIndex { $0 == draft.avatarSymbolName }, into: \.symbolButtons, content: { index in
             (Xaml.load("""
             <FontIcon xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Glyph="\(BotAvatar.glyph(symbols[index]))" FontSize="16"/>
             """) as! FontIcon as UIElement, symbols[index])
         }) { [weak self] index in
+            self?.draft.removePicture()
             self?.draft.avatarSymbolName = symbols[index]
             self?.showIcon()
         }
         heading("Colour")
-        grid(BotAvatar.gradients.count, chosen: BotAvatar.paletteIndex(draft.avatarColorIndex), into: \.colourButtons, content: { index in
+        grid(BotAvatar.gradients.count, chosen: draft.hasPicture ? nil : BotAvatar.paletteIndex(draft.avatarColorIndex), into: \.colourButtons, content: { index in
             let (from, to) = BotAvatar.gradients[index]
             // In a Grid, which Swift knows, as it has no projection of Ellipse.
             return (Xaml.load("""
@@ -396,6 +430,7 @@ import WinUI
             </Grid>
             """) as! Grid, "Colour \(index + 1)")
         }) { [weak self] index in
+            self?.draft.removePicture()
             self?.draft.avatarColorIndex = index
             self?.showIcon()
         }
@@ -406,6 +441,20 @@ import WinUI
         choose.content = "Choose Picture…"
         choose.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.choosePicture() } }
         pictures.children.append(choose)
+        // The Mac's ready-made faces, in a grid of their own, made as it opens.
+        let faces = Button()
+        faces.content = "Choose Face…"
+        let flyout = Flyout()
+        faceFlyout = flyout
+        faces.flyout = flyout
+        flyout.opening.addHandler { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.faceFlyout?.content = self.faceGrid()
+            }
+        }
+        pictures.children.append(faces)
+        icons.children.append(pictures)
         if draft.hasPicture {
             let remove = Button()
             remove.content = "Remove Picture"
@@ -415,10 +464,52 @@ import WinUI
                     self?.showIcon()
                 }
             }
-            pictures.children.append(remove)
+            icons.children.append(remove)
         }
-        icons.children.append(pictures)
     }
+
+    /// A bot's faces in rows of eight, the one it wears in the accent colour, as the Mac's Choose Face… shows them.
+    /// Choosing one puts it on the bot, as a chosen picture.
+    private func faceGrid() -> UIElement {
+        let grid = Xaml.load(Self.iconGrid) as! StackPanel
+        var row: StackPanel?
+        for (index, face) in BotFaces.all.enumerated() {
+            if index % 8 == 0 {
+                let next = StackPanel()
+                next.orientation = .horizontal
+                next.spacing = 4
+                grid.children.append(next)
+                row = next
+            }
+            let choice = Xaml.load("""
+            <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Width="48" Height="48" Padding="2"
+                    CornerRadius="24"\(face.imageData == draft.avatarImageData ? #" Style="{StaticResource AccentButtonStyle}""# : "")/>
+            """) as! Button
+            choice.content = BotAvatar.element(.bot(id: Self.facesID, symbol: nil, colour: 0, image: face.imageData),
+                                               name: "", size: 42)
+            try? AutomationProperties.setName(choice, "Face \(index + 1)")
+            choice.click.addHandler { [weak self] _, _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    try? self.faceFlyout?.hide()
+                    self.problem.visibility = .collapsed
+                    self.draft.avatarImageData = face.imageData
+                    self.draft.avatarImageDigest = nil
+                    self.showIcon()
+                }
+            }
+            row?.children.append(choice)
+        }
+        let scroller = Xaml.load("""
+        <ScrollViewer xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" MaxHeight="360"
+                      HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"/>
+        """) as! ScrollViewer
+        scroller.content = grid
+        return scroller
+    }
+
+    /// The faces' pictures, kept as files under one name for all of them.
+    private static let facesID = UUID(uuidString: "00000000-0000-0000-0000-0000000FACE5")!
 
     /// The largest picture taken, as the Hub keeps pictures small.
     static let pictureLimit = 1_000_000

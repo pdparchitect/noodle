@@ -1,6 +1,6 @@
 # Builds Noodle for Windows on the processor the installed Swift builds for, as dist/windows-VERSION/
-# Noodle-windows-ARCH.zip: the Windows app, its Messenger helper for bots, msquic.dll for joining remote Hubs, the
-# Windows App SDK's Bootstrap DLL and the Swift and Visual C++ runtimes they need; and the archive's checksum. The
+# Noodle-windows-ARCH.zip: the Windows app, its Messenger helper for bots, the bots' faces, msquic.dll for joining remote
+# Hubs, the Windows App SDK's Bootstrap DLL and the Swift and Visual C++ runtimes they need; and the archive's checksum. The
 # Windows App Runtime 1.8 itself is Microsoft's, installed once per PC.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -11,6 +11,9 @@ if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid VERSION: $version" }
 # Development hooks are never built into a release.
 if ($env:NOODLE_DEV_HOOKS) { throw 'Unset NOODLE_DEV_HOOKS for a release build.' }
 $arch = Get-SwiftTargetArchitecture
+# The bots' faces the app ships are in Git LFS, which a checkout may have left as pointers.
+& git -C $root lfs pull --include 'Shared/Brand/Sources/NoodleBrand/Faces/*'
+if ($LASTEXITCODE -ne 0) { throw "Git LFS could not fetch the bots' faces." }
 
 # The app's projections, icon and version first; then the app and Messenger.
 & "$root/Windows/generate-bindings.ps1" -Architecture $arch
@@ -22,6 +25,16 @@ $stage = Join-Path ([IO.Path]::GetTempPath()) "noodle-windows-$([guid]::NewGuid(
 $folder = New-Item -ItemType Directory (Join-Path $stage 'Noodle')
 try {
     Copy-Item "$appBin/NoodleWindows.exe", "$appBin/NoodleWindowsMessenger.exe" $folder
+    # The Brand package's resources, the bots' faces, which the app finds beside it; without them it stops when it
+    # first shows one.
+    Copy-Item -Recurse "$appBin/Brand_NoodleBrand.bundle" $folder
+    $faces = @(Get-ChildItem "$folder/Brand_NoodleBrand.bundle/Faces" -Filter *.jpg)
+    $sources = @(Get-ChildItem "$root/Shared/Brand/Sources/NoodleBrand/Faces" -Filter *.jpg)
+    # A checkout without Git LFS has pointer files in their place.
+    $pictures = @($faces | Where-Object { $bytes = [IO.File]::ReadAllBytes($_.FullName); $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xD8 })
+    if ($faces.Count -eq 0 -or $faces.Count -ne $sources.Count -or $pictures.Count -ne $faces.Count) {
+        throw "The app's $($sources.Count) faces are not all packed as JPEGs; fetch them from Git LFS."
+    }
     foreach ($program in 'NoodleWindows.exe', 'NoodleWindowsMessenger.exe') {
         Copy-WindowsRuntime -Folder $folder -Program $program -Architecture $arch
     }

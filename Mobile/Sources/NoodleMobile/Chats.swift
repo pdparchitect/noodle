@@ -4691,7 +4691,7 @@ struct AgentEditor: View {
                         if agent == nil {
                             Button {
                                 draft.name = BotNameGenerator.random(style: .real, excluding: draft.name, avoiding: chats.agents.map(\.draft.name))
-                                face.follow(&draft, others: chats.agents, fresh: true)
+                                face.follow(name: draft.name, picture: &draft.avatarImageData, isWorn: LinkPicture.shown(by: chats.agents), fresh: true)
                             } label: {
                                 Image(systemName: "arrow.triangle.2.circlepath")
                             }
@@ -4848,14 +4848,14 @@ struct AgentEditor: View {
             }
             // A new bot starts with a generated name and, until a picture is chosen, a face that suits its name.
             .onChange(of: draft.name) {
-                if agent == nil { face.follow(&draft, others: chats.agents) }
+                if agent == nil { face.follow(name: draft.name, picture: &draft.avatarImageData, isWorn: LinkPicture.shown(by: chats.agents)) }
             }
             // Again on coming back from a Hub's sharing, so its count follows.
             .onAppear {
                 if agent == nil, !named {
                     named = true
                     if draft.name.isEmpty { draft.name = BotNameGenerator.random(style: .real, avoiding: chats.agents.map(\.draft.name)) }
-                    face.follow(&draft, others: chats.agents)
+                    face.follow(name: draft.name, picture: &draft.avatarImageData, isWorn: LinkPicture.shown(by: chats.agents))
                 }
                 guard let agent else { return }
                 Task { hubSharing = await chats.hubSharing(agent) }
