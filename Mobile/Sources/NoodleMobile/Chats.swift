@@ -415,14 +415,11 @@ final class ChatsCacheFile: @unchecked Sendable {
     }
 
     private func forgetOtherBackgrounds() {
-        let wanted = Set(threads.compactMap(\.background?.compactFilename))
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: backgroundsFolder.path)) ?? [] where !wanted.contains(name) {
-            try? FileManager.default.removeItem(at: backgroundsFolder.appendingPathComponent(name))
-        }
+        let wanted = pairing.forgetBackgrounds(except: threads.compactMap(\.background))
         if !fetchedBackgrounds.isSubset(of: wanted) { fetchedBackgrounds.formIntersection(wanted) }
     }
 
-    private var backgroundsFolder: URL { pairing.directory.appendingPathComponent("Backgrounds", isDirectory: true) }
+    private var backgroundsFolder: URL { pairing.backgroundsFolder }
 
     /// A draft of nothing but blank lines or spaces is no draft: the field comes back empty, at its usual size.
     func draft(for conversation: some HubConversation) -> String {

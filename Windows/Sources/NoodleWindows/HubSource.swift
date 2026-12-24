@@ -39,9 +39,6 @@ import ProductIdentity
             .appendingPathComponent("Noodle", isDirectory: true)
     }
 
-    /// The small copies of Hubs' background pictures, each under its Hub's own name for it, which changes with the picture.
-    static var backgroundsFolder: URL { folder.appendingPathComponent("Backgrounds", isDirectory: true) }
-
     /// Each Hub's folder and this PC's key for it, readable only under the person's profile.
     static var directory: URL { folder.appendingPathComponent("Hubs", isDirectory: true) }
 
@@ -256,12 +253,14 @@ import ProductIdentity
         if picture == nil, let kept = thread.background, let media = kept.media, let name = kept.compactFilename,
            name.hasSuffix(".jpg"), !fetchingBackgrounds.contains(name) {
             fetchingBackgrounds.insert(name)
-            let target = Self.backgroundsFolder.appendingPathComponent(name)
+            // Kept with the Hub's other files, which forget the copies its conversations no longer use. It comes down
+            // beside the folder first, so a copy cut short is never taken for a whole one.
+            let folder = chats.pairing.backgroundsFolder, target = folder.appendingPathComponent(name)
             Task { @MainActor [weak self] in
-                let staging = Self.backgroundsFolder.appendingPathComponent(".\(Foundation.UUID().uuidString)")
+                let staging = chats.pairing.directory.appendingPathComponent(".background-\(Foundation.UUID().uuidString)")
                 defer { try? FileManager.default.removeItem(at: staging) }
                 do {
-                    try FileManager.default.createDirectory(at: Self.backgroundsFolder, withIntermediateDirectories: true)
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                     try await chats.pairing.downloadBackground(media, of: thread.conversationID, compact: true, to: staging)
                     try FileManager.default.moveItem(at: staging, to: target)
                     self?.scheduleChange()

@@ -44,3 +44,32 @@ extension ChatsTests {
         XCTAssertEqual(hub.files.count, 2, "The file goes up again, as a file of the other conversation")
     }
 }
+
+extension ChatsTests {
+    /// The small copies of pictures kept for a Hub's backgrounds go once no conversation uses them, but only once the
+    /// Hub's conversations have loaded: a Hub that cannot be reached keeps every copy.
+    func testALoadedHubForgetsTheBackgroundPicturesNoConversationUses() async throws {
+        let used = "\(UUID().uuidString).jpg", old = "\(UUID().uuidString).jpg"
+        let fake = try XCTUnwrap(hub)
+        hub.answering = { request in
+            guard case .bots = request else { return nil }
+            var bot = fake.bot()
+            bot.background = LinkBackground(media: used, mediaKind: "image")
+            return .bots([bot])
+        }
+        let chats = try await joinedChats()
+        let folder = chats.pairing.directory.appendingPathComponent("Backgrounds", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for name in [used, old] { try Data([0xFF, 0xD8]).write(to: folder.appendingPathComponent(name)) }
+        let kept = { Set((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []) }
+
+        try await chats.apply(.backgroundChanged(conversationID: fake.conversationID, background: LinkBackground(preset: "dusk")))
+        XCTAssertEqual(kept(), [used, old], "Nothing goes before the Hub's conversations load")
+
+        try await chats.reload()
+        XCTAssertEqual(kept(), [used])
+
+        try await chats.apply(.backgroundChanged(conversationID: fake.conversationID, background: LinkBackground(preset: "dusk")))
+        XCTAssertEqual(kept(), [], "A picture replaced on another device goes")
+    }
+}
