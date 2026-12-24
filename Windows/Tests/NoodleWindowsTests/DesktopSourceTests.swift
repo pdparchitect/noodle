@@ -344,6 +344,44 @@ struct DesktopSourceTests {
         #expect(desktop.sections == pc.sections)
     }
 
+    /// The sidebar's Tasks section lists the tasks of bots on this PC and on Hubs together, as the "…" menu's choice
+    /// says, those waiting on the person first, as the Mac's does; Hidden, or no tasks, shows no section.
+    @Test func tasksSectionListsThisPCAndHubTasksAsTheFilterSays() {
+        let pc = Source(), hub = Source()
+        let desktop = DesktopSource(local: pc, remote: hub)
+        pc.sections = [ChatSection(title: "Bots", rows: [row(id, 1)])]
+        desktop.taskFilter = .allOpen
+        #expect(desktop.sections.map(\.title) == ["Bots"])
+        pc.tasks = [task("notes", 3)]
+        hub.tasks = [task("plan", 2, waiting: true)]
+        #expect(desktop.sections.map(\.title) == ["Tasks", "Bots"])
+        #expect(desktop.sections[0].rows.map(\.id) == ["task/plan", "task/notes"])
+        desktop.taskFilter = .waitingOnMe
+        #expect(desktop.sections[0].rows.map(\.id) == ["task/plan"])
+        hub.tasks = []
+        #expect(desktop.sections.map(\.title) == ["Bots"])
+        desktop.taskFilter = .hidden
+        hub.tasks = [task("plan", 2, waiting: true)]
+        #expect(desktop.sections.map(\.title) == ["Bots"])
+    }
+
+    /// The first five tasks, then Show All with how many there are, and Show Fewer once all are shown, as on the Mac.
+    @Test func tasksSectionShowsFiveThenShowAll() {
+        let pc = Source(), hub = Source()
+        let desktop = DesktopSource(local: pc, remote: hub)
+        desktop.taskFilter = .allOpen
+        pc.tasks = (1...4).map { task("pc\($0)", Double($0)) }
+        hub.tasks = [task("hub", 10)]
+        #expect(desktop.sections[0].rows.count == 5)
+        #expect(desktop.sections[0].more == nil)
+        hub.tasks += [task("hub2", 11), task("hub3", 12)]
+        #expect(desktop.sections[0].rows.map(\.id) == ["task/hub3", "task/hub2", "task/hub", "task/pc4", "task/pc3"])
+        #expect(desktop.sections[0].more == "Show All 7")
+        desktop.showsAllTasks = true
+        #expect(desktop.sections[0].rows.count == 7)
+        #expect(desktop.sections[0].more == "Show Fewer")
+    }
+
     @Test func forwardsBothSourcesWithoutSwallowingNotifications() {
         let pc = Source(), hub = Source()
         let desktop = DesktopSource(local: pc, remote: hub)
@@ -360,6 +398,12 @@ struct DesktopSourceTests {
         #expect(desktop.unreadCount == 2)
     }
 
+    private func task(_ name: String, _ date: TimeInterval, waiting: Bool = false) -> ListedTask {
+        ListedTask(row: row("task/" + name, date), task: LinkTask(id: UUID(), title: name, state: waiting ? .waiting : .open,
+                                                                  waitingOn: waiting ? .you : nil, conversationID: UUID(),
+                                                                  updatedAt: Date(timeIntervalSince1970: date)))
+    }
+
     private func row(_ id: String, _ date: TimeInterval, pinned: Bool = false) -> ChatRow {
         ChatRow(id: id, title: "Bot", lastActivity: Date(timeIntervalSince1970: date), picture: .person("X"),
                 isUnread: false, isWorking: false, isPinned: pinned, isArchived: false, isOwned: true, tip: "")
@@ -370,6 +414,7 @@ struct DesktopSourceTests {
     var changed: (() -> Void)?
     var onReply: ((Reply) -> Void)?
     var sections: [ChatSection] = []
+    var tasks: [ListedTask] = []
     var archived: [ChatRow] = []
     var isOnScreen = true
     var selected: String?

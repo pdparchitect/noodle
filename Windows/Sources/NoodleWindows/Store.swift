@@ -97,6 +97,11 @@ import NoodleRuntime
         }
     }
 
+    /// The open tasks of the bots on this PC.
+    var tasks: [ListedTask] {
+        (runtime?.bots ?? []).filter { $0.archivedAt == nil }.flatMap { bot in bot.tasks.map { ListedTask($0, of: bot) } }
+    }
+
     func forwardTargets(leaving id: String) -> [ChatRow] {
         guard runtime != nil, let store else { return [] }
         return sections.flatMap(\.rows).filter { row in

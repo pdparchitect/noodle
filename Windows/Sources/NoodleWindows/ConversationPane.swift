@@ -70,6 +70,8 @@ import WinUI
         // The name and its lines on a card too, as small text over a light gradient in dark mode, or a dark one in light
         // mode, is too faint to read.
         (Xaml.find(root, "HeaderCard") as Grid).visibility = background == nil ? .collapsed : .visible
+        // And the message box, which without the focus is nearly clear, so its placeholder would fade into a pale picture.
+        (Xaml.find(root, "ComposerCard") as Grid).visibility = background == nil ? .collapsed : .visible
         guard carded, !rows.isEmpty else { return false }
         rows = []
         messages.items.clear()
@@ -853,7 +855,8 @@ import WinUI
 
     // MARK: Messages
 
-    private func row(for message: ShownMessage, in id: String) -> UIElement {
+    /// A message's picture, author, time, task and words, here and in the choosers' previews.
+    static func messageElement(_ message: ShownMessage, saveTable: ((MessageTable) -> Void)? = nil) -> Grid {
         let row = Xaml.load(Self.messageRow) as! Grid
         let picture: Grid = Xaml.find(row, "Picture")
         picture.children.append(BotAvatar.element(message.picture, name: message.author, size: 32))
@@ -865,7 +868,12 @@ import WinUI
             label.visibility = .visible
         }
         let body: Grid = Xaml.find(row, "Body")
-        body.children.append(MessageBody.element(message.body) { [weak self] table in self?.saveTable?(table) })
+        body.children.append(MessageBody.element(message.body) { table in saveTable?(table) })
+        return row
+    }
+
+    private func row(for message: ShownMessage, in id: String) -> UIElement {
+        let row = Self.messageElement(message) { [weak self] table in self?.saveTable?(table) }
         if !message.attachments.isEmpty {
             let list: StackPanel = Xaml.find(row, "Attachments")
             for attachment in message.attachments {
@@ -956,7 +964,15 @@ import WinUI
         return notice
     }
 
-    private static let layout = """
+    /// The card behind the conversation's name and its lines over a background, here and in the choosers' previews.
+    static func headerCard(shown: Bool) -> String {
+        """
+        <Grid x:Name="HeaderCard" Margin="12,6,12,0" CornerRadius="8" BorderThickness="1" Visibility="\(shown ? "Visible" : "Collapsed")"
+              Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"/>
+        """
+    }
+
+    static let layout = """
     <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
           xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
       <Grid.RowDefinitions>
@@ -965,8 +981,7 @@ import WinUI
         <RowDefinition Height="Auto"/>
       </Grid.RowDefinitions>
       <Grid x:Name="Backdrop" Grid.RowSpan="3"/>
-      <Grid x:Name="HeaderCard" Margin="12,6,12,0" CornerRadius="8" BorderThickness="1" Visibility="Collapsed"
-              Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"/>
+      \(headerCard(shown: false))
       <Grid Padding="24,16,24,8" ColumnSpacing="12">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*"/>
@@ -1031,6 +1046,8 @@ import WinUI
                 AutomationProperties.Name="Attach Files">
           <FontIcon Glyph="&#xE723;" FontSize="16"/>
         </Button>
+        <Grid x:Name="ComposerCard" Grid.Row="1" Grid.Column="1" CornerRadius="4" Visibility="Collapsed"
+              Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"/>
         <TextBox x:Name="Composer" Grid.Row="1" Grid.Column="1" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="160"/>
         <Button x:Name="SendNow" Grid.Row="1" Grid.Column="2" VerticalAlignment="Bottom" Visibility="Collapsed" IsEnabled="False"
                 ToolTipService.ToolTip="Send Immediately: the bot stops what it is doing and reads this now"
