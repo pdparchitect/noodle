@@ -97,6 +97,14 @@ import Observation
         AgentApproval.pendingGroups(agents.compactMap { agent in byAgent[agent.id].map { (agent: agent, approvals: $0) } })
     }
 
+    /// `groups` of the calls `holds` keeps, such as those in the shown space, and how many it leaves out.
+    func groups(_ agents: [AgentRecord], holds: (AgentApproval, UUID) -> Bool) -> (shown: [AgentApprovalGroup], elsewhere: Int) {
+        let shown = AgentApproval.pendingGroups(agents.compactMap { agent in
+            byAgent[agent.id].map { approvals in (agent: agent, approvals: approvals.filter { holds($0, agent.id) }) }
+        })
+        return (shown, pending(agents).count - shown.reduce(0) { $0 + $1.approvals.count })
+    }
+
     var pendingCount: Int { byAgent.values.reduce(0) { $0 + $1.filter { $0.state == .pending }.count } }
 
     /// A decision from a notification's button.

@@ -9,6 +9,7 @@
 ### Changed
 
 - Agents work a new alert or report in an Investigation they are in only when it concerns the same incident or shares an entity or actor with its case. An unrelated one gets its own Investigation instead of piling onto an open one.
+- Agents keep tasks for what is still to be done, not for news. A task that waits on you is titled with the thing you need to do, such as “Pick a date for the offsite”, and its note says how and what happens next.
 
 ### Fixed
 

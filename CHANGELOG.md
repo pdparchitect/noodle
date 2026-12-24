@@ -15,9 +15,11 @@ All notable changes to Noodle are documented here, following
 
 - On Windows, New Bot and its settings look and work as on the Mac: the harness also says where the bot runs, this PC or a joined Hub, with no separate Location step; the editor has General and Harness tabs, a suggested name and an icon picker under the bot’s picture. New Group chooses where it is made inside its editor, and waits for a bot. The sidebar has a full-width search box with one Create button beside it, Harness settings keep Check Again at the bottom, and Let my devices reach this PC lines up with the other Hub settings.
 - On Windows, a background’s preview in the bot and group editors shows a conversation as it will look: its name and each message, with picture, name and time, on cards over the background.
+- Bots keep tasks for what is still to be done, not for news. A task that waits on you is titled with the thing you need to do, such as “Pick a date for the offsite”, and its note says how and what happens next.
 
 ### Fixed
 
+- Approvals follow the space shown, as tasks do: a space lists only the calls held in its own conversations, where it listed every bot’s. A line under them, such as “2 more in other spaces”, counts the rest and shows All when clicked, so none is missed. All still lists every one.
 - On Windows, a suspended bot on this PC takes no new turn until it is unsuspended, and its conversation and groups show it paused in grey with Unsuspend, as on the Mac, instead of a warning with Sign in… and Retry when its harness also needs a sign-in.
 - On Windows, a new bot on a Hub whose plan allows only some models starts on the first of them, and its Model list offers no Default, as on the Mac and Mobile, instead of running on the harness’s own default, which the plan may not allow.
 - On Windows, a bot with the Sparkles or Magic Wand icon shows its own symbol instead of the star.

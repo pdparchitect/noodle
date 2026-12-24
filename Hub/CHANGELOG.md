@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Bots keep tasks for what is still to be done, not for news. A task that waits on you is titled with the thing you need to do, such as “Pick a date for the offsite”, and its note says how and what happens next.
 ### Fixed
 
 - The Hub no longer stalls while several bots wait on Noodle Computer at once, as when a computer is being made and large files are copied to or from others.
