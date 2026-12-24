@@ -13,10 +13,15 @@ import Foundation
 public enum AtomicFile {
     public static func write(_ data: Data, to destination: URL) throws {
         let temporary = destination.deletingLastPathComponent().appendingPathComponent(".noodle-write-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: temporary) }
-        try data.write(to: temporary)
-        guard renameFile(temporary.path, destination.path) == 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        do {
+            try data.write(to: temporary)
+            guard renameFile(temporary.path, destination.path) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        } catch {
+            // Only then is it still there: once renamed, it is the destination.
+            try? FileManager.default.removeItem(at: temporary)
+            throw error
         }
     }
 }
