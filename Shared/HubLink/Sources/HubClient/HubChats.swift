@@ -318,6 +318,7 @@ public enum HubThread: Equatable, Sendable {
             next[gone] = nil
         }
         if !isLoaded { isLoaded = true }
+        forgetUnusedBackgrounds()
         error = failure?.localizedDescription
         // The Hub answers again: a message that did not go through goes now.
         for id in unsent.keys { await deliver(id, pauses: [.zero]) }

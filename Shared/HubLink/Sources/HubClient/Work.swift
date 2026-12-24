@@ -131,6 +131,14 @@ extension HubChats {
         if let index = groups.firstIndex(where: { $0.id == conversationID }), groups[index].background != kept {
             groups[index].background = kept
         }
+        forgetUnusedBackgrounds()
+    }
+
+    /// Once the Hub's conversations have loaded, the small copies of backgrounds none of them uses go. Before, as while
+    /// the Hub cannot be reached, every copy stays.
+    func forgetUnusedBackgrounds() {
+        guard isLoaded else { return }
+        pairing.forgetBackgrounds(except: threads.compactMap(\.background))
     }
 
     /// Forward: a file of this Hub's conversation sent on, with words if any, to a bot or group of `chats`, which may

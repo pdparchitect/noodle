@@ -3,6 +3,7 @@ import HubClient
 import HubCore
 import HubLink
 import NoodleCore
+import Observation
 import WindowsFoundation
 import WinUI
 
@@ -54,6 +55,8 @@ import WinUI
     var opened: ((String) -> Void)?
     private var backButton: Button?
     private var desktopHub: DesktopHubSection?
+    /// Counts the pages shown, so what one page keeps up to date stops once another shows.
+    private var shown = 0
 
     /// Whether a new reply plays the Windows sound for an instant message.
     static var playsReplySound: Bool {
@@ -90,6 +93,7 @@ import WinUI
     func overview() { navigate(to: nil) }
 
     private func show() {
+        shown += 1
         backButton = nil
         desktopHub = nil
         cards = nil
@@ -607,8 +611,6 @@ import WinUI
         if hubs.hasHubs { heading("Joined Hubs") }
         for chats in hubs.hubs.chats {
             let status = chats.pairing.status
-            let detail = [chats.isConnected ? "Connected" : "Not connected", status.map { "\($0.userName) · \($0.planName)" }]
-                .compactMap { $0 }.joined(separator: " · ")
             var commands: [Command] = [("Your Picture…", { [weak self] in await self?.choosePicture(on: chats) })]
             if chats.pairing.avatar?.image != nil || chats.pairing.avatar?.imageDigest != nil {
                 commands.append(("Remove Picture", { [weak self] in await self?.perform { try await chats.pairing.setAvatar(nil) } }))
@@ -619,12 +621,29 @@ import WinUI
                 controls.append(button("Pair Another Device…") { [weak self] in await self?.pair(on: chats) })
             }
             controls.append(menu("Manage \(chats.hubName)", commands))
-            content.children.append(Self.card(chats.hubName, detail, icon: "E968", control: actions(controls)))
+            let card = Self.card(chats.hubName, Self.connection(of: chats), icon: "E968", control: actions(controls))
+            content.children.append(card)
+            followConnection(of: chats, in: Xaml.find(card, "Detail"), pageShown: shown)
             if status?.isAdmin == true { people(chats) }
         }
         heading(hubs.hasHubs ? "Join Another Hub" : "Noodle Hubs")
         content.children.append(Self.card("Join with an invitation", "Paste a link shared by the Hub owner.", icon: "E71B",
             control: button("Join Hub…") { [weak self] in await self?.join() }))
+    }
+
+    private static func connection(of chats: HubChats) -> String {
+        [chats.isConnected ? "Connected" : "Not connected", chats.pairing.status.map { "\($0.userName) · \($0.planName)" }]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// Keeps a joined Hub's card saying whether it is connected now, not when the page opened, until another page shows.
+    private func followConnection(of chats: HubChats, in detail: TextBlock, pageShown: Int) {
+        guard pageShown == shown else { return }
+        withObservationTracking {
+            detail.text = Self.connection(of: chats)
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.followConnection(of: chats, in: detail, pageShown: pageShown) }
+        }
     }
 
     private func choosePicture(on chats: HubChats) async {

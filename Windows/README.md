@@ -9,10 +9,14 @@ It runs on Windows 10 and 11, on arm64 or x86_64.
 
 ## Install
 
-1. Download the ZIP for
-   [arm64](https://github.com/pdparchitect/noodle/releases/latest/download/Noodle-windows-arm64.zip)
-   or [x86_64](https://github.com/pdparchitect/noodle/releases/latest/download/Noodle-windows-x86_64.zip).
-   Settings › System › About shows which one your PC is, under **System type**.
+1. Download the ZIP for your PC's processor:
+   - [arm64](https://github.com/pdparchitect/noodle/releases/latest/download/Noodle-windows-arm64.zip) for
+     Windows on Arm, such as Snapdragon PCs and Windows running on an Apple silicon Mac.
+   - [x86_64](https://github.com/pdparchitect/noodle/releases/latest/download/Noodle-windows-x86_64.zip) for
+     Intel and AMD PCs.
+
+   Settings › System › About shows which one your PC is, under **System type**: "ARM-based processor" needs arm64.
+   The x86_64 version also opens on Windows on Arm, but runs much slower there.
 2. Unpack it where you keep your apps, for example in `%LOCALAPPDATA%\Programs`. Keep its files
    together.
 3. Open `NoodleWindows.exe` in the `Noodle` folder. Noodle is not signed yet, so Windows SmartScreen asks

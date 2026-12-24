@@ -19,6 +19,11 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
     /// Starts XAML on this thread the way The Browser Company's SwiftApplication does, rather than through
     /// Application.Start, and then runs a message loop that also serves Foundation's RunLoop and the main queue.
     package static func main() {
+        do { try prepareProfile() } catch {
+            let message = "Noodle could not set up its folders in your user profile. \(error.localizedDescription)"
+            _ = MessageBoxW(nil, message.wide, "Noodle".wide, UINT(MB_OK | MB_ICONERROR))
+            Foundation.exit(1)
+        }
         // Held until the process ends, so this process alone writes the local workspace and runs its bots.
         let owner = MainActor.assumeIsolated { StoreSource.folder } == nil ? ownLocalWorkspace() : nil
         do {
@@ -90,6 +95,17 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
             _ = MessageBoxW(nil, message.wide, "Noodle".wide, UINT(MB_OK | MB_ICONERROR))
             Foundation.exit(1)
         }
+    }
+
+    /// Makes the profile's AppData folders if it lacks them, as a bare profile can. Windows makes them with every profile,
+    /// and Foundation's networking keeps a folder of its own in AppData\Local and ends the app when it cannot make it.
+    /// The profile is the one USERPROFILE names, as Foundation's networking finds it. Only AppData\Local is needed to run:
+    /// AppData\Roaming is made if it can be, as a company PC may redirect it elsewhere.
+    static func prepareProfile(home: URL = ProcessInfo.processInfo.environment["USERPROFILE"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+                                   ?? FileManager.default.homeDirectoryForCurrentUser) throws {
+        let manager = FileManager.default
+        try manager.createDirectory(at: home.appendingPathComponent("AppData/Local", isDirectory: true), withIntermediateDirectories: true)
+        try? manager.createDirectory(at: home.appendingPathComponent("AppData/Roaming", isDirectory: true), withIntermediateDirectories: true)
     }
 
     /// Owns this PC's workspace, or hands this launch over to the Noodle that does and ends it.

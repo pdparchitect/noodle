@@ -25,7 +25,7 @@ extension HubChats: ConversationEditing {
     /// The small copy of the picture, once HubSource fetched it: a still picture's, or a dynamic one's first.
     func backgroundPicture(of thread: HubThread) -> URL? {
         guard let name = thread.background?.compactFilename, name.hasSuffix(".jpg") else { return nil }
-        let url = HubSource.backgroundsFolder.appendingPathComponent(name)
+        let url = pairing.backgroundsFolder.appendingPathComponent(name)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 }

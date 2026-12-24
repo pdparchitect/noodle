@@ -403,6 +403,18 @@ import Observation
         }
     }
 
+    /// Where this device keeps the small copies of the Hub's backgrounds, each under its `compactFilename`.
+    public var backgroundsFolder: URL { directory.appendingPathComponent("Backgrounds", isDirectory: true) }
+
+    /// Forgets the small copies that none of `backgrounds`, every conversation's, uses any more. The names still used.
+    @discardableResult public func forgetBackgrounds(except backgrounds: [LinkBackground]) -> Set<String> {
+        let wanted = Set(backgrounds.compactMap(\.compactFilename))
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: backgroundsFolder.path)) ?? [] where !wanted.contains(name) {
+            try? FileManager.default.removeItem(at: backgroundsFolder.appendingPathComponent(name))
+        }
+        return wanted
+    }
+
     static func download(to destination: URL, byteCount: Int?, chunk: (Int) async throws -> LinkResponse) async throws {
         FileManager.default.createFile(atPath: destination.path, contents: nil)
         let handle = try FileHandle(forWritingTo: destination)
