@@ -51,12 +51,14 @@ struct HarnessUpdateTests {
     @Test func updateRunsTheCommandAndSaysWhyItFailed() async throws {
         var ran: [(program: URL, arguments: [String], environment: [String: String], command: String?)] = []
         var status: Int32 = 0
-        let installer = LocalHarnessInstaller(rescan: { [claude] in [.claudeCode: claude] }, elevated: false) { program, arguments, environment, command in
+        let store = ManagedHarnessStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let installer = LocalHarnessInstaller(managed: ManagedHarnessInstaller(store: store), rescan: { [claude] in [.claudeCode: claude] },
+                                              elevated: false) { program, arguments, environment, command in
             ran.append((program, arguments, environment, command))
             return (status, "Checking for updates\nupdate failed: disk full")
         }
 
-        try await installer.install(.claudeCode) { _ in }
+        try await installer.installByVendor(.claudeCode) { _ in }
 
         let first = try #require(ran.first)
         #expect(first.program.lastPathComponent.lowercased() == "powershell.exe")
@@ -67,7 +69,7 @@ struct HarnessUpdateTests {
 
         status = 1
         do {
-            try await installer.install(.claudeCode) { _ in }
+            try await installer.installByVendor(.claudeCode) { _ in }
             Issue.record("A failed update must say so.")
         } catch {
             #expect(error.localizedDescription == "Claude Code was not updated. Checking for updates update failed: disk full")

@@ -44,12 +44,20 @@ public enum ClaudeExecutableTrust {
         return executable
     }
 
+    /// The publisher Anthropic signs Claude Code for Windows as, per its setup guide and the signed claude.exe.
+    static let windowsPublisher = "Anthropic, PBC"
+
     public static func verifySignature(_ url: URL) throws {
+        #if os(Windows)
+        try HarnessSignatureVerification.verifyAuthenticode(url, publisher: windowsPublisher,
+                                                            signatureName: "Claude Code’s Anthropic signature")
+        #else
         let rule = "anchor apple generic and identifier \"com.anthropic.claude-code\" and certificate leaf[subject.OU] = \"Q6L2SF6YDW\""
         try VerifiedExecutables.verify(url, requirement: rule) {
             guard HarnessSignatureVerification.unmet(url, requirement: rule) == nil else {
                 throw HarnessSetupError("Claude Code’s Anthropic signature could not be verified.")
             }
         }
+        #endif
     }
 }

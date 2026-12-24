@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #elseif os(Windows)
 import WindowsPOSIX
+import WinSDK
 #endif
 import Foundation
 #if canImport(FoundationNetworking)
@@ -66,7 +67,7 @@ package func swapItems(_ first: String, _ second: String) -> Int32 {
     #else
     // Glibc's module leaves out renameat2, so this takes three steps, with a moment where
     // `second` is missing.
-    let aside = second + ".swap-" + UUID().uuidString
+    let aside = second + ".swap-" + Foundation.UUID().uuidString
     guard rename(second, aside) == 0 else { return -1 }
     guard rename(first, second) == 0 else { _ = rename(aside, second); return -1 }
     return rename(aside, first)
@@ -125,6 +126,22 @@ package func runningExecutablePaths() -> [String] {
     return pids.prefix(max(0, count)).compactMap { pid in
         proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 ? String(cString: buffer) : nil
     }
+    #elseif os(Windows)
+    guard let snapshot = CreateToolhelp32Snapshot(DWORD(TH32CS_SNAPPROCESS), 0), snapshot != INVALID_HANDLE_VALUE else { return [] }
+    defer { CloseHandle(snapshot) }
+    var entry = PROCESSENTRY32W()
+    entry.dwSize = DWORD(MemoryLayout<PROCESSENTRY32W>.size)
+    var paths: [String] = []
+    var more = Process32FirstW(snapshot, &entry)
+    while more {
+        if let process = OpenProcess(DWORD(PROCESS_QUERY_LIMITED_INFORMATION), false, entry.th32ProcessID) {
+            var buffer = [WCHAR](repeating: 0, count: 32_768), size = DWORD(buffer.count)
+            if QueryFullProcessImageNameW(process, 0, &buffer, &size) { paths.append(String(decoding: buffer.prefix(Int(size)), as: UTF16.self)) }
+            CloseHandle(process)
+        }
+        more = Process32NextW(snapshot, &entry)
+    }
+    return paths
     #else
     let processes = (try? FileManager.default.contentsOfDirectory(atPath: "/proc")) ?? []
     return processes.filter { $0.allSatisfy(\.isNumber) }

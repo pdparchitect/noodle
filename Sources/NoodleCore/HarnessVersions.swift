@@ -228,13 +228,17 @@ public enum HarnessVersionPolicy {
             command = "devin update"
             link = "https://docs.devin.ai/cli"
         }
+        let channel = " Updates follow the provider’s configured release channel; managed or pinned installs may intentionally remain on an older version."
         #if os(Windows)
-        let run = "\(ProductIdentity.current.name) runs this command in PowerShell, for you only."
+        // Windows replaces no program while it runs, so the bots running it stop for the update.
+        let instructions = "\(ProductIdentity.current.name) runs this command in PowerShell, for you only." + channel
+            + " Bots that use \(installation.provider.displayName) stop for the update and start again once it ends."
         #else
-        let run = "Run this command in Terminal, then choose Check Again."
+        let instructions = "Run this command in Terminal, then choose Check Again." + channel
+            + " Existing bot processes keep their running version until restarted."
         #endif
         return .init(command: command,
-            instructions: run + " Updates follow the provider’s configured release channel; managed or pinned installs may intentionally remain on an older version. Existing bot processes keep their running version until restarted.",
+            instructions: instructions,
             documentationURL: URL(string: link)!)
     }
 }

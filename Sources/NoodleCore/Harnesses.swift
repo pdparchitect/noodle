@@ -267,9 +267,11 @@ public struct HarnessDiscovery: Sendable {
         ]
     }
 
-    /// Only these harnesses, where they are: a server's are named in its configuration.
-    public init(fixed: [HarnessProvider: String]) {
-        self.init(homeDirectory: URL(fileURLWithPath: "/nonexistent"), executableSearchDirectories: [], environment: [:])
+    /// Only these harnesses, where they are: a server's are named in its configuration. With `managedHarnesses`,
+    /// as Windows finds the person's own, the copies Noodle installed stand beside them by the same rules as on a Mac.
+    public init(fixed: [HarnessProvider: String], managedHarnesses: ManagedHarnessStore? = nil) {
+        self.init(homeDirectory: URL(fileURLWithPath: "/nonexistent"), executableSearchDirectories: [],
+                  managedHarnesses: managedHarnesses, environment: [:])
         self.fixed = fixed
     }
 
@@ -287,7 +289,6 @@ public struct HarnessDiscovery: Sendable {
     }
 
     public func discover(_ provider: HarnessProvider) -> HarnessInstallation {
-        if let fixed { return HarnessInstallation(provider: provider, executablePath: fixed[provider]) }
         #if NOODLE_DEV_HOOKS
         // Keep the override at discovery so startup, Settings, and refresh agree.
         // Apple's harness ships inside the app, so even a Mac without harnesses has it.
@@ -303,8 +304,9 @@ public struct HarnessDiscovery: Sendable {
         if managedHarnesses?.isPreferred(provider) == true, let managed = managedHarnesses?.executable(provider) {
             return HarnessInstallation(provider: provider, executablePath: managed.path)
         }
-        let executable = ownExecutable(provider) ?? managedHarnesses?.executable(provider)
-        return HarnessInstallation(provider: provider, executablePath: executable?.path)
+        // A fixed path is kept as it was given.
+        let own = fixed.map { $0[provider] } ?? ownExecutable(provider)?.path
+        return HarnessInstallation(provider: provider, executablePath: own ?? managedHarnesses?.executable(provider)?.path)
     }
 
     /// The person's own installation, where this process can see it. The sandboxed app sees

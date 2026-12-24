@@ -1,0 +1,94 @@
+import Foundation
+@testable import NoodleCore
+import XCTest
+
+/// The copies of Claude Code and Codex Noodle installs, for each processor a vendor builds for, and how they stand beside
+/// the person's own installation where a host names it, as Windows does. Nothing here reaches the network.
+final class ManagedHarnessPlatformTests: XCTestCase {
+    private let sha = String(repeating: "a", count: 64)
+
+    /// Claude Code for Windows is the manifest's win32-x64 or win32-arm64 entry and one claude.exe, as Anthropic's
+    /// bootstrap.ps1 reads them.
+    func testClaudeCodeForEachWindowsProcessor() throws {
+        for (platform, name) in [(HarnessPlatform.windowsX64, "win32-x64"), (.windowsARM64, "win32-arm64")] {
+            let claude = HarnessDistribution.claudeCode(for: platform)
+            XCTAssertEqual(claude.executablePath, "claude.exe")
+            XCTAssertFalse(claude.isArchive)
+            let release = try XCTUnwrap(claude.release(from: Data("2.1.300\n".utf8)))
+            XCTAssertEqual(release.artifact.absoluteString, "https://downloads.claude.ai/claude-code-releases/2.1.300/\(name)/claude.exe")
+            XCTAssertEqual(release.checksums?.absoluteString, "https://downloads.claude.ai/claude-code-releases/2.1.300/manifest.json")
+            let other = name == "win32-x64" ? "win32-arm64" : "win32-x64"
+            let manifest = Data(#"{"platforms":{"\#(name)":{"checksum":"\#(sha)","size":42},"\#(other)":{"checksum":"\#(String(repeating: "b", count: 64))"}}}"#.utf8)
+            XCTAssertEqual(claude.expectation(release, manifest), .init(algorithm: .sha256, digest: sha, byteCount: 42))
+            XCTAssertNil(claude.expectation(release, Data(#"{"platforms":{"darwin-arm64":{"checksum":"\#(sha)"}}}"#.utf8)),
+                         "Another platform's checksum is not this one's.")
+            XCTAssertTrue(claude.allows(release.artifact))
+        }
+    }
+
+    /// Codex for Windows is OpenAI's package for the processor, checked against its SHA256SUMS, with bin\codex.exe in it,
+    /// as OpenAI's install.ps1 reads them.
+    func testCodexForEachWindowsProcessor() throws {
+        for (platform, name) in [(HarnessPlatform.windowsX64, "x86_64-pc-windows-msvc"), (.windowsARM64, "aarch64-pc-windows-msvc")] {
+            let codex = HarnessDistribution.codex(for: platform)
+            XCTAssertEqual(codex.executablePath, "bin/codex.exe")
+            XCTAssertTrue(codex.isArchive)
+            let release = try XCTUnwrap(codex.release(from: Data(#"{"tag_name":"rust-v0.180.0"}"#.utf8)))
+            XCTAssertEqual(release.version, "0.180.0")
+            XCTAssertEqual(release.artifact.absoluteString,
+                           "https://releases.openai.com/codex/releases/0.180.0/codex-package-\(name).tar.gz")
+            XCTAssertEqual(release.checksums?.absoluteString, "https://releases.openai.com/codex/releases/0.180.0/codex-package_SHA256SUMS")
+            let sums = Data("\(String(repeating: "c", count: 64))  codex-package-aarch64-apple-darwin.tar.gz\n\(sha)  codex-package-\(name).tar.gz\n".utf8)
+            XCTAssertEqual(codex.expectation(release, sums)?.digest, sha)
+            XCTAssertTrue(codex.allows(release.artifact))
+        }
+    }
+
+    /// The Mac's downloads are as they were, and are what a Mac or Linux build picks.
+    func testTheMacsReleasesAreUnchanged() throws {
+        #if !os(Windows)
+        XCTAssertEqual(HarnessPlatform.current, .macARM64)
+        #endif
+        let claude = HarnessDistribution.claudeCode(for: .macARM64)
+        XCTAssertEqual(claude.executablePath, "claude")
+        XCTAssertEqual(try XCTUnwrap(claude.release(from: Data("2.1.300".utf8))).artifact.absoluteString,
+                       "https://downloads.claude.ai/claude-code-releases/2.1.300/darwin-arm64/claude")
+        let codex = HarnessDistribution.codex(for: .macARM64)
+        XCTAssertEqual(codex.executablePath, "bin/codex")
+        XCTAssertEqual(try XCTUnwrap(codex.release(from: Data(#"{"tag_name":"rust-v0.180.0"}"#.utf8))).artifact.absoluteString,
+                       "https://releases.openai.com/codex/releases/0.180.0/codex-package-aarch64-apple-darwin.tar.gz")
+    }
+
+    /// Where a host names the person's own installation, as Windows does, Noodle's copy stands beside it by the Mac's
+    /// rules: the person's own wins, Noodle's runs where they have none or chose it, and a named path is kept as given.
+    func testNoodlesCopyBesideANamedInstallation() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ManagedHarnessStore(root: root)
+        let distribution = try XCTUnwrap(HarnessDistribution(.claudeCode))
+        let copy = store.folder(.claudeCode).appendingPathComponent("2.1.300").appendingPathComponent(distribution.executablePath)
+        try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("#!/bin/sh\n".utf8).write(to: copy)
+        #if !os(Windows)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: copy.path)
+        #endif
+        let own = "/home/ada/.local/bin//claude"
+
+        XCTAssertEqual(HarnessDiscovery(fixed: [.claudeCode: own]).discover(.claudeCode).executablePath, own)
+        XCTAssertNil(HarnessDiscovery(fixed: [:]).discover(.claudeCode).executablePath, "Without a store nothing else is found.")
+        XCTAssertEqual(HarnessDiscovery(fixed: [.claudeCode: own], managedHarnesses: store).discover(.claudeCode).executablePath, own)
+        let none = HarnessDiscovery(fixed: [:], managedHarnesses: store).discover(.claudeCode)
+        XCTAssertEqual(none.executablePath, store.executable(.claudeCode)?.path)
+        XCTAssertTrue(store.manages(none))
+
+        try store.setPreferred(true, for: .claudeCode)
+        let chosen = HarnessDiscovery(fixed: [.claudeCode: own], managedHarnesses: store).discover(.claudeCode)
+        XCTAssertEqual(chosen.executablePath, store.executable(.claudeCode)?.path)
+        HarnessDiscovery(fixed: [.claudeCode: own], managedHarnesses: store).removeSupersededManagedHarnesses()
+        XCTAssertNotNil(store.executable(.claudeCode), "A chosen copy is kept beside the person's own.")
+
+        try store.setPreferred(false, for: .claudeCode)
+        HarnessDiscovery(fixed: [.claudeCode: own], managedHarnesses: store).removeSupersededManagedHarnesses()
+        XCTAssertNil(store.executable(.claudeCode), "Unchosen, it goes once the person has their own, as on a Mac.")
+    }
+}

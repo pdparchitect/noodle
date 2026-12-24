@@ -102,6 +102,19 @@ import WinUI
                 cards.children.append(none)
             }
             for provider in offered { cards.children.append(card(provider, setup)) }
+            // Below the harnesses, once Noodle keeps a copy of one, as the Mac's Harness settings have it.
+            if offered.contains(where: { setup.isManaged(runtime.installation($0)) }) {
+                let toggle = ToggleSwitch()
+                let label = "Update harnesses installed by Noodle automatically"
+                try? AutomationProperties.setName(toggle, label)
+                toggle.isOn = setup.automaticUpdates
+                toggle.toggled.addHandler { sender, _ in
+                    MainActor.assumeIsolated {
+                        if let toggle = sender as? ToggleSwitch, toggle.isOn != setup.automaticUpdates { setup.automaticUpdates = toggle.isOn }
+                    }
+                }
+                cards.children.append(SettingsPage.card(label, control: toggle))
+            }
             let checking = !setup.checking.isEmpty || setup.checkingVersions
             (Xaml.find(footer, "Checking") as Grid).visibility = checking ? .visible : .collapsed
             (Xaml.find(footer, "Check") as Button).isEnabled = !checking
@@ -118,21 +131,24 @@ import WinUI
         let notes: [String]
     }
 
-    static func versionLine(_ installation: HarnessInstallation, _ report: HarnessVersionReport?, refreshing: Bool) -> VersionLine? {
+    /// The copy Noodle keeps is named, not its folder, as on the Mac.
+    static func versionLine(_ installation: HarnessInstallation, _ report: HarnessVersionReport?, refreshing: Bool,
+                            managed: Bool = false) -> VersionLine? {
         guard let path = installation.executablePath else { return nil }
         var notes: [String] = []
         if let issue = report?.compatibilityIssue { notes.append(issue) }
         // A check under way may still answer; its ring says so.
         if let error = report?.checkError, !refreshing { notes.append(error) }
         // Foundation keeps the path with forward slashes; Windows shows its own.
-        let shown = path.replacingOccurrences(of: "/", with: "\\")
+        let shown = managed ? "Managed by Noodle" : path.replacingOccurrences(of: "/", with: "\\")
         return VersionLine(text: "\(shown) · \(report?.installedVersion ?? "Version not checked yet")", badge: report?.updateBadge, notes: notes)
     }
 
     private func card(_ provider: HarnessProvider, _ setup: HarnessSetupController) -> Grid {
         let installation = setup.snapshots[provider]?.installation ?? runtime.installation(provider)
+        let managed = installation.isAvailable && setup.isManaged(installation)
         let version = Self.versionLine(installation, setup.snapshots[provider]?.version,
-                                       refreshing: setup.checkingVersions || setup.checking.contains(provider))
+                                       refreshing: setup.checkingVersions || setup.checking.contains(provider), managed: managed)
         let versionMarkup = version.map { line in
             let caution = "{ThemeResource SystemFillColorCautionBrush}"
             let badge = line.badge.map { #"<Run Text="   \#(MessageText.escaped($0))" Foreground="\#(caution)"/>"# } ?? ""
@@ -217,9 +233,13 @@ import WinUI
             if let guide = setup.installationGuide(for: provider) {
                 link("Installation Guide", guide.documentationURL)
             }
-            if setup.canInstall(provider), let command = LocalHarnessInstaller.command(provider, installedAt: nil),
+            if setup.canInstall(provider) {
+                // Noodle's copy, downloaded and checked, then kept updated, as the Mac's Install is.
+                add("Install", accent: true) { [runtime] in runtime.installHarness(provider) }
+            }
+            if let command = LocalHarnessInstaller.command(provider, installedAt: nil),
                let vendor = LocalRuntime.harnesses.first(where: { $0.provider == provider })?.vendor {
-                add("Install", accent: true) { [runtime, root] in
+                add("Install Manually…") { [runtime, root] in
                     Task { @MainActor in
                         // The exact command, before anything runs.
                         let confirm = Dialog.load("""
@@ -233,15 +253,18 @@ import WinUI
                         </ContentDialog>
                         """, over: root)
                         guard await Dialog.show(confirm) == .primary else { return }
-                        runtime.installHarness(provider)
+                        runtime.installHarness(provider, byVendor: true)
                     }
                 }
             }
         } else {
-            // The person's own installation, updated their vendor's way, as the Mac's Update Instructions say, once a
-            // newer release is out or Noodle needs one.
-            if version?.badge != nil, setup.canInstall(provider),
+            if version?.badge != nil, managed {
+                // Noodle's copy, updated as the Mac updates it.
+                add("Update") { [runtime] in runtime.installHarness(provider) }
+            } else if version?.badge != nil,
                let command = LocalHarnessInstaller.command(provider, installedAt: installation.executablePath) {
+                // The person's own installation, updated their vendor's way, as the Mac's Update Instructions say, once a
+                // newer release is out or Noodle needs one.
                 add("Update") { [runtime, root] in
                     Task { @MainActor in
                         let guide = HarnessVersionPolicy.updateGuide(for: installation)
@@ -256,7 +279,7 @@ import WinUI
                         </ContentDialog>
                         """, over: root)
                         guard await Dialog.show(confirm) == .primary else { return }
-                        runtime.installHarness(provider)
+                        runtime.installHarness(provider, byVendor: true)
                     }
                 }
             }
@@ -265,8 +288,80 @@ import WinUI
             } else {
                 add("Sign In", accent: true) { setup.signIn(installation) }
             }
+            if let more = moreMenu(provider, installation, managed: managed, setup) { actions.children.append(more) }
         }
         return card
+    }
+
+    /// Whether the person can choose which copy of the harness runs, as on the Mac: once it is installed, or Noodle's copy
+    /// is chosen.
+    static func choosesInstallation(_ provider: HarnessProvider, _ installation: HarnessInstallation,
+                                    _ setup: HarnessSetupController) -> Bool {
+        setup.canInstall(provider) && (installation.isAvailable || setup.prefersManaged(provider))
+    }
+
+    /// The card's "…" menu: which copy of the harness runs, the person's own or the one Noodle installs and keeps updated,
+    /// as the Mac's Installation menu offers it, then Remove for Noodle's copy, last. Bots on the harness restart on the
+    /// copy chosen. Nil when it would be empty.
+    private func moreMenu(_ provider: HarnessProvider, _ installation: HarnessInstallation, managed: Bool,
+                          _ setup: HarnessSetupController) -> Button? {
+        let chooses = Self.choosesInstallation(provider, installation, setup)
+        guard chooses || managed else { return nil }
+        let menu = MenuFlyout()
+        let runtime = runtime, root = root
+        if chooses {
+            let chosen = setup.prefersManaged(provider)
+            // Noodle's copy runs without being chosen only when the person has no installation of their own.
+            let ownFound = !managed || chosen
+            func choose(_ managed: Bool) {
+                setup.setPrefersManaged(managed, provider, runtime: runtime.coordinator) { runtime.restartBots(on: provider) }
+            }
+            func choice(_ title: String, checked: Bool, enabled: Bool = true, _ action: @escaping @MainActor () -> Void) {
+                let item = RadioMenuFlyoutItem()
+                item.text = title
+                item.groupName = "Installation"
+                item.isChecked = checked
+                item.isEnabled = enabled
+                item.click.addHandler { _, _ in MainActor.assumeIsolated { action() } }
+                menu.items.append(item)
+            }
+            choice(ownFound ? "Your Own" : "Your Own (None Found)", checked: !managed, enabled: ownFound) { if managed { choose(false) } }
+            // Chosen while it already runs, it stays once the person installs their own.
+            choice("Managed by Noodle", checked: managed) { if !managed || !chosen { choose(true) } }
+        }
+        if managed {
+            if chooses { menu.items.append(MenuFlyoutSeparator()) }
+            let remove = MenuFlyoutItem()
+            remove.text = "Remove"
+            remove.click.addHandler { _, _ in
+                MainActor.assumeIsolated {
+                    Task { @MainActor in
+                        let confirm = Dialog.load("""
+                        <ContentDialog xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                                       Style="{StaticResource DefaultContentDialogStyle}" Title="Remove \(provider.displayName)?"
+                                       PrimaryButtonText="Remove" CloseButtonText="Cancel" DefaultButton="Close">
+                          <TextBlock TextWrapping="Wrap"
+                                     Text="Bots that use \(provider.displayName) stop working until it is installed again. Your sign-in is kept."/>
+                        </ContentDialog>
+                        """, over: root)
+                        guard await Dialog.show(confirm) == .primary else { return }
+                        // A running bot would lose the tools beside its executable mid-turn.
+                        runtime.stopBots(on: provider)
+                        setup.removeManaged(provider, runtime: runtime.coordinator)
+                    }
+                }
+            }
+            menu.items.append(remove)
+        }
+        let button = Xaml.load("""
+        <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" AutomationProperties.Name="More options for \(provider.displayName)"
+                ToolTipService.ToolTip="More">
+          <FontIcon Glyph="&#xE712;" FontSize="16"/>
+        </Button>
+        """) as! Button
+        button.flyout = menu
+        button.isEnabled = setup.activity[provider] == nil
+        return button
     }
 
     /// A button, in the accent colour for the one a card or page is for.
@@ -405,14 +500,13 @@ struct WindowsHarness {
     let guide: HarnessInstallationGuide
 }
 
-/// Installs a harness by running its vendor's own installer for Windows in PowerShell without a window, for the person
-/// only and never as administrator. What it installs is the person's, as one they installed themselves, and it counts as
-/// installed only once it answers its version. One already installed is updated the vendor's way instead, as the Mac's
-/// update instructions say, the same way and as hidden.
-// While Windows is Alpha. Before it leaves Alpha this becomes a managed download checked with Authenticode, as the Mac's
-// is checked: https://github.com/pdparchitect/noodle/issues/606
+/// Installs, updates and removes the copy of a harness Noodle keeps, downloaded from its vendor and checked with
+/// Authenticode, as the Mac does. Install Manually… instead runs the harness's vendor's own installer for Windows in
+/// PowerShell without a window, for the person only and never as administrator: what it installs is the person's, as one
+/// they installed themselves, and it counts as installed only once it answers its version. The person's own installation
+/// is updated the vendor's way, as the Mac's update instructions say, the same way and as hidden.
 @MainActor final class LocalHarnessInstaller: HarnessInstalling {
-    /// What Install, or Update for a harness installed at `path`, runs, as the person is shown it first.
+    /// What Install Manually…, or Update for a harness installed at `path`, runs, as the person is shown it first.
     static func command(_ provider: HarnessProvider, installedAt path: String?) -> String? {
         if let path { return HarnessVersionPolicy.updateGuide(for: HarnessInstallation(provider: provider, executablePath: path)).command }
         return LocalRuntime.harnesses.first { $0.provider == provider }.map { "irm \($0.installer.absoluteString) | iex" }
@@ -421,25 +515,43 @@ struct WindowsHarness {
     typealias Run = @MainActor (_ program: URL, _ arguments: [String], _ environment: [String: String], _ command: String?)
         async throws -> (status: Int32, output: String)
 
-    /// Looks for the harnesses again once one is installed, answering where each now is.
+    /// The copy Noodle keeps.
+    private let managed: any HarnessInstalling
+    /// The harnesses whose next install runs their vendor's own way, as Install Manually… and Update for the person's
+    /// own installation ask, instead of the copy Noodle keeps.
+    var byVendor: Set<HarnessProvider> = []
+    /// Looks for the harnesses again once one is installed, answering where the person's own now are.
     private let rescan: @MainActor () -> [HarnessProvider: String]
+    /// Stops the harness's bots for an update of the person's own installation, answering what starts them again.
+    private let pauseBots: @MainActor (HarnessProvider) async -> @MainActor () -> Void
     private let elevated: Bool
     private let run: Run
 
     /// `run` runs the command in PowerShell, as HarnessCommand does unless a test stands in for it.
-    init(rescan: @escaping @MainActor () -> [HarnessProvider: String], elevated: Bool = LocalHarnessInstaller.isElevated,
-         run: Run? = nil) {
+    init(managed: any HarnessInstalling, rescan: @escaping @MainActor () -> [HarnessProvider: String],
+         pauseBots: @escaping @MainActor (HarnessProvider) async -> @MainActor () -> Void = { _ in {} },
+         elevated: Bool = LocalHarnessInstaller.isElevated, run: Run? = nil) {
+        self.managed = managed
         self.rescan = rescan
+        self.pauseBots = pauseBots
         self.elevated = elevated
         self.run = run ?? { try await HarnessCommand.run($0, $1, environment: $2, installerCommand: $3) }
     }
 
-    func manages(_ installation: HarnessInstallation) -> Bool { false }
-    func remove(_ provider: HarnessProvider) throws {}
-    func versions(_ provider: HarnessProvider) -> [String] { [] }
-    func remove(_ provider: HarnessProvider, version: String) throws {}
+    func manages(_ installation: HarnessInstallation) -> Bool { managed.manages(installation) }
+    func remove(_ provider: HarnessProvider) throws { try managed.remove(provider) }
+    func versions(_ provider: HarnessProvider) -> [String] { managed.versions(provider) }
+    func remove(_ provider: HarnessProvider, version: String) throws { try managed.remove(provider, version: version) }
+    func isPreferred(_ provider: HarnessProvider) -> Bool { managed.isPreferred(provider) }
+    func setPreferred(_ preferred: Bool, for provider: HarnessProvider) throws { try managed.setPreferred(preferred, for: provider) }
 
     func install(_ provider: HarnessProvider, progress: @escaping @MainActor (HarnessDownloadProgress) -> Void) async throws {
+        guard byVendor.remove(provider) != nil else { return try await managed.install(provider, progress: progress) }
+        try await installByVendor(provider, progress: progress)
+    }
+
+    /// Runs the vendor's installer, or its update of the person's own installation.
+    func installByVendor(_ provider: HarnessProvider, progress: @escaping @MainActor (HarnessDownloadProgress) -> Void) async throws {
         let installed = rescan()[provider]
         guard let command = Self.command(provider, installedAt: installed) else {
             throw HarnessSetupError("Noodle cannot install \(provider.displayName) on Windows.")
@@ -459,6 +571,10 @@ struct WindowsHarness {
             let folder = installed[..<(installed.lastIndex { $0 == "\\" || $0 == "/" } ?? installed.startIndex)]
             environment[key] = String(folder) + ";" + (environment[key] ?? "")
         }
+        // Windows replaces no program while it runs: the bots running this one stop until the update has ended.
+        var resume: @MainActor () -> Void = {}
+        if installed != nil { resume = await pauseBots(provider) }
+        defer { resume() }
         let ran = try await run(powerShell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"],
                                 environment, command)
         // Before returning, so the controller's own check once this ends finds the new harness and reads its sign-in:

@@ -3,19 +3,38 @@ import NoodleCore
 import ProductIdentity
 
 /// The sandboxed app downloads and unpacks. It cannot make the result runnable:
-/// the Agent Host checks the vendor's signature and moves it into place.
+/// the Agent Host checks the vendor's signature and moves it into place. Where the
+/// app has no separate host, as on Windows, it checks and publishes the download itself.
 @MainActor public final class ManagedHarnessInstaller: HarnessInstalling {
+    /// Checks a staged download's signature and moves it into place, answering the executable's path.
+    typealias Publish = @MainActor (StagedHarness) async throws -> String
     private let store: ManagedHarnessStore
     private let log = ProductLog(.runtime, .lifecycle)
     private let downloader: HarnessDownloader
-    private let connect: () throws -> ExtendedAgentConnection
+    private let publish: Publish
     public convenience init(store: ManagedHarnessStore) {
+        #if os(macOS)
         self.init(store: store, downloader: HarnessDownloader(), connect: { try ExtendedAgentConnection() })
+        #else
+        self.init(store: store, downloader: HarnessDownloader(), publish: Self.publishHere(store))
+        #endif
     }
-    init(store: ManagedHarnessStore, downloader: HarnessDownloader, connect: @escaping () throws -> ExtendedAgentConnection) {
+    convenience init(store: ManagedHarnessStore, downloader: HarnessDownloader, connect: @escaping () throws -> ExtendedAgentConnection) {
+        self.init(store: store, downloader: downloader) { try await HarnessPublishOperation(connection: connect()).run($0) }
+    }
+    init(store: ManagedHarnessStore, downloader: HarnessDownloader, publish: @escaping Publish) {
         self.store = store
         self.downloader = downloader
-        self.connect = connect
+        self.publish = publish
+    }
+
+    /// The Agent Host's step, in this process and off the main thread: a signature check reads the whole executable.
+    static func publishHere(_ store: ManagedHarnessStore) -> Publish {
+        { staged in
+            try await Task.detached {
+                try store.publish(staged.provider, version: staged.version, staging: staged.staging).path
+            }.value
+        }
     }
 
     public func manages(_ installation: HarnessInstallation) -> Bool { store.manages(installation) }
@@ -38,7 +57,7 @@ import ProductIdentity
         progress(.init(phase: .installing, completedBytes: 0, totalBytes: 0))
         do {
             try Task.checkCancellation()
-            let published = try await HarnessPublishOperation(connection: connect()).run(staged)
+            let published = try await publish(staged)
             let found = store.executable(provider)?.path ?? "nothing"
             log.notice("install \(provider.rawValue, privacy: .public): published \(published); discovery sees \(found)")
         } catch {
