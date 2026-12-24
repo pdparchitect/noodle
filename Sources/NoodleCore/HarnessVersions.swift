@@ -63,6 +63,13 @@ public struct HarnessVersionReport: Codable, Equatable, Sendable {
               let installed = HarnessVersion(installedVersion), let latest = HarnessVersion(latestVersion) else { return false }
         return installed < latest
     }
+
+    /// What a harness's version line says beside its version, on every app: nil while it is current.
+    public var updateBadge: String? {
+        if compatibilityIssue != nil { return "Update required" }
+        guard updateAvailable else { return nil }
+        return "Update available" + (latestVersion.map { " — \($0)" } ?? "")
+    }
 }
 
 @MainActor public protocol HarnessVersionChecking {
@@ -135,7 +142,11 @@ public enum HarnessVersionPolicy {
         case .muse: address = "https://api.meta.ai/muse-code/channels/muse-stable"
         case .openCode: address = "https://opencode.ai/update/api/latest/cli/npm"
         // The manifest Google's installer and the CLI's own updater read.
+        #if os(Windows)
+        case .antigravity: address = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/windows_amd64.json"
+        #else
         case .antigravity: address = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/darwin_arm64.json"
+        #endif
         case .copilot: address = "https://api.github.com/repos/github/copilot-cli/releases/latest"
         // The manifest Devin's installer and its own updater read.
         case .devin: address = "https://static.devin.ai/cli/current/manifest.json"
@@ -181,7 +192,12 @@ public enum HarnessVersionPolicy {
         case .apple:
             return .init(command: nil, instructions: "The Apple harness is included with Noodle. Update or reinstall \(ProductIdentity.current.name) to update this executable. Enable Apple Intelligence in System Settings to use its on-device model.", documentationURL: URL(string: "https://support.apple.com/121115")!)
         case .codex:
+            #if os(Windows)
+            // OpenAI's installer for Windows installs the current release over the one there.
+            command = "irm https://chatgpt.com/codex/install.ps1 | iex"
+            #else
             command = "curl -fsSL https://chatgpt.com/codex/install.sh | sh"
+            #endif
             link = "https://developers.openai.com/codex/cli/"
         case .claudeCode:
             command = "claude update"
@@ -196,7 +212,11 @@ public enum HarnessVersionPolicy {
             command = "curl -fsSL https://opencode.ai/v2/install | bash"
             link = "https://opencode.ai/v2/docs"
         case .muse:
+            #if os(Windows)
+            command = "irm https://dev.meta.ai/install.ps1 | iex"
+            #else
             command = "curl -fsSL https://dev.meta.ai/install.sh | bash"
+            #endif
             link = "https://dev.meta.ai/"
         case .antigravity:
             command = "agy update"
@@ -208,8 +228,13 @@ public enum HarnessVersionPolicy {
             command = "devin update"
             link = "https://docs.devin.ai/cli"
         }
+        #if os(Windows)
+        let run = "\(ProductIdentity.current.name) runs this command in PowerShell, for you only."
+        #else
+        let run = "Run this command in Terminal, then choose Check Again."
+        #endif
         return .init(command: command,
-            instructions: "Run this command in Terminal, then choose Check Again. Updates follow the provider’s configured release channel; managed or pinned installs may intentionally remain on an older version. Existing bot processes keep their running version until restarted.",
+            instructions: run + " Updates follow the provider’s configured release channel; managed or pinned installs may intentionally remain on an older version. Existing bot processes keep their running version until restarted.",
             documentationURL: URL(string: link)!)
     }
 }

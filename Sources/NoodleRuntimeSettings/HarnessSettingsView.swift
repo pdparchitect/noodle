@@ -482,12 +482,13 @@ public struct HarnessInstallationRow: View {
             Text(version?.installedVersion ?? "Version not checked yet")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize()
-            if version?.compatibilityIssue != nil {
-                Label("Update required", systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption).foregroundStyle(.orange)
-            } else if version?.updateAvailable == true {
-                Text("Update available\(version?.latestVersion.map { " — \($0)" } ?? "")")
-                    .font(.caption).foregroundStyle(.orange)
+            if let badge = version?.updateBadge {
+                if version?.compatibilityIssue != nil {
+                    Label(badge, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundStyle(.orange)
+                } else {
+                    Text(badge).font(.caption).foregroundStyle(.orange)
+                }
             }
         }
         if let issue = version?.compatibilityIssue {

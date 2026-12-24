@@ -6,9 +6,9 @@ import Observation
 import WinSDK
 import WinUI
 
-/// Harnesses on This PC, as cards: whether each is installed and signed in, with Install, Sign In, Sign Out and Cancel,
-/// and what an install or a sign-in is doing while it runs. The shared HarnessSetupController does the work; the cards
-/// draw it again whenever it changes. Shown in Settings, on the welcome page and from Sign in… over a conversation.
+/// Harnesses on This PC, as cards: whether each is installed and signed in, and its version, with Install, Update,
+/// Sign In, Sign Out and Cancel, and what an install, update or sign-in is doing while it runs. The shared
+/// HarnessSetupController does the work; the cards draw it again whenever it changes. Shown in Settings, on the welcome page and from Sign in… over a conversation.
 @MainActor final class HarnessCards {
     let root: StackPanel
     private let runtime: LocalRuntime
@@ -16,7 +16,8 @@ import WinUI
     /// Check Again, with a ring while a check runs, as the Mac's Harness settings end.
     private let footer: StackPanel
 
-    /// `bar` holds Check Again where a page pins it under its scrolling cards; without one it follows the cards.
+    /// `bar` holds Check Again where a page pins it under its scrolling cards, as Settings does, with Choose Harnesses…
+    /// beside it, as the Mac's Harness settings have; without one Check Again follows the cards.
     init(runtime: LocalRuntime, footerIn bar: Grid? = nil) {
         self.runtime = runtime
         root = Xaml.load("""
@@ -36,19 +37,72 @@ import WinUI
           <Button x:Name="Check" Content="Check Again"/>
         </StackPanel>
         """) as! StackPanel
-        if let bar { bar.children.append(footer) } else { root.children.append(footer) }
+        if let bar {
+            let choose = Self.button("Choose Harnesses…")
+            choose.horizontalAlignment = .left
+            choose.click.addHandler { [weak self] _, _ in
+                MainActor.assumeIsolated { Task { @MainActor in await self?.chooseHarnesses() } }
+            }
+            bar.children.append(choose)
+            bar.children.append(footer)
+        } else {
+            root.children.append(footer)
+        }
         Xaml.onClick(footer, "Check") { [runtime] _, _ in
-            MainActor.assumeIsolated { Task { @MainActor in await runtime.checkHarnesses() } }
+            MainActor.assumeIsolated { Task { @MainActor in await runtime.checkHarnesses(forceLatest: true) } }
         }
         draw()
+    }
+
+    /// Turns harnesses on and off, as the Mac's Choose Harnesses… does: one that is off leaves these cards and New Bot,
+    /// and its bots do not start. The choices apply on Done.
+    private func chooseHarnesses() async {
+        let rows = LocalRuntime.harnesses.enumerated().map { index, harness in
+            let allowed = OrganisationStatus.shared.allows(.harness(harness.provider))
+            let note = allowed ? "" : """
+                <TextBlock Text="\(MessageText.escaped(Organisation.managedText))" Style="{StaticResource CaptionTextBlockStyle}"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            """
+            return """
+            <Grid MinHeight="40">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="\(MessageText.escaped(harness.provider.displayName))"/>\(note)
+              </StackPanel>
+              <ToggleSwitch x:Name="Harness\(index)" Grid.Column="1" OnContent="" OffContent="" MinWidth="0"
+                            IsOn="\(runtime.coordinator.harnesses.isOn(harness.provider) ? "True" : "False")" IsEnabled="\(allowed ? "True" : "False")"
+                            AutomationProperties.Name="\(MessageText.escaped(harness.provider.displayName))"/>
+            </Grid>
+            """
+        }
+        let dialog = Dialog.load("""
+        <ContentDialog xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                       Style="{StaticResource DefaultContentDialogStyle}" Title="Harnesses" CloseButtonText="Done">
+          <StackPanel Spacing="4" MinWidth="320">\(rows.joined())</StackPanel>
+        </ContentDialog>
+        """, over: root)
+        _ = await Dialog.show(dialog)
+        for (index, harness) in LocalRuntime.harnesses.enumerated() {
+            let toggle: ToggleSwitch = Xaml.find(dialog, "Harness\(index)")
+            runtime.coordinator.setHarness(harness.provider, on: toggle.isOn)
+        }
+        // One turned on is looked for and its sign-in checked, as the Mac does once the sheet closes.
+        await runtime.checkHarnesses()
     }
 
     private func draw() {
         let setup = runtime.harnessSetup
         withObservationTracking {
             cards.children.clear()
-            for provider in LocalRuntime.offeredHarnesses { cards.children.append(card(provider, setup)) }
-            let checking = !setup.checking.isEmpty
+            let offered = runtime.offeredHarnesses
+            if offered.isEmpty {
+                let none = TextBlock()
+                none.text = "No harnesses turned on"
+                cards.children.append(none)
+            }
+            for provider in offered { cards.children.append(card(provider, setup)) }
+            let checking = !setup.checking.isEmpty || setup.checkingVersions
             (Xaml.find(footer, "Checking") as Grid).visibility = checking ? .visible : .collapsed
             (Xaml.find(footer, "Check") as Button).isEnabled = !checking
         } onChange: { [weak self] in
@@ -56,7 +110,41 @@ import WinUI
         }
     }
 
+    /// What a card says under its status about the harness's version, as the Mac's row does: where it is and its version,
+    /// then Update available or Update required, and why an update is required or the check failed. Nil until installed.
+    struct VersionLine: Equatable {
+        let text: String
+        let badge: String?
+        let notes: [String]
+    }
+
+    static func versionLine(_ installation: HarnessInstallation, _ report: HarnessVersionReport?, refreshing: Bool) -> VersionLine? {
+        guard let path = installation.executablePath else { return nil }
+        var notes: [String] = []
+        if let issue = report?.compatibilityIssue { notes.append(issue) }
+        // A check under way may still answer; its ring says so.
+        if let error = report?.checkError, !refreshing { notes.append(error) }
+        // Foundation keeps the path with forward slashes; Windows shows its own.
+        let shown = path.replacingOccurrences(of: "/", with: "\\")
+        return VersionLine(text: "\(shown) · \(report?.installedVersion ?? "Version not checked yet")", badge: report?.updateBadge, notes: notes)
+    }
+
     private func card(_ provider: HarnessProvider, _ setup: HarnessSetupController) -> Grid {
+        let installation = setup.snapshots[provider]?.installation ?? runtime.installation(provider)
+        let version = Self.versionLine(installation, setup.snapshots[provider]?.version,
+                                       refreshing: setup.checkingVersions || setup.checking.contains(provider))
+        let versionMarkup = version.map { line in
+            let caution = "{ThemeResource SystemFillColorCautionBrush}"
+            let badge = line.badge.map { #"<Run Text="   \#(MessageText.escaped($0))" Foreground="\#(caution)"/>"# } ?? ""
+            let notes = line.notes.map { #"""
+                <TextBlock TextWrapping="Wrap" IsTextSelectionEnabled="True" Style="{StaticResource CaptionTextBlockStyle}"
+                           Foreground="\#(caution)" Text="\#(MessageText.escaped($0))"/>
+                """# }.joined()
+            return """
+            <TextBlock TextWrapping="Wrap" IsTextSelectionEnabled="True" Style="{StaticResource CaptionTextBlockStyle}"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"><Run Text="\(MessageText.escaped(line.text))"/>\(badge)</TextBlock>\(notes)
+            """
+        } ?? ""
         let card = Xaml.load("""
         <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
               xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Padding="16,12" MinHeight="60" CornerRadius="8"
@@ -79,6 +167,7 @@ import WinUI
               <TextBlock x:Name="Status" Grid.Column="1" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}"
                          Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
             </Grid>
+            \(versionMarkup)
             <TextBlock x:Name="Code" Visibility="Collapsed" IsTextSelectionEnabled="True" FontFamily="Consolas" FontSize="16"/>
             <TextBlock x:Name="Problem" Visibility="Collapsed" TextWrapping="Wrap" IsTextSelectionEnabled="True"
                        Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
@@ -88,7 +177,6 @@ import WinUI
         </Grid>
         """) as! Grid
         (Xaml.find(card, "Name") as TextBlock).text = provider.displayName
-        let installation = setup.snapshots[provider]?.installation ?? runtime.installation(provider)
         let activity = setup.activity[provider]
         let busy = activity != nil || setup.checking.contains(provider)
         (Xaml.find(card, "Busy") as Grid).visibility = busy ? .visible : .collapsed
@@ -129,11 +217,11 @@ import WinUI
             if let guide = setup.installationGuide(for: provider) {
                 link("Installation Guide", guide.documentationURL)
             }
-            if setup.canInstall(provider), let command = LocalHarnessInstaller.command(provider) {
+            if setup.canInstall(provider), let command = LocalHarnessInstaller.command(provider, installedAt: nil),
+               let vendor = LocalRuntime.harnesses.first(where: { $0.provider == provider })?.vendor {
                 add("Install", accent: true) { [runtime, root] in
                     Task { @MainActor in
                         // The exact command, before anything runs.
-                        let vendor = provider == .codex ? "OpenAI" : "Anthropic"
                         let confirm = Dialog.load("""
                         <ContentDialog xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                                        Style="{StaticResource DefaultContentDialogStyle}" Title="Install \(provider.displayName)?"
@@ -149,10 +237,34 @@ import WinUI
                     }
                 }
             }
-        } else if setup.authentication[provider] == .authenticated {
-            add("Sign Out") { setup.signOut(installation) }
         } else {
-            add("Sign In", accent: true) { setup.signIn(installation) }
+            // The person's own installation, updated their vendor's way, as the Mac's Update Instructions say, once a
+            // newer release is out or Noodle needs one.
+            if version?.badge != nil, setup.canInstall(provider),
+               let command = LocalHarnessInstaller.command(provider, installedAt: installation.executablePath) {
+                add("Update") { [runtime, root] in
+                    Task { @MainActor in
+                        let guide = HarnessVersionPolicy.updateGuide(for: installation)
+                        let confirm = Dialog.load("""
+                        <ContentDialog xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                                       Style="{StaticResource DefaultContentDialogStyle}" Title="Update \(provider.displayName)?"
+                                       PrimaryButtonText="Update" CloseButtonText="Cancel" DefaultButton="Close">
+                          <StackPanel Spacing="12">
+                            <TextBlock TextWrapping="Wrap" Text="\(MessageText.escaped(guide.instructions))"/>
+                            <TextBlock TextWrapping="Wrap" IsTextSelectionEnabled="True" FontFamily="Consolas" Text="\(MessageText.escaped(command))"/>
+                          </StackPanel>
+                        </ContentDialog>
+                        """, over: root)
+                        guard await Dialog.show(confirm) == .primary else { return }
+                        runtime.installHarness(provider)
+                    }
+                }
+            }
+            if setup.authentication[provider] == .authenticated {
+                add("Sign Out") { setup.signOut(installation) }
+            } else {
+                add("Sign In", accent: true) { setup.signIn(installation) }
+            }
         }
         return card
     }
@@ -229,17 +341,15 @@ import WinUI
 /// login read as every host reads it.
 @MainActor @Observable final class LocalHarnessLogin: HarnessSetupProviding, HarnessAccountNaming {
     private let provider: HarnessProvider
+    let installationGuide: HarnessInstallationGuide
     private let profiles: HarnessProfileStore
     private(set) var browserSignIn: Foundation.UUID?
     @ObservationIgnored var onAccount: (@MainActor (String) -> Void)?
 
-    init(_ provider: HarnessProvider, profiles: HarnessProfileStore) {
-        self.provider = provider
+    init(_ harness: WindowsHarness, profiles: HarnessProfileStore) {
+        provider = harness.provider
+        installationGuide = harness.guide
         self.profiles = profiles
-    }
-
-    var installationGuide: HarnessInstallationGuide {
-        provider == .codex ? CodexSetupProvider(codexHome: HarnessStorage.codexHome).installationGuide : ClaudeCodeSetupProvider.installationGuide
     }
 
     private func login() throws -> (profile: HarnessProfile, environment: [String: String]) {
@@ -282,27 +392,47 @@ import WinUI
     }
 }
 
+/// A harness this PC runs: where its vendor's installer for Windows puts it, and that installer. A harness Windows gains
+/// is one more of these in `LocalRuntime.harnesses`.
+struct WindowsHarness {
+    let provider: HarnessProvider
+    let program: String
+    /// The folder its installer puts it in: an environment variable's folder, and the path under it.
+    let folder: (variable: String, path: String)
+    /// Its vendor's own installer for Windows: Noodle runs no other.
+    let installer: URL
+    let vendor: String
+    let guide: HarnessInstallationGuide
+}
+
 /// Installs a harness by running its vendor's own installer for Windows in PowerShell without a window, for the person
 /// only and never as administrator. What it installs is the person's, as one they installed themselves, and it counts as
-/// installed only once it answers its version.
+/// installed only once it answers its version. One already installed is updated the vendor's way instead, as the Mac's
+/// update instructions say, the same way and as hidden.
 // While Windows is Alpha. Before it leaves Alpha this becomes a managed download checked with Authenticode, as the Mac's
 // is checked: https://github.com/pdparchitect/noodle/issues/606
 @MainActor final class LocalHarnessInstaller: HarnessInstalling {
-    /// Each vendor's own installer for Windows, fixed here: Noodle runs no other.
-    private static let scripts: [HarnessProvider: URL] = [
-        .claudeCode: URL(string: "https://claude.ai/install.ps1")!,
-        .codex: URL(string: "https://chatgpt.com/codex/install.ps1")!,
-    ]
-
-    /// What Install runs, as the person is shown it first.
-    static func command(_ provider: HarnessProvider) -> String? {
-        scripts[provider].map { "irm \($0.absoluteString) | iex" }
+    /// What Install, or Update for a harness installed at `path`, runs, as the person is shown it first.
+    static func command(_ provider: HarnessProvider, installedAt path: String?) -> String? {
+        if let path { return HarnessVersionPolicy.updateGuide(for: HarnessInstallation(provider: provider, executablePath: path)).command }
+        return LocalRuntime.harnesses.first { $0.provider == provider }.map { "irm \($0.installer.absoluteString) | iex" }
     }
+
+    typealias Run = @MainActor (_ program: URL, _ arguments: [String], _ environment: [String: String], _ command: String?)
+        async throws -> (status: Int32, output: String)
 
     /// Looks for the harnesses again once one is installed, answering where each now is.
     private let rescan: @MainActor () -> [HarnessProvider: String]
+    private let elevated: Bool
+    private let run: Run
 
-    init(rescan: @escaping @MainActor () -> [HarnessProvider: String]) { self.rescan = rescan }
+    /// `run` runs the command in PowerShell, as HarnessCommand does unless a test stands in for it.
+    init(rescan: @escaping @MainActor () -> [HarnessProvider: String], elevated: Bool = LocalHarnessInstaller.isElevated,
+         run: Run? = nil) {
+        self.rescan = rescan
+        self.elevated = elevated
+        self.run = run ?? { try await HarnessCommand.run($0, $1, environment: $2, installerCommand: $3) }
+    }
 
     func manages(_ installation: HarnessInstallation) -> Bool { false }
     func remove(_ provider: HarnessProvider) throws {}
@@ -310,9 +440,12 @@ import WinUI
     func remove(_ provider: HarnessProvider, version: String) throws {}
 
     func install(_ provider: HarnessProvider, progress: @escaping @MainActor (HarnessDownloadProgress) -> Void) async throws {
-        guard let command = Self.command(provider) else { throw HarnessSetupError("Noodle cannot install \(provider.displayName) on Windows.") }
-        guard !Self.isElevated else {
-            throw HarnessSetupError("Noodle is running as administrator, and installs \(provider.displayName) only for you. Open Noodle normally and try again.")
+        let installed = rescan()[provider]
+        guard let command = Self.command(provider, installedAt: installed) else {
+            throw HarnessSetupError("Noodle cannot install \(provider.displayName) on Windows.")
+        }
+        guard !elevated else {
+            throw HarnessSetupError("Noodle is running as administrator, and \(installed == nil ? "installs" : "updates") \(provider.displayName) only for you. Open Noodle normally and try again.")
         }
         progress(HarnessDownloadProgress(phase: .installing, completedBytes: 0, totalBytes: 0))
         let system = ProcessInfo.processInfo.environment["SystemRoot"] ?? #"C:\Windows"#
@@ -320,22 +453,31 @@ import WinUI
         var environment = ProcessInfo.processInfo.environment
         // Codex's installer asks nothing then.
         environment["CODEX_NON_INTERACTIVE"] = "1"
-        let ran = try await HarnessCommand.run(powerShell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                                                            "-Command"],
-                                               environment: environment, installerCommand: command)
+        if let installed {
+            // The harness's own command, as `claude update`, is found where the harness is, even off the PATH.
+            let key = environment.keys.first { $0.uppercased() == "PATH" } ?? "PATH"
+            let folder = installed[..<(installed.lastIndex { $0 == "\\" || $0 == "/" } ?? installed.startIndex)]
+            environment[key] = String(folder) + ";" + (environment[key] ?? "")
+        }
+        let ran = try await run(powerShell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"],
+                                environment, command)
         // Before returning, so the controller's own check once this ends finds the new harness and reads its sign-in:
         // the cards update by themselves, with no Check Again.
         let found = rescan()
         guard ran.status == 0 else {
             if Self.asksForAdministrator(ran.output) {
-                throw HarnessSetupError("\(provider.displayName)’s installer wants administrator rights, so Noodle stopped it. Install it yourself with the Installation Guide.")
+                throw HarnessSetupError(installed == nil
+                    ? "\(provider.displayName)’s installer wants administrator rights, so Noodle stopped it. Install it yourself with the Installation Guide."
+                    : "\(provider.displayName)’s update wants administrator rights, so Noodle stopped it.")
             }
             let said = ran.output.split(whereSeparator: \.isNewline).suffix(3).joined(separator: " ")
-            throw HarnessSetupError("\(provider.displayName) was not installed. \(said)")
+            throw HarnessSetupError("\(provider.displayName) was not \(installed == nil ? "installed" : "updated"). \(said)")
         }
         guard let program = found[provider] else {
             throw HarnessSetupError("\(provider.displayName)’s installer finished, but Noodle cannot find \(provider.displayName).")
         }
+        // An update is checked as every harness is once it changes: the card's version line says how it went.
+        guard installed == nil else { return }
         // The same version probe the Mac makes, off the main thread as it waits for the harness.
         let probing = environment
         let report = await Task.detached {
@@ -353,7 +495,7 @@ import WinUI
     }
 
     /// Whether Noodle itself runs as administrator, when an installer it starts would too.
-    private static var isElevated: Bool {
+    nonisolated static var isElevated: Bool {
         var token: HANDLE?
         guard OpenProcessToken(GetCurrentProcess(), DWORD(TOKEN_QUERY), &token), let token else { return false }
         defer { CloseHandle(token) }
