@@ -2,11 +2,27 @@ import Foundation
 #if canImport(FoundationXML)
 import FoundationXML
 #endif
+import HubLink
 import Testing
 @testable import NoodleWindowsApp
 
 @MainActor
 struct LocalRuntimeTests {
+    /// A 2 by 2 JPEG.
+    private static let jpeg = [
+        "/9j/4AAQSkZJRgABAQAASABIAAD/4QBMRXhpZgAATU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKACAAQA",
+        "AAABAAAAAqADAAQAAAABAAAAAgAAAAD/7QA4UGhvdG9zaG9wIDMuMAA4QklNBAQAAAAAAAA4QklNBCUAAAAAABDUHYzZjwCyBOmA",
+        "CZjs+EJ+/8AAEQgAAgACAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQE",
+        "AAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldY",
+        "WVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk",
+        "5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMR",
+        "BAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdo",
+        "aWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz",
+        "9PX29/j5+v/bAEMAAgICAgICAwICAwUDAwMFBgUFBQUGCAYGBgYGCAoICAgICAgKCgoKCgoKCgwMDAwMDA4ODg4ODw8PDw8PDw8P",
+        "D//bAEMBAgICBAQEBwQEBxALCQsQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEP/dAAQA",
+        "Af/aAAwDAQACEQMRAD8A/Iv/AISDX/8AoJXP/f5/8aP+Eg1//oJXP/f5/wDGseiv6oP7UP/Z",
+    ].joined()
+
     /// A runtime in a folder of its own, with a stand-in Messenger, which each bot's workspace gets a copy of.
     private func runtime(in folder: URL) throws -> LocalRuntime {
         let messenger = folder.appendingPathComponent("NoodleWindowsMessenger.exe")
@@ -109,5 +125,36 @@ struct LocalRuntimeTests {
         let hint = try #require(ancestry.ancestors["SignInHint"])
         #expect(!hint.contains("General") && !hint.contains("HarnessTab"))
         #expect(hint == ancestry.ancestors["Problem"])
+    }
+
+    /// A picture chosen for a conversation on this PC becomes its background through the workspace store, as a Mac keeps
+    /// one, and devices and the pane see it; a gradient chosen next replaces it and removes the picture. The picture is a
+    /// JPEG, as BackgroundPicture makes every picture before it is kept.
+    @Test func aPictureBecomesALocalConversationsBackground() async throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: folder) }
+        let runtime = try runtime(in: folder)
+        let conversation = try runtime.repository.createAgent(named: "Ada").conversation.id
+        let ada = try #require(runtime.bots.first { $0.conversationID == conversation })
+        let jpeg = try #require(Data(base64Encoded: Self.jpeg))
+        let chosen = folder.appendingPathComponent("wallpaper.jpg")
+        try jpeg.write(to: chosen)
+
+        try await runtime.apply(.picture(chosen), to: .bot(ada))
+
+        let kept = try #require(runtime.backgroundPicture(of: conversation))
+        #expect(try Data(contentsOf: kept) == jpeg)
+        #expect(runtime.bots.first { $0.id == ada.id }?.background?.media != nil)
+        #expect(StoreSource(folder: folder, runtime: runtime).chat(conversation.uuidString)?.background == ShownBackground(picture: kept))
+        let edited = try #require(runtime.bots.first { $0.id == ada.id })
+        #expect(BackgroundChoice(.bot(edited), on: runtime) == .kept(kept))
+
+        try await runtime.apply(.preset(.ocean), to: .bot(edited))
+
+        #expect(runtime.hub.background(of: conversation) == LinkBackground(preset: "ocean"))
+        #expect(!manager.fileExists(atPath: kept.path))
+        #expect(StoreSource(folder: folder, runtime: runtime).chat(conversation.uuidString)?.background == ShownBackground(preset: .ocean))
     }
 }

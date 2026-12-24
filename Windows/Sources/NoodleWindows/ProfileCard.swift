@@ -122,12 +122,12 @@ import WinUI
             line("Members", chats.members(of: group).map { group.draft.leadID == $0.id ? "\($0.draft.name) (lead)" : $0.draft.name }
                 .joined(separator: ", "))
             if chats.mutesGroups { addNotifications(group, on: chats, to: card) }
-            action("Edit…") { [self] in _ = await GroupEditor.run(group, in: [CreationPlace(name: chats.keptOn, chats: chats)], over: root) }
+            action("Edit…") { [self] in _ = await GroupEditor.run(group, in: [CreationPlace(name: chats.keptOn, chats: chats)], over: root, pickPicture: pickPicture) }
             if let export { action("Export…") { export(group.id) } }
             action("Delete Group") { [self] in await delete(group, on: chats) }
         }
         if let work {
-            action("Change Background…") { await work.changeBackground(for: subject) }
+            action("Change Background…") { [pickPicture] in await work.changeBackground(for: subject, pickPicture: pickPicture) }
         }
         actions.visibility = actions.children.size > 0 ? .visible : .collapsed
         return card
@@ -222,11 +222,11 @@ import WinUI
         }
         menu.items.append(MenuFlyoutSeparator())
         if let group = subject.thread.group {
-            add("Edit Group…") { [root] in _ = await GroupEditor.run(group, in: [CreationPlace(name: chats.keptOn, chats: chats)], over: root) }
+            add("Edit Group…") { [root, pickPicture] in _ = await GroupEditor.run(group, in: [CreationPlace(name: chats.keptOn, chats: chats)], over: root, pickPicture: pickPicture) }
         } else if let bot = subject.thread.bot, bot.owner == nil {
             add("Edit Bot…") { [root, pickPicture] in _ = await BotEditor.run(bot, in: [CreationPlace(name: chats.keptOn, chats: chats)], over: root, pickPicture: pickPicture) }
         }
-        if let work { add("Change Background…") { await work.changeBackground(for: subject) } }
+        if let work { add("Change Background…") { [pickPicture] in await work.changeBackground(for: subject, pickPicture: pickPicture) } }
         guard let bot = subject.thread.bot, bot.owner == nil else { return }
         menu.items.append(MenuFlyoutSeparator())
         if bot.phase == .ready { add("Organize") { try await chats.organize(bot) } }

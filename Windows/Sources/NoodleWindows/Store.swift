@@ -174,7 +174,7 @@ import NoodleRuntime
                              unavailable: store.composerUnavailableReason(for: conversation), messages: Array(messages), hasEarlier: first > 0,
                              isWorking: working.contains(conversation.id), canStop: working.contains(conversation.id))
         chat.pause = runtime?.pause(of: conversation.id)
-        chat.background = runtime?.hub.background(of: conversation.id).preset
+        chat.background = runtime.flatMap { ShownBackground($0.hub.background(of: conversation.id), picture: $0.backgroundPicture(of: conversation.id)) }
         return chat
     }
 

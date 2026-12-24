@@ -16,6 +16,9 @@ import WinUI
     /// The lead list's bots after None, as last filled.
     private var leads: [LinkBot] = []
     private var leadID: UUID?
+    /// The conversation's background, set once the group is saved.
+    private let background: BackgroundRow
+    private let root: UIElement
 
     /// Set while an editor is open.
     private static var isOpen = false
@@ -25,16 +28,19 @@ import WinUI
 
     /// Opens the editor for `group` in its one place, or for a new group in any of `places`; nothing while one is
     /// already open, as for New Group asked for twice. Returns the group as it was saved and where.
-    static func run(_ group: LinkGroup?, in places: [CreationPlace], over root: UIElement) async -> (group: LinkGroup, place: CreationPlace)? {
+    static func run(_ group: LinkGroup?, in places: [CreationPlace], over root: UIElement,
+                    pickPicture: @escaping () async -> URL?) async -> (group: LinkGroup, place: CreationPlace)? {
         guard !isOpen, !places.isEmpty else { return nil }
         isOpen = true
         defer { isOpen = false }
-        return await GroupEditor(group, in: places, over: root).run()
+        return await GroupEditor(group, in: places, over: root, pickPicture: pickPicture).run()
     }
 
-    private init(_ group: LinkGroup?, in places: [CreationPlace], over root: UIElement) {
+    private init(_ group: LinkGroup?, in places: [CreationPlace], over root: UIElement, pickPicture: @escaping () async -> URL?) {
         self.places = places
         self.group = group
+        self.root = root
+        background = BackgroundRow(group.map { BackgroundChoice(.group($0), on: places[0].chats) } ?? .none, pickPicture: pickPicture)
         // The first place with a bot to put in it, this PC first.
         place = places.firstIndex { !$0.chats.bots.isEmpty } ?? 0
         leadID = group?.draft.leadID
@@ -48,6 +54,7 @@ import WinUI
         about = Xaml.find(dialog, "About")
         lead = Xaml.find(dialog, "Lead")
         problem = Xaml.find(dialog, "Problem")
+        (Xaml.find(dialog, "BackgroundSlot") as Grid).children.append(background.button)
         name.text = group?.draft.name ?? ""
         about.text = group?.draft.publicDescription ?? ""
         let location: ComboBox = Xaml.find(dialog, "Location")
@@ -113,6 +120,7 @@ import WinUI
     }
 
     private func run() async -> (group: LinkGroup, place: CreationPlace)? {
+        defer { background.chooser.finish() }
         while await Dialog.show(dialog) == .primary {
             let chats = places[place].chats
             var draft = group?.draft ?? LinkGroupDraft(name: "", botIDs: [])
@@ -123,9 +131,12 @@ import WinUI
             do {
                 if let group {
                     try await chats.updateGroup(group, to: draft)
+                    await background.apply(to: .group(group), on: chats, over: root)
                     return chats.groups.first { $0.id == group.id }.map { ($0, places[place]) }
                 }
-                return (try await chats.createGroup(draft), places[place])
+                let made = try await chats.createGroup(draft)
+                await background.apply(to: .group(made), on: chats, over: root)
+                return (made, places[place])
             } catch {
                 problem.text = error.localizedDescription
                 problem.visibility = .visible
@@ -157,6 +168,7 @@ import WinUI
                 <TextBlock Text="The lead hears your messages first and can add or remove bots." TextWrapping="Wrap"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}"/>
               </StackPanel>
+              <Grid x:Name="BackgroundSlot"/>
               <TextBlock x:Name="Problem" TextWrapping="Wrap" Visibility="Collapsed"
                          Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
             </StackPanel>

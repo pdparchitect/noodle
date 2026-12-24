@@ -482,28 +482,20 @@ import WinUI
         }
     }
 
-    /// Change Background…: one of Noodle's gradients behind the conversation, or none, for every device.
-    func changeBackground(for subject: ProfileCard.Subject) async {
-        let current = subject.thread.background?.preset
-        let dialog = dialog("Change Background", primary: "Save", close: "Cancel", content: """
-
-              <ComboBox x:Name="Preset" Header="Background" MinWidth="220"/>
-        """)
-        let box: ComboBox = Xaml.find(dialog, "Preset")
-        let presets = ConversationBackgroundPreset.allCases
-        box.items.append("None")
-        for preset in presets { box.items.append(preset.name) }
-        box.selectedIndex = Int32(presets.firstIndex { $0.rawValue == current }.map { $0 + 1 } ?? 0)
+    /// Change Background…: a gradient, a picture or none behind the conversation, for every device, as the Mac's background
+    /// sheet chooses it.
+    func changeBackground(for subject: ProfileCard.Subject, pickPicture: @escaping () async -> URL?) async {
+        let chats = subject.actions
+        let initial = BackgroundChoice(subject.thread, on: chats)
+        let dialog = dialog("Change Background", primary: "Save", close: "Cancel", content: "")
+        let chooser = BackgroundChooser(initial, pickPicture: pickPicture)
+        defer { chooser.finish() }
+        (Xaml.find(dialog, "Body") as StackPanel).children.insertAt(0, chooser.panel)
+        dialog.isPrimaryButtonEnabled = false
+        chooser.changed = { [weak dialog, weak chooser] in dialog?.isPrimaryButtonEnabled = chooser?.choice != initial }
         while await Dialog.show(dialog) == .primary {
-            let index = Int(box.selectedIndex)
             do {
-                let preset = index > 0 ? presets[index - 1].rawValue : nil
-                if let runtime = subject.actions as? LocalRuntime {
-                    let choice = LinkBackgroundChoice(conversationID: subject.thread.conversationID, preset: preset)
-                    _ = try runtime.hub.setBackground(choice, for: runtime.owner)
-                } else if let hubs {
-                    try await hubs.setBackground(preset: preset, in: subject.chat)
-                }
+                try await chats.apply(chooser.choice, to: subject.thread)
                 return
             } catch {
                 fail(dialog, error)

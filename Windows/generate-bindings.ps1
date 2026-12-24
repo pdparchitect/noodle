@@ -64,6 +64,13 @@ $Include = @(
     "Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer"
     "Microsoft.UI.Xaml.Media.MicaBackdrop"
     "Microsoft.UI.Xaml.Markup.XamlReader"
+    "Microsoft.UI.Xaml.Controls.GridView"
+    "Windows.Storage.StorageFile"
+    "Windows.Storage.StorageFolder"
+    "Windows.Graphics.Imaging.BitmapDecoder"
+    "Windows.Graphics.Imaging.BitmapEncoder"
+    "Windows.Graphics.Imaging.BitmapTransform"
+    "Windows.Graphics.Imaging.SoftwareBitmap"
 )
 
 New-Item -ItemType Directory -Force $Packages | Out-Null

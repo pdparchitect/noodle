@@ -264,7 +264,7 @@ import WinUI
         case .newGroup:
             guard GroupEditor.canStart(in: places) else { return }
             Task { @MainActor in
-                guard let made = await GroupEditor.run(nil, in: places, over: root) else { return }
+                guard let made = await GroupEditor.run(nil, in: places, over: root, pickPicture: { [window] in await Self.pickPicture(for: window) }) else { return }
                 open(.group(made.group), in: made.place)
             }
         case .searchConversations:
@@ -443,7 +443,7 @@ import WinUI
                     let path = file.withUnsafeFileSystemRepresentation { $0.map { String(cString: $0) } } ?? file.path
                     _ = ShellExecuteW(nil, "open".wide, "explorer.exe".wide, "/select,\"\(path)\"".wide, nil, SW_SHOWNORMAL)
                 case .useAsBackground:
-                    try await hubs?.useAsBackground(attachment, in: id)
+                    try await useAsBackground(attachment, in: id)
                 case .useAsIcon:
                     try await hubs?.useAsIcon(attachment, in: id)
                 }
@@ -451,6 +451,28 @@ import WinUI
                 await Dialog.tell("That didn't work", error.localizedDescription, over: root)
             }
         }
+    }
+
+    /// Use as Background: the picture becomes its own conversation's background, on this PC or its Hub, once the person
+    /// agrees, as the Mac asks first.
+    private func useAsBackground(_ attachment: ShownAttachment, in id: String) async throws {
+        let place: (chats: any ConversationEditing, thread: HubThread)?
+        if DesktopSource.isLocal(id) {
+            let runtime = local.runtime, conversation = Foundation.UUID(uuidString: id)
+            if let bot = runtime?.bots.first(where: { $0.conversationID == conversation }) {
+                place = runtime.map { ($0, .bot(bot)) }
+            } else {
+                place = runtime.flatMap { runtime in runtime.groups.first { $0.id == conversation }.map { (runtime, .group($0)) } }
+            }
+        } else {
+            place = hubs?.row(id).map { ($0.chats, $0.thread) }
+        }
+        guard let (chats, thread) = place else { return }
+        guard await Dialog.ask("Use as Background?", "Replace the background for \(thread.name) with this image?",
+                               confirm: "Use as Background", over: root) == .primary else { return }
+        let picture = try await BackgroundPicture.prepare(try await source.file(of: attachment, in: id))
+        defer { BackgroundPicture.discard(picture) }
+        try await chats.setBackground(file: picture, for: thread)
     }
 
     /// A file saved where the person chooses, under its own name unless they change it.

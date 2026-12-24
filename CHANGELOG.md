@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- On Windows, conversations have backgrounds as on the Mac, drawn the Windows way: one of Noodle’s gradients or a picture behind the messages, under a light or dark wash with each message on an acrylic card so words stay clear. Choose one under Conversation Background in New Bot, Edit Bot, New Group and Edit Group, or with Change Background…, which now also takes a picture; right-click a picture in a conversation on this PC or a Hub for Use as Background. Hub conversations show their pictures too.
+
 ### Changed
 
 - On Windows, New Bot and its settings look and work as on the Mac: the harness also says where the bot runs, this PC or a joined Hub, with no separate Location step; the editor has General and Harness tabs, a suggested name and an icon picker under the bot’s picture. New Group chooses where it is made inside its editor, and waits for a bot. The sidebar has a full-width search box with one Create button beside it, Harness settings keep Check Again at the bottom, and Let my devices reach this PC lines up with the other Hub settings.

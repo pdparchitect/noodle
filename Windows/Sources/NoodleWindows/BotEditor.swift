@@ -67,6 +67,9 @@ import WinUI
     private let pickPicture: () async -> URL?
     /// Set while lists are refilled, when their selection changes are the editor's own.
     private var filling = false
+    /// The conversation's background, set once the bot is saved, as the Mac's sheet does.
+    private let background: BackgroundRow
+    private let root: UIElement
 
     /// Set while an editor is open.
     private static var isOpen = false
@@ -86,6 +89,8 @@ import WinUI
         self.places = places
         self.bot = bot
         self.pickPicture = pickPicture
+        self.root = root
+        background = BackgroundRow(bot.map { BackgroundChoice(.bot($0), on: places[0].chats) } ?? .none, pickPicture: pickPicture)
         let lists = places.map { $0.chats.harnesses(keeping: bot?.draft) }
         harnesses = lists
         let rows = Self.harnessRows(zip(places, lists).map { ($0.name, $1) })
@@ -147,6 +152,7 @@ import WinUI
             (Xaml.find(dialog, "AnotherName") as Grid).children.append(another)
             another.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.anotherName() } }
         }
+        (Xaml.find(dialog, "BackgroundSlot") as Grid).children.append(background.button)
         name.text = draft.name
         about.text = draft.publicDescription
         backstory.text = draft.backstory
@@ -174,6 +180,7 @@ import WinUI
     /// Shows the form until it is saved or cancelled; a save refused says why and keeps the form open.
     private func run() async -> (bot: LinkBot, place: CreationPlace)? {
         let chats = { [self] in places[place].chats }
+        defer { background.chooser.finish() }
         while await Dialog.show(dialog) == .primary {
             draft.name = name.text.trimmingCharacters(in: .whitespacesAndNewlines)
             draft.publicDescription = about.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -181,9 +188,12 @@ import WinUI
             do {
                 if let bot {
                     try await chats().update(bot, to: draft)
+                    await background.apply(to: .bot(bot), on: chats(), over: root)
                     return chats().bots.first { $0.id == bot.id }.map { ($0, places[place]) }
                 }
-                return (try await chats().create(draft), places[place])
+                let made = try await chats().create(draft)
+                await background.apply(to: .bot(made), on: chats(), over: root)
+                return (made, places[place])
             } catch {
                 problem.text = error.localizedDescription
                 problem.visibility = .visible
@@ -445,8 +455,9 @@ import WinUI
               <Grid MinHeight="252">
                 <StackPanel x:Name="General" Spacing="12">
                   <TextBox x:Name="About" Header="Description" PlaceholderText="What this bot does" TextWrapping="Wrap"/>
-                  <TextBox x:Name="Backstory" Header="Backstory" AcceptsReturn="True" TextWrapping="Wrap" Height="164"
+                  <TextBox x:Name="Backstory" Header="Backstory" AcceptsReturn="True" TextWrapping="Wrap" Height="132"
                            PlaceholderText="How this bot should work and what it should know"/>
+                  <Grid x:Name="BackgroundSlot"/>
                 </StackPanel>
                 <StackPanel x:Name="HarnessTab" Spacing="12" Visibility="Collapsed">
                   <ComboBox x:Name="Harness" Header="Harness" HorizontalAlignment="Stretch"/>

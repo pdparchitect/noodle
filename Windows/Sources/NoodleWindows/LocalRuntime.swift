@@ -297,6 +297,27 @@ extension LocalRuntime: ConversationEditing {
     func updateGroup(_ group: LinkGroup, to draft: LinkGroupDraft) async throws {
         _ = try hub.updateGroup(group.id, with: draft, for: owner)
     }
+
+    func setBackground(preset: String?, for thread: HubThread) async throws {
+        _ = try hub.setBackground(LinkBackgroundChoice(conversationID: thread.conversationID, preset: preset), for: owner)
+    }
+
+    /// Kept as the Mac keeps a picture it chose, through the workspace store; the Hub then tells every device.
+    func setBackground(file: URL, for thread: HubThread) async throws {
+        try repository.setBackground(conversationID: thread.conversationID, imageData: Data(contentsOf: file))
+        hub.checkForChanges()
+    }
+
+    func backgroundPicture(of thread: HubThread) -> URL? { backgroundPicture(of: thread.conversationID) }
+
+    /// A still picture's file in the conversation's folder; a video or shader made on a Mac is not drawn here.
+    func backgroundPicture(of conversationID: Foundation.UUID) -> URL? {
+        guard let background = try? repository.loadBackground(conversationID: conversationID),
+              (background.mediaKind ?? .image) == .image,
+              let url = repository.backgroundImageURL(background, conversationID: conversationID),
+              FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url
+    }
 }
 
 // MARK: Pinning, archiving, export and import

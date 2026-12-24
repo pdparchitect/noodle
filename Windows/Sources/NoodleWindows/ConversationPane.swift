@@ -55,25 +55,22 @@ import WinUI
     let root: Grid
     /// Asks the person for files to attach, with the window's own picker.
     var pickFiles: (() async -> [URL])?
-    /// The gradient drawn behind the conversation, by name.
-    private var backgroundShown: String?
+    /// What is drawn behind the conversation, as last shown.
+    private var backgroundShown: ShownBackground?
 
-    /// One of Noodle's gradients behind the conversation, as NoodleWallpaperCore draws it, faded so words stay clear.
-    private func showBackground(_ name: String?) {
-        guard name != backgroundShown else { return }
-        backgroundShown = name
+    /// The background behind the conversation, under a wash of the window's colour, with each message on a card over it.
+    /// Showing one or none redraws the rows, which only wear cards over one: says whether they need drawing again.
+    @discardableResult private func showBackground(_ background: ShownBackground?) -> Bool {
+        guard background != backgroundShown else { return false }
+        let carded = (background != nil) != (backgroundShown != nil)
+        backgroundShown = background
         let backdrop: Grid = Xaml.find(root, "Backdrop")
         backdrop.children.clear()
-        guard let name, let preset = ConversationBackgroundPreset(rawValue: name) else { return }
-        let colours = preset.stops.map { String(format: "#%02X%02X%02X", Int($0.red * 255), Int($0.green * 255), Int($0.blue * 255)) }
-        let stops = colours.enumerated().map { #"<GradientStop Color="\#($0.element)" Offset="\#(Double($0.offset) / Double(max(1, colours.count - 1)))"/>"# }
-        backdrop.children.append(Xaml.load("""
-        <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
-          <Grid.Background>
-            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">\(stops.joined())</LinearGradientBrush>
-          </Grid.Background>
-        </Grid>
-        """) as! UIElement)
+        if let background { backdrop.children.append(BackgroundArt.element(background)) }
+        guard carded, !rows.isEmpty else { return false }
+        rows = []
+        messages.items.clear()
+        return true
     }
 
     /// What the person chose for a file in a message: forwarding it, saving it, showing it, or using a picture.
@@ -343,7 +340,7 @@ import WinUI
             status.visibility = .collapsed
         }
         working.visibility = chat.isWorking ? .visible : .collapsed
-        showBackground(chat.background)
+        let restyled = showBackground(chat.background)
         if let unreachable = chat.unreachable {
             (Xaml.find(root, "BannerTitle") as TextBlock).text = unreachable.title
             (Xaml.find(root, "BannerAdvice") as TextBlock).text = unreachable.advice.map { "• " + $0 }.joined(separator: "\n")
@@ -363,8 +360,8 @@ import WinUI
             offerMentions()
         }
         updateSendState()
-        guard isNew || before?.messages != chat.messages || before?.hasEarlier != chat.hasEarlier else { return }
-        let follows = isNew || followsNext || (followingLatest && isAtEnd)
+        guard isNew || restyled || before?.messages != chat.messages || before?.hasEarlier != chat.hasEarlier else { return }
+        let follows = isNew || followsNext || (followingLatest && (isAtEnd || restyled))
         followsNext = false
         if isNew {
             rows = []
@@ -456,9 +453,9 @@ import WinUI
     private func element(for row: Row, in id: String) -> UIElement {
         switch row {
         case .earlier: return earlierMessages(in: id)
-        case .caption(_, let text): return notice(text)
+        case .caption(_, let text): return carded(notice(text), notice: true)
         case .message(let message):
-            let item = message.isNotice ? notice(message.body) : self.row(for: message, in: id)
+            let item = message.isNotice ? carded(notice(message.body), notice: true) : carded(self.row(for: message, in: id), notice: false)
             guard message.id == highlighted else { return item }
             let wrapper = Xaml.load("""
             <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
@@ -469,6 +466,10 @@ import WinUI
             wrapper.children.append(item)
             return wrapper
         }
+    }
+
+    private func carded(_ item: UIElement, notice: Bool) -> UIElement {
+        backgroundShown == nil ? item : BackgroundArt.card(item, notice: notice)
     }
 
     /// Scroll even if this conversation was already selected. Cancel a pending jump when the
@@ -922,7 +923,7 @@ import WinUI
         add("Forward…", .forward)
         add("Save As…", .saveAs)
         add("Show in Folder", .showInFolder)
-        if attachment.isPicture && !DesktopSource.isLocal(id) {
+        if attachment.isPicture {
             menu.items.append(MenuFlyoutSeparator())
             add("Use as Background", .useAsBackground)
             if shown?.isOwnBot == true { add("Use as Icon", .useAsIcon) }
@@ -949,7 +950,7 @@ import WinUI
         <RowDefinition Height="*"/>
         <RowDefinition Height="Auto"/>
       </Grid.RowDefinitions>
-      <Grid x:Name="Backdrop" Grid.RowSpan="3" Opacity="0.5"/>
+      <Grid x:Name="Backdrop" Grid.RowSpan="3"/>
       <Grid Padding="24,16,24,8" ColumnSpacing="12">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*"/>
