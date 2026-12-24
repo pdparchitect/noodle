@@ -33,15 +33,16 @@ enum HiddenConsole {
         defer { for (stream, handle) in streams { SetStdHandle(stream, handle) } }
         // Its console exists only once it has started running. A second at most, and not once it has ended, as a
         // policy may end it at once: then Noodle goes on without, and its programs' consoles show as before.
-        var attached = false
-        for _ in 0..<100 {
-            if AttachConsole(host.dwProcessId) { attached = true; break }
-            if WaitForSingleObject(host.hProcess, 0) == 0 { break }  // WAIT_OBJECT_0: it has ended
-            Sleep(10)
-        }
-        guard attached else {
-            NoodleApp.log.warning("Noodle could not attach to a console without a window (\(GetLastError())); console programs it starts will show a window")
-            return
+        // Timed by the clock: a hundred 10 ms sleeps take about two seconds, as Windows wakes a sleeper every 15.6 ms.
+        let deadline = GetTickCount64() + 1_000
+        var problem: DWORD = 0
+        while !AttachConsole(host.dwProcessId) {
+            problem = GetLastError()
+            // WAIT_OBJECT_0: it has ended. Otherwise this waits 10 ms, or until it ends.
+            guard WaitForSingleObject(host.hProcess, 10) != 0, GetTickCount64() < deadline else {
+                NoodleApp.log.warning("Noodle could not attach to a console without a window (\(problem)); console programs it starts will show a window")
+                return
+            }
         }
         // Control-C or Control-Break sent to the console ends the programs in it, never Noodle.
         SetConsoleCtrlHandler({ _ in true }, true)
