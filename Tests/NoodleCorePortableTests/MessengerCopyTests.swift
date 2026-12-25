@@ -26,7 +26,7 @@ final class MessengerCopyTests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
-    private func copy() throws -> Bool {
+    private func copyMessenger() throws -> Bool {
         try repository.copyMessenger(from: program, into: files, of: bot.id)
     }
 
@@ -39,64 +39,64 @@ final class MessengerCopyTests: XCTestCase {
     }
 
     func testCopiesOnlyWhileNeitherTheProgramNorTheCopyChanged() throws {
-        _ = try copy()
+        _ = try copyMessenger()
         XCTAssertEqual(try copied(), "messenger 1")
-        XCTAssertFalse(try copy())
-        XCTAssertFalse(try copy())
+        XCTAssertFalse(try copyMessenger())
+        XCTAssertFalse(try copyMessenger())
     }
 
     func testCopiesAgainWhenTheProgramChangesKeepingItsSize() throws {
-        _ = try copy()
+        _ = try copyMessenger()
         try Data("messenger 2".utf8).write(to: program)
         try age(program.path)
-        XCTAssertTrue(try copy())
+        XCTAssertTrue(try copyMessenger())
         XCTAssertEqual(try copied(), "messenger 2")
-        XCTAssertFalse(try copy())
+        XCTAssertFalse(try copyMessenger())
     }
 
     func testCopiesAgainWhenOnlyTheProgramsDateChanges() throws {
-        _ = try copy()
+        _ = try copyMessenger()
         try age(program.path)
-        XCTAssertTrue(try copy())
-        XCTAssertFalse(try copy())
+        XCTAssertTrue(try copyMessenger())
+        XCTAssertFalse(try copyMessenger())
     }
 
     func testCopiesAgainWhenTheProgramsSizeChanges() throws {
-        _ = try copy()
+        _ = try copyMessenger()
         let date = try FileManager.default.attributesOfItem(atPath: program.path)[.modificationDate]
         try Data("messenger 10".utf8).write(to: program)
         try FileManager.default.setAttributes([.modificationDate: date as Any], ofItemAtPath: program.path)
-        XCTAssertTrue(try copy())
+        XCTAssertTrue(try copyMessenger())
         XCTAssertEqual(try copied(), "messenger 10")
     }
 
     func testRepairsACopyTheBotChanged() throws {
-        _ = try copy()
+        _ = try copyMessenger()
         try files.writeData(Data("changed".utf8), named: MessengerCLI.executableName)
-        XCTAssertTrue(try copy())
+        XCTAssertTrue(try copyMessenger())
         XCTAssertEqual(try copied(), "messenger 1")
     }
 
     func testRepairsACopyWhoseDateChanged() throws {
-        _ = try copy()
+        _ = try copyMessenger()
         let path = files.url.appendingPathComponent(MessengerCLI.executableName).path
         try age(path)
-        XCTAssertTrue(try copy())
+        XCTAssertTrue(try copyMessenger())
         XCTAssertEqual(try copied(), "messenger 1")
-        XCTAssertFalse(try copy())
+        XCTAssertFalse(try copyMessenger())
     }
 
     func testRepairsACopyTheBotDeleted() throws {
-        _ = try copy()
+        _ = try copyMessenger()
         files.remove(MessengerCLI.executableName)
-        XCTAssertTrue(try copy())
+        XCTAssertTrue(try copyMessenger())
         XCTAssertEqual(try copied(), "messenger 1")
     }
 
     func testCopiesWhenNothingRecordsTheLastCopy() throws {
-        _ = try copy()
+        _ = try copyMessenger()
         try FileManager.default.removeItem(at: repository.storage(for: bot.id).package.appendingPathComponent("messenger.stamp"))
-        XCTAssertTrue(try copy())
-        XCTAssertFalse(try copy())
+        XCTAssertTrue(try copyMessenger())
+        XCTAssertFalse(try copyMessenger())
     }
 }
