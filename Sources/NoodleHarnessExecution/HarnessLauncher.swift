@@ -136,6 +136,9 @@ public typealias PlatformHarnessLauncher = WindowsHarnessLauncher
 
     public init() {}
 
+    /// Whether it holds a child's handles, which it lets go once the child ends or is ended.
+    var holdsChild: Bool { handles != nil }
+
     public func run(_ plan: HarnessLaunchPlan, received: @escaping @MainActor (Data, Bool) -> Void,
                     closed: @escaping @MainActor () -> Void, exited: @escaping @MainActor (Int32) -> Void) throws -> Int32 {
         guard plan.sandbox != nil else { throw HarnessSetupError("\(plan.name) has no sandbox to run in.") }
@@ -176,11 +179,13 @@ public typealias PlatformHarnessLauncher = WindowsHarnessLauncher
             while readers.contains(where: { !$0.isDone }) && Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
             // Again until they end, as a reader may be about to begin another read.
             while !readers.map({ $0.stop() }).allSatisfy({ $0 }) { Thread.sleep(forTimeInterval: 0.02) }
-            sandbox_close(handles.job)
             sandbox_close(handles.process)
             sandbox_close_console(handles.console, handles.consoleInput)
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { exited(Int32(bitPattern: status)) }
+                MainActor.assumeIsolated {
+                    self.ended(handles)
+                    exited(Int32(bitPattern: status))
+                }
             }
         }.start()
         return Int32(bitPattern: child.identifier)
@@ -201,6 +206,17 @@ public typealias PlatformHarnessLauncher = WindowsHarnessLauncher
     public func terminate() { end(1) }
 
     public func kill() { end(137) }
+
+    /// Lets go of a child that ended. Its job is closed here, on the main thread, as end() runs, after the launcher let
+    /// go of it, so it is never ended once closed, when Windows may have given its handle to another bot's job. Its
+    /// input is closed unless end() closed it already.
+    private func ended(_ child: Handles) {
+        if let handles, handles.job == child.job {
+            self.handles = nil
+            writer.async { sandbox_close(handles.input) }
+        }
+        sandbox_close(child.job)
+    }
 
     private func end(_ code: UInt32) {
         guard let handles else { return }
