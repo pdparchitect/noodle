@@ -1,4 +1,5 @@
 import Foundation
+import NoodleCore
 import WinUI
 
 /// A bot's picture as the Mac draws it: its own image when it has one, otherwise its symbol on one of six gradients
@@ -90,7 +91,7 @@ enum BotAvatar {
         if FileManager.default.fileExists(atPath: file.path) { return file }
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try data.write(to: file, options: .atomic)
+            try AtomicFile.write(data, to: file)
             return file
         } catch {
             return nil

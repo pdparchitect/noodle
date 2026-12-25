@@ -185,7 +185,7 @@ public struct AlertWatch: Codable, Equatable, Sendable {
     }
 
     public func save(to file: URL) throws {
-        try JSONEncoder().encode(self).write(to: file, options: .atomic)
+        try AtomicFile.write(JSONEncoder().encode(self), to: file)
     }
 }
 

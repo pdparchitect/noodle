@@ -22,7 +22,7 @@ public struct AntigravitySessionState {
     public mutating func confirm(conversationID confirmedID: UUID) throws {
         guard confirmedID != conversationID else { return }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(Persisted(version: 1, conversationID: confirmedID)).write(to: url, options: .atomic)
+        try AtomicFile.write(JSONEncoder().encode(Persisted(version: 1, conversationID: confirmedID)), to: url)
         conversationID = confirmedID
     }
 }

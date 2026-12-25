@@ -4,6 +4,7 @@
 // followed. Permissions are reduced to the one distinction the engine makes: a mode with no group or other
 // bits (0600, 0700) gives a protected ACL for the owner, SYSTEM and Administrators alone; any other mode
 // leaves what the folder passes down.
+// A failing call sets errno and, where Windows gave one, its own code for GetLastError, which errno blurs.
 #ifndef C_WINDOWS_POSIX_H
 #define C_WINDOWS_POSIX_H
 #ifdef _WIN32

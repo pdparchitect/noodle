@@ -936,10 +936,10 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
         do {
             let directory = stateURL.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try JSONEncoder().encode(
+            try AtomicFile.write(JSONEncoder().encode(
                 PersistedState(version: Self.runtimeVersion, threadID: threadID, needsHistoryRecovery: needsHistoryRecovery,
                                bedrock: onBedrock)
-            ).write(to: stateURL, options: .atomic)
+            ), to: stateURL)
             return true
         } catch {
             fail("Could not save Codex thread: \(error.localizedDescription)")

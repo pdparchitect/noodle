@@ -18,7 +18,7 @@ public struct AgentTurnRecovery {
     public mutating func begin() throws {
         let next = Data(UUID().uuidString.utf8)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try next.write(to: url, options: .atomic)
+        try AtomicFile.write(next, to: url)
         token = next
     }
 
@@ -88,9 +88,9 @@ public struct HarnessHandoff {
                 try files.copyItem(at: carried, to: unfinished)
                 copiedMarker = carried
             }
-            try Data().write(to: HarnessHandoff(sessionStateURL: sessionState).url, options: .atomic)
+            try AtomicFile.write(Data(), to: HarnessHandoff(sessionStateURL: sessionState).url)
         }
-        try Data(name.utf8).write(to: inUse, options: .atomic)
+        try AtomicFile.write(Data(name.utf8), to: inUse)
         // The destination now owns the turn. Re-entering the old session also clears its stale marker.
         if let copiedMarker { try? files.removeItem(at: copiedMarker) }
     }

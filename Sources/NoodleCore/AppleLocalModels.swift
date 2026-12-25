@@ -144,7 +144,7 @@ public struct AppleLocalModelStore: Sendable {
                                    contextSize: context, byteCount: size, modelType: modelType,
                                    sourceRepository: sourceRepository)
         try Task.checkCancellation()
-        try JSONEncoder().encode(model).write(to: staging.appendingPathComponent(Self.metadata), options: .atomic)
+        try AtomicFile.write(JSONEncoder().encode(model), to: staging.appendingPathComponent(Self.metadata))
         try FileManager.default.moveItem(at: staging, to: folder(id: id))
         return model
     }

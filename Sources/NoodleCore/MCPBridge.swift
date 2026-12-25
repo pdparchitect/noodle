@@ -104,7 +104,11 @@ public enum MCPBridgeFiles {
         let data = try JSONEncoder().encode(value)
         // Atomic replacement replaces a link itself, never follows its target.
         // Readable while the Mac is locked, as This Mac as a Hub must read them for devices away.
+        #if canImport(Darwin)
         try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        #else
+        try AtomicFile.write(data, to: file)
+        #endif
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
     }
 
