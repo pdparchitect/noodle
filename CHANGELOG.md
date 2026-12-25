@@ -29,6 +29,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Noodle removes GitHub Copilot’s old unpacked versions, about 300 MB each, instead of keeping every one. The first bot to start on Copilot after Noodle opens does it, and keeps the newest two and the one it uses.
 - Choose Conversation with Context no longer opens by itself while you use ⌘ for other things. Two quick shortcuts, such as ⌘C then ⌘V, could count as tapping ⌘ twice when Noodle was busy, and two quick ⌘-clicks always did.
 - On Windows, saving a bot’s settings, a conversation, a background or other files Noodle keeps no longer fails now and then with “You don’t have permission” while a bot or another program starts: a program Noodle started meanwhile could hold the half-written file until it ended.
 - Approvals follow the space shown, as tasks do: a space lists only the calls held in its own conversations, where it listed every bot’s. A line under them, such as “2 more in other spaces”, counts the rest and shows All when clicked, so none is missed. All still lists every one.
