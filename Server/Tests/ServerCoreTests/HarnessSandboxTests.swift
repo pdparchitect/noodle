@@ -103,6 +103,7 @@ final class HarnessSandboxTests: XCTestCase {
         XCTAssertEqual(grok.environment["HOME"], home)
         XCTAssertEqual(grok.environment["GROK_HOME"], home + "/.grok")
         XCTAssertEqual(grok.environment["GROK_SANDBOX"], "off")
+        XCTAssertEqual(grok.environment["GROK_DISABLE_AUTOUPDATER"], "1")
         for (key, value) in GrokProtocol.environment { XCTAssertEqual(grok.environment[key], value, key) }
         XCTAssertEqual(grok.environment["DISABLE_TELEMETRY"], "1")
         XCTAssertEqual(try HarnessSandbox.command(provider: .grokBuild, workspace: workspace, sessionID: nil, resumeSession: false,

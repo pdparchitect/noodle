@@ -198,7 +198,7 @@ public struct HarnessProfileStore: Sendable {
     public func environment(_ profile: HarnessProfile) -> [String: String] {
         switch profile.provider {
         case .codex: ["CODEX_HOME": accountHome(profile).path]
-        case .grokBuild: ["GROK_HOME": accountHome(profile).path]
+        case .grokBuild: GrokProtocol.updatesOff.merging(["GROK_HOME": accountHome(profile).path]) { $1 }
         case .muse:
             // Muse otherwise keeps every login in one Keychain item per user. Its sessions, their index
             // and the sockets its processes find each other by are in the data folder, so each login
@@ -233,9 +233,11 @@ public struct HarnessProfileStore: Sendable {
     }
 
     /// `base` with this profile's folder taking the place of the user's. Copilot leaves out the person's GitHub tokens,
-    /// which would otherwise take the place of the profile's login; Windows names them in any case.
+    /// and Grok Build their xAI key, which would otherwise take the place of the profile's login; Windows names them in
+    /// any case.
     public func environment(_ profile: HarnessProfile, over base: [String: String]) -> [String: String] {
-        let base = profile.provider == .copilot ? base.filter { !CopilotLaunch.otherLogins.contains($0.key.uppercased()) } : base
+        let others: [String] = switch profile.provider { case .copilot: CopilotLaunch.otherLogins; case .grokBuild: GrokProtocol.otherLogins; default: [] }
+        let base = base.filter { !others.contains($0.key.uppercased()) }
         return base.merging(environment(profile)) { _, profile in profile }
     }
 

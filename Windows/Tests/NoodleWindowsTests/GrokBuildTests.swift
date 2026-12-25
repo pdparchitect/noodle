@@ -55,6 +55,7 @@ struct GrokBuildTests {
         #expect(command.arguments == ["agent", "--no-leader", "--model", "grok-build", "--reasoning-effort", "low", "stdio"])
         #expect(command.environment["GROK_SANDBOX"] == "off")
         #expect(command.environment["GROK_MEMORY"] == "0")
+        #expect(command.environment["GROK_DISABLE_AUTOUPDATER"] == "1")
         let home = HarnessSandbox.home(workspace: workspace)
         #expect(command.environment["GROK_HOME"] == home.appendingPathComponent(".grok").path)
         let windows = try RestrictedTokenSandbox().environment(provider: .grokBuild, workspace: workspace)

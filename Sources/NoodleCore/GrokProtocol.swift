@@ -6,7 +6,12 @@ public enum GrokProtocol {
     /// A bot remembers in its own memory.md, and works here: Grok's own memory, its cloud agents and its feedback
     /// tool, which sends to xAI, are off.
     public static let environment = ["GROK_MEMORY": "0", "GROK_CLOUD_AGENTS": "0",
-                                     "GROK_FEEDBACK_ENABLED": "0", "GROK_SEND_FEEDBACK_TOOL": "0"]
+                                     "GROK_FEEDBACK_ENABLED": "0", "GROK_SEND_FEEDBACK_TOOL": "0"].merging(updatesOff) { $1 }
+    /// Grok never updates itself while Noodle runs it, for a bot or to ask about a login: Noodle updates its own copy, and
+    /// Grok's own `grok update` updates the person's. Without a terminal it does not check anyway.
+    public static let updatesOff = ["GROK_DISABLE_AUTOUPDATER": "1"]
+    /// What Grok's documentation names as taking the place of the login it saved: an xAI key, or another auth file.
+    public static let otherLogins = ["XAI_API_KEY", "GROK_CODE_XAI_API_KEY", "GROK_AUTH", "GROK_AUTH_PATH"]
     /// A restricted bot already runs in Noodle's sandbox, where Grok's own, with its helper, cannot start.
     public static let sandboxOff = ["GROK_SANDBOX": "off"]
 

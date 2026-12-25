@@ -197,17 +197,25 @@ final class HarnessLoginInspectionTests: XCTestCase {
         #endif
     }
 
-    /// Grok Build keeps its login in auth.json in its folder, which GROK_HOME names: the copy holds that file, and Grok
-    /// is pointed at it.
-    func testAGrokBuildLoginIsAskedAboutAsACopy() throws {
-        let login = #"{"access_token":"a","refresh_token":"r"}"#
-        try write(login, to: "home/.grok/auth.json")
-        let copy = try XCTUnwrap(HarnessLoginInspection(provider: .grokBuild, loginHome: root.appendingPathComponent("home")))
-        defer { copy.discard() }
-        let folder = try XCTUnwrap(copy.environment["GROK_HOME"])
-        XCTAssertEqual(copy.environment["HOME"], copy.home.path)
-        XCTAssertEqual(copy.account.path, folder)
-        XCTAssertEqual(try String(contentsOfFile: folder + "/auth.json", encoding: .utf8), login)
+    /// Grok Build renews its login itself and locks auth.json while it does, so it is never asked about a copy, where a
+    /// renewal would be lost and the login left holding a spent refresh token.
+    func testThereIsNoCopyOfAGrokBuildLogin() throws {
+        try write(#"{"access_token":"a","refresh_token":"r"}"#, to: "home/.grok/auth.json")
+        XCTAssertNil(HarnessLoginInspection(provider: .grokBuild, loginHome: root.appendingPathComponent("home")))
+    }
+
+    /// An xAI key or another auth file in the person's environment takes the place of the login Grok Build saved: its
+    /// sign-in and its status check run without them, and without Grok updating itself. Other harnesses keep them.
+    func testGrokBuildIsAskedWithoutXAIsKeys() throws {
+        let profiles = HarnessProfileStore(root: root.appendingPathComponent("Workspace"))
+        let login = try profiles.defaultProfile(.grokBuild)
+        let person = ["XAI_API_KEY": "x", "grok_code_xai_api_key": "g", "GROK_AUTH": "a", "GROK_AUTH_PATH": "/elsewhere/auth.json",
+                      "PATH": "/usr/bin:/bin"]
+        let signIn = profiles.environment(login, over: person)
+        XCTAssertEqual(signIn.keys.filter { person[$0] != nil }, ["PATH"])
+        XCTAssertEqual(signIn["GROK_HOME"], profiles.accountHome(login).path)
+        XCTAssertEqual(signIn["GROK_DISABLE_AUTOUPDATER"], "1")
+        XCTAssertEqual(profiles.environment(try profiles.defaultProfile(.claudeCode), over: person)["XAI_API_KEY"], "x")
     }
 
     /// A bot's Grok Build is started as the Mac's Agent Host starts it, from arguments every host builds the same way.
@@ -220,35 +228,52 @@ final class HarnessLoginInspectionTests: XCTestCase {
     }
 
     #if !os(Windows)
-    /// Grok Build is asked whether its login works as the Mac's Agent Host asks it, over ACP on the copy: signed out, it
-    /// starts its own sign-in instead of answering, so silence is signed out. Without the harness, sign-in stays unknown.
-    @MainActor func testGrokBuildIsAskedAboutItsCopy() async throws {
-        try write(#"{"access_token":"a"}"#, to: "home/.grok/auth.json")
+    /// Grok Build is asked whether its login works as the Mac's Agent Host asks it, over ACP on the login itself, so what
+    /// it renews meanwhile stays: signed out, it starts its own sign-in instead of answering, so silence is signed out.
+    /// Without auth.json nobody is signed in, and Grok is not asked; without the harness, sign-in stays unknown.
+    @MainActor func testGrokBuildIsAskedOnItsOwnLoginWhichKeepsWhatItRenews() async throws {
+        let profiles = HarnessProfileStore(root: root.appendingPathComponent("Workspace"))
+        let login = try profiles.defaultProfile(.grokBuild)
+        let auth = profiles.accountHome(login).appendingPathComponent("auth.json")
+        try FileManager.default.createDirectory(at: profiles.accountHome(login), withIntermediateDirectories: true)
+        try Data(#"{"access_token":"old","refresh_token":"spent-by-renewing"}"#.utf8).write(to: auth)
+        let seen = root.appendingPathComponent("seen")
+        // A stand-in that renews the login it was pointed at while it answers, and says what it was run with.
         try write("""
         #!/bin/sh
+        env > '\(seen.path)'
         read request
         printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"_meta":{"modelState":{"currentModelId":"grok-build","availableModels":[{"modelId":"grok-build","name":"Grok Build"}]}}}}'
         read request
-        if [ "$1 $2 $3" = "agent --no-leader stdio" ] && [ -f "$GROK_HOME/auth.json" ] && [ "$GROK_HOME" != "$REAL_HOME/.grok" ]; then
+        if [ "$1 $2 $3" = "agent --no-leader stdio" ] && [ -f "$GROK_HOME/auth.json" ]; then
+          printf '%s' '{"access_token":"new","refresh_token":"next"}' > "$GROK_HOME/auth.json"
           printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{}}'
         fi
         read request
         """, to: "grok")
         let grok = root.appendingPathComponent("grok")
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: grok.path)
-        let home = root.appendingPathComponent("home")
-        let environment = ["HOME": home.path, "GROK_HOME": home.appendingPathComponent(".grok").path,
-                           "REAL_HOME": home.path, "PATH": "/usr/bin:/bin"]
-        let signedIn = await HarnessLoginReading.read(.grokBuild, loginHome: home, storageRoot: root, program: grok.path,
-                                                      environment: environment)
+        let environment = profiles.environment(login, over: ["XAI_API_KEY": "x", "PATH": "/usr/bin:/bin"])
+        let signedIn = await HarnessLoginReading.read(.grokBuild, loginHome: profiles.loginHome(login), storageRoot: root,
+                                                      program: grok.path, environment: environment)
         XCTAssertEqual(signedIn.signedIn, true)
-        let unknown = await HarnessLoginReading.read(.grokBuild, loginHome: home, storageRoot: root, program: nil, environment: environment)
-        XCTAssertNil(unknown.signedIn)
+        XCTAssertEqual(try String(contentsOf: auth, encoding: .utf8), #"{"access_token":"new","refresh_token":"next"}"#,
+                       "What Grok renewed is the login's")
+        let lines = try String(contentsOf: seen, encoding: .utf8).split(separator: "\n").map(String.init)
+        let child = Dictionary(lines.compactMap { line in line.firstIndex(of: "=").map { (String(line[..<$0]), String(line[line.index(after: $0)...])) } }) { a, _ in a }
+        XCTAssertEqual(child["GROK_HOME"], profiles.accountHome(login).path)
+        XCTAssertNil(child["XAI_API_KEY"])
+        XCTAssertEqual(child["GROK_DISABLE_AUTOUPDATER"], "1")
 
-        try FileManager.default.removeItem(at: home.appendingPathComponent(".grok/auth.json"))
-        let signedOut = await HarnessLoginReading.read(.grokBuild, loginHome: home, storageRoot: root, program: grok.path,
-                                                       environment: environment)
+        let unknown = await HarnessLoginReading.read(.grokBuild, loginHome: profiles.loginHome(login), storageRoot: root, program: nil,
+                                                     environment: environment)
+        XCTAssertNil(unknown.signedIn)
+        try FileManager.default.removeItem(at: auth)
+        try FileManager.default.removeItem(at: seen)
+        let signedOut = await HarnessLoginReading.read(.grokBuild, loginHome: profiles.loginHome(login), storageRoot: root,
+                                                       program: grok.path, environment: environment)
         XCTAssertEqual(signedOut.signedIn, false)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: seen.path), "Nobody signed in: Grok is not asked")
     }
     #endif
 }
