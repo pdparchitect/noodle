@@ -64,9 +64,11 @@ static int errno_from_win32(DWORD error) {
     }
 }
 
-static int fail_win32(DWORD error) { errno = errno_from_win32(error); return -1; }
+// Windows' own code stays readable with GetLastError, since errno gives several the same number.
+static int fail_win32(DWORD error) { errno = errno_from_win32(error); SetLastError(error); return -1; }
 
 static int fail_nt(NTSTATUS status) {
+    SetLastError(RtlNtStatusToDosError(status));
     switch (status) {
     case STATUS_FILE_IS_A_DIRECTORY: errno = EISDIR; return -1;
     case STATUS_NOT_A_DIRECTORY: errno = ENOTDIR; return -1;

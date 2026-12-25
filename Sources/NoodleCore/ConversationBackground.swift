@@ -54,7 +54,7 @@ extension WorkspaceRepository {
         let background = ConversationBackground(imageFilename: "\(UUID().uuidString.lowercased()).jpg")
         let url = backgroundImageURL(background, conversationID: conversationID)!
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try output.write(to: url, options: .atomic)
+        try AtomicFile.write(output, to: url)
         do { return try persistBackground(background, conversationID: conversationID, commit: commit) }
         catch { try? FileManager.default.removeItem(at: url); throw error }
     }
@@ -93,10 +93,10 @@ extension WorkspaceRepository {
         let previousData = FileManager.default.fileExists(atPath: metadata.path) ? try Data(contentsOf: metadata) : nil
         let previous = try previousData.map { try JSONDecoder().decode(ConversationBackground.self, from: $0) }
             ?? ConversationBackground()
-        try JSONEncoder().encode(background).write(to: metadata, options: .atomic)
+        try AtomicFile.write(JSONEncoder().encode(background), to: metadata)
         do { try commit() }
         catch {
-            if let previousData { try previousData.write(to: metadata, options: .atomic) }
+            if let previousData { try AtomicFile.write(previousData, to: metadata) }
             else { try FileManager.default.removeItem(at: metadata) }
             throw error
         }

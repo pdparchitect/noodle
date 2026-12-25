@@ -59,7 +59,7 @@ public struct SharedInbox: Sendable {
         try prepare()
         let url = rootURL.appendingPathComponent("destinations.json")
         let data = try JSONEncoder().encode(destinations)
-        if (try? Data(contentsOf: url)) != data { try data.write(to: url, options: .atomic) }
+        if (try? Data(contentsOf: url)) != data { try AtomicFile.write(data, to: url) }
     }
 
     public func loadDestinations() throws -> [ShareDestination] {
@@ -81,7 +81,7 @@ public struct SharedInbox: Sendable {
         }
         let draft = try draftDirectory(request.id)
         _ = try validatedFiles(request.filenames, in: draft)
-        try JSONEncoder().encode(request).write(to: draft.appendingPathComponent("request.json"), options: .atomic)
+        try AtomicFile.write(JSONEncoder().encode(request), to: draft.appendingPathComponent("request.json"))
         // Readers never see partially copied items or a half-written manifest.
         try FileManager.default.moveItem(at: draft, to: pendingDirectory(request.id))
     }

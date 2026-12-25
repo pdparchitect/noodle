@@ -122,7 +122,7 @@ public struct BotWidgetShelf: Sendable {
             let url = pictureURL(bot.id)
             if let image = bot.image {
                 guard (try? Data(contentsOf: url)) != image else { continue }
-                try image.write(to: url, options: .atomic)
+                try AtomicFile.write(image, to: url)
                 changed = true
             } else if manager.fileExists(atPath: url.path) {
                 try manager.removeItem(at: url)
@@ -131,7 +131,7 @@ public struct BotWidgetShelf: Sendable {
         }
         let data = try Self.encoder.encode(bots)
         if (try? Data(contentsOf: fileURL)) != data {
-            try data.write(to: fileURL, options: .atomic)
+            try AtomicFile.write(data, to: fileURL)
             changed = true
         }
         let kept = Set(bots.map { pictureURL($0.id).lastPathComponent })

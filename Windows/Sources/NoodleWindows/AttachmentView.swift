@@ -1,5 +1,6 @@
 import Foundation
 import HubWire
+import NoodleCore
 import WinSDK
 import WinUI
 
@@ -138,7 +139,7 @@ enum CardPicture {
         if FileManager.default.fileExists(atPath: file.path) { return file }
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try data.write(to: file, options: .atomic)
+            try AtomicFile.write(data, to: file)
             return file
         } catch {
             return nil

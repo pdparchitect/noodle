@@ -85,7 +85,7 @@ public final class TranscriptPositionStore {
     private func persist(_ updated: [UUID: TranscriptViewport]) throws {
         guard updated != positions else { return }
         try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(updated).write(to: fileURL, options: .atomic)
+        try AtomicFile.write(JSONEncoder().encode(updated), to: fileURL)
         positions = updated
     }
 }

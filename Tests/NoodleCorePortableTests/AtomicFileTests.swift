@@ -24,4 +24,15 @@ final class AtomicFileTests: XCTestCase {
         XCTAssertThrowsError(try AtomicFile.write(Data("three".utf8), to: taken))
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(), ["a.json", "taken"])
     }
+
+    #if !os(Windows)
+    /// A file replaced keeps its permissions, as with Foundation's atomic writes, which this stands in for.
+    func testAReplacedFileKeepsItsPermissions() throws {
+        let file = try folder().appendingPathComponent("login.json")
+        try AtomicFile.write(Data("one".utf8), to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o640], ofItemAtPath: file.path)
+        try AtomicFile.write(Data("two".utf8), to: file)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int, 0o640)
+    }
+    #endif
 }

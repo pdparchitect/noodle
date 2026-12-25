@@ -32,7 +32,7 @@ public struct ACPSessionState: Codable, Equatable {
     }
 
     public func save(to url: URL) throws {
-        try JSONEncoder().encode(self).write(to: url, options: .atomic)
+        try AtomicFile.write(JSONEncoder().encode(self), to: url)
     }
 
     /// Called only after confirmation and after the old runtime has stopped.

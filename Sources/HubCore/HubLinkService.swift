@@ -1330,9 +1330,9 @@ import ProductIdentity
 
     private func saveSettings() {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(Settings(manualAddress: manualAddress, opensRouterPort: opensRouterPort,
-                                                  uploadLimit: uploadLimit, name: customName, alternatePort: alternatePort))
-            .write(to: directory.appendingPathComponent("link.json"), options: .atomic)
+        try? AtomicFile.write(JSONEncoder().encode(Settings(manualAddress: manualAddress, opensRouterPort: opensRouterPort,
+                                                            uploadLimit: uploadLimit, name: customName, alternatePort: alternatePort)),
+                              to: directory.appendingPathComponent("link.json"))
     }
 }
 

@@ -28,7 +28,7 @@ public struct ClaudeSessionState {
     public mutating func confirm(sessionID confirmedID: UUID) throws {
         guard confirmedID == sessionID else { throw CocoaError(.coderInvalidValue) }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(Persisted(version: 1, sessionID: sessionID)).write(to: url, options: .atomic)
+        try AtomicFile.write(JSONEncoder().encode(Persisted(version: 1, sessionID: sessionID)), to: url)
         initialized = true
         shouldResume = true
     }

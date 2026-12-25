@@ -28,7 +28,7 @@ public struct HarnessLoginInspection: Sendable {
         let account = home.appendingPathComponent(folder, isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: account, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            try login.write(to: account.appendingPathComponent(name), options: .atomic)
+            try AtomicFile.write(login, to: account.appendingPathComponent(name))
             switch provider {
             case .claudeCode:
                 // Claude Code's settings say whose the login is: in its folder when pointed at one, as here, else

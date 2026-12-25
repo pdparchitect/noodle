@@ -876,7 +876,7 @@ public enum ClaudeLoginRefresh {
         oauth["expiresAt"] = Int((Date().timeIntervalSince1970 + 60) * 1000)
         payload["claudeAiOauth"] = oauth
         let file = account.appendingPathComponent(".credentials.json")
-        try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]).write(to: file, options: .atomic)
+        try AtomicFile.write(JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]), to: file)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
 
         var path = "/bin:/usr/sbin:/sbin"

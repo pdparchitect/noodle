@@ -286,11 +286,7 @@ public struct WorkspaceRepository: Sendable {
         do {
             let agentDirectory = layout.workspace
             try AgentConfiguration(agent: agent, backstory: backstory.trimmingCharacters(in: .whitespacesAndNewlines)).save(to: layout)
-            try "# Memory\n\n".write(
-                to: agentDirectory.appendingPathComponent("memory.md"),
-                atomically: true,
-                encoding: .utf8
-            )
+            try AtomicFile.write(Data("# Memory\n\n".utf8), to: agentDirectory.appendingPathComponent("memory.md"))
             try synchronizeAgentWorkspace(agent)
 
             let conversation = BotConversation(
@@ -493,7 +489,7 @@ public struct WorkspaceRepository: Sendable {
             .map { String(format: "%02x", $0) }.joined()
         let previous = try? String(contentsOf: url, encoding: .utf8)
         guard previous != digest else { return false }
-        try Data(digest.utf8).write(to: url, options: .atomic)
+        try AtomicFile.write(Data(digest.utf8), to: url)
         return hadSkills
     }
 
@@ -1433,10 +1429,7 @@ public struct WorkspaceRepository: Sendable {
         )
         let directory = attachmentsDirectory(conversationID: conversationID)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try data.write(
-            to: directory.appendingPathComponent(attachment.storedFilename),
-            options: .atomic
-        )
+        try AtomicFile.write(data, to: directory.appendingPathComponent(attachment.storedFilename))
         try finishAttachmentImport(attachment)
         return attachment
     }
@@ -1500,7 +1493,7 @@ public struct WorkspaceRepository: Sendable {
                 mediaType: current.mediaType, byteCount: Int64(content.count),
                 createdAt: current.createdAt, annotation: annotation)
             let file = attachmentFileURL(updated)
-            try content.write(to: file, options: .atomic)
+            try AtomicFile.write(content, to: file)
             do {
                 try write(updated, to: attachmentsDirectory(conversationID: current.conversationID)
                     .appendingPathComponent("\(updated.id.uuidString.lowercased()).json"))

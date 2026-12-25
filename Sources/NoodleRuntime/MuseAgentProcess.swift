@@ -408,10 +408,10 @@ public final class MuseAgentProcess: AgentRuntimeProcess {
     }
     private func saveState() throws {
         guard let sessionID else { return }
-        try JSONEncoder().encode(State(sessionID: sessionID, workspaceRoot: workspaceURL.path, modelIdentifier: configuration.modelIdentifier,
+        try AtomicFile.write(JSONEncoder().encode(State(sessionID: sessionID, workspaceRoot: workspaceURL.path, modelIdentifier: configuration.modelIdentifier,
             modelRecorded: true, previousSessionIDs: previousSessionIDs,
             projectionRecoveryAttempted: projectionRecoveryAttempted,
-            needsHistoryRecovery: needsHistoryRecovery)).write(to: stateURL, options: .atomic)
+            needsHistoryRecovery: needsHistoryRecovery)), to: stateURL)
     }
     private func recoverModelContext() {
         steeringTimeout?.cancel()

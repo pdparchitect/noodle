@@ -256,7 +256,7 @@ public struct ImageModelStore: Sendable {
         let model = ImageModel(id: downloadable.id, name: downloadable.name, summary: downloadable.summary,
                                repository: downloadable.repository, steps: downloadable.steps, guidance: downloadable.guidance,
                                size: downloadable.size, byteCount: downloadable.byteCount)
-        try JSONEncoder().encode(model).write(to: staging.appendingPathComponent(Self.metadata), options: .atomic)
+        try AtomicFile.write(JSONEncoder().encode(model), to: staging.appendingPathComponent(Self.metadata))
         // Another settings window may have finished the same download.
         if let existing = try? self.model(id: downloadable.id) { return existing }
         try FileManager.default.moveItem(at: staging, to: folder(id: downloadable.id))

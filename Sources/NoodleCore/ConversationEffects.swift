@@ -155,8 +155,7 @@ extension WorkspaceRepository {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys]
-        try encoder.encode(queue).write(
-            to: conversationDirectory(id: id).appendingPathComponent("effects.json"), options: .atomic)
+        try AtomicFile.write(encoder.encode(queue), to: conversationDirectory(id: id).appendingPathComponent("effects.json"))
     }
 }
 

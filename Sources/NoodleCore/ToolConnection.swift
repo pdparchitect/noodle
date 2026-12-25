@@ -338,7 +338,7 @@ public struct ToolConnectionRegistry: Codable, Equatable, Sendable {
         }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
-        try JSONEncoder().encode(next).write(to: folder.appendingPathComponent("connections.json"), options: .atomic)
+        try AtomicFile.write(JSONEncoder().encode(next), to: folder.appendingPathComponent("connections.json"))
         self = next
     }
 

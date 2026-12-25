@@ -1022,7 +1022,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         let part = uploads.appendingPathComponent("\(id.uuidString).part")
         if offset == 0 {
             clearAbandonedUploads()
-            FileManager.default.createFile(atPath: part.path, contents: nil)
+            try AtomicFile.write(Data(), to: part)
         }
         let size = ((try? FileManager.default.attributesOfItem(atPath: part.path))?[.size] as? NSNumber)?.intValue ?? -1
         guard size == offset, offset + data.count <= byteCount else {
@@ -1118,7 +1118,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         if let data = try? Data(contentsOf: kept) { return data }
         guard let data = await makePreview?(repository.attachmentFileURL(attachment), attachment.mediaType, size) else { return nil }
         try? FileManager.default.createDirectory(at: kept.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: kept, options: .atomic)
+        try? AtomicFile.write(data, to: kept)
         return data
     }
 
@@ -2048,7 +2048,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
 
     private func saveReadMarks() throws {
         try FileManager.default.createDirectory(at: readMarksURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(readMarks).write(to: readMarksURL, options: .atomic)
+        try AtomicFile.write(JSONEncoder().encode(readMarks), to: readMarksURL)
     }
 
     /// Pins or unpins one of the user's conversations and tells their devices. Pinning again keeps its place.
@@ -2089,7 +2089,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     private func savePins() throws {
         guard let pinsURL else { return }
         try FileManager.default.createDirectory(at: pinsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(pins).write(to: pinsURL, options: .atomic)
+        try AtomicFile.write(JSONEncoder().encode(pins), to: pinsURL)
     }
 
     /// Sets how one of the user's groups notifies them, `default` keeping their level for all groups, and tells
@@ -2198,7 +2198,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     private func saveNotifications() throws {
         guard let notificationsURL else { return }
         try FileManager.default.createDirectory(at: notificationsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(notifications).write(to: notificationsURL, options: .atomic)
+        try AtomicFile.write(JSONEncoder().encode(notifications), to: notificationsURL)
     }
 
     /// Drops how far deleted conversations were read, whether they were pinned and how they notified.

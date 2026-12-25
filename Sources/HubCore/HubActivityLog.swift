@@ -1,4 +1,5 @@
 import Foundation
+import NoodleCore
 import Observation
 import ProductIdentity
 
@@ -102,7 +103,7 @@ public struct HubActor: Sendable {
     private func rewrite() {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let lines = entries.compactMap { try? Self.encoder.encode($0) }
-        try? Data(lines.map { $0 + Data("\n".utf8) }.joined()).write(to: url, options: .atomic)
+        try? AtomicFile.write(Data(lines.map { $0 + Data("\n".utf8) }.joined()), to: url)
     }
 
     private static let encoder: JSONEncoder = {
