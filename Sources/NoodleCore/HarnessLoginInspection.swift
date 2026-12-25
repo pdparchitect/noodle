@@ -73,10 +73,14 @@ public struct HarnessLoginInspection: Sendable {
     }
 
     /// Removes the copy. A copy that held the refresh token and was renewed gives the renewal back to the login, whose
-    /// refresh token it spent, unless the login changed meanwhile, as with a new sign-in.
+    /// refresh token it spent, unless the login changed meanwhile, as with a new sign-in. Only a complete login goes
+    /// back, one that holds a refresh token: Codex is ended at once when asked, and a write it was cut off in would
+    /// otherwise replace a login that works.
     public func discard() {
         if let login, let renewed = try? Data(contentsOf: account.appendingPathComponent(login.file.lastPathComponent)),
            renewed != login.copied,
+           let tokens = (try? JSONSerialization.jsonObject(with: renewed) as? [String: Any])?["tokens"] as? [String: Any],
+           (tokens["refresh_token"] as? String)?.isEmpty == false,
            (try? Data(contentsOf: login.file)) == login.copied {
             try? renewed.write(to: login.file, options: .atomic)
         }

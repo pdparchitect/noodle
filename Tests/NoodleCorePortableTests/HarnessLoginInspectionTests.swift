@@ -88,6 +88,35 @@ final class HarnessLoginInspectionTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("home/.codex/auth.json"), encoding: .utf8), login)
     }
 
+    /// A copy that is the Codex login as it is, as on Windows, gives what Codex renewed on it back to the login, but
+    /// only a complete login: Codex is ended at once when asked, and a renewal cut off mid-write, or one without a
+    /// refresh token, would replace the login with one that cannot sign in. A login whose refresh token is empty is the
+    /// login as it is on every host, which lets this run on all of them.
+    func testOnlyACompleteCodexRenewalGoesBackToTheLogin() throws {
+        let login = #"{"tokens":{"access_token":"old","refresh_token":"","id_token":"i"}}"#
+        let renewed = #"{"tokens":{"access_token":"new","refresh_token":"next","id_token":"i"}}"#
+        let cases: [(String, String)] = [
+            (String(renewed.prefix(40)), "cut off"),
+            (#"{"tokens":{"access_token":"new","id_token":"i"}}"#, "without a refresh token"),
+            (#"{"tokens":{"access_token":"new","refresh_token":"","id_token":"i"}}"#, "with an empty refresh token"),
+            (#"{"tokens":{"access_token":"new","refresh_token":null,"id_token":"i"}}"#, "with no refresh token"),
+            (#"["tokens"]"#, "not a login"),
+        ]
+        for (written, what) in cases {
+            try write(login, to: "home/.codex/auth.json")
+            let copy = try XCTUnwrap(HarnessLoginInspection(provider: .codex, loginHome: root.appendingPathComponent("home")))
+            try Data(written.utf8).write(to: copy.account.appendingPathComponent("auth.json"))
+            copy.discard()
+            XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("home/.codex/auth.json"), encoding: .utf8), login,
+                           "A renewal \(what) leaves the login alone")
+        }
+        let copy = try XCTUnwrap(HarnessLoginInspection(provider: .codex, loginHome: root.appendingPathComponent("home")))
+        try Data(renewed.utf8).write(to: copy.account.appendingPathComponent("auth.json"))
+        copy.discard()
+        XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("home/.codex/auth.json"), encoding: .utf8), renewed)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.home.path))
+    }
+
     func testThereIsNoCopyOfALoginNobodySignedInTo() throws {
         try FileManager.default.createDirectory(at: root.appendingPathComponent("home"), withIntermediateDirectories: true)
         XCTAssertNil(HarnessLoginInspection(provider: .claudeCode, loginHome: root.appendingPathComponent("home")))

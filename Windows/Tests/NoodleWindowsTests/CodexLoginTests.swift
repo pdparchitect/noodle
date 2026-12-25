@@ -47,7 +47,7 @@ struct CodexLoginTests {
         csc.arguments = ["/nologo", "/out:" + Self.native(program), Self.native(source)]
         csc.standardOutput = FileHandle.nullDevice
         try csc.run()
-        csc.waitUntilExit()
+        await csc.ended()
         #expect(csc.terminationStatus == 0)
 
         let profiles = HarnessProfileStore(root: folder.appendingPathComponent("Workspace", isDirectory: true))
