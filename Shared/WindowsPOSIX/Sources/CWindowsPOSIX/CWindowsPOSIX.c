@@ -30,6 +30,9 @@ NTSYSAPI NTSTATUS NTAPI NtSetInformationFile(HANDLE handle, PIO_STATUS_BLOCK io,
 // SetFileInformationByHandle refuses a rename relative to a folder handle.
 #define NOODLE_FILE_RENAME_INFORMATION ((FILE_INFORMATION_CLASS)10)
 #define NOODLE_FILE_RENAME_INFORMATION_EX ((FILE_INFORMATION_CLASS)65)
+#ifndef FILE_RENAME_FLAG_IGNORE_READONLY_ATTRIBUTE
+#define FILE_RENAME_FLAG_IGNORE_READONLY_ATTRIBUTE 0x00000040
+#endif
 
 // MARK: Errors
 
@@ -461,7 +464,9 @@ static int rename_item(int fromFolder, const char *from, int toFolder, const cha
     BOOL done = FALSE;
     DWORD error = ERROR_NOT_ENOUGH_MEMORY;
     if (information) {
-        information->Flags = FILE_RENAME_FLAG_POSIX_SEMANTICS | (replace ? FILE_RENAME_FLAG_REPLACE_IF_EXISTS : 0);
+        // As rename(2), which needs no write access to the file it replaces; Foundation's .atomic clears read-only too.
+        information->Flags = FILE_RENAME_FLAG_POSIX_SEMANTICS |
+                             (replace ? FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_IGNORE_READONLY_ATTRIBUTE : 0);
         information->RootDirectory = root;
         information->FileNameLength = nameBytes;
         memcpy(information->FileName, target, nameBytes);

@@ -26,7 +26,7 @@ public enum AtomicFile {
             let failure = temporary.path.withCString { from in
                 destination.path.withCString { to in noodle_renameat(AT_FDCWD, from, AT_FDCWD, to) == 0 ? nil : GetLastError() }
             }
-            if let failure { throw NSError(domain: "Windows", code: Int(failure), userInfo: [NSFilePathErrorKey: destination.path]) }
+            if let failure { throw saveFailure(failure, destination) }
             #else
             // A file replaced keeps its permissions, as with `.atomic`.
             var status = stat()
@@ -45,6 +45,28 @@ public enum AtomicFile {
     }
 }
 
-#if !os(Windows)
+#if os(Windows)
+/// Windows' code, kept, with its own words for it, such as “Couldn’t save “bot.json”: Access is denied.”
+private func saveFailure(_ code: DWORD, _ destination: URL) -> NSError {
+    var reason = "Windows error \(code)."
+    var text: LPWSTR?
+    let length = withUnsafeMutablePointer(to: &text) { place in
+        FormatMessageW(DWORD(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS),
+                       nil, code, 0, UnsafeMutableRawPointer(place).assumingMemoryBound(to: WCHAR.self), 0, nil)
+    }
+    if let text {
+        if length > 0 {
+            let words = String(decoding: UnsafeBufferPointer(start: text, count: Int(length)), as: UTF16.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !words.isEmpty { reason = words }
+        }
+        LocalFree(text)
+    }
+    return NSError(domain: "Windows", code: Int(code), userInfo: [
+        NSFilePathErrorKey: destination.path,
+        NSLocalizedDescriptionKey: "Couldn’t save “\(destination.lastPathComponent)”: \(reason)",
+    ])
+}
+#else
 private func renameFile(_ source: String, _ destination: String) -> Int32 { rename(source, destination) }
 #endif

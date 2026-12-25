@@ -1,6 +1,7 @@
 import Foundation
 import NoodleCore
 import Testing
+import WinSDK
 
 /// Files Noodle replaces are never held by the programs it starts meanwhile, such as bots or their tools.
 struct AtomicFileTests {
@@ -59,6 +60,25 @@ struct AtomicFileTests {
         let error = try #require(throws: (any Error).self) { try AtomicFile.write(Data("x".utf8), to: taken) } as NSError
         #expect(error.domain == "Windows")
         #expect(error.code == 5)
+        #expect(error.localizedDescription == "Couldn’t save “taken”: Access is denied.")
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["taken"])
+    }
+
+    /// A read-only file is replaced, and the new one is not read-only: as with Foundation's atomic write, which on
+    /// Windows clears the flag and retries. (Foundation's write itself is left out: programs that other tests start
+    /// hold its temporary file, the very thing AtomicFile avoids.)
+    @Test func aReadOnlyFileIsReplacedAsFoundationReplacesIt() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("settings.json")
+        try Data("old".utf8).write(to: file)
+        func attributes() -> DWORD { file.path.withCString(encodedAs: UTF16.self) { GetFileAttributesW($0) } }
+        #expect(file.path.withCString(encodedAs: UTF16.self) { SetFileAttributesW($0, attributes() | DWORD(FILE_ATTRIBUTE_READONLY)) })
+        // Should it fail, the folder can still be removed.
+        defer { _ = file.path.withCString(encodedAs: UTF16.self) { SetFileAttributesW($0, DWORD(FILE_ATTRIBUTE_NORMAL)) } }
+        try AtomicFile.write(Data("new".utf8), to: file)
+        #expect(try Data(contentsOf: file) == Data("new".utf8))
+        #expect(attributes() & DWORD(FILE_ATTRIBUTE_READONLY) == 0)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["settings.json"])
     }
 }
