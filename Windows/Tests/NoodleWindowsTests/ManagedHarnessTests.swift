@@ -153,21 +153,22 @@ struct ManagedHarnessTests {
 
     /// Removing Noodle's copy, or one version of it, moves its folder aside whole before deleting it, as replacing one
     /// does: Windows deletes no running program, so deleting in place would leave half a folder, the program and no tools.
-    @Test func removingACopyABotRunsTakesItAwayWhole() throws {
+    /// Right after the program starts, Windows can refuse the move for a moment; removal tries again, off the main actor.
+    @Test func removingACopyABotRunsTakesItAwayWhole() async throws {
         defer { cleanUp() }
         let older = try place(.codex, "0.170.0")
         let newer = try place(.codex, "0.180.0")
         let bot = try run(as: older)
         defer { if bot.isRunning { bot.terminate() } }
 
-        try store.remove(.codex, version: "0.170.0")
+        try await store.removeWhenFree(.codex, version: "0.170.0")
         #expect(!FileManager.default.fileExists(atPath: older.deletingLastPathComponent().deletingLastPathComponent().path))
         #expect(store.versions(.codex).map(\.text) == ["0.180.0"])
         #expect(bot.isRunning)
 
         let other = try run(as: newer)
         defer { if other.isRunning { other.terminate() } }
-        try ManagedHarnessInstaller(store: store).remove(.codex)
+        try await ManagedHarnessInstaller(store: store).remove(.codex)
         #expect(!FileManager.default.fileExists(atPath: store.folder(.codex).path))
         #expect(store.versions(.codex).isEmpty)
         #expect(other.isRunning)
@@ -324,7 +325,7 @@ struct ManagedHarnessTests {
         let found = await runtime.coordinator.rediscover(.claudeCode)
         #expect(found.executablePath == copy.path, "Bots start on the copy chosen.")
 
-        try installer.remove(.claudeCode)
+        try await installer.remove(.claudeCode)
         #expect(runtime.installation(.claudeCode).executablePath == own)
         #expect(!installer.isPreferred(.claudeCode))
     }

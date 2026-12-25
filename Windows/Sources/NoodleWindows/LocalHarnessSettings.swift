@@ -550,9 +550,9 @@ struct WindowsHarness {
     }
 
     func manages(_ installation: HarnessInstallation) -> Bool { managed.manages(installation) }
-    func remove(_ provider: HarnessProvider) throws { try managed.remove(provider) }
+    func remove(_ provider: HarnessProvider) async throws { try await managed.remove(provider) }
     func versions(_ provider: HarnessProvider) -> [String] { managed.versions(provider) }
-    func remove(_ provider: HarnessProvider, version: String) throws { try managed.remove(provider, version: version) }
+    func remove(_ provider: HarnessProvider, version: String) async throws { try await managed.remove(provider, version: version) }
     func isPreferred(_ provider: HarnessProvider) -> Bool { managed.isPreferred(provider) }
     func setPreferred(_ preferred: Bool, for provider: HarnessProvider) throws { try managed.setPreferred(preferred, for: provider) }
 

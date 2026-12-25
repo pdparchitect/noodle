@@ -7,10 +7,11 @@ import ProductIdentity
     func manages(_ installation: HarnessInstallation) -> Bool
     /// Downloads the vendor's current release and has the Agent Host publish it.
     func install(_ provider: HarnessProvider, progress: @escaping @MainActor (HarnessDownloadProgress) -> Void) async throws
-    func remove(_ provider: HarnessProvider) throws
+    /// Called on the main actor: one that waits, as Windows does for a copy a program was just started from, waits off it.
+    func remove(_ provider: HarnessProvider) async throws
     /// Installed versions, oldest first.
     func versions(_ provider: HarnessProvider) -> [String]
-    func remove(_ provider: HarnessProvider, version: String) throws
+    func remove(_ provider: HarnessProvider, version: String) async throws
     /// Whether the person chose Noodle's copy over their own installation.
     func isPreferred(_ provider: HarnessProvider) -> Bool
     func setPreferred(_ preferred: Bool, for provider: HarnessProvider) throws
@@ -429,7 +430,7 @@ public final class HarnessSetupController {
             let installed = installer.versions(id)
             if failure == nil, self.snapshots[id]?.version?.compatibilityIssue != nil, installed.count > 1, let newest = installed.last {
                 // An update Noodle cannot drive must not replace one it can. Do not fetch it again.
-                try? installer.remove(id, version: newest)
+                try? await installer.remove(id, version: newest)
                 self.rejectedVersions[id.rawValue] = newest
                 await self.refreshAfterChange(id, runtime: runtime)
                 guard self.installs[id] == token else { return }
@@ -455,9 +456,9 @@ public final class HarnessSetupController {
                               then done: @escaping @MainActor (Bool) -> Void = { _ in }) {
         guard operations[id] == nil, let installer else { return done(false) }
         guard let hold else {
-            var failure: String?
-            do { try installer.remove(id) } catch { failure = error.localizedDescription }
             Task {
+                var failure: String?
+                do { try await installer.remove(id) } catch { failure = error.localizedDescription }
                 await refreshAfterChange(id, runtime: runtime)
                 if let failure { errors[id] = failure }
                 done(failure == nil)
@@ -473,7 +474,7 @@ public final class HarnessSetupController {
             do {
                 release = try await hold()
                 try Task.checkCancellation()
-                try installer.remove(id)
+                try await installer.remove(id)
                 removed = true
             } catch {
                 if !(error is CancellationError), !Task.isCancelled { failure = error.localizedDescription }
