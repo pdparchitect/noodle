@@ -221,9 +221,10 @@ public struct HarnessProfileStore: Sendable {
              "XDG_STATE_HOME": loginHome(profile).appendingPathComponent(".local/state", isDirectory: true).path,
              "XDG_CACHE_HOME": loginHome(profile).appendingPathComponent(".cache", isDirectory: true).path]
         // Copilot keeps logins in the Keychain, out of reach from another home, where it uses this
-        // folder instead. Its package is unpacked once for every login, not into each home.
+        // folder instead. Its package is unpacked once for every login, not into each home. Its own
+        // setting names the folder too, where the home is not HOME, as on Windows.
         case .copilot:
-            CopilotLaunch.environment.merging(["HOME": loginHome(profile).path,
+            CopilotLaunch.environment.merging(["HOME": loginHome(profile).path, "COPILOT_HOME": accountHome(profile).path,
                 "COPILOT_CACHE_HOME": CopilotLaunch.cacheHome(root: directory.deletingLastPathComponent()).path]) { _, home in home }
         // Devin keeps its login, configuration and sessions in the home's XDG folders.
         case .devin: ["HOME": loginHome(profile).path]
@@ -231,9 +232,11 @@ public struct HarnessProfileStore: Sendable {
         }
     }
 
-    /// `base` with this profile's folder taking the place of the user's.
+    /// `base` with this profile's folder taking the place of the user's. Copilot leaves out the person's GitHub tokens,
+    /// which would otherwise take the place of the profile's login; Windows names them in any case.
     public func environment(_ profile: HarnessProfile, over base: [String: String]) -> [String: String] {
-        base.merging(environment(profile)) { _, profile in profile }
+        let base = profile.provider == .copilot ? base.filter { !CopilotLaunch.otherLogins.contains($0.key.uppercased()) } : base
+        return base.merging(environment(profile)) { _, profile in profile }
     }
 
     /// Where a restricted bot's copy of this profile's login comes from. Claude

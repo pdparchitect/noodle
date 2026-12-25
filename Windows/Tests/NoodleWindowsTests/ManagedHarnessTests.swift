@@ -100,12 +100,13 @@ struct ManagedHarnessTests {
         #expect(store.manages(.init(provider: .codex, executablePath: older.path.replacingOccurrences(of: "/", with: "\\").uppercased())))
         #expect(!store.manages(.init(provider: .codex, executablePath: #"C:\Users\Ada\AppData\Local\Programs\OpenAI\Codex\bin\codex.exe"#)))
         #expect(HarnessDistribution(.claudeCode)?.executablePath == "claude.exe")
-        #expect(HarnessDistribution(.copilot) == nil, "Windows installs only the harnesses it runs.")
+        #expect(HarnessDistribution(.copilot)?.executablePath == "copilot.exe")
+        #expect(HarnessDistribution(.grokBuild) == nil, "Windows installs only the harnesses it runs.")
     }
 
     /// Old versions go, but never one a bot still runs, nor the tools beside its executable: Windows deletes no running
     /// program, and would let its folder be moved away. It goes at a later prune, once nothing runs from it.
-    @Test func pruningLeavesARunningVersionWholeAndRemovesItLater() throws {
+    @Test func pruningLeavesARunningVersionWholeAndRemovesItLater() async throws {
         defer { cleanUp() }
         let running = try place(.codex, "0.170.0")
         for version in ["0.171.0", "0.180.0", "0.181.0"] { _ = try place(.codex, version) }
@@ -119,8 +120,8 @@ struct ManagedHarnessTests {
             .appendingPathComponent("codex-path/rg.exe").path))
 
         bot.terminate()
-        bot.waitUntilExit()
-        Thread.sleep(forTimeInterval: 0.5)
+        await bot.ended()
+        try await Task.sleep(for: .milliseconds(500))
         store.prune(.codex)
         #expect(store.versions(.codex).map(\.text) == ["0.180.0", "0.181.0"])
     }
@@ -152,21 +153,22 @@ struct ManagedHarnessTests {
 
     /// Removing Noodle's copy, or one version of it, moves its folder aside whole before deleting it, as replacing one
     /// does: Windows deletes no running program, so deleting in place would leave half a folder, the program and no tools.
-    @Test func removingACopyABotRunsTakesItAwayWhole() throws {
+    /// Right after the program starts, Windows can refuse the move for a moment; removal tries again, off the main actor.
+    @Test func removingACopyABotRunsTakesItAwayWhole() async throws {
         defer { cleanUp() }
         let older = try place(.codex, "0.170.0")
         let newer = try place(.codex, "0.180.0")
         let bot = try run(as: older)
         defer { if bot.isRunning { bot.terminate() } }
 
-        try store.remove(.codex, version: "0.170.0")
+        try await store.removeWhenFree(.codex, version: "0.170.0")
         #expect(!FileManager.default.fileExists(atPath: older.deletingLastPathComponent().deletingLastPathComponent().path))
         #expect(store.versions(.codex).map(\.text) == ["0.180.0"])
         #expect(bot.isRunning)
 
         let other = try run(as: newer)
         defer { if other.isRunning { other.terminate() } }
-        try ManagedHarnessInstaller(store: store).remove(.codex)
+        try await ManagedHarnessInstaller(store: store).remove(.codex)
         #expect(!FileManager.default.fileExists(atPath: store.folder(.codex).path))
         #expect(store.versions(.codex).isEmpty)
         #expect(other.isRunning)
@@ -200,7 +202,7 @@ struct ManagedHarnessTests {
         tar.arguments = ["-czf", archive.withUnsafeFileSystemRepresentation { String(cString: $0!) }, "-C",
                          source.withUnsafeFileSystemRepresentation { String(cString: $0!) }, "bin", "codex-resources"]
         try tar.run()
-        tar.waitUntilExit()
+        await tar.ended()
         #expect(tar.terminationStatus == 0)
         let digest = try HarnessDownloader.digest(archive, .sha256)
         func downloader(_ listed: String) -> HarnessDownloader {
@@ -323,7 +325,7 @@ struct ManagedHarnessTests {
         let found = await runtime.coordinator.rediscover(.claudeCode)
         #expect(found.executablePath == copy.path, "Bots start on the copy chosen.")
 
-        try installer.remove(.claudeCode)
+        try await installer.remove(.claudeCode)
         #expect(runtime.installation(.claudeCode).executablePath == own)
         #expect(!installer.isPreferred(.claudeCode))
     }
@@ -693,7 +695,7 @@ struct ManagedHarnessTests {
     }
 
     /// Install Manually… or Update that does not start leaves no vendor install waiting: the next install, such as an
-    /// automatic update of Noodle's copy, would otherwise run the vendor's script unasked. Copilot cannot be installed on
+    /// automatic update of Noodle's copy, would otherwise run the vendor's script unasked. Grok Build cannot be installed on
     /// Windows, so nothing starts and nothing runs.
     @Test func aVendorInstallThatDidNotStartIsForgotten() throws {
         defer { cleanUp() }
@@ -702,9 +704,9 @@ struct ManagedHarnessTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let runtime = try runtime(defaults: defaults)
 
-        runtime.installHarness(.copilot, byVendor: true)
+        runtime.installHarness(.grokBuild, byVendor: true)
 
-        #expect(runtime.harnessSetup.activity[.copilot] == nil)
+        #expect(runtime.harnessSetup.activity[.grokBuild] == nil)
         #expect(runtime.harnessInstaller.byVendor.isEmpty)
     }
 }

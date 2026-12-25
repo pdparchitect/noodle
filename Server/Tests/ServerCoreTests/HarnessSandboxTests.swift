@@ -92,6 +92,30 @@ final class HarnessSandboxTests: XCTestCase {
                                                         resumeSession: false, model: nil, effort: nil))
     }
 
+    /// Copilot runs as the Mac's Agent Host runs it: over ACP, without the account's session history or GitHub's own
+    /// servers, never updating itself, its login in the bot's private home, and its package, unpacked once outside the
+    /// sandbox, read where it is.
+    func testCopilotRunsAsOnAMac() throws {
+        let package = data.appendingPathComponent("Caches/copilot/pkg/linux-x64/1.0.129")
+        let copilot = try HarnessSandbox.command(provider: .copilot, workspace: workspace, sessionID: UUID(), resumeSession: true,
+                                                 model: "gpt-5", effort: nil, package: package)
+        let home = workspace.appendingPathComponent(".noodle/home").path
+        XCTAssertEqual(copilot.arguments, ["--acp", "--sync-session=off", "--disable-builtin-mcps"])
+        XCTAssertEqual(copilot.environment["HOME"], home)
+        XCTAssertEqual(copilot.environment["COPILOT_HOME"], home + "/.copilot")
+        XCTAssertEqual(copilot.environment["COPILOT_AUTO_UPDATE"], "false")
+        XCTAssertEqual(copilot.environment["COPILOT_CLI_DIST_DIR"], package.path)
+        XCTAssertEqual(copilot.environment["COPILOT_TELEMETRY_DISABLED"], "true")
+        XCTAssertThrowsError(try HarnessSandbox.command(provider: .copilot, workspace: workspace, sessionID: nil, resumeSession: false,
+                                                        model: nil, effort: "high"), "Copilot takes no effort.")
+
+        let program = URL(fileURLWithPath: "/opt/copilot/copilot")
+        let arguments = try HarnessSandbox().arguments(policy: HarnessSandbox.policy(workspace: workspace, program: program, package: package),
+                                                       program: program, command: copilot.arguments, environment: copilot.environment)
+        XCTAssertTrue(mounts("--ro-bind", in: arguments).contains(package.path))
+        XCTAssertFalse(mounts("--bind", in: arguments).contains(package.path), "No bot may change what another runs.")
+    }
+
     /// Both harnesses are told not to report usage or errors back to their makers.
     func testEachHarnessRunsWithItsReportingOff() throws {
         let claude = try HarnessSandbox.command(provider: .claudeCode, workspace: workspace, sessionID: UUID(),

@@ -17,7 +17,11 @@ public enum HarnessProfileSignIn {
             }
             return ["login", "--device-auth"]
         default:
-            throw HarnessSetupError("Only Claude Code and Codex support this sign-in.")
+            // A code to enter on the vendor's page, as the Mac's Agent Host signs in.
+            guard let arguments = HarnessProfileLogin.arguments(provider) else {
+                throw HarnessSetupError("\(provider.displayName) does not support this sign-in.")
+            }
+            return arguments
         }
     }
 }

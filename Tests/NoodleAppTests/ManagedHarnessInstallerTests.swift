@@ -64,9 +64,9 @@ private final class PublishingHost: AgentHostServiceFixture {
         XCTAssertTrue(installer.isPreferred(.claudeCode))
         try await installer.install(.claudeCode) { _ in XCTFail("Installed version should be reused") }
         XCTAssertEqual(publications, 1)
-        try installer.remove(.claudeCode, version: "1.2.3")
+        try await installer.remove(.claudeCode, version: "1.2.3")
         XCTAssertEqual(installer.versions(.claudeCode), [])
-        try installer.remove(.claudeCode)
+        try await installer.remove(.claudeCode)
         XCTAssertFalse(installer.isPreferred(.claudeCode))
     }
 

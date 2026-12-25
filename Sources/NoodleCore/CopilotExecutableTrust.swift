@@ -11,8 +11,15 @@ public enum CopilotExecutableTrust {
         return url
     }
 
+    /// The publisher GitHub signs copilot.exe as, in the certificate's CN and O, for x64 and ARM64 alike.
+    static let windowsPublisher = "GitHub, Inc."
+
     public static func verifySignature(_ url: URL) throws {
+        #if os(Windows)
+        try HarnessSignatureVerification.verifyAuthenticode(url, publisher: windowsPublisher, signatureName: "Copilot’s GitHub signature")
+        #else
         let rule = "anchor apple generic and identifier \"copilot\" and certificate leaf[subject.OU] = \"VEKTX9H2N7\""
         try HarnessSignatureVerification.verify(url, requirement: rule, signatureName: "Copilot’s GitHub signature")
+        #endif
     }
 }

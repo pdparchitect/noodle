@@ -30,12 +30,14 @@ public struct HarnessSandbox: Sendable {
                                    "ld.so.conf.d", "mime.types"]
 
     /// What a bot's harness may reach on the server: its workspace, its package, the harness's installation and
-    /// the server's own folder, for its messenger. The person's shared folders and the silo's egress are for later;
-    /// every backend renders them already.
-    public static func policy(workspace: URL, program: URL, messenger: URL? = HarnessSandbox.messenger) -> HarnessSandboxPolicy {
+    /// the server's own folder, for its messenger, and `package`, code the harness runs from outside its own file,
+    /// as Copilot's unpacked package. The person's shared folders and the silo's egress are for later; every backend
+    /// renders them already.
+    public static func policy(workspace: URL, program: URL, messenger: URL? = HarnessSandbox.messenger,
+                              package: URL? = nil) -> HarnessSandboxPolicy {
         HarnessSandboxPolicy(workspace: workspace,
                              readable: [AgentStorageLayout(workspace: workspace).package.path, installation(of: program).path]
-                                + (messenger.map { [$0.deletingLastPathComponent().path] } ?? []),
+                                + (messenger.map { [$0.deletingLastPathComponent().path] } ?? []) + (package.map { [$0.path] } ?? []),
                              executable: program.path)
     }
 
@@ -123,9 +125,10 @@ public struct HarnessSandbox: Sendable {
     /// The bot's private home, where its harness keeps settings and its login.
     public static func home(workspace: URL) -> URL { workspace.appendingPathComponent(".noodle/home", isDirectory: true) }
 
-    /// What runs for `provider`: its fixed arguments and its whole environment.
+    /// What runs for `provider`: its fixed arguments and its whole environment. `package` is Copilot's package,
+    /// unpacked once for every bot.
     public static func command(provider: HarnessProvider, workspace: URL, sessionID: UUID?, resumeSession: Bool,
-                        model: String?, effort: String?,
+                        model: String?, effort: String?, package: URL? = nil,
                         inherited: [String: String] = ProcessInfo.processInfo.environment) throws -> (arguments: [String], environment: [String: String]) {
         let home = home(workspace: workspace)
         let temporary = workspace.appendingPathComponent(".noodle/tmp", isDirectory: true)
@@ -149,9 +152,29 @@ public struct HarnessSandbox: Sendable {
         case .codex:
             environment["CODEX_HOME"] = home.appendingPathComponent(HarnessProvider.codex.accountFolder!).path
             return (CodexLaunch.appServerArguments(), environment)
+        case .copilot:
+            // As the Mac's Agent Host runs it. The model is chosen in the session, where Copilot refuses one its plan
+            // does not offer.
+            guard effort == nil, model.map(FxProtocol.validIdentifier) ?? true else {
+                throw HarnessSetupError("Copilot takes no effort, and this model name is not one it uses.")
+            }
+            environment["COPILOT_HOME"] = home.appendingPathComponent(HarnessProvider.copilot.accountFolder!).path
+            environment.merge(CopilotLaunch.environment) { _, fixed in fixed }
+            if let package { environment["COPILOT_CLI_DIST_DIR"] = package.path }
+            return (CopilotLaunch.arguments, environment)
         default:
-            throw HarnessSetupError("noodled runs only Claude Code and Codex.")
+            throw HarnessSetupError("\(provider.displayName) does not run in this sandbox.")
         }
+    }
+
+    /// Copilot's package, unpacked from `program` once for every bot into the caches of the storage at `root`, outside
+    /// any bot's reach, as on a Mac: a bot reads it in place of unpacking its own copy of about 300 MB. Nil for other
+    /// harnesses. `run` starts the unpacking.
+    static func package(provider: HarnessProvider, program: URL, root: URL, environment: [String: String],
+                        run: (Process) throws -> Void) throws -> URL? {
+        guard provider == .copilot else { return nil }
+        return try CopilotLaunch.package(executable: program, cacheHome: CopilotLaunch.cacheHome(root: root), environment: environment,
+                                         run: run)
     }
 
     /// Where a bot's commands are looked for. On a Mac, where Noodle's own restricted bots look: the developer

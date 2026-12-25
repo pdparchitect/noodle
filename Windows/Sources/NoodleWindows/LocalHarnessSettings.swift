@@ -473,6 +473,18 @@ import WinUI
             return try await CodexSetupProvider(codexHome: profiles.accountHome(login.profile), environment: login.environment)
                 .signIn(for: installation, onChallenge: onChallenge)
         }
+        if HarnessProfileLogin.arguments(provider) != nil {
+            // A code to enter on the vendor's page, shown on the card as soon as the harness prints it, as the Mac's
+            // Agent Host shows it. The harness ends once the person has entered it there.
+            var shown = false
+            let ran = try await HarnessCommand.run(URL(fileURLWithPath: program), arguments, environment: login.environment) { [provider] text in
+                guard !shown, let challenge = HarnessProfileLogin.challenge(provider: provider, text: text) else { return }
+                shown = true
+                onChallenge(challenge)
+            }
+            guard ran.status == 0 else { throw HarnessSetupError("\(provider.displayName) sign-in did not complete.") }
+            return try await status(for: installation)
+        }
         // Claude Code opens the browser and ends once the person has signed in there.
         try Task.checkCancellation()
         let attempt = Foundation.UUID()
@@ -492,8 +504,8 @@ struct WindowsHarness {
     let program: String
     /// The folder its installer puts it in: an environment variable's folder, and the path under it.
     let folder: (variable: String, path: String)
-    /// Its vendor's own installer for Windows: Noodle runs no other.
-    let installer: URL
+    /// Its vendor's own installer for Windows, where it has one: Noodle runs no other.
+    let installer: URL?
     let vendor: String
     let guide: HarnessInstallationGuide
 }
@@ -507,7 +519,7 @@ struct WindowsHarness {
     /// What Install Manually…, or Update for a harness installed at `path`, runs, as the person is shown it first.
     static func command(_ provider: HarnessProvider, installedAt path: String?) -> String? {
         if let path { return HarnessVersionPolicy.updateGuide(for: HarnessInstallation(provider: provider, executablePath: path)).command }
-        return LocalRuntime.harnesses.first { $0.provider == provider }.map { "irm \($0.installer.absoluteString) | iex" }
+        return LocalRuntime.harnesses.first { $0.provider == provider }?.installer.map { "irm \($0.absoluteString) | iex" }
     }
 
     typealias Run = @MainActor (_ program: URL, _ arguments: [String], _ environment: [String: String], _ command: String?)
@@ -538,9 +550,9 @@ struct WindowsHarness {
     }
 
     func manages(_ installation: HarnessInstallation) -> Bool { managed.manages(installation) }
-    func remove(_ provider: HarnessProvider) throws { try managed.remove(provider) }
+    func remove(_ provider: HarnessProvider) async throws { try await managed.remove(provider) }
     func versions(_ provider: HarnessProvider) -> [String] { managed.versions(provider) }
-    func remove(_ provider: HarnessProvider, version: String) throws { try managed.remove(provider, version: version) }
+    func remove(_ provider: HarnessProvider, version: String) async throws { try await managed.remove(provider, version: version) }
     func isPreferred(_ provider: HarnessProvider) -> Bool { managed.isPreferred(provider) }
     func setPreferred(_ preferred: Bool, for provider: HarnessProvider) throws { try managed.setPreferred(preferred, for: provider) }
 
@@ -620,9 +632,11 @@ struct WindowsHarness {
     }
 }
 
-/// Runs a harness command, such as its sign-in or its installer, to its end; cancelling stops it.
+/// Runs a harness command, such as its sign-in or its installer, to its end; cancelling stops it. `printed` is given all
+/// it has printed so far, up to 16 KB, each time it prints more, on the main thread.
 enum HarnessCommand {
-    static func run(_ program: URL, _ arguments: [String], environment: [String: String], installerCommand: String? = nil) async throws -> (status: Int32, output: String) {
+    @MainActor static func run(_ program: URL, _ arguments: [String], environment: [String: String], installerCommand: String? = nil,
+                    printed: (@MainActor (String) -> Void)? = nil) async throws -> (status: Int32, output: String) {
         let process = Process(), output = Pipe()
         process.executableURL = program
         process.arguments = arguments
@@ -640,9 +654,9 @@ enum HarnessCommand {
         let running = UncheckedProcess(process)
         try Task.checkCancellation()
         try process.run()
-        let job: InstallerJob?
+        let job: ProcessTree?
         do {
-            job = gate != nil ? try InstallerJob(process) : nil
+            job = gate != nil ? try ProcessTree(process) : nil
         } catch {
             try? gate?.fileHandleForWriting.close()
             if process.isRunning { process.terminate() }
@@ -657,7 +671,16 @@ enum HarnessCommand {
             let result: (Int32, String) = await withCheckedContinuation { continuation in
                 // Read before waiting: an answer larger than the pipe holds would otherwise keep it from ending.
                 Thread {
-                    let data = output.fileHandleForReading.readDataToEndOfFile()
+                    var data = Data()
+                    while true {
+                        let more = output.fileHandleForReading.availableData
+                        if more.isEmpty { break }
+                        data.append(more)
+                        if let printed {
+                            let text = String(decoding: data.prefix(16_384), as: UTF8.self)
+                            DispatchQueue.main.async { MainActor.assumeIsolated { printed(text) } }
+                        }
+                    }
                     running.process.waitUntilExit()
                     continuation.resume(returning: (running.process.terminationStatus, String(decoding: data, as: UTF8.self)))
                 }.start()
@@ -665,28 +688,9 @@ enum HarnessCommand {
             try Task.checkCancellation()
             return result
         } onCancel: {
-            if let job { job.stop() }
+            if let job { job.end() }
             else if running.process.isRunning { running.process.terminate() }
         }
-    }
-
-    private final class InstallerJob: @unchecked Sendable {
-        let handle: HANDLE
-
-        init(_ process: Process) throws {
-            guard let job = CreateJobObjectW(nil, nil) else { throw HarnessSetupError("Could not create the installer job.") }
-            handle = job
-            var limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
-            limits.BasicLimitInformation.LimitFlags = DWORD(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
-            guard SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, DWORD(MemoryLayout<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>.size)),
-                  let child = OpenProcess(DWORD(PROCESS_SET_QUOTA | PROCESS_TERMINATE), false, DWORD(bitPattern: process.processIdentifier))
-            else { throw HarnessSetupError("Could not prepare the installer job.") }
-            defer { CloseHandle(child) }
-            guard AssignProcessToJobObject(job, child) else { throw HarnessSetupError("Could not start the installer job.") }
-        }
-
-        func stop() { TerminateJobObject(handle, 1) }
-        deinit { CloseHandle(handle) }
     }
 
     private final class UncheckedProcess: @unchecked Sendable {

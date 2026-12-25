@@ -67,9 +67,21 @@ import ProductIdentity
         }
     }
 
-    public func remove(_ provider: HarnessProvider) throws { try store.remove(provider) }
+    public func remove(_ provider: HarnessProvider) async throws {
+        #if os(Windows)
+        try await store.removeWhenFree(provider)
+        #else
+        try store.remove(provider)
+        #endif
+    }
     public func versions(_ provider: HarnessProvider) -> [String] { store.versions(provider).map(\.text) }
-    public func remove(_ provider: HarnessProvider, version: String) throws { try store.remove(provider, version: version) }
+    public func remove(_ provider: HarnessProvider, version: String) async throws {
+        #if os(Windows)
+        try await store.removeWhenFree(provider, version: version)
+        #else
+        try store.remove(provider, version: version)
+        #endif
+    }
     public func isPreferred(_ provider: HarnessProvider) -> Bool { store.isPreferred(provider) }
     public func setPreferred(_ preferred: Bool, for provider: HarnessProvider) throws { try store.setPreferred(preferred, for: provider) }
 }

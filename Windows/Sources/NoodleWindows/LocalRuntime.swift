@@ -31,11 +31,11 @@ import WinSDK
     private var signInWaits: [Foundation.UUID: SignInWait] = [:]
     /// Connections whose sign-in flow just returned, which `onSignInEnded`, coming right after, ends the waits of.
     private var signInsEnding: Set<Foundation.UUID> = []
-    /// Where the person's own Claude Code and Codex are on this PC, as last looked for.
+    /// Where the person's own harnesses are on this PC, as last looked for.
     private var own: [HarnessProvider: String]
     /// How they are looked for.
     private let findOwn: @MainActor () -> [HarnessProvider: String]
-    /// The copies of Claude Code and Codex Noodle installs and keeps updated, as on a Mac.
+    /// The copies of the harnesses Noodle installs and keeps updated, as on a Mac.
     let managedHarnesses: ManagedHarnessStore
     /// Installing, signing in to and checking this PC's harnesses, as every app does it.
     let harnessSetup: HarnessSetupController
@@ -78,8 +78,9 @@ import WinSDK
                 _ = try managedHarnesses.trustedExecutable(at: program.path, provider: provider)
             })
         }
-        // Claude Code and Codex are on until the person turns one off, and the choice is kept, as on the Mac.
-        let selection = HarnessSelection(defaults: defaults, onByDefault: Set(Self.harnesses.map(\.provider)))
+        // Claude Code and Codex are on until the person turns one off, and Copilot off until turned on, with the choice
+        // kept, as on the Mac.
+        let selection = HarnessSelection(defaults: defaults, onByDefault: Set(Self.harnesses.map(\.provider).filter(\.isOnByDefault)))
         let runtime = AgentRuntimeCoordinator(discovery: HarnessDiscovery(fixed: own, managedHarnesses: managedHarnesses), defaults: defaults,
                                               harnesses: selection, makeProcess: makeProcess ?? { launch in
             launch.makeProcess { connection(launch.workspaceURL, profile: launch.profileOverride) }
@@ -185,6 +186,9 @@ import WinSDK
         WindowsHarness(provider: .codex, program: "codex.exe", folder: ("LOCALAPPDATA", "Programs/OpenAI/Codex/bin"),
                        installer: URL(string: "https://chatgpt.com/codex/install.ps1")!, vendor: "OpenAI",
                        guide: CodexSetupProvider(codexHome: HarnessStorage.codexHome).installationGuide),
+        // GitHub's MSI, as winget installs it, puts it here; GitHub has no installer script for Windows.
+        WindowsHarness(provider: .copilot, program: "copilot.exe", folder: ("LOCALAPPDATA", "GitHubCopilotCLI"),
+                       installer: nil, vendor: "GitHub", guide: CopilotSetupProvider.installationGuide),
     ]
 
     /// The harnesses this PC's bots run on: those it can run that the person has on, as Choose Harnesses sets.

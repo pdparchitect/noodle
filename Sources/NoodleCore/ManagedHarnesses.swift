@@ -123,6 +123,30 @@ public struct ManagedHarnessStore: Sendable {
         guard discard(folder(provider)) else { throw HarnessSetupError("Could not remove \(provider.displayName).") }
     }
 
+    /// `remove(_:)`, or `remove(_:version:)` with a version, off the caller's thread. Right after a program was started
+    /// from the folder, Windows can refuse to move it for a moment, with error 5 or 32, so the move is tried again for up
+    /// to 2 s. Elsewhere it is tried once.
+    public func removeWhenFree(_ provider: HarnessProvider, version text: String? = nil) async throws {
+        let store = self
+        try await Task.detached {
+            let folder: URL
+            if let text {
+                guard let version = HarnessVersion(text) else { return }
+                folder = store.folder(provider, version: version)
+            } else {
+                folder = store.folder(provider)
+            }
+            guard AgentStorageLayout.exists(folder) else { return }
+            let clock = ContinuousClock(), deadline = clock.now + .seconds(2)
+            while let failure = store.discardFailure(folder) {
+                guard failure.mayPass, clock.now < deadline else {
+                    throw HarnessSetupError("Could not remove \(provider.displayName)\(text.map { " \($0)" } ?? "").")
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }.value
+    }
+
     public func staging(_ id: Foundation.UUID) -> URL {
         directory.appendingPathComponent(Self.stagingName, isDirectory: true)
             .appendingPathComponent(id.uuidString.lowercased(), isDirectory: true)
@@ -254,12 +278,35 @@ public struct ManagedHarnessStore: Sendable {
     /// move, so it is never left half there. Whatever cannot be deleted now goes with the next sweep of abandoned
     /// downloads. False when it could not be moved, and it is left as it was.
     @discardableResult
-    private func discard(_ folder: URL) -> Bool {
+    private func discard(_ folder: URL) -> Bool { discardFailure(folder) == nil }
+
+    /// Why a folder could not be moved aside. `mayPass` when Windows refused it with error 5 or 32, as it can for a
+    /// moment right after a program was started from it.
+    struct DiscardFailure { let mayPass: Bool }
+
+    /// `discard`, answering why it failed.
+    private func discardFailure(_ folder: URL) -> DiscardFailure? {
         let aside = staging(Foundation.UUID())
-        guard (try? FileManager.default.createDirectory(at: aside.deletingLastPathComponent(), withIntermediateDirectories: true)) != nil,
-              (try? FileManager.default.moveItem(at: folder, to: aside)) != nil else { return false }
+        guard (try? FileManager.default.createDirectory(at: aside.deletingLastPathComponent(), withIntermediateDirectories: true)) != nil else {
+            return DiscardFailure(mayPass: false)
+        }
+        #if os(Windows)
+        // MoveFileEx itself, for Windows' own code: Foundation reports 5 and 32 alike.
+        let code: DWORD? = folder.withUnsafeFileSystemRepresentation { from in
+            aside.withUnsafeFileSystemRepresentation { to in
+                String(cString: from!).withCString(encodedAs: UTF16.self) { from in
+                    String(cString: to!).withCString(encodedAs: UTF16.self) { to in
+                        MoveFileExW(from, to, DWORD(MOVEFILE_WRITE_THROUGH)) ? nil : GetLastError()
+                    }
+                }
+            }
+        }
+        if let code { return DiscardFailure(mayPass: code == DWORD(ERROR_ACCESS_DENIED) || code == DWORD(ERROR_SHARING_VIOLATION)) }
+        #else
+        guard (try? FileManager.default.moveItem(at: folder, to: aside)) != nil else { return DiscardFailure(mayPass: false) }
+        #endif
         try? FileManager.default.removeItem(at: aside)
-        return true
+        return nil
     }
 
     /// Executable paths of this user's running processes, as the unsandboxed Agent Host sees them.
@@ -402,6 +449,7 @@ extension HarnessDistribution {
         switch provider {
         case .claudeCode: self = .claudeCode
         case .codex: self = .codex
+        case .copilot: self = .copilot
         default: return nil
         }
         #else
@@ -551,7 +599,8 @@ public struct HarnessDownloader: Sendable {
 
     /// bsdtar refuses absolute paths, `..`, and writes through symlinks unless
     /// asked otherwise. The Agent Host still checks every entry before publishing.
-    /// Windows ships the same bsdtar in System32.
+    /// Windows ships the same bsdtar in System32. It tells a gzipped tar from a zip by itself, as GitHub publishes
+    /// Copilot for Windows.
     static func unpack(_ archive: URL, into folder: URL) throws {
         let tar = Process()
         #if os(Windows)
@@ -561,7 +610,7 @@ public struct HarnessDownloader: Sendable {
         tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
         #endif
         func native(_ url: URL) -> String { url.withUnsafeFileSystemRepresentation { String(cString: $0!) } }
-        tar.arguments = ["-xzf", native(archive), "-C", native(folder), "--no-same-owner"]
+        tar.arguments = ["-xf", native(archive), "-C", native(folder), "--no-same-owner"]
         tar.standardInput = FileHandle.nullDevice
         tar.standardOutput = FileHandle.nullDevice
         tar.standardError = FileHandle.nullDevice
