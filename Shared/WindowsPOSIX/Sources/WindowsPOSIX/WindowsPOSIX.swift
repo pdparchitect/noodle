@@ -1,6 +1,7 @@
 #if os(Windows)
 import CRT
 @_exported import CWindowsPOSIX
+import Foundation
 
 // POSIX spellings over CWindowsPOSIX. A module that uses `stat` or `dirent` as types also declares
 // `typealias stat = WindowsPOSIX.stat` and the like on Windows, since its own declarations, unlike these,
@@ -67,6 +68,18 @@ public func read(_ descriptor: Int32, _ buffer: UnsafeMutableRawPointer?, _ coun
 
 public func write(_ descriptor: Int32, _ buffer: UnsafeRawPointer?, _ count: Int) -> Int {
     Int(CRT._write(descriptor, buffer, UInt32(clamping: count)))
+}
+
+extension FileHandle {
+    /// Reads and writes `descriptor`, which its owner still closes. Foundation on Windows closes a FileHandle's handle
+    /// as it goes even when told not to (swift-corelibs-foundation #3241), so one made with `closeOnDealloc: false`
+    /// closes the descriptor's handle under its owner, and the owner's own close then closes whatever Windows has
+    /// given that number to meanwhile, such as another thread's file, pipe or socket. This one has a copy of its own.
+    public convenience init(borrowing descriptor: Int32) throws {
+        let copy = CRT._dup(descriptor)
+        guard copy >= 0 else { throw POSIXError(.EBADF) }
+        self.init(fileDescriptor: copy, closeOnDealloc: true)
+    }
 }
 
 public func fsync(_ descriptor: Int32) -> Int32 { noodle_fsync(descriptor) }

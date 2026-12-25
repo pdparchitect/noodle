@@ -70,8 +70,12 @@ public enum ComputerTransferFiles {
     @discardableResult public static func copy(source: Int32, destination: Int32) throws -> Int64 {
         let expected = try size(source)
         var before = stat(); guard fstat(source, &before) == 0 else { throw ComputerBridgeError("Cannot inspect transfer source.") }
+        #if os(Windows)
+        let input = try FileHandle(borrowing: source), output = try FileHandle(borrowing: destination)
+        #else
         let input = FileHandle(fileDescriptor: source, closeOnDealloc: false)
         let output = FileHandle(fileDescriptor: destination, closeOnDealloc: false)
+        #endif
         var count: Int64 = 0
         while let data = try input.read(upToCount: 1_048_576), !data.isEmpty {
             try Task.checkCancellation()
