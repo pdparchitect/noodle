@@ -280,8 +280,11 @@ if CommandLine.arguments.count == 13, CommandLine.arguments[1] == "--harness-chi
                 // Copilot runs the package it unpacked once for every bot, and Devin its version folder, which the bot may only read.
                 var package: URL?
                 if provider == .copilot {
-                    package = try CopilotLaunch.package(executable: executable,
-                        cacheHome: CopilotLaunch.cacheHome(root: HostPaths.storage), environment: HostPaths.accountEnvironment)
+                    let cache = CopilotLaunch.cacheHome(root: HostPaths.storage)
+                    // The lock stays open through execv, so no later start removes the package this bot runs.
+                    package = try CopilotPackages.prepare(cacheHome: cache) {
+                        try CopilotLaunch.package(executable: executable, cacheHome: cache, environment: HostPaths.accountEnvironment)
+                    }.folder
                     if let package { setenv("COPILOT_CLI_DIST_DIR", package.path, 1) }
                 } else if provider == .devin { package = DevinLaunch.package(executable: executable) }
                 profile = try RestrictedAgentSandbox.profile(provider: provider, workspace: workspace, repository: repository,
@@ -311,6 +314,8 @@ if CommandLine.arguments.count == 13, CommandLine.arguments[1] == "--harness-chi
             strings = ["/usr/bin/sandbox-exec", "-p", profile] + strings
         } else if let harnessProfile {
             for (key, value) in profiles.environment(harnessProfile) { setenv(key, value, 1) }
+            // This Copilot finds its package itself, in the same folder; the lock stays open through execv.
+            if provider == .copilot { _ = try CopilotPackages.hold(cacheHome: CopilotLaunch.cacheHome(root: HostPaths.storage)) }
         }
         for (key, value) in provider.reportingOffEnvironment { setenv(key, value, 1) }
         var arguments: [UnsafeMutablePointer<CChar>?] = strings.map { value in value.withCString { strdup($0) } }
