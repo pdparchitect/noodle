@@ -42,6 +42,7 @@ All notable changes to Noodle are documented here, following
 - On Windows, files sent without any words to a bot or group on this PC are sent, as “Sent 2 attachments” like on the Mac, instead of failing with “Enter a name.” under the conversation’s name.
 - Noodle no longer stalls while several bots wait on Noodle Computer at once, as when a computer is being made and large files are copied to or from others.
 - On Windows, checking whether Codex is signed in keeps the login working: when Codex renews it during the check, the renewal is kept, instead of being lost while the saved login keeps a refresh token that no longer works. A renewal cut off as the check ends leaves the login as it was.
+- On Windows, a bot is seen to end within moments of ending, with everything it printed, even when another program started at the same moment, such as a harness check, keeps running: that program could hold the bot’s output open, so the bot looked busy until it ended too.
 - On Windows, signing in to Claude Code or Codex, installing one and checking them no longer open command windows: they run out of sight, as on the Mac, and you see only your browser or the code to enter there.
 - On Windows, the arrow keys move between the icon picker’s symbols and between its colours in New Bot and Edit Bot, and Tab moves to the next group.
 - On Windows, the message box stays readable over a conversation background, such as a pale picture in dark mode, while it does not have the focus.
