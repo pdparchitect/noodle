@@ -23,8 +23,19 @@ public enum AtomicFile {
             try data.write(to: temporary)
             #if os(Windows)
             // Windows' own code, which errno blurs: 5 and 32 are both EACCES. Read at once, before anything resets it.
-            let failure = temporary.path.withCString { from in
-                destination.path.withCString { to in noodle_renameat(AT_FDCWD, from, AT_FDCWD, to) == 0 ? nil : GetLastError() }
+            func rename() -> DWORD? {
+                temporary.path.withCString { from in
+                    destination.path.withCString { to in noodle_renameat(AT_FDCWD, from, AT_FDCWD, to) == 0 ? nil : GetLastError() }
+                }
+            }
+            // Something that opens a new file for a moment, such as an antivirus scanning it, can refuse the rename
+            // with a sharing violation (32), so try again every 20 ms for up to 300 ms. A program that inherited the
+            // file would hold it until it ended, far longer; access denied (5) fails at once.
+            var failure = rename()
+            let start = GetTickCount64()
+            while failure == DWORD(ERROR_SHARING_VIOLATION), GetTickCount64() - start < 300 {
+                Sleep(20)
+                failure = rename()
             }
             if let failure { throw saveFailure(failure, destination) }
             #else

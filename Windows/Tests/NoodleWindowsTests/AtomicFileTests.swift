@@ -18,19 +18,26 @@ struct AtomicFileTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let system = ProcessInfo.processInfo.environment["SystemRoot"] ?? #"C:\Windows"#
         let stop = Date().addingTimeInterval(3)
+        let programs = Programs()
         let started = Thread {
+            defer { programs.done.signal() }
             while Date() < stop {
                 let program = Process()
                 program.executableURL = URL(fileURLWithPath: system + #"\System32\PING.EXE"#)
-                // About a second, so whatever it inherits stays held while the writes go on.
-                program.arguments = ["-n", "2", "127.0.0.1"]
+                // About two seconds, so whatever it inherits stays held far longer than AtomicFile tries again.
+                program.arguments = ["-n", "3", "127.0.0.1"]
                 program.standardOutput = FileHandle.nullDevice
                 program.standardError = FileHandle.nullDevice
-                try? program.run()
-                Thread.sleep(forTimeInterval: 0.05)
+                if (try? program.run()) != nil { programs.add(program) }
+                // More at once only load the rest of the suite, and with other suites starting programs too,
+                // Foundation's Process.run crashed now and then (4 in about 330 full runs on a VM at every 0.05 s).
+                Thread.sleep(forTimeInterval: 0.25)
             }
         }
         started.start()
+        // Each ping also inherits the pipes swift-test reads this process's output from, so one left running keeps
+        // swift-test waiting after the tests end: once, a ping that never ended held it for ten minutes.
+        defer { programs.end() }
         var writes = 0
         var held: [String] = []
         while Date() < stop {
@@ -81,4 +88,61 @@ struct AtomicFileTests {
         #expect(attributes() & DWORD(FILE_ATTRIBUTE_READONLY) == 0)
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["settings.json"])
     }
+}
+
+/// The programs a test starts, so it can end those still running before it returns. Each is kept by a handle of its
+/// own, taken as it starts: Windows then gives no other process its number meanwhile, and the handle tells when it
+/// has really ended, where Process.isRunning can lag.
+private final class Programs: @unchecked Sendable {
+    private let lock = NSLock()
+    private var started: [(id: DWORD, handle: HANDLE)] = []
+    /// Signalled once nothing more is started.
+    let done = DispatchSemaphore(value: 0)
+    private static let access = DWORD(PROCESS_TERMINATE) | DWORD(SYNCHRONIZE) | DWORD(PROCESS_QUERY_LIMITED_INFORMATION)
+
+    func add(_ program: Process) {
+        let id = DWORD(program.processIdentifier)
+        guard let handle = OpenProcess(Self.access, false, id) else { return }
+        lock.withLock { started.append((id, handle)) }
+    }
+
+    func end() {
+        done.wait()
+        var all = lock.withLock { started }
+        // Any other ping this process started, such as one whose run() failed after Windows had made it: on a VM, one
+        // stayed for minutes, holding the pipes swift-test reads.
+        let known = Set(all.map(\.id))
+        for id in children().filter({ $0.name.uppercased() == "PING.EXE" && !known.contains($0.id) }).map(\.id) {
+            if let handle = OpenProcess(Self.access, false, id) { all.append((id, handle)) }
+        }
+        for (_, handle) in all where WaitForSingleObject(handle, 0) == DWORD(WAIT_TIMEOUT) { TerminateProcess(handle, 1) }
+        let deadline = Date().addingTimeInterval(10)
+        var stuck: [String] = []
+        for (id, handle) in all {
+            let left = DWORD(max(0, deadline.timeIntervalSinceNow) * 1000)
+            if WaitForSingleObject(handle, left) == DWORD(WAIT_TIMEOUT) { stuck.append("\(id)") }
+            CloseHandle(handle)
+        }
+        #expect(stuck.isEmpty, "pings still running ten seconds after being ended: \(stuck)")
+    }
+}
+
+/// The processes this one started that are still listed.
+private func children() -> [(id: DWORD, name: String)] {
+    let snapshot = CreateToolhelp32Snapshot(DWORD(TH32CS_SNAPPROCESS), 0)
+    guard let snapshot, snapshot != INVALID_HANDLE_VALUE else { return [] }
+    defer { CloseHandle(snapshot) }
+    let me = GetCurrentProcessId()
+    var found: [(id: DWORD, name: String)] = []
+    var entry = PROCESSENTRY32W()
+    entry.dwSize = DWORD(MemoryLayout<PROCESSENTRY32W>.size)
+    var more = Process32FirstW(snapshot, &entry)
+    while more {
+        if entry.th32ParentProcessID == me {
+            let name = withUnsafeBytes(of: entry.szExeFile) { String(decoding: $0.bindMemory(to: WCHAR.self).prefix { $0 != 0 }, as: UTF16.self) }
+            found.append((entry.th32ProcessID, name))
+        }
+        more = Process32NextW(snapshot, &entry)
+    }
+    return found
 }
