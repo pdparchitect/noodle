@@ -11,9 +11,17 @@ public enum GrokExecutableTrust {
         return resolved
     }
 
+    /// The publisher xAI signs grok.exe as, which xAI's own unified installer for Windows requires (CN and O both
+    /// "X Corp."). Seen on the 1.0.116 Windows builds' signatures, read without running them.
+    static let windowsPublisher = "X Corp."
+
     static func verifySignature(_ url: URL) throws {
+        #if os(Windows)
+        try HarnessSignatureVerification.verifyAuthenticode(url, publisher: windowsPublisher, signatureName: "Grok Build’s xAI signature")
+        #else
         let rule = "anchor apple generic and identifier \"xai-grok-pager\" and certificate leaf[subject.OU] = \"5Y6N3AJ54S\""
         try HarnessSignatureVerification.verify(url, requirement: rule, signatureName: "Grok Build’s xAI signature")
+        #endif
     }
 
     /// Layout validation only. Every accepted executable must still pass the

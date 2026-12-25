@@ -65,6 +65,23 @@ final class ManagedHarnessPlatformTests: XCTestCase {
         XCTAssertEqual(HarnessPlatform.windowsARM64.copilotName, "win32-arm64")
     }
 
+    /// Grok Build for Windows is xAI's grok-<version>-windows-<processor>.exe, one program as xAI's install.ps1 reads it.
+    /// xAI publishes no checksum for it, so its Authenticode signature, from X Corp. as xAI's own unified installer for
+    /// Windows requires, is the check.
+    func testGrokBuildForEachWindowsProcessor() throws {
+        for (platform, name) in [(HarnessPlatform.windowsX64, "windows-x86_64"), (.windowsARM64, "windows-aarch64")] {
+            let grok = HarnessDistribution.grokBuild(for: platform)
+            XCTAssertEqual(grok.executablePath, "grok.exe")
+            XCTAssertFalse(grok.isArchive)
+            let release = try XCTUnwrap(grok.release(from: Data("1.0.116\n".utf8)))
+            XCTAssertEqual(release.version, "1.0.116")
+            XCTAssertEqual(release.artifact.absoluteString, "https://x.ai/cli/grok-1.0.116-\(name).exe")
+            XCTAssertNil(release.checksums)
+            XCTAssertTrue(grok.allows(release.artifact))
+        }
+        XCTAssertEqual(GrokExecutableTrust.windowsPublisher, "X Corp.")
+    }
+
     /// The Mac's downloads are as they were, and are what a Mac or Linux build picks.
     func testTheMacsReleasesAreUnchanged() throws {
         #if !os(Windows)
@@ -82,6 +99,10 @@ final class ManagedHarnessPlatformTests: XCTestCase {
         XCTAssertEqual(copilot.executablePath, "copilot")
         XCTAssertEqual(try XCTUnwrap(copilot.release(from: Data(#"{"tag_name":"v1.0.129"}"#.utf8))).artifact.absoluteString,
                        "https://github.com/github/copilot-cli/releases/download/v1.0.129/copilot-darwin-arm64.tar.gz")
+        let grok = HarnessDistribution.grokBuild(for: .macARM64)
+        XCTAssertEqual(grok.executablePath, "grok")
+        XCTAssertEqual(try XCTUnwrap(grok.release(from: Data("1.0.116\n".utf8))).artifact.absoluteString,
+                       "https://x.ai/cli/grok-1.0.116-macos-aarch64")
     }
 
     #if !os(Windows)

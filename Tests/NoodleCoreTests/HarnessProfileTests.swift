@@ -144,7 +144,8 @@ final class HarnessProfileTests: XCTestCase {
         let codex = try store.create(provider: .codex, named: "Codex"), grok = try store.create(provider: .grokBuild, named: "Grok")
         let muse = try store.create(provider: .muse, named: "Muse"), claude = try store.create(provider: .claudeCode, named: "Claude")
         XCTAssertEqual(store.environment(codex), ["CODEX_HOME": store.loginHome(codex).appendingPathComponent(".codex").path])
-        XCTAssertEqual(store.environment(grok), ["GROK_HOME": store.loginHome(grok).appendingPathComponent(".grok").path])
+        XCTAssertEqual(store.environment(grok), ["GROK_HOME": store.loginHome(grok).appendingPathComponent(".grok").path,
+                                                 "GROK_DISABLE_AUTOUPDATER": "1"])
         XCTAssertEqual(store.environment(muse), ["XDG_CONFIG_HOME": store.loginHome(muse).appendingPathComponent(".config").path,
                                                  "XDG_DATA_HOME": store.loginHome(muse).appendingPathComponent(".local/share").path,
                                                  "XDG_STATE_HOME": store.loginHome(muse).appendingPathComponent(".local/state").path,

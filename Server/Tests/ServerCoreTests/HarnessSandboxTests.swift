@@ -88,8 +88,30 @@ final class HarnessSandboxTests: XCTestCase {
                                          "-c", "features.remote_plugin=false", "-c", "features.memories=false",
                                          "--disable", "apps"])
 
-        XCTAssertThrowsError(try HarnessSandbox.command(provider: .grokBuild, workspace: workspace, sessionID: nil,
+        XCTAssertThrowsError(try HarnessSandbox.command(provider: .devin, workspace: workspace, sessionID: nil,
                                                         resumeSession: false, model: nil, effort: nil))
+    }
+
+    /// Grok Build runs as the Mac's Agent Host runs it: over ACP without leading other agents, its model and effort as
+    /// arguments, its memory, cloud agents and feedback to xAI off, its login in the bot's private home, and its own
+    /// sandbox off, as Noodle's restricted bots run it on a Mac: the bot is already in Noodle's.
+    func testGrokBuildRunsAsOnAMacWithItsOwnSandboxOff() throws {
+        let grok = try HarnessSandbox.command(provider: .grokBuild, workspace: workspace, sessionID: UUID(), resumeSession: true,
+                                              model: "grok-build", effort: "high")
+        let home = workspace.appendingPathComponent(".noodle/home").path
+        XCTAssertEqual(grok.arguments, ["agent", "--no-leader", "--model", "grok-build", "--reasoning-effort", "high", "stdio"])
+        XCTAssertEqual(grok.environment["HOME"], home)
+        XCTAssertEqual(grok.environment["GROK_HOME"], home + "/.grok")
+        XCTAssertEqual(grok.environment["GROK_SANDBOX"], "off")
+        XCTAssertEqual(grok.environment["GROK_DISABLE_AUTOUPDATER"], "1")
+        for (key, value) in GrokProtocol.environment { XCTAssertEqual(grok.environment[key], value, key) }
+        XCTAssertEqual(grok.environment["DISABLE_TELEMETRY"], "1")
+        XCTAssertEqual(try HarnessSandbox.command(provider: .grokBuild, workspace: workspace, sessionID: nil, resumeSession: false,
+                                                  model: nil, effort: nil).arguments, ["agent", "--no-leader", "stdio"])
+        XCTAssertThrowsError(try HarnessSandbox.command(provider: .grokBuild, workspace: workspace, sessionID: nil, resumeSession: false,
+                                                        model: nil, effort: "max"), "Grok Build has no such effort.")
+        XCTAssertThrowsError(try HarnessSandbox.command(provider: .grokBuild, workspace: workspace, sessionID: nil, resumeSession: false,
+                                                        model: "--yolo", effort: nil), "Not a model name.")
     }
 
     /// Copilot runs as the Mac's Agent Host runs it: over ACP, without the account's session history or GitHub's own

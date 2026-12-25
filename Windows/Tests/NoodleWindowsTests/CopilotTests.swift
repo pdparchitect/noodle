@@ -22,7 +22,7 @@ struct CopilotTests {
     private static func native(_ url: URL) -> String { url.withUnsafeFileSystemRepresentation { String(cString: $0!) } }
 
     /// Copilot is one of this PC's harnesses, found where GitHub's installer for Windows puts it, and off for a new
-    /// install as on the Mac, while Claude Code and Codex stay on.
+    /// install as on the Mac, while Claude Code, Codex and Grok Build stay on.
     @Test func copilotIsAHarnessOffUntilTurnedOn() throws {
         defer { cleanUp() }
         let copilot = try #require(LocalRuntime.harnesses.first { $0.provider == .copilot })
@@ -38,7 +38,7 @@ struct CopilotTests {
         try Data("MZ".utf8).write(to: messenger)
         let runtime = try LocalRuntime(root: folder.appendingPathComponent("Workspace", isDirectory: true), messenger: messenger,
                                        credentialKey: { Data(repeating: 7, count: 32) }, defaults: defaults, findOwn: { [:] })
-        #expect(runtime.offeredHarnesses == [.claudeCode, .codex])
+        #expect(runtime.offeredHarnesses == [.claudeCode, .codex, .grokBuild])
         #expect(runtime.harnessLogins[.copilot] != nil)
     }
 
