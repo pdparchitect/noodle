@@ -9,6 +9,7 @@ import Darwin
 import Glibc
 #elseif os(Windows)
 import WindowsPOSIX
+import WinSDK
 #endif
 import Foundation
 #if canImport(FoundationNetworking)
@@ -19,7 +20,10 @@ import ProductIdentity
 /// Harnesses Noodle installs for a user who has none of their own. Each version
 /// lives in `Harnesses/<harness>/<version>/` inside Noodle's storage. The
 /// sandboxed app can only stage a download; the Agent Host verifies the vendor's
-/// signature and publishes it, and checks it again before every launch.
+/// signature and publishes it, and checks it again before every launch. On Windows
+/// the app is that host and publishes the download itself, checking its Authenticode
+/// signature. A version is never changed once published: the newest folder is the
+/// one found, so a bot running an older one keeps it until it restarts.
 public struct ManagedHarnessStore: Sendable {
     public static let directoryName = "Harnesses"
     static let stagingName = ".staging"
@@ -42,11 +46,16 @@ public struct ManagedHarnessStore: Sendable {
     /// The App Sandbox refuses execute access to everything in the app's own
     /// container, so asking whether the file is executable always answers no
     /// there. Only the Agent Host ever runs it, after checking its signature.
+    /// Windows has no mode bits: a program is an .exe.
     private static func isProgram(_ url: URL) -> Bool {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
-              attributes[.type] as? FileAttributeType == .typeRegular,
-              let mode = attributes[.posixPermissions] as? NSNumber else { return false }
+              attributes[.type] as? FileAttributeType == .typeRegular else { return false }
+        #if os(Windows)
+        return url.pathExtension.lowercased() == "exe"
+        #else
+        guard let mode = attributes[.posixPermissions] as? NSNumber else { return false }
         return mode.intValue & 0o111 != 0
+        #endif
     }
 
     /// The newest installed version's main executable.
@@ -86,21 +95,35 @@ public struct ManagedHarnessStore: Sendable {
     /// By spelling or by destination: a link into or out of this folder is still held to its rules.
     func contains(_ path: String) -> Bool {
         let url = URL(fileURLWithPath: path)
-        return [url.standardizedFileURL, AgentStorageLayout.canonicalURL(url)].contains { $0.path.hasPrefix(directory.path + "/") }
+        return [url.standardizedFileURL, AgentStorageLayout.canonicalURL(url)].contains {
+            Self.comparable($0.path).hasPrefix(Self.comparable(directory.path) + "/")
+        }
     }
 
-    /// Undoes an update that turned out not to work with Noodle.
+    /// A path as Windows compares it: either separator, any case. Elsewhere as it is.
+    public static func comparable(_ path: String) -> String {
+        #if os(Windows)
+        return path.replacingOccurrences(of: "\\", with: "/").lowercased()
+        #else
+        return path
+        #endif
+    }
+
+    /// Undoes an update that turned out not to work with Noodle. It goes as `discard` has it go.
     public func remove(_ provider: HarnessProvider, version: String) throws {
         guard let version = HarnessVersion(version), AgentStorageLayout.exists(folder(provider, version: version)) else { return }
-        try FileManager.default.removeItem(at: folder(provider, version: version))
+        guard discard(folder(provider, version: version)) else {
+            throw HarnessSetupError("Could not remove \(provider.displayName) \(version.text).")
+        }
     }
 
+    /// Every version, as `discard` has each go.
     public func remove(_ provider: HarnessProvider) throws {
         guard AgentStorageLayout.exists(folder(provider)) else { return }
-        try FileManager.default.removeItem(at: folder(provider))
+        guard discard(folder(provider)) else { throw HarnessSetupError("Could not remove \(provider.displayName).") }
     }
 
-    public func staging(_ id: UUID) -> URL {
+    public func staging(_ id: Foundation.UUID) -> URL {
         directory.appendingPathComponent(Self.stagingName, isDirectory: true)
             .appendingPathComponent(id.uuidString.lowercased(), isDirectory: true)
     }
@@ -111,9 +134,30 @@ public struct ManagedHarnessStore: Sendable {
         _ = try? beginStaging()
     }
 
-    fileprivate func beginStaging() throws -> FileHandle {
+    fileprivate func beginStaging() throws -> any Sendable {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try AgentStorageLayout.requireDirectory(directory)
+        #if os(Windows)
+        // The same two levels with Windows's own file locks, on a lock file that is not a link.
+        let path = directory.appendingPathComponent(".staging.lock").withUnsafeFileSystemRepresentation { String(cString: $0!) }
+        let file = path.withCString(encodedAs: UTF16.self) {
+            CreateFileW($0, GENERIC_READ | DWORD(GENERIC_WRITE), DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE), nil,
+                        DWORD(OPEN_ALWAYS), DWORD(FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT), nil)
+        }
+        guard let file, file != INVALID_HANDLE_VALUE else { throw HarnessSetupError("Could not open the harness downloads’ lock (Windows error \(GetLastError())).") }
+        let handle = WindowsFileLock(file)
+        func lock(_ flags: DWORD) -> Bool {
+            var overlapped = OVERLAPPED()
+            return LockFileEx(file, flags, 0, 1, 0, &overlapped)
+        }
+        if lock(DWORD(LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY)) {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(Self.stagingName, isDirectory: true))
+            var overlapped = OVERLAPPED()
+            UnlockFileEx(file, 0, 1, 0, &overlapped)
+        }
+        guard lock(0) else { throw HarnessSetupError("Could not lock the harness downloads (Windows error \(GetLastError())).") }
+        return handle
+        #else
         let descriptor = open(directory.appendingPathComponent(".staging.lock").path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
@@ -124,9 +168,20 @@ public struct ManagedHarnessStore: Sendable {
         }
         guard flock(descriptor, LOCK_SH) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         return handle
+        #endif
     }
 
-    func folder(_ provider: HarnessProvider) -> URL {
+    #if os(Windows)
+    /// A lock file's handle, whose locks Windows releases when it closes.
+    private final class WindowsFileLock: @unchecked Sendable {
+        let handle: HANDLE
+        init(_ handle: HANDLE) { self.handle = handle }
+        deinit { CloseHandle(handle) }
+    }
+    #endif
+
+    /// Where the harness's versions are.
+    public func folder(_ provider: HarnessProvider) -> URL {
         directory.appendingPathComponent(provider.rawValue, isDirectory: true)
     }
 
@@ -143,7 +198,8 @@ public struct ManagedHarnessStore: Sendable {
         let url = URL(fileURLWithPath: path).standardizedFileURL
         guard let distribution = HarnessDistribution(provider),
               let version = versions(provider).first(where: {
-                  folder(provider, version: $0).appendingPathComponent(distribution.executablePath).path == url.path
+                  Self.comparable(folder(provider, version: $0).appendingPathComponent(distribution.executablePath).path)
+                      == Self.comparable(url.path)
               }) else {
             throw HarnessSetupError("This \(provider.displayName) installation is not one \(ProductIdentity.current.name) installed.")
         }
@@ -154,10 +210,16 @@ public struct ManagedHarnessStore: Sendable {
     }
 
     /// Moves a staged download into place after checking the vendor's signature.
-    /// Only identifiers arrive from the app; every path is derived here.
-    public func publish(_ provider: HarnessProvider, version text: String, staging id: UUID,
+    /// Only identifiers arrive from the app; every path is derived here. Tests give
+    /// a `distribution` whose check passes their stand-in, which no vendor signed.
+    public func publish(_ provider: HarnessProvider, version text: String, staging id: Foundation.UUID,
                         running: () -> [String] = ManagedHarnessStore.runningExecutables) throws -> URL {
-        guard let distribution = HarnessDistribution(provider), let version = HarnessVersion(text) else {
+        try publish(provider, version: text, staging: id, running: running, distribution: HarnessDistribution(provider))
+    }
+
+    func publish(_ provider: HarnessProvider, version text: String, staging id: Foundation.UUID,
+                 running: () -> [String] = ManagedHarnessStore.runningExecutables, distribution: HarnessDistribution?) throws -> URL {
+        guard let distribution, let version = HarnessVersion(text) else {
             throw HarnessSetupError("\(ProductIdentity.current.name) cannot install this harness version.")
         }
         let staged = staging(id)
@@ -169,7 +231,10 @@ public struct ManagedHarnessStore: Sendable {
         let destination = folder(provider, version: version)
         try FileManager.default.createDirectory(at: folder(provider), withIntermediateDirectories: true)
         try AgentStorageLayout.requireDirectory(folder(provider))
-        if AgentStorageLayout.exists(destination) { try FileManager.default.removeItem(at: destination) }
+        // The same version again replaces the folder whole, even one a bot runs from.
+        if AgentStorageLayout.exists(destination), !discard(destination) {
+            throw HarnessSetupError("Could not replace \(provider.displayName) \(version.text).")
+        }
         try FileManager.default.moveItem(at: staged, to: destination)
         prune(provider, running: running())
         return destination.appendingPathComponent(distribution.executablePath)
@@ -177,11 +242,24 @@ public struct ManagedHarnessStore: Sendable {
 
     /// Keeps the previous version, and any older one a bot is still running from:
     /// bots run for days, and the tools beside the executable are started on demand.
-    func prune(_ provider: HarnessProvider, running: [String]) {
+    /// Each goes as `discard` has it go.
+    public func prune(_ provider: HarnessProvider, running: [String] = ManagedHarnessStore.runningExecutables()) {
         for old in versions(provider).dropLast(2) {
-            let prefix = folder(provider, version: old).path + "/"
-            if !running.contains(where: { $0.hasPrefix(prefix) }) { try? FileManager.default.removeItem(at: folder(provider, version: old)) }
+            let prefix = Self.comparable(folder(provider, version: old).path) + "/"
+            if !running.contains(where: { Self.comparable($0).hasPrefix(prefix) }) { discard(folder(provider, version: old)) }
         }
+    }
+
+    /// Moves a folder of versions aside, then deletes it: Windows deletes no file that is open or runs, but lets its folder
+    /// move, so it is never left half there. Whatever cannot be deleted now goes with the next sweep of abandoned
+    /// downloads. False when it could not be moved, and it is left as it was.
+    @discardableResult
+    private func discard(_ folder: URL) -> Bool {
+        let aside = staging(Foundation.UUID())
+        guard (try? FileManager.default.createDirectory(at: aside.deletingLastPathComponent(), withIntermediateDirectories: true)) != nil,
+              (try? FileManager.default.moveItem(at: folder, to: aside)) != nil else { return false }
+        try? FileManager.default.removeItem(at: aside)
+        return true
     }
 
     /// Executable paths of this user's running processes, as the unsandboxed Agent Host sees them.
@@ -300,9 +378,33 @@ public struct HarnessDistribution: Sendable {
     }
 }
 
+/// The platform a vendor builds each release for, as its own installer picks it: this Mac's, or this PC's
+/// processor even when Noodle itself runs emulated on it.
+enum HarnessPlatform: Sendable {
+    case macARM64, windowsX64, windowsARM64
+
+    static let current: HarnessPlatform = {
+        #if os(Windows)
+        var process: USHORT = 0, native: USHORT = 0
+        guard IsWow64Process2(GetCurrentProcess(), &process, &native) else { return .windowsX64 }
+        return native == USHORT(IMAGE_FILE_MACHINE_ARM64) ? .windowsARM64 : .windowsX64
+        #else
+        return .macARM64
+        #endif
+    }()
+}
+
 extension HarnessDistribution {
-    /// The registry. A harness absent here is installed from Terminal.
+    /// The registry. A harness absent here is installed from Terminal. Windows has
+    /// recipes for the harnesses it runs.
     public init?(_ provider: HarnessProvider) {
+        #if os(Windows)
+        switch provider {
+        case .claudeCode: self = .claudeCode
+        case .codex: self = .codex
+        default: return nil
+        }
+        #else
         switch provider {
         case .claudeCode: self = .claudeCode
         case .codex: self = .codex
@@ -315,6 +417,7 @@ extension HarnessDistribution {
         case .devin: self = .devin
         case .apple: return nil
         }
+        #endif
     }
 }
 
@@ -334,8 +437,9 @@ public struct HarnessDownloadProgress: Equatable, Sendable {
 public struct StagedHarness: Equatable, Sendable {
     public let provider: HarnessProvider
     public let version: String
-    public let staging: UUID
-    fileprivate let stagingLock: FileHandle
+    public let staging: Foundation.UUID
+    /// The staging lock, held while this download waits to be published.
+    fileprivate let stagingLock: any Sendable
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.provider == rhs.provider && lhs.version == rhs.version && lhs.staging == rhs.staging
@@ -379,13 +483,17 @@ public struct HarnessDownloader: Sendable {
         if let checksums = release.checksums {
             expectation = distribution.expectation(release, try await fetchData(checksums, distribution))
             guard expectation != nil else {
+                #if os(Windows)
+                throw HarnessSetupError("\(provider.displayName) did not publish a checksum for this PC.")
+                #else
                 throw HarnessSetupError("\(provider.displayName) did not publish a checksum for this Mac.")
+                #endif
             }
         }
 
         let stagingLock = try store.beginStaging()
         defer { withExtendedLifetime(stagingLock) {} }
-        let id = UUID(), staged = store.staging(id)
+        let id = Foundation.UUID(), staged = store.staging(id)
         try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: true)
         var finished = false
         defer { if !finished { try? FileManager.default.removeItem(at: staged) } }
@@ -416,7 +524,9 @@ public struct HarnessDownloader: Sendable {
         guard (try? executable.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
             throw HarnessSetupError("The \(provider.displayName) download did not contain its executable.")
         }
+        #if !os(Windows)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+        #endif
         try Task.checkCancellation()
         finished = true
         return StagedHarness(provider: provider, version: release.version, staging: id, stagingLock: stagingLock)
@@ -441,10 +551,17 @@ public struct HarnessDownloader: Sendable {
 
     /// bsdtar refuses absolute paths, `..`, and writes through symlinks unless
     /// asked otherwise. The Agent Host still checks every entry before publishing.
+    /// Windows ships the same bsdtar in System32.
     static func unpack(_ archive: URL, into folder: URL) throws {
         let tar = Process()
+        #if os(Windows)
+        let system = ProcessInfo.processInfo.environment["SystemRoot"] ?? #"C:\Windows"#
+        tar.executableURL = URL(fileURLWithPath: system + #"\System32\tar.exe"#)
+        #else
         tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
-        tar.arguments = ["-xzf", archive.path, "-C", folder.path, "--no-same-owner"]
+        #endif
+        func native(_ url: URL) -> String { url.withUnsafeFileSystemRepresentation { String(cString: $0!) } }
+        tar.arguments = ["-xzf", native(archive), "-C", native(folder), "--no-same-owner"]
         tar.standardInput = FileHandle.nullDevice
         tar.standardOutput = FileHandle.nullDevice
         tar.standardError = FileHandle.nullDevice

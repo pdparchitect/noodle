@@ -237,6 +237,8 @@ public final class AgentRuntimeCoordinator {
         case budget
         /// The app opened to export bots; they start once that is done.
         case export
+        /// Windows updates the harness they run, which it replaces only once nothing runs it; they start once that is done.
+        case update
     }
     @ObservationIgnored private var holds: [Hold: [UUID: String]] = [:]
     /// Bots that may take no new turn for now, each with why, shown as its status. One at work finishes

@@ -31,21 +31,37 @@ import WinSDK
     private var signInWaits: [Foundation.UUID: SignInWait] = [:]
     /// Connections whose sign-in flow just returned, which `onSignInEnded`, coming right after, ends the waits of.
     private var signInsEnding: Set<Foundation.UUID> = []
-    /// Where Claude Code and Codex are on this PC, as last looked for.
-    private var installations: [HarnessProvider: String]
+    /// Where the person's own Claude Code and Codex are on this PC, as last looked for.
+    private var own: [HarnessProvider: String]
+    /// How they are looked for.
+    private let findOwn: @MainActor () -> [HarnessProvider: String]
+    /// The copies of Claude Code and Codex Noodle installs and keeps updated, as on a Mac.
+    let managedHarnesses: ManagedHarnessStore
     /// Installing, signing in to and checking this PC's harnesses, as every app does it.
     let harnessSetup: HarnessSetupController
     let harnessLogins: [HarnessProvider: LocalHarnessLogin]
+    let harnessInstaller: LocalHarnessInstaller
+    /// Keeps the copies Noodle installed current while the app runs.
+    private var harnessUpdates: Task<Void, Never>?
+    /// How long an update of the person's own installation waits for its bots to finish their turns.
+    var updateWait: Duration = .seconds(120)
 
     /// `credentialKey` unwraps this PC's key for tool sign-ins; tests give their own, so the person's key is left alone, and
-    /// their own `defaults`, where the harnesses turned on and their last check are kept.
+    /// their own `defaults`, where the harnesses turned on and their last check are kept, their own `findOwn`, and with
+    /// `makeProcess` stand-ins for the bots' harnesses, which then run nothing.
     init(root: URL, messenger: URL, credentialKey loadCredentialKey: @MainActor () throws -> Data = ToolCredentialKey.load,
-         defaults: UserDefaults = .standard) throws {
+         defaults: UserDefaults = .standard, findOwn: @escaping @MainActor () -> [HarnessProvider: String] = LocalRuntime.findHarnesses,
+         makeProcess: (@MainActor (AgentRuntimeLaunch) -> any AgentRuntimeProcess)? = nil) throws {
         let repository = WorkspaceRepository(rootURL: root, launcherExecutableURL: messenger)
         try repository.prepare()
         let profiles = repository.harnessProfiles
-        let installations = Self.findHarnesses()
-        self.installations = installations
+        let managedHarnesses = repository.managedHarnesses
+        self.managedHarnesses = managedHarnesses
+        self.findOwn = findOwn
+        let own = findOwn()
+        self.own = own
+        // Noodle's copy goes once the person has their own, unless they chose Noodle's, as on a Mac: before any bot starts.
+        HarnessDiscovery(fixed: own, managedHarnesses: managedHarnesses).removeSupersededManagedHarnesses()
         let sandbox = RestrictedTokenSandbox(messenger: messenger)
         func connection(_ workspace: URL, profile: Foundation.UUID?) -> SandboxedHarnessConnection {
             SandboxedHarnessConnection(workspace: workspace, profiles: profiles, profileOverride: profile,
@@ -56,12 +72,16 @@ import WinSDK
                                                      loginHome: profiles.loginHome(login), secret: { _, _ in nil })
             }, missingLogin: { provider in
                 RestrictedHarnessStorage.missingLogin("Sign in to \(provider.displayName) in Noodle Settings.")
+            }, trustProgram: { provider, program in
+                // Noodle's copy is held to its vendor's signature at each start, as on a Mac; an unchanged one is
+                // checked once while the app runs.
+                _ = try managedHarnesses.trustedExecutable(at: program.path, provider: provider)
             })
         }
         // Claude Code and Codex are on until the person turns one off, and the choice is kept, as on the Mac.
         let selection = HarnessSelection(defaults: defaults, onByDefault: Set(Self.harnesses.map(\.provider)))
-        let runtime = AgentRuntimeCoordinator(discovery: HarnessDiscovery(fixed: installations), defaults: defaults,
-                                              harnesses: selection, makeProcess: { launch in
+        let runtime = AgentRuntimeCoordinator(discovery: HarnessDiscovery(fixed: own, managedHarnesses: managedHarnesses), defaults: defaults,
+                                              harnesses: selection, makeProcess: makeProcess ?? { launch in
             launch.makeProcess { connection(launch.workspaceURL, profile: launch.profileOverride) }
         }, connectHarness: { _, workspace in
             connection(workspace, profile: nil)
@@ -101,6 +121,10 @@ import WinSDK
         self.repository = repository
         self.owner = owner
         var rescan: @MainActor () -> [HarnessProvider: String] = { [:] }
+        var holdBots: @MainActor (HarnessProvider) async throws -> @MainActor () -> Void = { _ in {} }
+        let installer = LocalHarnessInstaller(managed: ManagedHarnessInstaller(store: managedHarnesses), rescan: { rescan() },
+                                              pauseBots: { try await holdBots($0) })
+        harnessInstaller = installer
         harnessLogins = Dictionary(uniqueKeysWithValues: Self.harnesses.map { harness in
             (harness.provider, LocalHarnessLogin(harness, profiles: profiles))
         })
@@ -116,13 +140,14 @@ import WinSDK
                                                          environment: environment)
                 }.value
             }),
-            installer: LocalHarnessInstaller(rescan: { rescan() }),
+            installer: installer,
             profiles: profiles, signOut: { login in try profiles.signOut(login, deleteSecret: { _, _ in }) })
         rescan = { [weak self] in
             guard let self else { return [:] }
             self.findHarnessesAgain()
-            return self.installations
+            return self.own
         }
+        holdBots = { [weak self] provider in try await self?.holdBots(on: provider) ?? {} }
         runtime.connectSignIns(setup: harnessSetup, repository: repository) {
             (try? repository.loadAgents()) ?? []
         }
@@ -167,9 +192,9 @@ import WinSDK
         Self.harnesses.map(\.provider).filter(coordinator.harnesses.isOn)
     }
 
-    /// Each harness where its own installer puts it or on the PATH. The PATH is the one the app started with, so a
-    /// harness installed since is found where its installer puts it.
-    private static func findHarnesses() -> [HarnessProvider: String] {
+    /// Each harness the person installed, where its own installer puts it or on the PATH. The PATH is the one the app
+    /// started with, so a harness installed since is found where its installer puts it.
+    static func findHarnesses() -> [HarnessProvider: String] {
         let environment = ProcessInfo.processInfo.environment
         let path = (environment["PATH"] ?? environment["Path"] ?? "").split(separator: ";").map { URL(fileURLWithPath: String($0)) }
         var found: [HarnessProvider: String] = [:]
@@ -183,17 +208,19 @@ import WinSDK
         return found
     }
 
-    /// Looks for the harnesses again, as after one was installed, and has the bots use what is found.
+    /// Looks for the person's harnesses again, as after one was installed, and has the bots use what is found. Noodle's
+    /// copies are looked at each time a harness is found, so one installed, updated, chosen or removed is found then.
     private func findHarnessesAgain() {
-        let found = Self.findHarnesses()
-        guard found != installations else { return }
-        installations = found
-        coordinator.replaceDiscovery(HarnessDiscovery(fixed: found))
+        let found = findOwn()
+        guard found != own else { return }
+        own = found
+        coordinator.replaceDiscovery(HarnessDiscovery(fixed: found, managedHarnesses: managedHarnesses))
     }
 
-    /// The harness as this PC has it, installed or not.
+    /// The harness as this PC has it, installed or not: the person's own, or Noodle's copy where they have none or chose
+    /// it, by the Mac's rules.
     func installation(_ provider: HarnessProvider) -> HarnessInstallation {
-        HarnessInstallation(provider: provider, executablePath: installations[provider])
+        HarnessDiscovery(fixed: own, managedHarnesses: managedHarnesses).discover(provider)
     }
 
     /// Looks for the harnesses again and checks their sign-ins, then their versions, as Check Again does. `forceLatest`
@@ -205,14 +232,129 @@ import WinSDK
         await harnessSetup.refreshVersions(installations, forceLatest: forceLatest)
     }
 
-    func installHarness(_ provider: HarnessProvider) { harnessSetup.install(provider, runtime: coordinator) }
+    /// Installs or updates the copy Noodle keeps of the harness, or with `byVendor` runs its vendor's own installer, or
+    /// the update of the person's own installation.
+    func installHarness(_ provider: HarnessProvider, byVendor: Bool = false) {
+        guard harnessSetup.activity[provider] == nil else { return }
+        if byVendor { harnessInstaller.byVendor.insert(provider) }
+        harnessSetup.install(provider, runtime: coordinator)
+        // One that did not start leaves no vendor install waiting for the next install, such as an automatic update.
+        if harnessSetup.activity[provider] == nil { harnessInstaller.byVendor.remove(provider) }
+    }
+
+    /// The bots of this PC that run on the harness.
+    private func bots(on provider: HarnessProvider) -> [AgentRecord] {
+        ((try? repository.loadAgents()) ?? []).filter { $0.harnessIdentifier == provider.rawValue && coordinator.runsHere($0.id) }
+    }
+
+    /// Removes Noodle's copy of the harness. Windows deletes no program while it runs, so its bots are held first, as for
+    /// an update, and it goes once nothing runs from it; one still at work after `updateWait` is named and the copy stays.
+    /// Cancel on the card ends the wait. `done` says whether it was removed.
+    func removeHarness(_ provider: HarnessProvider, then done: @escaping @MainActor (Bool) -> Void = { _ in }) {
+        let folder = managedHarnesses.folder(provider)
+        harnessSetup.removeManaged(provider, runtime: coordinator, holding: { [weak self] in
+            try await self?.holdBots(on: provider, while: .removal, program: { Self.within(folder, $0) }) ?? {}
+        }, then: done)
+    }
+
+    /// Starts the harness's bots again on the copy now found, as after the person chose which copy runs.
+    func restartBots(on provider: HarnessProvider) {
+        for agent in bots(on: provider) { coordinator.restart(agent: agent, repository: repository) }
+    }
+
+    /// What the harness's bots are held for, which they show, and which the card names when one is still at work.
+    enum HoldPurpose {
+        case update, removal
+        func reason(_ provider: HarnessProvider) -> String {
+            self == .update ? "Held while \(provider.displayName) updates" : "Held while \(provider.displayName) is removed"
+        }
+        var outcome: String { self == .update ? "updated" : "removed" }
+    }
+
+    /// Windows replaces no program while it runs, so a vendor's update of the person's own installation would fail
+    /// while a bot runs it: its bots are held for the update, as an export holds them on the Mac, each saying why. One at
+    /// work finishes its turn first; one still at work after `updateWait` keeps working, and the update does not run.
+    /// Then it waits until no process runs the harness's program, or what `program` matches. Cancelling ends either wait
+    /// at once and lets the bots go. Answers what lets them go and starts them again on the version then installed.
+    func holdBots(on provider: HarnessProvider, while purpose: HoldPurpose = .update,
+                  program: ((String) -> Bool)? = nil) async throws -> @MainActor () -> Void {
+        let agents = bots(on: provider)
+        heldForHarness[provider] = Dictionary(agents.map { ($0.id, purpose.reason(provider)) }) { first, _ in first }
+        holdHarnessesBots()
+        let release: @MainActor () -> Void = { [weak self] in
+            guard let self else { return }
+            self.heldForHarness[provider] = nil
+            let released = self.holdHarnessesBots()
+            for agent in agents where released.contains(agent.id) { self.coordinator.start(agent: agent, repository: self.repository) }
+        }
+        do {
+            let clock = ContinuousClock(), deadline = clock.now + updateWait
+            var working = agents
+            while true {
+                working = agents.filter { coordinator.snapshot(for: $0.id).phase == .working }
+                guard !working.isEmpty, clock.now < deadline else { break }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            guard working.isEmpty else {
+                let names = working.map(\.displayName), one = names.count == 1
+                let who = one ? names[0] : names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
+                throw HarnessSetupError("\(who) \(one ? "is" : "are") still working, so \(provider.displayName) was not \(purpose.outcome). "
+                                        + "Try again when \(one ? who + " finishes" : "they finish").")
+            }
+            if let program {
+                try await Self.waitUntilNoneRuns(program)
+            } else if let path = installation(provider).executablePath {
+                try await Self.waitUntilNotRunning(path)
+            }
+            try Task.checkCancellation()
+        } catch {
+            release()
+            throw error
+        }
+        return release
+    }
+
+    /// The bots each harness's update or removal holds, with why. The coordinator holds exactly the bots it is last given
+    /// for a reason, so it is always given all of these: one harness's update ending lets only its own bots go.
+    private var heldForHarness: [HarnessProvider: [Foundation.UUID: String]] = [:]
+
+    /// Holds the bots of every harness updating or being removed, and answers those no longer held.
+    @discardableResult private func holdHarnessesBots() -> Set<Foundation.UUID> {
+        coordinator.hold(heldForHarness.values.reduce(into: [:]) { all, held in all.merge(held) { first, _ in first } }, for: .update)
+    }
+
+    /// Until no process runs from `program`, or 15 seconds have passed and the update may say why it failed. Throws once
+    /// its task is cancelled.
+    static func waitUntilNotRunning(_ program: String, timeout: Duration = .seconds(15)) async throws {
+        let path = ManagedHarnessStore.comparable(program)
+        try await waitUntilNoneRuns(timeout: timeout) { ManagedHarnessStore.comparable($0) == path }
+    }
+
+    /// Until no running process's executable matches, or `timeout` has passed. Throws once its task is cancelled.
+    static func waitUntilNoneRuns(timeout: Duration = .seconds(15), _ matches: @escaping (String) -> Bool) async throws {
+        let clock = ContinuousClock(), deadline = clock.now + timeout
+        while clock.now < deadline {
+            let running = await Task.detached { ManagedHarnessStore.runningExecutables() }.value
+            guard running.contains(where: matches) else { return }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+    }
+
+    /// Whether the executable at `path` is inside `folder`.
+    nonisolated static func within(_ folder: URL, _ path: String) -> Bool {
+        ManagedHarnessStore.comparable(path).hasPrefix(ManagedHarnessStore.comparable(folder.path) + "/")
+    }
 
     func start() throws {
         try hub.start()
         // Let StoreSource install its refresh callback before the link starts forwarding events.
         desktopHub.restore()
+        // Versions a running bot kept, or Windows would not let go of, go once nothing runs from them.
+        for harness in Self.harnesses { managedHarnesses.prune(harness.provider) }
+        harnessUpdates = harnessSetup.keepUpdated(coordinator)
     }
     func stop() {
+        harnessUpdates?.cancel()
         desktopHub.close()
         hub.stop()
     }
@@ -229,7 +371,7 @@ import WinSDK
     }
 
     var installedHarnesses: [HarnessProvider] {
-        offeredHarnesses.filter { installations[$0] != nil }
+        offeredHarnesses.filter { installation($0).isAvailable }
     }
 
     /// Why the conversation's bot, or bots of the group, don't answer for now, as every app works it out. Nil while all

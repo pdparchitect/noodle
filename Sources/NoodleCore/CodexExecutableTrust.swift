@@ -28,12 +28,20 @@ public enum CodexExecutableTrust {
         return executable
     }
 
+    /// The publisher OpenAI signs Codex for Windows as: the signer of its install.ps1 and of codex.exe.
+    static let windowsPublisher = "OpenAI OpCo, LLC"
+
     public static func verifySignature(_ url: URL, identifier: String) throws {
+        #if os(Windows)
+        try HarnessSignatureVerification.verifyAuthenticode(url, publisher: windowsPublisher,
+                                                            signatureName: "Codex’s OpenAI signature")
+        #else
         let rule = "anchor apple generic and identifier \"\(identifier)\" and certificate leaf[subject.OU] = \"2DC432GLL2\""
         try VerifiedExecutables.verify(url, requirement: rule) {
             guard HarnessSignatureVerification.unmet(url, requirement: rule) == nil else {
                 throw HarnessSetupError("Codex’s OpenAI signature could not be verified.")
             }
         }
+        #endif
     }
 }
