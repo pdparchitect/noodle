@@ -14,7 +14,7 @@ public struct HarnessLoginInspection: Sendable {
     /// Claude Code keeps a login in on a Mac, which comes before its file there.
     public init?(provider: HarnessProvider, loginHome: URL, storageRoot: URL? = nil,
                  secret: (String, String) throws -> Data? = { _, _ in nil }) {
-        guard [.claudeCode, .codex, .copilot].contains(provider), let folder = provider.accountFolder else { return nil }
+        guard [.claudeCode, .codex, .copilot, .grokBuild].contains(provider), let folder = provider.accountFolder else { return nil }
         let source = loginHome.appendingPathComponent(folder, isDirectory: true)
         let name = switch provider { case .claudeCode: ".credentials.json"; case .copilot: "config.json"; default: "auth.json" }
         let file = try? Data(contentsOf: source.appendingPathComponent(name))
@@ -46,6 +46,7 @@ public struct HarnessLoginInspection: Sendable {
             case .copilot:
                 // As a bot's copy: the login in its configuration file, never the system's keyring.
                 try Data(#"{"storeTokenPlaintext": true}"#.utf8).write(to: account.appendingPathComponent("settings.json"))
+            case .grokBuild: break // Its login is its file alone.
             default:
                 // As a bot's copy: the login in its file, never the system's keyring.
                 try Data("cli_auth_credentials_store = \"file\"\n".utf8).write(to: account.appendingPathComponent("config.toml"))
@@ -55,14 +56,17 @@ public struct HarnessLoginInspection: Sendable {
             return nil
         }
         self.home = home
-        let variable = switch provider { case .claudeCode: "CLAUDE_CONFIG_DIR"; case .copilot: "COPILOT_HOME"; default: "CODEX_HOME" }
+        let variable = switch provider {
+        case .claudeCode: "CLAUDE_CONFIG_DIR"; case .copilot: "COPILOT_HOME"; case .grokBuild: "GROK_HOME"; default: "CODEX_HOME"
+        }
         // Copilot falls back on gh's login, whose folder HOME does not move on Windows: it is looked for in the empty home.
         environment = ["HOME": home.path, variable: account.path].merging(provider == .copilot ? ["GH_CONFIG_DIR": home.path] : [:]) { a, _ in a }
     }
 
     /// The copy's account folder, such as CODEX_HOME.
     public var account: URL {
-        URL(fileURLWithPath: environment["CLAUDE_CONFIG_DIR"] ?? environment["CODEX_HOME"] ?? environment["COPILOT_HOME"] ?? home.path,
+        URL(fileURLWithPath: environment["CLAUDE_CONFIG_DIR"] ?? environment["CODEX_HOME"] ?? environment["COPILOT_HOME"] ?? environment["GROK_HOME"]
+                ?? home.path,
             isDirectory: true)
     }
 
@@ -123,6 +127,15 @@ public struct HarnessLoginReading: Sendable {
             }
             guard let read else { return HarnessLoginReading() }
             return HarnessLoginReading(signedIn: read.authenticated, account: read.authenticated ? account : nil)
+        case .grokBuild:
+            // As the Mac's Agent Host asks it, over ACP; Grok says nothing of whose the login is.
+            let read: GrokInspectionResult? = await withCheckedContinuation { answer in
+                Thread {
+                    answer.resume(returning: try? GrokInspection.inspect(executable: URL(fileURLWithPath: program),
+                                                                         installationPath: program, environment: environment))
+                }.start()
+            }
+            return HarnessLoginReading(signedIn: read?.authenticated)
         default:
             return HarnessLoginReading()
         }

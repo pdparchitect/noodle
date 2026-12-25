@@ -78,7 +78,7 @@ public enum RestrictedAgentSandbox {
             }
             return environment
         case .grokBuild:
-            return ["HOME": privateHome.path, "GROK_SANDBOX": "off"]
+            return GrokProtocol.sandboxOff.merging(["HOME": privateHome.path]) { _, home in home }
         case .openCode:
             return OpenCodeStorage.environment(workspace: workspace)
         case .antigravity:

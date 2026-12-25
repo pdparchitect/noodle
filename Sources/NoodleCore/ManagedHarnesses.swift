@@ -450,6 +450,7 @@ extension HarnessDistribution {
         case .claudeCode: self = .claudeCode
         case .codex: self = .codex
         case .copilot: self = .copilot
+        case .grokBuild: self = .grokBuild
         default: return nil
         }
         #else

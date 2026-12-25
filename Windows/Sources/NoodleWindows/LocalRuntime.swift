@@ -78,8 +78,8 @@ import WinSDK
                 _ = try managedHarnesses.trustedExecutable(at: program.path, provider: provider)
             })
         }
-        // Claude Code and Codex are on until the person turns one off, and Copilot off until turned on, with the choice
-        // kept, as on the Mac.
+        // Claude Code, Codex and Grok Build are on until the person turns one off, and Copilot off until turned on, with
+        // the choice kept, as on the Mac.
         let selection = HarnessSelection(defaults: defaults, onByDefault: Set(Self.harnesses.map(\.provider).filter(\.isOnByDefault)))
         let runtime = AgentRuntimeCoordinator(discovery: HarnessDiscovery(fixed: own, managedHarnesses: managedHarnesses), defaults: defaults,
                                               harnesses: selection, makeProcess: makeProcess ?? { launch in
@@ -189,6 +189,8 @@ import WinSDK
         // GitHub's MSI, as winget installs it, puts it here; GitHub has no installer script for Windows.
         WindowsHarness(provider: .copilot, program: "copilot.exe", folder: ("LOCALAPPDATA", "GitHubCopilotCLI"),
                        installer: nil, vendor: "GitHub", guide: CopilotSetupProvider.installationGuide),
+        WindowsHarness(provider: .grokBuild, program: "grok.exe", folder: ("USERPROFILE", ".grok/bin"),
+                       installer: URL(string: "https://x.ai/cli/install.ps1")!, vendor: "xAI", guide: GrokSetupProvider.installationGuide),
     ]
 
     /// The harnesses this PC's bots run on: those it can run that the person has on, as Choose Harnesses sets.

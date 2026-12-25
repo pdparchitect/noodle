@@ -7,6 +7,16 @@ public enum GrokProtocol {
     /// tool, which sends to xAI, are off.
     public static let environment = ["GROK_MEMORY": "0", "GROK_CLOUD_AGENTS": "0",
                                      "GROK_FEEDBACK_ENABLED": "0", "GROK_SEND_FEEDBACK_TOOL": "0"]
+    /// A restricted bot already runs in Noodle's sandbox, where Grok's own, with its helper, cannot start.
+    public static let sandboxOff = ["GROK_SANDBOX": "off"]
+
+    /// What a bot's Grok Build runs with after its executable: ACP over stdio, leading no other agents, with the model and
+    /// effort chosen. Nil for a model or effort Grok Build does not take.
+    public static func arguments(model: String?, effort: String?) -> [String]? {
+        guard model.map(FxProtocol.validIdentifier) ?? true, effort.map(efforts.contains) ?? true else { return nil }
+        return ["agent", "--no-leader"] + (model.map { ["--model", $0] } ?? []) + (effort.map { ["--reasoning-effort", $0] } ?? [])
+            + ["stdio"]
+    }
 
     /// A missing saved session needs confirmed context recovery, not a reconnect.
     /// Scope this to session/load; FS_NOT_FOUND elsewhere can describe a tool's input.

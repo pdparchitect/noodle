@@ -208,13 +208,11 @@ if CommandLine.arguments.count == 13, CommandLine.arguments[1] == "--harness-chi
             strings = [executable.path, "acp"]
             if let model { strings += ["--model", model] }
         case .grokBuild:
-            guard model.map(FxProtocol.validIdentifier) ?? true,
-                  effort.map(GrokProtocol.efforts.contains) ?? true else { throw HostError("Unsupported Grok Build model or effort.") }
+            guard let arguments = GrokProtocol.arguments(model: model, effort: effort) else {
+                throw HostError("Unsupported Grok Build model or effort.")
+            }
             for (key, value) in GrokProtocol.environment { setenv(key, value, 1) }
-            strings = [executable.path, "agent", "--no-leader"]
-            if let model { strings += ["--model", model] }
-            if let effort { strings += ["--reasoning-effort", effort] }
-            strings += ["stdio"]
+            strings = [executable.path] + arguments
         case .copilot:
             // The model is chosen in the session, where Copilot refuses one its plan does not offer.
             guard effort == nil, model.map(FxProtocol.validIdentifier) ?? true else { throw HostError("Unsupported Copilot model or effort.") }

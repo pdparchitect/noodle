@@ -93,6 +93,7 @@ final class HarnessLoginInspectionTests: XCTestCase {
         XCTAssertNil(HarnessLoginInspection(provider: .claudeCode, loginHome: root.appendingPathComponent("home")))
         XCTAssertNil(HarnessLoginInspection(provider: .codex, loginHome: root.appendingPathComponent("home")))
         XCTAssertNil(HarnessLoginInspection(provider: .copilot, loginHome: root.appendingPathComponent("home")))
+        XCTAssertNil(HarnessLoginInspection(provider: .grokBuild, loginHome: root.appendingPathComponent("home")))
         // Copilot writes its configuration before anyone signs in; only a signed-in GitHub login counts.
         try write(#"{"storeTokenPlaintext": true}"#, to: "home/.copilot/settings.json")
         try write("// Copilot's configuration\n{\"firstLaunchAt\": \"2026-12-25\"}", to: "home/.copilot/config.json")
@@ -195,4 +196,59 @@ final class HarnessLoginInspectionTests: XCTestCase {
         XCTAssertEqual(child["GH_CONFIG_DIR"], home, "gh's login is looked for in the copy's empty home")
         #endif
     }
+
+    /// Grok Build keeps its login in auth.json in its folder, which GROK_HOME names: the copy holds that file, and Grok
+    /// is pointed at it.
+    func testAGrokBuildLoginIsAskedAboutAsACopy() throws {
+        let login = #"{"access_token":"a","refresh_token":"r"}"#
+        try write(login, to: "home/.grok/auth.json")
+        let copy = try XCTUnwrap(HarnessLoginInspection(provider: .grokBuild, loginHome: root.appendingPathComponent("home")))
+        defer { copy.discard() }
+        let folder = try XCTUnwrap(copy.environment["GROK_HOME"])
+        XCTAssertEqual(copy.environment["HOME"], copy.home.path)
+        XCTAssertEqual(copy.account.path, folder)
+        XCTAssertEqual(try String(contentsOfFile: folder + "/auth.json", encoding: .utf8), login)
+    }
+
+    /// A bot's Grok Build is started as the Mac's Agent Host starts it, from arguments every host builds the same way.
+    func testGrokBuildsArgumentsAreTheMacs() {
+        XCTAssertEqual(GrokProtocol.arguments(model: nil, effort: nil), ["agent", "--no-leader", "stdio"])
+        XCTAssertEqual(GrokProtocol.arguments(model: "grok-build", effort: "xhigh"),
+                       ["agent", "--no-leader", "--model", "grok-build", "--reasoning-effort", "xhigh", "stdio"])
+        XCTAssertNil(GrokProtocol.arguments(model: nil, effort: "max"))
+        XCTAssertNil(GrokProtocol.arguments(model: "--yolo", effort: nil))
+    }
+
+    #if !os(Windows)
+    /// Grok Build is asked whether its login works as the Mac's Agent Host asks it, over ACP on the copy: signed out, it
+    /// starts its own sign-in instead of answering, so silence is signed out. Without the harness, sign-in stays unknown.
+    @MainActor func testGrokBuildIsAskedAboutItsCopy() async throws {
+        try write(#"{"access_token":"a"}"#, to: "home/.grok/auth.json")
+        try write("""
+        #!/bin/sh
+        read request
+        printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"_meta":{"modelState":{"currentModelId":"grok-build","availableModels":[{"modelId":"grok-build","name":"Grok Build"}]}}}}'
+        read request
+        if [ "$1 $2 $3" = "agent --no-leader stdio" ] && [ -f "$GROK_HOME/auth.json" ] && [ "$GROK_HOME" != "$REAL_HOME/.grok" ]; then
+          printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{}}'
+        fi
+        read request
+        """, to: "grok")
+        let grok = root.appendingPathComponent("grok")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: grok.path)
+        let home = root.appendingPathComponent("home")
+        let environment = ["HOME": home.path, "GROK_HOME": home.appendingPathComponent(".grok").path,
+                           "REAL_HOME": home.path, "PATH": "/usr/bin:/bin"]
+        let signedIn = await HarnessLoginReading.read(.grokBuild, loginHome: home, storageRoot: root, program: grok.path,
+                                                      environment: environment)
+        XCTAssertEqual(signedIn.signedIn, true)
+        let unknown = await HarnessLoginReading.read(.grokBuild, loginHome: home, storageRoot: root, program: nil, environment: environment)
+        XCTAssertNil(unknown.signedIn)
+
+        try FileManager.default.removeItem(at: home.appendingPathComponent(".grok/auth.json"))
+        let signedOut = await HarnessLoginReading.read(.grokBuild, loginHome: home, storageRoot: root, program: grok.path,
+                                                       environment: environment)
+        XCTAssertEqual(signedOut.signedIn, false)
+    }
+    #endif
 }

@@ -162,6 +162,15 @@ public struct HarnessSandbox: Sendable {
             environment.merge(CopilotLaunch.environment) { _, fixed in fixed }
             if let package { environment["COPILOT_CLI_DIST_DIR"] = package.path }
             return (CopilotLaunch.arguments, environment)
+        case .grokBuild:
+            // As the Mac's Agent Host runs it, with its own sandbox off as a Mac's restricted bots run it: the bot is
+            // already in this one.
+            guard let arguments = GrokProtocol.arguments(model: model, effort: effort) else {
+                throw HarnessSetupError("Grok Build does not take this model or effort.")
+            }
+            environment["GROK_HOME"] = home.appendingPathComponent(HarnessProvider.grokBuild.accountFolder!).path
+            environment.merge(GrokProtocol.environment.merging(GrokProtocol.sandboxOff) { $1 }) { _, fixed in fixed }
+            return (arguments, environment)
         default:
             throw HarnessSetupError("\(provider.displayName) does not run in this sandbox.")
         }
