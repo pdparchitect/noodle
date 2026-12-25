@@ -39,6 +39,34 @@ public final class ProcessTree: @unchecked Sendable {
         #endif
     }
 
+    #if !os(Windows)
+    /// The process group `group`, for tests.
+    init(group: pid_t) { self.group = group }
+
+    /// Whether `process` runs: one that ended but was not collected yet, a zombie, does not. In a container whose first
+    /// process collects nothing, as CI's `tail -f /dev/null`, what a stop ended stays a zombie.
+    static func isRunning(_ process: pid_t) -> Bool {
+        #if os(Linux)
+        guard let status = status(process) else { return false }
+        return status.state != "Z" && status.state != "X"
+        #else
+        return kill(process, 0) == 0
+        #endif
+    }
+
+    #if os(Linux)
+    /// A process's state and process group, from /proc: the fields after the parenthesised name, which may hold any
+    /// character, are its state, its parent and its group.
+    private static func status(_ process: pid_t) -> (state: Substring, group: pid_t)? {
+        guard let text = try? String(contentsOfFile: "/proc/\(process)/stat", encoding: .utf8),
+              let name = text.lastIndex(of: ")") else { return nil }
+        let fields = text[text.index(after: name)...].split(separator: " ")
+        guard fields.count > 2, let group = pid_t(fields[2]) else { return nil }
+        return (fields[0], group)
+    }
+    #endif
+    #endif
+
     private static func name(_ process: Process) -> String { process.executableURL?.lastPathComponent ?? "the process" }
 
     /// Ends every process in the tree at once.
@@ -59,7 +87,17 @@ public final class ProcessTree: @unchecked Sendable {
         return accounting.ActiveProcesses == 0
         #else
         guard let group else { return true }
-        return kill(-group, 0) != 0 && errno == ESRCH
+        if kill(-group, 0) != 0 && errno == ESRCH { return true }
+        #if os(Linux)
+        // The group's zombies count as gone: nothing collects them where the container's first process does not.
+        guard let processes = try? FileManager.default.contentsOfDirectory(atPath: "/proc") else { return false }
+        return !processes.contains { name in
+            guard let process = pid_t(name), let status = Self.status(process) else { return false }
+            return status.group == group && status.state != "Z" && status.state != "X"
+        }
+        #else
+        return false
+        #endif
         #endif
     }
 

@@ -125,7 +125,7 @@ import XCTest
         let unpacking = try XCTUnwrap(pid, "Copilot began unpacking")
         let begun = Date()
         let stillRunning: Bool = await withCheckedContinuation { done in
-            connection.stop { _ in done.resume(returning: kill(unpacking, 0) == 0) }
+            connection.stop { _ in done.resume(returning: ProcessTree.isRunning(unpacking)) }
         }
         XCTAssertFalse(stillRunning, "Stopping answered while Copilot still unpacked")
         XCTAssertLessThan(Date().timeIntervalSince(begun), 10, "The unpacking was ended, not waited out")
@@ -163,11 +163,36 @@ import XCTest
         defer { kill(unpacking, SIGKILL) }
         let begun = Date()
         let stillRunning: Bool = await withCheckedContinuation { done in
-            connection.stop { _ in done.resume(returning: kill(unpacking, 0) == 0) }
+            connection.stop { _ in done.resume(returning: ProcessTree.isRunning(unpacking)) }
         }
         XCTAssertFalse(stillRunning, "Stopping answered while Copilot's second copy still unpacked")
         XCTAssertLessThan(Date().timeIntervalSince(begun), 10, "The unpacking was ended, not waited out")
         XCTAssertEqual(startReply, "Runtime stopped while it started.")
     }
+
+    #if os(Linux)
+    /// A process of the tree that was ended but not collected, a zombie, is gone: in a container whose first process
+    /// collects nothing, as CI's `tail -f /dev/null`, what stopping ended stays a zombie, and stopping would otherwise wait
+    /// its 10 seconds out. Here the zombie is this test's own child, which it collects only at the end.
+    func testATreeWhoseProcessesAreZombiesIsEmpty() throws {
+        var attributes = posix_spawnattr_t()
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP))
+        posix_spawnattr_setpgroup(&attributes, 0)
+        var arguments: [UnsafeMutablePointer<CChar>?] = [strdup("/bin/sleep"), strdup("60"), nil]
+        defer { arguments.forEach { free($0) } }
+        var child: pid_t = 0
+        XCTAssertEqual(posix_spawn(&child, "/bin/sleep", nil, &attributes, &arguments, environ), 0)
+        defer { kill(child, SIGKILL); waitpid(child, nil, 0) }
+        let tree = ProcessTree(group: child)
+        XCTAssertFalse(tree.isEmpty)
+        XCTAssertTrue(ProcessTree.isRunning(child))
+
+        XCTAssertTrue(tree.endAndWait(timeout: 5), "Stopping answered once the tree's only process was a zombie")
+        XCTAssertFalse(ProcessTree.isRunning(child))
+        XCTAssertEqual(kill(child, 0), 0, "Not collected yet: still a zombie")
+    }
+    #endif
 }
 #endif
