@@ -82,7 +82,7 @@ public struct HarnessLoginInspection: Sendable {
            let tokens = (try? JSONSerialization.jsonObject(with: renewed) as? [String: Any])?["tokens"] as? [String: Any],
            (tokens["refresh_token"] as? String)?.isEmpty == false,
            (try? Data(contentsOf: login.file)) == login.copied {
-            try? renewed.write(to: login.file, options: .atomic)
+            try? AtomicFile.write(renewed, to: login.file)
         }
         try? FileManager.default.removeItem(at: home)
     }
