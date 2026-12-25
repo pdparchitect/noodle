@@ -58,6 +58,30 @@ struct LocalRuntimeTests {
         #expect(runtime.pause(of: created.conversation.id) == nil)
     }
 
+    /// Each sync leaves a bot's copy of Messenger as it is while the app's program is unchanged, and copies it again once
+    /// the program changes. Copying it into every bot at each launch took most of a launch.
+    @Test func syncCopiesMessengerOnlyWhenItChanged() throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: folder) }
+        let runtime = try runtime(in: folder)
+        let ada = try runtime.repository.createAgent(named: "Ada").agent
+        let copy = runtime.repository.storage(for: ada.id).workspace
+            .appendingPathComponent(".agents/skills/messenger/\(MessengerCLI.executableName)").path
+        try runtime.repository.synchronizeAgentWorkspace(ada)
+        let first = try manager.attributesOfItem(atPath: copy)[.modificationDate] as? Date
+        // A copy made now would be dated well after the first.
+        Thread.sleep(forTimeInterval: 0.1)
+
+        try runtime.repository.synchronizeAgentWorkspace(ada)
+        #expect(try manager.attributesOfItem(atPath: copy)[.modificationDate] as? Date == first)
+
+        try Data("MZ 2".utf8).write(to: folder.appendingPathComponent("NoodleWindowsMessenger.exe"))
+        try runtime.repository.synchronizeAgentWorkspace(ada)
+        #expect(manager.contents(atPath: copy) == Data("MZ 2".utf8))
+    }
+
     /// A bot nobody chose an icon for, still on the default symbol, gets one of Noodle's faces; one whose symbol was
     /// chosen keeps it. Nothing here starts a harness: the runtime is never started.
     @Test func olderBotsOnTheDefaultSymbolGetAFace() async throws {

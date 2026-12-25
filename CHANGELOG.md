@@ -25,6 +25,7 @@ All notable changes to Noodle are documented here, following
 - Bots on this Mac that still have the default sparkles icon and no picture, archived ones included, each get one of Noodle’s drawn faces, one that suits their name and that no other bot wears while any is left. It happens once and shows on your other devices too: a bot whose icon you chose keeps it, and one whose face you take off in Edit Bot never gets another. Bots you import, or make in Noodle Terminal, get one as well.
 - On Windows too, bots on this PC that still have the default sparkles icon and no picture each get one of Noodle’s drawn faces, once, as on the Mac; the sidebar shows them without a restart.
 - Bots start sooner after Noodle opens: each bot’s workspace is brought up to date once at launch instead of twice. On Windows the window appears seconds sooner.
+- On Windows, Noodle opens about two seconds sooner with ten bots: it copies Messenger into a bot only when Noodle was updated or the bot’s copy changed or went missing, instead of into every bot at each launch.
 
 ### Fixed
 

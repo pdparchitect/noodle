@@ -261,6 +261,14 @@ public final class WorkspaceMailbox: @unchecked Sendable {
         return fstatat(descriptor, name, &info, AT_SYMLINK_NOFOLLOW) == 0
     }
 
+    /// A plain file's size and modification time, links not followed; nil for anything else or nothing.
+    public func stamp(_ name: String) -> String? {
+        var info = stat()
+        guard Self.validName(name), fstatat(descriptor, name, &info, AT_SYMLINK_NOFOLLOW) == 0,
+              info.st_mode & S_IFMT == S_IFREG else { return nil }
+        return "\(info.st_size) \(info.modified.tv_sec).\(info.modified.tv_nsec)"
+    }
+
     public func linkDestination(_ name: String) -> String? {
         guard Self.validName(name) else { return nil }
         var buffer = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
