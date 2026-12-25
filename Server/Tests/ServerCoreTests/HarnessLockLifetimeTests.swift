@@ -131,5 +131,43 @@ import XCTest
         XCTAssertLessThan(Date().timeIntervalSince(begun), 10, "The unpacking was ended, not waited out")
         XCTAssertEqual(startReply, "Runtime stopped while it started.")
     }
+
+    /// Copilot's `--version` unpacks in a second copy of itself, started with its output elsewhere, which ending the
+    /// first leaves running. Stopping meanwhile ends that copy too, and answers only once neither runs.
+    func testStoppingWhileCopilotUnpacksEndsTheCopyThatUnpacks() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = WorkspaceRepository(rootURL: root)
+        let bot = try repository.createAgent(named: "James", harnessIdentifier: "copilot").agent
+        // A stand-in Copilot whose first process waits for a second that unpacks, as copilot.exe does.
+        let started = root.appendingPathComponent("unpacking")
+        let program = root.appendingPathComponent("Install/copilot")
+        try FileManager.default.createDirectory(at: program.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("#!/bin/sh\nsleep 60 </dev/null >/dev/null 2>&1 &\necho $! > '\(started.path)'\nwait\n".utf8).write(to: program)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+        let connection = SandboxedHarnessConnection(workspace: repository.directory(for: bot), profiles: repository.harnessProfiles,
+                                                    messenger: nil, isolation: Isolation(),
+                                                    loginEnvironment: { _ in ["PATH": "/usr/bin:/bin"] }, prepareLogin: { _, _, _ in },
+                                                    missingLogin: { HarnessSetupError("No login for \($0.displayName).") })
+        connection.makeLauncher = { Launcher() }
+        var startReply: String?
+        connection.startHarness(provider: .copilot, agentID: bot.id, executablePath: program.path, extendedAccess: false,
+                                appsEnabled: false, sessionID: nil, resumeSession: false, modelIdentifier: nil,
+                                effortIdentifier: nil) { _, error in startReply = error }
+        var pid: pid_t?
+        for _ in 0..<200 where pid == nil {
+            try await Task.sleep(nanoseconds: 50_000_000)
+            pid = (try? String(contentsOf: started, encoding: .utf8)).flatMap { pid_t($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        }
+        let unpacking = try XCTUnwrap(pid, "Copilot's second copy began unpacking")
+        defer { kill(unpacking, SIGKILL) }
+        let begun = Date()
+        let stillRunning: Bool = await withCheckedContinuation { done in
+            connection.stop { _ in done.resume(returning: kill(unpacking, 0) == 0) }
+        }
+        XCTAssertFalse(stillRunning, "Stopping answered while Copilot's second copy still unpacked")
+        XCTAssertLessThan(Date().timeIntervalSince(begun), 10, "The unpacking was ended, not waited out")
+        XCTAssertEqual(startReply, "Runtime stopped while it started.")
+    }
 }
 #endif

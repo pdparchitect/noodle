@@ -36,7 +36,8 @@ import NoodleRuntime
     private var stopping = false
     /// Between being asked to start and starting, while a login is renewed.
     private var starting = false
-    /// What runs meanwhile before the harness, such as Copilot unpacking its package, which stopping ends.
+    /// What runs meanwhile before the harness, such as Copilot unpacking its package, which stopping ends with
+    /// everything it started.
     private var unpacking: StartingProcess?
     /// Why this host does not run a harness the sandbox could, in its words, or nil where it does.
     private let refusal: (HarnessProvider) -> HarnessSetupError?
@@ -138,8 +139,9 @@ import NoodleRuntime
                             SharedLogins.shared.refreshClaudeIfDue(workspace: workspace, loginHome: loginHome, executable: program)
                         }
                         renewed.resume(returning: Result {
-                            try HarnessSandbox.package(provider: provider, program: program, root: root, environment: environment,
-                                                       run: unpacking.run)
+                            defer { unpacking.finish() }
+                            return try HarnessSandbox.package(provider: provider, program: program, root: root, environment: environment,
+                                                              run: unpacking.run)
                         })
                     }.start()
                 }
@@ -273,10 +275,12 @@ import NoodleRuntime
     }
 }
 
-/// A program a start runs before the harness, which stopping ends, before or after it began.
+/// A program a start runs before the harness, which stopping ends, before or after it began, with every process it
+/// started: Copilot's `--version` unpacks in a second copy of copilot.exe, which ending the first would leave running.
 private final class StartingProcess: @unchecked Sendable {
     private let lock = NSLock()
     private var process: Process?
+    private var tree: ProcessTree?
     private var ended = false
 
     func run(_ process: Process) throws {
@@ -285,13 +289,24 @@ private final class StartingProcess: @unchecked Sendable {
         guard !ended else { throw HarnessSetupError("Runtime stopped while it started.") }
         try process.run()
         self.process = process
+        // Where its tree cannot be held, only it is ended.
+        tree = try? ProcessTree(process)
     }
 
     func end() {
         lock.lock()
         defer { lock.unlock() }
         ended = true
-        if let process, process.isRunning { process.terminate() }
+        if let tree { tree.end() } else if let process, process.isRunning { process.terminate() }
+    }
+
+    /// Once the start is done with it: whatever it left running is ended, and waited for, so that nothing of it is
+    /// still in use when stopping answers.
+    func finish() {
+        lock.lock()
+        let tree = self.tree
+        lock.unlock()
+        tree?.endAndWait()
     }
 }
 #endif

@@ -654,9 +654,9 @@ enum HarnessCommand {
         let running = UncheckedProcess(process)
         try Task.checkCancellation()
         try process.run()
-        let job: InstallerJob?
+        let job: ProcessTree?
         do {
-            job = gate != nil ? try InstallerJob(process) : nil
+            job = gate != nil ? try ProcessTree(process) : nil
         } catch {
             try? gate?.fileHandleForWriting.close()
             if process.isRunning { process.terminate() }
@@ -688,28 +688,9 @@ enum HarnessCommand {
             try Task.checkCancellation()
             return result
         } onCancel: {
-            if let job { job.stop() }
+            if let job { job.end() }
             else if running.process.isRunning { running.process.terminate() }
         }
-    }
-
-    private final class InstallerJob: @unchecked Sendable {
-        let handle: HANDLE
-
-        init(_ process: Process) throws {
-            guard let job = CreateJobObjectW(nil, nil) else { throw HarnessSetupError("Could not create the installer job.") }
-            handle = job
-            var limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
-            limits.BasicLimitInformation.LimitFlags = DWORD(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
-            guard SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, DWORD(MemoryLayout<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>.size)),
-                  let child = OpenProcess(DWORD(PROCESS_SET_QUOTA | PROCESS_TERMINATE), false, DWORD(bitPattern: process.processIdentifier))
-            else { throw HarnessSetupError("Could not prepare the installer job.") }
-            defer { CloseHandle(child) }
-            guard AssignProcessToJobObject(job, child) else { throw HarnessSetupError("Could not start the installer job.") }
-        }
-
-        func stop() { TerminateJobObject(handle, 1) }
-        deinit { CloseHandle(handle) }
     }
 
     private final class UncheckedProcess: @unchecked Sendable {

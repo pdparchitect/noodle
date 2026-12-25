@@ -3,6 +3,7 @@ import Foundation
 @testable import NoodleHarnessExecution
 import NoodleRuntime
 import Testing
+import WinSDK
 @testable import NoodleWindowsApp
 
 /// GitHub Copilot on this PC, as on the Mac. Nothing here reaches the network or runs Copilot: releases are stand-ins
@@ -149,5 +150,73 @@ struct CopilotTests {
             #expect(throws: (any Error).self) { try store.publish(.copilot, version: staged.version, staging: staged.staging) }
             #expect(store.versions(.copilot).isEmpty)
         }
+    }
+
+    /// copilot.exe's `--version` unpacks in a second copy of itself, started apart from its output, which ending the
+    /// first leaves running with copilot.exe in use. Stopping meanwhile ends that copy too, so once stopping answers,
+    /// an update or removal can replace copilot.exe. The stand-in is built by .NET's own C# compiler, which Windows has.
+    @Test func stoppingWhileCopilotUnpacksEndsTheCopyThatUnpacks() async throws {
+        defer { cleanUp() }
+        let system = ProcessInfo.processInfo.environment["SystemRoot"] ?? #"C:\Windows"#
+        let compiler = try #require([#"\Microsoft.NET\Framework64\v4.0.30319\csc.exe"#, #"\Microsoft.NET\Framework\v4.0.30319\csc.exe"#]
+            .map { system + $0 }.first { FileManager.default.fileExists(atPath: $0) }, "Windows has .NET's C# compiler")
+        let install = folder.appendingPathComponent("Install", isDirectory: true)
+        try FileManager.default.createDirectory(at: install, withIntermediateDirectories: true)
+        let source = folder.appendingPathComponent("copilot.cs"), program = install.appendingPathComponent("copilot.exe")
+        let started = install.appendingPathComponent("unpacking")
+        try Data("""
+        using System; using System.Diagnostics; using System.IO; using System.Threading;
+        class Copilot { static int Main(string[] arguments) {
+            string self = Process.GetCurrentProcess().MainModule.FileName;
+            if (arguments.Length > 0 && arguments[0] == "--no-auto-update") {
+                File.WriteAllText(Path.Combine(Path.GetDirectoryName(self), "unpacking"), Process.GetCurrentProcess().Id.ToString());
+                Thread.Sleep(60000);
+                return 0;
+            }
+            var unpacking = new ProcessStartInfo(self, "--no-auto-update --version");
+            unpacking.UseShellExecute = true;
+            unpacking.WindowStyle = ProcessWindowStyle.Hidden;
+            Process.Start(unpacking).WaitForExit();
+            Console.WriteLine("1.0.129");
+            return 0;
+        } }
+        """.utf8).write(to: source)
+        let csc = Process()
+        csc.executableURL = URL(fileURLWithPath: compiler)
+        csc.arguments = ["/nologo", "/out:" + Self.native(program), Self.native(source)]
+        csc.standardOutput = FileHandle.nullDevice
+        try csc.run()
+        csc.waitUntilExit()
+        #expect(csc.terminationStatus == 0)
+
+        let repository = WorkspaceRepository(rootURL: folder.appendingPathComponent("Workspace", isDirectory: true))
+        let bot = try repository.createAgent(named: "James", harnessIdentifier: "copilot").agent
+        let connection = SandboxedHarnessConnection(workspace: repository.directory(for: bot), profiles: repository.harnessProfiles,
+                                                    messenger: nil, loginEnvironment: { _ in ProcessInfo.processInfo.environment },
+                                                    prepareLogin: { _, _, _ in },
+                                                    missingLogin: { HarnessSetupError("No login for \($0.displayName).") })
+        var startReply: String?
+        connection.startHarness(provider: .copilot, agentID: bot.id, executablePath: program.path, extendedAccess: false,
+                                appsEnabled: false, sessionID: nil, resumeSession: false, modelIdentifier: nil,
+                                effortIdentifier: nil) { _, error in startReply = error }
+        var pid: DWORD?
+        for _ in 0..<400 where pid == nil {
+            try await Task.sleep(nanoseconds: 50_000_000)
+            pid = (try? String(contentsOf: started, encoding: .utf8)).flatMap { DWORD($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        }
+        let unpacking = try #require(pid, "Copilot's second copy began unpacking")
+        let handle = try #require(OpenProcess(DWORD(SYNCHRONIZE | PROCESS_TERMINATE), false, unpacking))
+        defer { TerminateProcess(handle, 1); CloseHandle(handle) }
+        let begun = Date()
+        let (stillRunning, inUse): (Bool, Bool) = await withCheckedContinuation { done in
+            connection.stop { _ in
+                let running = WaitForSingleObject(handle, 0) == DWORD(WAIT_TIMEOUT)
+                done.resume(returning: (running, (try? FileManager.default.removeItem(at: program)) == nil))
+            }
+        }
+        #expect(!stillRunning, "Stopping answered while Copilot's second copy still unpacked")
+        #expect(!inUse, "copilot.exe could be removed once stopping answered")
+        #expect(Date().timeIntervalSince(begun) < 10, "The unpacking was ended, not waited out")
+        #expect(startReply == "Runtime stopped while it started.")
     }
 }
