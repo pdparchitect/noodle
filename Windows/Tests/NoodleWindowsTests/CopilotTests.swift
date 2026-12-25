@@ -111,7 +111,7 @@ struct CopilotTests {
         tar.executableURL = URL(fileURLWithPath: system + #"\System32\tar.exe"#)
         tar.arguments = ["-a", "-cf", Self.native(archive), "-C", Self.native(source), "copilot.exe"]
         try tar.run()
-        tar.waitUntilExit()
+        await tar.ended()
         #expect(tar.terminationStatus == 0)
         // A zip, not a gzip: what GitHub publishes for Windows.
         #expect(try Data(contentsOf: archive).prefix(2) == Data("PK".utf8))
@@ -170,7 +170,8 @@ struct CopilotTests {
             string self = Process.GetCurrentProcess().MainModule.FileName;
             if (arguments.Length > 0 && arguments[0] == "--no-auto-update") {
                 File.WriteAllText(Path.Combine(Path.GetDirectoryName(self), "unpacking"), Process.GetCurrentProcess().Id.ToString());
-                Thread.Sleep(60000);
+                // Well past the 10 seconds stopping may take, and short, so a failure holds up nothing for long.
+                Thread.Sleep(15000);
                 return 0;
             }
             var unpacking = new ProcessStartInfo(self, "--no-auto-update --version");
@@ -186,7 +187,7 @@ struct CopilotTests {
         csc.arguments = ["/nologo", "/out:" + Self.native(program), Self.native(source)]
         csc.standardOutput = FileHandle.nullDevice
         try csc.run()
-        csc.waitUntilExit()
+        await csc.ended()
         #expect(csc.terminationStatus == 0)
 
         let repository = WorkspaceRepository(rootURL: folder.appendingPathComponent("Workspace", isDirectory: true))
@@ -205,7 +206,8 @@ struct CopilotTests {
             pid = (try? String(contentsOf: started, encoding: .utf8)).flatMap { DWORD($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
         }
         let unpacking = try #require(pid, "Copilot's second copy began unpacking")
-        let handle = try #require(OpenProcess(DWORD(SYNCHRONIZE | PROCESS_TERMINATE), false, unpacking))
+        let handle = try #require(OpenProcess(DWORD(SYNCHRONIZE | PROCESS_TERMINATE), false, unpacking),
+                                  "Copilot's second copy still unpacked")
         defer { TerminateProcess(handle, 1); CloseHandle(handle) }
         let begun = Date()
         let (stillRunning, inUse): (Bool, Bool) = await withCheckedContinuation { done in

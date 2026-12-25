@@ -106,7 +106,7 @@ struct ManagedHarnessTests {
 
     /// Old versions go, but never one a bot still runs, nor the tools beside its executable: Windows deletes no running
     /// program, and would let its folder be moved away. It goes at a later prune, once nothing runs from it.
-    @Test func pruningLeavesARunningVersionWholeAndRemovesItLater() throws {
+    @Test func pruningLeavesARunningVersionWholeAndRemovesItLater() async throws {
         defer { cleanUp() }
         let running = try place(.codex, "0.170.0")
         for version in ["0.171.0", "0.180.0", "0.181.0"] { _ = try place(.codex, version) }
@@ -120,8 +120,8 @@ struct ManagedHarnessTests {
             .appendingPathComponent("codex-path/rg.exe").path))
 
         bot.terminate()
-        bot.waitUntilExit()
-        Thread.sleep(forTimeInterval: 0.5)
+        await bot.ended()
+        try await Task.sleep(for: .milliseconds(500))
         store.prune(.codex)
         #expect(store.versions(.codex).map(\.text) == ["0.180.0", "0.181.0"])
     }
@@ -201,7 +201,7 @@ struct ManagedHarnessTests {
         tar.arguments = ["-czf", archive.withUnsafeFileSystemRepresentation { String(cString: $0!) }, "-C",
                          source.withUnsafeFileSystemRepresentation { String(cString: $0!) }, "bin", "codex-resources"]
         try tar.run()
-        tar.waitUntilExit()
+        await tar.ended()
         #expect(tar.terminationStatus == 0)
         let digest = try HarnessDownloader.digest(archive, .sha256)
         func downloader(_ listed: String) -> HarnessDownloader {
