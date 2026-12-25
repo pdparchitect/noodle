@@ -15,6 +15,10 @@ import NoodleCore
 public final class ProcessTree: @unchecked Sendable {
     #if os(Windows)
     private let job: HANDLE
+    /// The processes that ending the tree ended, to wait for: Windows takes each out of the job at once, while it has
+    /// still to let go of its memory and its files, as copilot.exe, which an update or removal then could not replace.
+    private var ending: [HANDLE] = []
+    private let lock = NSLock()
     #else
     private let group: pid_t?
     #endif
@@ -72,7 +76,17 @@ public final class ProcessTree: @unchecked Sendable {
     /// Ends every process in the tree at once.
     public func end() {
         #if os(Windows)
-        TerminateJobObject(job, 1)
+        lock.withLock {
+            // None may start in the job any more, so each process ended is one held here.
+            var limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+            limits.BasicLimitInformation.LimitFlags = DWORD(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS)
+            limits.BasicLimitInformation.ActiveProcessLimit = 1
+            SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, DWORD(MemoryLayout<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>.size))
+            for identifier in processIdentifiers() {
+                if let process = OpenProcess(DWORD(SYNCHRONIZE), false, identifier) { ending.append(process) }
+            }
+            TerminateJobObject(job, 1)
+        }
         #else
         if let group { kill(-group, SIGKILL) }
         #endif
@@ -84,7 +98,8 @@ public final class ProcessTree: @unchecked Sendable {
         var accounting = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION()
         guard QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &accounting,
                                         DWORD(MemoryLayout<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>.size), nil) else { return true }
-        return accounting.ActiveProcesses == 0
+        guard accounting.ActiveProcesses == 0 else { return false }
+        return lock.withLock { ending.allSatisfy { WaitForSingleObject($0, 0) == DWORD(WAIT_OBJECT_0) } }
         #else
         guard let group else { return true }
         if kill(-group, 0) != 0 && errno == ESRCH { return true }
@@ -112,8 +127,22 @@ public final class ProcessTree: @unchecked Sendable {
         return true
     }
 
+    #if os(Windows)
+    /// The processes in the job.
+    private func processIdentifiers() -> [DWORD] {
+        // JOBOBJECT_BASIC_PROCESS_ID_LIST: two 32-bit counts, then the identifiers, each as long as a pointer.
+        var list = [UInt](repeating: 0, count: 1 + 1024)
+        let read = list.withUnsafeMutableBytes { bytes in
+            QueryInformationJobObject(job, JobObjectBasicProcessIdList, bytes.baseAddress, DWORD(bytes.count), nil)
+        }
+        guard read else { return [] }
+        return list.dropFirst().prefix(Int(list[0] >> 32)).map { DWORD(truncatingIfNeeded: $0) }
+    }
+    #endif
+
     deinit {
         #if os(Windows)
+        ending.forEach { CloseHandle($0) }
         CloseHandle(job)
         #endif
     }
