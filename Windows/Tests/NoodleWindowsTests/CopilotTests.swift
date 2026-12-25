@@ -169,9 +169,14 @@ struct CopilotTests {
         class Copilot { static int Main(string[] arguments) {
             string self = Process.GetCurrentProcess().MainModule.FileName;
             if (arguments.Length > 0 && arguments[0] == "--no-auto-update") {
+                // What it unpacks, about 300 MB, is in memory meanwhile, which Windows takes a moment to let go of
+                // once it is ended, after it has already left the job.
+                byte[] package = new byte[256 << 20];
+                for (int i = 0; i < package.Length; i += 4096) package[i] = 1;
                 File.WriteAllText(Path.Combine(Path.GetDirectoryName(self), "unpacking"), Process.GetCurrentProcess().Id.ToString());
                 // Well past the 10 seconds stopping may take, and short, so a failure holds up nothing for long.
                 Thread.Sleep(15000);
+                GC.KeepAlive(package);
                 return 0;
             }
             var unpacking = new ProcessStartInfo(self, "--no-auto-update --version");
