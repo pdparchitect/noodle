@@ -64,7 +64,10 @@ enum HarnessSignatureVerification {
         }
         func text(_ characters: [UInt16]) -> String { String(decoding: characters.prefix { $0 != 0 }, as: UTF16.self) }
         let signer = text(name), company = text(organization)
-        guard signer == publisher, company == publisher else { return "it is signed by “\(signer)”, not \(publisher)." }
+        // One full stop, after a publisher such as “GitHub, Inc.” too.
+        guard signer == publisher, company == publisher else {
+            return "it is signed by “\(signer)”, not \(publisher)" + (publisher.hasSuffix(".") ? "" : ".")
+        }
         return nil
         #else
         return "only Windows checks Authenticode signatures."

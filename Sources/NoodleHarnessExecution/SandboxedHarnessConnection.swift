@@ -93,8 +93,12 @@ import NoodleRuntime
     private func prepare(provider: HarnessProvider, program: URL, sessionID: UUID?, resumeSession: Bool,
                          modelIdentifier: String?, effortIdentifier: String?, reply: @escaping (Int32, String?) -> Void) {
         do {
-            let command = try HarnessSandbox.command(provider: provider, workspace: workspace, sessionID: sessionID,
-                                                     resumeSession: resumeSession, model: modelIdentifier, effort: effortIdentifier)
+            let command = { [workspace] (package: URL?) in
+                try HarnessSandbox.command(provider: provider, workspace: workspace, sessionID: sessionID, resumeSession: resumeSession,
+                                           model: modelIdentifier, effort: effortIdentifier, package: package)
+            }
+            // A harness that cannot run here is refused before its login is touched.
+            _ = try command(nil)
             let home = HarnessSandbox.home(workspace: workspace)
             for folder in [home.appendingPathComponent(provider.accountFolder ?? ".codex"),
                            workspace.appendingPathComponent(".noodle/tmp")] {
@@ -111,9 +115,11 @@ import NoodleRuntime
             // On a thread of its own, not Dispatch's or a Swift task's: on Linux what those start begins with nearly
             // every signal blocked, and could not be ended.
             let environment = loginEnvironment(login), workspace = workspace
+            let root = profiles.directory.deletingLastPathComponent()
             starting = true
             Task { @MainActor [weak self] in
-                await withCheckedContinuation { (renewed: CheckedContinuation<Void, Never>) in
+                // Copilot's package is unpacked here too, the first time a version runs, which takes a while.
+                let package = await withCheckedContinuation { (renewed: CheckedContinuation<Result<URL?, any Error>, Never>) in
                     Thread {
                         if provider == .codex {
                             SharedLogins.shared.refreshCodexIfDue(loginHome: loginHome, executable: program, environment: environment)
@@ -122,13 +128,19 @@ import NoodleRuntime
                         if provider == .claudeCode {
                             SharedLogins.shared.refreshClaudeIfDue(workspace: workspace, loginHome: loginHome, executable: program)
                         }
-                        renewed.resume()
+                        renewed.resume(returning: Result {
+                            try HarnessSandbox.package(provider: provider, program: program, root: root, environment: environment)
+                        })
                     }.start()
                 }
                 guard let self else { return reply(0, "Runtime stopped while it started.") }
                 self.starting = false
                 guard !self.stopping else { return reply(0, "Runtime stopped while it started.") }
-                self.launch(provider: provider, program: program, login: login, loginHome: loginHome, command: command, reply: reply)
+                do {
+                    let package = try package.get()
+                    self.launch(provider: provider, program: program, login: login, loginHome: loginHome,
+                                command: try command(package), package: package, reply: reply)
+                } catch { reply(0, error.localizedDescription) }
             }
         } catch {
             reply(0, error.localizedDescription)
@@ -137,7 +149,8 @@ import NoodleRuntime
 
     /// Starts the harness on `login`, renewed where it was due.
     private func launch(provider: HarnessProvider, program: URL, login: HarnessProfile, loginHome: URL,
-                        command: (arguments: [String], environment: [String: String]), reply: @escaping (Int32, String?) -> Void) {
+                        command: (arguments: [String], environment: [String: String]), package: URL?,
+                        reply: @escaping (Int32, String?) -> Void) {
         var command = command
         do {
             // A login nobody has signed in to is reported first, so the host can say how to sign in.
@@ -148,7 +161,8 @@ import NoodleRuntime
             }
             try prepareLogin(provider, login, workspace)
             command.environment.merge(try isolation.environment(provider: provider, workspace: workspace)) { _, isolation in isolation }
-            let plan = try isolation.launch(policy: HarnessSandbox.policy(workspace: workspace, program: program, messenger: messenger), program: program,
+            let plan = try isolation.launch(policy: HarnessSandbox.policy(workspace: workspace, program: program, messenger: messenger,
+                                                                          package: package), program: program,
                                             command: command.arguments, environment: command.environment)
             // Held until the harness is gone, so a second host cannot run this bot.
             let lock = try AgentRuntimeLock.acquire(layout: AgentStorageLayout(workspace: workspace))

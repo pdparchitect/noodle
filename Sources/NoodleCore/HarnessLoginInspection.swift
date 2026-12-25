@@ -14,15 +14,19 @@ public struct HarnessLoginInspection: Sendable {
     /// Claude Code keeps a login in on a Mac, which comes before its file there.
     public init?(provider: HarnessProvider, loginHome: URL, storageRoot: URL? = nil,
                  secret: (String, String) throws -> Data? = { _, _ in nil }) {
-        guard provider == .claudeCode || provider == .codex, let folder = provider.accountFolder else { return nil }
+        guard [.claudeCode, .codex, .copilot].contains(provider), let folder = provider.accountFolder else { return nil }
         let source = loginHome.appendingPathComponent(folder, isDirectory: true)
-        let name = provider == .claudeCode ? ".credentials.json" : "auth.json"
+        let name = switch provider { case .claudeCode: ".credentials.json"; case .copilot: "config.json"; default: "auth.json" }
         let file = try? Data(contentsOf: source.appendingPathComponent(name))
-        let found = provider == .claudeCode
-            ? ((try? secret("Claude Code-credentials", NSUserName())) ?? file).flatMap {
+        let found = switch provider {
+        case .claudeCode:
+            ((try? secret("Claude Code-credentials", NSUserName())) ?? file).flatMap {
                 try? RestrictedHarnessStorage.claudeLoginForInspection($0, loginHome: loginHome, storageRoot: storageRoot)
             }
-            : file
+        // Copilot writes its configuration before anyone signs in; it holds a login once it names a GitHub account.
+        case .copilot: file.flatMap { CopilotProtocol.accountName(fromConfig: $0) == nil ? nil : $0 }
+        default: file
+        }
         guard let found, let login = try? RestrictedHarnessStorage.withoutRefreshToken(found, provider: provider) else { return nil }
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("noodle-login-\(UUID().uuidString)", isDirectory: true)
         let account = home.appendingPathComponent(folder, isDirectory: true)
@@ -39,6 +43,9 @@ public struct HarnessLoginInspection: Sendable {
                         try FileManager.default.copyItem(at: settings, to: to.appendingPathComponent(".claude.json"))
                     }
                 }
+            case .copilot:
+                // As a bot's copy: the login in its configuration file, never the system's keyring.
+                try Data(#"{"storeTokenPlaintext": true}"#.utf8).write(to: account.appendingPathComponent("settings.json"))
             default:
                 // As a bot's copy: the login in its file, never the system's keyring.
                 try Data("cli_auth_credentials_store = \"file\"\n".utf8).write(to: account.appendingPathComponent("config.toml"))
@@ -48,14 +55,14 @@ public struct HarnessLoginInspection: Sendable {
             return nil
         }
         self.home = home
-        environment = provider == .claudeCode
-            ? ["HOME": home.path, "CLAUDE_CONFIG_DIR": account.path]
-            : ["HOME": home.path, "CODEX_HOME": account.path]
+        let variable = switch provider { case .claudeCode: "CLAUDE_CONFIG_DIR"; case .copilot: "COPILOT_HOME"; default: "CODEX_HOME" }
+        environment = ["HOME": home.path, variable: account.path]
     }
 
     /// The copy's account folder, such as CODEX_HOME.
     public var account: URL {
-        URL(fileURLWithPath: environment["CLAUDE_CONFIG_DIR"] ?? environment["CODEX_HOME"] ?? home.path, isDirectory: true)
+        URL(fileURLWithPath: environment["CLAUDE_CONFIG_DIR"] ?? environment["CODEX_HOME"] ?? environment["COPILOT_HOME"] ?? home.path,
+            isDirectory: true)
     }
 
     public func discard() { try? FileManager.default.removeItem(at: home) }
@@ -103,6 +110,18 @@ public struct HarnessLoginReading: Sendable {
                 return HarnessLoginReading()
             }
             return HarnessLoginReading(signedIn: status == .authenticated, account: name, usage: usage)
+        case .copilot:
+            // Copilot says whether the login works only by opening a session, as the Mac's Agent Host asks it; the
+            // account is the GitHub login its configuration names.
+            let account = (try? Data(contentsOf: copy.account.appendingPathComponent("config.json"))).flatMap(CopilotProtocol.accountName)
+            let read: CopilotInspectionResult? = await withCheckedContinuation { answer in
+                Thread {
+                    answer.resume(returning: try? CopilotInspection.inspect(executable: URL(fileURLWithPath: program),
+                                                                            installationPath: program, environment: environment))
+                }.start()
+            }
+            guard let read else { return HarnessLoginReading() }
+            return HarnessLoginReading(signedIn: read.authenticated, account: read.authenticated ? account : nil)
         default:
             return HarnessLoginReading()
         }

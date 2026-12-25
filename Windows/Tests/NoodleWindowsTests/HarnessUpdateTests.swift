@@ -97,15 +97,18 @@ struct HarnessUpdateTests {
 
         let first = try runtime()
         #expect(first.offeredHarnesses == [.claudeCode, .codex])
-        #expect(LocalRuntime.harnesses.map(\.provider) == [.claudeCode, .codex])
+        #expect(LocalRuntime.harnesses.map(\.provider) == [.claudeCode, .codex, .copilot])
         first.coordinator.setHarness(.codex, on: false)
         #expect(first.offeredHarnesses == [.claudeCode])
 
         let next = try runtime()
         #expect(!next.coordinator.harnesses.isOn(.codex))
         #expect(next.offeredHarnesses == [.claudeCode])
-        // A harness this PC cannot run yet stays off the cards even when turned on.
+        // Copilot is off until the person turns it on, as on the Mac.
         next.coordinator.setHarness(.copilot, on: true)
-        #expect(next.offeredHarnesses == [.claudeCode])
+        #expect(next.offeredHarnesses == [.claudeCode, .copilot])
+        // A harness this PC cannot run yet stays off the cards even when turned on.
+        next.coordinator.setHarness(.grokBuild, on: true)
+        #expect(next.offeredHarnesses == [.claudeCode, .copilot])
     }
 }

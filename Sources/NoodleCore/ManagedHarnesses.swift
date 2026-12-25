@@ -402,6 +402,7 @@ extension HarnessDistribution {
         switch provider {
         case .claudeCode: self = .claudeCode
         case .codex: self = .codex
+        case .copilot: self = .copilot
         default: return nil
         }
         #else
@@ -551,7 +552,8 @@ public struct HarnessDownloader: Sendable {
 
     /// bsdtar refuses absolute paths, `..`, and writes through symlinks unless
     /// asked otherwise. The Agent Host still checks every entry before publishing.
-    /// Windows ships the same bsdtar in System32.
+    /// Windows ships the same bsdtar in System32. It tells a gzipped tar from a zip by itself, as GitHub publishes
+    /// Copilot for Windows.
     static func unpack(_ archive: URL, into folder: URL) throws {
         let tar = Process()
         #if os(Windows)
@@ -561,7 +563,7 @@ public struct HarnessDownloader: Sendable {
         tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
         #endif
         func native(_ url: URL) -> String { url.withUnsafeFileSystemRepresentation { String(cString: $0!) } }
-        tar.arguments = ["-xzf", native(archive), "-C", native(folder), "--no-same-owner"]
+        tar.arguments = ["-xf", native(archive), "-C", native(folder), "--no-same-owner"]
         tar.standardInput = FileHandle.nullDevice
         tar.standardOutput = FileHandle.nullDevice
         tar.standardError = FileHandle.nullDevice

@@ -92,5 +92,64 @@ final class HarnessLoginInspectionTests: XCTestCase {
         try FileManager.default.createDirectory(at: root.appendingPathComponent("home"), withIntermediateDirectories: true)
         XCTAssertNil(HarnessLoginInspection(provider: .claudeCode, loginHome: root.appendingPathComponent("home")))
         XCTAssertNil(HarnessLoginInspection(provider: .codex, loginHome: root.appendingPathComponent("home")))
+        XCTAssertNil(HarnessLoginInspection(provider: .copilot, loginHome: root.appendingPathComponent("home")))
+        // Copilot writes its configuration before anyone signs in; only a signed-in GitHub login counts.
+        try write(#"{"storeTokenPlaintext": true}"#, to: "home/.copilot/settings.json")
+        try write("// Copilot's configuration\n{\"firstLaunchAt\": \"2026-12-25\"}", to: "home/.copilot/config.json")
+        XCTAssertNil(HarnessLoginInspection(provider: .copilot, loginHome: root.appendingPathComponent("home")))
     }
+
+    /// Copilot keeps its login in its configuration file when told to keep it out of the system's keyring, as every
+    /// login home Noodle makes tells it: the copy holds that file and the setting, and Copilot is pointed at it.
+    func testACopilotLoginIsAskedAboutAsACopy() throws {
+        let config = """
+        // User settings belong in settings.json.
+        {"lastLoggedInUser": {"host": "https://github.com", "login": "ada"}, "copilotTokens": {"https://github.com:ada": "gho_fixture"}}
+        """
+        try write(config, to: "home/.copilot/config.json")
+        let copy = try XCTUnwrap(HarnessLoginInspection(provider: .copilot, loginHome: root.appendingPathComponent("home")))
+        defer { copy.discard() }
+        let folder = try XCTUnwrap(copy.environment["COPILOT_HOME"])
+        XCTAssertEqual(copy.environment["HOME"], copy.home.path)
+        XCTAssertEqual(copy.account.path, folder)
+        XCTAssertEqual(try String(contentsOfFile: folder + "/config.json", encoding: .utf8), config)
+        let settings = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: folder + "/settings.json"))) as? [String: Any]
+        XCTAssertEqual(settings?["storeTokenPlaintext"] as? Bool, true)
+    }
+
+    #if !os(Windows)
+    /// Copilot is asked whether its login works by opening a session on the copy, as the Mac's Agent Host asks it; the
+    /// account is the GitHub login its configuration names. Without the harness, sign-in stays unknown.
+    @MainActor func testCopilotIsAskedAboutItsCopy() async throws {
+        try write(#"{"lastLoggedInUser": {"host": "https://github.com", "login": "ada"}}"#, to: "home/.copilot/config.json")
+        try write("""
+        #!/bin/sh
+        read request
+        printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+        read request
+        if [ -f "$COPILOT_HOME/config.json" ] && [ "$COPILOT_HOME" != "$REAL_HOME/.copilot" ]; then
+          printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s","models":{"availableModels":[{"modelId":"gpt-5","name":"GPT-5"}],"currentModelId":"gpt-5"}}}'
+        else
+          printf '%s\n' '{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Authentication required"}}'
+        fi
+        read request
+        """, to: "copilot")
+        let copilot = root.appendingPathComponent("copilot")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: copilot.path)
+        let home = root.appendingPathComponent("home")
+        let environment = ["HOME": home.path, "COPILOT_HOME": home.appendingPathComponent(".copilot").path,
+                           "REAL_HOME": home.path, "PATH": "/usr/bin:/bin"]
+        let signedIn = await HarnessLoginReading.read(.copilot, loginHome: home, storageRoot: root, program: copilot.path,
+                                                      environment: environment)
+        XCTAssertEqual(signedIn.signedIn, true)
+        XCTAssertEqual(signedIn.account, "ada")
+        let unknown = await HarnessLoginReading.read(.copilot, loginHome: home, storageRoot: root, program: nil, environment: environment)
+        XCTAssertNil(unknown.signedIn)
+
+        try FileManager.default.removeItem(at: home.appendingPathComponent(".copilot/config.json"))
+        let signedOut = await HarnessLoginReading.read(.copilot, loginHome: home, storageRoot: root, program: copilot.path,
+                                                       environment: environment)
+        XCTAssertEqual(signedOut.signedIn, false)
+    }
+    #endif
 }

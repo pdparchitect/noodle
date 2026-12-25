@@ -133,14 +133,19 @@ public enum CopilotLaunch {
         guard process.terminationStatus == 0, let version = HarnessVersion.parseOutput(text) else {
             throw HarnessSetupError("Copilot did not report its version. Check copilot in Terminal.")
         }
-        let folder = cacheHome.appendingPathComponent("pkg/darwin-arm64/\(version.text)", isDirectory: true)
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue,
-              AgentStorageLayout.canonicalURL(folder).path == folder.path,
-              FileManager.default.fileExists(atPath: folder.appendingPathComponent("index.js").path) else {
-            throw HarnessSetupError("Copilot did not unpack its package. Check copilot in Terminal.")
+        // Under the platform Copilot was built for: this one's, or another's, as an x64 copy emulated on an ARM PC.
+        let packages = cacheHome.appendingPathComponent("pkg", isDirectory: true)
+        let platforms = [HarnessPlatform.current.copilotName]
+            + ((try? FileManager.default.contentsOfDirectory(atPath: packages.path)) ?? []).sorted()
+        for platform in platforms {
+            let folder = packages.appendingPathComponent("\(platform)/\(version.text)", isDirectory: true)
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue,
+                  AgentStorageLayout.canonicalURL(folder).path == folder.path,
+                  FileManager.default.fileExists(atPath: folder.appendingPathComponent("index.js").path) else { continue }
+            return folder
         }
-        return folder
+        throw HarnessSetupError("Copilot did not unpack its package. Check copilot in Terminal.")
     }
 }
 

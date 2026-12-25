@@ -44,6 +44,27 @@ final class ManagedHarnessPlatformTests: XCTestCase {
         }
     }
 
+    /// Copilot for Windows is GitHub's zip for the processor, checked against the release's SHA256SUMS.txt, with one
+    /// copilot.exe in it, as GitHub's releases list them.
+    func testCopilotForEachWindowsProcessor() throws {
+        for (platform, name) in [(HarnessPlatform.windowsX64, "win32-x64"), (.windowsARM64, "win32-arm64")] {
+            let copilot = HarnessDistribution.copilot(for: platform)
+            XCTAssertEqual(copilot.executablePath, "copilot.exe")
+            XCTAssertTrue(copilot.isArchive)
+            let release = try XCTUnwrap(copilot.release(from: Data(#"{"tag_name":"v1.0.129"}"#.utf8)))
+            XCTAssertEqual(release.version, "1.0.129")
+            XCTAssertEqual(release.artifact.absoluteString,
+                           "https://github.com/github/copilot-cli/releases/download/v1.0.129/copilot-\(name).zip")
+            XCTAssertEqual(release.checksums?.absoluteString,
+                           "https://github.com/github/copilot-cli/releases/download/v1.0.129/SHA256SUMS.txt")
+            let sums = Data("\(String(repeating: "c", count: 64))  copilot-\(name).msi\n\(sha)  copilot-\(name).zip\n".utf8)
+            XCTAssertEqual(copilot.expectation(release, sums)?.digest, sha)
+            XCTAssertNil(copilot.expectation(release, Data("\(sha)  copilot-darwin-arm64.tar.gz\n".utf8)))
+            XCTAssertTrue(copilot.allows(release.artifact))
+        }
+        XCTAssertEqual(HarnessPlatform.windowsARM64.copilotName, "win32-arm64")
+    }
+
     /// The Mac's downloads are as they were, and are what a Mac or Linux build picks.
     func testTheMacsReleasesAreUnchanged() throws {
         #if !os(Windows)
@@ -57,7 +78,32 @@ final class ManagedHarnessPlatformTests: XCTestCase {
         XCTAssertEqual(codex.executablePath, "bin/codex")
         XCTAssertEqual(try XCTUnwrap(codex.release(from: Data(#"{"tag_name":"rust-v0.180.0"}"#.utf8))).artifact.absoluteString,
                        "https://releases.openai.com/codex/releases/0.180.0/codex-package-aarch64-apple-darwin.tar.gz")
+        let copilot = HarnessDistribution.copilot(for: .macARM64)
+        XCTAssertEqual(copilot.executablePath, "copilot")
+        XCTAssertEqual(try XCTUnwrap(copilot.release(from: Data(#"{"tag_name":"v1.0.129"}"#.utf8))).artifact.absoluteString,
+                       "https://github.com/github/copilot-cli/releases/download/v1.0.129/copilot-darwin-arm64.tar.gz")
     }
+
+    #if !os(Windows)
+    /// Copilot unpacks its package under the platform it was built for, which on Windows may be x64 emulated on an ARM PC
+    /// or on Linux neither Mac nor Windows: the folder of the version it reports is found whichever it is.
+    func testCopilotsPackageIsFoundUnderThePlatformItWasBuiltFor() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("copilot-unpack-\(UUID())").resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let executable = root.appendingPathComponent("copilot")
+        try Data(#"""
+        #!/bin/sh
+        mkdir -p "$COPILOT_CACHE_HOME/pkg/linux-x64/1.0.129" "$COPILOT_CACHE_HOME/pkg/linux-x64/1.0.128"
+        touch "$COPILOT_CACHE_HOME/pkg/linux-x64/1.0.129/index.js"
+        echo 'GitHub Copilot CLI 1.0.129.'
+        """#.utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+        let cache = CopilotLaunch.cacheHome(root: root)
+        XCTAssertEqual(try CopilotLaunch.package(executable: executable, cacheHome: cache, environment: [:]),
+                       cache.appendingPathComponent("pkg/linux-x64/1.0.129", isDirectory: true))
+    }
+    #endif
 
     /// Where a host names the person's own installation, as Windows does, Noodle's copy stands beside it by the Mac's
     /// rules: the person's own wins, Noodle's runs where they have none or chose it, and a named path is kept as given.
