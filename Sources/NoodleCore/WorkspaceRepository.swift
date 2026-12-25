@@ -502,7 +502,7 @@ public struct WorkspaceRepository: Sendable {
            (try? String(contentsOf: url, encoding: .utf8)) == source + "\n" + copy { return false }
         try files.copy(from: program, named: MessengerCLI.executableName)
         if let source, let copy = files.stamp(MessengerCLI.executableName) {
-            try Data((source + "\n" + copy).utf8).write(to: url, options: .atomic)
+            try AtomicFile.write(Data((source + "\n" + copy).utf8), to: url)
         }
         return true
     }
