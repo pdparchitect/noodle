@@ -221,6 +221,49 @@ import XCTest
         complete(wire); try await f.wait { wire.count("turn/start") == 2 }
     }
 
+    /// Stop interrupts the running turn once and drops the wake waiting behind it, so the bot goes idle on the
+    /// same thread, and a message sent afterwards starts a turn as usual.
+    func testStopInterruptsTheTurnOnceAndStartsNoOtherForWaitingMessages() async throws {
+        let f = try fixture(), wire = HarnessWire(), p = f.codex(wire)
+        XCTAssertFalse(p.cancelTurn(), "No turn to interrupt")
+        try await active(f, wire, p); p.notify()
+        XCTAssertTrue(p.cancelTurn()); XCTAssertTrue(p.cancelTurn())
+        XCTAssertEqual(wire.count("turn/interrupt"), 1)
+        let params = try XCTUnwrap(wire.last("turn/interrupt")["params"] as? [String: Any])
+        XCTAssertEqual(params["threadId"] as? String, "fixture-thread")
+        XCTAssertEqual(params["turnId"] as? String, "turn-one")
+        try wire.reply("turn/interrupt"); await f.drain()
+        XCTAssertEqual(p.snapshot.phase, .working, "The turn ends when Codex says so")
+        wire.emit(["method": "turn/completed", "params": ["threadId": "fixture-thread",
+            "turn": ["id": "turn-one", "status": "interrupted"]]])
+        try await f.wait { p.canReceiveHeartbeat }; await f.drain()
+        XCTAssertEqual(wire.count("turn/start"), 1, "The waiting wake is dropped")
+        XCTAssertFalse(f.recovery(.codex).hasUnfinishedTurn)
+        XCTAssertTrue(f.failures.isEmpty)
+
+        p.notify(); try await f.wait { wire.count("turn/start") == 2 }
+        XCTAssertEqual((try wire.last("turn/start")["params"] as? [String: Any])?["threadId"] as? String, "fixture-thread")
+    }
+
+    /// Codex names the turn only when it acknowledges it: until then Stop has nothing to interrupt and restarts
+    /// Codex instead. A refused interrupt leaves the turn running, and Stop can ask again.
+    func testStopWaitsForTheTurnsNameAndCanAskAgainAfterARefusal() async throws {
+        let f = try fixture(), wire = HarnessWire(), p = f.codex(wire)
+        p.start(); try await f.openCodex(wire); p.notify()
+        try await f.wait { wire.count("turn/start") == 1 }
+        XCTAssertFalse(p.cancelTurn(), "The turn has no name yet")
+        XCTAssertEqual(wire.count("turn/interrupt"), 0)
+        try wire.reply("turn/start", result: ["turn": ["id": "turn-one"]]); await f.drain()
+        XCTAssertTrue(p.cancelTurn())
+        try wire.reply("turn/interrupt", error: ["message": "Not now"]); await f.drain()
+        XCTAssertEqual(p.snapshot.phase, .working)
+        XCTAssertTrue(f.recovery(.codex).hasUnfinishedTurn)
+        XCTAssertTrue(p.cancelTurn())
+        XCTAssertEqual(wire.count("turn/interrupt"), 2)
+        complete(wire); try await f.wait { p.canReceiveHeartbeat }
+        XCTAssertTrue(f.failures.isEmpty)
+    }
+
     /// A queued message promoted before Codex acknowledges the turn steers only
     /// once the turn ID is known. If the turn ends while the steer is in flight
     /// the bot takes no heartbeat until the steer is answered, and a rejected
