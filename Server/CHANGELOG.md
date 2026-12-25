@@ -7,6 +7,10 @@
 - Bots keep tasks for what is still to be done, not for news. A task that waits on you is titled with the thing you need to do, such as “Pick a date for the offsite”, and its note says how and what happens next.
 - Bots start sooner after the server starts: each bot’s workspace is brought up to date once at launch instead of twice.
 
+### Fixed
+
+- On a Mac, `noodlectl` no longer says “noodled did not answer.” once in a long while, when macOS did not tell the server that the request had ended. The server now answers as soon as it has the whole request.
+
 ## [0.15.0] - 2026-12-23
 
 ### Changed
