@@ -94,7 +94,11 @@ public enum MCPBridgeFiles {
         var info = stat()
         guard fstat(descriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
               info.st_size <= limit else { throw ToolConnectionError.message("Invalid MCP bridge file.") }
+        #if os(Windows)
+        let handle = try FileHandle(borrowing: descriptor)
+        #else
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
+        #endif
         let data = try handle.read(upToCount: limit + 1) ?? Data()
         guard data.count <= limit else { throw ToolConnectionError.message("MCP request or response is too large.") }
         return data

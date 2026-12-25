@@ -25,7 +25,9 @@ let package = Package(
         .package(path: "../Shared/Wallpaper"),
     ],
     targets: [
-        .testTarget(name: "NoodleWindowsTests", dependencies: ["NoodleWindowsApp"]),
+        .testTarget(name: "NoodleWindowsTests", dependencies: ["NoodleWindowsApp", "StrictHandles"]),
+        // Strict handle checks for the test process: a handle closed twice raises where it happens.
+        .target(name: "StrictHandles", path: "Tests/StrictHandles", linkerSettings: [.linkedLibrary("dbghelp")]),
         .executableTarget(name: "NoodleWindowsMessenger", dependencies: [.product(name: "NoodleCore", package: "Noodle")]),
         .target(name: "CWinRT", path: "\(bindings)/CWinRT"),
         .target(name: "WindowsFoundation", dependencies: ["CWinRT"], path: "\(bindings)/WindowsFoundation",

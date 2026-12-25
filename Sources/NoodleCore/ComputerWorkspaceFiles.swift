@@ -86,7 +86,12 @@ public enum ComputerWorkspaceFiles {
               info.st_size >= 0, info.st_size <= limit else {
             throw ComputerBridgeError("Expected a regular workspace file within the size limit.")
         }
-        let data = try FileHandle(fileDescriptor: source, closeOnDealloc: false).read(upToCount: limit + 1) ?? Data()
+        #if os(Windows)
+        let handle = try FileHandle(borrowing: source)
+        #else
+        let handle = FileHandle(fileDescriptor: source, closeOnDealloc: false)
+        #endif
+        let data = try handle.read(upToCount: limit + 1) ?? Data()
         guard data.count <= limit else { throw ComputerBridgeError("Workspace file exceeds the size limit.") }
         return data
     }
