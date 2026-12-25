@@ -56,7 +56,8 @@ public struct HarnessLoginInspection: Sendable {
         }
         self.home = home
         let variable = switch provider { case .claudeCode: "CLAUDE_CONFIG_DIR"; case .copilot: "COPILOT_HOME"; default: "CODEX_HOME" }
-        environment = ["HOME": home.path, variable: account.path]
+        // Copilot falls back on gh's login, whose folder HOME does not move on Windows: it is looked for in the empty home.
+        environment = ["HOME": home.path, variable: account.path].merging(provider == .copilot ? ["GH_CONFIG_DIR": home.path] : [:]) { a, _ in a }
     }
 
     /// The copy's account folder, such as CODEX_HOME.

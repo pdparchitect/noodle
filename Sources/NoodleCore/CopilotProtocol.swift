@@ -96,6 +96,9 @@ public enum CopilotLaunch {
     /// instead of the one in the executable whose signature was checked.
     public static let environment = ["COPILOT_AUTO_UPDATE": "false"]
 
+    /// Tokens GitHub documents as taking the place of the login Copilot saved, in this order, before gh's login.
+    public static let otherLogins = ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"]
+
     /// No bot's session goes to the GitHub account's history, and the built-in GitHub servers, which act on that
     /// account out of Noodle's sight, stay off, as account apps are off for other harnesses.
     public static let arguments = ["--acp", "--sync-session=off", "--disable-builtin-mcps"]
@@ -115,8 +118,10 @@ public enum CopilotLaunch {
     }
 
     /// Unpacks the executable's package into `cacheHome` and returns its folder, which a
-    /// restricted bot reads in place of its own copy of about 300 MB.
-    public static func package(executable: URL, cacheHome: URL, environment: [String: String]) throws -> URL {
+    /// restricted bot reads in place of its own copy of about 300 MB. `run` starts the unpacking,
+    /// for a caller that may end it.
+    public static func package(executable: URL, cacheHome: URL, environment: [String: String],
+                               run: (Process) throws -> Void = { try $0.run() }) throws -> URL {
         let process = Process(), output = Pipe()
         process.executableURL = executable
         process.arguments = ["--version"]
@@ -127,7 +132,7 @@ public enum CopilotLaunch {
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         try FileManager.default.createDirectory(at: cacheHome, withIntermediateDirectories: true)
-        try process.run()
+        try run(process)
         let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile().prefix(4096), as: UTF8.self)
         process.waitUntilExit()
         guard process.terminationStatus == 0, let version = HarnessVersion.parseOutput(text) else {

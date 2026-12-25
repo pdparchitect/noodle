@@ -152,4 +152,47 @@ final class HarnessLoginInspectionTests: XCTestCase {
         XCTAssertEqual(signedOut.signedIn, false)
     }
     #endif
+
+    /// GitHub's tokens in the person's environment take the place of the login Copilot saved, and gh's login is
+    /// Copilot's last resort: its sign-in and its status check run without the tokens, and the status check finds gh's
+    /// folder in the copy's empty home, which HOME alone does not move on Windows. Other harnesses keep them.
+    @MainActor func testCopilotIsAskedWithoutGitHubsTokensOrGhsLogin() async throws {
+        let profiles = HarnessProfileStore(root: root.appendingPathComponent("Workspace"))
+        let login = try profiles.defaultProfile(.copilot)
+        let person = ["GH_TOKEN": "gh", "GITHUB_TOKEN": "github", "COPILOT_GITHUB_TOKEN": "copilot", "PATH": "/usr/bin:/bin",
+                      "GH_CONFIG_DIR": root.appendingPathComponent("person/gh").path]
+        let tokens = ["GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN"]
+        let signIn = profiles.environment(login, over: person)
+        XCTAssertEqual(tokens.filter { signIn[$0] != nil }, [], "Copilot signs in without them")
+        XCTAssertEqual(signIn["PATH"], "/usr/bin:/bin")
+        XCTAssertEqual(profiles.environment(try profiles.defaultProfile(.claudeCode), over: person)["GH_TOKEN"], "gh")
+
+        #if !os(Windows)
+        // A stand-in that says what it was run with, then that nobody is signed in.
+        let seen = root.appendingPathComponent("seen")
+        try write("""
+        #!/bin/sh
+        env > '\(seen.path)'
+        read request
+        printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+        read request
+        printf '%s\n' '{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Authentication required"}}'
+        read request
+        """, to: "copilot")
+        let copilot = root.appendingPathComponent("copilot")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: copilot.path)
+        try FileManager.default.createDirectory(at: profiles.accountHome(login), withIntermediateDirectories: true)
+        try Data(#"{"lastLoggedInUser": {"host": "https://github.com", "login": "ada"}}"#.utf8)
+            .write(to: profiles.accountHome(login).appendingPathComponent("config.json"))
+        let reading = await HarnessLoginReading.read(.copilot, loginHome: profiles.loginHome(login), storageRoot: root,
+                                                     program: copilot.path, environment: signIn)
+        XCTAssertEqual(reading.signedIn, false)
+        let lines = try String(contentsOf: seen, encoding: .utf8).split(separator: "\n").map(String.init)
+        let child = Dictionary(lines.compactMap { line in line.firstIndex(of: "=").map { (String(line[..<$0]), String(line[line.index(after: $0)...])) } }) { a, _ in a }
+        XCTAssertEqual(tokens.filter { child[$0] != nil }, [], "Copilot's status is checked without them")
+        let home = try XCTUnwrap(child["HOME"])
+        XCTAssertTrue(home.contains("noodle-login-"), home)
+        XCTAssertEqual(child["GH_CONFIG_DIR"], home, "gh's login is looked for in the copy's empty home")
+        #endif
+    }
 }

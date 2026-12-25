@@ -36,6 +36,10 @@ import NoodleRuntime
     private var stopping = false
     /// Between being asked to start and starting, while a login is renewed.
     private var starting = false
+    /// What runs meanwhile before the harness, such as Copilot unpacking its package, which stopping ends.
+    private var unpacking: StartingProcess?
+    /// Why this host does not run a harness the sandbox could, in its words, or nil where it does.
+    private let refusal: (HarnessProvider) -> HarnessSetupError?
     private var stopReplies: [(Bool) -> Void] = []
 
     public init(workspace: URL, profiles: HarnessProfileStore, profileOverride: UUID? = nil,
@@ -44,8 +48,10 @@ import NoodleRuntime
                 prepareLogin: @escaping (HarnessProvider, HarnessProfile, URL) throws -> Void,
                 missingLogin: @escaping (HarnessProvider) -> HarnessSetupError,
                 requireLogin: @escaping (HarnessProvider, HarnessProfile) throws -> Void = { _, _ in },
-                trustProgram: (@Sendable (HarnessProvider, URL) throws -> Void)? = nil) {
+                trustProgram: (@Sendable (HarnessProvider, URL) throws -> Void)? = nil,
+                refusal: @escaping (HarnessProvider) -> HarnessSetupError? = { _ in nil }) {
         self.workspace = workspace
+        self.refusal = refusal
         self.profiles = profiles
         self.loginEnvironment = loginEnvironment
         self.prepareLogin = prepareLogin
@@ -62,6 +68,7 @@ import NoodleRuntime
                              modelIdentifier: String?, effortIdentifier: String?,
                              reply: @escaping (Int32, String?) -> Void) {
         guard launcher == nil, !starting, !stopping else { return reply(0, "Runtime already started or stopping.") }
+        if let refused = refusal(provider) { return reply(0, refused.localizedDescription) }
         let program = URL(fileURLWithPath: executablePath).resolvingSymlinksInPath()
         guard FileManager.default.isExecutableFile(atPath: program.path) else {
             return reply(0, HarnessSetupError("\(provider.displayName) is not at \(executablePath).").localizedDescription)
@@ -82,8 +89,8 @@ import NoodleRuntime
             }
             guard let self else { return reply(0, "Runtime stopped while it started.") }
             self.starting = false
+            if self.stoppedWhileStarting(reply) { return }
             if let refusal { return reply(0, refusal) }
-            guard !self.stopping else { return reply(0, "Runtime stopped while it started.") }
             self.prepare(provider: provider, program: program, sessionID: sessionID, resumeSession: resumeSession,
                          modelIdentifier: modelIdentifier, effortIdentifier: effortIdentifier, reply: reply)
         }
@@ -116,6 +123,8 @@ import NoodleRuntime
             // every signal blocked, and could not be ended.
             let environment = loginEnvironment(login), workspace = workspace
             let root = profiles.directory.deletingLastPathComponent()
+            let unpacking = StartingProcess()
+            self.unpacking = unpacking
             starting = true
             Task { @MainActor [weak self] in
                 // Copilot's package is unpacked here too, the first time a version runs, which takes a while.
@@ -129,13 +138,15 @@ import NoodleRuntime
                             SharedLogins.shared.refreshClaudeIfDue(workspace: workspace, loginHome: loginHome, executable: program)
                         }
                         renewed.resume(returning: Result {
-                            try HarnessSandbox.package(provider: provider, program: program, root: root, environment: environment)
+                            try HarnessSandbox.package(provider: provider, program: program, root: root, environment: environment,
+                                                       run: unpacking.run)
                         })
                     }.start()
                 }
                 guard let self else { return reply(0, "Runtime stopped while it started.") }
                 self.starting = false
-                guard !self.stopping else { return reply(0, "Runtime stopped while it started.") }
+                self.unpacking = nil
+                if self.stoppedWhileStarting(reply) { return }
                 do {
                     let package = try package.get()
                     self.launch(provider: provider, program: program, login: login, loginHome: loginHome,
@@ -198,8 +209,14 @@ import NoodleRuntime
     /// The harness is asked to end, and ended after 5 seconds if it has not. Its tools end with it: bubblewrap
     /// ends everything in its sandbox, and elsewhere the launcher ends them.
     public func stop(reply: @escaping (Bool) -> Void) {
-        // Asked while its login is renewed, it does not start once that is done.
-        if starting { stopping = true; return reply(true) }
+        // Asked while its login is renewed or its package unpacked, it does not start once that is done, and says it
+        // stopped then: an update or removal could otherwise find the harness still in use. The unpacking is ended.
+        if starting {
+            stopping = true
+            stopReplies.append(reply)
+            unpacking?.end()
+            return
+        }
         guard let launcher, status == nil else { return reply(true) }
         stopReplies.append(reply)
         guard !stopping else { return }
@@ -215,7 +232,19 @@ import NoodleRuntime
 
     public func invalidate() {
         stopping = true
+        unpacking?.end()
         if let launcher, status == nil { launcher.kill() }
+    }
+
+    /// Whether it was stopped while it started: then the start is refused, and stopping answered, as nothing of it
+    /// runs any more.
+    private func stoppedWhileStarting(_ reply: (Int32, String?) -> Void) -> Bool {
+        guard stopping else { return false }
+        reply(0, "Runtime stopped while it started.")
+        let replies = stopReplies
+        stopReplies = []
+        replies.forEach { $0(true) }
+        return true
     }
 
     private func closed() {
@@ -241,6 +270,28 @@ import NoodleRuntime
         } else {
             onExit?(status)
         }
+    }
+}
+
+/// A program a start runs before the harness, which stopping ends, before or after it began.
+private final class StartingProcess: @unchecked Sendable {
+    private let lock = NSLock()
+    private var process: Process?
+    private var ended = false
+
+    func run(_ process: Process) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !ended else { throw HarnessSetupError("Runtime stopped while it started.") }
+        try process.run()
+        self.process = process
+    }
+
+    func end() {
+        lock.lock()
+        defer { lock.unlock() }
+        ended = true
+        if let process, process.isRunning { process.terminate() }
     }
 }
 #endif

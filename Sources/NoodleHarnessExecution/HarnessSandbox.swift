@@ -163,16 +163,18 @@ public struct HarnessSandbox: Sendable {
             if let package { environment["COPILOT_CLI_DIST_DIR"] = package.path }
             return (CopilotLaunch.arguments, environment)
         default:
-            throw HarnessSetupError("noodled runs only Claude Code, Codex and Copilot.")
+            throw HarnessSetupError("\(provider.displayName) does not run in this sandbox.")
         }
     }
 
     /// Copilot's package, unpacked from `program` once for every bot into the caches of the storage at `root`, outside
     /// any bot's reach, as on a Mac: a bot reads it in place of unpacking its own copy of about 300 MB. Nil for other
-    /// harnesses.
-    static func package(provider: HarnessProvider, program: URL, root: URL, environment: [String: String]) throws -> URL? {
+    /// harnesses. `run` starts the unpacking.
+    static func package(provider: HarnessProvider, program: URL, root: URL, environment: [String: String],
+                        run: (Process) throws -> Void) throws -> URL? {
         guard provider == .copilot else { return nil }
-        return try CopilotLaunch.package(executable: program, cacheHome: CopilotLaunch.cacheHome(root: root), environment: environment)
+        return try CopilotLaunch.package(executable: program, cacheHome: CopilotLaunch.cacheHome(root: root), environment: environment,
+                                         run: run)
     }
 
     /// Where a bot's commands are looked for. On a Mac, where Noodle's own restricted bots look: the developer

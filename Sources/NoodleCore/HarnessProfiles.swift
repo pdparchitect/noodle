@@ -232,9 +232,11 @@ public struct HarnessProfileStore: Sendable {
         }
     }
 
-    /// `base` with this profile's folder taking the place of the user's.
+    /// `base` with this profile's folder taking the place of the user's. Copilot leaves out the person's GitHub tokens,
+    /// which would otherwise take the place of the profile's login; Windows names them in any case.
     public func environment(_ profile: HarnessProfile, over base: [String: String]) -> [String: String] {
-        base.merging(environment(profile)) { _, profile in profile }
+        let base = profile.provider == .copilot ? base.filter { !CopilotLaunch.otherLogins.contains($0.key.uppercased()) } : base
+        return base.merging(environment(profile)) { _, profile in profile }
     }
 
     /// Where a restricted bot's copy of this profile's login comes from. Claude

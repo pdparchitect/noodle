@@ -11,8 +11,7 @@ public enum CopilotExecutableTrust {
         return url
     }
 
-    /// The publisher GitHub signs copilot.exe as. Seen on the signed copilot.exe of GitHub's MSI in a third-party
-    /// report; not yet checked on a release zip.
+    /// The publisher GitHub signs copilot.exe as, in the certificate's CN and O, for x64 and ARM64 alike.
     static let windowsPublisher = "GitHub, Inc."
 
     public static func verifySignature(_ url: URL) throws {
