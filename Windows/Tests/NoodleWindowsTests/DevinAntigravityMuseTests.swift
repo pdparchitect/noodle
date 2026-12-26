@@ -12,7 +12,8 @@ struct DevinAntigravityMuseTests {
     private let folder: URL
 
     init() throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent("dam-\(UUID().uuidString)", isDirectory: true)
+        // The runner names its temporary folder in short, as RUNNER~1, which resolving a path in it spells out.
+        folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("dam-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
