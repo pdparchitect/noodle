@@ -39,7 +39,8 @@ public final class HarnessProfilesController {
                   accountProvider: { HarnessProfileAccounts.provider(for: $0, store: store) })
     }
 
-    init(store: HarnessProfileStore, signOut: (@MainActor (HarnessProfile) async throws -> Void)? = nil,
+    /// `accountProvider` checks and signs in to a profile, for a host that runs its harnesses itself, as Noodle on a PC does.
+    public init(store: HarnessProfileStore, signOut: (@MainActor (HarnessProfile) async throws -> Void)? = nil,
          accountProvider: @escaping (HarnessProfile) -> (any HarnessProfileAccount)?) {
         self.store = store
         self.accountProvider = accountProvider
@@ -300,6 +301,50 @@ public final class HarnessProfilesController {
     }
 }
 
+public extension HarnessProfilesController {
+    /// Deletes the login profile after moving its bots back to their harness's default login, never to another
+    /// account, then restarts them. Stops at the first failure, before the profile is gone.
+    func delete(_ profile: HarnessProfile, movingBotsAmong agents: [AgentRecord], runtime: AgentRuntimeCoordinator,
+                repository: WorkspaceRepository) throws {
+        let affected = agents.filter { (try? repository.loadAgentHarnessProfile($0)) == profile.id }
+        for agent in affected { try repository.updateAgentHarnessProfile(agent, profile: nil) }
+        try delete(profile)
+        for agent in affected { runtime.restart(agent: agent, repository: repository) }
+    }
+}
+
+public extension AgentRuntimeCoordinator {
+    /// Bots keep a copy of the login they started with; restarting those it signs in drops a signed-out one, so they
+    /// wait for the next sign-in instead.
+    func restart(_ agents: [AgentRecord], signedInWith profile: HarnessProfile, repository: WorkspaceRepository) {
+        for agent in repository.agents(among: agents, signedInWith: profile) { restart(agent: agent, repository: repository) }
+    }
+
+    /// Profiles a bot running on them waits to sign in to again: its own, or the one it moved to on a fallback. The
+    /// sign-in check only reads the saved login, so it still says signed in after the vendor refused that login. Only
+    /// bots waiting for sign-in have their profile read.
+    func profilesWaitingForSignIn(_ provider: HarnessProvider, among agents: [AgentRecord], repository: WorkspaceRepository) -> Set<UUID> {
+        Set(agents.compactMap { agent in
+            guard snapshot(for: agent.id).failure == .authenticationRequired,
+                  (runningHarness(for: agent.id) ?? HarnessProvider(rawValue: agent.harnessIdentifier ?? "")) == provider else { return nil }
+            return runningProfile(for: agent, repository: repository)
+        })
+    }
+}
+
+public extension WorkspaceRepository {
+    /// The bots a login signs in: those on the profile, or, for a harness's Default login, those of the harness that
+    /// chose no profile.
+    func agents(among agents: [AgentRecord], signedInWith profile: HarnessProfile) -> [AgentRecord] {
+        let isDefault = profile.id == HarnessProfileStore.defaultID(profile.provider)
+        return agents.filter { agent in
+            guard agent.harnessIdentifier == profile.provider.rawValue else { return false }
+            let chosen = (try? loadAgentHarnessProfile(agent)) ?? nil
+            return chosen == profile.id || isDefault && chosen == nil
+        }
+    }
+}
+
 public enum HarnessSignInRoute: Equatable, Sendable {
     case setUpBedrock, openCode, harness
 }
@@ -408,7 +453,7 @@ public enum HarnessSignInRoute: Equatable, Sendable {
 }
 
 /// The account half of harness setup; a profile has no installation of its own.
-@MainActor protocol HarnessProfileAccount: HarnessAccountNaming {
+@MainActor public protocol HarnessProfileAccount: HarnessAccountNaming {
     func status(for installation: HarnessInstallation) async throws -> HarnessAuthenticationStatus
     func signIn(for installation: HarnessInstallation,
                 onChallenge: @escaping @MainActor (HarnessSignInChallenge) -> Void) async throws -> HarnessAuthenticationStatus

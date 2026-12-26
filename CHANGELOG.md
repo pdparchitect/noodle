@@ -38,6 +38,7 @@ All notable changes to Noodle are documented here, following
 - On Windows, the first web link in a message has a card with the page’s title, picture and site, as on the Mac. Noodle fetches the page once, only from addresses anyone on the web can open, and keeps the card for a week.
 - On Windows, Edit Bot gives a bot on this PC a spending budget, as on the Mac: a number of tokens per period. Once it has used them it finishes its turn and stops, its conversation says when it continues, and Reset Budget lets it go at once.
 - On Windows, Usage shows what this PC’s bots used, as on the Mac, without a Hub too: tokens or cost over 7 days, 30 days or 12 months, by bot, harness, profile or model, with totals, a chart and a table. A bot’s profile and its menu in the sidebar open Usage on that bot alone; a joined Hub’s usage is chosen at the top.
+- On Windows, a harness can have several logins, as on the Mac: Profiles… on its card in Settings › Harness adds, renames, signs in to, signs out of and deletes them, and New Bot and Edit Bot offer each beside the harness’s default login. Deleting one puts its bots back on the default login.
 
 ### Fixed
 

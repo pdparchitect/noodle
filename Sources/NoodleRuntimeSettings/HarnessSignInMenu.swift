@@ -76,18 +76,13 @@ public extension BotSettingsHost {
     /// The bots a login signs in: those on the profile, or, for a harness's Default
     /// login, those of the harness that chose no profile.
     func agents(signedInWith profile: HarnessProfile) -> [AgentRecord] {
-        let isDefault = profile.id == HarnessProfileStore.defaultID(profile.provider)
-        return agents.filter { agent in
-            guard agent.harnessIdentifier == profile.provider.rawValue else { return false }
-            let chosen = (try? repository.loadAgentHarnessProfile(agent)) ?? nil
-            return chosen == profile.id || isDefault && chosen == nil
-        }
+        repository.agents(among: agents, signedInWith: profile)
     }
 
     /// Bots keep a copy of the login they started with; restarting them drops a signed-out
     /// one, so they wait for the next sign-in instead.
     func restartAgents(signedInWith profile: HarnessProfile) {
-        for agent in agents(signedInWith: profile) { runtime.restart(agent: agent, repository: repository) }
+        runtime.restart(agents, signedInWith: profile, repository: repository)
     }
 
     /// Moves a login, the Default one included, to Amazon Bedrock or back to its vendor (nil), and restarts its bots on it.
