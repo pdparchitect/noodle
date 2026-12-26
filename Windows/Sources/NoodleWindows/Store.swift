@@ -4,6 +4,7 @@ import HubCore
 import HubLink
 import NoodleCore
 import NoodleRuntime
+import ProductIdentity
 
 /// A Noodle store folder read directly through NoodleCore, for development and scenarios: used only when NOODLE_DATA
 /// names one. The person's messages are saved to it; no bot runs here, so nothing is woken by them.
@@ -20,6 +21,10 @@ import NoodleRuntime
     /// The store being read again, while it is, and whether a change came meanwhile that it may have missed.
     private var reading: Task<Void, Never>?
     private var readsAgain = false
+    /// Whether a failed read is to be tried again, once, shortly after.
+    private var retrying = false
+    /// The bots last set aside because they could not be read, as logged.
+    private var setAside: [SetAsideAgent] = []
     private var problem: String?
     /// This PC's bots as the Hub lists them, and the conversations whose bot is working, read with the store.
     private var bots: [LinkBot] = []
@@ -55,7 +60,7 @@ import NoodleRuntime
     /// Reads the store again and then tells the window. Every conversation's messages are read, so off the main thread,
     /// where the window would stop answering meanwhile; changes that come during a read, such as the runtime's for every
     /// conversation as it starts, are read together once it is done.
-    private func refresh() {
+    func refresh() {
         guard reading == nil else {
             readsAgain = true
             return
@@ -93,11 +98,28 @@ import NoodleRuntime
                 unreadIDs = store.unread
             }
             problem = nil
+            retrying = false
+            if store.setAside != setAside {
+                setAside = store.setAside
+                for agent in setAside {
+                    StoreSource.log.warning("Set aside \(agent.displayName ?? agent.id?.uuidString ?? "a bot", privacy: .public): \(agent.message, privacy: .public)")
+                }
+            }
         } catch {
-            store = nil
-            problem = "\(error)"
+            // A read can fail while files are being replaced, as Decline All replaces several in a row: the sidebar keeps
+            // what it showed and reads again shortly after. Only a store never read shows the problem.
+            StoreSource.log.error("The workspace could not be read: \(String(describing: error), privacy: .public)")
+            guard store != nil else { problem = "\(error)"; return }
+            guard !retrying else { return }
+            retrying = true
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(500))
+                self?.refresh()
+            }
         }
     }
+
+    private static let log = ProductLog(.app, .lifecycle)
 
     /// Tells the window of each bot reply that came since the last read and should notify the person.
     private func announce(in store: Store, through runtime: LocalRuntime) {
@@ -348,6 +370,8 @@ import NoodleRuntime
 struct Store: Sendable {
     let repository: WorkspaceRepository
     let agents: [AgentRecord]
+    /// Bots whose folders could not be read, so they are not listed.
+    let setAside: [SetAsideAgent]
     /// The sidebar's sections, ordered as the Mac app orders them by default.
     let pinned: [BotConversation], bots: [BotConversation], groups: [BotConversation]
     /// Archived bots' conversations and archived groups, listed apart.
@@ -359,8 +383,9 @@ struct Store: Sendable {
     /// `pinnedIDs`, in order, when pins are kept elsewhere than in the store, as the runtime here keeps them.
     init(repository: WorkspaceRepository, pinnedIDs: [UUID]? = nil) throws {
         self.repository = repository
-        let agents = try repository.loadAgents()
+        let (agents, setAside) = try repository.loadAgentsSettingAside()
         self.agents = agents
+        self.setAside = setAside
         let unread = try repository.loadUnreadConversationIDs()
         self.unread = unread
         let all = try repository.loadConversations().filter(\.isShownHere)

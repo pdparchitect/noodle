@@ -167,6 +167,36 @@ struct LocalRuntimeTests {
         #expect(StoreSource(folder: folder, runtime: runtime).sections.first?.title != "Approvals")
     }
 
+    /// One failed read of the workspace, as while Decline All replaces files one after another, keeps what the sidebar
+    /// showed rather than emptying it for the welcome page, and the store is read again shortly after on its own.
+    @Test func aFailedReadKeepsTheLastGoodStoreAndReadsAgainSoon() async throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? manager.removeItem(at: folder) }
+        let repository = WorkspaceRepository(rootURL: folder)
+        try repository.prepare()
+        _ = try repository.createAgent(named: "Ada")
+        let source = StoreSource(folder: folder)
+        func names() -> Set<String> { Set(source.sections.flatMap(\.rows).map(\.title)) }
+        #expect(names() == ["Ada"])
+        var reads = 0
+        source.changed = { reads += 1 }
+        func waitForRead(_ count: Int) async throws {
+            for _ in 0..<250 where reads < count { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        // A file the read needs, unreadable for a moment.
+        let state = folder.appendingPathComponent("conversation-state.json")
+        try Data("not json".utf8).write(to: state)
+        source.refresh()
+        try await waitForRead(1)
+        #expect(reads == 1)
+        #expect(names() == ["Ada"], "the sidebar keeps what it showed")
+        _ = try repository.createAgent(named: "Ben")
+        try manager.removeItem(at: state)
+        try await waitForRead(2)
+        #expect(names() == ["Ada", "Ben"], "read again without another change")
+    }
+
     /// The ⋯ menu offers what the Mac's does: the bot's calls to the tool, approving it for a while, then every call,
     /// and only what applies; a running grant offers Stop Auto-Approving with the minutes left.
     @Test func theSeveralCallsMenuOffersWhatTheMacsDoes() async throws {

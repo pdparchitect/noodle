@@ -175,7 +175,8 @@ import ProductIdentity
         allHeld.map { item in
             ChatRow(id: Self.approvalID(item.approval.id), title: item.approval.action, lastActivity: item.approval.createdAt,
                     picture: picture(of: item.bot), isUnread: true, isWorking: false, isPinned: false, isArchived: false,
-                    isOwned: true, tip: "\(item.bot.draft.name) · \(item.approval.providerTitle)")
+                    isOwned: true, tip: MarkdownPlainText.convert(item.approval.reason),
+                    detail: "\(item.bot.draft.name) · \(item.approval.providerTitle)")
         }
     }
 
