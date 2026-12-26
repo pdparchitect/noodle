@@ -17,6 +17,7 @@ All notable changes to Noodle are documented here, following
 - On Windows, the sidebar’s “…” menu has Help, as the Mac’s Help menu: Noodle Help, License, Report a Bug, Request a Feature, Open Logs Folder and About Noodle, which shows the version.
 - On Windows, pasting a picture, such as a screenshot, attaches it, and pasting long text attaches it as Pasted Text.txt, as on the Mac. Paste as Attachment (Ctrl+Alt+V, and in the message box’s menu) attaches any text.
 - On Windows, clicking a picture in a message opens it in the app Windows opens pictures with.
+- On Windows, earlier messages load as you scroll up, without a click, and Scroll to Latest shows once you’re well above the newest message.
 
 ## [0.113.0] - 2026-12-26
 

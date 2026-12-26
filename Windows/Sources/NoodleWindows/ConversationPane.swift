@@ -48,7 +48,7 @@ import WinUI
     }
 }
 
-/// A conversation: its name and what its bot is doing, its messages in a ListView with earlier ones a click away,
+/// A conversation: its name and what its bot is doing, its messages in a ListView that loads earlier ones on reaching them,
 /// and a composer that keeps each conversation's unsent words and files. Changes update only the rows they touch,
 /// and the list follows new messages only while it is scrolled to the end.
 @MainActor final class ConversationPane {
@@ -104,6 +104,10 @@ import WinUI
     private let working: Grid
     private let stopButton: Button
     private let messages: ListView
+    /// Back to the newest message, once the reader is well above it.
+    private let scrollToLatestButton: Button
+    /// While a page of earlier messages loads.
+    private var loadingEarlier = false
     /// Why the Hub cannot be reached, over the messages, while it cannot.
     private let banner: Grid
     /// Why the bot, or a bot of the group, doesn't answer for now, over the composer, while one does not.
@@ -139,7 +143,7 @@ import WinUI
     /// Set when the person sent something, so the list goes to it whatever was on screen.
     private var followsNext = false
 
-    /// A row of the list: the button for earlier messages, a time caption, or a message.
+    /// A row of the list: the one that loads earlier messages, a time caption, or a message.
     private enum Row: Equatable {
         case earlier(UUID?)
         case caption(UUID, String)
@@ -166,6 +170,7 @@ import WinUI
         stopButton = Xaml.find(root, "Stop")
         showInMainButton = Xaml.find(root, "ShowInMain")
         messages = Xaml.find(root, "Messages")
+        scrollToLatestButton = Xaml.find(root, "ScrollToLatest")
         banner = Xaml.find(root, "Banner")
         pause = Xaml.find(root, "Pause")
         pauseActions = Xaml.find(root, "PauseActions")
@@ -192,8 +197,10 @@ import WinUI
                     }
                     scroll.viewChanged.addHandler { [weak self] _, args in
                         MainActor.assumeIsolated {
-                            guard let self, args?.isIntermediate == false,
-                                  self.readingOnLoad == nil, !self.followOnLoad else { return }
+                            guard let self else { return }
+                            self.updateScrollToLatest()
+                            if let id = self.shown?.id { self.loadEarlier(id) }
+                            guard args?.isIntermediate == false, self.readingOnLoad == nil, !self.followOnLoad else { return }
                             self.followingLatest = self.isAtEnd
                             self.savePosition()
                         }
@@ -292,6 +299,16 @@ import WinUI
         sendNow.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.sendDraft(interrupt: true) } }
         attach.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.chooseFiles() } }
         stopButton.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.stopBot() } }
+        scrollToLatestButton.click.addHandler { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.cancelHistoryRestore()
+                self.scrollToEnd()
+                self.updateScrollToLatest()
+                self.savePosition()
+            }
+        }
+        showInMainButton.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.showInMainWindow?() } }
         titleButton.click.addHandler { [weak self] _, _ in
             MainActor.assumeIsolated {
                 guard let self, let chat = self.shown else { return }
@@ -396,6 +413,7 @@ import WinUI
         update(to: Self.rows(of: chat))
         if isNew || (readingOnLoad != nil && !chat.messages.isEmpty) { restorePosition() }
         else if follows { scrollToEnd() }
+        updateScrollToLatest()
     }
 
     /// The InfoBar over the composer: why the bot waits, Sign in… and Retry while it waits for a sign-in, and Unsuspend
@@ -434,6 +452,7 @@ import WinUI
         banner.visibility = .collapsed
         showPause(nil)
         messages.items.clear()
+        scrollToLatestButton.visibility = .collapsed
         composer.isEnabled = false
         send.isEnabled = false
         composerBar.visibility = .collapsed
@@ -698,16 +717,35 @@ import WinUI
         }
     }
 
+    /// The row over the first message while there are earlier ones: reaching it loads the page before, as on the Mac. It
+    /// is drawn again for each page, keyed by its first message, so a page too short to move it off screen loads the next.
     private func earlierMessages(in id: String) -> UIElement {
-        let button = Xaml.load(Self.earlierRow) as! Button
-        // The button from the event: a weak reference to its Swift wrapper is gone once this returns.
-        button.click.addHandler { [weak self] sender, _ in
-            MainActor.assumeIsolated {
-                (sender as? Button)?.isEnabled = false
-                self?.perform { [source = self?.source] in try await source?.loadEarlier(id) }
-            }
+        let row = Xaml.load(Self.earlierRow) as! Grid
+        row.loaded.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.loadEarlier(id) } }
+        return row
+    }
+
+    /// Loads the page before the first message shown while the reader is near the top, unless a page is on its way or a
+    /// saved place or a search result is being brought into view, which loads pages itself.
+    private func loadEarlier(_ id: String) {
+        guard let chat = shown, chat.id == id, chat.hasEarlier, !chat.loadingHistory, !loadingEarlier,
+              restoringHistory == nil, revealing == nil, let scroll = scroller,
+              scroll.verticalOffset < max(scroll.viewportHeight, 200) else { return }
+        loadingEarlier = true
+        Task { @MainActor in
+            defer { loadingEarlier = false }
+            do { try await source.loadEarlier(id) } catch { if shown?.id == id { showFailure(error.localizedDescription) } }
         }
-        return button
+    }
+
+    /// Scroll to Latest shows once the reader is more than a screen above the newest message, as on the Mac.
+    private func updateScrollToLatest() {
+        guard shown != nil, let scroll = scroller, scroll.viewportHeight > 0 else {
+            scrollToLatestButton.visibility = .collapsed
+            return
+        }
+        let far = scroll.scrollableHeight - scroll.verticalOffset > scroll.viewportHeight
+        scrollToLatestButton.visibility = far ? .visible : .collapsed
     }
 
     // MARK: Composing
@@ -1080,6 +1118,12 @@ import WinUI
           </StackPanel>
         </Grid>
         <ListView x:Name="Messages" Grid.Row="1" SelectionMode="None" Padding="8,0,8,8"/>
+        <Button x:Name="ScrollToLatest" Grid.Row="1" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,10"
+                Width="36" Height="36" Padding="0" CornerRadius="18" Visibility="Collapsed"
+                Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+                ToolTipService.ToolTip="Scroll to Latest" AutomationProperties.Name="Scroll to Latest">
+          <FontIcon Glyph="&#xE70D;" FontSize="14"/>
+        </Button>
       </Grid>
       <Grid x:Name="ComposerBar" Grid.Row="2" Padding="24,8,24,20" ColumnSpacing="8" RowSpacing="8" Visibility="Collapsed">
         <Grid.RowDefinitions>
@@ -1149,8 +1193,9 @@ import WinUI
     """
 
     private static let earlierRow = """
-    <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-            Content="Show Earlier Messages" HorizontalAlignment="Center" Margin="0,8"/>
+    <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" HorizontalAlignment="Center" Margin="0,8">
+      <ProgressRing IsActive="True" Width="16" Height="16" AutomationProperties.Name="Loading earlier messages"/>
+    </Grid>
     """
 
     private static let noticeRow = """
