@@ -6,6 +6,8 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.113.0] - 2026-12-26
+
 ### Added
 
 - On Windows, conversations have backgrounds as on the Mac, drawn the Windows way: one of Noodle’s gradients or a picture behind the messages, under a light or dark wash, with the conversation’s name and each message on an acrylic card so words stay clear; a background that arrives or goes away keeps your place in the conversation. Choose one under Conversation Background in New Bot, Edit Bot, New Group and Edit Group, or with Change Background…, which now also takes a picture, turned upright and made at most 2560 pixels on its longer side; right-click a picture in a conversation on this PC or a Hub for Use as Background. Hub conversations show their pictures too; this PC deletes its copy of one once no conversation on that Hub uses it.
@@ -42,6 +44,7 @@ All notable changes to Noodle are documented here, following
 - On Windows, files sent without any words to a bot or group on this PC are sent, as “Sent 2 attachments” like on the Mac, instead of failing with “Enter a name.” under the conversation’s name.
 - Noodle no longer stalls while several bots wait on Noodle Computer at once, as when a computer is being made and large files are copied to or from others.
 - On Windows, checking whether Codex is signed in keeps the login working: when Codex renews it during the check, the renewal is kept, instead of being lost while the saved login keeps a refresh token that no longer works. A renewal cut off as the check ends leaves the login as it was.
+- On Windows, a bot is seen to end within moments of ending, with everything it printed, even when another program started at the same moment, such as a harness check, keeps running: that program could hold the bot’s output open, so the bot looked busy until it ended too.
 - On Windows, signing in to Claude Code or Codex, installing one and checking them no longer open command windows: they run out of sight, as on the Mac, and you see only your browser or the code to enter there.
 - On Windows, the arrow keys move between the icon picker’s symbols and between its colours in New Bot and Edit Bot, and Tab moves to the next group.
 - On Windows, the message box stays readable over a conversation background, such as a pale picture in dark mode, while it does not have the focus.

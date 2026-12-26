@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.67.0] - 2026-12-26
+
 ### Added
 
 - In a patch’s review, comments made on it show under the lines they quote, whether sent or still waiting above the message field, and each file in the list shows how many it has, as on the Mac. An older comment shows once its message has loaded.

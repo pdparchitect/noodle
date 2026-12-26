@@ -35,6 +35,12 @@ uint32_t sandbox_spawn(const wchar_t *application, wchar_t *commandLine, wchar_t
 uint32_t sandbox_wait(void *process);
 // Ends everything in the job.
 void sandbox_end(void *job, uint32_t code);
+// Waits until nothing runs in the job, for at most `milliseconds`; whether nothing does.
+uint32_t sandbox_wait_empty(void *job, uint32_t milliseconds);
+// The calling thread, for sandbox_stop_reading; close it with sandbox_close.
+void *sandbox_reading_thread(void);
+// Makes a sandbox_read that `thread` is waiting in return -1, at once. One it has yet to begin still waits.
+void sandbox_stop_reading(void *thread);
 // Closes the bot's console and the end of its input the server holds.
 void sandbox_close_console(void *console, void *consoleInput);
 void sandbox_close(void *handle);

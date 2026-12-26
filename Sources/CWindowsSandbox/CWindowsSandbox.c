@@ -156,14 +156,14 @@ void sandbox_close_console(void *console, void *consoleInput) {
     if (consoleInput) CloseHandle(consoleInput);
 }
 
-// One end of a pipe for the child, which inherits it, and the other for the server, which keeps it.
+// One end of a pipe for the child and the other for the server. Neither may be inherited yet: Swift's Foundation
+// starts each process inheriting every handle that may be, so one it started meanwhile would hold the bot's output
+// open after the bot ended.
 static BOOL make_pipe(HANDLE *childEnd, HANDLE *serverEnd, BOOL childReads) {
-    SECURITY_ATTRIBUTES inherit = { sizeof(inherit), NULL, TRUE };
     HANDLE read, write;
-    if (!CreatePipe(&read, &write, &inherit, 0)) return FALSE;
+    if (!CreatePipe(&read, &write, NULL, 0)) return FALSE;
     *childEnd = childReads ? read : write;
     *serverEnd = childReads ? write : read;
-    SetHandleInformation(*serverEnd, HANDLE_FLAG_INHERIT, 0);
     return TRUE;
 }
 
@@ -210,6 +210,9 @@ uint32_t sandbox_spawn(const wchar_t *application, wchar_t *commandLine, wchar_t
     startup.StartupInfo.hStdError = childErrors;
     startup.lpAttributeList = attributes;
     PROCESS_INFORMATION process = { 0 };
+    // The handle list takes only handles that may be inherited, so the child's ends may be just for its start, and
+    // are closed right after it.
+    for (int i = 0; i < 3; i++) SetHandleInformation(inherited[i], HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
     if (!CreateProcessAsUserW(token, application, commandLine, NULL, NULL, TRUE,
                               EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
                               environment, directory, &startup.StartupInfo, &process)) {
@@ -244,6 +247,23 @@ done:
     if (consoleInput) CloseHandle(consoleInput);
     return error;
 }
+
+uint32_t sandbox_wait_empty(void *job, uint32_t milliseconds) {
+    ULONGLONG deadline = GetTickCount64() + milliseconds;
+    for (;;) {
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting;
+        if (!QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &accounting, sizeof(accounting), NULL)
+            || accounting.ActiveProcesses == 0) return 1;
+        if (GetTickCount64() >= deadline) return 0;
+        Sleep(10);
+    }
+}
+
+void *sandbox_reading_thread(void) {
+    return OpenThread(THREAD_TERMINATE, FALSE, GetCurrentThreadId());
+}
+
+void sandbox_stop_reading(void *thread) { if (thread) CancelSynchronousIo(thread); }
 
 uint32_t sandbox_wait(void *process) {
     WaitForSingleObject(process, INFINITE);

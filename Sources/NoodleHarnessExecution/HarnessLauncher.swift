@@ -104,10 +104,40 @@ public typealias PlatformHarnessLauncher = WindowsHarnessLauncher
         var input, output, errors, process, job, console, consoleInput: UnsafeMutableRawPointer?
     }
 
+    /// The thread reading one of the harness's pipes, which may be told to stop once the harness has ended.
+    private final class Reader: @unchecked Sendable {
+        private let lock = NSLock()
+        private var thread: UnsafeMutableRawPointer?
+        private var done = false
+
+        func begin() { lock.withLock { thread = sandbox_reading_thread() } }
+
+        func end() {
+            lock.withLock {
+                done = true
+                sandbox_close(thread)
+                thread = nil
+            }
+        }
+
+        var isDone: Bool { lock.withLock { done } }
+
+        /// Whether it ended; if not, a read it waits in is ended.
+        func stop() -> Bool {
+            lock.withLock {
+                if !done { sandbox_stop_reading(thread) }
+                return done
+            }
+        }
+    }
+
     private var handles: Handles?
     private let writer = DispatchQueue(label: "com.pdparchitect.noodled.harness-input")
 
     public init() {}
+
+    /// Whether it holds a child's handles, which it lets go once the child ends or is ended.
+    var holdsChild: Bool { handles != nil }
 
     public func run(_ plan: HarnessLaunchPlan, received: @escaping @MainActor (Data, Bool) -> Void,
                     closed: @escaping @MainActor () -> Void, exited: @escaping @MainActor (Int32) -> Void) throws -> Int32 {
@@ -118,9 +148,13 @@ public typealias PlatformHarnessLauncher = WindowsHarnessLauncher
         let handles = Handles(input: child.input, output: child.output, errors: child.errors, process: child.process, job: child.job,
                               console: child.console, consoleInput: child.consoleInput)
         self.handles = handles
+        var readers: [Reader] = []
         for (pipe, isError) in [(handles.output, false), (handles.errors, true)] {
             let source = Handles(input: nil, output: pipe, errors: nil, process: nil, job: nil, console: nil, consoleInput: nil)
+            let reader = Reader()
+            readers.append(reader)
             Thread {
+                reader.begin()
                 var buffer = [UInt8](repeating: 0, count: 65536)
                 while true {
                     let count = sandbox_read(source.output, &buffer, UInt32(buffer.count))
@@ -130,16 +164,28 @@ public typealias PlatformHarnessLauncher = WindowsHarnessLauncher
                     }
                     if data.isEmpty { break }
                 }
+                reader.end()
                 sandbox_close(source.output)
             }.start()
         }
-        Thread {
+        Thread { [readers] in
             let status = sandbox_wait(handles.process)
             sandbox_end(handles.job, status)
+            // Another program can hold the harness's output open after the harness and its tools have all ended, as one
+            // Foundation started while the harness did, inheriting it. Once nothing of the harness runs, what it wrote
+            // is in its pipes; that is left two seconds to be read, then the reading ends.
+            sandbox_wait_empty(handles.job, 10_000)
+            let deadline = Date().addingTimeInterval(2)
+            while readers.contains(where: { !$0.isDone }) && Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
+            // Again until they end, as a reader may be about to begin another read.
+            while !readers.map({ $0.stop() }).allSatisfy({ $0 }) { Thread.sleep(forTimeInterval: 0.02) }
             sandbox_close(handles.process)
             sandbox_close_console(handles.console, handles.consoleInput)
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { exited(Int32(bitPattern: status)) }
+                MainActor.assumeIsolated {
+                    self.ended(handles)
+                    exited(Int32(bitPattern: status))
+                }
             }
         }.start()
         return Int32(bitPattern: child.identifier)
@@ -161,13 +207,21 @@ public typealias PlatformHarnessLauncher = WindowsHarnessLauncher
 
     public func kill() { end(137) }
 
+    /// Lets go of a child that ended. Its job is closed here, on the main thread, as end() runs, after the launcher let
+    /// go of it, so it is never ended once closed, when Windows may have given its handle to another bot's job. Its
+    /// input is closed unless end() closed it already.
+    private func ended(_ child: Handles) {
+        if let handles, handles.job == child.job {
+            self.handles = nil
+            writer.async { sandbox_close(handles.input) }
+        }
+        sandbox_close(child.job)
+    }
+
     private func end(_ code: UInt32) {
         guard let handles else { return }
         sandbox_end(handles.job, code)
-        writer.async {
-            sandbox_close(handles.input)
-            sandbox_close(handles.job)
-        }
+        writer.async { sandbox_close(handles.input) }
         self.handles = nil
     }
 }

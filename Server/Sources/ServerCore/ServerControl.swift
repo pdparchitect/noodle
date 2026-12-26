@@ -230,11 +230,28 @@ import NoodleCore
         // Held while it answers, a few seconds at most; the server holds it as long as it runs.
         DispatchQueue.global().async { [self] in
             let handle = FileHandle(fileDescriptor: client, closeOnDealloc: true)
-            guard let data = try? handle.readToEnd(), !data.isEmpty else { return }
-            let request = try? JSONDecoder().decode(Request.self, from: data)
+            let (data, request) = Self.receive(from: client)
+            guard !data.isEmpty else { return }
             Task { @MainActor in
                 let reply = if let request { await answer(request) } else { Reply(error: "noodled did not understand the request.") }
                 DispatchQueue.global().async { try? Self.write(JSONEncoder().encode(reply), to: handle) }
+            }
+        }
+    }
+
+    /// The request a client sends, read until it is whole. Not until the client says it has no more: macOS now and
+    /// then never wakes the reader for that, so a request already here waited out the limit and went unanswered.
+    private nonisolated static func receive(from client: Int32) -> (data: Data, request: Request?) {
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let count = recv(client, &buffer, buffer.count, 0)
+            if count < 0, errno == EINTR { continue }
+            guard count > 0 else { return (data, try? JSONDecoder().decode(Request.self, from: data)) }
+            data.append(contentsOf: buffer[..<count])
+            // Only a whole object decodes, and it ends with a brace.
+            if buffer[count - 1] == UInt8(ascii: "}"), let request = try? JSONDecoder().decode(Request.self, from: data) {
+                return (data, request)
             }
         }
     }
