@@ -96,7 +96,8 @@ import WinUI
             if self.isInFront && reply.chat == self.selection { return }
             if self.windows[reply.chat]?.isInFront == true { return }
             self.notifier.post(reply)
-            if SettingsPage.playsReplySound { Sound.reply() }
+            // One sound at a time: a voice message playing is not cut off.
+            if SettingsPage.playsReplySound && !VoicePlayback.isPlaying { Sound.reply() }
         }
         notifier.opened = { [weak self] chat in self?.open(chat) }
         if let hubs, let runtime = local.runtime {
@@ -272,6 +273,12 @@ import WinUI
                 guard let self else { return }
                 self.savePlacement()
                 guard self.local.runtime != nil, !self.quitting else { return }
+                // Without the icon nothing could bring the window back or quit, so closing quits.
+                guard self.notifier.isShown else {
+                    self.quitting = true
+                    for opened in self.windows.values { opened.close() }
+                    return
+                }
                 args?.cancel = true
                 self.hideToNotificationArea()
             }

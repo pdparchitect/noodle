@@ -17,7 +17,8 @@ import WinSDK
     /// The menu last shown, whose item Windows names by its place once one is chosen.
     private var shownMenu: [MenuItem] = []
     private var data = NOTIFYICONDATAW()
-    private var isShown = false
+    /// Whether the icon is in the notification area: without it, nothing could bring the window back or quit.
+    private(set) var isShown = false
     /// The conversation of the latest notification, which a click on it opens.
     private var latest: String?
     private var taskbar: UnsafeMutablePointer<ITaskbarList3>?
@@ -50,11 +51,18 @@ import WinSDK
         data.cbSize = DWORD(MemoryLayout<NOTIFYICONDATAW>.size)
         data.hWnd = window
         data.uID = 1
-        data.uFlags = UINT(NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP)
         data.uCallbackMessage = Self.callbackMessage
         data.hIcon = Self.appIcon(small: true)
         Self.copy("Noodle", into: &data.szTip)
+        addIcon()
+    }
+
+    /// Puts the icon in the notification area: at launch, and again whenever Explorer starts again, which drops every icon.
+    fileprivate func addIcon() {
+        guard data.hWnd != nil else { return }
+        data.uFlags = UINT(NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP)
         guard Shell_NotifyIconW(DWORD(NIM_ADD), &data) else {
+            isShown = false
             Self.log.warning("Windows did not show the notification area icon")
             return
         }
@@ -62,6 +70,9 @@ import WinSDK
         _ = Shell_NotifyIconW(DWORD(NIM_SETVERSION), &data)
         isShown = true
     }
+
+    /// The message Explorer broadcasts once the taskbar is back, after Explorer started again.
+    nonisolated fileprivate static let taskbarCreated = RegisterWindowMessageW("TaskbarCreated".wide)
 
     /// The app's own icon, from its resources (generate-resources.ps1), or Windows' generic one in a build without.
     static func appIcon(small: Bool) -> HICON? {
@@ -236,6 +247,10 @@ private let notifierProcedure: WNDPROC = { window, message, wParam, lParam in
         // With version 4 the event is the low word of lParam.
         let event = UINT(truncatingIfNeeded: lParam & 0xFFFF)
         MainActor.assumeIsolated { Notifier.current?.clicked(event) }
+        return 0
+    }
+    if message == Notifier.taskbarCreated, message != 0 {
+        MainActor.assumeIsolated { Notifier.current?.addIcon() }
         return 0
     }
     if message == UINT(WM_COMMAND) {

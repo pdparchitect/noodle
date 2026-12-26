@@ -119,7 +119,7 @@ import WinUI
                 if VoicePlayback.isPlaying(id) { return VoicePlayback.stop() }
                 Task { @MainActor in
                     guard let url = try? await file() else { return }
-                    if VoicePlayback.play(id, file: url, stopped: { show(playing: false) }) { show(playing: true) } else { open(url) }
+                    if await VoicePlayback.play(id, file: url, stopped: { show(playing: false) }) { show(playing: true) } else { open(url) }
                 }
             }
         }

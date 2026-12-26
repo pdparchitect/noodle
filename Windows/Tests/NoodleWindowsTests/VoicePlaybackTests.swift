@@ -40,4 +40,30 @@ struct VoicePlaybackTests {
         #expect(VoicePlayback.wave(fromCAF: caf(format: "aac ", flags: 0, bits: 16, samples: [0, 0])) == nil)
         #expect(VoicePlayback.wave(fromCAF: Data("ID3 not a caf".utf8)) == nil)
     }
+
+    /// Play, stop, play again: the end of the first run, which was stopped, leaves the second playing until its own end.
+    /// Nothing plays here: the sound is not started.
+    @MainActor @Test func aStoppedRunsEndDoesNotCutTheNextOneShort() async throws {
+        let started = VoicePlayback.start
+        VoicePlayback.start = { _ in true }
+        defer {
+            VoicePlayback.stop()
+            VoicePlayback.start = started
+        }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).caf")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let silence = [UInt8](repeating: 0, count: 16_000 * 4)
+        try caf(flags: 3, bits: 32, samples: silence).write(to: file)
+        let id = UUID()
+        #expect(await VoicePlayback.play(id, file: file) {})
+        let first = try #require(VoicePlayback.run)
+        VoicePlayback.stop()
+        #expect(await VoicePlayback.play(id, file: file) {})
+
+        VoicePlayback.finished(first)
+
+        #expect(VoicePlayback.isPlaying(id))
+        VoicePlayback.finished(try #require(VoicePlayback.run))
+        #expect(!VoicePlayback.isPlaying(id))
+    }
 }

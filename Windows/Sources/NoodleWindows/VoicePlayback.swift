@@ -5,34 +5,60 @@ import WinSDK
 /// them as Core Audio files of linear PCM, which Windows cannot play, so they are turned into WAV in memory first and
 /// played with Windows' own PlaySound; a WAV file plays as it is.
 @MainActor enum VoicePlayback {
-    /// The recording playing, and what to tell once it stops.
-    private static var playing: (id: Foundation.UUID, stopped: () -> Void)?
+    /// The recording playing: its run, which only its own end may stop, and what to tell once it stops.
+    private static var playing: (id: Foundation.UUID, run: Int, stopped: () -> Void)?
+    private static var runs = 0
+    /// Ends the run playing once its sound has played, until it stops some other way.
+    private static var ending: Task<Void, Never>?
     private static var sound: UnsafeMutableRawBufferPointer?
+    /// Starts a sound kept in memory; tests play nothing.
+    static var start: (UnsafeMutableRawBufferPointer) -> Bool = { memory in
+        PlaySoundW(memory.baseAddress?.assumingMemoryBound(to: WCHAR.self), nil, DWORD(SND_MEMORY | SND_ASYNC | SND_NODEFAULT))
+    }
 
     static func isPlaying(_ id: Foundation.UUID) -> Bool { playing?.id == id }
+    static var isPlaying: Bool { playing != nil }
+    /// The run playing, for tests.
+    static var run: Int? { playing?.run }
 
-    /// Plays the recording, stopping any other; false when Windows cannot play it here.
-    static func play(_ id: Foundation.UUID, file: URL, stopped: @escaping () -> Void) -> Bool {
+    /// Plays the recording, stopping any other; false when Windows cannot play it here. The recording is read and turned
+    /// into WAV off the main thread, as one of several minutes takes a moment.
+    static func play(_ id: Foundation.UUID, file: URL, stopped: @escaping () -> Void) async -> Bool {
         stop()
-        guard let data = try? Data(contentsOf: file),
-              let wave = data.starts(with: Array("RIFF".utf8)) ? data : wave(fromCAF: data),
-              let seconds = duration(ofWave: wave) else { return false }
+        guard let (wave, seconds) = await Task.detached(operation: { () -> (Data, Double)? in
+            guard let data = try? Data(contentsOf: file),
+                  let wave = data.starts(with: Array("RIFF".utf8)) ? data : wave(fromCAF: data),
+                  let seconds = duration(ofWave: wave) else { return nil }
+            return (wave, seconds)
+        }).value else { return false }
+        // Another started meanwhile goes first.
+        stop()
         let memory = UnsafeMutableRawBufferPointer.allocate(byteCount: wave.count, alignment: 8)
         wave.copyBytes(to: memory)
-        guard PlaySoundW(memory.baseAddress?.assumingMemoryBound(to: WCHAR.self), nil, DWORD(SND_MEMORY | SND_ASYNC | SND_NODEFAULT)) else {
+        guard start(memory) else {
             memory.deallocate()
             return false
         }
+        runs += 1
+        let run = runs
         sound = memory
-        playing = (id, stopped)
-        Task { @MainActor in
+        playing = (id, run, stopped)
+        ending = Task { @MainActor in
             try? await Task.sleep(for: .seconds(seconds + 0.2))
-            if playing?.id == id { stop() }
+            guard !Task.isCancelled else { return }
+            finished(run)
         }
         return true
     }
 
+    /// A run's sound has played: it stops, unless it already did and another plays now.
+    static func finished(_ run: Int) {
+        if playing?.run == run { stop() }
+    }
+
     static func stop() {
+        ending?.cancel()
+        ending = nil
         guard let current = playing else { return }
         playing = nil
         _ = PlaySoundW(nil, nil, 0)

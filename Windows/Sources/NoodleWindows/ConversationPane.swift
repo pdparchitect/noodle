@@ -110,6 +110,9 @@ import WinUI
     private let scrollToLatestButton: Button
     /// While a page of earlier messages loads.
     private var loadingEarlier = false
+    /// Where a page failed to load: the conversation, its first message and whether its Hub could be reached. Scrolling
+    /// does not ask again until one of them changes, as when a page arrived or the Hub came back.
+    private var earlierFailed: String?
     /// Why the Hub cannot be reached, over the messages, while it cannot.
     private let banner: Grid
     /// Why the bot, or a bot of the group, doesn't answer for now, over the composer, while one does not.
@@ -745,10 +748,18 @@ import WinUI
         guard let chat = shown, chat.id == id, chat.hasEarlier, !chat.loadingHistory, !loadingEarlier,
               restoringHistory == nil, revealing == nil, let scroll = scroller,
               scroll.verticalOffset < max(scroll.viewportHeight, 200) else { return }
+        let attempt = "\(id)|\(chat.messages.first?.id.uuidString ?? "")|\(chat.unreachable == nil)"
+        guard attempt != earlierFailed else { return }
         loadingEarlier = true
         Task { @MainActor in
             defer { loadingEarlier = false }
-            do { try await source.loadEarlier(id) } catch { if shown?.id == id { showFailure(error.localizedDescription) } }
+            do {
+                try await source.loadEarlier(id)
+                earlierFailed = nil
+            } catch {
+                earlierFailed = attempt
+                if shown?.id == id { showFailure(error.localizedDescription) }
+            }
         }
     }
 
