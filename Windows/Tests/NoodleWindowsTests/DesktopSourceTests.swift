@@ -209,7 +209,7 @@ struct DesktopSourceTests {
     private func taskEntry(chat: String, group: Bool, message: UUID? = nil) -> TasksPage.Entry {
         TasksPage.Entry(task: .init(id: UUID(), title: "Review", state: .open,
                                     conversationID: UUID(uuidString: id)!, updatedAt: Date(), messageID: message),
-                        bot: "Alder", place: chat == id ? "This PC" : "Test Hub", chat: chat,
+                        botID: UUID(), bot: "Alder", place: chat == id ? "This PC" : "Test Hub", chat: chat,
                         title: group ? "Studio" : "Alder", isGroup: group, status: "In Progress")
     }
 
