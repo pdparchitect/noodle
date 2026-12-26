@@ -17,12 +17,13 @@ final class HarnessSystemTests: XCTestCase {
 
     override func tearDownWithError() throws { try? FileManager.default.removeItem(at: root) }
 
-    /// Every harness runs on a Mac. Windows runs all with a Windows build but FX, which has none, OpenCode, whose sign-in
-    /// and bots' logins still need the Mac's Agent Host, and Apple Intelligence; Linux runs what noodled runs.
+    /// Every harness runs on a Mac. Windows runs those with a Windows build whose logins Noodle knows where to find: not
+    /// FX, which has none, OpenCode, whose sign-in and bots' logins still need the Mac's Agent Host, Devin and
+    /// Antigravity, until a real install shows where their logins land, or Apple Intelligence. Linux runs what noodled runs.
     func testWhereEachHarnessRuns() {
         XCTAssertEqual(HarnessProvider.allCases.filter { $0.systems.contains(.macOS) }, HarnessProvider.allCases)
         XCTAssertEqual(HarnessProvider.allCases.filter { $0.systems.contains(.windows) },
-                       [.codex, .claudeCode, .muse, .grokBuild, .antigravity, .copilot, .devin])
+                       [.codex, .claudeCode, .muse, .grokBuild, .copilot])
         XCTAssertEqual(HarnessProvider.allCases.filter { $0.systems.contains(.linux) }, [.codex, .claudeCode])
         #if os(Linux)
         XCTAssertEqual(HarnessSystem.current, .linux)
@@ -34,7 +35,7 @@ final class HarnessSystemTests: XCTestCase {
     }
 
     /// Devin for Windows is Cognition's zip for the processor, checked against the SHA-256 its version manifest gives,
-    /// with bin\devin.exe in it, as Cognition's setup.ps1 reads them.
+    /// with bin\devin.exe in it, as Cognition's setup.ps1 reads them; Cognition signs it as Exafunction, Inc.
     func testDevinForEachWindowsProcessor() throws {
         for (platform, name) in [(HarnessPlatform.windowsX64, "x86_64-pc-windows"), (.windowsARM64, "aarch64-pc-windows")] {
             let devin = HarnessDistribution.devin(for: platform)
@@ -48,6 +49,7 @@ final class HarnessSystemTests: XCTestCase {
             XCTAssertEqual(devin.expectation(release, manifest)?.digest, sha)
             XCTAssertTrue(devin.allows(release.artifact))
         }
+        XCTAssertEqual(DevinExecutableTrust.windowsPublisher, "Exafunction, Inc.")
     }
 
     /// Antigravity for Windows is agy.exe itself, which Google's manifest for the processor names with its SHA-512, as

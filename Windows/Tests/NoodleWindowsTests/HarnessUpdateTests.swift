@@ -97,7 +97,7 @@ struct HarnessUpdateTests {
 
         let first = try runtime()
         #expect(first.offeredHarnesses == [.codex, .claudeCode, .muse, .grokBuild])
-        #expect(LocalRuntime.harnesses.map(\.provider) == [.codex, .claudeCode, .muse, .grokBuild, .antigravity, .copilot, .devin])
+        #expect(LocalRuntime.harnesses.map(\.provider) == [.codex, .claudeCode, .muse, .grokBuild, .copilot])
         first.coordinator.setHarness(.codex, on: false)
         first.coordinator.setHarness(.muse, on: false)
         first.coordinator.setHarness(.grokBuild, on: false)

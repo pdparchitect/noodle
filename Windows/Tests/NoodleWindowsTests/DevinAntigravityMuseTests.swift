@@ -28,18 +28,19 @@ struct DevinAntigravityMuseTests {
     }
 
     /// This PC's harnesses are those the core says Noodle runs on Windows, in the Mac's order, each found where its
-    /// vendor's installer for Windows puts it and installed by Noodle too. FX and OpenCode are not among them.
+    /// vendor's installer for Windows puts it and installed by Noodle too. FX and OpenCode are not among them, nor Devin
+    /// and Antigravity until a real install shows where their logins land; their rows are ready for then.
     @Test func windowsHasTheHarnessesTheCoreSaysRunOnWindows() throws {
         defer { cleanUp() }
         let windows = HarnessProvider.allCases.filter { $0.systems.contains(.windows) }
         #expect(LocalRuntime.harnesses.map(\.provider) == windows)
-        #expect(windows == [.codex, .claudeCode, .muse, .grokBuild, .antigravity, .copilot, .devin])
+        #expect(windows == [.codex, .claudeCode, .muse, .grokBuild, .copilot])
         for provider in windows {
             #expect(provider.supportsManagedInstallation, "\(provider.displayName) is installed by Noodle")
             #expect(HarnessDistribution(provider)?.executablePath.hasSuffix(".exe") == true)
         }
-        for provider in [HarnessProvider.fx, .openCode, .apple] {
-            #expect(WindowsHarness(provider) == nil)
+        for provider in [HarnessProvider.fx, .openCode, .apple] { #expect(WindowsHarness(provider) == nil) }
+        for provider in [HarnessProvider.fx, .openCode, .apple, .devin, .antigravity] {
             #expect(HarnessDistribution(provider) == nil, "Windows installs only the harnesses it runs.")
         }
         let rows: [(HarnessProvider, String, String, String, String, String)] = [
@@ -54,14 +55,12 @@ struct DevinAntigravityMuseTests {
             #expect(row.vendor == vendor)
             #expect(row.installer?.absoluteString == installer)
             #expect(row.guide.command == "irm \(installer) | iex")
-            #expect(LocalHarnessInstaller.command(provider, installedAt: nil) == "irm \(installer) | iex")
         }
-        #expect(HarnessDistribution(.devin)?.executablePath == "bin/devin.exe")
-        #expect(HarnessDistribution(.antigravity)?.executablePath == "agy.exe")
+        #expect(LocalHarnessInstaller.command(.muse, installedAt: nil) == "irm https://dev.meta.ai/install.ps1 | iex")
         #expect(HarnessDistribution(.muse)?.executablePath == "muse.exe")
-        #expect(LocalHarnessInstaller.command(.devin, installedAt: #"C:\Users\Ada\AppData\Local\devin\cli\bin\devin.exe"#)
-            == "irm https://cli.devin.ai/install.ps1 | iex")
-        #expect(LocalHarnessInstaller.command(.antigravity, installedAt: #"C:\Users\Ada\AppData\Local\agy\bin\agy.exe"#) == "agy update")
+        #expect(HarnessDistribution.devin(for: .current).executablePath == "bin/devin.exe")
+        #expect(HarnessDistribution.antigravity(for: .current).executablePath == "agy.exe")
+        #expect(DevinExecutableTrust.windowsPublisher == "Exafunction, Inc.")
         #expect(LocalHarnessInstaller.command(.muse, installedAt: #"C:\Users\Ada\AppData\Local\Programs\muse\muse-bin-1.5.5-R11585.1.exe"#)
             == "irm https://dev.meta.ai/install.ps1 | iex")
 
@@ -69,12 +68,13 @@ struct DevinAntigravityMuseTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let runtime = try runtime(defaults)
-        // On for a new install as on the Mac: Codex, Claude Code, Muse Code and Grok Build; the rest wait to be turned on.
+        // On for a new install as on the Mac: Codex, Claude Code, Muse Code and Grok Build; Copilot waits to be turned on.
         #expect(runtime.offeredHarnesses == [.codex, .claudeCode, .muse, .grokBuild])
         for provider in windows { #expect(runtime.harnessLogins[provider] != nil) }
+        // Turned on, one Windows does not run yet stays off the cards.
         runtime.coordinator.setHarness(.devin, on: true)
         runtime.coordinator.setHarness(.antigravity, on: true)
-        #expect(runtime.offeredHarnesses == [.codex, .claudeCode, .muse, .grokBuild, .antigravity, .devin])
+        #expect(runtime.offeredHarnesses == [.codex, .claudeCode, .muse, .grokBuild])
     }
 
     /// Muse Code's installer for Windows keeps a launcher that updates itself, beside the native program its version
@@ -157,6 +157,7 @@ struct DevinAntigravityMuseTests {
 
     /// Devin signs in as the Mac's Agent Host signs it in: over ACP, where it opens its page in the browser itself and
     /// answers once the person signed in, keeping the login in the login's own APPDATA. The card then says whose it is.
+    /// The stand-in reads APPDATA itself; whether the real devin.exe does is what keeps Devin off on Windows for now.
     @Test func devinSignsInOverACPIntoItsOwnLogin() async throws {
         defer { cleanUp() }
         let system = ProcessInfo.processInfo.environment["SystemRoot"] ?? #"C:\Windows"#
@@ -200,18 +201,15 @@ struct DevinAntigravityMuseTests {
         await csc.ended()
         #expect(csc.terminationStatus == 0)
 
-        let suite = "DevinAntigravityMuseTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let runtime = try runtime(defaults)
-        let devin = try #require(runtime.harnessLogins[.devin])
+        // Devin is off on Windows for now, so its login is made here as the runtime makes every harness's.
+        let profiles = HarnessProfileStore(root: folder.appendingPathComponent("Workspace", isDirectory: true))
+        let devin = LocalHarnessLogin(try #require(WindowsHarness(.devin)), profiles: profiles)
         var account: String?
         devin.onAccount = { account = $0 }
         let installation = HarnessInstallation(provider: .devin, executablePath: program.path)
         #expect(try await devin.status(for: installation) == .unauthenticated)
         #expect(try await devin.signIn(for: installation) { _ in } == .authenticated)
         #expect(account == "ada@example.com")
-        let profiles = runtime.repository.harnessProfiles
         let login = try profiles.defaultProfile(.devin)
         #expect(FileManager.default.fileExists(atPath: profiles.accountHome(login).appendingPathComponent("credentials.toml").path))
     }
