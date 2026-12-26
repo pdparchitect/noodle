@@ -27,6 +27,8 @@ import WinSDK
     let toolCredentialProblem: String?
     let owner: HubUser
     let coordinator: AgentRuntimeCoordinator
+    /// The calls this PC's bots hold for the person, and their decisions on them, as on a Mac.
+    let approvals = AgentApprovalDesk()
     /// Sign-ins this PC started, until the shared flow for each ends, worked or not.
     private var signInWaits: [Foundation.UUID: SignInWait] = [:]
     /// Connections whose sign-in flow just returned, which `onSignInEnded`, coming right after, ends the waits of.
@@ -174,6 +176,7 @@ import WinSDK
             ended?(user)
             MainActor.assumeIsolated { self?.endSignIns() }
         }
+        Self.connect(approvals, to: hub, repository: repository, owner: owner)
     }
 
     private func signInEnding(_ id: Foundation.UUID) { signInsEnding.insert(id) }
@@ -367,6 +370,26 @@ import WinSDK
         ManagedHarnessStore.comparable(path).hasPrefix(ManagedHarnessStore.comparable(folder.path) + "/")
     }
 
+    /// Where a held call shows and how it is decided, as on a Mac: the person here and their phone decide through the desk,
+    /// one decision at a time, and a call they approved for a while runs at once.
+    private static func connect(_ approvals: AgentApprovalDesk, to hub: HubBots, repository: WorkspaceRepository, owner: HubUser) {
+        approvals.agent = { id in (try? repository.loadAgents())?.first { $0.id == id } }
+        approvals.load = { id in (try? repository.currentApprovals(agentID: id)) ?? [] }
+        approvals.person = { owner.name }
+        approvals.decide = { [weak hub] approval, agent, approve in
+            guard let hub else { throw AgentApprovalError("Noodle is closing.") }
+            return try await hub.decideHere(approval: approval.id, of: agent.id, approve: approve, by: owner.name)
+        }
+        // The owner's phones list a bot's held calls and running grants with it.
+        approvals.onAgentChanged = { [weak hub] id in hub?.approvalsChanged(of: id) }
+        hub.approvalGrants = approvals.grants
+        hub.decideElsewhere = { [weak approvals] id, agent, approve in
+            guard let approvals else { throw AgentApprovalError("Noodle is closing.") }
+            return try await approvals.settle(id, of: agent, approve: approve)
+        }
+        hub.approvalGranting = approvals.granting
+    }
+
     func start() throws {
         try hub.start()
         // Let StoreSource install its refresh callback before the link starts forwarding events.
@@ -548,6 +571,8 @@ extension LocalRuntime {
     func setArchived(_ archived: Bool, conversation: Foundation.UUID) throws {
         let id = bots.first { $0.conversationID == conversation }?.id ?? conversation
         try hub.setArchived(archived, id: id, for: owner)
+        // An archived bot keeps no grant, as on a Mac.
+        if archived { approvals.endGrants(of: id) }
     }
 
     /// The bots that can move to another machine: this PC's own, not archived.
@@ -598,8 +623,14 @@ extension LocalRuntime: ProfileActions {
 
     func startNewSession(_ bot: LinkBot) async throws { try hub.startNewSession(bot.id, for: owner) }
     func organize(_ bot: LinkBot) async throws { try hub.organize(bot.id, for: owner) }
-    func setArchived(_ archived: Bool, _ thread: HubThread) async throws { try hub.setArchived(archived, id: thread.id, for: owner) }
-    func delete(_ bot: LinkBot) async throws { try await hub.delete(bot.id, for: owner) }
+    func setArchived(_ archived: Bool, _ thread: HubThread) async throws {
+        try hub.setArchived(archived, id: thread.id, for: owner)
+        if archived { approvals.endGrants(of: thread.id) }
+    }
+    func delete(_ bot: LinkBot) async throws {
+        try await hub.delete(bot.id, for: owner)
+        approvals.endGrants(of: bot.id)
+    }
     func deleteGroup(_ group: LinkGroup) async throws { try hub.deleteGroup(group.id, for: owner) }
 }
 

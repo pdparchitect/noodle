@@ -61,6 +61,10 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     public var imageModel: String? { imageGeneration?.currentModel?.name }
     /// Serves bots the tools their owners assigned them from the Hub's own connections.
     private var toolBroker: ToolBridgeBroker?
+    /// The person's grants that the tool broker reads, so a call they approved for a while runs at once. Only an app that
+    /// runs its own owner's bots here sets it, before `start()`; nil, as on a Hub server, holds every destructive call for
+    /// its owner. What devices may do about grants is `approvalGranting`.
+    public var approvalGrants: AgentApprovalGrants?
     private let messenger: MessengerBroker
     /// Files arriving in pieces, until the last one lands.
     private let uploads: URL
@@ -432,7 +436,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             let host = ToolHostServices.repository(repository, revoked: { [weak self] kind, id, agent in
                 guard kind == "computer", let computer = UUID(uuidString: id) else { return }
                 Task { @MainActor in self?.computers?.revoke(computer: computer, agent: agent) }
-            }, approvalsChanged: { [weak self] id in Task { @MainActor in self?.approvalsChanged(of: id) } }) { assignments.assignments(for: $0) }
+            }, approvalsChanged: { [weak self] id in Task { @MainActor in self?.approvalsChanged(of: id) } },
+               grants: approvalGrants) { assignments.assignments(for: $0) }
             let broker = ToolBridgeBroker(registry: connections.tools, host: host) { assignments.assignments(for: $0) }
             // A bot's AGENTS.md lists its tool skills once they are written.
             runtime.observeToolSkills(of: broker, repository: repository) { [weak self] id in
@@ -1166,20 +1171,27 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             if let decideElsewhere {
                 _ = try await decideElsewhere(decision.approvalID, decision.botID, decision.approve)
             } else {
-                let decided: AgentApproval
-                if let toolBroker {
-                    decided = try await toolBroker.decide(approval: decision.approvalID, of: decision.botID, approve: decision.approve,
-                                                          by: user.name, repository: repository)
-                } else if !decision.approve {
-                    // Declining runs nothing, so it needs no tools.
-                    decided = try repository.claimApproval(agentID: decision.botID, id: decision.approvalID, approve: false, by: user.name)
-                } else {
-                    throw LinkError("This Hub is not running its bots' tools.")
-                }
-                runtime.wake(decision.botID, note: decided.outcomeNote, repository: repository)
+                _ = try await decideHere(approval: decision.approvalID, of: decision.botID, approve: decision.approve, by: user.name)
             }
         } catch let error as AgentApprovalError { throw LinkError(error.errorDescription ?? "") }
         approvalsChanged(of: decision.botID)
+    }
+
+    /// Carries out a decision on a held call here: an approved one runs once, and the bot hears how it went. It checks
+    /// no owner, so it is only for the person at this machine, as the app's own window decides; never call it for a
+    /// request from a device, which goes through `decideApproval`.
+    public func decideHere(approval id: UUID, of agent: UUID, approve: Bool, by person: String) async throws -> AgentApproval {
+        let decided: AgentApproval
+        if let toolBroker {
+            decided = try await toolBroker.decide(approval: id, of: agent, approve: approve, by: person, repository: repository)
+        } else if !approve {
+            // Declining runs nothing, so it needs no tools.
+            decided = try repository.claimApproval(agentID: agent, id: id, approve: false, by: person)
+        } else {
+            throw LinkError("This Hub is not running its bots' tools.")
+        }
+        runtime.wake(agent, note: decided.outcomeNote, repository: repository)
+        return decided
     }
 
     /// Only a bot's owner decides its calls, and only where its calls are held here.
@@ -1189,8 +1201,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         }
     }
 
-    /// Approving a bot's calls to one tool for a while, for bots something else runs, as Noodle serving its own owner.
-    /// Nil where the Hub runs its bots' tools, whose owners decide each call.
+    /// What devices may do about approving a bot's calls to one tool for a while, for an app serving its own owner. Nil on
+    /// a Hub server, whose bots' owners decide each call. The grants the tool broker reads are `approvalGrants`.
     public var approvalGranting: AgentApprovalGranting?
     /// The longest a device can approve a bot's calls to a tool for.
     static let longestAllowance: TimeInterval = 24 * 60 * 60

@@ -1,6 +1,8 @@
 import Foundation
 import HubClient
 import HubLink
+import NoodleCore
+import NoodleRuntime
 import NoodleWallpaperCore
 import WindowsFoundation
 import WinSDK
@@ -65,33 +67,120 @@ import WinUI
 
     // MARK: Approvals
 
-    /// A held call in full: exactly what will run and the bot's reason, marked as its own words.
+    /// A held call of a Hub's bot, decided through its Hub.
     func showApproval(_ held: HubSource.Held) async {
-        let dialog = dialog(held.approval.tool, primary: "Approve", secondary: "Decline", close: "Cancel", content: "")
+        await showApproval(tool: held.approval.tool, providerTitle: held.approval.providerTitle, toolDescription: held.approval.toolDescription,
+                           inputLines: held.approval.inputLines, bot: held.bot.draft.name, reason: held.approval.reason) { approve in
+            try await held.chats.decide(held.approval, of: held.bot, approve: approve)
+        }
+    }
+
+    /// A held call of this PC's bots, decided through its desk, with the ⋯ menu for deciding several calls as the Mac's
+    /// popover has: `all` is every call the sidebar lists.
+    func showApproval(_ approval: AgentApproval, of group: AgentApprovalGroup, all: [(agent: AgentRecord, approval: AgentApproval)],
+                      desk: AgentApprovalDesk, openConversation: (() -> Void)?) async {
+        await showApproval(tool: approval.tool, providerTitle: approval.providerTitle, toolDescription: approval.toolDescription,
+                           inputLines: approval.inputLines, bot: group.agent.displayName, reason: approval.reason,
+                           extras: { done in
+            var elements: [UIElement] = []
+            if let menu = Self.severalMenu(desk: desk, group: group, all: all, done: done) { elements.append(menu) }
+            if let openConversation { elements.append(self.button("Open Conversation") { done(); openConversation() }) }
+            return elements
+        }) { approve in
+            try await desk.settle(approval.id, of: group.agent.id, approve: approve)
+        }
+    }
+
+    /// A held call in full: exactly what will run and the bot's reason, marked as its own words. `extras` are buttons
+    /// under it, given what closes the dialog.
+    private func showApproval(tool: String, providerTitle: String, toolDescription: String, inputLines: [(name: String, value: String)],
+                              bot: String, reason: String, extras: ((@escaping @MainActor () -> Void) -> [UIElement])? = nil,
+                              decide: @escaping @MainActor (Bool) async throws -> Void) async {
+        let dialog = dialog(tool, primary: "Approve", secondary: "Decline", close: "Cancel", content: "")
         let body: StackPanel = Xaml.find(dialog, "Body")
         var index: UInt32 = 0
         func add(_ element: UIElement) {
             body.children.insertAt(index, element)
             index += 1
         }
-        add(text(held.approval.providerTitle, style: "BodyStrongTextBlockStyle"))
-        if !held.approval.toolDescription.isEmpty { add(text(held.approval.toolDescription, secondary: true)) }
-        for line in held.approval.inputLines {
+        add(text(providerTitle, style: "BodyStrongTextBlockStyle"))
+        if !toolDescription.isEmpty { add(text(toolDescription, secondary: true)) }
+        for line in inputLines {
             add(text(line.name, style: "CaptionTextBlockStyle", secondary: true))
             add(text(line.value, code: true))
         }
-        add(text("\(held.bot.draft.name) says", style: "BodyStrongTextBlockStyle"))
-        add(text(held.approval.reason))
+        add(text("\(bot) says", style: "BodyStrongTextBlockStyle"))
+        add(text(reason))
+        var closedByExtra = false
+        if let extras {
+            let row = StackPanel()
+            row.orientation = .horizontal
+            row.spacing = 8
+            for element in extras({ [weak dialog] in closedByExtra = true; try? dialog?.hide() }) { row.children.append(element) }
+            if row.children.size > 0 { add(row) }
+        }
         while true {
             let answer = await Dialog.show(dialog)
-            guard answer != .none else { return }
+            guard answer != .none, !closedByExtra else { return }
             do {
-                try await held.chats.decide(held.approval, of: held.bot, approve: answer == .primary)
+                try await decide(answer == .primary)
                 return
             } catch {
                 fail(dialog, error)
             }
         }
+    }
+
+    /// The ⋯ button of a held call, as the Mac's: the bot's calls to this tool, every call listed, or the bot's calls to
+    /// this tool for a while, and stopping that again. None when it has nothing to offer.
+    static func severalMenu(desk: AgentApprovalDesk, group: AgentApprovalGroup, all: [(agent: AgentRecord, approval: AgentApproval)],
+                            now: Date = Date(), done: @escaping @MainActor () -> Void) -> Button? {
+        let sections = severalChoices(desk: desk, group: group, all: all, now: now)
+        guard !sections.isEmpty else { return nil }
+        let menu = MenuFlyout()
+        for (index, section) in sections.enumerated() {
+            if index > 0 { menu.items.append(MenuFlyoutSeparator()) }
+            for choice in section {
+                let item = MenuFlyoutItem()
+                item.text = choice.title
+                item.click.addHandler { _, _ in MainActor.assumeIsolated { done(); choice.action() } }
+                menu.items.append(item)
+            }
+        }
+        let button = Button()
+        // A text label keeps it as tall as the dialog's other buttons.
+        button.content = "⋯"
+        button.flyout = menu
+        try? ToolTipService.setToolTip(button, "Decide several calls")
+        try? AutomationProperties.setName(button, "Decide several calls")
+        return button
+    }
+
+    /// What the ⋯ menu offers, in its sections, as the Mac's.
+    static func severalChoices(desk: AgentApprovalDesk, group: AgentApprovalGroup, all: [(agent: AgentRecord, approval: AgentApproval)],
+                               now: Date) -> [[(title: String, action: @MainActor () -> Void)]] {
+        guard group.approvals.count > 1 || all.count > 1 || desk.canGrant(group.agent.id) else { return [] }
+        let ofGroup = group.approvals.map { (agent: group.agent, approval: $0) }, scope = ApprovalText.scope(group)
+        var sections: [[(title: String, action: @MainActor () -> Void)]] = []
+        if group.approvals.count > 1 {
+            sections.append([("Approve All \(group.approvals.count) from \(scope)", { desk.decideAll(ofGroup, approve: true) })])
+        }
+        if desk.canGrant(group.agent.id) {
+            if let grant = desk.grant(of: group.agent.id, provider: group.provider, tool: group.tool) {
+                let left = max(1, Int((grant.until.timeIntervalSince(now) / 60).rounded(.up)))
+                sections.append([("Stop Auto-Approving \(scope) (\(left) min left)", { desk.revoke(grant) })])
+            } else {
+                sections.append(AgentApprovalGrantLength.allCases.map { length -> (title: String, action: @MainActor () -> Void) in
+                    (ApprovalText.title(length), { desk.startAllowing(group, for: length) })
+                })
+            }
+        }
+        if all.count > 1 { sections.append([("Approve All \(all.count)", { desk.decideAll(all, approve: true) })]) }
+        if group.approvals.count > 1 {
+            sections.append([("Decline All \(group.approvals.count) from \(scope)", { desk.decideAll(ofGroup, approve: false) })])
+        }
+        if all.count > 1 { sections.append([("Decline All \(all.count)", { desk.decideAll(all, approve: false) })]) }
+        return sections
     }
 
     // MARK: Tool connections

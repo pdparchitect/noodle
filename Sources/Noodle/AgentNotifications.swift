@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import HubLink
 import NoodleCore
+import NoodleRuntime
 import ProductIdentity
 import SwiftUI
 import UniformTypeIdentifiers
@@ -157,7 +158,7 @@ import UserNotifications
     static func postApproval(_ approval: AgentApproval, from agent: AgentRecord) {
         let content = UNMutableNotificationContent()
         content.title = agent.displayName
-        content.subtitle = "Asks to run \(approval.tool) on \(approval.providerTitle)"
+        content.subtitle = ApprovalText.asks(approval)
         let input = approval.inputLines.map { "\($0.name): \($0.value)" }.joined(separator: "\n")
         content.body = MessageSegment.notificationText([input, approval.reason].filter { !$0.isEmpty }.joined(separator: "\n"))
         content.sound = .default

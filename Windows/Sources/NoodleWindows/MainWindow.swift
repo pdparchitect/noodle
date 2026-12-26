@@ -2,6 +2,7 @@ import Foundation
 import HubClient
 import HubLink
 import NoodleCore
+import NoodleRuntime
 import UWP
 import WinAppSDK
 import WindowsFoundation
@@ -100,6 +101,18 @@ import WinUI
             if SettingsPage.playsReplySound && !VoicePlayback.isPlaying { Sound.reply() }
         }
         notifier.opened = { [weak self] chat in self?.open(chat) }
+        if let approvals = local.runtime?.approvals {
+            // A call this PC's bot holds notifies even with the window in front, as the bot waits on it, as on a Mac.
+            approvals.onPending = { [notifier] approval, agent in
+                notifier.post(Reply(chat: HubSource.approvalID(approval.id), title: agent.displayName, author: agent.displayName,
+                                    body: [ApprovalText.asks(approval), MarkdownPlainText.convert(approval.reason)].joined(separator: "\n")))
+            }
+            approvals.withdrawNotification = { [notifier] id in notifier.withdraw(HubSource.approvalID(id)) }
+            approvals.onError = { [weak self] message in
+                guard let self else { return }
+                Task { @MainActor in await Dialog.tell("That didn’t work", message, over: self.root) }
+            }
+        }
         if let hubs, let runtime = local.runtime {
             let work = WorkViews(hubs: hubs, local: runtime, root: root)
             self.work = work
@@ -188,12 +201,13 @@ import WinUI
                                   self.source.selectedChat(id, matches: self.foundMessages)?.id == selected else { return }
                             _ = try? (Xaml.find(self.conversation.root, "Composer") as TextBox).focus(.programmatic)
                         }
-                    } else if let item = args?.invokedItemContainer as? FrameworkElement, item.name == "MoreTasks",
+                    } else if let item = args?.invokedItemContainer as? FrameworkElement, ["MoreTasks", "MoreApprovals"].contains(item.name),
                               let desktop = self?.source as? DesktopSource {
                         // After the click is handled: redrawing the sidebar removes the item clicked, which WinUI is
                         // still using until then.
+                        let approvals = item.name == "MoreApprovals"
                         Task { @MainActor [weak self] in
-                            desktop.showsAllTasks.toggle()
+                            if approvals { desktop.showsAllApprovals.toggle() } else { desktop.showsAllTasks.toggle() }
                             self?.refresh()
                         }
                     }
@@ -561,6 +575,8 @@ import WinUI
         }
         try? window.activate()
         guard let chat, chat != selection else { return }
+        // A held call opens on its own, while it still waits.
+        if Self.opensOnItsOwn(chat) { return select(chat) }
         if isSearching { search.text = "" }
         guard source.chat(chat) != nil else {
             pending = chat
@@ -756,6 +772,13 @@ import WinUI
             sections = []
             refresh()
             if let held { Task { @MainActor in await work.showApproval(held) } }
+            if let mine = local.held(id), let desk = local.runtime?.approvals {
+                let all = local.allHeld, conversation = local.conversation(of: mine.approval, agentID: mine.group.agent.id)
+                Task { @MainActor [weak self] in
+                    await work.showApproval(mine.approval, of: mine.group, all: all, desk: desk,
+                                            openConversation: conversation.map { chat -> () -> Void in { self?.open(chat) } })
+                }
+            }
             if let task { showTasks(focusing: task) }
             return
         }
@@ -798,7 +821,7 @@ import WinUI
                 if row.id == selection { selected = item }
                 items.append(item)
             }
-            if let more = section.more { items.append(moreItem(more)) }
+            if let more = section.more { items.append(moreItem(more, name: section.title == "Approvals" ? "MoreApprovals" : "MoreTasks")) }
         }
         // Archived bots and groups last, folded away until opened.
         if !archived.isEmpty {
@@ -830,10 +853,10 @@ import WinUI
     }
 
     /// Show All or Show Fewer under a section's rows, a link in the accent colour, as the Mac's.
-    private func moreItem(_ title: String) -> NavigationViewItem {
+    private func moreItem(_ title: String, name: String) -> NavigationViewItem {
         let item = Xaml.load("""
         <NavigationViewItem xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Name="MoreTasks" SelectsOnInvoked="False">
+                            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Name="\(name)" SelectsOnInvoked="False">
           <TextBlock Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
         </NavigationViewItem>
         """) as! NavigationViewItem
@@ -885,6 +908,17 @@ import WinUI
             }
             contextMenus[chat.id] = menu
             item.contextFlyout = menu
+        } else if chat.id.hasPrefix("approval/") {
+            // Approve and Decline right in the row, as on a Mac.
+            let menu = MenuFlyout()
+            menu.opening.addHandler { [weak self, weak menu] _, _ in
+                MainActor.assumeIsolated {
+                    guard let self, let menu else { return }
+                    self.fillApproval(menu, for: chat.id)
+                }
+            }
+            contextMenus[chat.id] = menu
+            item.contextFlyout = menu
         }
         if !chat.tip.isEmpty { try? ToolTipService.setToolTip(item, chat.tip) }
         return item
@@ -920,6 +954,33 @@ import WinUI
         // Shown first, so the list it draws is measured and opens at its newest message.
         opened.activate(floating: floating)
         opened.refresh(source.chat(id))
+    }
+
+    /// A held call's menu: Approve, Decline, and for this PC's bots Open Conversation.
+    private func fillApproval(_ menu: MenuFlyout, for id: String) {
+        menu.items.clear()
+        func add(_ title: String, _ action: @escaping @MainActor () async throws -> Void) {
+            let item = MenuFlyoutItem()
+            item.text = title
+            item.click.addHandler { [weak self] _, _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    do { try await action() } catch { await Dialog.tell("That didn’t work", error.localizedDescription, over: self.root) }
+                }
+            }
+            menu.items.append(item)
+        }
+        if let mine = local.held(id), let desk = local.runtime?.approvals {
+            add("Approve") { try await desk.settle(mine.approval.id, of: mine.group.agent.id, approve: true) }
+            add("Decline") { try await desk.settle(mine.approval.id, of: mine.group.agent.id, approve: false) }
+            if let chat = local.conversation(of: mine.approval, agentID: mine.group.agent.id) {
+                menu.items.append(MenuFlyoutSeparator())
+                add("Open Conversation") { [weak self] in self?.open(chat) }
+            }
+        } else if let held = hubs?.held(id) {
+            add("Approve") { try await held.chats.decide(held.approval, of: held.bot, approve: true) }
+            add("Decline") { try await held.chats.decide(held.approval, of: held.bot, approve: false) }
+        }
     }
 
     private func fill(_ menu: MenuFlyout, for chat: ChatRow) {

@@ -26,7 +26,7 @@ struct SidebarApprovals: View {
     /// Leaves the space for All, where every call shows.
     var showAllSpaces: () -> Void = {}
     @State private var showsAll = false
-    private static let shown = 5
+    private static let shown = AgentApprovalDesk.collapsedCount
 
     var body: some View {
         let (groups, elsewhere) = store.approvals.groups(agents, holds: holds)
