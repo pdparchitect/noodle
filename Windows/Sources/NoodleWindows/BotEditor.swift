@@ -87,7 +87,11 @@ import WinUI
     private let root: UIElement
     /// The tools, computers and browsers ticked in their tabs, as the Mac's editor chooses them, and as they were.
     private var chosen: [HubChats.Tool: Set<Foundation.UUID>] = [:], assigned: [HubChats.Tool: Set<Foundation.UUID>] = [:]
+    /// The boxes the person ticked or cleared in this place, kept when its tools arrive or change.
+    private var changes: [HubChats.Tool: [Foundation.UUID: Bool]] = [:]
     private var toolsPlace: Int?
+    /// The places whose tools have been asked for.
+    private var loadedPlaces: Set<Int> = []
 
     /// Set while an editor is open.
     private static var isOpen = false
@@ -206,13 +210,11 @@ import WinUI
         updateSignInHint()
         showIcon()
         fillTools()
-        if let tools = places[place].chats as? any ToolActions {
-            Task { @MainActor [weak self] in
-                try? await tools.loadConnections()
-                self?.toolsPlace = nil
-                self?.fillTools()
-            }
-        }
+    }
+
+    /// What is ticked: what the bot uses, with the person's changes over it.
+    static func ticked(assigned: Set<Foundation.UUID>, changes: [Foundation.UUID: Bool]) -> Set<Foundation.UUID> {
+        assigned.union(changes.filter(\.value).keys).subtracting(changes.filter { !$0.value }.keys)
     }
 
     /// Shows the form until it is saved or cancelled; a save refused says why and keeps the form open.
@@ -257,13 +259,25 @@ import WinUI
     /// this PC lends none, so their tabs show only for a Hub. A new place starts with nothing ticked.
     private func fillTools() {
         guard toolsPlace != place else { return }
+        // Ticks belong to the place they were made in; refilling the same place, as its tools arrive, keeps them.
+        if toolsPlace != nil { changes = [:] }
         toolsPlace = place
+        // Each place's tools are asked for once it is chosen, and the tabs fill again when they come.
+        if loadedPlaces.insert(place).inserted, let tools = places[place].chats as? any ToolActions {
+            let asked = place
+            Task { @MainActor [weak self] in
+                try? await tools.loadConnections()
+                guard let self, self.place == asked else { return }
+                self.toolsPlace = nil
+                self.fillTools()
+            }
+        }
         let chats = places[place].chats, hub = chats as? HubChats
         let subject = bot ?? LinkBot(id: Foundation.UUID(), conversationID: Foundation.UUID(), draft: draft, createdAt: Date())
         for (kind, name) in [(HubChats.Tool.connection, "Tools"), (.computer, "Computers"), (.browser, "Browsers")] {
             let tools = (chats as? any ToolActions)?.tools(kind, for: subject) ?? []
             assigned[kind] = Set(tools.filter(\.assigned).map(\.id))
-            chosen[kind] = assigned[kind]
+            chosen[kind] = Self.ticked(assigned: assigned[kind] ?? [], changes: changes[kind] ?? [:])
             (Xaml.find(dialog, name + "Item") as FrameworkElement).visibility = kind == .connection || hub != nil ? .visible : .collapsed
             let panel: StackPanel = Xaml.find(dialog, name + "Tab")
             panel.children.clear()
@@ -287,12 +301,17 @@ import WinUI
                 let box = CheckBox()
                 box.content = tool.detail.map { "\(tool.name) (\($0))" } ?? tool.name
                 try? AutomationProperties.setName(box, tool.name)
-                box.isChecked = tool.assigned
-                box.checked.addHandler { [weak self] _, _ in MainActor.assumeIsolated { _ = self?.chosen[kind]?.insert(tool.id) } }
-                box.unchecked.addHandler { [weak self] _, _ in MainActor.assumeIsolated { _ = self?.chosen[kind]?.remove(tool.id) } }
+                box.isChecked = chosen[kind]?.contains(tool.id) == true
+                box.checked.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.tick(tool.id, kind, true) } }
+                box.unchecked.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.tick(tool.id, kind, false) } }
                 panel.children.append(box)
             }
         }
+    }
+
+    private func tick(_ id: Foundation.UUID, _ kind: HubChats.Tool, _ on: Bool) {
+        changes[kind, default: [:]][id] = on
+        chosen[kind] = Self.ticked(assigned: assigned[kind] ?? [], changes: changes[kind] ?? [:])
     }
 
     /// What was ticked or unticked in the tabs, once the bot is saved.

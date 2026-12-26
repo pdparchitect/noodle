@@ -157,7 +157,7 @@ import WinUI
     static func annotationMarkup(_ note: ShownAttachment.Annotation) -> String {
         let quote = note.quote.map { quote in
             let words = note.message == nil
-                ? "<Paragraph>" + quote.components(separatedBy: .newlines).map { #"<Run Text="\#(MessageText.escaped($0))"/>"# }
+                ? "<Paragraph>" + quote.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map { #"<Run Text="\#(MessageText.escaped(String($0)))"/>"# }
                     .joined(separator: "<LineBreak/>") + "</Paragraph>"
                 : MessageText.paragraphs(quote)
             return """

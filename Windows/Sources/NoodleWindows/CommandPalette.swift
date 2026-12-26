@@ -38,6 +38,31 @@ struct PaletteItem {
         }
     }
 
+    /// What a conversation's command does, given with the conversation it names.
+    enum Action: Equatable {
+        case openInNewWindow, floatOnTop, pin(Bool), stop, archive
+    }
+
+    /// The commands of the sidebar's menu and the profile for the conversation `row`, as the Mac's palette lists them,
+    /// each naming it and acting on it.
+    static func commands(on row: ChatRow, canStop: Bool, edit: [Self], delete: Self?,
+                         act: @escaping @MainActor (Action, String) -> Void) -> [Self] {
+        let name = row.title, id = row.id
+        var items: [Self] = [
+            .command("Open in New Window", glyph: "\u{E8A7}", on: name) { act(.openInNewWindow, id) },
+            .command("Float on Top", glyph: "\u{E7C4}", on: name) { act(.floatOnTop, id) },
+            .command(row.isPinned ? "Unpin" : "Pin", glyph: row.isPinned ? "\u{E77A}" : "\u{E718}", on: name) { act(.pin(!row.isPinned), id) },
+        ]
+        items += edit
+        if canStop { items.append(.command("Stop", glyph: "\u{E71A}", on: name, shortcut: .stopBot) { act(.stop, id) }) }
+        if row.isOwned {
+            let noun = if case .group = row.picture { "Group" } else { "Bot" }
+            items.append(.command("Archive " + noun, glyph: "\u{E7B8}", on: name) { act(.archive, id) })
+            if let delete { items.append(delete) }
+        }
+        return items
+    }
+
     /// The items `text` finds, best first.
     static func results(_ items: [Self], for text: String) -> [Self] {
         let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })

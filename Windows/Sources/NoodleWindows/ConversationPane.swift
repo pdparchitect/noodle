@@ -825,7 +825,6 @@ import WinUI
         }
     }
 
-    /// Writes the chosen bot's plain name where the @ and what followed it were.
     /// Reply, from a group member's profile: the message starts by addressing them, as on the Mac.
     func reply(to name: String) {
         composer.text = ComposerReply.addressing(name, draft: composer.text)
@@ -833,6 +832,7 @@ import WinUI
         _ = try? composer.focus(.programmatic)
     }
 
+    /// Writes the chosen bot's plain name where the @ and what followed it were.
     private func complete(with name: String) {
         let selection = NSRange(location: Int(composer.selectionStart), length: Int(composer.selectionLength))
         guard let mention, AgentNameCompletion.request(in: composer.text, selection: selection) == mention,
