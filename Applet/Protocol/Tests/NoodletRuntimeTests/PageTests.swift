@@ -533,6 +533,13 @@ final class MemoryStore: NoodletStore, @unchecked Sendable {
         unsafeBitCast(method_getImplementation(method), to: Request.self)(page, selector, page.web) { granted = $0 }
         XCTAssertEqual(granted, true)
     }
+
+    /// A Mac's WebKit refuses picture in picture unless its app allows it, so a film player's mini
+    /// player failed with NotSupportedError.
+    func testAPageMayPlayAVideoInPictureInPicture() throws {
+        let (page, _, _) = try page()
+        XCTAssertEqual(page.web.configuration.preferences.value(forKey: "allowsPictureInPictureMediaPlayback") as? Bool, true)
+    }
     #endif
 
     private func until(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {

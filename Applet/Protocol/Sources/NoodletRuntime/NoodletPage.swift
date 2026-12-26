@@ -85,6 +85,12 @@ public typealias NoodletColor = UIColor
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = dataStore
         configuration.setURLSchemeHandler(package, forURLScheme: NoodletPackageScheme.scheme)
+        #if canImport(AppKit)
+        // A Mac's WebKit refuses picture in picture unless its app allows it; WebKit still starts it only on a click or key.
+        if configuration.preferences.responds(to: NSSelectorFromString("_setAllowsPictureInPictureMediaPlayback:")) {
+            configuration.preferences.setValue(true, forKey: "allowsPictureInPictureMediaPlayback")
+        }
+        #endif
         configure(configuration)
         web = WKWebView(frame: frame, configuration: configuration)
         super.init()
