@@ -79,7 +79,8 @@ class WindowsFeedKeyTests(unittest.TestCase):
         source = Path(tempfile.mkdtemp()) / "Updater.swift"
         source.write_text('    static let publicKey = "abc="\n')
         self.assertEqual(feed.app_public_key(source), "abc=")
-        self.assertIsInstance(feed.app_public_key(), str)
+        # The app ships an Ed25519 public key, the one the feed is checked against before it is written.
+        self.assertEqual(len(base64.b64decode(feed.app_public_key(), validate=True)), 32)
 
 
 if __name__ == "__main__":
