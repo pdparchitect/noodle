@@ -155,11 +155,7 @@ import WinUI
             content.children.append(Self.card("Notifications", "Choose how Windows shows alerts for new replies.",
                 icon: "EA8F", control: button("Open Settings") { Browser.openNotificationSettings() }))
         case .companions: companions()
-        case .update:
-            content.children.append(Self.card("Noodle for Windows", "Download the latest ZIP and replace the app folder. Your conversations stay on this PC.",
-                icon: "E895", control: button("Latest release") {
-                    Browser.open(URL(string: "https://github.com/pdparchitect/noodle/releases/latest")!)
-                }))
+        case .update: updates()
         case .hub: hubSections()
         }
     }
@@ -315,6 +311,22 @@ import WinUI
             }
         }
         content.children.append(Self.card(label, control: box))
+    }
+
+    /// As the Mac's Update tab: the installed version with Check for Updates, then whether Noodle checks by itself.
+    /// Without WinSparkle, as in a development build, the latest release's download instead.
+    private func updates() {
+        let updater = Updater.shared
+        let check = button("Check for Updates") { updater.checkForUpdates() }
+        check.isEnabled = updater.isRunning
+        content.children.append(Self.card("Installed Version", Updater.installedVersion ?? "Development", icon: "E895", control: check))
+        if updater.refusal == .managed { line(Organisation.managedText, secondary: true) }
+        if updater.isRunning {
+            toggle("Automatically check for updates", value: updater.automaticallyChecks) { updater.automaticallyChecks = $0 }
+        } else if updater.refusal != .managed {
+            content.children.append(Self.card("Latest release", "Download the latest version of Noodle for Windows. Your conversations stay on this PC.",
+                control: button("Open") { Browser.open(URL(string: "https://github.com/pdparchitect/noodle/releases/latest")!) }))
+        }
     }
 
     private func chat() {

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Noodle for Windows as a per-user MSI, built with the WiX Toolset v6 by scripts/package-windows-release.ps1: the app in
+  %LOCALAPPDATA%\Programs\Noodle, without administrator rights, and its Start menu shortcut. A newer MSI replaces an
+  older one in place. Noodle keeps its bots, conversations and harness copies in %LOCALAPPDATA%\Noodle, which neither an
+  upgrade nor uninstalling touches.
+
+  Variables: Version, SourceDir, the folder the release packs, and Icon, Windows\Bindings\Noodle.ico. ProductName, ExeName and UpgradeCode are for test
+  installs only, which must never replace a real one.
+-->
+<?ifndef ProductName?><?define ProductName = "Noodle"?><?endif?>
+<?ifndef ExeName?><?define ExeName = "NoodleWindows.exe"?><?endif?>
+<?ifndef UpgradeCode?><?define UpgradeCode = "2b809b69-1faa-4691-b72d-a26cc88073d1"?><?endif?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="$(var.ProductName)" Manufacturer="Noodle" Version="$(var.Version)" UpgradeCode="$(var.UpgradeCode)"
+           Scope="perUser" Compressed="yes">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="Noodle.ico" SourceFile="$(var.Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="Noodle.ico" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserPrograms" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="$(var.ProductName)">
+          <Component Id="App">
+            <File Id="App" Source="$(var.SourceDir)\NoodleWindows.exe" Name="$(var.ExeName)" />
+          </Component>
+          <Files Include="$(var.SourceDir)\**">
+            <Exclude Files="$(var.SourceDir)\NoodleWindows.exe" />
+          </Files>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenu">
+        <Shortcut Id="StartMenu" Name="$(var.ProductName)" Target="[#App]" WorkingDirectory="INSTALLFOLDER">
+          <!-- NoodleApp.appUserModelID, which the app sets for itself. -->
+          <ShortcutProperty Key="System.AppUserModel.ID" Value="com.pdparchitect.noodle" />
+        </Shortcut>
+        <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+        <RemoveFolder Id="RemoveUserPrograms" Directory="UserPrograms" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\Noodle\$(var.ProductName)" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+  </Package>
+</Wix>

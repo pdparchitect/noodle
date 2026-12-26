@@ -23,6 +23,8 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
         MainActor.assumeIsolated { LogFile.start() }
         // Before anything starts a harness, as a check of its sign-in.
         HiddenConsole.attach()
+        // The Start menu shortcut's, so the taskbar takes the window and the shortcut for one app.
+        _ = SetCurrentProcessExplicitAppUserModelID(appUserModelID.wide)
         do { try prepareProfile() } catch {
             let message = "Noodle could not set up its folders in your user profile. \(error.localizedDescription)"
             _ = MessageBoxW(nil, message.wide, "Noodle".wide, UINT(MB_OK | MB_ICONERROR))
@@ -47,6 +49,7 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
             withExtendedLifetime([dispatcher, application, xaml] as [AnyObject]) {
                 runMessageLoop(show: owner?.show) { MainActor.assumeIsolated { running?.showLocal() } }
             }
+            MainActor.assumeIsolated { Updater.shared.stop() }
             withExtendedLifetime(owner?.lock) {}
         } catch {
             fatalError("Noodle could not start: \(error)")
@@ -93,12 +96,23 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
             local.onClosed = { [weak self] in self?.window = nil }
             window = local
             local.activate()
+            Updater.shared.start { [weak self] in self?.quitForUpdate() }
         } catch {
             Self.log.error("Local runtime failed: \(error.localizedDescription, privacy: .public)")
             let message = "Noodle could not open its local workspace. \(error.localizedDescription)"
             _ = MessageBoxW(nil, message.wide, "Noodle".wide, UINT(MB_OK | MB_ICONERROR))
             Foundation.exit(1)
         }
+    }
+
+    /// Windows/Installer/Noodle.wxs gives the Start menu shortcut the same one.
+    static let appUserModelID = "com.pdparchitect.noodle"
+
+    /// Quits for an update WinSparkle started, as Quit Noodle does: every window closes, which stops this PC's bots and
+    /// leaves the Hubs, so msiexec finds nothing of the app running; then the message loop ends.
+    @MainActor private func quitForUpdate() {
+        window?.quit()
+        PostQuitMessage(0)
     }
 
     /// Makes the profile's AppData folders if it lacks them, as a bare profile can. Windows makes them with every profile,
