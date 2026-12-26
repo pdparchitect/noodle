@@ -193,7 +193,8 @@ import NoodleRuntime
                          attachments: store.attachments(of: message).map { attachment in
                              ShownAttachment(id: attachment.id, message: message.id, filename: attachment.originalFilename,
                                              mediaType: attachment.mediaType, byteCount: Int(attachment.byteCount), url: attachment.url,
-                                             title: attachment.card?.title)
+                                             title: attachment.card?.title,
+                                             voice: attachment.voice.map { .init(transcript: $0.transcript, duration: $0.duration, waveform: $0.waveform) })
                          },
                          reactions: message.reactionGroups.map { group in
                              ShownReaction(emoji: group.emoji, count: group.reactions.count, isMine: group.isMine,

@@ -308,6 +308,14 @@ struct ShownAttachment: Equatable {
     var image: Data? = nil
     /// A comment on another file of the conversation, rather than a file of its own.
     var annotation: Annotation? = nil
+    /// A voice message: its transcript, if one was made, how long it plays and its levels across the recording.
+    var voice: Voice? = nil
+
+    struct Voice: Equatable {
+        let transcript: String?
+        let duration: Double
+        let waveform: [Float]
+    }
 
     struct Annotation: Equatable {
         let source: String

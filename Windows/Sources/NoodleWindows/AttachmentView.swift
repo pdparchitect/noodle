@@ -15,6 +15,7 @@ import WinUI
             if attachment.detail != nil || attachment.image != nil { return card(url, attachment) }
             return link(url, title: attachment.title)
         }
+        if let voice = attachment.voice { return voiceMessage(attachment.id, voice, file: file) }
         let name = MessageText.escaped(attachment.filename)
         if attachment.mediaType.hasPrefix("image/") {
             // Its name until the picture is here, then the picture.
@@ -61,6 +62,77 @@ import WinUI
             }
         }
         return chip
+    }
+
+    /// A voice message as the Mac's player shows it: Play, its levels across the recording and how long it is. A click on
+    /// the levels shows the transcript, with Copy. A recording Windows cannot play here opens in the app that plays it.
+    private static func voiceMessage(_ id: Foundation.UUID, _ voice: ShownAttachment.Voice, file: @escaping () async throws -> URL) -> FrameworkElement {
+        // At most 48 bars, each the loudest of the levels it stands for.
+        let levels = voice.waveform.isEmpty ? [Float](repeating: 0.1, count: 24) : voice.waveform
+        let count = min(48, levels.count)
+        let bars = (0..<count).map { index -> String in
+            let slice = levels[index * levels.count / count..<max(index * levels.count / count + 1, (index + 1) * levels.count / count)]
+            let height = 3 + Int((slice.max() ?? 0) * 21)
+            return #"<Rectangle Width="2" Height="\#(height)" RadiusX="1" RadiusY="1" VerticalAlignment="Center" Fill="{ThemeResource TextFillColorSecondaryBrush}"/>"#
+        }.joined()
+        let seconds = voice.duration.isFinite ? max(0, Int(voice.duration.rounded())) : 0
+        let time = "\(seconds / 60):" + (seconds % 60 < 10 ? "0" : "") + "\(seconds % 60)"
+        let transcript = voice.transcript.map(MessageText.escaped) ?? "No transcript was made for this voice message."
+        let element = Xaml.load("""
+        <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" HorizontalAlignment="Left" Padding="4,2,10,2" CornerRadius="16"
+              ColumnSpacing="4" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <Button x:Name="Play" Width="32" Height="32" Padding="0" CornerRadius="16" Style="{StaticResource SubtleButtonStyle}"
+                  ToolTipService.ToolTip="Play" AutomationProperties.Name="Play voice message">
+            <FontIcon x:Name="PlayIcon" Glyph="&#xE768;" FontSize="14"/>
+          </Button>
+          <Button x:Name="Transcript" Grid.Column="1" Padding="4,2" Style="{StaticResource SubtleButtonStyle}"
+                  ToolTipService.ToolTip="Show Transcript" AutomationProperties.Name="Show Transcript, \(time)">
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <StackPanel Orientation="Horizontal" Spacing="1" Height="28">\(bars)</StackPanel>
+              <TextBlock Text="\(time)" VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}"
+                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            </StackPanel>
+            <Button.Flyout>
+              <Flyout>
+                <StackPanel Width="320" Spacing="12">
+                  <ScrollViewer MaxHeight="260">
+                    <TextBlock Text="\(transcript)" TextWrapping="Wrap" IsTextSelectionEnabled="True"\(voice.transcript == nil
+                        ? #" Foreground="{ThemeResource TextFillColorSecondaryBrush}""# : "")/>
+                  </ScrollViewer>
+                  <Button x:Name="CopyTranscript" Content="Copy" HorizontalAlignment="Right" Visibility="\(voice.transcript == nil ? "Collapsed" : "Visible")"/>
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+        </Grid>
+        """) as! Grid
+        let play: Button = Xaml.find(element, "Play"), icon: FontIcon = Xaml.find(element, "PlayIcon")
+        func show(playing: Bool) {
+            icon.glyph = playing ? "\u{E769}" : "\u{E768}"
+            try? ToolTipService.setToolTip(play, playing ? "Pause" : "Play")
+            try? AutomationProperties.setName(play, playing ? "Pause voice message" : "Play voice message")
+        }
+        play.click.addHandler { _, _ in
+            MainActor.assumeIsolated {
+                if VoicePlayback.isPlaying(id) { return VoicePlayback.stop() }
+                Task { @MainActor in
+                    guard let url = try? await file() else { return }
+                    if VoicePlayback.play(id, file: url, stopped: { show(playing: false) }) { show(playing: true) } else { open(url) }
+                }
+            }
+        }
+        if let words = voice.transcript {
+            (Xaml.find(element, "CopyTranscript") as Button).click.addHandler { _, _ in Clipboard.copy(words) }
+        }
+        return element
+    }
+
+    /// Opens a voice message's transcript, as its menu's Show Transcript does.
+    static func showTranscript(in element: FrameworkElement) {
+        guard let button = try? element.findName("Transcript") as? Button else { return }
+        try? button.flyout?.showAt(button)
     }
 
     /// Web links only; a link to anything else shows where it goes without opening it.

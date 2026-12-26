@@ -956,8 +956,11 @@ import WinUI
             label.text = "About the task " + task
             label.visibility = .visible
         }
-        let body: Grid = Xaml.find(row, "Body")
-        body.children.append(MessageBody.element(message.body) { table in saveTable?(table) })
+        // A voice message's player says it all: its "Voice message" words are left out, as on the Mac.
+        if VoiceMessage.showsText(message.body, recordings: message.attachments.map { $0.voice != nil }) {
+            let body: Grid = Xaml.find(row, "Body")
+            body.children.append(MessageBody.element(message.body) { table in saveTable?(table) })
+        }
         return row
     }
 
@@ -967,7 +970,7 @@ import WinUI
             let list: StackPanel = Xaml.find(row, "Attachments")
             for attachment in message.attachments {
                 let element = AttachmentView.element(attachment) { [source] in try await source.file(of: attachment, in: id) }
-                if let menu = attachmentMenu(attachment, on: message, in: id) { element.contextFlyout = menu }
+                if let menu = attachmentMenu(attachment, on: message, in: id, element: element) { element.contextFlyout = menu }
                 list.children.append(element)
             }
             list.visibility = .visible
@@ -1064,7 +1067,8 @@ import WinUI
     }
 
     /// Copy acts on the file, while a reaction belongs to the whole message.
-    private func attachmentMenu(_ attachment: ShownAttachment, on message: ShownMessage, in id: String) -> MenuFlyout? {
+    private func attachmentMenu(_ attachment: ShownAttachment, on message: ShownMessage, in id: String,
+                                element: FrameworkElement) -> MenuFlyout? {
         guard attachment.isFile, let act = attachmentAction else { return nil }
         let menu = MenuFlyout()
         func add(_ title: String, _ action: AttachmentAction) {
@@ -1073,8 +1077,16 @@ import WinUI
             item.click.addHandler { _, _ in MainActor.assumeIsolated { act(action, attachment, id) } }
             menu.items.append(item)
         }
+        if attachment.voice != nil {
+            let transcript = MenuFlyoutItem()
+            transcript.text = "Show Transcript"
+            transcript.click.addHandler { _, _ in MainActor.assumeIsolated { AttachmentView.showTranscript(in: element) } }
+            menu.items.append(transcript)
+            menu.items.append(MenuFlyoutSeparator())
+        }
         add("Copy", .copy)
-        add("Forward…", .forward)
+        // A recording stays in its conversation, as on the Mac.
+        if attachment.voice == nil { add("Forward…", .forward) }
         add("Save As…", .saveAs)
         add("Show in Folder", .showInFolder)
         if attachment.isPicture {
