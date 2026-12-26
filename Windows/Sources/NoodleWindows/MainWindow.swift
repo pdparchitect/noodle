@@ -858,12 +858,26 @@ import WinUI
     private func openWindow(_ id: String, floating: Bool = false) {
         if let opened = windows[id] { return opened.activate(floating: floating) }
         let opened = ConversationWindow(id: id, source: source, drafts: conversation.drafts)
-        opened.pane.pickFiles = { [window] in await Self.pickFiles(for: window) }
+        opened.pane.pickFiles = { [window = opened.window] in await Self.pickFiles(for: window) }
         opened.pane.saveTable = conversation.saveTable
         opened.pane.attachmentAction = conversation.attachmentAction
         opened.pane.signIn = conversation.signIn
         opened.pane.retryAfterSignIn = conversation.retryAfterSignIn
         opened.pane.unsuspend = conversation.unsuspend
+        // The name shows the profile, its dialogs over this window, as the Mac's separate window shows it.
+        if let hubs, let runtime = local.runtime {
+            let pickPicture = { [window = opened.window] in await Self.pickPicture(for: window) }
+            let work = WorkViews(hubs: hubs, local: runtime, root: opened.pane.root)
+            let card = ProfileCard(hubs: hubs, root: opened.pane.root, work: work, pickPicture: pickPicture)
+            let localCard = ProfileCard(runtime: runtime, root: opened.pane.root, work: work, pickPicture: pickPicture)
+            localCard.export = self.localCard?.export
+            opened.pane.showProfile = { id, target in (DesktopSource.isLocal(id) ? localCard : card).show(id, at: target) }
+        }
+        opened.pane.showInMainWindow = { [weak self] in
+            guard let self else { return }
+            self.windows[id]?.close()
+            self.open(id)
+        }
         opened.closed = { [weak self] in self?.windows[id] = nil }
         windows[id] = opened
         // Shown first, so the list it draws is measured and opens at its newest message.

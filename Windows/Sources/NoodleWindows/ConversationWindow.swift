@@ -5,7 +5,7 @@ import WinUI
 /// A conversation in a window of its own, beside the main one, drawn again as its source changes. One per conversation.
 @MainActor final class ConversationWindow {
     let id: String
-    private let window = Window()
+    let window = Window()
     let pane: ConversationPane
     private let source: ChatSource
     /// After it closed, to forget it.

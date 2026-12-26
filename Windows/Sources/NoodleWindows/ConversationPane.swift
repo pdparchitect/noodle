@@ -90,6 +90,9 @@ import WinUI
     var retryAfterSignIn: ((UIElement) -> Void)?
     /// Lets a suspended bot take new turns again, saying over the pane's window if that failed.
     var unsuspend: ((UUID, UIElement) -> Void)?
+    /// In a window of its own: closes it and shows the conversation in the main window.
+    var showInMainWindow: (() -> Void)?
+    private let showInMainButton: Button
     private let titleButton: Button
     private let source: ChatSource
     private let title: TextBlock
@@ -159,6 +162,7 @@ import WinUI
         status = Xaml.find(root, "Status")
         working = Xaml.find(root, "Working")
         stopButton = Xaml.find(root, "Stop")
+        showInMainButton = Xaml.find(root, "ShowInMain")
         messages = Xaml.find(root, "Messages")
         banner = Xaml.find(root, "Banner")
         pause = Xaml.find(root, "Pause")
@@ -360,6 +364,7 @@ import WinUI
         }
         showPause(chat.pause)
         stopButton.visibility = chat.canStop ? .visible : .collapsed
+        showInMainButton.visibility = showInMainWindow != nil ? .visible : .collapsed
         composer.isEnabled = chat.unavailable == nil
         attach.isEnabled = composer.isEnabled
         composer.placeholderText = chat.unavailable ?? "Message \(chat.title)"
@@ -414,6 +419,7 @@ import WinUI
         status.visibility = .collapsed
         working.visibility = .collapsed
         stopButton.visibility = .collapsed
+        showInMainButton.visibility = .collapsed
         banner.visibility = .collapsed
         showPause(nil)
         messages.items.clear()
@@ -987,6 +993,7 @@ import WinUI
           <ColumnDefinition Width="*"/>
           <ColumnDefinition Width="Auto"/>
           <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
         <StackPanel Spacing="2">
           <Button x:Name="TitleButton" Padding="4,0" Margin="-4,0,0,0" Background="Transparent" BorderThickness="0"
@@ -1007,6 +1014,11 @@ import WinUI
             <FontIcon Glyph="&#xE71A;" FontSize="14"/>
             <TextBlock Text="Stop"/>
           </StackPanel>
+        </Button>
+        <Button x:Name="ShowInMain" Grid.Column="3" VerticalAlignment="Center" Visibility="Collapsed"
+                Style="{StaticResource SubtleButtonStyle}" Width="36" Height="36" Padding="0"
+                ToolTipService.ToolTip="Show in Main Window" AutomationProperties.Name="Show in Main Window">
+          <FontIcon Glyph="&#xE73F;" FontSize="16"/>
         </Button>
       </Grid>
       <Grid Grid.Row="1">
