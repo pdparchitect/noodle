@@ -24,12 +24,14 @@ let package = Package(
         // Named, so it does not matter what the checkout folder is called.
         .package(name: "Noodle", path: ".."),
         .package(path: "../Shared/Brand"),
+        .package(path: "../Shared/Document"),
         .package(path: "../Shared/HubLink"),
+        .package(path: "../Shared/Patch"),
         .package(path: "../Shared/Product"),
         .package(path: "../Shared/Wallpaper"),
     ],
     targets: [
-        .testTarget(name: "NoodleWindowsTests", dependencies: ["NoodleWindowsApp", "StrictHandles"]),
+        .testTarget(name: "NoodleWindowsTests", dependencies: ["NoodleWindowsApp", "StrictHandles", .product(name: "NoodlePatch", package: "Patch")]),
         // Strict handle checks for the test process: a handle closed twice raises where it happens.
         .target(name: "StrictHandles", path: "Tests/StrictHandles", linkerSettings: [.linkedLibrary("dbghelp")]),
         .executableTarget(name: "NoodleWindowsMessenger", dependencies: [.product(name: "NoodleCore", package: "Noodle")]),
@@ -55,6 +57,8 @@ let package = Package(
                 .product(name: "ProductIdentity", package: "Product"),
                 .product(name: "NoodleWallpaperCore", package: "Wallpaper"),
                 .product(name: "NoodleBrand", package: "Brand"),
+                .product(name: "NoodleDocument", package: "Document"),
+                .product(name: "NoodlePatch", package: "Patch"),
             ],
             path: "Sources/NoodleWindows",
             swiftSettings: [.swiftLanguageMode(.v5)] + developmentHooks,

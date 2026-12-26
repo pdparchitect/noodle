@@ -25,6 +25,7 @@ import ProductIdentity
     private var running: Task<Void, Never>?
     private var changeScheduled = false
     private var downloads: [UUID: Task<URL, Error>] = [:]
+    private var thumbnails: [UUID: Task<URL?, Never>] = [:]
     /// Background pictures being fetched, by the name each is kept under.
     private var fetchingBackgrounds: Set<String> = []
 
@@ -509,6 +510,20 @@ import ProductIdentity
 
     /// Fetched once into the app's own folder, one folder per file, and opened from there after. A file comes down
     /// beside it first and moves in once whole, so one cut short, as by quitting, is fetched again.
+    /// The Hub's small picture of the file, asked for once while Noodle runs.
+    func thumbnail(of shown: ShownAttachment, in id: String) async -> URL? {
+        if let task = thumbnails[shown.id] { return await task.value }
+        guard let row = row(id), let message = row.chats.messages(of: row.thread).first(where: { $0.id == shown.message }),
+              let attachment = message.attachments.first(where: { $0.id == shown.id }) else { return nil }
+        let chats = row.chats
+        let task = Task { @MainActor () -> URL? in
+            guard let data = try? await chats.preview(of: attachment, in: message, pixels: 640) else { return nil }
+            return FileThumbnail.keep(data, id: shown.id)
+        }
+        thumbnails[shown.id] = task
+        return await task.value
+    }
+
     func file(of shown: ShownAttachment, in id: String) async throws -> URL {
         let folder = Self.folder.appendingPathComponent("Attachments/\(shown.id.uuidString)", isDirectory: true)
         if let running = downloads[shown.id] { return try await running.value }

@@ -1,0 +1,66 @@
+import Foundation
+
+/// What a web page says of itself for a link's card: its title and picture, from its Open Graph or Twitter tags, else its
+/// own title. For hosts without Apple's LinkPresentation.
+public struct PageCard: Equatable, Sendable {
+    public var title: String?
+    /// A picture anyone on the web may fetch.
+    public var picture: URL?
+
+    /// `address` is where the page came from, which a relative picture is under.
+    public init(html: String, at address: URL) {
+        var values: [String: String] = [:]
+        for tag in Self.matches(#"<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>"#, in: html) {
+            let attributes = Self.attributes(of: tag[0])
+            guard let name = (attributes["property"] ?? attributes["name"])?.lowercased(),
+                  let content = attributes["content"].map(Self.text), !content.isEmpty, values[name] == nil else { continue }
+            values[name] = content
+        }
+        title = values["og:title"] ?? values["twitter:title"]
+            ?? Self.matches(#"<title\b[^>]*>(.*?)</title>"#, in: html).first.map { Self.text($0[1]) }.flatMap { $0.isEmpty ? nil : $0 }
+        title = title.map { String($0.prefix(300)) }
+        picture = (values["og:image:secure_url"] ?? values["og:image"] ?? values["og:image:url"] ?? values["twitter:image"] ?? values["twitter:image:src"])
+            .flatMap { URL(string: $0, relativeTo: address)?.absoluteURL }.flatMap { MessageLink.publicWebURL(from: $0) }
+    }
+
+    private static func attributes(of tag: String) -> [String: String] {
+        Dictionary(matches(#"([a-zA-Z:_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#, in: tag).map {
+            ($0[1].lowercased(), $0[2...].first { !$0.isEmpty } ?? "")
+        }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Each match with its groups, "" for one that took no part.
+    private static func matches(_ pattern: String, in text: String) -> [[String]] {
+        guard let expression = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]) else { return [] }
+        let whole = text as NSString
+        return expression.matches(in: text, range: NSRange(location: 0, length: whole.length)).map { match in
+            (0..<match.numberOfRanges).map { match.range(at: $0).location == NSNotFound ? "" : whole.substring(with: match.range(at: $0)) }
+        }
+    }
+
+    /// The words, with their character references read and on one line.
+    private static func text(_ html: String) -> String {
+        var result = "", rest = html[...]
+        while let start = rest.firstIndex(of: "&") {
+            result += rest[..<start]
+            rest = rest[start...]
+            guard let end = rest.prefix(12).firstIndex(of: ";"), let character = character(rest[rest.index(after: start)..<end]) else {
+                result.append("&")
+                rest = rest.dropFirst()
+                continue
+            }
+            result.append(character)
+            rest = rest[rest.index(after: end)...]
+        }
+        return (result + rest).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    private static func character(_ name: Substring) -> Character? {
+        if name.hasPrefix("#") {
+            let digits = name.dropFirst(), isHex = digits.first == "x" || digits.first == "X"
+            return UInt32(isHex ? digits.dropFirst() : digits, radix: isHex ? 16 : 10).flatMap(Unicode.Scalar.init).map(Character.init)
+        }
+        return ["amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "nbsp": " ", "ndash": "–", "mdash": "—", "hellip": "…",
+                "lsquo": "‘", "rsquo": "’", "ldquo": "“", "rdquo": "”", "middot": "·", "copy": "©", "reg": "®"][String(name)]
+    }
+}
