@@ -28,19 +28,19 @@ struct DevinAntigravityMuseTests {
     }
 
     /// This PC's harnesses are those the core says Noodle runs on Windows, in the Mac's order, each found where its
-    /// vendor's installer for Windows puts it and installed by Noodle too. FX and OpenCode are not among them, nor Devin
-    /// and Antigravity until a real install shows where their logins land; their rows are ready for then.
+    /// vendor's installer for Windows puts it and installed by Noodle too. FX and OpenCode are not among them. Devin and
+    /// Antigravity are, off until turned on in Choose Harnesses, as Copilot is.
     @Test func windowsHasTheHarnessesTheCoreSaysRunOnWindows() throws {
         defer { cleanUp() }
         let windows = HarnessProvider.allCases.filter { $0.systems.contains(.windows) }
         #expect(LocalRuntime.harnesses.map(\.provider) == windows)
-        #expect(windows == [.codex, .claudeCode, .muse, .grokBuild, .copilot])
+        #expect(windows == [.codex, .claudeCode, .muse, .grokBuild, .antigravity, .copilot, .devin])
         for provider in windows {
             #expect(provider.supportsManagedInstallation, "\(provider.displayName) is installed by Noodle")
             #expect(HarnessDistribution(provider)?.executablePath.hasSuffix(".exe") == true)
         }
         for provider in [HarnessProvider.fx, .openCode, .apple] { #expect(WindowsHarness(provider) == nil) }
-        for provider in [HarnessProvider.fx, .openCode, .apple, .devin, .antigravity] {
+        for provider in [HarnessProvider.fx, .openCode, .apple] {
             #expect(HarnessDistribution(provider) == nil, "Windows installs only the harnesses it runs.")
         }
         let rows: [(HarnessProvider, String, String, String, String, String)] = [
@@ -68,13 +68,13 @@ struct DevinAntigravityMuseTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let runtime = try runtime(defaults)
-        // On for a new install as on the Mac: Codex, Claude Code, Muse Code and Grok Build; Copilot waits to be turned on.
+        // On for a new install as on the Mac: Codex, Claude Code, Muse Code and Grok Build; Copilot, Devin and Antigravity
+        // wait to be turned on.
         #expect(runtime.offeredHarnesses == [.codex, .claudeCode, .muse, .grokBuild])
         for provider in windows { #expect(runtime.harnessLogins[provider] != nil) }
-        // Turned on, one Windows does not run yet stays off the cards.
         runtime.coordinator.setHarness(.devin, on: true)
         runtime.coordinator.setHarness(.antigravity, on: true)
-        #expect(runtime.offeredHarnesses == [.codex, .claudeCode, .muse, .grokBuild])
+        #expect(runtime.offeredHarnesses == [.codex, .claudeCode, .muse, .grokBuild, .antigravity, .devin])
     }
 
     /// Muse Code's installer for Windows keeps a launcher that updates itself, beside the native program its version
@@ -157,7 +157,7 @@ struct DevinAntigravityMuseTests {
 
     /// Devin signs in as the Mac's Agent Host signs it in: over ACP, where it opens its page in the browser itself and
     /// answers once the person signed in, keeping the login in the login's own APPDATA. The card then says whose it is.
-    /// The stand-in reads APPDATA itself; whether the real devin.exe does is what keeps Devin off on Windows for now.
+    /// The stand-in reads APPDATA itself; a real devin.exe that keeps its login elsewhere is said so, as below.
     @Test func devinSignsInOverACPIntoItsOwnLogin() async throws {
         defer { cleanUp() }
         let system = ProcessInfo.processInfo.environment["SystemRoot"] ?? #"C:\Windows"#
@@ -201,7 +201,7 @@ struct DevinAntigravityMuseTests {
         await csc.ended()
         #expect(csc.terminationStatus == 0)
 
-        // Devin is off on Windows for now, so its login is made here as the runtime makes every harness's.
+        // Its login, made here as the runtime makes every harness's.
         let profiles = HarnessProfileStore(root: folder.appendingPathComponent("Workspace", isDirectory: true))
         let devin = LocalHarnessLogin(try #require(WindowsHarness(.devin)), profiles: profiles)
         var account: String?
@@ -212,5 +212,85 @@ struct DevinAntigravityMuseTests {
         #expect(account == "ada@example.com")
         let login = try profiles.defaultProfile(.devin)
         #expect(FileManager.default.fileExists(atPath: profiles.accountHome(login).appendingPathComponent("credentials.toml").path))
+    }
+
+    /// A stand-in harness built by .NET's C# compiler from `source`, as `name`.
+    private func standIn(_ name: String, _ source: String) async throws -> URL {
+        let system = ProcessInfo.processInfo.environment["SystemRoot"] ?? #"C:\Windows"#
+        let compiler = try #require([#"\Microsoft.NET\Framework64\v4.0.30319\csc.exe"#, #"\Microsoft.NET\Framework\v4.0.30319\csc.exe"#]
+            .map { system + $0 }.first { FileManager.default.fileExists(atPath: $0) }, "Windows has .NET's C# compiler")
+        let file = folder.appendingPathComponent(name + ".cs"), program = folder.appendingPathComponent(name)
+        try Data(source.utf8).write(to: file)
+        let csc = Process()
+        csc.executableURL = URL(fileURLWithPath: compiler)
+        csc.arguments = ["/nologo", "/out:" + Self.native(program), Self.native(file)]
+        csc.standardOutput = FileHandle.nullDevice
+        try csc.run()
+        await csc.ended()
+        #expect(csc.terminationStatus == 0)
+        return program
+    }
+
+    /// A Devin that signs in, but keeps its login somewhere other than where APPDATA points, as a real devin.exe asking
+    /// Windows for its folder would: the card says so, rather than offering Sign In again.
+    @Test func devinSignedInElsewhereIsSaidPlainly() async throws {
+        defer { cleanUp() }
+        let program = try await standIn("devin.exe", #"""
+        using System; using System.IO; using System.Text.RegularExpressions;
+        class Devin { static int Main(string[] arguments) {
+            string data = Path.Combine(Environment.GetEnvironmentVariable("USERPROFILE"), "elsewhere", "devin");
+            string credentials = Path.Combine(data, "credentials.toml");
+            if (arguments.Length > 1 && arguments[0] == "auth" && arguments[1] == "status") {
+                Console.WriteLine(File.Exists(credentials) ? "Logged in\nEmail: ada@example.com" : "Not logged in");
+                return 0;
+            }
+            string line;
+            while ((line = Console.ReadLine()) != null) {
+                string id = Regex.Match(line, "\"id\"\\s*:\\s*(\\d+)").Groups[1].Value;
+                string method = Regex.Match(line, "\"method\"\\s*:\\s*\"([^\"]*)\"").Groups[1].Value.Replace("\\/", "/");
+                string result;
+                if (method == "initialize") result = "\"result\":{\"protocolVersion\":1}";
+                else if (method == "authenticate") {
+                    Directory.CreateDirectory(data);
+                    File.WriteAllText(credentials, "token = \"stand-in\"\n");
+                    result = "\"result\":{}";
+                } else if (method == "session/new" && File.Exists(credentials))
+                    result = "\"result\":{\"sessionId\":\"s\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"swe-1-5\",\"options\":[{\"value\":\"swe-1-5\",\"name\":\"SWE-1.5\"}]}]}";
+                else result = "\"error\":{\"code\":-32000,\"message\":\"Please log in\"}";
+                Console.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":" + id + "," + result + "}");
+                Console.Out.Flush();
+            }
+            return 0;
+        } }
+        """#)
+        let profiles = HarnessProfileStore(root: folder.appendingPathComponent("Workspace", isDirectory: true))
+        let devin = LocalHarnessLogin(try #require(WindowsHarness(.devin)), profiles: profiles)
+        let installation = HarnessInstallation(provider: .devin, executablePath: program.path)
+        await #expect {
+            _ = try await devin.signIn(for: installation) { _ in }
+        } throws: { ($0 as? HarnessSetupError)?.message == "Devin signed in, but Noodle can't find its login on this PC." }
+    }
+
+    /// An Antigravity whose models answer, so it is signed in, but with no token file in the login's folder, as one keeping
+    /// its login in Credential Manager would: the card says so. With the file, it is signed in.
+    @Test func antigravitySignedInElsewhereIsSaidPlainly() async throws {
+        defer { cleanUp() }
+        let program = try await standIn("agy.exe", #"""
+        using System;
+        class Agy { static int Main(string[] arguments) {
+            if (arguments.Length > 0 && arguments[0] == "models") { Console.WriteLine("gemini-3-pro\tGemini 3 Pro"); return 0; }
+            return 1;
+        } }
+        """#)
+        let profiles = HarnessProfileStore(root: folder.appendingPathComponent("Workspace", isDirectory: true))
+        let antigravity = LocalHarnessLogin(try #require(WindowsHarness(.antigravity)), profiles: profiles)
+        let installation = HarnessInstallation(provider: .antigravity, executablePath: program.path)
+        await #expect {
+            _ = try await antigravity.status(for: installation)
+        } throws: { ($0 as? HarnessSetupError)?.message == "Antigravity signed in, but Noodle can't find its login on this PC." }
+        let login = profiles.loginHome(try profiles.defaultProfile(.antigravity)).appendingPathComponent(".gemini/antigravity-cli")
+        try FileManager.default.createDirectory(at: login, withIntermediateDirectories: true)
+        try Data("stand-in".utf8).write(to: login.appendingPathComponent("antigravity-oauth-token"))
+        #expect(try await antigravity.status(for: installation) == .authenticated)
     }
 }

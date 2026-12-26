@@ -451,12 +451,26 @@ import WinUI
         return (profile, profiles.environment(profile, over: ProcessInfo.processInfo.environment))
     }
 
-    func status(for installation: HarnessInstallation) async throws -> HarnessAuthenticationStatus {
+    /// What the card says when a harness signed in but its login is not where bots' copies come from.
+    static func loginNotFound(_ provider: HarnessProvider) -> String {
+        "\(provider.displayName) signed in, but Noodle can't find its login on this PC."
+    }
+
+    private func reading(for installation: HarnessInstallation) async throws -> HarnessLoginReading {
         let login = try login()
-        let reading = await HarnessLoginReading.read(provider, loginHome: profiles.loginHome(login.profile),
-                                                     storageRoot: profiles.directory.deletingLastPathComponent(),
-                                                     program: installation.executablePath, environment: login.environment)
+        return await HarnessLoginReading.read(provider, loginHome: profiles.loginHome(login.profile),
+                                              storageRoot: profiles.directory.deletingLastPathComponent(),
+                                              program: installation.executablePath, environment: login.environment)
+    }
+
+    func status(for installation: HarnessInstallation) async throws -> HarnessAuthenticationStatus {
+        try status(from: try await reading(for: installation))
+    }
+
+    private func status(from reading: HarnessLoginReading) throws -> HarnessAuthenticationStatus {
         if let account = reading.account { onAccount?(account) }
+        // Antigravity's models answer, but its login is not in the login's folder, where bots' copies come from.
+        if reading.signedIn == true, reading.loginFile == false { throw HarnessSetupError(Self.loginNotFound(provider)) }
         guard let signedIn = reading.signedIn else {
             throw HarnessSetupError("\(provider.displayName) did not say whether you are signed in.")
         }
@@ -476,7 +490,10 @@ import WinUI
             } onCancel: { signIn.cancel() }
             try Task.checkCancellation()
             try ran.get()
-            return try await status(for: installation)
+            // Signed in, but not into the login's own folder, where bots' copies come from.
+            let reading = try await reading(for: installation)
+            if reading.loginFile == false { throw HarnessSetupError(Self.loginNotFound(provider)) }
+            return try status(from: reading)
         }
         if provider == .antigravity {
             // Antigravity signs in only from its own prompt, so it opens in a window of its own, on the login, as the Mac

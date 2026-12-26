@@ -17,13 +17,14 @@ final class HarnessSystemTests: XCTestCase {
 
     override func tearDownWithError() throws { try? FileManager.default.removeItem(at: root) }
 
-    /// Every harness runs on a Mac. Windows runs those with a Windows build whose logins Noodle knows where to find: not
-    /// FX, which has none, OpenCode, whose sign-in and bots' logins still need the Mac's Agent Host, Devin and
-    /// Antigravity, until a real install shows where their logins land, or Apple Intelligence. Linux runs what noodled runs.
+    /// Every harness runs on a Mac. Windows runs those with a Windows build: not FX, which has none, OpenCode, whose sign-in
+    /// and bots' logins still need the Mac's Agent Host, or Apple Intelligence. Linux runs what noodled runs.
     func testWhereEachHarnessRuns() {
         XCTAssertEqual(HarnessProvider.allCases.filter { $0.systems.contains(.macOS) }, HarnessProvider.allCases)
         XCTAssertEqual(HarnessProvider.allCases.filter { $0.systems.contains(.windows) },
-                       [.codex, .claudeCode, .muse, .grokBuild, .copilot])
+                       [.codex, .claudeCode, .muse, .grokBuild, .antigravity, .copilot, .devin])
+        // Devin and Antigravity wait to be turned on, as Copilot does.
+        XCTAssertEqual(HarnessProvider.allCases.filter(\.isOnByDefault), [.codex, .claudeCode, .muse, .grokBuild])
         XCTAssertEqual(HarnessProvider.allCases.filter { $0.systems.contains(.linux) }, [.codex, .claudeCode])
         #if os(Linux)
         XCTAssertEqual(HarnessSystem.current, .linux)
