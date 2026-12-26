@@ -22,6 +22,8 @@ import WinUI
     private let find: (String) -> Subject?
     /// Exports a bot or group of this PC, by its ID, to move it to another machine.
     var export: ((Foundation.UUID) -> Void)?
+    /// Usage: shows what a bot of this PC used, by its ID.
+    var usage: ((Foundation.UUID) -> Void)?
     /// Message: opens a conversation, by its sidebar ID, from a profile shown elsewhere.
     var openChat: ((String) -> Void)?
     /// Reply: addresses a group's member, by name, in the group on screen.
@@ -117,6 +119,7 @@ import WinUI
             // A bot someone shared is only talked with.
             guard bot.owner == nil else { break }
             action("Edit…") { [self] in _ = await BotEditor.run(bot, in: [CreationPlace(name: chats.keptOn, chats: chats)], over: root, pickPicture: pickPicture) }
+            if let usage { action("Usage") { usage(bot.id) } }
             if let work, let hub = chats as? HubChats, hub.canShareBots {
                 action("Share…") { await work.showSharing(bot, on: hub) }
             }
@@ -236,6 +239,7 @@ import WinUI
         }
         if let work { add("Change Background…") { [pickPicture] in await work.changeBackground(for: subject, pickPicture: pickPicture) } }
         guard let bot = subject.thread.bot, bot.owner == nil else { return }
+        if let usage { add("Show Usage") { usage(bot.id) } }
         menu.items.append(MenuFlyoutSeparator())
         if bot.phase == .ready { add("Organize") { try await chats.organize(bot) } }
         if bot.phase == .failed || bot.pause?.kickable == true { add("Kick") { [weak self] in await self?.kick(bot, on: chats) } }

@@ -4,21 +4,28 @@ import HubLink
 import WindowsFoundation
 import WinUI
 
-/// Usage, in the window beside the sidebar: tokens and cost on a Hub over a period, by bot, harness or model, or for
-/// an admin by person, with the plan limits that hold, as `noodlectl usage` shows them.
+/// Usage, in the window beside the sidebar: this PC's bots', as the Mac's Usage window shows it, or tokens and cost on a
+/// Hub over a period, by bot, harness or model, or for an admin by person, with the plan limits that hold, as
+/// `noodlectl usage` shows them.
 @MainActor final class UsagePage {
     let root: ScrollViewer
     private let hubs: HubSource
+    private let local: LocalUsageView
+    private let place: ComboBox, remote: StackPanel
     private let hub: ComboBox, period: ComboBox, grouping: ComboBox
     private let summary: TextBlock, rows: StackPanel, limits: StackPanel
     private var loading: Task<Void, Never>?
 
     private static let periods: [(String, TimeInterval)] = [("Today", 0), ("Last 7 Days", 7), ("Last 30 Days", 30)]
 
-    init(hubs: HubSource) {
+    init(runtime: LocalRuntime, hubs: HubSource) {
         self.hubs = hubs
+        local = LocalUsageView(runtime: runtime)
         root = Xaml.page("""
             <TextBlock Text="Usage" Style="{StaticResource TitleTextBlockStyle}"/>
+            <ComboBox x:Name="Place" MinWidth="160" AutomationProperties.Name="Usage of"/>
+            <Grid x:Name="Local"/>
+            <StackPanel x:Name="Remote" Spacing="12">
             <StackPanel Orientation="Horizontal" Spacing="8">
               <ComboBox x:Name="Hub" MinWidth="160"/>
               <ComboBox x:Name="Period" MinWidth="140"/>
@@ -27,7 +34,11 @@ import WinUI
             <TextBlock x:Name="Summary" TextWrapping="Wrap" Style="{StaticResource BodyStrongTextBlockStyle}"/>
             <StackPanel x:Name="Rows" Spacing="4"/>
             <StackPanel x:Name="Limits" Spacing="4"/>
+            </StackPanel>
         """, spacing: 12)
+        place = Xaml.find(root, "Place")
+        remote = Xaml.find(root, "Remote")
+        (Xaml.find(root, "Local") as Grid).children.append(local.root)
         hub = Xaml.find(root, "Hub")
         period = Xaml.find(root, "Period")
         grouping = Xaml.find(root, "Grouping")
@@ -36,9 +47,40 @@ import WinUI
         limits = Xaml.find(root, "Limits")
         for (name, _) in Self.periods { period.items.append(name) }
         period.selectedIndex = 1
+        place.selectionChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.placeChosen() } }
         for box in [hub, period, grouping] {
             box.selectionChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.load() } }
         }
+    }
+
+    /// This PC's usage, or with `bot` one bot's; or a Hub's, chosen above it once one is joined.
+    func show(bot: Foundation.UUID? = nil) {
+        place.items.clear()
+        place.items.append("This PC")
+        for chats in hubs.hubs.chats { place.items.append(chats.hubName) }
+        place.visibility = hubs.hubs.chats.isEmpty ? .collapsed : .visible
+        place.selectedIndex = 0
+        showLocal(bot: bot)
+    }
+
+    func hide() {
+        local.hide()
+        loading?.cancel()
+    }
+
+    private func showLocal(bot: Foundation.UUID?) {
+        local.root.visibility = .visible
+        remote.visibility = .collapsed
+        local.show(bot: bot)
+    }
+
+    private func placeChosen() {
+        guard place.selectedIndex >= 0 else { return }
+        if place.selectedIndex == 0 { return showLocal(bot: nil) }
+        local.hide()
+        local.root.visibility = .collapsed
+        remote.visibility = .visible
+        showHub(Int(place.selectedIndex) - 1)
     }
 
     private var chats: HubChats? {
@@ -51,12 +93,12 @@ import WinUI
         chats?.pairing.status?.isAdmin == true ? [.bot, .person, .harness, .profile, .model] : [.bot, .harness, .profile, .model]
     }
 
-    func show() {
+    private func showHub(_ index: Int) {
         loading?.cancel()
         hub.items.clear()
         for chats in hubs.hubs.chats { hub.items.append(chats.hubName) }
-        hub.selectedIndex = 0
-        hub.visibility = hubs.hubs.chats.count > 1 ? .visible : .collapsed
+        hub.selectedIndex = Int32(index)
+        hub.visibility = .collapsed
         grouping.items.clear()
         for choice in groupings { grouping.items.append("By \(choice.rawValue.capitalized)") }
         grouping.selectedIndex = 0
