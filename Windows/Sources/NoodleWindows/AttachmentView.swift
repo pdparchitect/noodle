@@ -18,7 +18,7 @@ import WinUI
         if let url = attachment.url {
             if attachment.detail != nil || attachment.image != nil { return card(url, attachment) }
             // A shared web page looks like one a message links to.
-            if let page = MessageLink.publicWebURL(from: url, preservingFragment: true) { return LinkCard.element(page) }
+            if let page = MessageLink.publicWebURL(from: url, preservingFragment: true) { return LinkCard.element(page, title: attachment.title) }
             return link(url, title: attachment.title)
         }
         if let voice = attachment.voice { return voiceMessage(attachment.id, voice, file: file) }
@@ -84,11 +84,11 @@ import WinUI
                 return
             }
             // In a Grid, as Image has no Swift projection.
-            guard let picture = await thumbnail(), let image = (try? XamlReader.load("""
+            guard let picture = await thumbnail(), let image: Grid = Xaml.words("""
             <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
               <Image Stretch="Uniform" Source="\(MessageText.escaped(picture.absoluteString))"/>
             </Grid>
-            """)) as? Grid else { return }
+            """) else { return }
             let holder: Grid = Xaml.find(card, "Thumbnail")
             holder.children.append(image)
             holder.visibility = .visible

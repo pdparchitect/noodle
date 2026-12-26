@@ -14,6 +14,14 @@ import WinUI
 
     private let window = Window()
     private let root: Grid
+    /// What it shows, held here for as long as the window is open: its controls' handlers do not hold it, or it would never go.
+    private let content: FrameworkElement
+    private let review: PatchReview?
+
+    /// Closes every one, as Quit does, so none keeps Noodle running.
+    static func closeAll() {
+        for viewer in Array(open.values) { try? viewer.window.close() }
+    }
 
     static func isPatch(_ attachment: ShownAttachment) -> Bool {
         attachment.isFile && attachment.voice == nil && Patch.isPatchFile(name: attachment.filename, mediaType: attachment.mediaType)
@@ -28,13 +36,16 @@ import WinUI
         }
         guard attachment.isFile, attachment.voice == nil else { return false }
         let content: FrameworkElement, title: String
+        var review: PatchReview?
         if isPatch(attachment), let patch = PatchCache.patchNow(at: file) {
             let conversation = chat.split(separator: "/").last.flatMap { Foundation.UUID(uuidString: String($0)) } ?? attachment.id
-            content = PatchReview(patch, viewed: viewed.viewed(attachment: attachment.id, in: conversation)) { paths in
+            let made = PatchReview(patch, viewed: viewed.viewed(attachment: attachment.id, in: conversation)) { paths in
                 do { try viewed.save(paths, attachment: attachment.id, in: conversation) } catch {
                     NoodleApp.log.error("Which files were viewed was not kept: \(error.localizedDescription, privacy: .public)")
                 }
-            }.root
+            }
+            review = made
+            content = made.root
             title = patch.title(filename: attachment.filename)
         } else if MarkdownFile.isMarkdown(name: attachment.filename, mediaType: attachment.mediaType),
                   let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= maximumMarkdownBytes,
@@ -44,7 +55,7 @@ import WinUI
         } else {
             return false
         }
-        let viewer = FileViewer(content, title: title, file: file)
+        let viewer = FileViewer(content, review: review, title: title, file: file)
         open[attachment.id] = viewer
         viewer.window.closed.addHandler { _, _ in MainActor.assumeIsolated { open[attachment.id] = nil } }
         try? viewer.window.activate()
@@ -55,7 +66,9 @@ import WinUI
     private static let viewed = PatchReviewStore(fileURL: HubSource.folder.appendingPathComponent("patch-reviews.json"),
                                                  write: { try AtomicFile.write($0, to: $1) })
 
-    private init(_ content: FrameworkElement, title: String, file: URL) {
+    private init(_ content: FrameworkElement, review: PatchReview?, title: String, file: URL) {
+        self.content = content
+        self.review = review
         root = Xaml.load("""
         <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
               xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Background="{ThemeResource LayerFillColorDefaultBrush}">
@@ -103,8 +116,9 @@ import WinUI
         }
         (Xaml.find(view, "Rendered") as Grid).children.append(rendered)
         (Xaml.find(view, "Text") as TextBlock).text = text
-        (Xaml.find(view, "Mode") as SelectorBar).selectionChanged.addHandler { [view] sender, _ in
+        (Xaml.find(view, "Mode") as SelectorBar).selectionChanged.addHandler { [weak view] sender, _ in
             MainActor.assumeIsolated {
+                guard let view else { return }
                 let source = ((sender as? SelectorBar)?.selectedItem as? FrameworkElement)?.name == "SourceItem"
                 (Xaml.find(view, "Preview") as ScrollViewer).visibility = source ? .collapsed : .visible
                 (Xaml.find(view, "Source") as ScrollViewer).visibility = source ? .visible : .collapsed
@@ -170,17 +184,18 @@ import WinUI
         </Grid>
         """) as! Grid
         files = Xaml.find(root, "Files")
-        // The window's content keeps this alive through its handlers.
-        (Xaml.find(root, "Filter") as TextBox).textChanged.addHandler { [self] sender, _ in
+        (Xaml.find(root, "Filter") as TextBox).textChanged.addHandler { [weak self] sender, _ in
             MainActor.assumeIsolated {
-                filter = (sender as? TextBox)?.text ?? ""
-                draw()
+                guard let self else { return }
+                self.filter = (sender as? TextBox)?.text ?? ""
+                self.draw()
             }
         }
-        (Xaml.find(root, "Hide") as CheckBox).click.addHandler { [self] sender, _ in
+        (Xaml.find(root, "Hide") as CheckBox).click.addHandler { [weak self] sender, _ in
             MainActor.assumeIsolated {
-                hidesViewed = (sender as? CheckBox)?.isChecked == true
-                draw()
+                guard let self else { return }
+                self.hidesViewed = (sender as? CheckBox)?.isChecked == true
+                self.draw()
             }
         }
         draw()
@@ -226,18 +241,20 @@ import WinUI
           </Grid>
         </StackPanel>
         """) as! StackPanel
-        Xaml.onClick(row, "Fold") { [self] _, _ in
+        Xaml.onClick(row, "Fold") { [weak self] _, _ in
             MainActor.assumeIsolated {
-                if expanded.remove(file.path) == nil { expanded.insert(file.path) }
-                redraw(file)
+                guard let self else { return }
+                if self.expanded.remove(file.path) == nil { self.expanded.insert(file.path) }
+                self.redraw(file)
             }
         }
-        (Xaml.find(row, "Viewed") as CheckBox).click.addHandler { [self] sender, _ in
+        (Xaml.find(row, "Viewed") as CheckBox).click.addHandler { [weak self] sender, _ in
             MainActor.assumeIsolated {
+                guard let self else { return }
                 // Ticked files fold away.
-                if (sender as? CheckBox)?.isChecked == true { viewed.insert(file.path); expanded.remove(file.path) } else { viewed.remove(file.path) }
-                save(viewed)
-                draw()
+                if (sender as? CheckBox)?.isChecked == true { self.viewed.insert(file.path); self.expanded.remove(file.path) } else { self.viewed.remove(file.path) }
+                self.save(self.viewed)
+                self.draw()
             }
         }
         if isOpen { for element in content(of: file) { row.children.append(element) } }
@@ -271,10 +288,11 @@ import WinUI
         if more > 0 || (!isWhole && hunks.contains { $0.lines.count > Self.linesShown }) {
             let show = HarnessCards.button(more > 0 ? "Show \(more) More \(more == 1 ? "Hunk" : "Hunks")" : "Show Every Line")
             show.margin = Thickness(left: 12, top: 8, right: 12, bottom: 8)
-            show.click.addHandler { [self] _, _ in
+            show.click.addHandler { [weak self] _, _ in
                 MainActor.assumeIsolated {
-                    whole.insert(file.path)
-                    redraw(file)
+                    guard let self else { return }
+                    self.whole.insert(file.path)
+                    self.redraw(file)
                 }
             }
             elements.append(show)
@@ -303,7 +321,7 @@ import WinUI
             <TextBlock Grid.Column="3" Text="\(attribute(words))" TextWrapping="Wrap" IsTextSelectionEnabled="True" FontFamily="Cascadia Mono, Consolas" FontSize="12"/></Grid>
             """
         }
-        return Xaml.load("""
+        return Xaml.words("""
         <StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
           <StackPanel.Resources><Style x:Key="N" TargetType="TextBlock">
             <Setter Property="HorizontalAlignment" Value="Right"/><Setter Property="FontFamily" Value="Cascadia Mono, Consolas"/>
@@ -317,7 +335,7 @@ import WinUI
           </Grid>
           \(rows.joined())
         </StackPanel>
-        """) as! StackPanel
+        """) ?? MessageText.plain(([hunk.header] + hunk.lines.prefix(limit).map(\.patchText)).joined(separator: "\n"))
     }
 
     private static func note(_ words: String) -> TextBlock {

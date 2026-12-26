@@ -510,15 +510,19 @@ import ProductIdentity
 
     /// Fetched once into the app's own folder, one folder per file, and opened from there after. A file comes down
     /// beside it first and moves in once whole, so one cut short, as by quitting, is fetched again.
-    /// The Hub's small picture of the file, asked for once while Noodle runs.
+    /// The Hub's small picture of the file, asked for once while Noodle runs, but again when the Hub did not answer.
     func thumbnail(of shown: ShownAttachment, in id: String) async -> URL? {
         if let task = thumbnails[shown.id] { return await task.value }
         guard let row = row(id), let message = row.chats.messages(of: row.thread).first(where: { $0.id == shown.message }),
               let attachment = message.attachments.first(where: { $0.id == shown.id }) else { return nil }
         let chats = row.chats
         let task = Task { @MainActor () -> URL? in
-            guard let data = try? await chats.preview(of: attachment, in: message, pixels: 640) else { return nil }
-            return FileThumbnail.keep(data, id: shown.id)
+            do {
+                return try await chats.preview(of: attachment, in: message, pixels: 640).flatMap { FileThumbnail.keep($0, id: shown.id) }
+            } catch {
+                self.thumbnails[shown.id] = nil
+                return nil
+            }
         }
         thumbnails[shown.id] = task
         return await task.value

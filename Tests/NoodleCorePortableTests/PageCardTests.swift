@@ -28,4 +28,24 @@ final class PageCardTests: XCTestCase {
             XCTAssertNil(PageCard(html: #"<meta property="og:image" content="\#(picture)">"#, at: page).picture, picture)
         }
     }
+
+    /// A page made to be slow to read is still read in a moment: the time must not grow with the square of its size. Each
+    /// of these took a busy computer many seconds or minutes, so the limit is far above what they need now.
+    func testAHostilePageIsReadInAMoment() {
+        let size = 1 << 16
+        func filled(_ piece: String) -> String { String(repeating: piece, count: size / piece.utf8.count) }
+        let pages = [
+            "tags never closed": filled("<meta "), "titles never closed": filled("<title>"), "title tags never closed": filled("<title "),
+            "a name that never ends": "<meta " + filled("a") + ">", "names without values": "<meta " + filled("a ") + ">",
+            "a value never closed": "<meta " + filled("a='") + ">", "quotes in turn": filled("<meta \"'\"' "),
+            "many whole tags": filled("<meta name=a content=b>"), "references never ended": "<title>" + filled("&") + "</title>",
+        ]
+        for (name, html) in pages {
+            let start = ContinuousClock.now
+            _ = PageCard(html: html, at: page)
+            XCTAssertLessThan(ContinuousClock.now - start, .seconds(5), name)
+        }
+        let card = PageCard(html: filled("<meta ") + #"<meta property="og:title" content="Found">"#, at: page)
+        XCTAssertEqual(card.title, "Found")
+    }
 }

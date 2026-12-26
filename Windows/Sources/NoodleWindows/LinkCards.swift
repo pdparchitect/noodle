@@ -29,17 +29,20 @@ import WinUI
     /// The first web address written out in the words, without the punctuation after it.
     private static func address(in text: String) -> String? {
         guard let start = text.range(of: #"https?://"#, options: [.regularExpression, .caseInsensitive])?.lowerBound else { return nil }
-        var address = text[start...].prefix { !$0.isWhitespace && !"<>\"“”".contains($0) }
-        while let last = address.last, ".,;:!?'’*_".contains(last) || (last == ")" && !address.contains("(")) || (last == "]" && !address.contains("[")) {
+        // No longer than one that is taken as an address, with room for what is trimmed.
+        var address = text[start...].prefix(4_096).prefix { !$0.isWhitespace && !"<>\"“”".contains($0) }
+        let opens = address.contains("("), opensSquare = address.contains("[")
+        while let last = address.last, ".,;:!?'’*_".contains(last) || (last == ")" && !opens) || (last == "]" && !opensSquare) {
             address.removeLast()
         }
         return String(address)
     }
 
-    static func element(_ url: URL) -> FrameworkElement {
+    /// `title` is what a shared link already says it is, until the page does, or when it can't be fetched.
+    static func element(_ url: URL, title: String? = nil) -> FrameworkElement {
         let host = url.host ?? url.absoluteString
         let site = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-        let card = Xaml.load("""
+        guard let card: Button = Xaml.words("""
         <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" HorizontalAlignment="Left" Width="380" Height="88" Padding="0"
                 CornerRadius="8" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
@@ -50,15 +53,15 @@ import WinUI
               <FontIcon Glyph="&#xE71B;" FontSize="22" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
             </Grid>
             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2" Margin="0,0,12,0">
-              <TextBlock x:Name="Title" Text="\(MessageText.escaped(site))" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" MaxLines="2"
+              <TextBlock x:Name="Title" Text="\(MessageText.escaped(title ?? site))" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" MaxLines="2"
                          TextTrimming="CharacterEllipsis"/>
               <TextBlock Text="\(MessageText.escaped(site))" Style="{StaticResource CaptionTextBlockStyle}" TextTrimming="CharacterEllipsis"
                          Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
             </StackPanel>
           </Grid>
         </Button>
-        """) as! Button
-        try? AutomationProperties.setName(card, "Open link: \(site)")
+        """) else { return MessageText.plain(title ?? url.absoluteString) }
+        try? AutomationProperties.setName(card, "Open link: \(title ?? site)")
         card.click.addHandler { _, _ in Browser.open(url) }
         func show(_ page: LinkPreviews.Page) {
             if let title = page.title {
@@ -66,13 +69,13 @@ import WinUI
                 try? AutomationProperties.setName(card, "Open link: \(title)")
             }
             // In a Grid, as Image has no Swift projection.
-            guard let picture = page.picture, let image = (try? XamlReader.load("""
+            guard let picture = page.picture, let image: Grid = Xaml.words("""
             <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
               <Image Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center">
                 <Image.Source><BitmapImage UriSource="\(MessageText.escaped(picture.absoluteString))" DecodePixelWidth="348"/></Image.Source>
               </Image>
             </Grid>
-            """)) as? Grid else { return }
+            """) else { return }
             let holder: Grid = Xaml.find(card, "Picture")
             holder.children.clear()
             holder.children.append(image)
@@ -84,8 +87,9 @@ import WinUI
     }
 }
 
-/// Pages' titles and pictures for their cards, kept on this PC for a week, as the Mac keeps them. One that could not be
-/// fetched is remembered as such until Noodle starts again.
+/// Pages' titles and pictures for their cards, kept on this PC for a week, as the Mac keeps them. One whose server had no
+/// page is remembered as such until Noodle starts again; one that nothing answered for, as while offline, is asked for again
+/// the next time its card shows.
 @MainActor final class LinkPreviews {
     struct Page: Equatable {
         var title: String?
@@ -102,15 +106,14 @@ import WinUI
     static let shared = LinkPreviews(folder: HubSource.folder.appendingPathComponent("Link Previews", isDirectory: true))
     static let lifetime: TimeInterval = 7 * 86_400
     private let folder: URL
-    private let fetch: @Sendable (URL, Int) async -> (data: Data, address: URL, type: String)?
+    private let fetch: LinkFetch.Get
     private var pages: [URL: Page] = [:]
-    private var loading: [URL: Task<Page, Never>] = [:]
+    private var loading: [URL: Task<(page: Page, answered: Bool), Never>] = [:]
     /// A few pages at a time, so a conversation full of links does not start them all.
     private var waiting: [CheckedContinuation<Void, Never>] = []
     private var running = 0
 
-    /// `fetch` answers what is at an address, at most so many bytes of it, where it came from and its kind.
-    init(folder: URL, fetch: @escaping @Sendable (URL, Int) async -> (data: Data, address: URL, type: String)? = LinkFetch.get) {
+    init(folder: URL, fetch: @escaping LinkFetch.Get = LinkFetch.get) {
         self.folder = folder
         self.fetch = fetch
         for file in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
@@ -134,27 +137,36 @@ import WinUI
 
     func page(_ url: URL) async -> Page {
         if let page = kept(url) { return page }
-        if let running = loading[url] { return await running.value }
+        if let running = loading[url] { return await running.value.page }
         let task = Task { @MainActor in await self.load(url) }
         loading[url] = task
-        let page = await task.value
+        let loaded = await task.value
         loading[url] = nil
-        pages[url] = page
-        return page
+        if loaded.answered { pages[url] = loaded.page }
+        return loaded.page
     }
 
-    private func load(_ url: URL) async -> Page {
+    /// `answered` is false when no server said anything, of the page or of its picture.
+    private func load(_ url: URL) async -> (page: Page, answered: Bool) {
         if running >= 4 { await withCheckedContinuation { waiting.append($0) } } else { running += 1 }
         defer { if waiting.isEmpty { running -= 1 } else { waiting.removeFirst().resume() } }
-        guard let page = await fetch(url, 1 << 20) else { return Page() }
-        var card = PageCard(html: "", at: page.address), picture: Data?
+        let found: LinkFetch.Found?
+        do { found = try await fetch(url, 1 << 20) } catch { return (Page(), false) }
+        guard let page = found else { return (Page(), true) }
+        var title: String?, picture: Data?
         if page.type.hasPrefix("text/html") || page.type.hasPrefix("application/xhtml") {
-            card = PageCard(html: String(decoding: page.data, as: UTF8.self), at: page.address)
-            if let address = card.picture, let image = await fetch(address, 8 << 20), Self.isPicture(image.type) { picture = image.data }
+            // Off the main thread: a page can be large.
+            let card = await Task.detached { PageCard(html: String(decoding: page.data, as: UTF8.self), at: page.address) }.value
+            title = card.title
+            if let address = card.picture {
+                do {
+                    if let image = try await fetch(address, 8 << 20), Self.isPicture(image.type) { picture = image.data }
+                } catch { return (Page(title: title), false) }
+            }
         } else if Self.isPicture(page.type), page.data.count < 1 << 20 {
             picture = page.data
         }
-        var shown = Page(title: card.title)
+        var shown = Page(title: title)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             if let picture {
@@ -165,7 +177,7 @@ import WinUI
         } catch {
             NoodleApp.log.warning("A link's card was not kept: \(error.localizedDescription, privacy: .public)")
         }
-        return shown
+        return (shown, true)
     }
 
     /// What Windows draws; not a vector picture.
@@ -174,9 +186,15 @@ import WinUI
 
 /// Gets a page or picture from the open web, with no cookies kept or sent, following only to addresses anyone may fetch.
 enum LinkFetch {
-    @Sendable static func get(_ url: URL, limit: Int) async -> (data: Data, address: URL, type: String)? {
-        await withCheckedContinuation { answer in
-            let request = Request(limit: limit) { answer.resume(returning: $0) }
+    /// What is at an address, where it came from after redirects and its kind.
+    typealias Found = (data: Data, address: URL, type: String)
+    /// Gets at most so many bytes of what is at an address: nil when its server has nothing for a card, and an error when no
+    /// server answered.
+    typealias Get = @Sendable (URL, Int) async throws -> Found?
+
+    @Sendable static func get(_ url: URL, limit: Int) async throws -> Found? {
+        try await withCheckedThrowingContinuation { answer in
+            let request = Request(limit: limit) { answer.resume(with: $0) }
             let configuration = URLSessionConfiguration.ephemeral
             configuration.timeoutIntervalForRequest = 10
             configuration.timeoutIntervalForResource = 10
@@ -191,11 +209,11 @@ enum LinkFetch {
     /// One request; the session calls it on one queue, never at once.
     private final class Request: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         private let limit: Int
-        private let done: ((data: Data, address: URL, type: String)?) -> Void
+        private let done: (Result<Found?, Error>) -> Void
         private var data = Data()
         private var isWhole = false
 
-        init(limit: Int, done: @escaping ((data: Data, address: URL, type: String)?) -> Void) {
+        init(limit: Int, done: @escaping (Result<Found?, Error>) -> Void) {
             self.limit = limit
             self.done = done
         }
@@ -212,9 +230,9 @@ enum LinkFetch {
         }
 
         func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-            guard error == nil || isWhole, let response = task.response as? HTTPURLResponse, response.statusCode == 200,
-                  let address = response.url else { return done(nil) }
-            done((data.prefix(limit), address, response.mimeType?.lowercased() ?? ""))
+            if let error, !isWhole { return done(.failure(error)) }
+            guard let response = task.response as? HTTPURLResponse, response.statusCode == 200, let address = response.url else { return done(.success(nil)) }
+            done(.success((data.prefix(limit), address, response.mimeType?.lowercased() ?? "")))
         }
     }
 }

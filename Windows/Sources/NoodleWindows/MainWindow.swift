@@ -298,6 +298,7 @@ import WinUI
                 guard self.notifier.isShown else {
                     self.quitting = true
                     for opened in self.windows.values { opened.close() }
+                    FileViewer.closeAll()
                     return
                 }
                 args?.cancel = true
@@ -326,6 +327,7 @@ import WinUI
     func quit() {
         quitting = true
         for opened in windows.values { opened.close() }
+        FileViewer.closeAll()
         try? window.close()
     }
 

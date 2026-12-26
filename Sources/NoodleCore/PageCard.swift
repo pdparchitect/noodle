@@ -10,28 +10,37 @@ public struct PageCard: Equatable, Sendable {
     /// `address` is where the page came from, which a relative picture is under.
     public init(html: String, at address: URL) {
         var values: [String: String] = [:]
-        for tag in Self.matches(#"<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>"#, in: html) {
+        for tag in Self.matches(Self.metaTag, in: html) {
             let attributes = Self.attributes(of: tag[0])
             guard let name = (attributes["property"] ?? attributes["name"])?.lowercased(),
                   let content = attributes["content"].map(Self.text), !content.isEmpty, values[name] == nil else { continue }
             values[name] = content
         }
         title = values["og:title"] ?? values["twitter:title"]
-            ?? Self.matches(#"<title\b[^>]*>(.*?)</title>"#, in: html).first.map { Self.text($0[1]) }.flatMap { $0.isEmpty ? nil : $0 }
+            ?? Self.matches(Self.titleTag, in: html).first.map { Self.text($0[1]) }.flatMap { $0.isEmpty ? nil : $0 }
         title = title.map { String($0.prefix(300)) }
         picture = (values["og:image:secure_url"] ?? values["og:image"] ?? values["og:image:url"] ?? values["twitter:image"] ?? values["twitter:image:src"])
             .flatMap { URL(string: $0, relativeTo: address)?.absoluteURL }.flatMap { MessageLink.publicWebURL(from: $0) }
     }
 
+    // A page can be made to be slow to read. A tag ends at the next one, and a name starts only where no name goes on, so
+    // nothing is read again from each place in it.
+    private static let metaTag = pattern(#"<meta\b(?:[^<>"']|"[^"]*"|'[^']*')*>"#)
+    private static let titleTag = pattern(#"<title\b[^<>]*>([^<]*)</title>"#)
+    private static let attribute = pattern(#"(?<![a-zA-Z:_-])([a-zA-Z:_-]++)\s*+=\s*+(?:"([^"]*)"|'([^']*)'|([^\s"'>]++))"#)
+
+    private static func pattern(_ text: String) -> NSRegularExpression {
+        try! NSRegularExpression(pattern: text, options: .caseInsensitive)
+    }
+
     private static func attributes(of tag: String) -> [String: String] {
-        Dictionary(matches(#"([a-zA-Z:_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#, in: tag).map {
+        Dictionary(matches(attribute, in: tag).map {
             ($0[1].lowercased(), $0[2...].first { !$0.isEmpty } ?? "")
         }, uniquingKeysWith: { first, _ in first })
     }
 
     /// Each match with its groups, "" for one that took no part.
-    private static func matches(_ pattern: String, in text: String) -> [[String]] {
-        guard let expression = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]) else { return [] }
+    private static func matches(_ expression: NSRegularExpression, in text: String) -> [[String]] {
         let whole = text as NSString
         return expression.matches(in: text, range: NSRange(location: 0, length: whole.length)).map { match in
             (0..<match.numberOfRanges).map { match.range(at: $0).location == NSNotFound ? "" : whole.substring(with: match.range(at: $0)) }

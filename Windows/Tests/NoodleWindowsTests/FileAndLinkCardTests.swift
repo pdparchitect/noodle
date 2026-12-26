@@ -49,6 +49,49 @@ import Testing
         #expect(asked.urls.count == 3)
     }
 
+    /// While nothing answers, as offline, a card shows bare and its page is asked for again the next time; a page whose
+    /// picture nothing answered for keeps its title meanwhile.
+    @Test func aPageNobodyAnsweredForIsAskedForAgain() async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        final class Network: @unchecked Sendable { var isUp = false, hasPictures = false }
+        let network = Network(), page = URL(string: "https://example.com/page")!
+        let previews = LinkPreviews(folder: folder) { url, _ in
+            guard network.isUp, url == page || network.hasPictures else { throw URLError(.notConnectedToInternet) }
+            return url == page ? (Data(#"<title>A page</title><meta property="og:image" content="/p.png">"#.utf8), url, "text/html")
+                : (Data("picture".utf8), url, "image/png")
+        }
+        #expect(await previews.page(page) == LinkPreviews.Page())
+        network.isUp = true
+        #expect(await previews.page(page) == LinkPreviews.Page(title: "A page"))
+        #expect(previews.kept(page) == nil)
+        network.hasPictures = true
+        #expect(await previews.page(page).picture != nil)
+        #expect(previews.kept(page)?.title == "A page")
+    }
+
+    /// An address made to be slow to trim does not hold up the conversation it is in.
+    @Test func aHostileAddressIsReadInAMoment() {
+        let start = ContinuousClock.now
+        #expect(LinkCard.url(in: "https://example.com/" + String(repeating: ")", count: 200_000), attached: [])?.absoluteString == "https://example.com/")
+        #expect(ContinuousClock.now - start < .seconds(5))
+    }
+
+    /// Thumbnails of earlier launches, which may be of files gone since, are deleted; this launch's stay.
+    @Test func earlierThumbnailsAreCleared() throws {
+        let base = try folder()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let earlier = base.appendingPathComponent("earlier", isDirectory: true), now = base.appendingPathComponent("now", isDirectory: true)
+        for folder in [earlier, now] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("picture".utf8).write(to: folder.appendingPathComponent("a.png"))
+        }
+        try Data("picture".utf8).write(to: base.appendingPathComponent("loose.png"))
+        FileThumbnail.clear(base, keeping: now)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: base.path) == ["now"])
+        #expect(FileManager.default.fileExists(atPath: now.appendingPathComponent("a.png").path))
+    }
+
     /// Windows makes the thumbnail of a picture itself; a file it has only an icon for has none.
     @Test func aFileHasTheThumbnailExplorerShows() async throws {
         let folder = try folder()

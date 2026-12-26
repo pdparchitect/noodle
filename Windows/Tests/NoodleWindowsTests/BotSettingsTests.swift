@@ -92,6 +92,8 @@ struct BotSettingsTests {
         #expect(BudgetSection.limit(tokens: " ", length: "", unit: .days) == .some(nil))
         #expect(BudgetSection.limit(tokens: "many", length: "1", unit: .days) == nil)
         #expect(BudgetSection.limit(tokens: "5", length: "0", unit: .days) == nil)
+        #expect(BudgetSection.limit(tokens: "1.000.000", length: "1.5", unit: .weeks) == nil, "Not 15 weeks")
+        #expect(BudgetSection.limit(tokens: "1.000.000", length: " 1 ", unit: .weeks) == .some(TokenLimit(tokens: 1_000_000, length: 1, unit: .weeks)))
     }
 
     /// Usage of this PC's bots: the ledger keeps what each used, one bot's alone when asked, and the chart has a column for

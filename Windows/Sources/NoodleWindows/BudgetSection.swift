@@ -65,10 +65,11 @@ import WinUI
     /// What was typed: a number of tokens over a period, or none for no limit. Nil when it is neither.
     static func limit(tokens: String, length: String, unit: TokenLimit.Unit) -> TokenLimit?? {
         func number(_ text: String) -> Int? {
-            let digits = text.filter { !$0.isWhitespace && $0 != "," && $0 != "." && $0 != "\u{00A0}" }
-            return digits.allSatisfy(\.isNumber) ? Int(digits) : nil
+            text.allSatisfy { $0.isASCII && $0.isNumber } ? Int(text) : nil
         }
-        if tokens.trimmingCharacters(in: .whitespaces).isEmpty { return .some(nil) }
+        // A large number is often written in groups; the period's length is whole, so "1.5" is not one.
+        let tokens = tokens.filter { !$0.isWhitespace && !",.'’".contains($0) }, length = length.trimmingCharacters(in: .whitespaces)
+        if tokens.isEmpty { return .some(nil) }
         guard let count = number(tokens), count > 0, let length = number(length), length > 0, length <= 1000 else { return nil }
         return TokenLimit(tokens: count, length: length, unit: unit)
     }
