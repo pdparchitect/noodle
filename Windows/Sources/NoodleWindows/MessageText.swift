@@ -141,10 +141,13 @@ enum MessageText {
         return #"<Run\#(font) Text="\#(escaped(text))"/>"#
     }
 
-    /// Text for an attribute: XML's own escapes, and a leading brace marked as text rather than a markup extension.
+    /// Text for an attribute: XML's own escapes, and a leading brace marked as text rather than a markup extension, so a
+    /// bot named `{Binding}` is shown by its name.
     static func escaped(_ text: String) -> String {
-        // XML has no way to write most control characters, and a message has no use for them.
-        let text = String(String.UnicodeScalarView(text.unicodeScalars.filter { $0.value >= 0x20 || $0 == "\t" }))
+        // XML has no way to write most control characters, U+FFFE or U+FFFF, and the parser refuses markup that holds one.
+        let text = String(String.UnicodeScalarView(text.unicodeScalars.filter {
+            ($0.value >= 0x20 && $0.value != 0xFFFE && $0.value != 0xFFFF) || $0 == "\t"
+        }))
         let escaped = text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;")
             .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
             .replacingOccurrences(of: "\t", with: "&#9;")

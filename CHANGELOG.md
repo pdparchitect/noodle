@@ -38,6 +38,7 @@ All notable changes to Noodle are documented here, following
 
 - A comment in a conversation shows the message it quotes and your own words as messages show them, with bold and links, instead of with their Markdown, such as `**`. Comments already sent show this way too.
 - On Windows, the sidebar no longer empties and shows the welcome page for a moment when this PC’s bots’ files are being changed, such as while Decline All declines several calls: it keeps what it showed and reads them again shortly after.
+- On Windows, a rare character that text can’t show (U+FFFF or U+FFFE) in a bot’s table, a bot’s or file’s name or a voice message no longer closes Noodle, which could then close again each time it opened. Noodle leaves the character out.
 
 ## [0.113.0] - 2026-12-26
 

@@ -130,7 +130,7 @@ struct PaletteItem {
                    Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         """
         let shortcut = item.shortcut.flatMap { Shortcuts.text($0) }.map {
-            #"<TextBlock Grid.Column="2" Text="\#($0)" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>"#
+            #"<TextBlock Grid.Column="2" Text="\#(MessageText.escaped($0))" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>"#
         } ?? ""
         let row = Xaml.load("""
         <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
