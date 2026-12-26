@@ -27,13 +27,16 @@ import WinUI
             Task { @MainActor in
                 guard let url = try? await file() else { return }
                 holder.children.clear()
-                // Inside a Grid, as Image has no Swift projection.
-                holder.children.append(Xaml.load("""
-                <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
-                  <Image Source="\(MessageText.escaped(url.absoluteString))" MaxHeight="240" MaxWidth="360" Stretch="Uniform"
-                         AutomationProperties.Name="\(name)"/>
-                </Grid>
-                """) as! UIElement)
+                // In a button, as Image has no Swift projection: a click, Enter or Space opens the picture in the app
+                // Windows opens pictures with, as a click on the Mac opens it in Quick Look.
+                let picture = Xaml.load("""
+                <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Padding="0" BorderThickness="0"
+                        Background="Transparent" ToolTipService.ToolTip="Open" AutomationProperties.Name="\(name)">
+                  <Image Source="\(MessageText.escaped(url.absoluteString))" MaxHeight="240" MaxWidth="360" Stretch="Uniform"/>
+                </Button>
+                """) as! Button
+                picture.click.addHandler { _, _ in MainActor.assumeIsolated { open(url) } }
+                holder.children.append(picture)
             }
             return holder
         }
