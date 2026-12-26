@@ -112,6 +112,12 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
     /// leaves the Hubs, so msiexec finds nothing of the app running; then the message loop ends.
     @MainActor private func quitForUpdate() {
         window?.quit()
+        #if NOODLE_DEV_HOOKS
+        // A quit that is slow on purpose, to test the copy the update starts again while this one still holds the workspace.
+        if let seconds = ProcessInfo.processInfo.environment["NOODLE_TEST_SLOW_QUIT"].flatMap(Double.init) {
+            Thread.sleep(forTimeInterval: seconds)
+        }
+        #endif
         PostQuitMessage(0)
     }
 
@@ -136,7 +142,7 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
         let name = "Local\\Noodle-show-" + Self.fingerprint(root.standardizedFileURL.path.lowercased())
         guard let show = CreateEventW(nil, true, false, name.wide) else { return nil }
         do {
-            return (try WorkspaceOwnerLock(root: root), show)
+            return (try lockWorkspace(root, waitingUpTo: lockWait(arguments: CommandLine.arguments)), show)
         } catch let held as WorkspaceOwnerLock.Held {
             if let owner = held.owner { AllowSetForegroundWindow(DWORD(owner)) }
             SetEvent(show)
@@ -146,6 +152,28 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
             let message = "Noodle could not open its local workspace. \(error.localizedDescription)"
             _ = MessageBoxW(nil, message.wide, "Noodle".wide, UINT(MB_OK | MB_ICONERROR))
             Foundation.exit(1)
+        }
+    }
+
+    /// How the update's command starts Noodle again, once msiexec ended; see `Updater.updateCommand`.
+    static let afterUpdate = "--after-update"
+
+    /// How long this launch waits for the workspace. The copy an update starts again may come up while the copy that quit
+    /// for the update still holds the workspace, as msiexec can refuse within a second; handing over to that one would
+    /// leave nothing running once it has quit. So that launch waits for it, for up to 30 s; any other launch hands over
+    /// at once, to the copy that is running.
+    nonisolated static func lockWait(arguments: [String]) -> TimeInterval {
+        arguments.dropFirst().contains(afterUpdate) ? 30 : 0
+    }
+
+    /// The workspace's lock, retried until `wait` has passed. After that it is held by another copy still, and this launch
+    /// hands over to it as any second launch does: a copy that takes more than 30 s to quit is taken to be running.
+    nonisolated static func lockWorkspace(_ root: URL, waitingUpTo wait: TimeInterval) throws -> WorkspaceOwnerLock {
+        let deadline = Date().addingTimeInterval(wait)
+        while true {
+            do { return try WorkspaceOwnerLock(root: root) } catch is WorkspaceOwnerLock.Held where Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.1)
+            }
         }
     }
 
