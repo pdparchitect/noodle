@@ -1,42 +1,47 @@
 # Noodle for Windows
 
-[![Windows (Alpha) arm64](https://img.shields.io/badge/Windows_%28Alpha%29-arm64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/latest/download/Noodle-windows-arm64.zip) [![Windows (Alpha) x86_64](https://img.shields.io/badge/Windows_%28Alpha%29-x86__64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/latest/download/Noodle-windows-x86_64.zip)
+[![Windows (Alpha) arm64](https://img.shields.io/badge/Windows_%28Alpha%29-arm64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/latest/download/Noodle-windows-arm64.msi) [![Windows (Alpha) x86_64](https://img.shields.io/badge/Windows_%28Alpha%29-x86__64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/latest/download/Noodle-windows-x86_64.msi)
 
-Noodle for Windows runs bots and groups on your PC using Claude Code and Codex.
+Noodle for Windows runs bots and groups on your PC, on Claude Code, Codex and other harnesses.
 Bots and groups on this PC and on joined Hubs share one sidebar.
 
 It runs on Windows 10 and 11, on arm64 or x86_64.
 
 ## Install
 
-1. Download the ZIP for your PC's processor:
-   - [arm64](https://github.com/pdparchitect/noodle/releases/latest/download/Noodle-windows-arm64.zip) for
+1. If you use Noodle from its ZIP, quit it and delete its app folder first. Your bots and conversations are kept
+   elsewhere; leave `%LOCALAPPDATA%\Noodle` as it is.
+2. Download the installer for your PC's processor:
+   - [arm64](https://github.com/pdparchitect/noodle/releases/latest/download/Noodle-windows-arm64.msi) for
      Windows on Arm, such as Snapdragon PCs and Windows running on an Apple silicon Mac.
-   - [x86_64](https://github.com/pdparchitect/noodle/releases/latest/download/Noodle-windows-x86_64.zip) for
+   - [x86_64](https://github.com/pdparchitect/noodle/releases/latest/download/Noodle-windows-x86_64.msi) for
      Intel and AMD PCs.
 
    Settings › System › About shows which one your PC is, under **System type**: "ARM-based processor" needs arm64.
    The x86_64 version also opens on Windows on Arm, but runs much slower there.
-2. Unpack it where you keep your apps, for example in `%LOCALAPPDATA%\Programs`. Keep its files
-   together.
-3. Open `NoodleWindows.exe` in the `Noodle` folder. Noodle is not signed yet, so Windows SmartScreen asks
-   first: choose **More info**, then **Run anyway**.
+3. Open it. Noodle is not signed yet, so Windows SmartScreen asks first: choose **More info**, then **Run anyway**.
+   It installs for your account only, without administrator rights.
+4. Open **Noodle** from the Start menu.
 
 Noodle needs Microsoft's Windows App Runtime 1.8. If your PC doesn't have it, Noodle says so and
-opens Microsoft's download for you. Install it and open `NoodleWindows.exe` again.
+opens Microsoft's download for you. Install it and open Noodle again.
 
-To remove Noodle, delete its app folder. The app keeps local bots and conversations in
+Noodle looks for updates once a day and asks before it installs one, then opens again by itself. To check now, or to
+turn the daily check off, open **Settings › Update**.
+
+To remove Noodle, uninstall it in Windows' own **Settings › Apps**. Your local bots and conversations stay in
 `%LOCALAPPDATA%\Noodle\Workspace`.
 
 ## Get started
 
-1. Install Claude Code, Codex or both with their own installers. Claude Code also needs
-   [Git for Windows](https://git-scm.com/downloads/win).
-2. Open Noodle. In **Settings › Harness**, choose **Sign In** beside your harness and follow the prompts.
+1. Open Noodle. In **Settings › Harness**, choose **Install** beside a harness, unless you already have it. Claude Code
+   also needs [Git for Windows](https://git-scm.com/downloads/win).
+2. Choose **Sign In** beside it and follow the prompts.
    If a bot was already waiting for sign-in, choose **Retry Bots**.
 3. Choose **New Bot**, pick its harness and describe its role. Use **New Group** to bring bots together.
 
-Local bots run while the Noodle window is open. To connect to a remote Hub, choose
+Local bots keep running when you close the window; to stop them, quit Noodle from its icon in the notification area.
+To connect to a remote Hub, choose
 **Settings › Hub › Join Hub**, paste its invitation link and choose **Join**.
 Use **Settings › Tools** to connect services. Open **More** beside Search to change the conversation
 order or import and export bots and groups. Right-click a conversation for its actions.
@@ -59,5 +64,3 @@ notification preferences and lets you reset them to the default.
 - A bot works only in its own folder, but it can read anything your Windows account can. See
   [how the sandbox works](../docs/security.md).
 - Calls, video and PDF previews, and computers and browsers for your bots are not on Windows yet.
-- Noodle doesn't update itself yet: quit Noodle from its icon in the notification area, then download the new ZIP and
-  replace the folder.

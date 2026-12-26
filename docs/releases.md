@@ -54,8 +54,8 @@ Each app also ships a signed, notarized disk image with the same basename and
 `.dmg` extension, plus a `.dmg.sha256` checksum. Open the DMG and drag the app to
 Applications. The installer uses a 660 × 400 Finder window, 160-point icons,
 16-point labels, and a Retina background with a chevron between the icons.
-Each Noodle release also ships Noodle for Windows as `Noodle-windows-arm64.zip` and
-`Noodle-windows-x86_64.zip`, each with a `.zip.sha256` file.
+Each Noodle release also ships Noodle for Windows as `Noodle-windows-arm64` and `Noodle-windows-x86_64`, each as an
+`.msi` installer and a `.zip`, with a `.sha256` file beside each.
 Versions remain in app metadata, release titles and tags. Signed update feeds
 use immutable tag URLs, such as `releases/download/vX.Y.Z/Noodle-arm64.zip`;
 the website uses `releases/latest/download/Noodle-arm64.dmg`. Generated app release
