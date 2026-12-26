@@ -736,7 +736,10 @@ struct ManagedHarnessTests {
     private(set) var snapshot: AgentRuntimeSnapshot
     private(set) var isAlive = false
     var hasInterruptedWork: Bool { false }
-    var canReceiveHeartbeat: Bool { false }
+    /// Whether it takes heartbeats while ready, and how many came.
+    var takesHeartbeats = false
+    private(set) var heartbeats = 0
+    var canReceiveHeartbeat: Bool { takesHeartbeats && snapshot.phase == .ready }
     private(set) var stops = 0
     init(_ launch: AgentRuntimeLaunch) {
         self.launch = launch
@@ -749,7 +752,7 @@ struct ManagedHarnessTests {
     func stop(completion: @escaping (Bool) -> Void) { stops += 1; isAlive = false; completion(true) }
     func notify(immediately: Bool) -> UUID { UUID() }
     func promoteNotification(_ id: UUID) {}
-    func heartbeat() {}
+    func heartbeat() { heartbeats += 1 }
     func wake() {}
     func organize() {}
 }

@@ -124,7 +124,7 @@ import WinUI
         if let bot {
             draft = bot.draft
         } else {
-            let style = BotNameStyle(rawValue: UserDefaults.standard.string(forKey: BotNameStyle.defaultsKey) ?? "") ?? .real
+            let style = Self.nameStyle
             let others = places.flatMap { $0.chats.bots }
             let made = Self.newBot(named: BotNameGenerator.random(style: style, avoiding: others.map(\.draft.name)), others: others)
             draft = made.draft
@@ -325,9 +325,14 @@ import WinUI
         }
     }
 
+    /// How new bots are named, as Settings › General chooses it.
+    static var nameStyle: BotNameStyle {
+        BotNameStyle(rawValue: UserDefaults.standard.string(forKey: BotNameStyle.defaultsKey) ?? "") ?? .real
+    }
+
     /// Another of the names the Mac gives new bots, as its Try Another Name does.
     private func anotherName() {
-        let style = BotNameStyle(rawValue: UserDefaults.standard.string(forKey: BotNameStyle.defaultsKey) ?? "") ?? .real
+        let style = Self.nameStyle
         name.text = BotNameGenerator.random(style: style, excluding: name.text, avoiding: places.flatMap { $0.chats.bots.map(\.draft.name) })
         // Another name, another face, unless a picture was chosen.
         followName(fresh: true)

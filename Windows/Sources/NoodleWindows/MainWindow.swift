@@ -98,7 +98,7 @@ import WinUI
             if self.windows[reply.chat]?.isInFront == true { return }
             self.notifier.post(reply)
             // One sound at a time: a voice message playing is not cut off.
-            if SettingsPage.playsReplySound && !VoicePlayback.isPlaying { Sound.reply() }
+            if !VoicePlayback.isPlaying { Sound.reply() }
         }
         notifier.opened = { [weak self] chat in self?.open(chat) }
         if let approvals = local.runtime?.approvals {

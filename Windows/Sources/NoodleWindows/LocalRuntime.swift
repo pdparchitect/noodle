@@ -267,6 +267,11 @@ import WinSDK
         if harnessSetup.activity[provider] == nil { harnessInstaller.byVendor.remove(provider) }
     }
 
+    /// Harnesses whose card asks for attention, or whose bots failed and can be kicked: Settings' badge on Harness.
+    var harnessesNeedingAttention: Int {
+        harnessSetup.harnessesNeedingAttention(among: (try? repository.loadAgents()) ?? [], runtime: coordinator)
+    }
+
     /// The bots of this PC that run on the harness.
     private func bots(on provider: HarnessProvider) -> [AgentRecord] {
         ((try? repository.loadAgents()) ?? []).filter { $0.harnessIdentifier == provider.rawValue && coordinator.runsHere($0.id) }

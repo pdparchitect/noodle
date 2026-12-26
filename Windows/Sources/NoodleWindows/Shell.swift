@@ -170,9 +170,43 @@ enum ArmBuild {
 
 /// Windows' own sounds.
 enum Sound {
+    private static let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SystemRoot"] ?? #"C:\Windows"#)
+        .appendingPathComponent("Media", isDirectory: true)
+    /// Windows' own files by the names Settings offers them under.
+    private static let files = [("Balloon", "Windows Balloon"), ("Calendar", "Windows Notify Calendar"), ("Chimes", "chimes"), ("Chord", "chord"),
+                                ("Ding", "Windows Ding"), ("Email", "Windows Notify Email"), ("Message Nudge", "Windows Message Nudge"),
+                                ("Notify", "Windows Notify"), ("Ring In", "Windows Ringin"), ("Tada", "tada")]
+    static let none = "None"
     /// The sound Windows plays for a new instant message, as the person set it in Sound settings.
+    static let standard = "Windows Default"
+    /// None, Windows' own choice, then those of the sounds this PC has.
+    static let choices = [none, standard] + files.filter { FileManager.default.fileExists(atPath: url($0.1).path) }.map(\.0)
+
+    private static func url(_ file: String) -> URL { folder.appendingPathComponent(file + ".wav") }
+
+    /// The sound for a bot's reply. Kept beside whether replies play one at all, which earlier versions had alone.
+    static var chosen: String {
+        get {
+            let defaults = UserDefaults.standard
+            guard defaults.object(forKey: "PlaysReplySound") as? Bool ?? true else { return none }
+            return defaults.string(forKey: "ReplySound").flatMap { choices.contains($0) ? $0 : nil } ?? standard
+        }
+        set {
+            let defaults = UserDefaults.standard
+            defaults.set(newValue != none, forKey: "PlaysReplySound")
+            if newValue != none { defaults.set(newValue, forKey: "ReplySound") }
+            defaults.synchronize()
+        }
+    }
+
     static func reply() {
-        _ = PlaySoundW("Notification.IM".wide, nil, DWORD(SND_ALIAS | SND_ASYNC | SND_NODEFAULT))
+        guard chosen != none else { return }
+        if let file = files.first(where: { $0.0 == chosen })?.1 {
+            let path = url(file).withUnsafeFileSystemRepresentation { $0.map { String(cString: $0) } } ?? url(file).path
+            _ = PlaySoundW(path.wide, nil, DWORD(SND_FILENAME | SND_ASYNC | SND_NODEFAULT))
+        } else {
+            _ = PlaySoundW("Notification.IM".wide, nil, DWORD(SND_ALIAS | SND_ASYNC | SND_NODEFAULT))
+        }
     }
 }
 
