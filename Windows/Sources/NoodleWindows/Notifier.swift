@@ -57,18 +57,30 @@ import WinSDK
         addIcon()
     }
 
+    /// Windows' Shell_NotifyIconW, which tests replace.
+    static var shell: (DWORD, inout NOTIFYICONDATAW) -> Bool = { Shell_NotifyIconW($0, &$1) == true }
+
     /// Puts the icon in the notification area: at launch, and again whenever Explorer starts again, which drops every icon.
-    fileprivate func addIcon() {
+    private func addIcon() {
         guard data.hWnd != nil else { return }
         data.uFlags = UINT(NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP)
-        guard Shell_NotifyIconW(DWORD(NIM_ADD), &data) else {
+        guard Self.shell(DWORD(NIM_ADD), &data) else {
             isShown = false
             Self.log.warning("Windows did not show the notification area icon")
             return
         }
         data.uVersion = UINT(NOTIFYICON_VERSION_4)
-        _ = Shell_NotifyIconW(DWORD(NIM_SETVERSION), &data)
+        _ = Self.shell(DWORD(NIM_SETVERSION), &data)
         isShown = true
+    }
+
+    /// The taskbar is back: after Explorer started again, which dropped the icon, but also, since Windows 10, after the
+    /// main display's scaling changed, when the icon is still there and adding it again would fail. So it is taken out
+    /// first, whatever that says, then added.
+    func taskbarCreated() {
+        guard data.hWnd != nil else { return }
+        _ = Self.shell(DWORD(NIM_DELETE), &data)
+        addIcon()
     }
 
     /// The message Explorer broadcasts once the taskbar is back, after Explorer started again.
@@ -95,7 +107,7 @@ import WinSDK
         // The app's own icon beside the words.
         data.hBalloonIcon = Self.appIcon(small: false)
         data.dwInfoFlags = DWORD(NIIF_USER | NIIF_LARGE_ICON | NIIF_RESPECT_QUIET_TIME)
-        if Shell_NotifyIconW(DWORD(NIM_MODIFY), &data) {
+        if Self.shell(DWORD(NIM_MODIFY), &data) {
             Self.log.notice("Notified about \(chat ?? "Noodle", privacy: .public)")
         } else {
             Self.log.warning("Windows did not show a notification")
@@ -105,7 +117,7 @@ import WinSDK
     /// Takes the icon out of the notification area, as the app quits.
     func remove() {
         guard isShown else { return }
-        _ = Shell_NotifyIconW(DWORD(NIM_DELETE), &data)
+        _ = Self.shell(DWORD(NIM_DELETE), &data)
         isShown = false
     }
 
@@ -250,7 +262,7 @@ private let notifierProcedure: WNDPROC = { window, message, wParam, lParam in
         return 0
     }
     if message == Notifier.taskbarCreated, message != 0 {
-        MainActor.assumeIsolated { Notifier.current?.addIcon() }
+        MainActor.assumeIsolated { Notifier.current?.taskbarCreated() }
         return 0
     }
     if message == UINT(WM_COMMAND) {

@@ -75,4 +75,34 @@ struct AppShellTests {
         #expect(IssueReport.url(.bug, area: Help.area).absoluteString
             == "https://github.com/pdparchitect/noodle/issues/new?template=bug_report.yml&area=Noodle")
     }
+
+    /// The taskbar says it is back after the main display's scaling changed too, while the icon is still there, where
+    /// adding it again fails. The icon is taken out first, so it stays shown: closing the window still keeps Noodle
+    /// running. The shell is a stand-in that holds one icon, as Windows does.
+    @MainActor @Test func theIconStaysShownWhenTheTaskbarComesBackOverIt() {
+        let shell = Notifier.shell
+        var present = false, calls: [DWORD] = []
+        Notifier.shell = { message, _ in
+            calls.append(message)
+            switch message {
+            case DWORD(NIM_ADD): if present { return false }; present = true; return true
+            case DWORD(NIM_DELETE): defer { present = false }; return present
+            default: return true
+            }
+        }
+        defer { Notifier.shell = shell }
+        let notifier = Notifier()
+        #expect(notifier.isShown)
+
+        notifier.taskbarCreated()
+        #expect(notifier.isShown)
+        #expect(calls.filter { $0 != DWORD(NIM_SETVERSION) } == [DWORD(NIM_ADD), DWORD(NIM_DELETE), DWORD(NIM_ADD)])
+
+        // After Explorer started again, which dropped the icon.
+        present = false
+        notifier.taskbarCreated()
+        #expect(notifier.isShown)
+        notifier.remove()
+        #expect(!present)
+    }
 }
