@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.39.1] - 2026-12-26
+
 ### Fixed
 
 - On the Mac, a Desktop or Shell computer that stops by itself, as when it runs out of memory, is shown as stopped and can be started again, where it stayed Running though nothing in it answered.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-26
+
 ### Added
 
 - A consent phish scenario covering a full working day. An app grant alert becomes a critical Investigation of about 30 messages, with a full case record, a threat route that a control blocks, and the containment Library item. A related alert is worked in the same case and an unrelated one gets its own Investigation. Calls are held for approval, and the Team chat, the lead's and triage's direct conversations, a forensic computer, a browser, tasks and older closed Investigations fill out the rest.

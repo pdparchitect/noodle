@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-26
+
 ### Changed
 
 - On your phone and other devices joined in Settings → Hub, each agent now has one of Noodle’s drawn faces instead of a plain symbol, the starter team included. No two share one while any is left. An agent whose icon you change on a device keeps yours, and Rook’s own windows still show its marks.
