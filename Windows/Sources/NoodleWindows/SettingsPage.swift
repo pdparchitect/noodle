@@ -57,6 +57,8 @@ import WinUI
     private var desktopHub: DesktopHubSection?
     /// Counts the pages shown, so what one page keeps up to date stops once another shows.
     private var shown = 0
+    /// Why a key could not be a shortcut, under the shortcut, until it changes.
+    private var shortcutProblems: [NoodleShortcut: String] = [:]
 
     /// Whether a new reply plays the Windows sound for an instant message.
     static var playsReplySound: Bool {
@@ -473,8 +475,10 @@ import WinUI
         }
     }
 
+    /// Each shortcut with what it does and its key, which a click lets the person change, as the Mac's Keybindings do:
+    /// Escape cancels, Backspace clears, and the arrow beside a changed one, or its menu, resets it.
     private func shortcuts() {
-        func shortcut(_ name: String, _ chord: String) {
+        func keys(_ chord: String) -> StackPanel {
             let keys = actions([])
             for key in chord.components(separatedBy: "+") {
                 let label = Xaml.load("""
@@ -486,18 +490,109 @@ import WinUI
                 """) as! Grid
                 keys.children.append(label)
             }
-            content.children.append(Self.card(name, control: keys))
+            return keys
+        }
+        func shortcut(_ name: String, _ chord: String) { content.children.append(Self.card(name, control: keys(chord))) }
+        func change(_ item: NoodleShortcut, _ apply: (inout KeyboardShortcutPreferences) throws -> Void) {
+            do {
+                try Shortcuts.change(apply)
+                shortcutProblems[item] = nil
+            } catch {
+                shortcutProblems[item] = Shortcuts.problem(error)
+            }
+            show()
         }
         heading("Conversations")
         for item in Shortcuts.offered {
-            if let value = Shortcuts.text(item) { shortcut(item.title, value) }
+            let definition = item.definition
+            let recorder = Button()
+            recorder.minWidth = 120
+            recorder.horizontalContentAlignment = .center
+            // The button from each event: one held by its own handlers would never go.
+            func showKey(_ recorder: Button?) {
+                if let text = Shortcuts.text(item) { recorder?.content = keys(text) } else { recorder?.content = "Not set" }
+            }
+            showKey(recorder)
+            try? AutomationProperties.setName(recorder, "\(item.title) shortcut, \(Shortcuts.text(item) ?? "Not set")")
+            try? ToolTipService.setToolTip(recorder, "Click, then press a shortcut. Escape cancels; Backspace clears.")
+            recorder.click.addHandler { sender, _ in
+                MainActor.assumeIsolated {
+                    Shortcuts.isRecording = true
+                    (sender as? Button)?.content = "Press a shortcut"
+                }
+            }
+            recorder.lostFocus.addHandler { sender, _ in
+                MainActor.assumeIsolated {
+                    guard Shortcuts.isRecording else { return }
+                    Shortcuts.isRecording = false
+                    showKey(sender as? Button)
+                }
+            }
+            recorder.previewKeyDown.addHandler { [weak self] sender, args in
+                MainActor.assumeIsolated {
+                    guard let self, let args, Shortcuts.isRecording else { return }
+                    let code = args.key.rawValue
+                    // Ctrl, Shift, Alt and the Windows keys alone wait for the key they go with.
+                    if [16, 17, 18, 91, 92, 160, 161, 162, 163, 164, 165].contains(code) { return }
+                    args.handled = true
+                    Shortcuts.isRecording = false
+                    switch code {
+                    case 27: showKey(sender as? Button)
+                    case 8, 46: change(item) { try $0.set(nil, for: definition) }
+                    default:
+                        guard let binding = Shortcuts.binding(for: Shortcuts.pressed(code)) else {
+                            self.shortcutProblems[item] = Shortcuts.problem(ShortcutError.invalid)
+                            return self.show()
+                        }
+                        change(item) { try $0.set(binding, for: definition) }
+                    }
+                }
+            }
+            let menu = MenuFlyout()
+            let defaultText = Shortcuts.key(for: item.defaultBinding).map { Shortcuts.text($0) } ?? ""
+            for (title, enabled, apply) in [
+                ("Reset to \(defaultText)", Shortcuts.preferences.isModified(definition), { (p: inout KeyboardShortcutPreferences) in try p.reset(definition) }),
+                ("Clear Shortcut", Shortcuts.binding(for: item) != nil, { (p: inout KeyboardShortcutPreferences) in try p.set(nil, for: definition) }),
+            ] as [(String, Bool, (inout KeyboardShortcutPreferences) throws -> Void)] {
+                let entry = MenuFlyoutItem()
+                entry.text = title
+                entry.isEnabled = enabled
+                entry.click.addHandler { _, _ in MainActor.assumeIsolated { change(item, apply) } }
+                menu.items.append(entry)
+            }
+            recorder.contextFlyout = menu
+            var controls: [FrameworkElement] = [recorder]
+            if Shortcuts.preferences.isModified(definition) {
+                let reset = Xaml.load("""
+                <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Style="{StaticResource SubtleButtonStyle}"
+                        Width="32" Height="32" Padding="0" ToolTipService.ToolTip="Reset to \(MessageText.escaped(defaultText))"
+                        AutomationProperties.Name="Reset \(MessageText.escaped(item.title)) to \(MessageText.escaped(defaultText))">
+                  <FontIcon Glyph="&#xE7A7;" FontSize="14"/>
+                </Button>
+                """) as! Button
+                reset.click.addHandler { _, _ in MainActor.assumeIsolated { change(item) { try $0.reset(definition) } } }
+                controls.insert(reset, at: 0)
+            }
+            let detail = [item.summary, shortcutProblems[item]].compactMap { $0 }.joined(separator: "\n")
+            content.children.append(Self.card(item.title, detail, control: actions(controls)))
         }
         shortcut("Settings", Shortcuts.text(Shortcuts.settings))
+        shortcut("Full Screen", "F11")
         heading("Writing messages")
         shortcut("Send", "Enter")
         shortcut("New line", "Shift+Enter")
         shortcut("Send immediately", "Ctrl+Enter")
         shortcut("Complete an @ name", "Tab or Enter")
+        footer.visibility = .visible
+        let restore = button("Restore Defaults") { [weak self] in
+            Shortcuts.isRecording = false
+            try? Shortcuts.change { $0.resetAll() }
+            self?.shortcutProblems = [:]
+            self?.show()
+        }
+        restore.isEnabled = !Shortcuts.preferences.isDefault
+        try? Grid.setColumn(restore, 1)
+        footer.children.append(restore)
     }
 
     private func companions() {

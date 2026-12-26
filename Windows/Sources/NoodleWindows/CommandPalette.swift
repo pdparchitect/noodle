@@ -104,7 +104,7 @@ struct PaletteItem {
         <TextBlock Text="\(MessageText.escaped(item.detail))" TextTrimming="CharacterEllipsis" MaxLines="1"
                    Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         """
-        let shortcut = item.shortcut.flatMap(Shortcuts.text).map {
+        let shortcut = item.shortcut.flatMap { Shortcuts.text($0) }.map {
             #"<TextBlock Grid.Column="2" Text="\#($0)" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>"#
         } ?? ""
         let row = Xaml.load("""

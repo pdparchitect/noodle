@@ -139,14 +139,7 @@ import WinUI
             root.previewKeyDown.addHandler { [weak self] _, args in
                 MainActor.assumeIsolated {
                     guard let self, let args else { return }
-                    let key = Shortcuts.pressed(args.key.rawValue)
-                    if key == Shortcuts.settings {
-                        args.handled = true
-                        return self.showSettings()
-                    }
-                    guard let shortcut = Shortcuts.shortcut(for: key) else { return }
-                    args.handled = true
-                    self.perform(shortcut)
+                    if self.handle(Shortcuts.pressed(args.key.rawValue), in: nil) { args.handled = true }
                 }
             }
             (Xaml.find(root, "SidebarHeader") as Grid).visibility = .visible
@@ -166,6 +159,8 @@ import WinUI
             createMenu.opening.addHandler { [weak self] _, _ in
                 MainActor.assumeIsolated {
                     guard let self, let newGroup = self.createMenu.items.getAt(1) as? MenuFlyoutItem else { return }
+                    (self.createMenu.items.getAt(0) as? MenuFlyoutItem)?.keyboardAcceleratorTextOverride = Shortcuts.text(.newBot) ?? ""
+                    newGroup.keyboardAcceleratorTextOverride = Shortcuts.text(.newGroup) ?? ""
                     newGroup.isEnabled = GroupEditor.canStart(in: self.places)
                 }
             }
@@ -372,6 +367,33 @@ import WinUI
     }
 
     // MARK: Menu, shortcuts and pages
+
+    /// A key pressed in this window or in a conversation's own, as the Mac's menus take their shortcuts in any window:
+    /// F11 shows the window full screen, Stop stops the conversation in front, and the rest act here. Says whether it
+    /// was a shortcut.
+    private func handle(_ key: Shortcuts.Key, in opened: ConversationWindow?) -> Bool {
+        guard !Shortcuts.isRecording else { return false }
+        if key == Shortcuts.fullScreen {
+            Self.toggleFullScreen(opened?.window ?? window)
+            return true
+        }
+        let shortcut = Shortcuts.shortcut(for: key)
+        guard key == Shortcuts.settings || shortcut != nil else { return false }
+        if let opened, shortcut == .stopBot {
+            opened.pane.stopBot()
+            return true
+        }
+        if opened != nil { open(nil) }
+        if let shortcut { perform(shortcut) } else { showSettings() }
+        return true
+    }
+
+    /// Full screen, or back to the window as it was.
+    static func toggleFullScreen(_ window: Window) {
+        guard let appWindow = window.appWindow else { return }
+        let full = appWindow.presenter?.kind == .fullScreen
+        try? appWindow.setPresenter(full ? .overlapped : .fullScreen)
+    }
 
     private func perform(_ shortcut: NoodleShortcut) {
         switch shortcut {
@@ -1008,6 +1030,7 @@ import WinUI
             self.open(id)
         }
         opened.closed = { [weak self] in self?.windows[id] = nil }
+        opened.onKey = { [weak self, weak opened] key in self?.handle(key, in: opened) ?? false }
         windows[id] = opened
         // Shown first, so the list it draws is measured and opens at its newest message.
         opened.activate(floating: floating)

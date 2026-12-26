@@ -1,4 +1,5 @@
 import Foundation
+import NoodleCore
 import ProductIdentity
 import Testing
 import WinSDK
@@ -43,6 +44,45 @@ struct AppShellTests {
         #expect(PaletteItem.results(items, for: ">").map(\.title) == ["New Bot", "Pin"])
         #expect(PaletteItem.results(items, for: "#").map(\.title) == ["Team"])
         #expect(PaletteItem.results(items, for: "@bob").map(\.title) == ["Bob"])
+    }
+
+    /// Settings changes a shortcut as the Mac's Keybindings do, through NoodleCore's preferences kept under the Mac's
+    /// name: the new key acts and shows, the old one no longer does, a key another shortcut has or one without Ctrl or
+    /// Alt is refused with why, and Restore Defaults brings every key back.
+    @MainActor @Test func shortcutsCanBeChangedAndRestored() throws {
+        let kept = Shortcuts.preferences
+        defer { try? Shortcuts.change { $0 = kept } }
+        try Shortcuts.change { $0.resetAll() }
+        let ctrlJ = Shortcuts.Key(code: 0x4A, control: true, shift: false, alt: false)
+        let ctrlK = Shortcuts.Key(code: 0x4B, control: true, shift: false, alt: false)
+        let binding = try #require(Shortcuts.binding(for: ctrlJ))
+        #expect(binding == KeyBinding("j"))
+        #expect(Shortcuts.binding(for: .init(code: 0x70, control: true, shift: false, alt: false)) == nil)
+
+        try Shortcuts.change { try $0.set(binding, for: NoodleShortcut.commandPalette.definition) }
+
+        #expect(Shortcuts.shortcut(for: ctrlJ) == .commandPalette)
+        #expect(Shortcuts.shortcut(for: ctrlK) == nil)
+        #expect(Shortcuts.text(.commandPalette) == "Ctrl+J")
+        #expect(UserDefaults.standard.data(forKey: Shortcuts.defaultsKey) != nil)
+        #expect(throws: ShortcutError.self) {
+            try Shortcuts.change { try $0.set(KeyBinding("n"), for: NoodleShortcut.commandPalette.definition) }
+        }
+        do {
+            try Shortcuts.change { try $0.set(Shortcuts.binding(for: .init(code: 0x4A, control: false, shift: true, alt: false)),
+                                               for: NoodleShortcut.commandPalette.definition) }
+            Issue.record("Shift+J was taken")
+        } catch {
+            #expect(Shortcuts.problem(error) == "Use Ctrl or Alt with a key.")
+        }
+        try Shortcuts.change { try $0.set(nil, for: NoodleShortcut.stopBot.definition) }
+        #expect(Shortcuts.text(.stopBot) == nil)
+
+        try Shortcuts.change { $0.resetAll() }
+
+        #expect(Shortcuts.shortcut(for: ctrlK) == .commandPalette)
+        #expect(Shortcuts.text(.stopBot) == "Ctrl+.")
+        #expect(UserDefaults.standard.data(forKey: Shortcuts.defaultsKey) == nil)
     }
 
     /// The window comes back where it was and as big, maximized if it was, and one closed minimized as it was before.

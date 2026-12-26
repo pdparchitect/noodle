@@ -493,7 +493,18 @@ import WinUI
         let duration: ComboBox = Xaml.find(dialog, "Duration"), note: TextBox = Xaml.find(dialog, "Note")
         for hours in LinkOwnerAway.hours { duration.items.append(hours == 1 ? "1 hour" : "\(hours) hours") }
         duration.selectedIndex = 0
-        while await Dialog.show(dialog) == .primary {
+        // Ctrl+Enter sets it from the note, as Command-Return does on the Mac; Enter starts a new line.
+        var submitted = false
+        note.previewKeyDown.addHandler { _, args in
+            MainActor.assumeIsolated {
+                guard let args, args.key.rawValue == 0x0D, Shortcuts.pressed(0x0D).control else { return }
+                args.handled = true
+                submitted = true
+                try? dialog.hide()
+            }
+        }
+        while await Dialog.show(dialog) == .primary || submitted {
+            submitted = false
             let hours = LinkOwnerAway.hours[max(0, Int(duration.selectedIndex))]
             let away = LinkOwnerAway(until: Date().addingTimeInterval(TimeInterval(hours * 3600)),
                                      note: note.text.trimmingCharacters(in: .whitespacesAndNewlines))
