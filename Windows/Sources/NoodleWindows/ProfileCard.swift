@@ -246,6 +246,33 @@ import WinUI
         }
     }
 
+    /// What the command palette offers for the conversation `id`, as the Mac's: edit it and change its background, then
+    /// delete it, which asks first.
+    func commands(for id: String) -> (edit: [PaletteItem], delete: PaletteItem?) {
+        guard let subject = find(id), !subject.thread.isArchived else { return ([], nil) }
+        let chats = subject.actions, name = subject.thread.name
+        var edit: [PaletteItem] = [], delete: PaletteItem?
+        switch subject.thread {
+        case .group(let group):
+            edit.append(.command("Edit Group…", glyph: "\u{E70F}", on: name) { [self] in
+                Task { @MainActor in _ = await GroupEditor.run(group, in: [CreationPlace(name: chats.keptOn, chats: chats)], over: root, pickPicture: pickPicture) }
+            })
+            delete = .command("Delete Group", glyph: "\u{E74D}", on: name) { [self] in Task { @MainActor in await self.delete(group, on: chats) } }
+        case .bot(let bot):
+            guard bot.owner == nil else { break }
+            edit.append(.command("Edit Bot…", glyph: "\u{E70F}", on: name) { [self] in
+                Task { @MainActor in _ = await BotEditor.run(bot, in: [CreationPlace(name: chats.keptOn, chats: chats)], over: root, pickPicture: pickPicture) }
+            })
+            delete = .command("Delete Bot", glyph: "\u{E74D}", on: name) { [self] in Task { @MainActor in await self.delete(bot, on: chats) } }
+        }
+        if let work {
+            edit.append(.command("Change Background…", glyph: "\u{E91B}", on: name) { [pickPicture] in
+                Task { @MainActor in await work.changeBackground(for: subject, pickPicture: pickPicture) }
+            })
+        }
+        return (edit, delete)
+    }
+
     // MARK: Acting
 
     /// Kick from a conversation's pause bar: the bot of the conversation `id`, or the member of its group, that waits.

@@ -15,6 +15,36 @@ struct AppShellTests {
         return placement
     }
 
+    /// Ctrl+K opens the command palette, as Command-K does on the Mac. It lists the sidebar's bots and groups, the most
+    /// recent first and each once, but not its held calls, tasks or found messages; with words typed, NoodleCore's ranking
+    /// orders them and the commands, and a prefix narrows them, > to commands, @ to bots and # to groups.
+    @MainActor @Test func theCommandPaletteListsConversationsThenCommands() {
+        #expect(Shortcuts.shortcut(for: .init(code: 0x4B, control: true, shift: false, alt: false)) == .commandPalette)
+        func row(_ id: String, _ title: String, _ age: Double, group: Bool = false) -> ChatRow {
+            ChatRow(id: id, title: title, lastActivity: Date(timeIntervalSince1970: 1000 - age),
+                    picture: group ? .group(UUID()) : .person(title), isUnread: false, isWorking: false, isPinned: false,
+                    isArchived: false, isOwned: true, tip: "About \(title)\nWorking")
+        }
+        var opened: [String] = []
+        let sections = [ChatSection(title: "Pinned", rows: [row("ada", "Ada", 50)]),
+                        ChatSection(title: "Approvals", rows: [row("approval/1", "Run tests", 0)]),
+                        ChatSection(title: "Tasks", rows: [row("task/1", "Ship", 0)]),
+                        ChatSection(title: "Bots", rows: [row("team", "Team", 10, group: true), row("ada", "Ada", 50), row("bob", "Bob", 90)])]
+        let conversations = PaletteItem.conversations(in: sections) { opened.append($0) }
+        #expect(conversations.map(\.id) == ["team", "ada", "bob"])
+        #expect(conversations.map(\.kind) == [.group, .bot, .bot])
+        #expect(conversations[1].detail == "About Ada")
+        conversations[1].run()
+        #expect(opened == ["ada"])
+
+        let items = conversations + [.command("New Bot", glyph: "", shortcut: .newBot) {}, .command("Pin", glyph: "", on: "Ada") {}]
+        #expect(PaletteItem.results(items, for: "").map(\.title) == ["Team", "Ada", "Bob"])
+        #expect(PaletteItem.results(items, for: "ada").map(\.title) == ["Ada", "Pin"])
+        #expect(PaletteItem.results(items, for: ">").map(\.title) == ["New Bot", "Pin"])
+        #expect(PaletteItem.results(items, for: "#").map(\.title) == ["Team"])
+        #expect(PaletteItem.results(items, for: "@bob").map(\.title) == ["Bob"])
+    }
+
     /// The window comes back where it was and as big, maximized if it was, and one closed minimized as it was before.
     @Test func theWindowComesBackWhereItWas() throws {
         let normal = WindowPlacement.saved(placement(100, 80, 1300, 900, show: SW_SHOWNORMAL))

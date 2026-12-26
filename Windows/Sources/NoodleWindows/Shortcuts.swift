@@ -6,7 +6,7 @@ import WinSDK
 /// for Option, plus Settings on Ctrl+, as Windows apps have it.
 enum Shortcuts {
     /// The shortcuts this app acts on, in the order its menu and Settings list them.
-    static let offered: [NoodleShortcut] = [.newBot, .newGroup, .searchConversations, .showTasks, .showUsage, .stopBot]
+    static let offered: [NoodleShortcut] = [.newBot, .newGroup, .searchConversations, .commandPalette, .showTasks, .showUsage, .stopBot]
 
     struct Key: Equatable {
         let code: Int32

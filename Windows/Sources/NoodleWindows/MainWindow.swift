@@ -391,11 +391,68 @@ import WinUI
             if let tasks, page === tasks.root { return tasks.focusSearch() }
             navigation.isPaneOpen = true
             _ = try? search.focus(.keyboard)
+        case .commandPalette:
+            Task { @MainActor in await CommandPaletteDialog.show(paletteItems, over: root) }
         case .showTasks: showTasks()
         case .showUsage: showUsage()
         case .stopBot: if page == nil { conversation.stopBot() }
         default: break
         }
+    }
+
+    /// Every bot and group, the most recent first, then the commands of the Create button, the sidebar's menus and the
+    /// conversation's, acting on the one on screen, as the Mac's palette lists them.
+    private var paletteItems: [PaletteItem] {
+        var items = PaletteItem.conversations(in: source.sections) { [weak self] id in
+            guard let self else { return }
+            self.open(id)
+            _ = try? (Xaml.find(self.conversation.root, "Composer") as TextBox).focus(.programmatic)
+        }
+        if !places.isEmpty {
+            items.append(.command("New Bot", glyph: "\u{E8FA}", shortcut: .newBot) { [weak self] in self?.perform(.newBot) })
+        }
+        if GroupEditor.canStart(in: places) {
+            items.append(.command("New Group", glyph: "\u{E716}", shortcut: .newGroup) { [weak self] in self?.perform(.newGroup) })
+        }
+        items.append(.command("Search Conversations", glyph: "\u{E721}", shortcut: .searchConversations) { [weak self] in
+            self?.perform(.searchConversations)
+        })
+        if let id = selection, let row = source.sections.flatMap(\.rows).first(where: { $0.id == id }), let chat = source.chat(id) {
+            let name = row.title, source = source
+            func act(_ work: @escaping @MainActor () async throws -> Void) {
+                Task { @MainActor [root] in
+                    do { try await work() } catch { await Dialog.tell("That didn’t work", error.localizedDescription, over: root) }
+                }
+            }
+            items.append(.command("Open in New Window", glyph: "\u{E8A7}", on: name) { [weak self] in self?.openWindow(id) })
+            items.append(.command("Float on Top", glyph: "\u{E7C4}", on: name) { [weak self] in self?.openWindow(id, floating: true) })
+            items.append(.command(row.isPinned ? "Unpin" : "Pin", glyph: row.isPinned ? "\u{E77A}" : "\u{E718}", on: name) {
+                act { try await source.setPinned(!row.isPinned, id) }
+            })
+            let commands = (DesktopSource.isLocal(id) ? localCard : card)?.commands(for: id)
+            items += commands?.edit ?? []
+            if chat.canStop {
+                items.append(.command("Stop", glyph: "\u{E71A}", on: name, shortcut: .stopBot) { act { try await source.stop(id) } })
+            }
+            if row.isOwned {
+                let noun = if case .group = row.picture { "Group" } else { "Bot" }
+                items.append(.command("Archive " + noun, glyph: "\u{E7B8}", on: name) { act { try await source.setArchived(true, id) } })
+                if let delete = commands?.delete { items.append(delete) }
+            }
+        }
+        if tasks != nil {
+            items.append(.command("Tasks", glyph: "\u{E9D5}", shortcut: .showTasks) { [weak self] in self?.showTasks() })
+        }
+        if hubs?.hasHubs == true {
+            items.append(.command("Usage", glyph: "\u{E9D2}", shortcut: .showUsage) { [weak self] in self?.showUsage() })
+        }
+        for away in awayItems where away.isEnabled {
+            items.append(.command(away.title, glyph: work?.ownerAway == nil ? "\u{E708}" : "\u{E77B}", run: away.action))
+        }
+        if settings != nil {
+            items.append(.command("Settings…", glyph: "\u{E713}") { [weak self] in self?.showSettings() })
+        }
+        return items
     }
 
     /// Where a new bot or group can be made: this PC, then each joined Hub.

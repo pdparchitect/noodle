@@ -12,6 +12,7 @@ All notable changes to Noodle are documented here, following
 - On Windows, closing the window keeps Noodle and its bots running in the notification area, as a Mac app keeps running without its window; the first time, a notification says so. Right-click Noodle’s icon there for Open Noodle, Set Away… or I’m Back, and Quit Noodle, which stops the bots as closing the window used to.
 - On Windows, Set Away… works without a Hub, as on the Mac: it tells this PC’s bots when you’ll be back, as well as the bots on joined Hubs.
 - On Windows, comments show as messages do, as on the Mac: the message a comment quotes and the comment itself with their bold and links, while text quoted from a file shows as written, line by line. Comments in conversations with this PC’s bots show as comments too, instead of as files.
+- On Windows, Ctrl+K opens the command palette, as Command-K does on the Mac: type to switch to a bot or group, or to run a command, such as New Bot, Pin, Edit Bot…, Stop, Archive Bot or Set Away…, with the commands acting on the conversation on screen. Start with > for commands, @ for bots or # for groups.
 - On Windows, the main window comes back where it was, at the same size, or maximized.
 - On Windows, a conversation in its own window shows the bot’s or group’s profile from its name, and has Show in Main Window, as on the Mac.
 - On Windows, Noodle keeps a log in Noodle.log under AppData\Local\Noodle\Logs, with the two before it. Help › Open Logs Folder shows it.
