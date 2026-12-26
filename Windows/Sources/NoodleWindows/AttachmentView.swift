@@ -1,18 +1,24 @@
 import Foundation
 import HubWire
 import NoodleCore
+import NoodlePatch
 import WinSDK
 import WinUI
 
-/// A message's attachments under its words: pictures shown, web links that open in the browser, and other files as a
-/// chip with their name and size that opens them. A file that could run is shown in its folder instead, as Noodle
+/// A message's attachments under its words: pictures shown, web links that open in the browser, and other files as a card
+/// with their name and size, and their thumbnail where there is one, that opens them; a patch or a Markdown document
+/// opens in Noodle's own viewer. A file that could run is shown in its folder instead, as Noodle
 /// Terminal does, since a bot or another device may have sent it.
 @MainActor enum AttachmentView {
-    /// `file` gives the attachment's local copy, fetching it first if need be.
-    static func element(_ attachment: ShownAttachment, file: @escaping () async throws -> URL) -> FrameworkElement {
+    /// `file` gives the attachment's local copy, fetching it first if need be, and `thumbnail` its picture without that.
+    /// `chat` is the conversation it is in.
+    static func element(_ attachment: ShownAttachment, in chat: String, file: @escaping () async throws -> URL,
+                        thumbnail: @escaping () async -> URL?) -> FrameworkElement {
         if let note = attachment.annotation { return annotation(note) }
         if let url = attachment.url {
             if attachment.detail != nil || attachment.image != nil { return card(url, attachment) }
+            // A shared web page looks like one a message links to.
+            if let page = MessageLink.publicWebURL(from: url, preservingFragment: true) { return LinkCard.element(page) }
             return link(url, title: attachment.title)
         }
         if let voice = attachment.voice { return voiceMessage(attachment.id, voice, file: file) }
@@ -41,27 +47,53 @@ import WinUI
             }
             return holder
         }
-        let chip = Xaml.load("""
-        <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" HorizontalAlignment="Left"
-                AutomationProperties.Name="\(name)">
-          <StackPanel Orientation="Horizontal" Spacing="8">
-            <FontIcon Glyph="&#xE8A5;" FontSize="16"/>
-            <TextBlock Text="\(name)" TextTrimming="CharacterEllipsis" MaxWidth="320"/>
-            <TextBlock Text="\(ByteCountFormatter.string(fromByteCount: Int64(attachment.byteCount), countStyle: .file))"
-                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+        let size = ByteCountFormatter.string(fromByteCount: Int64(attachment.byteCount), countStyle: .file)
+        let isPatch = FileViewer.isPatch(attachment)
+        let card = Xaml.load("""
+        <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                HorizontalAlignment="Left" Padding="0" CornerRadius="8" AutomationProperties.Name="\(name)">
+          <StackPanel>
+            <Grid x:Name="Thumbnail" Width="320" Height="180" Visibility="Collapsed" Background="{ThemeResource SubtleFillColorSecondaryBrush}"/>
+            <StackPanel Orientation="Horizontal" Spacing="10" Padding="12,8">
+              <FontIcon Glyph="\(isPatch ? "&#xE8AB;" : "&#xE8A5;")" FontSize="16"/>
+              <StackPanel>
+                <TextBlock x:Name="Name" Text="\(name)" TextTrimming="CharacterEllipsis" MaxWidth="260"/>
+                <TextBlock x:Name="Detail" Text="\(size)" Style="{StaticResource CaptionTextBlockStyle}"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+              </StackPanel>
+            </StackPanel>
           </StackPanel>
         </Button>
         """) as! Button
-        // The chip from the event: a weak reference to its Swift wrapper is gone once this returns.
-        chip.click.addHandler { sender, _ in
-            guard let chip = sender as? Button else { return }
-            chip.isEnabled = false
+        // The card from the event: a weak reference to its Swift wrapper is gone once this returns.
+        card.click.addHandler { sender, _ in
+            guard let card = sender as? Button else { return }
+            card.isEnabled = false
             Task { @MainActor in
-                defer { chip.isEnabled = true }
-                if let url = try? await file() { open(url) }
+                defer { card.isEnabled = true }
+                guard let url = try? await file() else { return }
+                if !FileViewer.show(attachment, file: url, in: chat) { open(url) }
             }
         }
-        return chip
+        Task { @MainActor in
+            if isPatch {
+                // What it changes, once it is here; a Hub's is fetched when it is opened.
+                guard DesktopSource.isLocal(chat), let url = try? await file(), let patch = await PatchCache.patch(at: url) else { return }
+                (Xaml.find(card, "Name") as TextBlock).text = patch.title(filename: attachment.filename)
+                (Xaml.find(card, "Detail") as TextBlock).text = patch.totals
+                return
+            }
+            // In a Grid, as Image has no Swift projection.
+            guard let picture = await thumbnail(), let image = (try? XamlReader.load("""
+            <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+              <Image Stretch="Uniform" Source="\(MessageText.escaped(picture.absoluteString))"/>
+            </Grid>
+            """)) as? Grid else { return }
+            let holder: Grid = Xaml.find(card, "Thumbnail")
+            holder.children.append(image)
+            holder.visibility = .visible
+        }
+        return card
     }
 
     /// A voice message as the Mac's player shows it: Play, its levels across the recording and how long it is. A click on
@@ -209,7 +241,7 @@ import WinUI
     }
 
     /// Opens a document with its app, or shows a file that could run selected in Explorer.
-    private static func open(_ file: URL) {
+    static func open(_ file: URL) {
         let path = file.withUnsafeFileSystemRepresentation { $0.map { String(cString: $0) } } ?? file.path
         if (try? DownloadedAttachment.canOpen(file)) == true {
             _ = ShellExecuteW(nil, "open".wide, path.wide, nil, nil, SW_SHOWNORMAL)
@@ -221,11 +253,15 @@ import WinUI
 
 /// A card's picture, written once to a file named after its contents, since XAML loads pictures from files.
 enum CardPicture {
-    static func file(for data: Data) -> URL? {
+    static func name(for data: Data) -> String {
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325
         for byte in data { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
+        return String(hash, radix: 16)
+    }
+
+    static func file(for data: Data) -> URL? {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("NoodleCards", isDirectory: true)
-        let file = folder.appendingPathComponent(String(hash, radix: 16))
+        let file = folder.appendingPathComponent(name(for: data))
         if FileManager.default.fileExists(atPath: file.path) { return file }
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

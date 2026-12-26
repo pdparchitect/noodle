@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import SwiftUI
 
 /// A Markdown document laid out to read, scrolling, with its text selectable.
@@ -142,3 +143,4 @@ private extension MarkdownDocument.Table.Alignment {
         }
     }
 }
+#endif
