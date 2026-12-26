@@ -14,6 +14,7 @@ All notable changes to Noodle are documented here, following
 - On Windows, the main window comes back where it was, at the same size, or maximized.
 - On Windows, a conversation in its own window shows the bot’s or group’s profile from its name, and has Show in Main Window, as on the Mac.
 - On Windows, Noodle keeps a log in Noodle.log under AppData\Local\Noodle\Logs, with the two before it. Help › Open Logs Folder shows it.
+- On Windows, the sidebar’s “…” menu has Help, as the Mac’s Help menu: Noodle Help, License, Report a Bug, Request a Feature, Open Logs Folder and About Noodle, which shows the version.
 
 ## [0.113.0] - 2026-12-26
 

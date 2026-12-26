@@ -459,6 +459,14 @@ import WinUI
             add("Import…") { Task { @MainActor in await work.importExport(on: runtime, pickFolder: pickFolder) } }
             add("Export…") { Task { @MainActor in await work.showExport(on: runtime, pickFolder: pickFolder) } }
         }
+        // Help last, as a Windows app's menus end with it.
+        menu.items.append(MenuFlyoutSeparator())
+        let help = MenuFlyoutSubItem()
+        help.text = "Help"
+        for item in Help.items(over: root) {
+            if let item { add(item.title, in: help, item.action) } else { help.items.append(MenuFlyoutSeparator()) }
+        }
+        menu.items.append(help)
     }
 
     private func showTasks(focusing task: Foundation.UUID? = nil) {

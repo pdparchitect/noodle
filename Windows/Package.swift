@@ -54,7 +54,7 @@ let package = Package(
             ],
             path: "Sources/NoodleWindows",
             swiftSettings: [.swiftLanguageMode(.v5)],
-            linkerSettings: [.linkedLibrary("ws2_32"), .linkedLibrary("winmm"), .linkedLibrary("crypt32")]
+            linkerSettings: [.linkedLibrary("ws2_32"), .linkedLibrary("winmm"), .linkedLibrary("crypt32"), .linkedLibrary("version")]
         ),
         // Keep the GUI entry point out of the test DLL.
         .executableTarget(

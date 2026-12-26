@@ -59,4 +59,20 @@ struct AppShellTests {
         for name in names { #expect(try FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(name).path)[.size] as? Int ?? 0 <= 200) }
     }
 
+    /// About Noodle reads the version and copyright from the program's resources, as Windows' own Properties shows them.
+    @Test func aboutReadsTheProgramsVersionResource() throws {
+        let system = ProcessInfo.processInfo.environment["SystemRoot"] ?? #"C:\Windows"#
+        let kernel = system + #"\System32\kernel32.dll"#
+        let version = try #require(Help.versionValue("ProductVersion", of: kernel))
+        #expect(version.hasPrefix("10.0."))
+        #expect(Help.versionValue("LegalCopyright", of: kernel)?.contains("Microsoft") == true)
+        #expect(Help.versionValue("NoSuchValue", of: kernel) == nil)
+        #expect(Help.versionValue("ProductVersion", of: system + #"\no-such-program.exe"#) == nil)
+    }
+
+    /// Report a Bug and Request a Feature open the project's issue forms with Noodle chosen, as the Mac's Help menu does.
+    @Test func helpOpensTheIssueFormsForNoodle() {
+        #expect(IssueReport.url(.bug, area: Help.area).absoluteString
+            == "https://github.com/pdparchitect/noodle/issues/new?template=bug_report.yml&area=Noodle")
+    }
 }
