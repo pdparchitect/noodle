@@ -36,4 +36,27 @@ struct AppShellTests {
         #expect(WindowPlacement.placement([0, 0, 800, 600]) == nil)
     }
 
+    /// The log carries on in Noodle.log across launches and starts again past its limit, keeping the files before it,
+    /// the oldest going.
+    @Test func theLogRollsOverKeepingTheFilesBefore() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(Foundation.UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let line = String(repeating: "x", count: 60)
+        var log: LogFile? = LogFile(folder: folder, limit: 200, kept: 2)
+        log?.write("first")
+        log = nil
+        // Another launch adds to what the last one wrote.
+        log = LogFile(folder: folder, limit: 200, kept: 2)
+        log?.write("second")
+        let text = { (name: String) in (try? String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)) ?? "" }
+        #expect(text("Noodle.log").contains("first") && text("Noodle.log").contains("second"))
+        for index in 1...12 { log?.write("\(index) \(line)") }
+        log = nil
+        let names = Set(try FileManager.default.contentsOfDirectory(atPath: folder.path))
+        #expect(names == ["Noodle.log", "Noodle.1.log", "Noodle.2.log"])
+        #expect(text("Noodle.log").contains("12 \(line)"))
+        #expect(!text("Noodle.log").contains("first") && !text("Noodle.1.log").contains("first") && !text("Noodle.2.log").contains("first"))
+        for name in names { #expect(try FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(name).path)[.size] as? Int ?? 0 <= 200) }
+    }
+
 }

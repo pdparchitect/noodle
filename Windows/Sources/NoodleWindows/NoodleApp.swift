@@ -19,6 +19,8 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
     /// Starts XAML on this thread the way The Browser Company's SwiftApplication does, rather than through
     /// Application.Start, and then runs a message loop that also serves Foundation's RunLoop and the main queue.
     package static func main() {
+        // First, so all the app logs is kept.
+        MainActor.assumeIsolated { LogFile.start() }
         // Before anything starts a harness, as a check of its sign-in.
         HiddenConsole.attach()
         do { try prepareProfile() } catch {

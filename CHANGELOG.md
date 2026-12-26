@@ -13,6 +13,7 @@ All notable changes to Noodle are documented here, following
 - On Windows, Set Away… works without a Hub, as on the Mac: it tells this PC’s bots when you’ll be back, as well as the bots on joined Hubs.
 - On Windows, the main window comes back where it was, at the same size, or maximized.
 - On Windows, a conversation in its own window shows the bot’s or group’s profile from its name, and has Show in Main Window, as on the Mac.
+- On Windows, Noodle keeps a log in Noodle.log under AppData\Local\Noodle\Logs, with the two before it. Help › Open Logs Folder shows it.
 
 ## [0.113.0] - 2026-12-26
 
