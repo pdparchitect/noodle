@@ -6,6 +6,10 @@
 
 - Bots’ statuses reach the Mac and iPhone with when they were set, so each device can show how old one is.
 
+### Changed
+
+- On Linux, live views of computers are encoded with OpenH264 Video Codec provided by Cisco Systems, Inc., which ncomputerd downloads from Cisco the first time someone watches, instead of the openh264 the system installs. `openh264: false` in `ncomputerd.yaml` keeps it from downloading or using it, which turns live views off.
+
 ## [0.16.0] - 2026-12-26
 
 ### Changed

@@ -7,7 +7,13 @@
 /// An H.264 encoder for a desktop's pictures, through openh264: screen content, real time, a key frame only when asked.
 typedef struct nc_h264 nc_h264;
 
-/// `width` and `height` are even. Returns NULL when openh264 cannot make one.
+/// Loads Cisco's openh264 from `path`. Returns 0, -1 when it is not a library with openh264's functions, or -2 when it
+/// is another release than the headers this is built with.
+int nc_h264_load(const char *path);
+/// Whether openh264 is loaded, so encoders can open.
+int nc_h264_loaded(void);
+
+/// `width` and `height` are even. Returns NULL when openh264 is not loaded or cannot make one.
 nc_h264 *nc_h264_open(int width, int height, int fps, int bit_rate);
 void nc_h264_close(nc_h264 *encoder);
 void nc_h264_set_bit_rate(nc_h264 *encoder, int bit_rate);

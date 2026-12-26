@@ -134,7 +134,7 @@ import XCTest
     /// meanwhile, as for a Desktop.
     func testWindowsIsShownLiveFromItsScreen() async throws {
         let host = StandInWindows()
-        let computers = try LinuxComputers(data: data, windows: host)
+        let computers = try LinuxComputers(data: data, windows: host, openH264: try ciscosOpenH264())
         let made = try await create(computers)
         try await waitUntil { host.isInstalling }
         host.finish()

@@ -147,7 +147,7 @@ import XCTest
     /// A person watching a Desktop sees it live, as H.264 from its surface, and has it to themselves until they
     /// close the view; a bot's card of it is a picture.
     func testADesktopIsShownLiveAndItsCardIsAPicture() async throws {
-        let computers = try LinuxComputers(data: data, containers: StandInContainers())
+        let computers = try LinuxComputers(data: data, containers: StandInContainers(), openH264: try ciscosOpenH264())
         let made = try await create(computers, template: "desktop")
         XCTAssertEqual(made.hasWebDisplay, true)
         var start = ComputerRequest(.start, computerID: made.id)
@@ -273,7 +273,7 @@ import XCTest
     /// A person watching has the computer to themselves, as on the Mac: bots cannot stop it, are not nudged to stop
     /// it, and their shells idle meanwhile stay open.
     func testWhileAPersonWatchesBotsLeaveTheComputerAlone() async throws {
-        let computers = try LinuxComputers(data: data, containers: StandInContainers())
+        let computers = try LinuxComputers(data: data, containers: StandInContainers(), openH264: try ciscosOpenH264())
         var clock = Date()
         computers.now = { clock }
         let made = try await create(computers)
@@ -377,7 +377,7 @@ import XCTest
     /// A computer with no desktop is shown live as the bot's terminal, drawn as the Mac draws it, and what the person
     /// types goes to it.
     func testAShellIsShownLiveAsTheBotsTerminal() async throws {
-        let computers = try LinuxComputers(data: data, containers: StandInContainers())
+        let computers = try LinuxComputers(data: data, containers: StandInContainers(), openH264: try ciscosOpenH264())
         let made = try await create(computers)
         XCTAssertEqual(made.hasWebDisplay, false)
         var start = ComputerRequest(.start, computerID: made.id)

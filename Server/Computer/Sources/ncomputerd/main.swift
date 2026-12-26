@@ -23,6 +23,7 @@ struct Options {
     var socket: URL
     var data: URL
     var clients: [String]
+    var openH264: Bool
 
     init(_ arguments: [String]) throws {
         var rest = arguments[...]
@@ -43,6 +44,7 @@ struct Options {
         socket = configuration.socket
         data = configuration.data
         self.clients = clients.isEmpty ? configuration.clients : clients
+        openH264 = configuration.openH264
     }
 }
 
@@ -80,7 +82,8 @@ do {
         let machines = runtime.appendingPathComponent("ncomputerd-vms", isDirectory: true)
         let screens = runtime.appendingPathComponent("ncomputerd-screens", isDirectory: true)
         return try LinuxComputers(data: options.data, windows: QEMUWindows(data: options.data, screens: screens),
-                                  containers: CloudHypervisorContainers(data: options.data, runtime: machines, networking: networking))
+                                  containers: CloudHypervisorContainers(data: options.data, runtime: machines, networking: networking),
+                                  openH264: OpenH264(data: options.data, allowed: options.openH264))
     }
 } catch {
     fail("cannot keep computers in \(options.data.path): \(error.localizedDescription)")

@@ -1,8 +1,37 @@
 #include "CSurfaceEncoding.h"
+#include <dlfcn.h>
 #include <stdlib.h>
 #include <string.h>
 #include <turbojpeg.h>
+// openh264's own headers, of the release ncomputerd downloads (openh264/wels).
 #include <wels/codec_api.h>
+#include <wels/codec_ver.h>
+
+// Cisco's library, loaded at run time rather than linked: Cisco's patent licence covers only its own build,
+// downloaded to the machine that uses it. A library loaded once stays loaded.
+static int (*create_encoder)(ISVCEncoder **);
+static void (*destroy_encoder)(ISVCEncoder *);
+
+int nc_h264_load(const char *path) {
+    void *library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (!library) return -1;
+    int (*create)(ISVCEncoder **) = (int (*)(ISVCEncoder **))dlsym(library, "WelsCreateSVCEncoder");
+    void (*destroy)(ISVCEncoder *) = (void (*)(ISVCEncoder *))dlsym(library, "WelsDestroySVCEncoder");
+    void (*version)(OpenH264Version *) = (void (*)(OpenH264Version *))dlsym(library, "WelsGetCodecVersionEx");
+    if (!create || !destroy || !version) { dlclose(library); return -1; }
+    // Its structures are those of the headers it is built with, so only that release will do.
+    OpenH264Version found;
+    version(&found);
+    if (found.uMajor != OPENH264_MAJOR || found.uMinor != OPENH264_MINOR || found.uRevision != OPENH264_REVISION) {
+        dlclose(library);
+        return -2;
+    }
+    create_encoder = create;
+    destroy_encoder = destroy;
+    return 0;
+}
+
+int nc_h264_loaded(void) { return create_encoder != NULL; }
 
 struct nc_h264 {
     ISVCEncoder *encoder;
@@ -13,13 +42,13 @@ struct nc_h264 {
 };
 
 nc_h264 *nc_h264_open(int width, int height, int fps, int bit_rate) {
-    if (width <= 0 || height <= 0 || width % 2 || height % 2) return NULL;
+    if (!create_encoder || width <= 0 || height <= 0 || width % 2 || height % 2) return NULL;
     nc_h264 *self = calloc(1, sizeof(nc_h264));
     if (!self) return NULL;
     self->width = width;
     self->height = height;
     self->planes = malloc((size_t)width * height * 3 / 2);
-    if (!self->planes || WelsCreateSVCEncoder(&self->encoder) != 0 || !self->encoder) { nc_h264_close(self); return NULL; }
+    if (!self->planes || create_encoder(&self->encoder) != 0 || !self->encoder) { nc_h264_close(self); return NULL; }
     SEncParamExt param;
     memset(&param, 0, sizeof(param));
     (*self->encoder)->GetDefaultParams(self->encoder, &param);
@@ -63,7 +92,7 @@ void nc_h264_close(nc_h264 *self) {
     if (!self) return;
     if (self->encoder) {
         (*self->encoder)->Uninitialize(self->encoder);
-        WelsDestroySVCEncoder(self->encoder);
+        destroy_encoder(self->encoder);
     }
     free(self->planes);
     free(self->output);

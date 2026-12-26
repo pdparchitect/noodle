@@ -16,7 +16,56 @@ final class SurfaceEncodingTests: XCTestCase {
         XCTAssertTrue(split.keyFrame)
     }
 
-    func testItEncodesADesktopsPictureAndOnlyWhatChangesAfterwards() throws {
+    @MainActor func testOpenH264TurnedOffIsNeitherDownloadedNorUsed() async throws {
+        let data = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: data) }
+        let codec = OpenH264(data: data, allowed: false,
+                             download: .init(url: data.appendingPathComponent("nowhere.bz2"), sha256: String(repeating: "0", count: 64)))
+        do {
+            try await codec.ready()
+            XCTFail("Turned off, it is not ready")
+        } catch {
+            XCTAssertEqual(error.localizedDescription,
+                           "Live views are off on this machine: ncomputerd.yaml has openh264: false, which keeps ncomputerd from downloading and using Cisco's OpenH264.")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: codec.file.path))
+    }
+
+    /// Only the file whose checksum Cisco publishes is kept: anything else is thrown away and never loaded.
+    @MainActor func testADownloadThatIsNotCiscosIsThrownAway() async throws {
+        let data = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: data) }
+        let impostor = data.appendingPathComponent("libopenh264.so")
+        try Data("not Cisco's".utf8).write(to: impostor)
+        let packed = Process()
+        packed.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        packed.arguments = ["bzip2", "-k", impostor.path]
+        try packed.run()
+        packed.waitUntilExit()
+        XCTAssertEqual(packed.terminationStatus, 0)
+        let codec = OpenH264(data: data, allowed: true,
+                             download: .init(url: data.appendingPathComponent("libopenh264.so.bz2"), sha256: String(repeating: "0", count: 64)))
+        do {
+            try await codec.fetch()
+            XCTFail("A file that is not Cisco's is refused")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "The OpenH264 download did not match the checksum Cisco publishes, so ncomputerd did not use it.")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: codec.file.path))
+    }
+
+    @MainActor func testAFileThatIsNotTheLibraryIsNotLoaded() throws {
+        let junk = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".so")
+        try Data("junk".utf8).write(to: junk)
+        defer { try? FileManager.default.removeItem(at: junk) }
+        XCTAssertThrowsError(try OpenH264.load(junk)) {
+            XCTAssertEqual($0.localizedDescription, "ncomputerd could not load Cisco's OpenH264 from \(junk.path).")
+        }
+    }
+
+    @MainActor func testItEncodesADesktopsPictureAndOnlyWhatChangesAfterwards() throws {
+        _ = try ciscosOpenH264()
         let width = 320, height = 200
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         for y in 0..<height { for x in 0..<width { pixels[(y * width + x) * 4] = UInt8(x % 256); pixels[(y * width + x) * 4 + 1] = UInt8(y) } }
@@ -115,5 +164,17 @@ final class SurfaceEncodingTests: XCTestCase {
         XCTAssertEqual(lit(column: 5, row: 0), 0)
         XCTAssertEqual(lit(column: 0, row: 1), 0)
         XCTAssertEqual(Array(picture.pixels[0..<4]), [0, 0, 0, 0], "Black behind")
+    }
+}
+
+extension XCTestCase {
+    /// Live views' codec, loaded from Cisco's own build as ncomputerd downloads it, named by NCOMPUTERD_OPENH264: CI
+    /// fetches it before the tests, which never reach the network themselves. Without it, what needs it is skipped.
+    @MainActor func ciscosOpenH264() throws -> OpenH264 {
+        guard let path = ProcessInfo.processInfo.environment["NCOMPUTERD_OPENH264"] else {
+            throw XCTSkip("Set NCOMPUTERD_OPENH264 to Cisco's libopenh264 \(OpenH264.version) to encode.")
+        }
+        try OpenH264.load(URL(fileURLWithPath: path))
+        return OpenH264(data: FileManager.default.temporaryDirectory, allowed: true, download: nil)
     }
 }

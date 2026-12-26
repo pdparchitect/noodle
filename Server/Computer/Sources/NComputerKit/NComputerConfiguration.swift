@@ -3,19 +3,22 @@ import Foundation
 import TrustedFiles
 import Yams
 
-/// What ncomputerd.yaml says: where ncomputerd keeps its computers, where its clients reach it, and which accounts
-/// they may be. ncomputerd and ncomputerctl read the same file, so ncomputerctl finds ncomputerd wherever it puts
+/// What ncomputerd.yaml says: where ncomputerd keeps its computers, where its clients reach it, which accounts
+/// they may be, and whether it may download and use Cisco's OpenH264 for live views. ncomputerd and ncomputerctl read the same file, so ncomputerctl finds ncomputerd wherever it puts
 /// itself. What the file leaves out is where the account keeps it (`NComputerPlaces`); command-line options win over
 /// both.
 public struct NComputerConfiguration: Equatable, Sendable {
     public var data: URL
     public var socket: URL
     public var clients: [String]
+    /// Cisco's licence has whoever runs OpenH264 able to turn it off; without it there are no live views.
+    public var openH264: Bool
 
     public init(yaml: String, defaults: NComputerPlaces) throws {
         data = defaults.data
         socket = defaults.socket
         clients = ["noodled"]
+        openH264 = true
         func fail(_ message: String) -> ComputerError { ComputerError("ncomputerd.yaml: \(message)") }
         let node: Node?
         do { node = try Yams.compose(yaml: yaml) } catch { throw fail("it is not YAML: \(error.localizedDescription)") }
@@ -36,6 +39,9 @@ public struct NComputerConfiguration: Equatable, Sendable {
                     throw fail("clients: expected a list of accounts, as [noodled].")
                 }
                 clients = names
+            case "openh264":
+                guard let on = value.bool else { throw fail("openh264: expected true or false.") }
+                openH264 = on
             case let other: throw fail("ncomputerd has no setting \(other).")
             }
         }

@@ -459,9 +459,9 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Install build dependencies, Noodle QUIC for the server's link, bubblewrap for its bots, and for ncomputerd openh264 and libjpeg-turbo for live views and what Containerization unpacks images with
+      - name: Install build dependencies, Noodle QUIC for the server's link, bubblewrap for its bots, and for ncomputerd libjpeg-turbo for previews, bzip2 for Cisco's OpenH264 and what Containerization unpacks images with
         run: |
-          apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev curl ca-certificates cmake build-essential perl git bubblewrap libopenh264-dev libturbojpeg0-dev libarchive-dev libbz2-dev liblzma-dev libssl-dev
+          apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev curl ca-certificates cmake build-essential perl git bubblewrap bzip2 libturbojpeg0-dev libarchive-dev libbz2-dev liblzma-dev libssl-dev
           cmake -P scripts/build-msquic.cmake
       - name: Test live views' wire on Linux
         run: swift test --package-path Shared/Surface --scratch-path .build/linux-surface --force-resolved-versions
@@ -475,7 +475,15 @@ jobs:
         run: swift test --package-path Computer/Core --scratch-path .build/linux-computer-core --force-resolved-versions
       - name: Test Linux computers' images and disks, which ncomputerd shares with Noodle Computer, on Linux
         run: swift test --package-path Computer/Containers --scratch-path .build/linux-computer-containers --force-resolved-versions
-      - name: Test ncomputerd, Noodle Computer on Linux
+      - name: Fetch Cisco's OpenH264 as ncomputerd does, with the checksum it pins, for its encoding test
+        run: |
+          case "$(uname -m)" in aarch64) build=linux-arm64 ;; x86_64) build=linux64 ;; esac
+          url="$(grep -o "https://ciscobinary.openh264.org/libopenh264-[0-9.]*-$build\.[0-9]*\.so\.bz2" Server/Computer/Sources/NComputerKit/SurfaceEncoding.swift)"
+          sum="$(grep -A1 -F "$url" Server/Computer/Sources/NComputerKit/SurfaceEncoding.swift | grep -o '[0-9a-f]\{64\}')"
+          curl -fsSL "$url" | bzip2 -dc > "$RUNNER_TEMP/libopenh264.so"
+          echo "$sum  $RUNNER_TEMP/libopenh264.so" | sha256sum -c
+          echo "NCOMPUTERD_OPENH264=$RUNNER_TEMP/libopenh264.so" >> "$GITHUB_ENV"
+      - name: Test ncomputerd, Noodle Server Computer on Linux
         run: swift test --package-path Server/Computer --scratch-path .build/linux-computer-linux --force-resolved-versions
       - name: Test Noodle Server
         run: swift test --package-path Server --scratch-path .build/linux-server --force-resolved-versions

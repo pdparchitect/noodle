@@ -1,6 +1,7 @@
 import CSurfaceEncoding
 import ComputerBridge
 import ComputerContainers
+import Crypto
 import Foundation
 
 /// One encoded picture as viewers take it, and as Noodle Computer's encoder gives it on the Mac: the parameter sets
@@ -38,6 +39,93 @@ struct H264Frame: Equatable {
             }
         }
         if !keyFrame { parameterSets = [] }
+    }
+}
+
+/// Cisco's OpenH264, which every live view is encoded with. Cisco's patent licence covers only its own build,
+/// downloaded by itself to the machine that uses it, and has whoever runs it able to turn it off: so ncomputerd fetches
+/// Cisco's file the first time someone watches, checks it against the checksum Cisco publishes beside it, and loads
+/// it, and `openh264: false` in ncomputerd.yaml keeps it from doing either. The headers it is built with
+/// (CSurfaceEncoding/openh264) are of the same release, which loading checks.
+@MainActor public final class OpenH264 {
+    /// What Cisco's licence has every program that uses it say.
+    public static let notice = "OpenH264 Video Codec provided by Cisco Systems, Inc."
+    static let version = "2.7.0"
+
+    public struct Download: Sendable {
+        public var url: URL
+        public var sha256: String
+        public init(url: URL, sha256: String) { self.url = url; self.sha256 = sha256 }
+    }
+
+    /// Cisco's build for this machine, with the SHA-256 Cisco publishes for it; nil where Cisco offers none.
+    public nonisolated static let cisco: Download? = {
+        #if arch(arm64)
+        return Download(url: URL(string: "https://ciscobinary.openh264.org/libopenh264-2.7.0-linux-arm64.8.so.bz2")!,
+                        sha256: "9ac664b0154fd0868491c2a904397b8a05779874c0603b8b1f16ad15de1ffd82")
+        #elseif arch(x86_64)
+        return Download(url: URL(string: "https://ciscobinary.openh264.org/libopenh264-2.7.0-linux64.8.so.bz2")!,
+                        sha256: "1522f873a482923c5ec018a4415e1866898197528828c50f90fd300c94620df3")
+        #else
+        return nil
+        #endif
+    }()
+
+    /// Where it is kept once downloaded: in ncomputerd's `Runtime` folder.
+    let file: URL
+    let allowed: Bool
+    let download: Download?
+    private var fetching: Task<Void, Error>?
+
+    public init(data: URL, allowed: Bool, download: Download? = OpenH264.cisco) {
+        file = data.appendingPathComponent("Runtime", isDirectory: true).appendingPathComponent("libopenh264-\(Self.version).so")
+        self.allowed = allowed
+        self.download = download
+    }
+
+    /// Ready to encode: loaded, after downloading it the first time. A second viewer meanwhile waits for the same
+    /// download.
+    func ready() async throws {
+        guard allowed else {
+            throw ComputerBridgeError("Live views are off on this machine: ncomputerd.yaml has openh264: false, which keeps ncomputerd from downloading and using Cisco's OpenH264.")
+        }
+        if nc_h264_loaded() != 0 { return }
+        if !FileManager.default.fileExists(atPath: file.path) {
+            if let fetching {
+                try await fetching.value
+            } else {
+                let task = Task { try await self.fetch() }
+                fetching = task
+                defer { fetching = nil }
+                try await task.value
+            }
+        }
+        try Self.load(file)
+        print("ncomputerd: live views use \(Self.notice)")
+    }
+
+    /// Cisco's file, kept only when it is the one whose checksum Cisco publishes.
+    func fetch() async throws {
+        guard let download else { throw ComputerBridgeError("Cisco offers no OpenH264 for this kind of machine, so ncomputerd cannot show live views.") }
+        let folder = file.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let packed = folder.appendingPathComponent(file.lastPathComponent + ".bz2.part")
+        defer { try? FileManager.default.removeItem(at: packed) }
+        print("ncomputerd: downloading Cisco's OpenH264 \(Self.version) for live views")
+        try await QEMUWindows.run("curl", ["-fsSL", "-o", packed.path, download.url.absoluteString])
+        let library = try await QEMUWindows.output("bzip2", ["-dc", packed.path])
+        guard SHA256.hash(data: library).map({ String(format: "%02x", $0) }).joined() == download.sha256 else {
+            throw ComputerBridgeError("The OpenH264 download did not match the checksum Cisco publishes, so ncomputerd did not use it.")
+        }
+        try library.write(to: file, options: .atomic)
+    }
+
+    static func load(_ file: URL) throws {
+        switch nc_h264_load(file.path) {
+        case 0: return
+        case -2: throw ComputerBridgeError("\(file.path) is not Cisco's OpenH264 \(version), which ncomputerd is built for.")
+        default: throw ComputerBridgeError("ncomputerd could not load Cisco's OpenH264 from \(file.path).")
+        }
     }
 }
 

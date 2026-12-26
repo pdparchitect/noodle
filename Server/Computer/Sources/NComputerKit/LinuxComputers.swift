@@ -46,8 +46,13 @@ import SurfaceWire
     /// noodled does, or that a client running as ncomputerd's own account puts there itself.
     public let transfers: URL
 
-    public init(data: URL, windows: (any WindowsHost)? = nil, containers: (any ContainerHost)? = nil, transfers: URL? = nil) throws {
+    /// What live views are encoded with; nil where ncomputerd shows none, as for ncomputerctl.
+    private let openH264: OpenH264?
+
+    public init(data: URL, windows: (any WindowsHost)? = nil, containers: (any ContainerHost)? = nil, transfers: URL? = nil,
+                openH264: OpenH264? = nil) throws {
         library = try ComputerLibrary(root: data)
+        self.openH264 = openH264
         self.transfers = transfers ?? data.appendingPathComponent("Transfers", isDirectory: true)
         try FileManager.default.createDirectory(at: self.transfers, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         secrets = .files(in: data.appendingPathComponent("Secrets", isDirectory: true))
@@ -657,6 +662,8 @@ import SurfaceWire
     /// What a person watching a running computer sees: its screen if it has one, else the terminal its card shows,
     /// another of the bot's, or a new one, as on the Mac. A terminal does not outlive a restart.
     private func surface(of computer: Computer, run: any ComputerRun, owner: String, request: ComputerRequest) async throws -> DesktopStreamer {
+        guard let openH264 else { throw ComputerBridgeError("This program shows no live views.") }
+        try await openH264.ready()
         let id = computer.id
         if computer.kind == .windows {
             // Its screen, from the machine's display; Noodle Computer on a Mac shows it only in its own window.

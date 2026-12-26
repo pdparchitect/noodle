@@ -40,6 +40,16 @@ final class NComputerConfigurationTests: XCTestCase {
         }
     }
 
+    /// Cisco's licence has whoever runs OpenH264 able to turn it off; it is on unless the file says otherwise.
+    func testTheFileCanTurnOpenH264Off() throws {
+        XCTAssertTrue(try NComputerConfiguration(yaml: "", defaults: ada).openH264)
+        XCTAssertFalse(try NComputerConfiguration(yaml: "openh264: false\n", defaults: ada).openH264)
+        XCTAssertTrue(try NComputerConfiguration(yaml: "openh264: true\n", defaults: ada).openH264)
+        XCTAssertThrowsError(try NComputerConfiguration(yaml: "openh264: off-ish\n", defaults: ada)) {
+            XCTAssertEqual($0.localizedDescription, "ncomputerd.yaml: openh264: expected true or false.")
+        }
+    }
+
     /// Each finds the file where the account says, as they find their places.
     func testTheAccountSaysWhereTheFileIs() {
         XCTAssertEqual(NComputerPlaces(account: "ncomputerd", user: 973, home: "/var/lib/ncomputerd", environment: [:]).configuration.path,

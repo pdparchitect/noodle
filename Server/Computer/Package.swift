@@ -28,9 +28,11 @@ let package = Package(
     targets: [
         /// What Swift cannot call itself, as prctl.
         .target(name: "CNComputer"),
-        /// H.264 for live views and JPEG for previews, through openh264 (BSD) and libjpeg-turbo, as the system
-        /// installs them: openh264 and libjpeg-turbo, or libopenh264-dev and libturbojpeg0-dev.
-        .target(name: "CSurfaceEncoding", linkerSettings: [.linkedLibrary("openh264"), .linkedLibrary("turbojpeg")]),
+        /// H.264 for live views and JPEG for previews. H.264 is Cisco's openh264, loaded at run time once ncomputerd
+        /// has downloaded it (OpenH264), with its headers kept here; JPEG is libjpeg-turbo, as the system installs it:
+        /// libjpeg-turbo or libturbojpeg0-dev.
+        .target(name: "CSurfaceEncoding", cSettings: [.headerSearchPath("openh264")],
+                linkerSettings: [.linkedLibrary("dl"), .linkedLibrary("turbojpeg")]),
         .target(name: "NComputerKit", dependencies: [
             .product(name: "Yams", package: "Yams"),
             .product(name: "TrustedFiles", package: "TrustedFiles"),
