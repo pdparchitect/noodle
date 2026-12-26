@@ -9,10 +9,10 @@ enum BotAvatar {
         switch picture {
         case .bot(let id, let symbol, let colour, let image):
             if let image, let file = imageFile(image, for: id) {
-                return Xaml.load("""
+                return Xaml.words("""
                 <PersonPicture xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                                Width="\(size)" Height="\(size)" DisplayName="\(MessageText.escaped(name))" ProfilePicture="\(MessageText.escaped(file.absoluteString))"/>
-                """) as! FrameworkElement
+                """) ?? badge(glyph: glyph(symbol), colour: colour, size: size)
             }
             return badge(glyph: glyph(symbol), colour: colour, size: size)
         case .group(let id):
@@ -47,10 +47,10 @@ enum BotAvatar {
     }
 
     private static func initials(_ name: String, size: Double) -> FrameworkElement {
-        Xaml.load("""
+        Xaml.words("""
         <PersonPicture xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                        Width="\(size)" Height="\(size)" DisplayName="\(MessageText.escaped(name))"/>
-        """) as! FrameworkElement
+        """) ?? PersonPicture()
     }
 
     /// The Mac's IconPalette: SwiftUI's blue and cyan, purple and pink, orange and yellow, mint and teal, indigo and

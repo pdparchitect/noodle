@@ -19,29 +19,29 @@ import WinUI
         let name = MessageText.escaped(attachment.filename)
         if attachment.mediaType.hasPrefix("image/") {
             // Its name until the picture is here, then the picture.
-            let holder = Xaml.load("""
+            guard let holder: Grid = Xaml.words("""
             <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" HorizontalAlignment="Left">
               <TextBlock Text="\(name)" Style="{StaticResource CaptionTextBlockStyle}"
                          Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
             </Grid>
-            """) as! Grid
+            """) else { return MessageText.plain(attachment.filename) }
             Task { @MainActor in
                 guard let url = try? await file() else { return }
-                holder.children.clear()
                 // In a button, as Image has no Swift projection: a click, Enter or Space opens the picture in the app
                 // Windows opens pictures with, as a click on the Mac opens it in Quick Look.
-                let picture = Xaml.load("""
+                guard let picture: Button = Xaml.words("""
                 <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Padding="0" BorderThickness="0"
                         Background="Transparent" ToolTipService.ToolTip="Open" AutomationProperties.Name="\(name)">
                   <Image Source="\(MessageText.escaped(url.absoluteString))" MaxHeight="240" MaxWidth="360" Stretch="Uniform"/>
                 </Button>
-                """) as! Button
+                """) else { return }
                 picture.click.addHandler { _, _ in MainActor.assumeIsolated { open(url) } }
+                holder.children.clear()
                 holder.children.append(picture)
             }
             return holder
         }
-        let chip = Xaml.load("""
+        guard let chip: Button = Xaml.words("""
         <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" HorizontalAlignment="Left"
                 AutomationProperties.Name="\(name)">
           <StackPanel Orientation="Horizontal" Spacing="8">
@@ -51,7 +51,7 @@ import WinUI
                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
           </StackPanel>
         </Button>
-        """) as! Button
+        """) else { return MessageText.plain(attachment.filename) }
         // The chip from the event: a weak reference to its Swift wrapper is gone once this returns.
         chip.click.addHandler { sender, _ in
             guard let chip = sender as? Button else { return }
@@ -78,7 +78,7 @@ import WinUI
         let seconds = voice.duration.isFinite ? max(0, Int(voice.duration.rounded())) : 0
         let time = "\(seconds / 60):" + (seconds % 60 < 10 ? "0" : "") + "\(seconds % 60)"
         let transcript = voice.transcript.map(MessageText.escaped) ?? "No transcript was made for this voice message."
-        let element = Xaml.load("""
+        guard let element: Grid = Xaml.words("""
         <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
               xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" HorizontalAlignment="Left" Padding="4,2,10,2" CornerRadius="16"
               ColumnSpacing="4" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
@@ -107,7 +107,7 @@ import WinUI
             </Button.Flyout>
           </Button>
         </Grid>
-        """) as! Grid
+        """) else { return MessageText.plain(voice.transcript ?? "Voice message") }
         let play: Button = Xaml.find(element, "Play"), icon: FontIcon = Xaml.find(element, "PlayIcon")
         func show(playing: Bool) {
             icon.glyph = playing ? "\u{E769}" : "\u{E768}"
@@ -141,17 +141,17 @@ import WinUI
         let words = MessageText.escaped(title ?? url.absoluteString)
         let inline = opens ? #"<Hyperlink NavigateUri="\#(MessageText.escaped(url.absoluteString))"><Run Text="\#(words)"/></Hyperlink>"#
                            : #"<Run Text="\#(words)"/>"#
-        return Xaml.load("""
+        return Xaml.words("""
         <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
           <RichTextBlock IsTextSelectionEnabled="True"><Paragraph>\(inline)</Paragraph></RichTextBlock>
         </Grid>
-        """) as! FrameworkElement
+        """) ?? MessageText.plain(title ?? url.absoluteString)
     }
 
     /// A comment on another file of the conversation: which file, the words it is about, marked as the Mac marks them, and
     /// the comment. A quoted message and the comment are drawn as messages are; text quoted from a file is shown as written.
     private static func annotation(_ note: ShownAttachment.Annotation) -> FrameworkElement {
-        (try? XamlReader.load(annotationMarkup(note))) as? FrameworkElement ?? MessageText.element(note.comment)
+        Xaml.words(annotationMarkup(note)) ?? MessageText.element(note.comment)
     }
 
     static func annotationMarkup(_ note: ShownAttachment.Annotation) -> String {
@@ -190,7 +190,7 @@ import WinUI
         let detail = attachment.detail.map {
             #"<TextBlock Text="\#(MessageText.escaped($0))" TextWrapping="Wrap" MaxWidth="280" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>"#
         } ?? ""
-        let card = Xaml.load("""
+        guard let card: Grid = Xaml.words("""
         <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" HorizontalAlignment="Left" Padding="10" CornerRadius="8"
               Background="{ThemeResource SubtleFillColorSecondaryBrush}">
           <StackPanel Orientation="Horizontal" Spacing="10">
@@ -201,7 +201,7 @@ import WinUI
             </StackPanel>
           </StackPanel>
         </Grid>
-        """) as! Grid
+        """) else { return MessageText.plain(attachment.title ?? url.absoluteString) }
         if ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
             card.tapped.addHandler { _, _ in Browser.open(url) }
         }

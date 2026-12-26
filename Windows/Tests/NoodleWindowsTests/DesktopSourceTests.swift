@@ -104,6 +104,20 @@ struct DesktopSourceTests {
         #expect(MessageText.escaped("\u{FFFF}{a}") == "{}{a}")
     }
 
+    /// The markup of a table, a comment and a message. WinUI's own parser needs a window, so this looks for the character.
+    @Test(arguments: ["\u{FFFE}", "\u{FFFF}", "\u{0}", "\u{1B}"]) func markupOfABotsWordsLeavesOut(character: String) throws {
+        let words = "**a\(character)b** & <c>"
+        let tables = MessageSegment.split("| Name\(character) | Note |\n| --- | --- |\n| \(words) | 1 |").compactMap {
+            if case .table(let table) = $0 { table } else { nil }
+        }
+        let markups = [TableView.markup(try #require(tables.first), rows: 1), MessageText.markup(words),
+                       AttachmentView.annotationMarkup(.init(source: words, quote: words, comment: words, message: nil))]
+        for markup in markups {
+            #expect(markup.contains("ab"))
+            #expect(!markup.unicodeScalars.contains(character.unicodeScalars.first!))
+        }
+    }
+
     /// New Bot's Harness list says where the bot runs, as the Mac's harness chooser: This PC's harnesses, then each
     /// joined Hub's under its name, a Hub lending none left out. The chosen row gives the place the bot is made in.
     @Test func harnessChoicesListThisPCThenEachHubAndSayWhereTheBotRuns() {

@@ -11,7 +11,7 @@ enum MessageText {
     static func element(_ body: String, mentions: [ShownMention] = [],
                         open: (@MainActor (ShownMention, FrameworkElement) -> Void)? = nil) -> FrameworkElement {
         var found: [ShownMention] = []
-        if let element = (try? XamlReader.load(markup(body, mentions: mentions, found: &found))) as? FrameworkElement {
+        if let element: FrameworkElement = Xaml.words(markup(body, mentions: mentions, found: &found)) {
             if let open {
                 for (index, mention) in found.enumerated() {
                     // The words held strongly: a weak reference to their Swift wrapper is gone once this returns.
@@ -22,7 +22,11 @@ enum MessageText {
             }
             return element
         }
-        // Markup WinUI would not read: the words as written, rather than a crash.
+        return plain(body)
+    }
+
+    /// Words as written, for markup WinUI would not read.
+    static func plain(_ body: String) -> FrameworkElement {
         let text = TextBlock()
         text.text = body
         text.textWrapping = .wrap

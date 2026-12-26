@@ -49,7 +49,8 @@ import WinUI
         func show(all: Bool) {
             holder.children.clear()
             let rows = all || !table.folds ? table.rows.count : MessageTable.foldedRowCount
-            holder.children.append(Xaml.load(markup(table, rows: rows)) as! UIElement)
+            let grid: FrameworkElement? = Xaml.words(markup(table, rows: rows))
+            holder.children.append(grid ?? MessageText.plain(table.csv))
             if rows < table.rows.count {
                 let more = Button()
                 more.content = "Show All \(table.rows.count) Rows"
@@ -79,7 +80,7 @@ import WinUI
         return holder
     }
 
-    private static func markup(_ table: MessageTable, rows count: Int) -> String {
+    static func markup(_ table: MessageTable, rows count: Int) -> String {
         let columns = table.header.count
         var cells = ""
         for (column, title) in table.header.enumerated() {
