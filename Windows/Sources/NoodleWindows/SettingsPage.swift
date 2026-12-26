@@ -662,13 +662,19 @@ import WinUI
             }
             for entry in entries.sorted(by: { $0.connection.draft.name.localizedStandardCompare($1.connection.draft.name) == .orderedAscending }) {
                 let (connection, owner, place) = entry
-                let status = connection.problem ?? (connection.signedIn ? "Signed in" : "Not signed in")
+                // The Mac's words for where it stands, with why it needs attention on a line of its own.
+                let status = connection.problem != nil ? "Needs attention" : connection.signedIn ? "Connected" : "Sign-in required"
                 let assignments = connection.botIDs.count
                 let usage = assignments == 1 ? "1 bot" : "\(assignments) bots"
-                let detail = [joined.isEmpty ? nil : place, status, usage].compactMap { $0 }.joined(separator: " · ")
+                let detail = [[joined.isEmpty ? nil : place, status, usage].compactMap { $0 }.joined(separator: " · "), connection.problem]
+                    .compactMap { $0 }.joined(separator: "\n")
                 var commands: [Command] = [
                     ("Edit…", { [weak self] in
                         await self?.work.editConnection(connection, on: owner)
+                        if self?.page == .tools { self?.show() }
+                    }),
+                    ("Bots…", { [weak self] in
+                        await self?.work.showAssignments(connection, on: owner)
                         if self?.page == .tools { self?.show() }
                     }),
                     ("Delete…", { [weak self] in
@@ -682,6 +688,14 @@ import WinUI
                     if self?.page == .tools { self?.show() }
                 }
                 var controls: [FrameworkElement] = []
+                if let local = owner as? LocalRuntime, local.offersSignOut(connection) {
+                    commands.insert(("Sign Out", { [weak self] in
+                        let problem = await local.signOut(connection)
+                        guard let self else { return }
+                        if let problem { await Dialog.tell("Signed Out", problem, over: self.over) }
+                        if self.page == .tools { self.show() }
+                    }), at: 0)
+                }
                 if connection.signedIn { commands.insert((login, signIn), at: 0) }
                 else { controls.append(button(login, signIn)) }
                 controls.append(menu("Manage \(connection.draft.name)", commands))
@@ -690,7 +704,7 @@ import WinUI
             if loading > 0 {
                 list.children.append(Self.text("Checking connections…"))
             } else if entries.isEmpty {
-                list.children.append(Self.card("No connections yet", "Add a tool, then choose which bots can use it from their profiles.", icon: "E90F"))
+                list.children.append(Self.card("No connections yet", "Add a tool, then choose which bots can use it.", icon: "E90F"))
             }
             for error in errors { list.children.append(Self.text(error)) }
         }

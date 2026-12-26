@@ -326,6 +326,29 @@ import WinUI
 
     // MARK: A bot's tools and sharing
 
+    /// The bots that can use a tool, each switched on or off at once, as the Mac's Settings › Tools chooses them.
+    func showAssignments(_ connection: LinkConnection, on chats: any ToolActions) async {
+        let dialog = dialog("Bots for \(connection.draft.name)", close: "Done", content: "")
+        let body: StackPanel = Xaml.find(dialog, "Body")
+        let bots = chats.bots.filter { $0.archivedAt == nil && $0.owner == nil }
+            .sorted { $0.draft.name.localizedStandardCompare($1.draft.name) == .orderedAscending }
+        if bots.isEmpty { body.children.insertAt(0, text("No bots yet.", secondary: true)) }
+        for (index, bot) in bots.enumerated() {
+            let box = CheckBox()
+            box.content = bot.draft.name
+            box.isChecked = connection.botIDs.contains(bot.id)
+            let set = { [weak dialog] (assigned: Bool) in
+                Task { @MainActor in
+                    do { try await chats.setAssigned(assigned, .connection, connection.id, for: bot) } catch { if let dialog { self.fail(dialog, error) } }
+                }
+            }
+            box.checked.addHandler { _, _ in MainActor.assumeIsolated { set(true) } }
+            box.unchecked.addHandler { _, _ in MainActor.assumeIsolated { set(false) } }
+            body.children.insertAt(UInt32(index), box)
+        }
+        _ = await Dialog.show(dialog)
+    }
+
     /// The other people on the Hub, each to share the bot with or stop sharing it.
     func showSharing(_ bot: LinkBot, on chats: HubChats) async {
         let people: [LinkPerson]
