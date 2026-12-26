@@ -245,3 +245,18 @@ enum Sound {
         }
     }
 }
+
+/// Windows' emoji panel, which Win+. opens over the focused text box: there is no call to open it, so the keys are sent.
+enum EmojiPanel {
+    static func open() {
+        func key(_ code: Int32, up: Bool) -> INPUT {
+            var input = INPUT()
+            input.type = DWORD(INPUT_KEYBOARD)
+            input.ki.wVk = WORD(code)
+            input.ki.dwFlags = up ? DWORD(KEYEVENTF_KEYUP) : 0
+            return input
+        }
+        var keys = [key(VK_LWIN, up: false), key(VK_OEM_PERIOD, up: false), key(VK_OEM_PERIOD, up: true), key(VK_LWIN, up: true)]
+        _ = SendInput(UINT(keys.count), &keys, Int32(MemoryLayout<INPUT>.size))
+    }
+}

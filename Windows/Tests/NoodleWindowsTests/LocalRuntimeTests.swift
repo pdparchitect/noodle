@@ -81,6 +81,30 @@ struct LocalRuntimeTests {
         #expect(try bodies().last == "Your person is back.")
     }
 
+    /// A message on this PC offers the Mac's twelve reactions, and Change Reaction swaps the person's for another, as
+    /// on the Mac: the new one is added, then the old one taken back.
+    @Test func reactionsOnThisPCOfferTheMacsTwelveAndChange() async throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: folder) }
+        let runtime = try runtime(in: folder)
+        let ada = try runtime.repository.createAgent(named: "Ada")
+        let message = ChatMessage(conversationID: ada.conversation.id, author: .agent(ada.agent.id), body: "Done", delivery: .delivered)
+        try runtime.repository.append(message)
+        let source = StoreSource(folder: folder, runtime: runtime)
+        #expect(source.reactions == ["❤️", "👍", "👎", "😂", "🎉", "❓", "👀", "⏳", "✅", "🙏", "🔥", "💡"])
+        let id = ada.conversation.id.uuidString
+
+        try await source.setReaction("❤️", present: true, on: message.id, in: id)
+        try await source.setReaction("👍", present: true, on: message.id, in: id)
+        try await source.setReaction("❤️", present: false, on: message.id, in: id)
+
+        let groups = try runtime.repository.loadMessages(conversationID: ada.conversation.id).first { $0.id == message.id }?.reactionGroups
+        #expect(groups?.map(\.emoji) == ["👍"])
+        #expect(groups?.first?.isMine == true)
+    }
+
     /// Each sync leaves a bot's copy of Messenger as it is while the app's program is unchanged, and copies it again once
     /// the program changes. Copying it into every bot at each launch took most of a launch.
     @Test func syncCopiesMessengerOnlyWhenItChanged() throws {

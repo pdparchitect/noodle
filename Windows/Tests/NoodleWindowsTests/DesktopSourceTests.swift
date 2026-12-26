@@ -468,7 +468,7 @@ struct DesktopSourceTests {
     func tryAgain(_ message: UUID, in id: String) async {}
     func discard(_ message: UUID, in id: String) {}
     func stop(_ id: String) async throws {}
-    func toggleReaction(_ emoji: String, on message: UUID, in id: String) async throws {}
+    func setReaction(_ emoji: String, present: Bool, on message: UUID, in id: String) async throws {}
     func file(of attachment: ShownAttachment, in id: String) async throws -> URL { throw CocoaError(.fileNoSuchFile) }
     func setPinned(_ pinned: Bool, _ id: String) async throws {}
     func setArchived(_ archived: Bool, _ id: String) async throws {}

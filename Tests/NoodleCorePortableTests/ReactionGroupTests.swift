@@ -18,4 +18,11 @@ final class ReactionGroupTests: XCTestCase {
         XCTAssertFalse(ReactionGroup(emoji: "🎉", reactions: [reaction("🎉", by: bot)]).isMine)
         XCTAssertTrue(ChatMessage(conversationID: UUID(), author: bot, body: "", delivery: .delivered).reactionGroups.isEmpty)
     }
+
+    /// Twelve reactions are offered, each once, in the Mac's two rows, wherever a message can be reacted to.
+    func testTwelveReactionsAreOffered() {
+        XCTAssertEqual(ReactionGroup.choices.map(\.count), [6, 6])
+        XCTAssertEqual(Set(ReactionGroup.choices.joined()).count, 12)
+        XCTAssertTrue(ReactionGroup.choices.joined().allSatisfy(MessageReaction.isValidEmoji))
+    }
 }

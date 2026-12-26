@@ -34,7 +34,7 @@ import NoodleCore
     /// The reactions offered on a message; none where they cannot be changed.
     var reactions: [String] { get }
     /// Adds the person's reaction, or takes it back.
-    func toggleReaction(_ emoji: String, on message: UUID, in id: String) async throws
+    func setReaction(_ emoji: String, present: Bool, on message: UUID, in id: String) async throws
     /// A local copy of the attachment, fetched first if need be.
     func file(of attachment: ShownAttachment, in id: String) async throws -> URL
     /// Archived bots and groups, listed apart.
@@ -428,8 +428,8 @@ struct ShownReaction: Equatable {
     func tryAgain(_ message: UUID, in id: String) async { await owner(id).tryAgain(message, in: id) }
     func discard(_ message: UUID, in id: String) { owner(id).discard(message, in: id) }
     func stop(_ id: String) async throws { try await owner(id).stop(id) }
-    func toggleReaction(_ emoji: String, on message: UUID, in id: String) async throws {
-        try await owner(id).toggleReaction(emoji, on: message, in: id)
+    func setReaction(_ emoji: String, present: Bool, on message: UUID, in id: String) async throws {
+        try await owner(id).setReaction(emoji, present: present, on: message, in: id)
     }
     func file(of attachment: ShownAttachment, in id: String) async throws -> URL {
         try await owner(id).file(of: attachment, in: id)

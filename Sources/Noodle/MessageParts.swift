@@ -165,7 +165,7 @@ struct MessageReactionBadges: View {
                         if changingReaction {
                             Text("Change Reaction").font(.caption).foregroundStyle(.secondary)
                             LazyVGrid(columns: Array(repeating: GridItem(.fixed(36)), count: 6), spacing: 10) {
-                                ForEach(MessageReactionChoices.rows.flatMap { $0 }, id: \.self) { replacement in
+                                ForEach(ReactionGroup.choices.flatMap { $0 }, id: \.self) { replacement in
                                     Button {
                                         inspectedReaction = nil
                                         change(emoji, replacement)
@@ -192,11 +192,6 @@ struct MessageReactionBadges: View {
             .accessibilityLabel("\(emoji), \(names)")
         }
     }
-}
-
-/// The reactions offered in a message's menu and when changing one, in order.
-enum MessageReactionChoices {
-    static let rows = [["❤️", "👍", "👎", "😂", "🎉", "❓"], ["👀", "⏳", "✅", "🙏", "🔥", "💡"]]
 }
 
 /// Above a message written from a task in the sidebar: the task it is about.

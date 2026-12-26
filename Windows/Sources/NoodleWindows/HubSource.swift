@@ -475,10 +475,12 @@ import ProductIdentity
         }
     }
 
-    var reactions: [String] { HubChats.reactions }
+    var reactions: [String] { ReactionGroup.choices.flatMap { $0 } }
 
-    func toggleReaction(_ emoji: String, on messageID: UUID, in id: String) async throws {
-        guard let row = row(id), let message = row.chats.messages(of: row.thread).first(where: { $0.id == messageID }) else { return }
+    /// The Hub takes a reaction as a change from what the message has, so only one that differs is sent.
+    func setReaction(_ emoji: String, present: Bool, on messageID: UUID, in id: String) async throws {
+        guard let row = row(id), let message = row.chats.messages(of: row.thread).first(where: { $0.id == messageID }),
+              message.reactions.contains(LinkReaction(author: .you, emoji: emoji)) != present else { return }
         try await row.chats.toggleReaction(emoji, on: message)
     }
 

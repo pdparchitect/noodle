@@ -976,18 +976,22 @@ import WinUI
         if !message.reactions.isEmpty {
             let list: StackPanel = Xaml.find(row, "Reactions")
             for reaction in message.reactions {
-                let toggle: (() -> Void)? = canReact ? { [weak self] in self?.react(reaction.emoji, on: message.id, in: id) } : nil
-                list.children.append(ReactionView.element(reaction, toggle: toggle))
+                let emoji = reaction.emoji
+                let change: ((String) -> Void)? = canReact ? { [weak self] replacement in
+                    self?.changeReaction(emoji, to: replacement, on: message.id, in: id)
+                } : nil
+                let remove: (() -> Void)? = canReact ? { [weak self] in self?.react(emoji, present: false, on: message.id, in: id) } : nil
+                list.children.append(ReactionView.element(reaction, choices: source.reactions, change: change, remove: remove))
             }
             list.visibility = .visible
         }
-        // Right-click, or Shift+F10: Copy, then the reactions.
+        // Right-click, or Shift+F10: the reactions, then Copy, as the Mac's menu.
         let menu = MenuFlyout()
+        addReactions(to: menu, on: message, in: id)
         let copy = MenuFlyoutItem()
         copy.text = "Copy"
         copy.click.addHandler { _, _ in Clipboard.copy(message.body) }
         menu.items.append(copy)
-        appendReactions(to: menu, on: message, in: id)
         row.contextFlyout = menu
         if let delivery = message.delivery {
             let label: TextBlock = Xaml.find(row, "Delivery")
@@ -1007,16 +1011,55 @@ import WinUI
         return row
     }
 
-    private func appendReactions(to menu: MenuFlyout, on message: ShownMessage, in id: String) {
-        if message.canReact && !source.reactions.isEmpty {
-            menu.items.append(MenuFlyoutSeparator())
-            for emoji in source.reactions {
-                let item = MenuFlyoutItem()
-                let mine = message.reactions.contains { $0.emoji == emoji && $0.isMine }
-                item.text = mine ? "\(emoji)  Take Back" : "\(emoji)  React"
-                item.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.react(emoji, on: message.id, in: id) } }
-                menu.items.append(item)
+    /// React: the Mac's twelve, each checked once the person chose it, which choosing again takes back, then Other Emoji…
+    /// for any other, as the Mac's More Emoji…; then a separator before the rest of the menu, at its top.
+    private func addReactions(to menu: MenuFlyout, on message: ShownMessage, in id: String) {
+        guard message.canReact && !source.reactions.isEmpty else { return }
+        let react = MenuFlyoutSubItem()
+        react.text = "React"
+        react.icon = Xaml.load(#"<FontIcon xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Glyph="&#xE76E;"/>"#) as? IconElement
+        for emoji in source.reactions {
+            let item = MenuFlyoutItem()
+            let mine = message.reactions.contains { $0.emoji == emoji && $0.isMine }
+            item.text = emoji
+            if mine {
+                item.icon = Xaml.load(#"<FontIcon xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Glyph="&#xE73E;"/>"#) as? IconElement
             }
+            item.click.addHandler { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.react(emoji, present: !mine, on: message.id, in: id) }
+            }
+            react.items.append(item)
+        }
+        react.items.append(MenuFlyoutSeparator())
+        let other = MenuFlyoutItem()
+        other.text = "Other Emoji…"
+        other.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.reactWithOtherEmoji(on: message.id, in: id) } }
+        react.items.append(other)
+        menu.items.insertAt(0, MenuFlyoutSeparator())
+        menu.items.insertAt(0, react)
+    }
+
+    /// Any emoji, from Windows' emoji panel, which opens over a box for it, as the Mac's More Emoji… opens its picker.
+    private func reactWithOtherEmoji(on message: UUID, in id: String) {
+        Task { @MainActor in
+            let dialog = Dialog.load("""
+            <ContentDialog xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                           xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                           Style="{StaticResource DefaultContentDialogStyle}" Title="Other Emoji"
+                           PrimaryButtonText="React" CloseButtonText="Cancel" DefaultButton="Primary">
+              <TextBox x:Name="Emoji" FontSize="24" MinWidth="200" AutomationProperties.Name="Emoji"/>
+            </ContentDialog>
+            """, over: root)
+            let box: TextBox = Xaml.find(dialog, "Emoji")
+            dialog.opened.addHandler { _, _ in
+                MainActor.assumeIsolated {
+                    _ = try? box.focus(.programmatic)
+                    EmojiPanel.open()
+                }
+            }
+            guard await Dialog.show(dialog) == .primary,
+                  let emoji = box.text.trimmingCharacters(in: .whitespacesAndNewlines).first.map(String.init) else { return }
+            react(emoji, present: true, on: message, in: id)
         }
     }
 
@@ -1039,12 +1082,21 @@ import WinUI
             add("Use as Background", .useAsBackground)
             if shown?.isOwnBot == true { add("Use as Icon", .useAsIcon) }
         }
-        appendReactions(to: menu, on: message, in: id)
+        addReactions(to: menu, on: message, in: id)
         return menu
     }
 
-    private func react(_ emoji: String, on message: UUID, in id: String) {
-        perform { [source] in try await source.toggleReaction(emoji, on: message, in: id) }
+    private func react(_ emoji: String, present: Bool, on message: UUID, in id: String) {
+        perform { [source] in try await source.setReaction(emoji, present: present, on: message, in: id) }
+    }
+
+    /// Swaps the person's reaction for another, as the Mac's Change Reaction does: the new one first, then the old taken back.
+    private func changeReaction(_ emoji: String, to replacement: String, on message: UUID, in id: String) {
+        guard emoji != replacement else { return }
+        perform { [source] in
+            try await source.setReaction(replacement, present: true, on: message, in: id)
+            try await source.setReaction(emoji, present: false, on: message, in: id)
+        }
     }
 
     private func notice(_ text: String) -> UIElement {

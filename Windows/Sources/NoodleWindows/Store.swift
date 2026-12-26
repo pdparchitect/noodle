@@ -241,7 +241,7 @@ import NoodleRuntime
         refresh()
     }
 
-    var reactions: [String] { runtime == nil ? [] : HubChats.reactions }
+    var reactions: [String] { runtime == nil ? [] : ReactionGroup.choices.flatMap { $0 } }
 
     // What a store read directly does not do: nothing goes undelivered.
     func tryAgain(_ message: UUID, in id: String) async {}
@@ -284,12 +284,9 @@ import NoodleRuntime
         try? runtime.markRead(conversation.id, upTo: last.id)
     }
 
-    /// Takes the person's reaction back when they already reacted so, as the Mac does.
-    func toggleReaction(_ emoji: String, on message: UUID, in id: String) async throws {
-        guard let runtime, let store, let conversation = UUID(uuidString: id).flatMap(store.conversation(withID:)),
-              let shown = store.messages(in: conversation).first(where: { $0.id == message }) else { return }
-        let mine = shown.reactionGroups.contains { $0.emoji == emoji && $0.isMine }
-        try runtime.react(emoji, present: !mine, on: message, in: conversation.id)
+    func setReaction(_ emoji: String, present: Bool, on message: UUID, in id: String) async throws {
+        guard let runtime, let conversation = UUID(uuidString: id) else { return }
+        try runtime.react(emoji, present: present, on: message, in: conversation)
         refresh()
     }
 
