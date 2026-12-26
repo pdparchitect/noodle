@@ -93,6 +93,8 @@ import WinUI
     /// In a window of its own: closes it and shows the conversation in the main window.
     var showInMainWindow: (() -> Void)?
     private let showInMainButton: Button
+    /// The composer's own menu, kept, as a handler of one of its events lives only as long as its Swift wrapper.
+    private var composerMenu: TextCommandBarFlyout?
     private let titleButton: Button
     private let source: ChatSource
     private let title: TextBlock
@@ -269,6 +271,12 @@ import WinUI
             MainActor.assumeIsolated {
                 guard let self, let args else { return }
                 let key = Shortcuts.pressed(args.key.rawValue)
+                // Ctrl+Alt+V: Paste as Attachment, as the Mac's Option-Command-V.
+                if key.code == 0x56, key.control, key.alt, !key.shift {
+                    args.handled = true
+                    self.pasteAttachments(textAsAttachment: true)
+                    return
+                }
                 guard let action = ComposerAction.key(key.code, control: key.control, shift: key.shift, alt: key.alt,
                                                       composing: self.composing, suggestion: self.offered.first) else { return }
                 args.handled = true
@@ -290,14 +298,17 @@ import WinUI
                 self.showProfile?(chat.id, self.titleButton)
             }
         }
-        // Pasting files attaches them; text pastes as text.
+        // Pasting files or a picture attaches them, as does text long enough to take over the conversation; other text
+        // pastes as text.
         composer.paste.addHandler { [weak self] _, args in
             MainActor.assumeIsolated {
-                guard let self, let id = self.shown?.id, let pasted = Clipboard.files(), !pasted.isEmpty else { return }
+                guard let self, self.pasteAttachments(textAsAttachment: false) else { return }
                 args?.handled = true
-                self.attachFiles(pasted, to: id)
             }
         }
+        // Paste as Attachment in the box's own menu, after its Paste, as the Mac's composer offers it. The menu comes with
+        // the box's style, so it is there once the box is.
+        composer.loaded.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.addPasteAsAttachment() } }
         // Files dropped anywhere on the conversation are attached.
         root.allowDrop = true
         root.dragOver.addHandler { [weak self] _, args in
@@ -778,6 +789,40 @@ import WinUI
             guard let picked = await pickFiles?(), !picked.isEmpty else { return }
             attachFiles(picked, to: id)
         }
+    }
+
+    private static let pasteAsAttachment = "Paste as Attachment"
+
+    private func addPasteAsAttachment() {
+        guard composerMenu == nil, let flyout = composer.contextFlyout as? TextCommandBarFlyout else { return }
+        composerMenu = flyout
+        flyout.opening.addHandler { [weak self, weak flyout] _, _ in
+            MainActor.assumeIsolated {
+                guard let flyout, let commands = flyout.secondaryCommands else { return }
+                for index in 0..<commands.size where (commands.getAt(index) as? AppBarButton)?.label == Self.pasteAsAttachment { return }
+                let item = AppBarButton()
+                item.label = Self.pasteAsAttachment
+                item.keyboardAcceleratorTextOverride = "Ctrl+Alt+V"
+                item.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.pasteAttachments(textAsAttachment: true) } }
+                var place = commands.size
+                for index in 0..<commands.size where (commands.getAt(index) as? AppBarButton)?.label == "Paste" { place = index + 1 }
+                commands.insertAt(place, item)
+            }
+        }
+    }
+
+    /// Attaches what the clipboard holds, as the Mac's composer does, to the conversation on screen: whether the paste was
+    /// handled, as it is for text that should stay out of the box even when it could not be attached.
+    @discardableResult private func pasteAttachments(textAsAttachment: Bool) -> Bool {
+        guard let id = shown?.id, composer.isEnabled else { return false }
+        var files: [URL] = []
+        let handled = AttachmentTransfer.paste(Clipboard.pastedPayloads(textAsAttachment: textAsAttachment)) { payload in
+            guard let file = try? Clipboard.file(for: payload) else { return false }
+            files.append(file)
+            return true
+        }
+        if !files.isEmpty { attachFiles(files, to: id) }
+        return handled
     }
 
     private func attachFiles(_ urls: [URL], to id: String) {

@@ -1,15 +1,48 @@
-#if canImport(UniformTypeIdentifiers)
 import Foundation
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
-import ImageIO
-import UniformTypeIdentifiers
 
 public enum AttachmentTransferPayload: Sendable {
     case file(URL)
     case data(Data, originalFilename: String, mediaType: String)
 }
+
+public enum AttachmentTransfer {
+    public enum Context: Sendable {
+        case paste
+        case drop
+    }
+}
+
+extension AttachmentTransfer {
+    /// Stores each payload a paste attaches with `store`; true when the paste is handled. Pasted text counts as
+    /// handled even when storing it failed, so it stays on the clipboard and out of the message field, for a retry.
+    public static func paste(_ payloads: [AttachmentTransferPayload]?, store: (AttachmentTransferPayload) -> Bool) -> Bool {
+        guard let payloads else { return false }
+        var stored = false
+        for payload in payloads where store(payload) { stored = true }
+        if case .data(_, _, "text/plain")? = payloads.first { return true }
+        return stored
+    }
+
+    /// What a paste into the composer attaches: the files copied, else a picture, else text long enough to take over
+    /// the conversation (any text when `textAsAttachment`). Nil leaves the paste to the text field.
+    public static func pastedPayloads(fileURLs: [URL], png: Data?, tiff: Data?, text: String?,
+                                      textAsAttachment: Bool) -> [AttachmentTransferPayload]? {
+        if !fileURLs.isEmpty { return fileURLs.map { .file($0) } }
+        if let png { return [.data(png, originalFilename: "Pasted Image.png", mediaType: "image/png")] }
+        if let tiff { return [.data(tiff, originalFilename: "Pasted Image.tiff", mediaType: "image/tiff")] }
+        if let text, !text.isEmpty, textAsAttachment || LongTextPolicy.requiresPreview(text) {
+            return [.data(Data(text.utf8), originalFilename: "Pasted Text.txt", mediaType: "text/plain")]
+        }
+        return nil
+    }
+}
+
+#if canImport(UniformTypeIdentifiers)
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+import ImageIO
+import UniformTypeIdentifiers
 
 public enum AttachmentTransferError: LocalizedError {
     case unsupportedItem
@@ -25,12 +58,7 @@ public enum AttachmentTransferError: LocalizedError {
     }
 }
 
-public enum AttachmentTransfer {
-    public enum Context: Sendable {
-        case paste
-        case drop
-    }
-
+extension AttachmentTransfer {
     public static func photoPayload(_ data: Data) throws -> AttachmentTransferPayload {
         guard data.count <= 50 * 1024 * 1024,
               let source = CGImageSourceCreateWithData(data as CFData, nil),
@@ -191,31 +219,6 @@ public enum AttachmentTransfer {
             filename += ".\(suffix)"
         }
         return filename
-    }
-}
-
-extension AttachmentTransfer {
-    /// Stores each payload a paste attaches with `store`; true when the paste is handled. Pasted text counts as
-    /// handled even when storing it failed, so it stays on the clipboard and out of the message field, for a retry.
-    public static func paste(_ payloads: [AttachmentTransferPayload]?, store: (AttachmentTransferPayload) -> Bool) -> Bool {
-        guard let payloads else { return false }
-        var stored = false
-        for payload in payloads where store(payload) { stored = true }
-        if case .data(_, _, "text/plain")? = payloads.first { return true }
-        return stored
-    }
-
-    /// What a paste into the composer attaches: the files copied, else a picture, else text long enough to take over
-    /// the conversation (any text when `textAsAttachment`). Nil leaves the paste to the text field.
-    public static func pastedPayloads(fileURLs: [URL], png: Data?, tiff: Data?, text: String?,
-                                      textAsAttachment: Bool) -> [AttachmentTransferPayload]? {
-        if !fileURLs.isEmpty { return fileURLs.map { .file($0) } }
-        if let png { return [.data(png, originalFilename: "Pasted Image.png", mediaType: "image/png")] }
-        if let tiff { return [.data(tiff, originalFilename: "Pasted Image.tiff", mediaType: "image/tiff")] }
-        if let text, !text.isEmpty, textAsAttachment || LongTextPolicy.requiresPreview(text) {
-            return [.data(Data(text.utf8), originalFilename: "Pasted Text.txt", mediaType: "text/plain")]
-        }
-        return nil
     }
 }
 
