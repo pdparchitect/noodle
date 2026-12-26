@@ -1,5 +1,6 @@
 import AppKit
 @testable import NoodleCore
+import NoodleRuntime
 import SwiftUI
 import XCTest
 @testable import Noodle

@@ -4,54 +4,54 @@ import Observation
 
 /// The bots' held calls, as the sidebar and notifications show them, and the person's decisions on them. The app
 /// says how a decision is carried out: on this Mac through its tool broker, or by the Hub that holds the call.
-@MainActor @Observable final class AgentApprovalDesk {
-    private(set) var byAgent: [UUID: [AgentApproval]] = [:]
+@MainActor @Observable public final class AgentApprovalDesk {
+    public private(set) var byAgent: [UUID: [AgentApproval]] = [:]
     /// Those being decided, so a second click cannot decide one again.
-    private(set) var deciding: Set<UUID> = []
+    public private(set) var deciding: Set<UUID> = []
     /// Pending ones the person has been told of, so a reload does not tell them again.
     @ObservationIgnored private var announced: Set<UUID> = []
     @ObservationIgnored private var loaded = false
 
     /// Carries out a decision and returns the approval as it ended.
-    @ObservationIgnored var decide: (AgentApproval, AgentRecord, Bool) async throws -> AgentApproval = { approval, _, _ in approval }
+    @ObservationIgnored public var decide: (AgentApproval, AgentRecord, Bool) async throws -> AgentApproval = { approval, _, _ in approval }
     /// Removes the system notification for a call that is being settled or was decided elsewhere.
-    @ObservationIgnored var withdrawNotification: (UUID) -> Void = { _ in }
+    @ObservationIgnored public var withdrawNotification: (UUID) -> Void = { _ in }
     /// A newly held call, for a notification.
-    @ObservationIgnored var onPending: (AgentApproval, AgentRecord) -> Void = { _, _ in }
+    @ObservationIgnored public var onPending: (AgentApproval, AgentRecord) -> Void = { _, _ in }
     /// A decided one, so its bot hears the outcome.
-    @ObservationIgnored var onDecided: (AgentApproval, AgentRecord) -> Void = { _, _ in }
+    @ObservationIgnored public var onDecided: (AgentApproval, AgentRecord) -> Void = { _, _ in }
     /// One its bot took back while it waited.
-    @ObservationIgnored var onWithdrawn: (AgentApproval, AgentRecord) -> Void = { _, _ in }
+    @ObservationIgnored public var onWithdrawn: (AgentApproval, AgentRecord) -> Void = { _, _ in }
     /// How many wait changed, for the Dock badge.
-    @ObservationIgnored var onCountChanged: () -> Void = {}
+    @ObservationIgnored public var onCountChanged: () -> Void = {}
     /// A bot's changed, so the owner's devices this Mac serves list them again.
-    @ObservationIgnored var onAgentChanged: (UUID) -> Void = { _ in }
-    @ObservationIgnored var onError: (String) -> Void = { _ in }
-    @ObservationIgnored var agent: (UUID) -> AgentRecord? = { _ in nil }
+    @ObservationIgnored public var onAgentChanged: (UUID) -> Void = { _ in }
+    @ObservationIgnored public var onError: (String) -> Void = { _ in }
+    @ObservationIgnored public var agent: (UUID) -> AgentRecord? = { _ in nil }
     /// A bot's held calls as kept now.
-    @ObservationIgnored var load: (UUID) -> [AgentApproval] = { _ in [] }
+    @ObservationIgnored public var load: (UUID) -> [AgentApproval] = { _ in [] }
 
     /// The person's approvals of a bot's calls to one tool for a while, which the app's tool broker reads.
-    let grants: AgentApprovalGrants
+    public let grants: AgentApprovalGrants
     /// Those running, for the Approve menu.
-    private(set) var activeGrants: [AgentApprovalGrant] = []
+    public private(set) var activeGrants: [AgentApprovalGrant] = []
     @ObservationIgnored private var grantsEnd: Task<Void, Never>?
     /// Whether this Mac can approve a bot's calls for a while: not one a Hub runs, which holds its calls there.
-    @ObservationIgnored var canGrant: (UUID) -> Bool = { _ in true }
+    @ObservationIgnored public var canGrant: (UUID) -> Bool = { _ in true }
     /// Who is deciding, recorded with each call a grant runs.
-    @ObservationIgnored var person: () -> String = { "" }
+    @ObservationIgnored public var person: () -> String = { "" }
     /// A call that ran under a grant has ended. Its bot already has the result, so it is not woken as for a decision.
-    @ObservationIgnored var onAutoApproved: (AgentApproval, AgentRecord) -> Void = { _, _ in }
+    @ObservationIgnored public var onAutoApproved: (AgentApproval, AgentRecord) -> Void = { _, _ in }
 
-    init(grants: AgentApprovalGrants = AgentApprovalGrants()) {
+    public init(grants: AgentApprovalGrants = AgentApprovalGrants()) {
         self.grants = grants
     }
 
     /// A bot held a call, or one of its calls changed elsewhere.
-    func reload(agent id: UUID) { reload(load(id), of: id) }
+    public func reload(agent id: UUID) { reload(load(id), of: id) }
 
     /// Every bot's, as when the app starts. Those already waiting were announced when they were held.
-    func reload(_ approvals: [UUID: [AgentApproval]]) {
+    public func reload(_ approvals: [UUID: [AgentApproval]]) {
         let first = !loaded
         loaded = true
         for (id, list) in approvals { apply(list, of: id, announce: !first) }
@@ -60,7 +60,7 @@ import Observation
     }
 
     /// One bot's, as when it held a call or a Hub listed them.
-    func reload(_ approvals: [AgentApproval], of agentID: UUID) {
+    public func reload(_ approvals: [AgentApproval], of agentID: UUID) {
         apply(approvals, of: agentID, announce: loaded)
         onCountChanged()
         onAgentChanged(agentID)
@@ -88,46 +88,46 @@ import Observation
     }
 
     /// Waiting ones, oldest first, of the bots `agents` lists.
-    func pending(_ agents: [AgentRecord]) -> [(agent: AgentRecord, approval: AgentApproval)] {
+    public func pending(_ agents: [AgentRecord]) -> [(agent: AgentRecord, approval: AgentApproval)] {
         AgentApproval.pendingList(agents.compactMap { agent in byAgent[agent.id].map { (agent: agent, approvals: $0) } })
     }
 
     /// Waiting ones of the bots `agents` lists, one bot's calls to one tool together.
-    func groups(_ agents: [AgentRecord]) -> [AgentApprovalGroup] {
+    public func groups(_ agents: [AgentRecord]) -> [AgentApprovalGroup] {
         AgentApproval.pendingGroups(agents.compactMap { agent in byAgent[agent.id].map { (agent: agent, approvals: $0) } })
     }
 
     /// `groups` of the calls `holds` keeps, such as those in the shown space, and how many it leaves out.
-    func groups(_ agents: [AgentRecord], holds: (AgentApproval, UUID) -> Bool) -> (shown: [AgentApprovalGroup], elsewhere: Int) {
+    public func groups(_ agents: [AgentRecord], holds: (AgentApproval, UUID) -> Bool) -> (shown: [AgentApprovalGroup], elsewhere: Int) {
         let shown = AgentApproval.pendingGroups(agents.compactMap { agent in
             byAgent[agent.id].map { approvals in (agent: agent, approvals: approvals.filter { holds($0, agent.id) }) }
         })
         return (shown, pending(agents).count - shown.reduce(0) { $0 + $1.approvals.count })
     }
 
-    var pendingCount: Int { byAgent.values.reduce(0) { $0 + $1.filter { $0.state == .pending }.count } }
+    public var pendingCount: Int { byAgent.values.reduce(0) { $0 + $1.filter { $0.state == .pending }.count } }
 
     /// A decision from a notification's button.
-    func decide(_ id: UUID, of agentID: UUID, approve: Bool) {
+    public func decide(_ id: UUID, of agentID: UUID, approve: Bool) {
         Task {
             do { try await settle(id, of: agentID, approve: approve) } catch { onError(error.localizedDescription) }
         }
     }
 
-    func decide(_ approval: AgentApproval, of agent: AgentRecord, approve: Bool) {
+    public func decide(_ approval: AgentApproval, of agent: AgentRecord, approve: Bool) {
         decide(approval.id, of: agent.id, approve: approve)
     }
 
     /// Carries out a decision, from this Mac or from a device it serves, and returns how the call ended.
     @discardableResult
-    func settle(_ id: UUID, of agentID: UUID, approve: Bool) async throws -> AgentApproval {
+    public func settle(_ id: UUID, of agentID: UUID, approve: Bool) async throws -> AgentApproval {
         guard deciding.insert(id).inserted else { throw AgentApprovalError("This approval is being decided.") }
         defer { deciding.remove(id) }
         return try await carryOut(id, of: agentID, approve: approve)
     }
 
     /// Several decisions from the Approve or Decline menu.
-    func decideAll(_ calls: [(agent: AgentRecord, approval: AgentApproval)], approve: Bool) {
+    public func decideAll(_ calls: [(agent: AgentRecord, approval: AgentApproval)], approve: Bool) {
         Task {
             if let error = await settleAll(calls, approve: approve) { onError(error) }
         }
@@ -135,7 +135,7 @@ import Observation
 
     /// Decides several, oldest first and one at a time, each as it would be on its own, so its bot hears of it; one
     /// decided meanwhile is skipped. Returns what to tell the person when some could not be decided.
-    func settleAll(_ calls: [(agent: AgentRecord, approval: AgentApproval)], approve: Bool) async -> String? {
+    public func settleAll(_ calls: [(agent: AgentRecord, approval: AgentApproval)], approve: Bool) async -> String? {
         let calls = calls.sorted { $0.approval.createdAt < $1.approval.createdAt }.filter { deciding.insert($0.approval.id).inserted }
         var failures: [String] = [], decided = 0
         for call in calls {
@@ -150,12 +150,12 @@ import Observation
     }
 
     /// The bot's running grant for the tool, if any.
-    func grant(of agentID: UUID, provider: String, tool: String) -> AgentApprovalGrant? {
+    public func grant(of agentID: UUID, provider: String, tool: String) -> AgentApprovalGrant? {
         activeGrants.first { $0.covers(agent: agentID, provider: provider, tool: tool, at: Date()) }
     }
 
     /// Approving a group's bot's calls to its tool for a while, from the Approve menu.
-    func startAllowing(_ group: AgentApprovalGroup, for length: AgentApprovalGrantLength) {
+    public func startAllowing(_ group: AgentApprovalGroup, for length: AgentApprovalGrantLength) {
         Task {
             if let error = await allow(group, for: length) { onError(error) }
         }
@@ -163,7 +163,7 @@ import Observation
 
     /// Approves the group's bot's calls to its tool until `length` ends: those waiting now, oldest first, and new ones
     /// as the bot makes them.
-    func allow(_ group: AgentApprovalGroup, for length: AgentApprovalGrantLength) async -> String? {
+    public func allow(_ group: AgentApprovalGroup, for length: AgentApprovalGrantLength) async -> String? {
         guard canGrant(group.agent.id) else { return nil }
         let now = Date()
         return await allow(group.approvals[0], of: group.agent, until: length.until(from: now), now: now)
@@ -171,7 +171,7 @@ import Observation
 
     /// The same from one of the owner's devices, by a call that waits: the bot and tool are the call's own, so a device
     /// can approve none the bot did not ask for.
-    func allow(_ id: UUID, of agentID: UUID, for seconds: TimeInterval) async throws {
+    public func allow(_ id: UUID, of agentID: UUID, for seconds: TimeInterval) async throws {
         guard let agent = agent(agentID) else { throw AgentApprovalError("There is no such bot.") }
         guard canGrant(agentID) else { throw AgentApprovalError("This bot's calls can only be approved one at a time.") }
         guard let approval = (byAgent[agentID] ?? load(agentID)).first(where: { $0.id == id }), approval.state == .pending else {
@@ -190,7 +190,7 @@ import Observation
     }
 
     /// What the owner's devices this Mac serves may do about grants.
-    var granting: AgentApprovalGranting {
+    public var granting: AgentApprovalGranting {
         AgentApprovalGranting(running: { [weak self] agentID in
             guard let self, self.canGrant(agentID) else { return nil }
             return self.activeGrants.filter { $0.agentID == agentID }.sorted { $0.until < $1.until }
@@ -204,13 +204,13 @@ import Observation
     }
 
     /// Stop Auto-Approving: the bot's next call to the tool waits for the person again.
-    func revoke(_ grant: AgentApprovalGrant) {
+    public func revoke(_ grant: AgentApprovalGrant) {
         grants.revoke(grant.id)
         refreshGrants()
     }
 
     /// A bot archived or deleted keeps no grant.
-    func endGrants(of agentID: UUID) {
+    public func endGrants(of agentID: UUID) {
         grants.revokeAll(agent: agentID)
         refreshGrants()
     }
@@ -243,5 +243,19 @@ import Observation
         reload(list, of: agentID)
         onDecided(decided, agent)
         return decided
+    }
+}
+
+public enum ApprovalText {
+    /// The bot and tool a grant or a group's decision covers, as the menus name them.
+    public static func scope(_ group: AgentApprovalGroup) -> String { "\(group.agent.displayName) · \(group.tool)" }
+
+    public static func title(_ length: AgentApprovalGrantLength) -> String {
+        switch length {
+        case .quarterHour: "Approve for 15 Minutes"
+        case .hour: "Approve for 1 Hour"
+        case .fourHours: "Approve for 4 Hours"
+        case .restOfToday: "Approve for Rest of Today"
+        }
     }
 }
