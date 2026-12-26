@@ -64,3 +64,8 @@ public enum GroupLead {
         }
     }
 }
+
+/// Reply, from a member's profile in a group, in every app: the message starts by addressing them.
+public enum ComposerReply {
+    public static func addressing(_ name: String, draft: String) -> String { "\(name), " + draft }
+}

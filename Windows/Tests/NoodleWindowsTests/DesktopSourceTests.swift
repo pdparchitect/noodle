@@ -1,6 +1,7 @@
 import Foundation
 import HubLink
 import NoodleBrand
+import NoodleCore
 import Testing
 @testable import NoodleWindowsApp
 
@@ -29,6 +30,69 @@ struct DesktopSourceTests {
                     == manager.temporaryDirectory.standardizedFileURL)
             #expect(try Data(contentsOf: renamed) == Data([1, 2, 3]))
         }
+    }
+
+    /// A comment on this PC's bot shows as a comment, as a Hub's does, and says when it quotes a message. A quoted message
+    /// and the comment are drawn as messages are, as on the Mac since #671; text quoted from a file is shown as written,
+    /// line by line.
+    @Test func commentsShowAsCardsAndDrawAQuotedMessage() throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? manager.removeItem(at: folder) }
+        let repository = WorkspaceRepository(rootURL: folder)
+        try repository.prepare()
+        let ada = try repository.createAgent(named: "Ada")
+        let message = ChatMessage(conversationID: ada.conversation.id, author: .agent(ada.agent.id), body: "**#669 is ready**",
+                                  delivery: .delivered)
+        try repository.append(message)
+        let excerpt = try repository.importAttachment(data: Data(message.body.utf8), originalFilename: "Message.txt",
+                                                      into: ada.conversation.id, mediaType: "text/plain")
+        let note = AttachmentAnnotation(source: excerpt, quote: message.body, comment: "Merged *now*", sourceMessageID: message.id)
+        let comment = try repository.importAnnotation(note, content: Data(note.textRepresentation.utf8), on: excerpt)
+        _ = try repository.sendUserMessage(conversationID: ada.conversation.id, body: "See", attachmentIDs: [comment.id])
+
+        let shown = StoreSource(folder: folder).chat(ada.conversation.id.uuidString)?.messages.last?.attachments.first?.annotation
+        #expect(shown == ShownAttachment.Annotation(source: "Message.txt", quote: "**#669 is ready**", comment: "Merged *now*",
+                                                    message: message.id))
+
+        let drawn = AttachmentView.annotationMarkup(try #require(shown))
+        #expect(drawn.contains(##"<Bold><Run Text="#669 is ready"/></Bold>"##))
+        #expect(drawn.contains(#"<Italic><Run Text="now"/></Italic>"#))
+        let file = AttachmentView.annotationMarkup(.init(source: "a.md", quote: "**kept**\nas is", comment: "Why?", message: nil))
+        #expect(file.contains(#"<Run Text="**kept**"/><LineBreak/><Run Text="as is"/>"#))
+        // A file from Windows ends its lines with CR LF, one line break each.
+        let windows = AttachmentView.annotationMarkup(.init(source: "a.txt", quote: "one\r\ntwo", comment: "Why?", message: nil))
+        #expect(windows.contains(#"<Paragraph><Run Text="one"/><LineBreak/><Run Text="two"/></Paragraph>"#))
+    }
+
+    /// A group's messages can name its bots, as on the Mac: each @Name, whatever its case, and each full name, coloured
+    /// and opening the bot's profile, but not inside code or a link. A bot's message says whose conversation its picture
+    /// opens, and Reply addresses a member as the Mac's does.
+    @Test func mentionsAndPicturesOpenTheBotsProfile() throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? manager.removeItem(at: folder) }
+        let repository = WorkspaceRepository(rootURL: folder)
+        try repository.prepare()
+        let ada = try repository.createAgent(named: "Ada Lovelace"), bob = try repository.createAgent(named: "Bob")
+        let group = try repository.createGroup(named: "Team", participantIDs: [ada.agent.id, bob.agent.id],
+                                               existingAgents: [ada.agent, bob.agent])
+        try repository.append(ChatMessage(conversationID: group.id, author: .agent(ada.agent.id), body: "Done", delivery: .delivered))
+
+        let chat = try #require(StoreSource(folder: folder).chat(group.id.uuidString))
+
+        let adaMention = ShownMention(bot: ada.agent.id, name: "Ada Lovelace", chat: ada.conversation.id.uuidString)
+        #expect(chat.mentionable.sorted { $0.name < $1.name } == [adaMention,
+            ShownMention(bot: bob.agent.id, name: "Bob", chat: bob.conversation.id.uuidString)])
+        #expect(chat.messages.last?.authorChat == ada.conversation.id.uuidString)
+        var found: [ShownMention] = []
+        let markup = MessageText.markup("Thanks @ada lovelace, `@Bob` and [Bob](https://example.com). Ada Lovelace agrees.",
+                                        mentions: chat.mentionable, found: &found)
+        #expect(found == [adaMention, adaMention])
+        #expect(markup.contains(#"<Hyperlink x:Name="Mention0" UnderlineStyle="None" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"><Run Text="@ada lovelace"/></Hyperlink>"#))
+        #expect(markup.contains(#"x:Name="Mention1""#))
+        #expect(!markup.contains(#"x:Name="Mention2""#))
+        #expect(ComposerReply.addressing("Bob", draft: "the tests?") == "Bob, the tests?")
     }
 
     /// New Bot's Harness list says where the bot runs, as the Mac's harness chooser: This PC's harnesses, then each
@@ -148,7 +212,7 @@ struct DesktopSourceTests {
     private func taskEntry(chat: String, group: Bool, message: UUID? = nil) -> TasksPage.Entry {
         TasksPage.Entry(task: .init(id: UUID(), title: "Review", state: .open,
                                     conversationID: UUID(uuidString: id)!, updatedAt: Date(), messageID: message),
-                        bot: "Alder", place: chat == id ? "This PC" : "Test Hub", chat: chat,
+                        botID: UUID(), bot: "Alder", place: chat == id ? "This PC" : "Test Hub", chat: chat,
                         title: group ? "Studio" : "Alder", isGroup: group, status: "In Progress")
     }
 

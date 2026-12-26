@@ -253,6 +253,7 @@ import ProductIdentity
             status = ShownChat.Status(line: "Reconnecting to \(chats.hubName)…", isStale: true)
         }
         let messages = chats.messages(of: thread).map { message(for: $0, in: row) }
+        let bots = thread.bot.map { [$0] } ?? thread.group.map { chats.members(of: $0) } ?? []
         let working = thread.bot?.isWorking == true
         return ShownChat(id: id, title: thread.name, detail: detail, status: status,
                          unavailable: chats.composerUnavailableReason(for: thread), messages: messages,
@@ -260,8 +261,12 @@ import ProductIdentity
                          unreachable: unreachable(chats), background: background(of: thread, on: chats),
                          isOwnBot: thread.bot.map { $0.owner == nil } ?? false,
                          pause: thread.bot.flatMap(Self.pause),
-                         loadingHistory: !chats.isLoaded && chats.error == nil)
+                         loadingHistory: !chats.isLoaded && chats.error == nil,
+                         mentionable: bots.map { ShownMention(bot: $0.id, name: $0.draft.name, chat: Self.chat(of: $0, on: chats)) })
     }
+
+    /// The bot's own conversation, by the ID the sidebar knows it by.
+    static func chat(of bot: LinkBot, on chats: HubChats) -> String { id(HubList.Row(chats: chats, thread: .bot(bot)).id) }
 
     /// The conversation's gradient, or its picture once it is here: one not here yet is fetched, as a phone fetches it,
     /// and shown when it arrives.
@@ -328,7 +333,7 @@ import ProductIdentity
         let attachments = message.attachments.map {
             ShownAttachment(id: $0.id, message: message.id, filename: $0.filename, mediaType: $0.mediaType, byteCount: $0.byteCount,
                             url: $0.url, title: $0.card?.title, detail: $0.card?.detail, image: $0.card?.image,
-                            annotation: $0.annotation.map { .init(source: $0.sourceFilename, quote: $0.quote, comment: $0.comment) },
+                            annotation: $0.annotation.map { .init(source: $0.sourceFilename, quote: $0.quote, comment: $0.comment, message: $0.sourceMessageID) },
                             voice: $0.voice.map { .init(transcript: $0.transcript, duration: $0.duration, waveform: $0.waveform) })
         }
         return ShownMessage(id: message.id, author: author, picture: picture, createdAt: message.createdAt, body: message.body,
@@ -337,7 +342,9 @@ import ProductIdentity
                             canReact: message.author != .system && chats.unsent[message.id] == nil,
                             canTryAgain: chats.canTryAgain(message),
                             canDiscard: chats.unsent[message.id] != nil && !chats.sending.contains(message.id),
-                            task: message.task?.title)
+                            task: message.task?.title,
+                            authorChat: { if case .bot(let id) = message.author, let bot = chats.bots.first(where: { $0.id == id }) {
+                                Self.chat(of: bot, on: chats) } else { nil } }())
     }
 
     private func name(of author: LinkMessage.Author, in chats: HubChats) -> String {

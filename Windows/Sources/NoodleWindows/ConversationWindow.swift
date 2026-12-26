@@ -10,6 +10,8 @@ import WinUI
     private let source: ChatSource
     /// After it closed, to forget it.
     var closed: (() -> Void)?
+    /// A key pressed in it, for the app's shortcuts; says whether it was one.
+    var onKey: ((Shortcuts.Key) -> Bool)?
 
     init(id: String, source: ChatSource, drafts: WindowDrafts) {
         self.id = id
@@ -25,6 +27,13 @@ import WinUI
             }
         }
         MainWindow.setIcon(of: window)
+        // Seen before the focused control takes the key, as in the main window.
+        pane.root.previewKeyDown.addHandler { [weak self] _, args in
+            MainActor.assumeIsolated {
+                guard let self, let args, self.onKey?(Shortcuts.pressed(args.key.rawValue)) == true else { return }
+                args.handled = true
+            }
+        }
         window.closed.addHandler { [weak self] _, _ in MainActor.assumeIsolated {
             self?.pane.savePosition()
             self?.pane.cancelReveal()

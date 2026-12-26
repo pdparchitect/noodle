@@ -22,6 +22,10 @@ import WinUI
     private let find: (String) -> Subject?
     /// Exports a bot or group of this PC, by its ID, to move it to another machine.
     var export: ((Foundation.UUID) -> Void)?
+    /// Message: opens a conversation, by its sidebar ID, from a profile shown elsewhere.
+    var openChat: ((String) -> Void)?
+    /// Reply: addresses a group's member, by name, in the group on screen.
+    var reply: ((String) -> Void)?
 
     init(hubs: HubSource, root: UIElement, work: WorkViews, pickPicture: @escaping () async -> URL?) {
         self.root = root
@@ -48,14 +52,16 @@ import WinUI
 
     // MARK: The card
 
-    func show(_ id: String, at target: FrameworkElement) {
+    /// `from` is the conversation on screen, which a bot of a group shown from it can be replied to in, and which other
+    /// conversations can be opened from with Message, as on the Mac.
+    func show(_ id: String, at target: FrameworkElement, from: String? = nil) {
         guard let subject = find(id) else { return }
         let flyout = Flyout()
-        flyout.content = card(for: subject, closing: flyout)
+        flyout.content = card(for: subject, closing: flyout, from: from ?? id)
         try? flyout.showAt(target)
     }
 
-    private func card(for subject: Subject, closing flyout: Flyout) -> UIElement {
+    private func card(for subject: Subject, closing flyout: Flyout, from: String) -> UIElement {
         let card = Xaml.load(Self.layout) as! Grid
         let chats = subject.actions, thread = subject.thread
         let picture: Picture = thread.bot.map {
@@ -94,6 +100,11 @@ import WinUI
             actions.visibility = actions.children.size > 0 ? .visible : .collapsed
             return card
         }
+        // Reply and Message first, as the Mac's profile lists them.
+        if let reply, let bot = thread.bot, from != subject.chat, find(from)?.thread.group?.draft.botIDs.contains(bot.id) == true {
+            action("Reply") { reply(bot.draft.name) }
+        }
+        if let openChat, from != subject.chat { action("Message") { openChat(subject.chat) } }
         switch thread {
         case .bot(let bot):
             line("Subtitle", bot.owner.map { "\($0)'s bot" })
@@ -106,9 +117,6 @@ import WinUI
             // A bot someone shared is only talked with.
             guard bot.owner == nil else { break }
             action("Edit…") { [self] in _ = await BotEditor.run(bot, in: [CreationPlace(name: chats.keptOn, chats: chats)], over: root, pickPicture: pickPicture) }
-            if let work, let tools = chats as? any ToolActions {
-                action("Tools…") { await work.showBotTools(bot, on: tools) }
-            }
             if let work, let hub = chats as? HubChats, hub.canShareBots {
                 action("Share…") { await work.showSharing(bot, on: hub) }
             }
@@ -244,6 +252,33 @@ import WinUI
                 menu.items.append(suspend)
             }
         }
+    }
+
+    /// What the command palette offers for the conversation `id`, as the Mac's: edit it and change its background, then
+    /// delete it, which asks first.
+    func commands(for id: String) -> (edit: [PaletteItem], delete: PaletteItem?) {
+        guard let subject = find(id), !subject.thread.isArchived else { return ([], nil) }
+        let chats = subject.actions, name = subject.thread.name
+        var edit: [PaletteItem] = [], delete: PaletteItem?
+        switch subject.thread {
+        case .group(let group):
+            edit.append(.command("Edit Group…", glyph: "\u{E70F}", on: name) { [self] in
+                Task { @MainActor in _ = await GroupEditor.run(group, in: [CreationPlace(name: chats.keptOn, chats: chats)], over: root, pickPicture: pickPicture) }
+            })
+            delete = .command("Delete Group", glyph: "\u{E74D}", on: name) { [self] in Task { @MainActor in await self.delete(group, on: chats) } }
+        case .bot(let bot):
+            guard bot.owner == nil else { break }
+            edit.append(.command("Edit Bot…", glyph: "\u{E70F}", on: name) { [self] in
+                Task { @MainActor in _ = await BotEditor.run(bot, in: [CreationPlace(name: chats.keptOn, chats: chats)], over: root, pickPicture: pickPicture) }
+            })
+            delete = .command("Delete Bot", glyph: "\u{E74D}", on: name) { [self] in Task { @MainActor in await self.delete(bot, on: chats) } }
+        }
+        if let work {
+            edit.append(.command("Change Background…", glyph: "\u{E91B}", on: name) { [pickPicture] in
+                Task { @MainActor in await work.changeBackground(for: subject, pickPicture: pickPicture) }
+            })
+        }
+        return (edit, delete)
     }
 
     // MARK: Acting

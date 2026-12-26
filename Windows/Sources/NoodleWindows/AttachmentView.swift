@@ -148,22 +148,37 @@ import WinUI
         """) as! FrameworkElement
     }
 
-    /// A comment on another file of the conversation: which file, the words it is about, and the comment.
+    /// A comment on another file of the conversation: which file, the words it is about, marked as the Mac marks them, and
+    /// the comment. A quoted message and the comment are drawn as messages are; text quoted from a file is shown as written.
     private static func annotation(_ note: ShownAttachment.Annotation) -> FrameworkElement {
-        let quote = note.quote.map {
-            #"<TextBlock Text="\#(MessageText.escaped("“" + $0 + "”"))" TextWrapping="Wrap" FontStyle="Italic" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>"#
+        (try? XamlReader.load(annotationMarkup(note))) as? FrameworkElement ?? MessageText.element(note.comment)
+    }
+
+    static func annotationMarkup(_ note: ShownAttachment.Annotation) -> String {
+        let quote = note.quote.map { quote in
+            let words = note.message == nil
+                ? "<Paragraph>" + quote.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map { #"<Run Text="\#(MessageText.escaped(String($0)))"/>"# }
+                    .joined(separator: "<LineBreak/>") + "</Paragraph>"
+                : MessageText.paragraphs(quote)
+            return """
+            <Border BorderThickness="2,0,0,0" BorderBrush="#F7630C" Padding="9,0,0,0">
+              <RichTextBlock IsTextSelectionEnabled="True" TextWrapping="Wrap" ContextFlyout="{x:Null}"
+                             Foreground="{ThemeResource TextFillColorSecondaryBrush}">\(words)</RichTextBlock>
+            </Border>
+            """
         } ?? ""
-        return Xaml.load("""
-        <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" HorizontalAlignment="Left" Padding="10,8" CornerRadius="8"
+        return """
+        <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" HorizontalAlignment="Left" Padding="12,10" CornerRadius="8"
               MaxWidth="420" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
-          <StackPanel Spacing="4">
+          <StackPanel Spacing="6">
             <TextBlock Text="\(MessageText.escaped("On " + note.source))" Style="{StaticResource CaptionTextBlockStyle}"
-                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                       TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
             \(quote)
-            <TextBlock Text="\(MessageText.escaped(note.comment))" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+            <RichTextBlock IsTextSelectionEnabled="True" TextWrapping="Wrap" ContextFlyout="{x:Null}">\(MessageText.paragraphs(note.comment))</RichTextBlock>
           </StackPanel>
         </Grid>
-        """) as! FrameworkElement
+        """
     }
 
     /// A live link's card, as the Hub describes it: its picture, title and what it says under it. A web link opens.

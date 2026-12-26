@@ -10,12 +10,13 @@ import WinUI
     static let foldedHeight = 170.0
 
     /// `save` saves a table as a CSV file wherever the person chooses.
-    static func element(_ body: String, save: @escaping (MessageTable) -> Void) -> FrameworkElement {
+    static func element(_ body: String, mentions: [ShownMention] = [], open: (@MainActor (ShownMention, FrameworkElement) -> Void)? = nil,
+                        save: @escaping (MessageTable) -> Void) -> FrameworkElement {
         let panel = StackPanel()
         panel.spacing = 8
         for segment in MessageSegment.split(body) {
             switch segment {
-            case .text(let text): panel.children.append(MessageText.element(text))
+            case .text(let text): panel.children.append(MessageText.element(text, mentions: mentions, open: open))
             case .table(let table): panel.children.append(TableView.element(table, save: save))
             }
         }

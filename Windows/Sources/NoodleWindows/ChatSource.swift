@@ -256,6 +256,8 @@ struct ShownChat: Equatable {
     /// Why its bot, or bots of the group, don't answer for now, while one does not.
     var pause: Pause? = nil
     var loadingHistory = false
+    /// Its bots, whose names show in colour in its messages and open their profiles, as on the Mac.
+    var mentionable: [ShownMention] = []
 
     struct Unreachable: Equatable {
         let title: String
@@ -300,6 +302,15 @@ struct ShownMessage: Equatable {
     let canDiscard: Bool
     /// The bot's task the message was written about, for its label.
     var task: String? = nil
+    /// The conversation of the bot that wrote it, whose profile its picture opens.
+    var authorChat: String? = nil
+}
+
+/// A bot a conversation's messages can name, as @Name or by its full name, and the conversation its profile is found by.
+struct ShownMention: Equatable {
+    let bot: UUID
+    let name: String
+    let chat: String
 }
 
 struct ShownAttachment: Equatable {
@@ -329,6 +340,8 @@ struct ShownAttachment: Equatable {
         let source: String
         let quote: String?
         let comment: String
+        /// The message quoted, when the comment is on one rather than on a file.
+        let message: UUID?
     }
 
     var isPicture: Bool { url == nil && annotation == nil && mediaType.hasPrefix("image/") }

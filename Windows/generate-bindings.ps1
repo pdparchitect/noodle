@@ -38,6 +38,7 @@ $Include = @(
     "Microsoft.UI.Xaml.Controls.StackPanel"
     "Microsoft.UI.Xaml.Controls.TextBlock"
     "Microsoft.UI.Xaml.Controls.TextBox"
+    "Microsoft.UI.Xaml.Documents.Hyperlink"
     "Microsoft.UI.Xaml.Controls.Button"
     "Microsoft.UI.Xaml.Controls.ListView"
     "Microsoft.UI.Xaml.Controls.FontIcon"

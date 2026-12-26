@@ -5,6 +5,7 @@ import FoundationXML
 import HubLink
 import NoodleCore
 import NoodleRuntime
+import NoodleToolConnections
 import Testing
 @testable import NoodleWindowsApp
 
@@ -104,6 +105,33 @@ struct LocalRuntimeTests {
         let groups = try runtime.repository.loadMessages(conversationID: ada.conversation.id).first { $0.id == message.id }?.reactionGroups
         #expect(groups?.map(\.emoji) == ["👍"])
         #expect(groups?.first?.isMine == true)
+    }
+
+    /// Settings › Tools signs a tool of this PC out as the Mac's does: offered only while it is signed in, it forgets the
+    /// sign-in and keeps the tool, saying when the service offers no way to revoke a key. Bots… chooses the bots that use
+    /// it, through the same assignment a bot's Tools tab makes.
+    @Test func aToolOfThisPCSignsOutAndChoosesItsBots() async throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: folder) }
+        let runtime = try runtime(in: folder)
+        let ada = try runtime.repository.createAgent(named: "Ada")
+        let saved = try await runtime.saveConnection(LinkConnectionDraft(name: "Linear", endpoint: URL(string: "https://mcp.example.com/mcp")!))
+        #expect(!runtime.offersSignOut(saved))
+        let record = try #require(runtime.toolConnections.connections(for: runtime.owner).first { $0.id == saved.id })
+        try runtime.toolConnections.store.signedIn(record, icon: nil)
+        let signedIn = try #require(runtime.connections.first { $0.id == saved.id })
+        #expect(signedIn.signedIn)
+        #expect(runtime.offersSignOut(signedIn))
+
+        let said = await runtime.signOut(signedIn)
+
+        #expect(said?.hasPrefix("Linear is signed out of Noodle, but the service offers no way to revoke its key") == true)
+        #expect(runtime.connections.first { $0.id == saved.id }?.signedIn == false)
+        let bot = try #require(runtime.bots.first { $0.id == ada.agent.id })
+        try await runtime.setAssigned(true, .connection, saved.id, for: bot)
+        #expect(runtime.connections.first { $0.id == saved.id }?.botIDs == [ada.agent.id])
     }
 
     /// A bot here that needs a sign-in tells the person, even with the window in front, at its own conversation, as the

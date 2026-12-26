@@ -257,6 +257,9 @@ import ProductIdentity
                              ShownAttachment(id: attachment.id, message: message.id, filename: attachment.originalFilename,
                                              mediaType: attachment.mediaType, byteCount: Int(attachment.byteCount), url: attachment.url,
                                              title: attachment.card?.title,
+                                             annotation: attachment.annotation.map {
+                                                 .init(source: $0.sourceFilename, quote: $0.quote, comment: $0.comment, message: $0.sourceMessageID)
+                                             },
                                              voice: attachment.voice.map { .init(transcript: $0.transcript, duration: $0.duration, waveform: $0.waveform) })
                          },
                          reactions: message.reactionGroups.map { group in
@@ -265,13 +268,17 @@ import ProductIdentity
                          },
                          delivery: message.author == .user ? message.delivery.title : nil,
                          canReact: runtime != nil && message.author != .system,
-                         canTryAgain: false, canDiscard: false)
+                         canTryAgain: false, canDiscard: false,
+                         authorChat: { if case .agent(let agent) = message.author { store.chat(of: agent) } else { nil } }())
         }
         var chat = ShownChat(id: id, title: conversation.title(among: store.agents), detail: store.detail(of: conversation) ?? "",
                              status: store.statusLine(of: conversation).map { ShownChat.Status(line: $0.line, isStale: $0.isStale) },
                              unavailable: store.composerUnavailableReason(for: conversation), messages: Array(messages), hasEarlier: first > 0,
                              isWorking: working.contains(conversation.id), canStop: working.contains(conversation.id))
         chat.pause = runtime?.pause(of: conversation.id)
+        chat.mentionable = conversation.participants(among: store.agents).compactMap { agent in
+            store.chat(of: agent.id).map { ShownMention(bot: agent.id, name: agent.displayName, chat: $0) }
+        }
         chat.background = runtime.flatMap { ShownBackground($0.hub.background(of: conversation.id), picture: $0.backgroundPicture(of: conversation.id)) }
         return chat
     }
@@ -410,6 +417,11 @@ struct Store: Sendable {
     }
 
     func agent(_ id: UUID) -> AgentRecord? { agents.first { $0.id == id } }
+
+    /// The bot's own conversation, by the ID the sidebar knows it by.
+    func chat(of agent: UUID) -> String? {
+        (conversations + archived).first { $0.kind == .direct && $0.participantIDs == [agent] }?.id.uuidString
+    }
 
     func messages(in conversation: BotConversation) -> [ChatMessage] { messagesByConversation[conversation.id] ?? [] }
 

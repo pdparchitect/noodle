@@ -1,4 +1,5 @@
 import Foundation
+import HubLink
 import NoodleCore
 
 /// Where a bot runs, as the Tasks window groups by it: this Mac, or a joined Noodle Hub or Server.
@@ -188,22 +189,15 @@ struct TaskBoard: Equatable {
 
 /// The messages the Tasks window shows with a task: a few on each side of the one its bot pointed it to, which opening
 /// it lands on, or else of the latest one written about it, or the conversation's last few when there is neither.
+/// HubLink's TaskExcerpt chooses them, as on Windows.
 struct TaskMessageExcerpt: Equatable {
-    static let before = 2, after = 3, latest = 4
-
     let messages: [ChatMessage]
     /// The message the task is about, shown set apart from the others; nil when the conversation has none.
     let pinnedID: UUID?
 
     init(task: AgentTask, in conversation: [ChatMessage]) {
-        let shown = conversation.filter { $0.author != .system }
-        if let index = shown.lastIndex(where: { $0.id == task.messageID }) ?? shown.lastIndex(where: { $0.task?.id == task.id }) {
-            messages = Array(shown[max(0, index - Self.before)...min(shown.count - 1, index + Self.after)])
-            pinnedID = shown[index].id
-        } else {
-            messages = Array(shown.suffix(Self.latest))
-            pinnedID = nil
-        }
+        (messages, pinnedID) = TaskExcerpt.around(conversation.filter { $0.author != .system }, task: task.id,
+                                                  message: task.messageID, id: \.id, about: { $0.task?.id })
     }
 
     /// A message's text with its Markdown drawn, as its conversation shows it.
