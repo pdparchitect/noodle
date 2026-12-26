@@ -43,7 +43,10 @@ import WinUI
     private var settings: SettingsPage?
     private var usage: UsagePage?
     /// The page beside the sidebar instead of the conversation, such as Settings, while one is.
-    private var page: UIElement?
+    private var page: UIElement? {
+        // Usage follows the bots' turns only while it shows.
+        didSet { if let usage, oldValue === usage.root, page !== usage.root { usage.hide() } }
+    }
     private let root: Grid
     /// A conversation to open once the Hub lists it, such as a bot just made.
     private var pending: String?
@@ -125,7 +128,7 @@ import WinUI
             settings.opened = { [weak self] in self?.open($0) }
             navigation.isSettingsVisible = true
             self.settings = settings
-            usage = UsagePage(hubs: hubs)
+            usage = UsagePage(runtime: runtime, hubs: hubs)
             let tasks = TasksPage(runtime: runtime, hubs: hubs)
             tasks.opened = { [weak self] id, messageID in
                 guard let self, self.page === self.tasks?.root, self.source.chat(id) != nil else { return }
@@ -215,6 +218,10 @@ import WinUI
             localCard.export = { id in Task { @MainActor in await work.showExport(on: runtime, choosing: [id], pickFolder: pickFolder) } }
             conversation.showProfile = { [card, localCard] id, target, from in
                 (DesktopSource.isLocal(id) ? localCard : card).show(id, at: target, from: from)
+            }
+            localCard.usage = { [weak self] bot in
+                self?.open(nil)
+                self?.showUsage(bot: bot)
             }
             for profile in [card, localCard] {
                 profile.openChat = { [weak self] in self?.open($0) }
@@ -503,7 +510,7 @@ import WinUI
         if tasks != nil {
             items.append(.command("Tasks", glyph: "\u{E9D5}", shortcut: .showTasks) { [weak self] in self?.showTasks() })
         }
-        if hubs?.hasHubs == true {
+        if usage != nil {
             items.append(.command("Usage", glyph: "\u{E9D2}", shortcut: .showUsage) { [weak self] in self?.showUsage() })
         }
         for away in awayItems where away.isEnabled {
@@ -599,7 +606,7 @@ import WinUI
         }
         if work != nil {
             menu.items.append(MenuFlyoutSeparator())
-            if hubs?.hasHubs == true { add("Usage") { [weak self] in self?.showUsage() } }
+            if usage != nil { add("Usage") { [weak self] in self?.showUsage() } }
             for item in awayItems { add(item.title, enabled: item.isEnabled, item.action) }
         }
         if let runtime = local.runtime, let work {
@@ -656,9 +663,10 @@ import WinUI
         showPage(settings.root, selecting: true)
     }
 
-    private func showUsage() {
-        guard hubs?.hasHubs == true, let usage else { return }
-        usage.show()
+    /// Usage, of one bot of this PC when its profile or menu asked.
+    private func showUsage(bot: Foundation.UUID? = nil) {
+        guard let usage else { return }
+        usage.show(bot: bot)
         showPage(usage.root)
     }
 
@@ -1063,6 +1071,7 @@ import WinUI
             let card = ProfileCard(hubs: hubs, root: opened.pane.root, work: work, pickPicture: pickPicture)
             let localCard = ProfileCard(runtime: runtime, root: opened.pane.root, work: work, pickPicture: pickPicture)
             localCard.export = self.localCard?.export
+            localCard.usage = self.localCard?.usage
             opened.pane.showProfile = { id, target, from in (DesktopSource.isLocal(id) ? localCard : card).show(id, at: target, from: from) }
             for profile in [card, localCard] {
                 profile.openChat = { [weak self] in self?.open($0) }

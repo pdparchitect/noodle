@@ -37,6 +37,7 @@ All notable changes to Noodle are documented here, following
 - On Windows, a file in a message shows its thumbnail where Windows can make one, such as a PDF’s first page or a video’s frame, or the picture its Hub made of it. A patch’s card says what it changes, and clicking it opens a review, as on the Mac: its commits, then its files to unfold, filter and tick off as viewed. A Markdown file opens in a window that shows it rendered or as its source. Both have Open in Default App; pictures and other files open there as before.
 - On Windows, the first web link in a message has a card with the page’s title, picture and site, as on the Mac. Noodle fetches the page once, only from addresses anyone on the web can open, and keeps the card for a week.
 - On Windows, Edit Bot gives a bot on this PC a spending budget, as on the Mac: a number of tokens per period. Once it has used them it finishes its turn and stops, its conversation says when it continues, and Reset Budget lets it go at once.
+- On Windows, Usage shows what this PC’s bots used, as on the Mac, without a Hub too: tokens or cost over 7 days, 30 days or 12 months, by bot, harness, profile or model, with totals, a chart and a table. A bot’s profile and its menu in the sidebar open Usage on that bot alone; a joined Hub’s usage is chosen at the top.
 
 ### Fixed
 
