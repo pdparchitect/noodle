@@ -78,6 +78,12 @@ import WinSDK
         #expect(Updater.updateCommand(installer: file, msiexec: msiexec, program: "C:\\%USERNAME%\\Noodle.exe") == nil)
     }
 
+    /// The key Noodle ships with is an Ed25519 public key, so WinSparkle accepts it and updates are on.
+    @Test func theShippedKeyIsAnEd25519PublicKey() throws {
+        let key = try #require(Data(base64Encoded: Updater.publicKey))
+        #expect(key.count == 32)
+    }
+
     @Test func theFeedIsWindowsOwn() {
         #expect(Updater.feed.hasSuffix("/releases/latest/download/appcast-windows.xml"))
         #expect(Updater.feed.hasPrefix("https://"))

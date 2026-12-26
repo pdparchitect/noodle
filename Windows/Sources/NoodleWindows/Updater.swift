@@ -11,9 +11,9 @@ import WinSDK
     /// Noodle for Windows' own feed. Never the Mac's appcast.xml: its archives carry no sparkle:os, so WinSparkle would
     /// take the Mac's ZIP for a Windows update.
     static let feed = "https://github.com/pdparchitect/noodle/releases/latest/download/appcast-windows.xml"
-    /// The public half of the WINSPARKLE_PRIVATE_KEY secret, in base64 as Sparkle's generate_keys prints it.
-    /// TODO(Windows update key): set it once the key exists. While it is empty, Noodle never checks for updates.
-    static let publicKey = ""
+    /// The public half of the WINSPARKLE_PRIVATE_KEY secret, in base64 as Sparkle's generate_keys prints it. Without it
+    /// Noodle would never check for updates; prepare-windows-feed.py refuses to sign a feed with any other key.
+    static let publicKey = "3d4BvgReNRjDHW2oyzZi3pqcpnrwzUGxnvsC/VEcy2M="
 
     /// Why WinSparkle was not started.
     enum Refusal: Error, Equatable {

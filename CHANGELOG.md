@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
+- Noodle for Windows comes as an installer too, for arm64 and x86_64 PCs: it installs for your account only, without administrator rights, adds Noodle to the Start menu, and a newer one replaces the app in place while your bots and conversations stay. Noodle then updates itself: Settings › Update shows the installed version, Check for Updates and Automatically check for updates, which is on. An update installs only with Noodle’s signature; Noodle stops your bots, closes while it installs and opens again. Noodle and its installer are not signed for Windows yet, so SmartScreen still asks the first time.
 - On Windows, bots can run on Devin and Antigravity, as on the Mac. Both are off until you turn them on in Choose Harnesses…. Install downloads the vendor’s release for this PC’s processor and checks its checksum and Authenticode signature, and Install Manually… runs the vendor’s installer for Windows. If one signs in but keeps its login where Noodle can’t find it, its card says so instead of offering Sign In again.
 - On Windows, closing the window keeps Noodle and its bots running in the notification area, as a Mac app keeps running without its window; the first time, a notification says so. Right-click Noodle’s icon there for Open Noodle, Set Away… or I’m Back, and Quit Noodle, which stops the bots as closing the window used to.
 - On Windows, Set Away… works without a Hub, as on the Mac: it tells this PC’s bots when you’ll be back, as well as the bots on joined Hubs.
