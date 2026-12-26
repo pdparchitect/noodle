@@ -189,7 +189,7 @@ public final class AgentRuntimeCoordinator {
     @ObservationIgnored private var unrestrictedAccessAllowed = false
     /// The harnesses the organisation allowed when they were last looked for.
     @ObservationIgnored private var allowedHarnesses = Set(HarnessProvider.allCases.filter { Organisation.allows(.harness($0)) })
-    @ObservationIgnored private let sleepController = AgentActivitySleepController()
+    @ObservationIgnored let sleepController = AgentActivitySleepController()
     /// Bots that live on a Noodle Hub. They run there, so they never start here, and one
     /// that was running here stops when it moves.
     public var remoteAgentIDs: Set<UUID> = [] {

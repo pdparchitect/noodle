@@ -2,6 +2,7 @@ import Foundation
 import HubClient
 import HubCore
 import HubLink
+import NoodleBrand
 import NoodleCore
 import Observation
 import WindowsFoundation
@@ -28,10 +29,10 @@ import WinUI
 
         var detail: (icon: String, summary: String) {
             switch self {
-            case .general: ("E713", "Group notifications and exceptions")
+            case .general: ("E713", "Bot names, group notifications and power")
             case .conversation: ("E8BD", "Message delivery, sessions, sounds and @ names")
             case .harness: ("E756", "Install, update and sign in to harnesses")
-            case .bots: ("E99A", "Open a bot or change its archive status")
+            case .bots: ("E99A", "Wake idle bots, open a bot or change its archive status")
             case .groups: ("E902", "Open a group or change its archive status")
             case .tools: ("E90F", "Add tools and manage connections")
             case .keybindings: ("E765", "Keyboard shortcuts")
@@ -59,15 +60,6 @@ import WinUI
     private var shown = 0
     /// Why a key could not be a shortcut, under the shortcut, until it changes.
     private var shortcutProblems: [NoodleShortcut: String] = [:]
-
-    /// Whether a new reply plays the Windows sound for an instant message.
-    static var playsReplySound: Bool {
-        get { UserDefaults.standard.object(forKey: "PlaysReplySound") as? Bool ?? true }
-        set {
-            UserDefaults.standard.set(newValue, forKey: "PlaysReplySound")
-            UserDefaults.standard.synchronize()
-        }
-    }
 
     init(hubs: HubSource, source: ChatSource, runtime: LocalRuntime, work: WorkViews, over: UIElement, pickPicture: @escaping () async -> URL?) {
         self.source = source
@@ -116,6 +108,7 @@ import WinUI
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
                   </Grid.ColumnDefinitions>
                   <FontIcon Glyph="&#x\(detail.icon);" FontSize="18"/>
                   <StackPanel Grid.Column="1">
@@ -123,14 +116,17 @@ import WinUI
                     <TextBlock Text="\(detail.summary)" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                   </StackPanel>
-                  <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12"/>
+                  <FontIcon Grid.Column="3" Glyph="&#xE76C;" FontSize="12"/>
                 </Grid>
                 """) as! Grid
                 try? AutomationProperties.setName(row, destination.rawValue)
+                if [.harness, .tools].contains(destination) { followBadge(of: destination, on: row, pageShown: shown) }
                 row.horizontalAlignment = .stretch
                 row.horizontalContentAlignment = .stretch
                 content.children.append(row)
             }
+            // Checked on opening Settings, so the pages are badged before one opens, as the Mac's tabs are.
+            Task { @MainActor [runtime] in await runtime.checkHarnesses() }
             return
         }
 
@@ -163,6 +159,30 @@ import WinUI
         case .update: updates()
         case .hub: hubSections()
         }
+    }
+
+    /// How many of the page's rows need attention, as the Mac badges its tabs: harnesses, or tools here and on joined Hubs.
+    private func needingAttention(_ page: Page) -> Int {
+        switch page {
+        case .harness: runtime.harnessesNeedingAttention
+        case .tools: (runtime.connections + hubs.hubs.chats.filter(\.isConnected).flatMap(\.connections)).count { $0.problem != nil }
+        default: 0
+        }
+    }
+
+    /// Keeps the overview row's badge current until another page shows.
+    private func followBadge(of page: Page, on row: Button, pageShown: Int) {
+        guard pageShown == shown, let grid = row.content as? Grid else { return }
+        let count = withObservationTracking { needingAttention(page) } onChange: { [weak self] in
+            Task { @MainActor in self?.followBadge(of: page, on: row, pageShown: pageShown) }
+        }
+        if grid.children.size > 3 { grid.children.removeAt(3) }
+        try? AutomationProperties.setName(row, count == 0 ? page.rawValue : "\(page.rawValue), \(count) need attention")
+        guard count > 0 else { return }
+        grid.children.append(Xaml.load("""
+        <InfoBadge xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Grid.Column="2" Value="\(count)"
+                   VerticalAlignment="Center" Style="{StaticResource AttentionValueInfoBadgeStyle}"/>
+        """) as! InfoBadge)
     }
 
     private func navigate(to page: Page?) {
@@ -362,7 +382,11 @@ import WinUI
         line("An idle bot starts a fresh session once its current session reaches this age. Its workspace, memory and messages stay.",
              secondary: true)
         heading("All conversations")
-        toggle("Play a sound for new replies", value: Self.playsReplySound) { Self.playsReplySound = $0 }
+        // Heard as it is chosen, as on the Mac.
+        picker("Message received sound", choices: Sound.choices, current: Sound.chosen, name: { $0 }) { sound in
+            Sound.chosen = sound
+            Sound.reply()
+        }
         toggle("Show descriptions in the @ name menu", value: MentionCandidate.showDescriptions) {
             MentionCandidate.showDescriptions = $0
         }
@@ -370,6 +394,11 @@ import WinUI
     }
 
     private func general() {
+        let defaults = UserDefaults.standard
+        picker("Generated bot names", choices: BotNameStyle.allCases, current: BotEditor.nameStyle, name: { $0.displayName }) { style in
+            defaults.set(style.rawValue, forKey: BotNameStyle.defaultsKey)
+            defaults.synchronize()
+        }
         heading("Group notifications")
         picker("In groups, notify me for", choices: [.all, .mentions], current: runtime.everyGroupNotifications,
                name: { $0 == .mentions ? "Only when my name is mentioned" : "All messages" }) { [weak self] value in
@@ -388,6 +417,13 @@ import WinUI
         }
         line("Changing this also updates joined Hubs that support mentions. Direct messages always notify you.", secondary: true)
         groupOverrides()
+        heading("Power")
+        toggle("Keep PC awake while bots work", value: runtime.coordinator.preventIdleSleepWhileWorking) { [runtime] on in
+            runtime.coordinator.configurePreventIdleSleepWhileWorking(on)
+            defaults.synchronize()
+        }
+        line("Prevents automatic idle sleep only while a bot is working. Closing the lid or choosing Sleep still suspends the PC.",
+             secondary: true)
     }
 
     /// Keep the owner beside each group. Two Hubs can have groups with the same name or ID.
@@ -439,6 +475,24 @@ import WinUI
         }])
     }
 
+    /// Whether this PC's idle bots are woken to follow up, and after how long.
+    private func heartbeats() {
+        let coordinator = runtime.coordinator, wake = coordinator.heartbeatConfiguration
+        let interval = ComboBox()
+        toggle("Wake idle bots", value: wake.isEnabled) { on in
+            coordinator.configureHeartbeats(enabled: on)
+            UserDefaults.standard.synchronize()
+            interval.isEnabled = on
+        }
+        picker("Wake after", choices: wake.intervalOptions, current: wake.intervalMinutes, name: AgentHeartbeatConfiguration.intervalName,
+               box: interval) { minutes in
+            coordinator.configureHeartbeats(intervalMinutes: minutes)
+            UserDefaults.standard.synchronize()
+        }
+        interval.isEnabled = wake.isEnabled
+        heading("Bots")
+    }
+
     private func conversations(groups: Bool) {
         let rows = source.sections.filter { ["Bots", "Groups", "Pinned", "Unread"].contains($0.title) }
         let all = rows.flatMap(\.rows) + source.archived
@@ -446,6 +500,7 @@ import WinUI
             if case .group = row.picture { return groups }
             return !groups
         }
+        if !groups { heartbeats() }
         if matching.isEmpty {
             content.children.append(Self.card(groups ? "No groups yet" : "No bots yet",
                 groups ? "Create a group to chat with several bots together." : "Create a bot to start a conversation.",

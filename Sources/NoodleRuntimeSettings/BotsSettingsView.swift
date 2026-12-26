@@ -18,7 +18,6 @@ public struct BotsSettingsView: View {
 
     /// An archived bot's switches are disabled; in an inactive window every switch is grey, so they are dimmed too.
     private static let archivedOpacity = 0.4
-    private static let suggestedIntervals = [5, 10, 15, 30, 45, 60, 120, 240, 480, 720, 1_440]
 
     private var agents: [AgentRecord] { listedAgents ?? store.agents }
 
@@ -27,11 +26,6 @@ public struct BotsSettingsView: View {
     /// Hidden until unrestricted access is turned on outside the app and the organisation allows it.
     private var showsUnrestricted: Bool {
         store.runtime.accessConfiguration.unrestrictedAccessTurnedOn && OrganisationStatus.shared.allows(.unrestrictedAccess)
-    }
-
-    private var intervalOptions: [Int] {
-        let current = store.runtime.heartbeatConfiguration.intervalMinutes
-        return Array(Set(Self.suggestedIntervals + [current])).sorted()
     }
 
     public var body: some View {
@@ -45,8 +39,8 @@ public struct BotsSettingsView: View {
                     get: { store.runtime.heartbeatConfiguration.intervalMinutes },
                     set: { store.runtime.configureHeartbeats(intervalMinutes: $0) }
                 )) {
-                    ForEach(intervalOptions, id: \.self) { minutes in
-                        Text(intervalLabel(for: minutes)).tag(minutes)
+                    ForEach(store.runtime.heartbeatConfiguration.intervalOptions, id: \.self) { minutes in
+                        Text(AgentHeartbeatConfiguration.intervalName(minutes)).tag(minutes)
                     }
                 }
                 .pickerStyle(.menu)
@@ -234,21 +228,6 @@ public struct BotsSettingsView: View {
                         .accessibilityLabel("\(agent.displayName), archiving unavailable")
                 }
             }
-        }
-    }
-
-    private func intervalLabel(for minutes: Int) -> String {
-        switch minutes {
-        case 60:
-            "1 hour"
-        case 1_440:
-            "1 day"
-        case let value where value.isMultiple(of: 60):
-            "\(value / 60) hours"
-        case 1:
-            "1 minute"
-        default:
-            "\(minutes) minutes"
         }
     }
 

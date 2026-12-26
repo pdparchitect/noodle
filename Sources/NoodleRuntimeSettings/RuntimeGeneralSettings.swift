@@ -60,12 +60,7 @@ public struct RuntimeGeneralSettings: View {
 public extension BotSettingsHost {
     /// Harnesses whose row asks for attention, or whose bots failed and can be kicked: the Harness tab's badge.
     func harnessesNeedingAttention(_ setup: HarnessSetupController) -> Int {
-        HarnessProvider.allCases.filter { id in
-            runtime.harnesses.isOn(id) && (setup.needsAttention(id) || agents.contains {
-                let snapshot = runtime.snapshot(for: $0.id)
-                return $0.harnessIdentifier == id.rawValue && snapshot.canKick && snapshot.phase == .failed
-            })
-        }.count
+        setup.harnessesNeedingAttention(among: agents, runtime: runtime)
     }
 
     /// Tools whose row shows Needs attention: the Tools tab's badge.
