@@ -63,14 +63,25 @@ import WinSDK
         #expect(!again.calls.contains("automatic true"))
     }
 
-    /// Only an MSI runs, and always with Noodle's own arguments: the feed is not signed, so its installerArguments are not
-    /// used.
-    @Test func onlyAnMSIRunsAndWithFixedArguments() {
-        let file = "C:\\Users\\a\\AppData\\Local\\Temp\\Update-1\\Noodle-windows-arm64.msi"
-        #expect(Updater.installerArguments(for: file) == "/i \"\(file)\" /passive")
-        #expect(Updater.installerArguments(for: "C:\\Temp\\Noodle-windows-arm64.MSI") != nil)
-        #expect(Updater.installerArguments(for: "C:\\Temp\\setup.exe") == nil)
-        #expect(Updater.installerArguments(for: "C:\\Temp\\a\" TRANSFORMS=x.mst \".msi") == nil)
+    /// Only an MSI runs, always with Noodle's own arguments, as the feed is not signed and its installerArguments are not
+    /// used; Noodle opens again whatever msiexec returned, as a failed update leaves the version before, unless the
+    /// program is gone.
+    @Test func onlyAnMSIRunsWithFixedArgumentsThenNoodleOpensAgain() {
+        let msiexec = "C:\\Windows\\System32\\msiexec.exe", program = "C:\\Users\\a&b\\AppData\\Local\\Programs\\Noodle\\NoodleWindows.exe"
+        let file = "C:\\Users\\a&b\\AppData\\Local\\Temp\\Update-1\\Noodle-windows-arm64.msi"
+        #expect(Updater.updateCommand(installer: file, msiexec: msiexec, program: program)
+                == "/d /c start \"\" /wait \"\(msiexec)\" /i \"\(file)\" /passive & if exist \"\(program)\" start \"\" \"\(program)\"")
+        #expect(Updater.updateCommand(installer: "C:\\Temp\\Noodle-windows-arm64.MSI", msiexec: msiexec, program: program) != nil)
+        #expect(Updater.updateCommand(installer: "C:\\Temp\\setup.exe", msiexec: msiexec, program: program) == nil)
+        #expect(Updater.updateCommand(installer: "C:\\Temp\\a\" TRANSFORMS=x.mst \".msi", msiexec: msiexec, program: program) == nil)
+        #expect(Updater.updateCommand(installer: "C:\\Temp\\%PATH%.msi", msiexec: msiexec, program: program) == nil)
+        #expect(Updater.updateCommand(installer: file, msiexec: msiexec, program: "C:\\%USERNAME%\\Noodle.exe") == nil)
+    }
+
+    /// The key Noodle ships with is an Ed25519 public key, so WinSparkle accepts it and updates are on.
+    @Test func theShippedKeyIsAnEd25519PublicKey() throws {
+        let key = try #require(Data(base64Encoded: Updater.publicKey))
+        #expect(key.count == 32)
     }
 
     @Test func theFeedIsWindowsOwn() {
