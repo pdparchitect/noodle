@@ -132,7 +132,7 @@ enum LinkWireSamples {
         LinkBot(id: id(0x01), conversationID: id(0x11), draft: fullDraft, createdAt: date(), phase: .ready, readUpTo: date(100),
                 status: "Reading papers", archivedAt: date(200), background: background, sharedWith: [id(0x50), id(0x51)],
                 owner: nil, canCall: true, pinnedAt: date(300), pause: pause, suspendedUntil: date(400), tasks: tasks,
-                approvals: approvals)
+                approvals: approvals, statusSetAt: date(150), statusStaleAt: date(1950))
     }
 
     static let grantingBot = LinkBot(id: id(0x02), conversationID: id(0x12), draft: minimalDraft, createdAt: date(), approvalGrants: [

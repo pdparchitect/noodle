@@ -786,6 +786,22 @@ import XCTest
         for try await event in events { if case .botsChanged = event { break } }
         guard case .bots(let listed) = try await f.device.request(.bots) else { return XCTFail("no bots") }
         XCTAssertEqual(listed.first?.status, "Reviewing PR 42")
+        // With when it set it, and when that is too old by the Hub's heartbeat.
+        let setAt = try XCTUnwrap(listed.first?.statusSetAt)
+        XCTAssertEqual(setAt, try f.hub.repository.loadAgents().first?.statusSetAt)
+        let stale = setAt.addingTimeInterval(f.hub.runtime.heartbeatConfiguration.interval)
+        XCTAssertEqual(listed.first?.statusStaleAt, stale)
+        XCTAssertEqual(listed.first?.isStatusStale(at: stale), false)
+        XCTAssertEqual(listed.first?.isStatusStale(at: stale.addingTimeInterval(1)), true)
+
+        // Setting the same one again reaches them too, as it holds from then.
+        let again = try await f.device.subscribe()
+        _ = try await f.device.request(.bots)
+        _ = try f.hub.repository.setAgentStatus("Reviewing PR 42", agentID: bot.id, setAt: setAt.addingTimeInterval(600))
+        f.hub.bots.checkForChanges()
+        for try await event in again { if case .botsChanged = event { break } }
+        guard case .bots(let relisted) = try await f.device.request(.bots) else { return XCTFail("no bots") }
+        XCTAssertEqual(relisted.first?.statusSetAt, setAt.addingTimeInterval(600))
     }
 
     /// A bot's open tasks reach its owner's devices with the bot, and they hear when they change.

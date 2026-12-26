@@ -28,7 +28,7 @@ public struct AgentRecord: Identifiable, Codable, Hashable, Sendable {
     }
     /// One short line the bot sets itself through Messenger, such as what it is busy with.
     public var status: String?
-    /// When the bot last set its status; nil without one, or when nobody knows, as for a bot mirrored from a Hub.
+    /// When the bot last set its status; nil without one, or when nobody knows, as for a bot mirrored from an older Hub.
     public var statusSetAt: Date?
     /// Short enough for the bubble over a pinned bot.
     public static let statusLimit = 60
@@ -71,9 +71,12 @@ public struct AgentRecord: Identifiable, Codable, Hashable, Sendable {
         self.suspendedUntil = suspendedUntil
     }
 
+    /// When its status, set `interval` earlier, may no longer hold.
+    public func statusStaleAt(after interval: TimeInterval) -> Date? { statusSetAt?.addingTimeInterval(interval) }
+
     /// Whether its status was set longer than `interval` ago, so it may no longer hold.
     public func isStatusStale(at now: Date = Date(), after interval: TimeInterval) -> Bool {
-        statusSetAt.map { now.timeIntervalSince($0) > interval } ?? false
+        statusStaleAt(after: interval).map { now > $0 } ?? false
     }
 
     /// Far enough off that the bot waits for someone to unsuspend it.

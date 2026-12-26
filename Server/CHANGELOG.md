@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Bots’ statuses reach the Mac and iPhone with when they were set, so each device can show how old one is.
+
 ## [0.16.0] - 2026-12-26
 
 ### Changed

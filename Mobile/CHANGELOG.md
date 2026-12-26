@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- A bot’s profile shows how long ago it set its status, dimmed once it is old, as on the Mac. The Hub needs this update too.
+
+### What to Test
+
+- In a group, tap the picture of a bot that has a status, on a Hub with this update: its profile shows under the status how long ago it was set, such as “2 hr. ago”. A status older than the Hub’s heartbeat, 30 minutes unless you changed it, is dimmed. On an older Hub the status shows with no time.
+
 ## [0.67.0] - 2026-12-26
 
 ### Added
