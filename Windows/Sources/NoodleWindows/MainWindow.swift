@@ -383,13 +383,26 @@ import WinUI
         }
         let shortcut = Shortcuts.shortcut(for: key)
         guard key == Shortcuts.settings || shortcut != nil else { return false }
-        if let opened, shortcut == .stopBot {
-            opened.pane.stopBot()
-            return true
+        if let opened, let shortcut {
+            let target = Self.target(of: shortcut, from: opened.id)
+            if target.inWindow { opened.pane.stopBot(); return true }
+            // The main window comes forward on the window's own conversation, which the palette's commands then act on.
+            open(target.conversation)
+        } else if opened != nil {
+            open(nil)
         }
-        if opened != nil { open(nil) }
         if let shortcut { perform(shortcut) } else { showSettings() }
         return true
+    }
+
+    /// Where a shortcut pressed in the window of the conversation `window` acts: Stop in that window, the palette in the
+    /// main window on that conversation, and the rest, the app's own, in the main window as it is.
+    static func target(of shortcut: NoodleShortcut, from window: String) -> (inWindow: Bool, conversation: String?) {
+        switch shortcut {
+        case .stopBot: (true, window)
+        case .commandPalette: (false, window)
+        default: (false, nil)
+        }
     }
 
     /// Full screen, or back to the window as it was.
@@ -444,26 +457,24 @@ import WinUI
             self?.perform(.searchConversations)
         })
         if let id = selection, let row = source.sections.flatMap(\.rows).first(where: { $0.id == id }), let chat = source.chat(id) {
-            let name = row.title, source = source
-            func act(_ work: @escaping @MainActor () async throws -> Void) {
-                Task { @MainActor [root] in
-                    do { try await work() } catch { await Dialog.tell("That didn’t work", error.localizedDescription, over: root) }
-                }
-            }
-            items.append(.command("Open in New Window", glyph: "\u{E8A7}", on: name) { [weak self] in self?.openWindow(id) })
-            items.append(.command("Float on Top", glyph: "\u{E7C4}", on: name) { [weak self] in self?.openWindow(id, floating: true) })
-            items.append(.command(row.isPinned ? "Unpin" : "Pin", glyph: row.isPinned ? "\u{E77A}" : "\u{E718}", on: name) {
-                act { try await source.setPinned(!row.isPinned, id) }
-            })
+            let source = source
             let commands = (DesktopSource.isLocal(id) ? localCard : card)?.commands(for: id)
-            items += commands?.edit ?? []
-            if chat.canStop {
-                items.append(.command("Stop", glyph: "\u{E71A}", on: name, shortcut: .stopBot) { act { try await source.stop(id) } })
-            }
-            if row.isOwned {
-                let noun = if case .group = row.picture { "Group" } else { "Bot" }
-                items.append(.command("Archive " + noun, glyph: "\u{E7B8}", on: name) { act { try await source.setArchived(true, id) } })
-                if let delete = commands?.delete { items.append(delete) }
+            items += PaletteItem.commands(on: row, canStop: chat.canStop, edit: commands?.edit ?? [], delete: commands?.delete) {
+                [weak self, root] action, id in
+                guard let self else { return }
+                Task { @MainActor in
+                    do {
+                        switch action {
+                        case .openInNewWindow: self.openWindow(id)
+                        case .floatOnTop: self.openWindow(id, floating: true)
+                        case .pin(let pinned): try await source.setPinned(pinned, id)
+                        case .stop: try await source.stop(id)
+                        case .archive: try await source.setArchived(true, id)
+                        }
+                    } catch {
+                        await Dialog.tell("That didn’t work", error.localizedDescription, over: root)
+                    }
+                }
             }
         }
         if tasks != nil {

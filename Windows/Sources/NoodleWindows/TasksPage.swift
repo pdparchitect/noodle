@@ -2,6 +2,7 @@ import Foundation
 import HubClient
 import HubLink
 import NoodleCore
+import WinSDK
 import WindowsFoundation
 import WinUI
 
@@ -9,22 +10,26 @@ import WinUI
 /// which can be a group rather than the bot's own conversation.
 @MainActor final class TasksPage {
     let root: ScrollViewer
-    var opened: ((String, UUID?) -> Void)?
+    var opened: ((String, Foundation.UUID?) -> Void)?
     var back: (() -> Void)?
     private let runtime: LocalRuntime
     private let hubs: HubSource
     private let search: TextBox, filter: ComboBox, grouping: ComboBox, botFilter: ComboBox
     /// The bots the Bot filter lists after All Bots, as it lists them.
-    private var bots: [UUID] = []
+    private var bots: [Foundation.UUID] = []
     private let rows: StackPanel
     private var entries: [Entry] = []
     private var drafts: [String: String] = [:]
     private var sending: Set<String> = []
     private var selected: String?
+    /// The task last clicked and when, so a second click soon after on its redrawn card opens its conversation.
+    private var lastClick: (key: String, at: Date)?
+    /// The cards drawn, by task, so opening one folds the other in place rather than drawing the list again.
+    private var cards: [String: Grid] = [:]
 
     struct Entry: Equatable {
         let task: LinkTask
-        let botID: UUID
+        let botID: Foundation.UUID
         let bot: String
         let place: String
         let chat: String
@@ -45,7 +50,7 @@ import WinUI
             }
         }
 
-        func open(using action: ((String, UUID?) -> Void)?) {
+        func open(using action: ((String, Foundation.UUID?) -> Void)?) {
             action?(chat, task.messageID)
         }
 
@@ -106,7 +111,7 @@ import WinUI
         return TaskListFilter.allOpen.list(result) { $0.task }
     }
 
-    func refresh(focusing task: UUID? = nil) {
+    func refresh(focusing task: Foundation.UUID? = nil) {
         let current = currentEntries()
         guard task != nil || current != entries || rows.children.size == 0 else { return }
         entries = current
@@ -141,6 +146,7 @@ import WinUI
             }
         }
         rows.children.clear()
+        cards = [:]
         if shown.isEmpty {
             let empty = Xaml.load(Self.empty) as! StackPanel
             (Xaml.find(empty, "EmptyTitle") as TextBlock).text = entries.isEmpty ? "No open tasks" : "No matching tasks"
@@ -164,9 +170,14 @@ import WinUI
         }
     }
 
+    static func isDoubleClick(after last: (key: String, at: Date)?, on key: String, at time: Date, limit: TimeInterval) -> Bool {
+        guard let last, last.key == key else { return false }
+        return time.timeIntervalSince(last.at) <= limit
+    }
+
     /// All Bots, then each bot with tasks, by name, with its place where two share a name; the choice is kept.
     private func fillBots() {
-        var seen = Set<UUID>()
+        var seen = Set<Foundation.UUID>()
         let listed = entries.filter { seen.insert($0.botID).inserted }
             .sorted { $0.bot.localizedCaseInsensitiveCompare($1.bot) == .orderedAscending }
         let ids = listed.map(\.botID)
@@ -184,7 +195,7 @@ import WinUI
 
     /// The messages around the one the task is about, as the Mac's Tasks window shows them: who wrote each, when, and
     /// its words.
-    private func excerpt(of entry: Entry) -> (messages: [(id: UUID, author: String, date: Date, body: String)], pinned: UUID?) {
+    private func excerpt(of entry: Entry) -> (messages: [(id: Foundation.UUID, author: String, date: Date, body: String)], pinned: Foundation.UUID?) {
         if DesktopSource.isLocal(entry.chat) {
             let all = ((try? runtime.repository.loadMessages(conversationID: entry.task.conversationID)) ?? []).filter { $0.author != .system }
             let found = TaskExcerpt.around(all, task: entry.task.id, message: entry.task.messageID, id: \.id, about: { $0.task?.id })
@@ -205,6 +216,7 @@ import WinUI
     private func card(_ entry: Entry) -> Grid {
         let card = Xaml.load(Self.row) as! Grid
         let key = entry.key
+        cards[key] = card
         let title = MarkdownPlainText.convert(entry.task.title)
         let button: Button = Xaml.find(card, "Task")
         try? AutomationProperties.setName(button, "\(title), \(entry.destination)")
@@ -213,8 +225,7 @@ import WinUI
         (Xaml.find(card, "Updated") as TextBlock).text = SidebarTimestamp.text(for: entry.task.updatedAt)
         let detail: StackPanel = Xaml.find(card, "Detail")
         detail.visibility = selected == key ? .visible : .collapsed
-        // Return or a double click opens the conversation, and its menu copies the title, as on the Mac.
-        button.doubleTapped.addHandler { [weak self] _, _ in MainActor.assumeIsolated { entry.open(using: self?.opened) } }
+        // A double click opens the conversation, and its menu copies the title, as on the Mac.
         let menu = MenuFlyout()
         for (name, action) in [("Open Conversation", { [weak self] in entry.open(using: self?.opened) }),
                                ("Copy Title", { Clipboard.copy(entry.task.title) })] as [(String, @MainActor () -> Void)] {
@@ -228,8 +239,22 @@ import WinUI
         button.click.addHandler { [weak self] _, _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.selected = self.selected == key ? nil : key
-                self.draw()
+                // A second click soon after opens the conversation, as a double click does in Windows.
+                let now = Date()
+                if Self.isDoubleClick(after: self.lastClick, on: key, at: now, limit: Double(GetDoubleClickTime()) / 1000) {
+                    self.lastClick = nil
+                    return entry.open(using: self.opened)
+                }
+                self.lastClick = (key, now)
+                // In place, so the card under the pointer stays for a second click.
+                let opening = self.selected != key
+                if let previous = self.selected, let shown = self.cards[previous] {
+                    (Xaml.find(shown, "Detail") as StackPanel).visibility = .collapsed
+                }
+                self.selected = opening ? key : nil
+                guard opening, let card = self.cards[key] else { return }
+                if (Xaml.find(card, "Facts") as StackPanel).children.size == 0 { self.facts(of: entry, in: card) }
+                (Xaml.find(card, "Detail") as StackPanel).visibility = .visible
             }
         }
         if let note = entry.task.note, !note.isEmpty {
@@ -314,7 +339,7 @@ import WinUI
         do {
             guard currentEntries().contains(where: { $0.key == key }) else { throw LinkError("This task is no longer open.") }
             if DesktopSource.isLocal(entry.chat) {
-                _ = try runtime.hub.send(text, id: UUID(), taskID: entry.task.id, in: entry.task.conversationID, for: runtime.owner)
+                _ = try runtime.hub.send(text, id: Foundation.UUID(), taskID: entry.task.id, in: entry.task.conversationID, for: runtime.owner)
             } else {
                 guard let row = hubs.row(entry.chat) else { throw LinkError("This conversation is no longer available.") }
                 try await row.chats.send(text, to: row.thread, about: entry.task.id)

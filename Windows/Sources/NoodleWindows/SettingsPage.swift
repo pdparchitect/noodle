@@ -90,12 +90,15 @@ import WinUI
         """) as! Grid
         footer = Xaml.find(root, "Footer")
         root.children.append(scroller)
+        root.unloaded.addHandler { _, _ in MainActor.assumeIsolated { Shortcuts.isRecording = false } }
     }
 
     func overview() { navigate(to: nil) }
 
     private func show() {
         shown += 1
+        // A shortcut waited for on the page before stops waiting, so the shortcuts are never left off.
+        Shortcuts.isRecording = false
         backButton = nil
         desktopHub = nil
         cards = nil
@@ -542,6 +545,10 @@ import WinUI
                     default:
                         guard let binding = Shortcuts.binding(for: Shortcuts.pressed(code)) else {
                             self.shortcutProblems[item] = Shortcuts.problem(ShortcutError.invalid)
+                            return self.show()
+                        }
+                        if let taken = Shortcuts.takenOnWindows(binding) {
+                            self.shortcutProblems[item] = "That shortcut is used by \(taken)."
                             return self.show()
                         }
                         change(item) { try $0.set(binding, for: definition) }

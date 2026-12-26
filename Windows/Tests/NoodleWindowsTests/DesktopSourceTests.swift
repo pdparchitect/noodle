@@ -60,6 +60,9 @@ struct DesktopSourceTests {
         #expect(drawn.contains(#"<Italic><Run Text="now"/></Italic>"#))
         let file = AttachmentView.annotationMarkup(.init(source: "a.md", quote: "**kept**\nas is", comment: "Why?", message: nil))
         #expect(file.contains(#"<Run Text="**kept**"/><LineBreak/><Run Text="as is"/>"#))
+        // A file from Windows ends its lines with CR LF, one line break each.
+        let windows = AttachmentView.annotationMarkup(.init(source: "a.txt", quote: "one\r\ntwo", comment: "Why?", message: nil))
+        #expect(windows.contains(#"<Paragraph><Run Text="one"/><LineBreak/><Run Text="two"/></Paragraph>"#))
     }
 
     /// A group's messages can name its bots, as on the Mac: each @Name, whatever its case, and each full name, coloured

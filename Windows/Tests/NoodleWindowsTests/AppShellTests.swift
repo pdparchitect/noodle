@@ -46,6 +46,49 @@ struct AppShellTests {
         #expect(PaletteItem.results(items, for: "@bob").map(\.title) == ["Bob"])
     }
 
+    /// A shortcut pressed in a conversation's own window acts on that window's conversation, never on the one the main
+    /// window has selected: Stop there, the palette on it in the main window; the rest are the app's own.
+    @MainActor @Test func shortcutsInAConversationsWindowActOnItsConversation() {
+        for shortcut in Shortcuts.offered {
+            let target = MainWindow.target(of: shortcut, from: "window")
+            switch shortcut {
+            case .stopBot: #expect(target.inWindow && target.conversation == "window")
+            case .commandPalette: #expect(!target.inWindow && target.conversation == "window")
+            default: #expect(!target.inWindow && target.conversation == nil, "\(shortcut)")
+            }
+        }
+    }
+
+    /// The palette's commands for a conversation name it and act on it, whichever the window shows.
+    @MainActor @Test func thePalettesCommandsActOnTheConversationTheyName() {
+        let row = ChatRow(id: "ada", title: "Ada", lastActivity: Date(), picture: .person("Ada"), isUnread: false, isWorking: false,
+                          isPinned: false, isArchived: false, isOwned: true, tip: "")
+        var acted: [(PaletteItem.Action, String)] = []
+        let items = PaletteItem.commands(on: row, canStop: true, edit: [], delete: nil) { acted.append(($0, $1)) }
+        #expect(items.map(\.title) == ["Open in New Window", "Float on Top", "Pin", "Stop", "Archive Bot"])
+        #expect(items.allSatisfy { $0.detail == "Ada" })
+        for item in items { item.run() }
+        #expect(acted.map(\.1) == ["ada", "ada", "ada", "ada", "ada"])
+        #expect(acted.map(\.0) == [.openInNewWindow, .floatOnTop, .pin(true), .stop, .archive])
+    }
+
+    /// A box ticked or cleared in New Bot's Tools tab stays so when the place's tools arrive.
+    @MainActor @Test func toolsTickedWhileLoadingAreKept() {
+        let a = Foundation.UUID(), b = Foundation.UUID(), c = Foundation.UUID()
+        #expect(BotEditor.ticked(assigned: [a, b], changes: [c: true, a: false]) == [b, c])
+        #expect(BotEditor.ticked(assigned: [a], changes: [:]) == [a])
+    }
+
+    /// A double click on a task opens its conversation: its first click opens the card in place, the second soon after opens
+    /// the conversation.
+    @MainActor @Test func aSecondClickOnTheSameTaskSoonAfterIsADoubleClick() {
+        let start = Date()
+        #expect(TasksPage.isDoubleClick(after: ("a", start), on: "a", at: start.addingTimeInterval(0.2), limit: 0.5))
+        #expect(!TasksPage.isDoubleClick(after: ("a", start), on: "b", at: start.addingTimeInterval(0.2), limit: 0.5))
+        #expect(!TasksPage.isDoubleClick(after: ("a", start), on: "a", at: start.addingTimeInterval(0.8), limit: 0.5))
+        #expect(!TasksPage.isDoubleClick(after: nil, on: "a", at: start, limit: 0.5))
+    }
+
     /// Settings changes a shortcut as the Mac's Keybindings do, through NoodleCore's preferences kept under the Mac's
     /// name: the new key acts and shows, the old one no longer does, a key another shortcut has or one without Ctrl or
     /// Alt is refused with why, and Restore Defaults brings every key back.
@@ -75,6 +118,9 @@ struct AppShellTests {
         } catch {
             #expect(Shortcuts.problem(error) == "Use Ctrl or Alt with a key.")
         }
+        #expect(Shortcuts.takenOnWindows(try #require(Shortcuts.binding(for: .init(code: 13, control: true, shift: false, alt: false)))) == "Send Immediately")
+        #expect(Shortcuts.takenOnWindows(try #require(Shortcuts.binding(for: .init(code: 0x56, control: true, shift: false, alt: true)))) == "Paste as Attachment")
+        #expect(Shortcuts.takenOnWindows(binding) == nil)
         try Shortcuts.change { try $0.set(nil, for: NoodleShortcut.stopBot.definition) }
         #expect(Shortcuts.text(.stopBot) == nil)
 

@@ -28,6 +28,17 @@ import WinSDK
         UserDefaults.standard.synchronize()
     }
 
+    /// What already has a key on Windows that NoodleCore's list, made for the Mac, does not know: the message box's
+    /// Send Immediately and Paste as Attachment, and Redo.
+    static func takenOnWindows(_ binding: KeyBinding) -> String? {
+        switch (binding.key, binding.modifiers) {
+        case ("\r", .command): "Send Immediately"
+        case ("y", .command): "Redo"
+        case ("v", [.command, .option]): "Paste as Attachment"
+        default: nil
+        }
+    }
+
     /// Why a key can't be a shortcut, in Windows' words.
     static func problem(_ error: Error) -> String {
         if case ShortcutError.invalid = error { return "Use Ctrl or Alt with a key." }
