@@ -122,14 +122,21 @@ import WinSDK
         // A notification with no words is taken away.
         Self.copy("", into: &data.szInfoTitle)
         Self.copy("", into: &data.szInfo)
-        _ = Shell_NotifyIconW(DWORD(NIM_MODIFY), &data)
+        _ = Self.shell(DWORD(NIM_MODIFY), &data)
     }
 
     /// Takes the icon out of the notification area, as the app quits.
     func remove() {
-        guard isShown else { return }
-        _ = Self.shell(DWORD(NIM_DELETE), &data)
-        isShown = false
+        if isShown {
+            _ = Self.shell(DWORD(NIM_DELETE), &data)
+            isShown = false
+        }
+        // Its window too. One left behind as the app ends keeps whatever sends a message to every window waiting on it, as
+        // msiexec does while it looks for programs using the files it replaces.
+        if let window = data.hWnd {
+            DestroyWindow(window)
+            data.hWnd = nil
+        }
     }
 
     /// A click on a notification opens its conversation; on the icon, the latest notified, if any. A right-click, or the

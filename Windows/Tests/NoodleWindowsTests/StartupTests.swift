@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import NoodleCore
 @testable import NoodleWindowsApp
 
 /// What the app checks as it starts: the PC's processor against the build's, and the folders of the person's profile.
@@ -45,5 +46,45 @@ struct StartupTests {
         try NoodleApp.prepareProfile(home: home)
         var isFolder: ObjCBool = false
         #expect(FileManager.default.fileExists(atPath: home.appendingPathComponent("AppData/Local").path, isDirectory: &isFolder) && isFolder.boolValue)
+    }
+}
+
+/// The copy an update starts again waits for the one that quit for it to let the workspace go; any other second launch
+/// hands over at once.
+struct LaunchAfterUpdateTests {
+    private func root() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    }
+
+    @Test func onlyTheLaunchAnUpdateStartsWaits() {
+        #expect(NoodleApp.lockWait(arguments: ["NoodleWindows.exe"]) == 0)
+        #expect(NoodleApp.lockWait(arguments: ["NoodleWindows.exe", NoodleApp.afterUpdate]) == 30)
+    }
+
+    @Test func aSecondLaunchIsRefusedAtOnceToHandOver() throws {
+        let folder = root()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let held = try WorkspaceOwnerLock(root: folder)
+        defer { held.release() }
+        let start = Date()
+        #expect(throws: WorkspaceOwnerLock.Held.self) { try NoodleApp.lockWorkspace(folder, waitingUpTo: 0) }
+        #expect(Date().timeIntervalSince(start) < 1)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theLaunchAfterAnUpdateGetsTheLockOnceTheQuittingCopyLetsGo() throws {
+        let folder = root()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let held = try WorkspaceOwnerLock(root: folder)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1) { held.release() }
+        let lock = try NoodleApp.lockWorkspace(folder, waitingUpTo: 30)
+        lock.release()
+    }
+
+    @Test func itGivesUpOnACopyThatNeverLetsGo() throws {
+        let folder = root()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let held = try WorkspaceOwnerLock(root: folder)
+        defer { held.release() }
+        #expect(throws: WorkspaceOwnerLock.Held.self) { try NoodleApp.lockWorkspace(folder, waitingUpTo: 0.5) }
     }
 }
