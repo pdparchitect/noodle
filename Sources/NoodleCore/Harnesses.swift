@@ -23,11 +23,10 @@ public enum HarnessProvider: String, Codable, CaseIterable, Hashable, Sendable, 
     public var systems: Set<HarnessSystem> {
         switch self {
         case .claudeCode, .codex: [.macOS, .windows, .linux]
-        case .muse, .grokBuild, .copilot: [.macOS, .windows]
-        // Their Windows code is ready, but off until a real install shows where their logins land: Devin may ask Windows
-        // for its folder rather than read APPDATA, and Antigravity may keep its login in Credential Manager, which a
-        // profile's folder does not move and no bot could be given.
-        case .devin, .antigravity: [.macOS]
+        // Devin and Antigravity have not been tried with a real install on Windows: where a login lands elsewhere than
+        // the login's own folder, as Devin asking Windows for its folder or Antigravity keeping it in Credential Manager
+        // would, the harness's card says so rather than offering Sign In again.
+        case .muse, .grokBuild, .antigravity, .copilot, .devin: [.macOS, .windows]
         case .fx, .openCode, .apple: [.macOS]
         }
     }

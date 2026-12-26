@@ -95,11 +95,15 @@ public struct HarnessLoginReading: Sendable {
     public var signedIn: Bool?
     public var account: String?
     public var usage: SubscriptionUsage?
+    /// For Devin and Antigravity, whether their login's own file is in the login's folder, where bots' copies come from:
+    /// a harness that keeps its login elsewhere can answer that it is signed in without one. Nil where not looked at.
+    public var loginFile: Bool?
 
-    public init(signedIn: Bool? = nil, account: String? = nil, usage: SubscriptionUsage? = nil) {
+    public init(signedIn: Bool? = nil, account: String? = nil, usage: SubscriptionUsage? = nil, loginFile: Bool? = nil) {
         self.signedIn = signedIn
         self.account = account
         self.usage = usage
+        self.loginFile = loginFile
     }
 
     /// `environment` is what the harness runs with on the login itself; `program` is the harness, if installed.
@@ -135,22 +139,24 @@ public struct HarnessLoginReading: Sendable {
             // On the login itself, as the Mac's Agent Host asks it: Devin's token is not renewed. It opens a session, which
             // offers models only when signed in, and names the account in `auth status`.
             guard FileManager.default.fileExists(atPath: loginHome.appendingPathComponent(provider.accountFolder!)
-                .appendingPathComponent("credentials.toml").path) else { return HarnessLoginReading(signedIn: false) }
-            guard let program else { return HarnessLoginReading() }
+                .appendingPathComponent("credentials.toml").path) else { return HarnessLoginReading(signedIn: false, loginFile: false) }
+            guard let program else { return HarnessLoginReading(loginFile: true) }
             let executable = URL(fileURLWithPath: program)
             return await onThread {
                 guard let read = try? DevinInspection.inspect(executable: executable, installationPath: program, environment: environment) else {
                     return HarnessLoginReading()
                 }
                 return HarnessLoginReading(signedIn: read.authenticated, account: read.authenticated
-                    ? (try? DevinInspection.accountName(executable: executable, environment: environment)) : nil)
+                    ? (try? DevinInspection.accountName(executable: executable, environment: environment)) : nil, loginFile: true)
             }
         case .antigravity:
             // On the login itself, as the Mac's Agent Host asks it: its model listing, which answers only when signed in.
-            guard let program else { return HarnessLoginReading() }
+            let loginFile = FileManager.default.fileExists(atPath: loginHome.appendingPathComponent(provider.accountFolder!)
+                .appendingPathComponent("antigravity-oauth-token").path)
+            guard let program else { return HarnessLoginReading(loginFile: loginFile) }
             return await onThread {
                 HarnessLoginReading(signedIn: try? AntigravityInspection.authenticated(executable: URL(fileURLWithPath: program),
-                                                                                      environment: environment))
+                                                                                      environment: environment), loginFile: loginFile)
             }
         default: break
         }

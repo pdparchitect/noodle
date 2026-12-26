@@ -1,6 +1,7 @@
 import Foundation
 import HubLink
 import NoodleCore
+import NoodleRuntime
 
 /// Where the window's bots, groups and messages come from: a Hub this PC joined, or for development a store folder
 /// read directly. Each source maps its shared model onto the few values the window draws, so the views hold no
@@ -34,7 +35,7 @@ import NoodleCore
     /// The reactions offered on a message; none where they cannot be changed.
     var reactions: [String] { get }
     /// Adds the person's reaction, or takes it back.
-    func toggleReaction(_ emoji: String, on message: UUID, in id: String) async throws
+    func setReaction(_ emoji: String, present: Bool, on message: UUID, in id: String) async throws
     /// A local copy of the attachment, fetched first if need be.
     func file(of attachment: ShownAttachment, in id: String) async throws -> URL
     /// Archived bots and groups, listed apart.
@@ -211,6 +212,8 @@ struct ChatRow: Equatable, Identifiable {
     let tip: String
     /// The line under its name, as the "…" menu's Line chooses.
     var detail = ""
+    /// Why its bot, or bots of the group, don't answer for now, which the row says in place of that line, as the Mac's.
+    var pause: ShownChat.Pause? = nil
 }
 
 extension ConversationRowDetail {
@@ -260,7 +263,7 @@ struct ShownChat: Equatable {
     }
 
     /// A bot paused, as the Mac's bar over a conversation says it: in a few words, why, and whether signing in to
-    /// its harness or unsuspending it brings it back.
+    /// its harness, unsuspending it or Kick brings it back.
     struct Pause: Equatable {
         let summary: String
         let detail: String?
@@ -268,8 +271,13 @@ struct ShownChat: Equatable {
         let needsSignIn: Bool
         /// The suspended bot Unsuspend brings back, when no sign-in is offered.
         let unsuspend: UUID?
+        /// How it reads: the grey of a suspension, a limit that passes by itself, or a problem waiting for the person.
+        let tone: PauseTone
+        /// The bot Kick starts again, when neither a sign-in nor Unsuspend is what brings it back.
+        var kick: UUID? = nil
+
         /// It stopped on a problem, rather than being suspended: a warning, not the grey of a suspension.
-        let isProblem: Bool
+        var isProblem: Bool { tone != .suspended }
     }
 }
 
@@ -308,6 +316,14 @@ struct ShownAttachment: Equatable {
     var image: Data? = nil
     /// A comment on another file of the conversation, rather than a file of its own.
     var annotation: Annotation? = nil
+    /// A voice message: its transcript, if one was made, how long it plays and its levels across the recording.
+    var voice: Voice? = nil
+
+    struct Voice: Equatable {
+        let transcript: String?
+        let duration: Double
+        let waveform: [Float]
+    }
 
     struct Annotation: Equatable {
         let source: String
@@ -428,8 +444,8 @@ struct ShownReaction: Equatable {
     func tryAgain(_ message: UUID, in id: String) async { await owner(id).tryAgain(message, in: id) }
     func discard(_ message: UUID, in id: String) { owner(id).discard(message, in: id) }
     func stop(_ id: String) async throws { try await owner(id).stop(id) }
-    func toggleReaction(_ emoji: String, on message: UUID, in id: String) async throws {
-        try await owner(id).toggleReaction(emoji, on: message, in: id)
+    func setReaction(_ emoji: String, present: Bool, on message: UUID, in id: String) async throws {
+        try await owner(id).setReaction(emoji, present: present, on: message, in: id)
     }
     func file(of attachment: ShownAttachment, in id: String) async throws -> URL {
         try await owner(id).file(of: attachment, in: id)

@@ -8,6 +8,20 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
+- On Windows, bots can run on Devin and Antigravity, as on the Mac. Both are off until you turn them on in Choose Harnesses…. Install downloads the vendor’s release for this PC’s processor and checks its checksum and Authenticode signature, and Install Manually… runs the vendor’s installer for Windows. If one signs in but keeps its login where Noodle can’t find it, its card says so instead of offering Sign In again.
+- On Windows, closing the window keeps Noodle and its bots running in the notification area, as a Mac app keeps running without its window; the first time, a notification says so. Right-click Noodle’s icon there for Open Noodle, Set Away… or I’m Back, and Quit Noodle, which stops the bots as closing the window used to.
+- On Windows, Set Away… works without a Hub, as on the Mac: it tells this PC’s bots when you’ll be back, as well as the bots on joined Hubs.
+- On Windows, the main window comes back where it was, at the same size, or maximized.
+- On Windows, a conversation in its own window shows the bot’s or group’s profile from its name, and has Show in Main Window, as on the Mac.
+- On Windows, Noodle keeps a log in Noodle.log under AppData\Local\Noodle\Logs, with the two before it. Help › Open Logs Folder shows it.
+- On Windows, the sidebar’s “…” menu has Help, as the Mac’s Help menu: Noodle Help, License, Report a Bug, Request a Feature, Open Logs Folder and About Noodle, which shows the version.
+- On Windows, pasting a picture, such as a screenshot, attaches it, and pasting long text attaches it as Pasted Text.txt, as on the Mac. Paste as Attachment (Ctrl+Alt+V, and in the message box’s menu) attaches any text.
+- On Windows, clicking a picture in a message opens it in the app Windows opens pictures with.
+- On Windows, earlier messages load as you scroll up, without a click, and Scroll to Latest shows once you’re well above the newest message.
+- On Windows, a message’s React menu offers the Mac’s twelve reactions and Other Emoji… for any other, from Windows’ emoji panel. Clicking a reaction shows who reacted, and for yours, Change Reaction… and Remove My Reaction.
+- On Windows, voice messages play in the app, with their levels and length, and show their transcript, with Copy, when clicked or with Show Transcript in their menu.
+- On Windows, a bot on this PC that needs you to sign in again, or that paused, says so in a notification, as on the Mac: a sign-in even while Noodle is in front, a pause only while it isn’t.
+- On Windows, a bot’s pause bar offers Kick when only Kick starts it again, as on the Mac, and asks first. Sidebar rows say why a bot doesn’t answer, in grey for a suspension and red for a problem, and a Hub bot’s pause shows over its conversation too.
 - On Windows, bots can run on Muse Code, as on the Mac, and it is on for a new install. Install downloads Meta’s Muse Code for this PC’s processor and checks its checksum and its Authenticode signature from Meta; Install Manually… runs Meta’s installer for Windows, and Noodle finds Muse Code where that installer puts it, running the program its launcher names. Sign In shows the code to enter on Meta’s page, with a link to it; a Meta key in your environment (`META_API_KEY`) is left out, so the card shows Noodle’s own sign-in. Muse Code runs with its own sandbox off, inside the bot’s.
 - A bot that runs on a Hub shows in its profile how long ago it set its status, dimmed once it is old, as a bot on this Mac does. The Hub needs this update too.
 

@@ -2,15 +2,23 @@ import Foundation
 import ProductIdentity
 import WinSDK
 
-/// Replies while Noodle runs, through the notification area: an icon there whose notifications Windows shows as
-/// toasts, and the unread count as a badge over the taskbar button. Both are Win32's own, as an app shipped without
-/// a package has no identity for the Windows App SDK's notifications. Clicking a notification, or the icon, brings
-/// the window forward on the conversation it was about.
+/// Noodle in the notification area while it runs, with or without its window: an icon there whose notifications
+/// Windows shows as toasts, whose right-click menu opens Noodle, sets the person away and quits, and the unread count
+/// as a badge over the taskbar button. All are Win32's own, as an app shipped without a package has no identity for
+/// the Windows App SDK's notifications. Clicking a notification, or the icon, brings the window forward on the
+/// conversation it was about.
 @MainActor final class Notifier {
     /// Called with the conversation a clicked notification was about, or nil for the icon alone.
     var opened: ((String?) -> Void)?
+    /// An item of the icon's menu: its words, whether it can be chosen, and what it does; nil is a separator.
+    typealias MenuItem = (title: String, isEnabled: Bool, action: @MainActor () -> Void)?
+    /// The icon's right-click menu, made as it opens. Its first item is the default, which a click on the icon does.
+    var menu: (() -> [MenuItem])?
+    /// The menu last shown, whose item Windows names by its place once one is chosen.
+    private var shownMenu: [MenuItem] = []
     private var data = NOTIFYICONDATAW()
-    private var isShown = false
+    /// Whether the icon is in the notification area: without it, nothing could bring the window back or quit.
+    private(set) var isShown = false
     /// The conversation of the latest notification, which a click on it opens.
     private var latest: String?
     private var taskbar: UnsafeMutablePointer<ITaskbarList3>?
@@ -31,9 +39,10 @@ import WinSDK
             windowClass.lpszClassName = name.baseAddress
             _ = RegisterClassW(&windowClass)
         }
-        // A message-only window, which only receives what the notification area sends.
+        // A window that is never shown, which receives what the notification area sends. Not a message-only one: the icon's
+        // menu needs a window that can come to the foreground, or a click elsewhere would not close it.
         let window = Self.className.withUnsafeBufferPointer { name in
-            CreateWindowExW(0, name.baseAddress, nil, 0, 0, 0, 0, 0, HWND(bitPattern: -3), nil, instance, nil)
+            CreateWindowExW(DWORD(WS_EX_TOOLWINDOW), name.baseAddress, nil, DWORD(WS_POPUP), 0, 0, 0, 0, nil, nil, instance, nil)
         }
         guard let window else {
             Self.log.warning("The notification area icon has no window, so replies do not notify")
@@ -42,18 +51,40 @@ import WinSDK
         data.cbSize = DWORD(MemoryLayout<NOTIFYICONDATAW>.size)
         data.hWnd = window
         data.uID = 1
-        data.uFlags = UINT(NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP)
         data.uCallbackMessage = Self.callbackMessage
         data.hIcon = Self.appIcon(small: true)
         Self.copy("Noodle", into: &data.szTip)
-        guard Shell_NotifyIconW(DWORD(NIM_ADD), &data) else {
+        addIcon()
+    }
+
+    /// Windows' Shell_NotifyIconW, which tests replace.
+    static var shell: (DWORD, inout NOTIFYICONDATAW) -> Bool = { Shell_NotifyIconW($0, &$1) == true }
+
+    /// Puts the icon in the notification area: at launch, and again whenever Explorer starts again, which drops every icon.
+    private func addIcon() {
+        guard data.hWnd != nil else { return }
+        data.uFlags = UINT(NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP)
+        guard Self.shell(DWORD(NIM_ADD), &data) else {
+            isShown = false
             Self.log.warning("Windows did not show the notification area icon")
             return
         }
         data.uVersion = UINT(NOTIFYICON_VERSION_4)
-        _ = Shell_NotifyIconW(DWORD(NIM_SETVERSION), &data)
+        _ = Self.shell(DWORD(NIM_SETVERSION), &data)
         isShown = true
     }
+
+    /// The taskbar is back: after Explorer started again, which dropped the icon, but also, since Windows 10, after the
+    /// main display's scaling changed, when the icon is still there and adding it again would fail. So it is taken out
+    /// first, whatever that says, then added.
+    func taskbarCreated() {
+        guard data.hWnd != nil else { return }
+        _ = Self.shell(DWORD(NIM_DELETE), &data)
+        addIcon()
+    }
+
+    /// The message Explorer broadcasts once the taskbar is back, after Explorer started again.
+    nonisolated fileprivate static let taskbarCreated = RegisterWindowMessageW("TaskbarCreated".wide)
 
     /// The app's own icon, from its resources (generate-resources.ps1), or Windows' generic one in a build without.
     static func appIcon(small: Bool) -> HICON? {
@@ -63,33 +94,68 @@ import WinSDK
     }
 
     func post(_ reply: Reply) {
+        notify(reply.author == reply.title ? reply.title : "\(reply.author) in \(reply.title)", reply.body, about: reply.chat)
+    }
+
+    /// A notification with a title and words, which opens `chat` when clicked, or only the window without one.
+    func notify(_ title: String, _ body: String, about chat: String?) {
         guard isShown else { return }
-        latest = reply.chat
+        latest = chat
         data.uFlags = UINT(NIF_INFO)
-        Self.copy(reply.author == reply.title ? reply.title : "\(reply.author) in \(reply.title)", into: &data.szInfoTitle)
-        Self.copy(String(reply.body.prefix(250)), into: &data.szInfo)
+        Self.copy(title, into: &data.szInfoTitle)
+        Self.copy(String(body.prefix(250)), into: &data.szInfo)
         // The app's own icon beside the words.
         data.hBalloonIcon = Self.appIcon(small: false)
         data.dwInfoFlags = DWORD(NIIF_USER | NIIF_LARGE_ICON | NIIF_RESPECT_QUIET_TIME)
-        if Shell_NotifyIconW(DWORD(NIM_MODIFY), &data) {
-            Self.log.notice("Notified a reply in \(reply.chat, privacy: .public)")
+        if Self.shell(DWORD(NIM_MODIFY), &data) {
+            Self.log.notice("Notified about \(chat ?? "Noodle", privacy: .public)")
         } else {
-            Self.log.warning("Windows did not show a reply's notification")
+            Self.log.warning("Windows did not show a notification")
         }
     }
 
     /// Takes the icon out of the notification area, as the app quits.
     func remove() {
         guard isShown else { return }
-        _ = Shell_NotifyIconW(DWORD(NIM_DELETE), &data)
+        _ = Self.shell(DWORD(NIM_DELETE), &data)
         isShown = false
     }
 
-    /// A click on a notification opens its conversation; on the icon, the latest notified, if any.
+    /// A click on a notification opens its conversation; on the icon, the latest notified, if any. A right-click, or the
+    /// menu key, opens the icon's menu.
     fileprivate func clicked(_ event: UINT) {
+        if event == UINT(WM_CONTEXTMENU) { return showMenu() }
         guard [Self.balloonClicked, Self.selected, Self.keySelected, UINT(WM_LBUTTONUP)].contains(event) else { return }
         opened?(latest)
         latest = nil
+    }
+
+    /// The icon's menu at the pointer, as Windows' own icons show theirs. What is chosen comes back as WM_COMMAND.
+    private func showMenu() {
+        guard let items = menu?(), !items.isEmpty, let popup = CreatePopupMenu() else { return }
+        defer { DestroyMenu(popup) }
+        shownMenu = items
+        for (index, item) in items.enumerated() {
+            if let item {
+                _ = AppendMenuW(popup, UINT(MF_STRING) | (item.isEnabled ? 0 : UINT(MF_GRAYED)), UINT_PTR(index + 1), item.title.wide)
+            } else {
+                _ = AppendMenuW(popup, UINT(MF_SEPARATOR), 0, nil)
+            }
+        }
+        _ = SetMenuDefaultItem(popup, 1, 0)
+        var point = POINT()
+        _ = GetCursorPos(&point)
+        // In front, so a click anywhere else closes the menu; then a message, so it closes right away when it should.
+        _ = SetForegroundWindow(data.hWnd)
+        _ = TrackPopupMenuEx(popup, UINT(TPM_RIGHTBUTTON), point.x, point.y, data.hWnd, nil)
+        _ = PostMessageW(data.hWnd, UINT(WM_NULL), 0, 0)
+    }
+
+    /// The menu's item that was chosen, by its place from 1.
+    fileprivate func chose(_ command: Int) {
+        guard shownMenu.indices.contains(command - 1), let item = shownMenu[command - 1], item.isEnabled else { return }
+        shownMenu = []
+        item.action()
     }
 
     // The notification area's own events, from shellapi.h.
@@ -193,6 +259,15 @@ private let notifierProcedure: WNDPROC = { window, message, wParam, lParam in
         // With version 4 the event is the low word of lParam.
         let event = UINT(truncatingIfNeeded: lParam & 0xFFFF)
         MainActor.assumeIsolated { Notifier.current?.clicked(event) }
+        return 0
+    }
+    if message == Notifier.taskbarCreated, message != 0 {
+        MainActor.assumeIsolated { Notifier.current?.taskbarCreated() }
+        return 0
+    }
+    if message == UINT(WM_COMMAND) {
+        let command = Int(wParam & 0xFFFF)
+        MainActor.assumeIsolated { Notifier.current?.chose(command) }
         return 0
     }
     return DefWindowProcW(window, message, wParam, lParam)

@@ -59,7 +59,7 @@ struct MessageContextMenu: NSViewRepresentable {
             let menu = NSMenu()
             menu.autoenablesItems = false
             actions = []
-            for emojis in MessageReactionChoices.rows {
+            for emojis in ReactionGroup.choices {
                 let item = NSMenuItem()
                 item.view = EmojiRow(emojis: emojis, selected: configuration.selected) { [weak menu] emoji in
                     menu?.cancelTracking()

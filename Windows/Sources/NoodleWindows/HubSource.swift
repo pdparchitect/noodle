@@ -2,6 +2,7 @@ import Foundation
 import HubClient
 import HubLink
 import NoodleCore
+import NoodleRuntime
 import Observation
 import ProductIdentity
 
@@ -201,7 +202,16 @@ import ProductIdentity
                        isWorking: row.thread.bot?.isWorking == true, isPinned: row.thread.pinnedAt != nil,
                        isArchived: row.thread.isArchived, isOwned: row.thread.bot?.owner == nil, tip: tip,
                        detail: ConversationRowDetail.shown.line(isGroup: row.thread.group != nil, about: row.thread.about,
-                                                                status: row.thread.bot?.status, messages: row.chats.messages(of: row.thread)))
+                                                                status: row.thread.bot?.status, messages: row.chats.messages(of: row.thread)),
+                       pause: row.thread.bot.flatMap(Self.pause))
+    }
+
+    /// Why a bot of the Hub doesn't answer for now, as its Hub says it: over its conversation and in its row, with Kick
+    /// for the person's own bot when Kick can start it again, as its profile offers it.
+    private static func pause(of bot: LinkBot) -> ShownChat.Pause? {
+        guard let pause = bot.pause else { return nil }
+        return ShownChat.Pause(summary: pause.shown(), detail: pause.detail, needsSignIn: false, unsuspend: nil, tone: .attention,
+                               kick: pause.kickable && bot.owner == nil ? bot.id : nil)
     }
 
     private func picture(of thread: HubThread) -> Picture {
@@ -245,6 +255,7 @@ import ProductIdentity
                          hasEarlier: chats.hasEarlier(thread), isWorking: working, canStop: thread.bot.map(chats.canStop) ?? false,
                          unreachable: unreachable(chats), background: background(of: thread, on: chats),
                          isOwnBot: thread.bot.map { $0.owner == nil } ?? false,
+                         pause: thread.bot.flatMap(Self.pause),
                          loadingHistory: !chats.isLoaded && chats.error == nil)
     }
 
@@ -313,7 +324,8 @@ import ProductIdentity
         let attachments = message.attachments.map {
             ShownAttachment(id: $0.id, message: message.id, filename: $0.filename, mediaType: $0.mediaType, byteCount: $0.byteCount,
                             url: $0.url, title: $0.card?.title, detail: $0.card?.detail, image: $0.card?.image,
-                            annotation: $0.annotation.map { .init(source: $0.sourceFilename, quote: $0.quote, comment: $0.comment) })
+                            annotation: $0.annotation.map { .init(source: $0.sourceFilename, quote: $0.quote, comment: $0.comment) },
+                            voice: $0.voice.map { .init(transcript: $0.transcript, duration: $0.duration, waveform: $0.waveform) })
         }
         return ShownMessage(id: message.id, author: author, picture: picture, createdAt: message.createdAt, body: message.body,
                             isNotice: message.author == .system, isMine: message.author == .you, attachments: attachments,
@@ -475,10 +487,12 @@ import ProductIdentity
         }
     }
 
-    var reactions: [String] { HubChats.reactions }
+    var reactions: [String] { ReactionGroup.choices.flatMap { $0 } }
 
-    func toggleReaction(_ emoji: String, on messageID: UUID, in id: String) async throws {
-        guard let row = row(id), let message = row.chats.messages(of: row.thread).first(where: { $0.id == messageID }) else { return }
+    /// The Hub takes a reaction as a change from what the message has, so only one that differs is sent.
+    func setReaction(_ emoji: String, present: Bool, on messageID: UUID, in id: String) async throws {
+        guard let row = row(id), let message = row.chats.messages(of: row.thread).first(where: { $0.id == messageID }),
+              message.reactions.contains(LinkReaction(author: .you, emoji: emoji)) != present else { return }
         try await row.chats.toggleReaction(emoji, on: message)
     }
 

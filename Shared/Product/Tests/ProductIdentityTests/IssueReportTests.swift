@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import NoodleSettingsUI
+@testable import ProductIdentity
 
 struct IssueReportTests {
     @Test func bugReportOpensTheBugFormWithTheAreaChosen() throws {

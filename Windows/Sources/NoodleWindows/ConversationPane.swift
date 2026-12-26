@@ -48,7 +48,7 @@ import WinUI
     }
 }
 
-/// A conversation: its name and what its bot is doing, its messages in a ListView with earlier ones a click away,
+/// A conversation: its name and what its bot is doing, its messages in a ListView that loads earlier ones on reaching them,
 /// and a composer that keeps each conversation's unsent words and files. Changes update only the rows they touch,
 /// and the list follows new messages only while it is scrolled to the end.
 @MainActor final class ConversationPane {
@@ -90,6 +90,13 @@ import WinUI
     var retryAfterSignIn: ((UIElement) -> Void)?
     /// Lets a suspended bot take new turns again, saying over the pane's window if that failed.
     var unsuspend: ((UUID, UIElement) -> Void)?
+    /// Kick from the pause bar: the bot that waits, in the conversation, asking first as its profile does.
+    var kick: ((UUID, String) -> Void)?
+    /// In a window of its own: closes it and shows the conversation in the main window.
+    var showInMainWindow: (() -> Void)?
+    private let showInMainButton: Button
+    /// The composer's own menu, kept, as a handler of one of its events lives only as long as its Swift wrapper.
+    private var composerMenu: TextCommandBarFlyout?
     private let titleButton: Button
     private let source: ChatSource
     private let title: TextBlock
@@ -99,6 +106,13 @@ import WinUI
     private let working: Grid
     private let stopButton: Button
     private let messages: ListView
+    /// Back to the newest message, once the reader is well above it.
+    private let scrollToLatestButton: Button
+    /// While a page of earlier messages loads.
+    private var loadingEarlier = false
+    /// Where a page failed to load: the conversation, its first message and whether its Hub could be reached. Scrolling
+    /// does not ask again until one of them changes, as when a page arrived or the Hub came back.
+    private var earlierFailed: String?
     /// Why the Hub cannot be reached, over the messages, while it cannot.
     private let banner: Grid
     /// Why the bot, or a bot of the group, doesn't answer for now, over the composer, while one does not.
@@ -107,6 +121,7 @@ import WinUI
     private let signInButton = Button()
     private let retryButton = Button()
     private let unsuspendButton = Button()
+    private let kickButton = Button()
     /// The composer and its buttons, hidden while no conversation is shown.
     private let composerBar: Grid
     private let composer: TextBox
@@ -134,7 +149,7 @@ import WinUI
     /// Set when the person sent something, so the list goes to it whatever was on screen.
     private var followsNext = false
 
-    /// A row of the list: the button for earlier messages, a time caption, or a message.
+    /// A row of the list: the one that loads earlier messages, a time caption, or a message.
     private enum Row: Equatable {
         case earlier(UUID?)
         case caption(UUID, String)
@@ -159,7 +174,9 @@ import WinUI
         status = Xaml.find(root, "Status")
         working = Xaml.find(root, "Working")
         stopButton = Xaml.find(root, "Stop")
+        showInMainButton = Xaml.find(root, "ShowInMain")
         messages = Xaml.find(root, "Messages")
+        scrollToLatestButton = Xaml.find(root, "ScrollToLatest")
         banner = Xaml.find(root, "Banner")
         pause = Xaml.find(root, "Pause")
         pauseActions = Xaml.find(root, "PauseActions")
@@ -186,8 +203,10 @@ import WinUI
                     }
                     scroll.viewChanged.addHandler { [weak self] _, args in
                         MainActor.assumeIsolated {
-                            guard let self, args?.isIntermediate == false,
-                                  self.readingOnLoad == nil, !self.followOnLoad else { return }
+                            guard let self else { return }
+                            self.updateScrollToLatest()
+                            if let id = self.shown?.id { self.loadEarlier(id) }
+                            guard args?.isIntermediate == false, self.readingOnLoad == nil, !self.followOnLoad else { return }
                             self.followingLatest = self.isAtEnd
                             self.savePosition()
                         }
@@ -241,9 +260,17 @@ import WinUI
                 self.unsuspend?(bot, self.root)
             }
         }
+        kickButton.content = "Kick"
+        kickButton.click.addHandler { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, let chat = self.shown, let bot = chat.pause?.kick else { return }
+                self.kick?(bot, chat.id)
+            }
+        }
         pauseActions.children.append(signIn)
         pauseActions.children.append(retry)
         pauseActions.children.append(unsuspendButton)
+        pauseActions.children.append(kickButton)
         composer.selectionChanged.addHandler { [weak self] _, _ in
             MainActor.assumeIsolated { self?.offerMentions() }
         }
@@ -265,6 +292,12 @@ import WinUI
             MainActor.assumeIsolated {
                 guard let self, let args else { return }
                 let key = Shortcuts.pressed(args.key.rawValue)
+                // Ctrl+Alt+V: Paste as Attachment, as the Mac's Option-Command-V.
+                if key.code == 0x56, key.control, key.alt, !key.shift {
+                    args.handled = true
+                    self.pasteAttachments(textAsAttachment: true)
+                    return
+                }
                 guard let action = ComposerAction.key(key.code, control: key.control, shift: key.shift, alt: key.alt,
                                                       composing: self.composing, suggestion: self.offered.first) else { return }
                 args.handled = true
@@ -280,20 +313,33 @@ import WinUI
         sendNow.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.sendDraft(interrupt: true) } }
         attach.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.chooseFiles() } }
         stopButton.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.stopBot() } }
+        scrollToLatestButton.click.addHandler { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.cancelHistoryRestore()
+                self.scrollToEnd()
+                self.updateScrollToLatest()
+                self.savePosition()
+            }
+        }
+        showInMainButton.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.showInMainWindow?() } }
         titleButton.click.addHandler { [weak self] _, _ in
             MainActor.assumeIsolated {
                 guard let self, let chat = self.shown else { return }
                 self.showProfile?(chat.id, self.titleButton)
             }
         }
-        // Pasting files attaches them; text pastes as text.
+        // Pasting files or a picture attaches them, as does text long enough to take over the conversation; other text
+        // pastes as text.
         composer.paste.addHandler { [weak self] _, args in
             MainActor.assumeIsolated {
-                guard let self, let id = self.shown?.id, let pasted = Clipboard.files(), !pasted.isEmpty else { return }
+                guard let self, self.pasteAttachments(textAsAttachment: false) else { return }
                 args?.handled = true
-                self.attachFiles(pasted, to: id)
             }
         }
+        // Paste as Attachment in the box's own menu, after its Paste, as the Mac's composer offers it. The menu comes with
+        // the box's style, so it is there once the box is.
+        composer.loaded.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.addPasteAsAttachment() } }
         // Files dropped anywhere on the conversation are attached.
         root.allowDrop = true
         root.dragOver.addHandler { [weak self] _, args in
@@ -360,6 +406,7 @@ import WinUI
         }
         showPause(chat.pause)
         stopButton.visibility = chat.canStop ? .visible : .collapsed
+        showInMainButton.visibility = showInMainWindow != nil ? .visible : .collapsed
         composer.isEnabled = chat.unavailable == nil
         attach.isEnabled = composer.isEnabled
         composer.placeholderText = chat.unavailable ?? "Message \(chat.title)"
@@ -380,10 +427,12 @@ import WinUI
         update(to: Self.rows(of: chat))
         if isNew || (readingOnLoad != nil && !chat.messages.isEmpty) { restorePosition() }
         else if follows { scrollToEnd() }
+        updateScrollToLatest()
     }
 
-    /// The InfoBar over the composer: why the bot waits, Sign in… and Retry while it waits for a sign-in, and Unsuspend
-    /// while it is suspended. A suspension is informational, as the Mac shows it in grey.
+    /// The InfoBar over the composer: why the bot waits, Sign in… and Retry while it waits for a sign-in, Unsuspend while
+    /// it is suspended, and Kick while only that starts it again, as the Mac's pause bar. A suspension is informational, as
+    /// the Mac shows it in grey.
     private func showPause(_ paused: ShownChat.Pause?) {
         guard let paused else {
             pause.isOpen = false
@@ -394,10 +443,12 @@ import WinUI
         pause.severity = paused.isProblem || paused.needsSignIn ? .warning : .informational
         let signsIn = paused.needsSignIn && signIn != nil
         let unsuspends = paused.unsuspend != nil && unsuspend != nil
+        let kicks = !signsIn && !unsuspends && paused.kick != nil && kick != nil
         signInButton.visibility = signsIn ? .visible : .collapsed
         retryButton.visibility = signsIn ? .visible : .collapsed
         unsuspendButton.visibility = unsuspends ? .visible : .collapsed
-        pauseActions.visibility = signsIn || unsuspends ? .visible : .collapsed
+        kickButton.visibility = kicks ? .visible : .collapsed
+        pauseActions.visibility = signsIn || unsuspends || kicks ? .visible : .collapsed
         pause.isOpen = true
     }
 
@@ -414,9 +465,11 @@ import WinUI
         status.visibility = .collapsed
         working.visibility = .collapsed
         stopButton.visibility = .collapsed
+        showInMainButton.visibility = .collapsed
         banner.visibility = .collapsed
         showPause(nil)
         messages.items.clear()
+        scrollToLatestButton.visibility = .collapsed
         composer.isEnabled = false
         send.isEnabled = false
         composerBar.visibility = .collapsed
@@ -681,16 +734,43 @@ import WinUI
         }
     }
 
+    /// The row over the first message while there are earlier ones: reaching it loads the page before, as on the Mac. It
+    /// is drawn again for each page, keyed by its first message, so a page too short to move it off screen loads the next.
     private func earlierMessages(in id: String) -> UIElement {
-        let button = Xaml.load(Self.earlierRow) as! Button
-        // The button from the event: a weak reference to its Swift wrapper is gone once this returns.
-        button.click.addHandler { [weak self] sender, _ in
-            MainActor.assumeIsolated {
-                (sender as? Button)?.isEnabled = false
-                self?.perform { [source = self?.source] in try await source?.loadEarlier(id) }
+        let row = Xaml.load(Self.earlierRow) as! Grid
+        row.loaded.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.loadEarlier(id) } }
+        return row
+    }
+
+    /// Loads the page before the first message shown while the reader is near the top, unless a page is on its way or a
+    /// saved place or a search result is being brought into view, which loads pages itself.
+    private func loadEarlier(_ id: String) {
+        guard let chat = shown, chat.id == id, chat.hasEarlier, !chat.loadingHistory, !loadingEarlier,
+              restoringHistory == nil, revealing == nil, let scroll = scroller,
+              scroll.verticalOffset < max(scroll.viewportHeight, 200) else { return }
+        let attempt = "\(id)|\(chat.messages.first?.id.uuidString ?? "")|\(chat.unreachable == nil)"
+        guard attempt != earlierFailed else { return }
+        loadingEarlier = true
+        Task { @MainActor in
+            defer { loadingEarlier = false }
+            do {
+                try await source.loadEarlier(id)
+                earlierFailed = nil
+            } catch {
+                earlierFailed = attempt
+                if shown?.id == id { showFailure(error.localizedDescription) }
             }
         }
-        return button
+    }
+
+    /// Scroll to Latest shows once the reader is more than a screen above the newest message, as on the Mac.
+    private func updateScrollToLatest() {
+        guard shown != nil, let scroll = scroller, scroll.viewportHeight > 0 else {
+            scrollToLatestButton.visibility = .collapsed
+            return
+        }
+        let far = scroll.scrollableHeight - scroll.verticalOffset > scroll.viewportHeight
+        scrollToLatestButton.visibility = far ? .visible : .collapsed
     }
 
     // MARK: Composing
@@ -772,6 +852,40 @@ import WinUI
             guard let picked = await pickFiles?(), !picked.isEmpty else { return }
             attachFiles(picked, to: id)
         }
+    }
+
+    private static let pasteAsAttachment = "Paste as Attachment"
+
+    private func addPasteAsAttachment() {
+        guard composerMenu == nil, let flyout = composer.contextFlyout as? TextCommandBarFlyout else { return }
+        composerMenu = flyout
+        flyout.opening.addHandler { [weak self, weak flyout] _, _ in
+            MainActor.assumeIsolated {
+                guard let flyout, let commands = flyout.secondaryCommands else { return }
+                for index in 0..<commands.size where (commands.getAt(index) as? AppBarButton)?.label == Self.pasteAsAttachment { return }
+                let item = AppBarButton()
+                item.label = Self.pasteAsAttachment
+                item.keyboardAcceleratorTextOverride = "Ctrl+Alt+V"
+                item.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.pasteAttachments(textAsAttachment: true) } }
+                var place = commands.size
+                for index in 0..<commands.size where (commands.getAt(index) as? AppBarButton)?.label == "Paste" { place = index + 1 }
+                commands.insertAt(place, item)
+            }
+        }
+    }
+
+    /// Attaches what the clipboard holds, as the Mac's composer does, to the conversation on screen: whether the paste was
+    /// handled, as it is for text that should stay out of the box even when it could not be attached.
+    @discardableResult private func pasteAttachments(textAsAttachment: Bool) -> Bool {
+        guard let id = shown?.id, composer.isEnabled else { return false }
+        var files: [URL] = []
+        let handled = AttachmentTransfer.paste(Clipboard.pastedPayloads(textAsAttachment: textAsAttachment)) { payload in
+            guard let file = try? Clipboard.file(for: payload) else { return false }
+            files.append(file)
+            return true
+        }
+        if !files.isEmpty { attachFiles(files, to: id) }
+        return handled
     }
 
     private func attachFiles(_ urls: [URL], to id: String) {
@@ -867,8 +981,11 @@ import WinUI
             label.text = "About the task " + task
             label.visibility = .visible
         }
-        let body: Grid = Xaml.find(row, "Body")
-        body.children.append(MessageBody.element(message.body) { table in saveTable?(table) })
+        // A voice message's player says it all: its "Voice message" words are left out, as on the Mac.
+        if VoiceMessage.showsText(message.body, recordings: message.attachments.map { $0.voice != nil }) {
+            let body: Grid = Xaml.find(row, "Body")
+            body.children.append(MessageBody.element(message.body) { table in saveTable?(table) })
+        }
         return row
     }
 
@@ -878,7 +995,7 @@ import WinUI
             let list: StackPanel = Xaml.find(row, "Attachments")
             for attachment in message.attachments {
                 let element = AttachmentView.element(attachment) { [source] in try await source.file(of: attachment, in: id) }
-                if let menu = attachmentMenu(attachment, on: message, in: id) { element.contextFlyout = menu }
+                if let menu = attachmentMenu(attachment, on: message, in: id, element: element) { element.contextFlyout = menu }
                 list.children.append(element)
             }
             list.visibility = .visible
@@ -887,18 +1004,22 @@ import WinUI
         if !message.reactions.isEmpty {
             let list: StackPanel = Xaml.find(row, "Reactions")
             for reaction in message.reactions {
-                let toggle: (() -> Void)? = canReact ? { [weak self] in self?.react(reaction.emoji, on: message.id, in: id) } : nil
-                list.children.append(ReactionView.element(reaction, toggle: toggle))
+                let emoji = reaction.emoji
+                let change: ((String) -> Void)? = canReact ? { [weak self] replacement in
+                    self?.changeReaction(emoji, to: replacement, on: message.id, in: id)
+                } : nil
+                let remove: (() -> Void)? = canReact ? { [weak self] in self?.react(emoji, present: false, on: message.id, in: id) } : nil
+                list.children.append(ReactionView.element(reaction, choices: source.reactions, change: change, remove: remove))
             }
             list.visibility = .visible
         }
-        // Right-click, or Shift+F10: Copy, then the reactions.
+        // Right-click, or Shift+F10: the reactions, then Copy, as the Mac's menu.
         let menu = MenuFlyout()
+        addReactions(to: menu, on: message, in: id)
         let copy = MenuFlyoutItem()
         copy.text = "Copy"
         copy.click.addHandler { _, _ in Clipboard.copy(message.body) }
         menu.items.append(copy)
-        appendReactions(to: menu, on: message, in: id)
         row.contextFlyout = menu
         if let delivery = message.delivery {
             let label: TextBlock = Xaml.find(row, "Delivery")
@@ -918,21 +1039,61 @@ import WinUI
         return row
     }
 
-    private func appendReactions(to menu: MenuFlyout, on message: ShownMessage, in id: String) {
-        if message.canReact && !source.reactions.isEmpty {
-            menu.items.append(MenuFlyoutSeparator())
-            for emoji in source.reactions {
-                let item = MenuFlyoutItem()
-                let mine = message.reactions.contains { $0.emoji == emoji && $0.isMine }
-                item.text = mine ? "\(emoji)  Take Back" : "\(emoji)  React"
-                item.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.react(emoji, on: message.id, in: id) } }
-                menu.items.append(item)
+    /// React: the Mac's twelve, each checked once the person chose it, which choosing again takes back, then Other Emoji…
+    /// for any other, as the Mac's More Emoji…; then a separator before the rest of the menu, at its top.
+    private func addReactions(to menu: MenuFlyout, on message: ShownMessage, in id: String) {
+        guard message.canReact && !source.reactions.isEmpty else { return }
+        let react = MenuFlyoutSubItem()
+        react.text = "React"
+        react.icon = Xaml.load(#"<FontIcon xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Glyph="&#xE76E;"/>"#) as? IconElement
+        for emoji in source.reactions {
+            let item = MenuFlyoutItem()
+            let mine = message.reactions.contains { $0.emoji == emoji && $0.isMine }
+            item.text = emoji
+            if mine {
+                item.icon = Xaml.load(#"<FontIcon xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Glyph="&#xE73E;"/>"#) as? IconElement
             }
+            item.click.addHandler { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.react(emoji, present: !mine, on: message.id, in: id) }
+            }
+            react.items.append(item)
+        }
+        react.items.append(MenuFlyoutSeparator())
+        let other = MenuFlyoutItem()
+        other.text = "Other Emoji…"
+        other.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.reactWithOtherEmoji(on: message.id, in: id) } }
+        react.items.append(other)
+        menu.items.insertAt(0, MenuFlyoutSeparator())
+        menu.items.insertAt(0, react)
+    }
+
+    /// Any emoji, from Windows' emoji panel, which opens over a box for it, as the Mac's More Emoji… opens its picker.
+    private func reactWithOtherEmoji(on message: UUID, in id: String) {
+        Task { @MainActor in
+            let dialog = Dialog.load("""
+            <ContentDialog xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                           xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                           Style="{StaticResource DefaultContentDialogStyle}" Title="Other Emoji"
+                           PrimaryButtonText="React" CloseButtonText="Cancel" DefaultButton="Primary">
+              <TextBox x:Name="Emoji" FontSize="24" MinWidth="200" AutomationProperties.Name="Emoji"/>
+            </ContentDialog>
+            """, over: root)
+            let box: TextBox = Xaml.find(dialog, "Emoji")
+            dialog.opened.addHandler { _, _ in
+                MainActor.assumeIsolated {
+                    _ = try? box.focus(.programmatic)
+                    EmojiPanel.open()
+                }
+            }
+            guard await Dialog.show(dialog) == .primary,
+                  let emoji = box.text.trimmingCharacters(in: .whitespacesAndNewlines).first.map(String.init) else { return }
+            react(emoji, present: true, on: message, in: id)
         }
     }
 
     /// Copy acts on the file, while a reaction belongs to the whole message.
-    private func attachmentMenu(_ attachment: ShownAttachment, on message: ShownMessage, in id: String) -> MenuFlyout? {
+    private func attachmentMenu(_ attachment: ShownAttachment, on message: ShownMessage, in id: String,
+                                element: FrameworkElement) -> MenuFlyout? {
         guard attachment.isFile, let act = attachmentAction else { return nil }
         let menu = MenuFlyout()
         func add(_ title: String, _ action: AttachmentAction) {
@@ -941,8 +1102,16 @@ import WinUI
             item.click.addHandler { _, _ in MainActor.assumeIsolated { act(action, attachment, id) } }
             menu.items.append(item)
         }
+        if attachment.voice != nil {
+            let transcript = MenuFlyoutItem()
+            transcript.text = "Show Transcript"
+            transcript.click.addHandler { _, _ in MainActor.assumeIsolated { AttachmentView.showTranscript(in: element) } }
+            menu.items.append(transcript)
+            menu.items.append(MenuFlyoutSeparator())
+        }
         add("Copy", .copy)
-        add("Forward…", .forward)
+        // A recording stays in its conversation, as on the Mac.
+        if attachment.voice == nil { add("Forward…", .forward) }
         add("Save As…", .saveAs)
         add("Show in Folder", .showInFolder)
         if attachment.isPicture {
@@ -950,12 +1119,21 @@ import WinUI
             add("Use as Background", .useAsBackground)
             if shown?.isOwnBot == true { add("Use as Icon", .useAsIcon) }
         }
-        appendReactions(to: menu, on: message, in: id)
+        addReactions(to: menu, on: message, in: id)
         return menu
     }
 
-    private func react(_ emoji: String, on message: UUID, in id: String) {
-        perform { [source] in try await source.toggleReaction(emoji, on: message, in: id) }
+    private func react(_ emoji: String, present: Bool, on message: UUID, in id: String) {
+        perform { [source] in try await source.setReaction(emoji, present: present, on: message, in: id) }
+    }
+
+    /// Swaps the person's reaction for another, as the Mac's Change Reaction does: the new one first, then the old taken back.
+    private func changeReaction(_ emoji: String, to replacement: String, on message: UUID, in id: String) {
+        guard emoji != replacement else { return }
+        perform { [source] in
+            try await source.setReaction(replacement, present: true, on: message, in: id)
+            try await source.setReaction(emoji, present: false, on: message, in: id)
+        }
     }
 
     private func notice(_ text: String) -> UIElement {
@@ -987,6 +1165,7 @@ import WinUI
           <ColumnDefinition Width="*"/>
           <ColumnDefinition Width="Auto"/>
           <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
         <StackPanel Spacing="2">
           <Button x:Name="TitleButton" Padding="4,0" Margin="-4,0,0,0" Background="Transparent" BorderThickness="0"
@@ -1008,6 +1187,11 @@ import WinUI
             <TextBlock Text="Stop"/>
           </StackPanel>
         </Button>
+        <Button x:Name="ShowInMain" Grid.Column="3" VerticalAlignment="Center" Visibility="Collapsed"
+                Style="{StaticResource SubtleButtonStyle}" Width="36" Height="36" Padding="0"
+                ToolTipService.ToolTip="Show in Main Window" AutomationProperties.Name="Show in Main Window">
+          <FontIcon Glyph="&#xE73F;" FontSize="16"/>
+        </Button>
       </Grid>
       <Grid Grid.Row="1">
         <Grid.RowDefinitions>
@@ -1023,6 +1207,12 @@ import WinUI
           </StackPanel>
         </Grid>
         <ListView x:Name="Messages" Grid.Row="1" SelectionMode="None" Padding="8,0,8,8"/>
+        <Button x:Name="ScrollToLatest" Grid.Row="1" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,10"
+                Width="36" Height="36" Padding="0" CornerRadius="18" Visibility="Collapsed"
+                Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+                ToolTipService.ToolTip="Scroll to Latest" AutomationProperties.Name="Scroll to Latest">
+          <FontIcon Glyph="&#xE70D;" FontSize="14"/>
+        </Button>
       </Grid>
       <Grid x:Name="ComposerBar" Grid.Row="2" Padding="24,8,24,20" ColumnSpacing="8" RowSpacing="8" Visibility="Collapsed">
         <Grid.RowDefinitions>
@@ -1092,8 +1282,9 @@ import WinUI
     """
 
     private static let earlierRow = """
-    <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-            Content="Show Earlier Messages" HorizontalAlignment="Center" Margin="0,8"/>
+    <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" HorizontalAlignment="Center" Margin="0,8">
+      <ProgressRing IsActive="True" Width="16" Height="16" AutomationProperties.Name="Loading earlier messages"/>
+    </Grid>
     """
 
     private static let noticeRow = """

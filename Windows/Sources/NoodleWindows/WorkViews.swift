@@ -11,10 +11,13 @@ import WinUI
 @MainActor final class WorkViews {
     /// The joined Hubs, for sharing, Away and forwarding.
     private let hubs: HubSource?
+    /// This PC's bots, which are told the person is away too.
+    private let local: LocalRuntime?
     private let root: UIElement
 
-    init(hubs: HubSource?, root: UIElement) {
+    init(hubs: HubSource?, local: LocalRuntime? = nil, root: UIElement) {
         self.hubs = hubs
+        self.local = local
         self.root = root
     }
 
@@ -387,9 +390,11 @@ import WinUI
 
     // MARK: Away
 
-    /// Tells the person's bots when they will be back, with a note.
+    /// Until when the person is away, on this PC or a joined Hub, while they are.
+    var ownerAway: LinkOwnerAway? { local?.ownerAway ?? hubs?.ownerAway }
+
+    /// Tells the person's bots, on this PC and on every joined Hub, when they will be back, with a note, as the Mac does.
     func setAway() async {
-        guard let hubs else { return }
         let dialog = dialog("Set Away", primary: "Set Away", close: "Cancel", content: """
 
               <ComboBox x:Name="Duration" Header="Duration" MinWidth="160"/>
@@ -401,9 +406,11 @@ import WinUI
         duration.selectedIndex = 0
         while await Dialog.show(dialog) == .primary {
             let hours = LinkOwnerAway.hours[max(0, Int(duration.selectedIndex))]
+            let away = LinkOwnerAway(until: Date().addingTimeInterval(TimeInterval(hours * 3600)),
+                                     note: note.text.trimmingCharacters(in: .whitespacesAndNewlines))
             do {
-                try await hubs.setOwnerAway(LinkOwnerAway(until: Date().addingTimeInterval(TimeInterval(hours * 3600)),
-                                                          note: note.text.trimmingCharacters(in: .whitespacesAndNewlines)))
+                try local?.setOwnerAway(away)
+                try await hubs?.setOwnerAway(away)
                 return
             } catch {
                 fail(dialog, error)
@@ -412,8 +419,12 @@ import WinUI
     }
 
     func back() async {
-        guard let hubs else { return }
-        do { try await hubs.setOwnerAway(nil) } catch { await Dialog.tell("That didn't work", error.localizedDescription, over: root) }
+        do {
+            try local?.setOwnerAway(nil)
+            try await hubs?.setOwnerAway(nil)
+        } catch {
+            await Dialog.tell("That didn't work", error.localizedDescription, over: root)
+        }
     }
 
     // MARK: Files and backgrounds

@@ -7,6 +7,9 @@ public struct ReactionGroup: Equatable, Sendable {
 
     /// Whether the person is among those who chose it.
     public var isMine: Bool { reactions.contains { $0.author == .user } }
+
+    /// The reactions offered in a message's menu and when changing one, in two rows, in order, in every app.
+    public static let choices = [["❤️", "👍", "👎", "😂", "🎉", "❓"], ["👀", "⏳", "✅", "🙏", "🔥", "💡"]]
 }
 
 extension ChatMessage {

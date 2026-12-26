@@ -5,7 +5,7 @@ import WinUI
 /// A conversation in a window of its own, beside the main one, drawn again as its source changes. One per conversation.
 @MainActor final class ConversationWindow {
     let id: String
-    private let window = Window()
+    let window = Window()
     let pane: ConversationPane
     private let source: ChatSource
     /// After it closed, to forget it.
@@ -60,6 +60,8 @@ import WinUI
         SetWindowPos(handle, position, 0, 0, 0, 0, UINT(SWP_NOMOVE | SWP_NOSIZE))
         _ = try? (Xaml.find(pane.root, "Composer") as TextBox).focus(.programmatic)
     }
+
+    func close() { try? window.close() }
 
     /// Whether this window is the one the person is using.
     var isInFront: Bool {

@@ -174,7 +174,8 @@ import NoodleRuntime
                        isUnread: !isArchived && unreadIDs.contains(conversation.id), isWorking: working.contains(conversation.id),
                        isPinned: store.pinned.contains { $0.id == conversation.id }, isArchived: isArchived, isOwned: true,
                        tip: [store.about(conversation), store.statusLine(of: conversation)?.line].compactMap { $0 }.joined(separator: "\n"),
-                       detail: store.line(for: conversation))
+                       detail: store.line(for: conversation),
+                       pause: runtime?.pause(of: conversation, among: store.agents, namingSuspended: false))
     }
 
     var emptyState: (title: String, detail: String) {
@@ -193,7 +194,8 @@ import NoodleRuntime
                          attachments: store.attachments(of: message).map { attachment in
                              ShownAttachment(id: attachment.id, message: message.id, filename: attachment.originalFilename,
                                              mediaType: attachment.mediaType, byteCount: Int(attachment.byteCount), url: attachment.url,
-                                             title: attachment.card?.title)
+                                             title: attachment.card?.title,
+                                             voice: attachment.voice.map { .init(transcript: $0.transcript, duration: $0.duration, waveform: $0.waveform) })
                          },
                          reactions: message.reactionGroups.map { group in
                              ShownReaction(emoji: group.emoji, count: group.reactions.count, isMine: group.isMine,
@@ -241,7 +243,7 @@ import NoodleRuntime
         refresh()
     }
 
-    var reactions: [String] { runtime == nil ? [] : HubChats.reactions }
+    var reactions: [String] { runtime == nil ? [] : ReactionGroup.choices.flatMap { $0 } }
 
     // What a store read directly does not do: nothing goes undelivered.
     func tryAgain(_ message: UUID, in id: String) async {}
@@ -284,12 +286,9 @@ import NoodleRuntime
         try? runtime.markRead(conversation.id, upTo: last.id)
     }
 
-    /// Takes the person's reaction back when they already reacted so, as the Mac does.
-    func toggleReaction(_ emoji: String, on message: UUID, in id: String) async throws {
-        guard let runtime, let store, let conversation = UUID(uuidString: id).flatMap(store.conversation(withID:)),
-              let shown = store.messages(in: conversation).first(where: { $0.id == message }) else { return }
-        let mine = shown.reactionGroups.contains { $0.emoji == emoji && $0.isMine }
-        try runtime.react(emoji, present: !mine, on: message, in: conversation.id)
+    func setReaction(_ emoji: String, present: Bool, on message: UUID, in id: String) async throws {
+        guard let runtime, let conversation = UUID(uuidString: id) else { return }
+        try runtime.react(emoji, present: present, on: message, in: conversation)
         refresh()
     }
 

@@ -58,6 +58,74 @@ struct LocalRuntimeTests {
         #expect(runtime.pause(of: created.conversation.id) == nil)
     }
 
+    /// Set Away… on this PC tells its bots, as Noodle on a Mac does without a Hub: each gets the notice with the note, and
+    /// I'm Back tells them the person is back.
+    @Test func setAwayTellsThisPCsBots() throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: folder) }
+        let runtime = try runtime(in: folder)
+        let ada = try runtime.repository.createAgent(named: "Ada")
+        #expect(runtime.ownerAway == nil)
+
+        try runtime.setOwnerAway(LinkOwnerAway(until: Date().addingTimeInterval(3600), note: "At the dentist"))
+
+        #expect(runtime.ownerAway?.note == "At the dentist")
+        let bodies = { try runtime.repository.loadMessages(conversationID: ada.conversation.id).map(\.body) }
+        #expect(try bodies().contains { $0.contains("away until") && $0.contains("At the dentist") })
+
+        try runtime.setOwnerAway(nil)
+
+        #expect(runtime.ownerAway == nil)
+        #expect(try bodies().last == "Your person is back.")
+    }
+
+    /// A message on this PC offers the Mac's twelve reactions, and Change Reaction swaps the person's for another, as
+    /// on the Mac: the new one is added, then the old one taken back.
+    @Test func reactionsOnThisPCOfferTheMacsTwelveAndChange() async throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: folder) }
+        let runtime = try runtime(in: folder)
+        let ada = try runtime.repository.createAgent(named: "Ada")
+        let message = ChatMessage(conversationID: ada.conversation.id, author: .agent(ada.agent.id), body: "Done", delivery: .delivered)
+        try runtime.repository.append(message)
+        let source = StoreSource(folder: folder, runtime: runtime)
+        #expect(source.reactions == ["❤️", "👍", "👎", "😂", "🎉", "❓", "👀", "⏳", "✅", "🙏", "🔥", "💡"])
+        let id = ada.conversation.id.uuidString
+
+        try await source.setReaction("❤️", present: true, on: message.id, in: id)
+        try await source.setReaction("👍", present: true, on: message.id, in: id)
+        try await source.setReaction("❤️", present: false, on: message.id, in: id)
+
+        let groups = try runtime.repository.loadMessages(conversationID: ada.conversation.id).first { $0.id == message.id }?.reactionGroups
+        #expect(groups?.map(\.emoji) == ["👍"])
+        #expect(groups?.first?.isMine == true)
+    }
+
+    /// A bot here that needs a sign-in tells the person, even with the window in front, at its own conversation, as the
+    /// Mac's notification does. Nothing is started: the runtime is told as its harness would tell it.
+    @Test func aSignInThatIsNeededIsToldAtTheBotsConversation() throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: folder) }
+        let runtime = try runtime(in: folder)
+        let ada = try runtime.repository.createAgent(named: "Ada")
+        var told: [(String, String, UUID?, Bool)] = []
+        runtime.onAlert = { told.append(($0, $1, $2, $3)) }
+
+        runtime.coordinator.onSignInRequired?(ada.agent.id)
+
+        #expect(told.count == 1)
+        #expect(told.first?.0 == "Ada")
+        #expect(told.first?.1 == "The harness needs you to sign in again.")
+        #expect(told.first?.2 == ada.conversation.id)
+        #expect(told.first?.3 == true)
+    }
+
     /// Each sync leaves a bot's copy of Messenger as it is while the app's program is unchanged, and copies it again once
     /// the program changes. Copying it into every bot at each launch took most of a launch.
     @Test func syncCopiesMessengerOnlyWhenItChanged() throws {

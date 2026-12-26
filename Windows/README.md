@@ -59,4 +59,5 @@ notification preferences and lets you reset them to the default.
 - A bot works only in its own folder, but it can read anything your Windows account can. See
   [how the sandbox works](../docs/security.md).
 - Calls, video and PDF previews, and computers and browsers for your bots are not on Windows yet.
-- Noodle doesn't update itself yet: download the new ZIP and replace the folder.
+- Noodle doesn't update itself yet: quit Noodle from its icon in the notification area, then download the new ZIP and
+  replace the folder.

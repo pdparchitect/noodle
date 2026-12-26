@@ -25,6 +25,11 @@ public struct VoiceMessage: Codable, Hashable, Sendable {
 
     /// Whether a message has text to show: a voice message with nothing but its recordings has none.
     public static func showsText(_ body: String, with attachments: [ConversationAttachment]) -> Bool {
-        !(body == messageBody && !attachments.isEmpty && attachments.allSatisfy { $0.voice != nil })
+        showsText(body, recordings: attachments.map { $0.voice != nil })
+    }
+
+    /// The same, for attachments known only by whether each is a recording, as a Hub sends them.
+    public static func showsText(_ body: String, recordings: [Bool]) -> Bool {
+        !(body == messageBody && !recordings.isEmpty && recordings.allSatisfy { $0 })
     }
 }

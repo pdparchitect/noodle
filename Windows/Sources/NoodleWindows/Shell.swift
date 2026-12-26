@@ -175,3 +175,88 @@ enum Sound {
         _ = PlaySoundW("Notification.IM".wide, nil, DWORD(SND_ALIAS | SND_ASYNC | SND_NODEFAULT))
     }
 }
+
+/// The Help menu, as the Mac's offers it: Noodle Help, License, Report a Bug and Request a Feature, then the log and
+/// About Noodle, which a Windows app keeps in its Help menu.
+@MainActor enum Help {
+    static let help = URL(string: "https://github.com/pdparchitect/noodle")!
+    static let license = URL(string: "https://github.com/pdparchitect/noodle/blob/main/LICENSE")!
+    /// The issue forms' Affected area for this app.
+    nonisolated static let area = "Noodle"
+
+    /// The items, in the Mac's order, for a menu.
+    static func items(over root: UIElement) -> [(title: String, action: @MainActor () -> Void)?] {
+        [("Noodle Help", { Browser.open(help) }),
+         nil,
+         ("License", { Browser.open(license) }),
+         nil,
+         ("Report a Bug", { Browser.open(IssueReport.url(.bug, area: area)) }),
+         ("Request a Feature", { Browser.open(IssueReport.url(.feature, area: area)) }),
+         nil,
+         ("Open Logs Folder", { openLogsFolder() }),
+         nil,
+         ("About Noodle", { Task { @MainActor in await showAbout(over: root) } })]
+    }
+
+    static func openLogsFolder() {
+        let folder = LogFile.appFolder
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let path = folder.withUnsafeFileSystemRepresentation { $0.map { String(cString: $0) } } ?? folder.path
+        _ = ShellExecuteW(nil, "open".wide, path.wide, nil, nil, SW_SHOWNORMAL)
+    }
+
+    /// The app's name, version and copyright, as the Mac's About panel shows them, from its Windows resources.
+    static func showAbout(over root: UIElement) async {
+        let lines = [versionValue("ProductVersion").map { "Version \($0)" }, versionValue("LegalCopyright")].compactMap { $0 }
+        let dialog = Dialog.load("""
+        <ContentDialog xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                       Style="{StaticResource DefaultContentDialogStyle}" Title="Noodle" CloseButtonText="OK" DefaultButton="Close">
+          <TextBlock x:Name="Lines" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+        </ContentDialog>
+        """, over: root)
+        // Set here, as XAML reads a line break in an attribute as a space.
+        (Xaml.find(dialog, "Lines") as TextBlock).text = lines.joined(separator: "\n")
+        _ = await Dialog.show(dialog)
+    }
+
+    /// A value of a program's version resource, such as ProductVersion, in the first language it has; nil for a program
+    /// without one, as a build made without generate-resources.ps1.
+    nonisolated static func versionValue(_ name: String, of file: String = CommandLine.arguments[0]) -> String? {
+        var ignored: DWORD = 0
+        let size = GetFileVersionInfoSizeW(file.wide, &ignored)
+        guard size > 0 else { return nil }
+        var buffer = [UInt8](repeating: 0, count: Int(size))
+        return buffer.withUnsafeMutableBytes { raw -> String? in
+            guard GetFileVersionInfoW(file.wide, 0, size, raw.baseAddress) else { return nil }
+            var found: UnsafeMutableRawPointer?
+            var length: UINT = 0
+            guard VerQueryValueW(raw.baseAddress, #"\VarFileInfo\Translation"#.wide, &found, &length), length >= 4,
+                  let translation = found?.loadUnaligned(as: UInt32.self) else { return nil }
+            func hex(_ value: UInt32) -> String {
+                let digits = String(value, radix: 16, uppercase: true)
+                return String(repeating: "0", count: max(0, 4 - digits.count)) + digits
+            }
+            // A language then its code page, each four hex digits.
+            let key = #"\StringFileInfo\"# + hex(translation & 0xFFFF) + hex(translation >> 16) + #"\"# + name
+            guard VerQueryValueW(raw.baseAddress, key.wide, &found, &length), length > 0, let found else { return nil }
+            let value = String(decodingCString: found.assumingMemoryBound(to: UInt16.self), as: UTF16.self)
+            return value.isEmpty ? nil : value
+        }
+    }
+}
+
+/// Windows' emoji panel, which Win+. opens over the focused text box: there is no call to open it, so the keys are sent.
+enum EmojiPanel {
+    static func open() {
+        func key(_ code: Int32, up: Bool) -> INPUT {
+            var input = INPUT()
+            input.type = DWORD(INPUT_KEYBOARD)
+            input.ki.wVk = WORD(code)
+            input.ki.dwFlags = up ? DWORD(KEYEVENTF_KEYUP) : 0
+            return input
+        }
+        var keys = [key(VK_LWIN, up: false), key(VK_OEM_PERIOD, up: false), key(VK_OEM_PERIOD, up: true), key(VK_LWIN, up: true)]
+        _ = SendInput(UINT(keys.count), &keys, Int32(MemoryLayout<INPUT>.size))
+    }
+}
