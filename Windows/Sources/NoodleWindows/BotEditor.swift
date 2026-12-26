@@ -85,6 +85,8 @@ import WinUI
     /// The conversation's background, set once the bot is saved, as the Mac's sheet does.
     private let background: BackgroundRow
     private let root: UIElement
+    /// A bot of this PC's spending budget.
+    private var budget: BudgetSection?
     /// The tools, computers and browsers ticked in their tabs, as the Mac's editor chooses them, and as they were.
     private var chosen: [HubChats.Tool: Set<Foundation.UUID>] = [:], assigned: [HubChats.Tool: Set<Foundation.UUID>] = [:]
     /// The boxes the person ticked or cleared in this place, kept when its tools arrive or change.
@@ -177,6 +179,12 @@ import WinUI
             another.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.anotherName() } }
         }
         (Xaml.find(dialog, "BackgroundSlot") as Grid).children.append(background.button)
+        if let bot, let runtime = places[0].chats as? LocalRuntime {
+            let budget = BudgetSection(runtime: runtime, bot: bot.id, name: bot.draft.name)
+            budget.changed = { [weak self] in self?.textChanged() }
+            (Xaml.find(dialog, "General") as StackPanel).children.append(budget.root)
+            self.budget = budget
+        }
         background.changed = { [weak self] in
             guard let self else { return }
             self.background.report(to: self.problem)
@@ -229,6 +237,7 @@ import WinUI
                 if let bot {
                     try await chats().update(bot, to: draft)
                     try await assignTools(to: bot)
+                    try budget?.save()
                     await background.apply(to: .bot(bot), on: chats(), over: root)
                     return chats().bots.first { $0.id == bot.id }.map { ($0, places[place]) }
                 }
@@ -362,7 +371,7 @@ import WinUI
 
     private func textChanged() {
         dialog.isPrimaryButtonEnabled = !name.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !draft.provider.isEmpty
-            && !background.isPreparing
+            && !background.isPreparing && budget?.isValid != false
     }
 
     // MARK: Harness, model and effort

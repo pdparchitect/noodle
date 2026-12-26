@@ -29,6 +29,9 @@ import WinSDK
     let coordinator: AgentRuntimeCoordinator
     /// The calls this PC's bots hold for the person, and their decisions on them, as on a Mac.
     let approvals = AgentApprovalDesk()
+    /// What this PC's bots used, for Usage, and the budgets the person gave them.
+    let usage: UsageHistory
+    let budgets: BotBudgets
     /// Sign-ins this PC started, until the shared flow for each ends, worked or not.
     private var signInWaits: [Foundation.UUID: SignInWait] = [:]
     /// Connections whose sign-in flow just returned, which `onSignInEnded`, coming right after, ends the waits of.
@@ -94,6 +97,14 @@ import WinSDK
         })
         runtime.harnessProfiles = profiles
         coordinator = runtime
+        let usage = UsageHistory(url: root.appendingPathComponent("usage.sqlite")), budgets = BotBudgets(usage: usage)
+        self.usage = usage
+        self.budgets = budgets
+        runtime.onUsage = { sample in
+            usage.record(sample)
+            budgets.check()
+        }
+        runtime.recordedUsage = { usage.recorded(session: $0) }
         let access = HubAccess(url: root.appendingPathComponent("access.json"), personal: true)
         guard let owner = access.users.first else { throw CocoaError(.fileReadCorruptFile) }
         // Tool sign-ins are encrypted on this PC with a key DPAPI keeps for the person. Without the key the store stays
@@ -121,6 +132,7 @@ import WinSDK
                        notifications: root.appendingPathComponent("notifications.json"))
         // This PC holds its suspended bots itself, as Noodle on a Mac does: they take no new turn until unsuspended.
         hub.appliesSuspensions = true
+        hub.budgets = budgets
         // Bots nobody chose an icon for get one of Noodle's faces, once, as on the Mac.
         hub.chooseFaces = { BotFaces.faces(for: $0, avoiding: $1) }
         desktopHub = DesktopHub(repository: repository, access: access, bots: hub, connections: connections)
@@ -437,6 +449,9 @@ import WinSDK
     func pause(of conversation: BotConversation, among agents: [AgentRecord], namingSuspended: Bool = true) -> ShownChat.Pause? {
         guard let pause = ConversationPause.of(conversation, participants: conversation.shownParticipants(among: agents),
                                                runtime: coordinator, waitsForKick: { _ in true }, canUnsuspend: { _ in true },
+                                               heldElsewhere: { [budgets] agent in
+                                                   budgets.holds[agent.id].map { ("Spending budget reached", BotBudgets.status(until: $0)) }
+                                               },
                                                namingSuspended: namingSuspended) else { return nil }
         var needsSignIn = false
         var unsuspend: Foundation.UUID?
@@ -597,7 +612,9 @@ extension LocalRuntime {
 
     /// Takes bots and groups exported on another machine here, each under its own ID, and starts the bots.
     func importExport(from bundle: URL) throws -> NoodleExport.Contents {
-        try hub.adminImport(bundle, for: owner).contents
+        let contents = try hub.adminImport(bundle, for: owner).contents
+        hub.loadBudgets()
+        return contents
     }
 }
 
@@ -624,6 +641,16 @@ extension LocalRuntime: ProfileActions {
 
     func confirmKick(_ confirmation: LinkKickConfirmation, for bot: LinkBot) async throws {
         try hub.confirmKick(bot.id, confirmation: confirmation.id, for: owner)
+    }
+
+    /// Sets how many tokens the bot may use per period, or any number when nil. It counts those already used in the period.
+    func setBudget(_ limit: TokenLimit?, for id: Foundation.UUID) throws { try budgets.setLimit(limit, for: agent(id), repository: repository) }
+    /// Forgets the tokens used so far, so the bot may use its whole budget again from now.
+    func resetBudget(for id: Foundation.UUID) throws { try budgets.reset(agent(id), repository: repository) }
+
+    private func agent(_ id: Foundation.UUID) throws -> AgentRecord {
+        guard let agent = try repository.loadAgents().first(where: { $0.id == id }) else { throw LinkError("There is no such bot.") }
+        return agent
     }
 
     func startNewSession(_ bot: LinkBot) async throws { try hub.startNewSession(bot.id, for: owner) }

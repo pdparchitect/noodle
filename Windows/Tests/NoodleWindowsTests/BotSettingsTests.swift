@@ -1,4 +1,5 @@
 import Foundation
+import HubLink
 import NoodleCore
 @testable import NoodleRuntime
 import Testing
@@ -62,6 +63,85 @@ struct BotSettingsTests {
             runtime.coordinator.configurePreventIdleSleepWhileWorking(false)
             #expect(!awake())
         }
+    }
+
+    /// A bot that used up its spending budget is held here until the budget is reset, as on the Mac; its tokens are kept in
+    /// this PC's usage.
+    @Test func aBotOverItsBudgetIsHeldUntilItIsReset() throws {
+        try withBot { runtime, bot in
+            let id = bot.configuration.id
+            try runtime.setBudget(TokenLimit(tokens: 1000, length: 1, unit: .weeks), for: id)
+            #expect(runtime.budgets.used(by: id) == 0)
+            runtime.coordinator.onUsage?(UsageSample(date: Date(), agentID: id, agentName: "Ada", harness: "codex", model: "gpt",
+                                                     tokens: UsageTokens(input: 900, output: 200), costUSD: nil))
+            #expect(runtime.coordinator.heldAgents[id] != nil)
+            #expect(runtime.budgets.used(by: id) == 1100)
+            let conversation = try #require(try runtime.repository.loadConversations().first { $0.participantIDs == [id] })
+            let pause = try #require(runtime.pause(of: conversation.id))
+            #expect(pause.summary == "Spending budget reached")
+            #expect(pause.detail?.contains("Continues") == true)
+            #expect(pause.kick == nil)
+
+            try runtime.resetBudget(for: id)
+
+            #expect(runtime.coordinator.heldAgents[id] == nil)
+            try runtime.setBudget(nil, for: id)
+            #expect(try runtime.repository.loadAgentBudget(runtime.repository.loadAgents()[0]) == nil)
+        }
+        #expect(BudgetSection.limit(tokens: "1,000,000", length: "2", unit: .days) == .some(TokenLimit(tokens: 1_000_000, length: 2, unit: .days)))
+        #expect(BudgetSection.limit(tokens: " ", length: "", unit: .days) == .some(nil))
+        #expect(BudgetSection.limit(tokens: "many", length: "1", unit: .days) == nil)
+        #expect(BudgetSection.limit(tokens: "5", length: "0", unit: .days) == nil)
+    }
+
+    /// Usage of this PC's bots: the ledger keeps what each used, one bot's alone when asked, and the chart has a column for
+    /// every day of the period under a round number.
+    @Test func thisPCsBotsHaveUsage() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("usage-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let usage = UsageHistory(url: folder.appendingPathComponent("usage.sqlite")), ada = UUID(), now = Date()
+        for (bot, name, tokens) in [(ada, "Ada", 300), (UUID(), "Ben", 100)] {
+            usage.record(UsageSample(date: now, agentID: bot, agentName: name, harness: "codex", model: "", tokens: UsageTokens(input: tokens), costUSD: nil))
+        }
+        let range = UsageReport.range(.week, now: now)
+        let all = await usage.loadDays(from: range.lowerBound, to: range.upperBound, agentID: nil)
+        #expect(UsageReport(days: all, span: .week, grouping: .agent, metric: .tokens, now: now).rows.map(\.group) == ["Ada", "Ben"])
+        let one = await usage.loadDays(from: range.lowerBound, to: range.upperBound, agentID: ada)
+        #expect(UsageReport(days: one, span: .week, grouping: .agent, metric: .tokens, now: now).tokens.total == 300)
+
+        #expect(LocalUsageView.buckets(range, by: .day).count == 7)
+        #expect(LocalUsageView.buckets(UsageReport.range(.year, now: now), by: .month).count == 12)
+        #expect([0, 1, 3, 40, 100, 5001].map(LocalUsageView.ceiling) == [1, 1, 5, 50, 100, 10_000])
+    }
+
+    /// A bot of this PC can run on a named login of its harness, offered after the default one; deleting the login puts the
+    /// bot back on the default, never on another account.
+    @Test func aBotRunsOnAProfileOfItsHarnessUntilTheProfileIsDeleted() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("profiles-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let messenger = folder.appendingPathComponent("NoodleWindowsMessenger.exe")
+        try Data("MZ".utf8).write(to: messenger)
+        let runtime = try LocalRuntime(root: folder.appendingPathComponent("Workspace", isDirectory: true), messenger: messenger,
+                                       credentialKey: { Data(repeating: 7, count: 32) }, findOwn: { [.codex: #"C:\Stand-in\codex.exe"#] },
+                                       makeProcess: { StandInBots().make($0) })
+        let work = try runtime.harnessProfiles.create(provider: .codex, named: "Work")
+        #expect(throws: (any Error).self) { try runtime.harnessProfiles.create(provider: .codex, named: " ") }
+        let codex = runtime.harnesses(keeping: nil).filter { $0.provider == "codex" }
+        #expect(codex.map(\.profile) == [nil, work.id])
+        #expect(BotEditor.harnessRows([("This PC", codex)]).map(\.title).last == "Codex (Work)")
+
+        let ada = try await runtime.create(LinkBotDraft(name: "Ada", provider: "codex", profile: work.id))
+        let agent = try #require(try runtime.repository.loadAgents().first { $0.id == ada.id })
+        #expect(try runtime.repository.loadAgentHarnessProfile(agent) == work.id)
+        #expect(runtime.bots.first?.draft.profile == work.id)
+
+        try runtime.deleteProfile(work)
+
+        #expect(try runtime.repository.loadAgentHarnessProfile(agent) == nil)
+        #expect(runtime.harnessProfiles.profiles(for: .codex).isEmpty)
+        #expect(HarnessProfileRows.status(.authenticated, waiting: true, account: "a@example.com", failed: false) == "Sign-in required")
     }
 
     /// The welcome makes the starter team and its group on the account just signed in, once: someone with bots gets none.

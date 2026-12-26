@@ -36,6 +36,7 @@ All notable changes to Noodle are documented here, following
 - On Windows, the first launch has the Mac’s welcome: choose an account, and Noodle installs its harness, opens its sign-in and makes a team of three bots with a group, which Continue opens as they introduce themselves; or join a Hub there. After Not Now, Set Up Your First Bot brings it back, and Help › Welcome shows it any time.
 - On Windows, a file in a message shows its thumbnail where Windows can make one, such as a PDF’s first page or a video’s frame, or the picture its Hub made of it. A patch’s card says what it changes, and clicking it opens a review, as on the Mac: its commits, then its files to unfold, filter and tick off as viewed. A Markdown file opens in a window that shows it rendered or as its source. Both have Open in Default App; pictures and other files open there as before.
 - On Windows, the first web link in a message has a card with the page’s title, picture and site, as on the Mac. Noodle fetches the page once, only from addresses anyone on the web can open, and keeps the card for a week.
+- On Windows, Edit Bot gives a bot on this PC a spending budget, as on the Mac: a number of tokens per period. Once it has used them it finishes its turn and stops, its conversation says when it continues, and Reset Budget lets it go at once.
 
 ### Fixed
 

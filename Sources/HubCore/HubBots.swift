@@ -48,6 +48,11 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     public var imageGeneration: ImageGenerationController?
     /// Who used up their plan's tokens; their bots take no new turn. Nil where nobody is on a plan: on the owner's own Mac.
     public var tokenLimits: HubTokenLimits?
+    /// Each bot's own spending budget, where this app holds its bots itself, as Noodle on a PC does. Nil elsewhere: on a
+    /// Mac Noodle's own store holds them.
+    public var budgets: BotBudgets? {
+        didSet { budgets?.onChange = { [weak self] in self?.applyBudgets() } }
+    }
     /// Whether this Hub holds its suspended bots itself. On the owner's own Mac, Noodle does, for every bot there.
     public var appliesSuspensions = false
     /// Chooses a face for each of these names, none of those worn already, for the bots kept here that nobody chose an
@@ -216,6 +221,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         runtime.remoteAgentIDs.formUnion(agents.map(\.id).filter { access.host(ofBot: $0) != nil })
         // Suspended before the Hub last quit, so they stay held from the start.
         applySuspensions(agents)
+        loadBudgets()
         // Whoever looks after the Hub sees why a bot cannot run without asking its owner for its status.
         runtime.onFailed = { [weak self] id, reason in
             guard let self, let agent = try? self.repository.loadAgents().first(where: { $0.id == id }) else { return }
@@ -244,6 +250,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                 round += 1
                 if round.isMultiple(of: 60) { await self.checkIdleComputers(); await self.checkIdleBrowsers() }
                 self.tokenLimits?.checkExpired()
+                self.budgets?.checkExpired()
                 if let agents = try? self.repository.loadAgents() {
                     self.applySuspensions(agents)
                     self.runtime.reconcile(agents: agents, repository: self.repository)
@@ -379,6 +386,23 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         let released = runtime.hold(held, for: .planLimit)
         guard running || watching else { return }
         for agent in agents where released.contains(agent.id) { runtime.start(agent: agent, repository: repository) }
+    }
+
+    /// Reads every bot's budget from its agent.json and holds those that used it up, as at launch and after an import.
+    public func loadBudgets() {
+        guard let budgets, let agents = try? repository.loadAgents() else { return }
+        budgets.load(agents, repository: repository)
+        applyBudgets()
+    }
+
+    /// Holds the bots out of budget and starts again those that may continue.
+    private func applyBudgets() {
+        guard let budgets, let agents = try? repository.loadAgents() else { return }
+        let released = budgets.applyHolds(to: runtime)
+        if running || watching {
+            for agent in agents where released.contains(agent.id) && agent.archivedAt == nil { runtime.start(agent: agent, repository: repository) }
+        }
+        checkForChanges()
     }
 
     /// Holds the suspended bots here and starts again those whose suspension ended. It only compares dates,
