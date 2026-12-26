@@ -61,6 +61,8 @@ import WinUI
         _ = try? (Xaml.find(pane.root, "Composer") as TextBox).focus(.programmatic)
     }
 
+    func close() { try? window.close() }
+
     /// Whether this window is the one the person is using.
     var isInFront: Bool {
         guard let handle = MainWindow.handle(of: window) else { return false }

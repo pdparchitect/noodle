@@ -435,6 +435,12 @@ extension LocalRuntime: ConversationActions {
         try hub.markRead(LinkReadMark(conversationID: conversationID, messageID: messageID), for: owner)
     }
 
+    /// Until when the person is away, as Set Away… keeps it on this PC, while they are.
+    var ownerAway: LinkOwnerAway? { try? hub.ownerAway(for: owner) }
+
+    /// Sets the person away, or back with nil, and tells this PC's bots, as Noodle on a Mac does.
+    func setOwnerAway(_ away: LinkOwnerAway?) throws { try hub.setOwnerAway(away, for: owner) }
+
     func notifies(_ body: String, in conversation: BotConversation) -> Bool {
         hub.notifications(of: conversation, for: owner).notifies(body, name: hub.mentionName(of: owner))
     }

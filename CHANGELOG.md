@@ -9,6 +9,9 @@ All notable changes to Noodle are documented here, following
 ### Added
 
 - On Windows, bots can run on Muse Code, as on the Mac, and it is on for a new install. Install downloads Meta’s Muse Code for this PC’s processor and checks its checksum and its Authenticode signature from Meta; Install Manually… runs Meta’s installer for Windows, and Noodle finds Muse Code where that installer puts it, running the program its launcher names. Sign In shows the code to enter on Meta’s page, with a link to it; a Meta key in your environment (`META_API_KEY`) is left out, so the card shows Noodle’s own sign-in. Muse Code runs with its own sandbox off, inside the bot’s.
+- On Windows, closing the window keeps Noodle and its bots running in the notification area, as a Mac app keeps running without its window; the first time, a notification says so. Right-click Noodle’s icon there for Open Noodle, Set Away… or I’m Back, and Quit Noodle, which stops the bots as closing the window used to.
+- On Windows, Set Away… works without a Hub, as on the Mac: it tells this PC’s bots when you’ll be back, as well as the bots on joined Hubs.
+- On Windows, the main window comes back where it was, at the same size, or maximized.
 
 ## [0.113.0] - 2026-12-26
 

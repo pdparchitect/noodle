@@ -47,6 +47,10 @@ import WinUI
     /// A conversation to open once the Hub lists it, such as a bot just made.
     private var pending: String?
     private var welcome: LocalHarnessPage?
+    /// Set as Quit closes the window, which otherwise only hides in the notification area while the bots keep working.
+    private var quitting = false
+    /// Kept, as a handler of one of its events lives only as long as its Swift wrapper.
+    private var appWindow: AppWindow?
 
     init(source local: StoreSource, hubs: HubSource? = nil) {
         self.local = local
@@ -96,7 +100,7 @@ import WinUI
         }
         notifier.opened = { [weak self] chat in self?.open(chat) }
         if let hubs, let runtime = local.runtime {
-            let work = WorkViews(hubs: hubs, root: root)
+            let work = WorkViews(hubs: hubs, local: runtime, root: root)
             self.work = work
             let card = ProfileCard(hubs: hubs, root: root, work: work) { [window] in await Self.pickPicture(for: window) }
             self.card = card
@@ -217,11 +221,21 @@ import WinUI
                     }
                 }
             }
+            // Quitting stops this PC's bots and leaves the Hubs; closing the window only hides it, as below.
             window.closed.addHandler { _, _ in
                 MainActor.assumeIsolated {
                     hubs.stop()
                     runtime.stop()
                 }
+            }
+            // The notification area icon's menu, which is how Noodle quits once closing the window keeps it running.
+            notifier.menu = { [weak self] in
+                guard let self else { return [] }
+                var items: [Notifier.MenuItem] = [("Open Noodle", true, { [weak self] in self?.open(nil) })]
+                items.append(nil)
+                items += self.awayItems.map { $0 }
+                items += [nil, ("Quit Noodle", true, { [weak self] in self?.quit() })]
+                return items
             }
             Task { @MainActor in await runtime.checkHarnesses() }
             // Once the window is up: on an Arm PC, an x64 build offers the Arm one.
@@ -240,8 +254,70 @@ import WinUI
                 self?.onClosed?()
             }
         }
+        // Closing this PC's window keeps Noodle and its bots running in the notification area, as a Mac app keeps
+        // running without its window; Quit Noodle in the icon's menu quits. Either way its place is kept.
+        appWindow = window.appWindow
+        appWindow?.closing.addHandler { [weak self] _, args in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.savePlacement()
+                guard self.local.runtime != nil, !self.quitting else { return }
+                args?.cancel = true
+                self.hideToNotificationArea()
+            }
+        }
         Self.setIcon(of: window)
+        restorePlacement()
         refresh()
+    }
+
+    /// Hides the window while the bots keep working. The first time, a notification says where Noodle went.
+    private func hideToNotificationArea() {
+        conversation.savePosition()
+        try? window.appWindow?.hide()
+        let told = "Noodle.toldKeepsRunning"
+        guard !UserDefaults.standard.bool(forKey: told) else { return }
+        UserDefaults.standard.set(true, forKey: told)
+        UserDefaults.standard.synchronize()
+        notifier.notify("Noodle is still running", "Your bots keep working. To quit, right-click the Noodle icon in the notification area.",
+                        about: nil)
+    }
+
+    /// Closes every window, which stops this PC's bots and leaves the Hubs, and so quits.
+    private func quit() {
+        quitting = true
+        for opened in windows.values { opened.close() }
+        try? window.close()
+    }
+
+    /// Set Away…, or while away, until when and I'm Back, as the Mac's app menu offers them.
+    private var awayItems: [(title: String, isEnabled: Bool, action: @MainActor () -> Void)] {
+        guard let work else { return [] }
+        if let away = work.ownerAway {
+            return [("Away until \(away.until.formatted(date: .omitted, time: .shortened))", false, {}),
+                    ("I’m Back", true, { Task { @MainActor in await work.back() } })]
+        }
+        return [("Set Away…", true, { [weak self] in
+            self?.open(nil)
+            Task { @MainActor in await work.setAway() }
+        })]
+    }
+
+    /// Keeps where the window is and its size, and whether it is maximized, for the next launch.
+    private func savePlacement() {
+        guard let handle, IsWindowVisible(handle) else { return }
+        var placement = WINDOWPLACEMENT()
+        placement.length = UINT(MemoryLayout<WINDOWPLACEMENT>.size)
+        guard GetWindowPlacement(handle, &placement) else { return }
+        UserDefaults.standard.set(WindowPlacement.saved(placement), forKey: WindowPlacement.key)
+        UserDefaults.standard.synchronize()
+    }
+
+    /// Puts the window where it was when last closed. Windows moves it onto a screen if that one is gone.
+    private func restorePlacement() {
+        guard let handle, let saved = UserDefaults.standard.array(forKey: WindowPlacement.key) as? [Int],
+              var placement = WindowPlacement.placement(saved) else { return }
+        _ = SetWindowPlacement(handle, &placement)
     }
 
     /// This PC's first page while it has no bots: its harnesses, then New Bot. Gone once it has one.
@@ -308,11 +384,13 @@ import WinUI
     private func fillSidebarMenu() {
         let menu = sidebarMenu
         menu.items.clear()
-        func add(_ title: String, _ action: @escaping @MainActor () -> Void) {
+        func add(_ title: String, enabled: Bool = true, in submenu: MenuFlyoutSubItem? = nil,
+                 _ action: @escaping @MainActor () -> Void) {
             let item = MenuFlyoutItem()
             item.text = title
+            item.isEnabled = enabled
             item.click.addHandler { _, _ in MainActor.assumeIsolated { action() } }
-            menu.items.append(item)
+            if let submenu { submenu.items.append(item) } else { menu.items.append(item) }
         }
         // The line under each name, as the Mac's View › Sidebar offers it.
         let line = MenuFlyoutSubItem()
@@ -370,14 +448,10 @@ import WinUI
                 menu.items.append(item)
             }
         }
-        if let hubs, hubs.hasHubs, let work {
+        if work != nil {
             menu.items.append(MenuFlyoutSeparator())
-            add("Usage") { [weak self] in self?.showUsage() }
-            if hubs.ownerAway == nil {
-                add("Set Away…") { Task { @MainActor in await work.setAway() } }
-            } else {
-                add("I’m Back") { Task { @MainActor in await work.back() } }
-            }
+            if hubs?.hasHubs == true { add("Usage") { [weak self] in self?.showUsage() } }
+            for item in awayItems { add(item.title, enabled: item.isEnabled, item.action) }
         }
         if let runtime = local.runtime, let work {
             menu.items.append(MenuFlyoutSeparator())
@@ -427,7 +501,10 @@ import WinUI
         showPage(usage.root)
     }
 
-    func activate() { try? window.activate() }
+    func activate() {
+        try? window.appWindow?.show()
+        try? window.activate()
+    }
 
     /// The window's own handle, for what only Win32 offers, such as the taskbar badge. Windows App SDK's window
     /// IDs are their handles.
@@ -452,6 +529,7 @@ import WinUI
 
     /// Brings the window forward, back from the taskbar if need be, on the conversation a notification was about.
     private func open(_ chat: String?) {
+        try? window.appWindow?.show()
         if let handle {
             if IsIconic(handle) { ShowWindow(handle, SW_RESTORE) }
             SetForegroundWindow(handle)
@@ -921,5 +999,30 @@ enum Xaml {
 
     static func find<Element>(_ root: FrameworkElement, _ name: String) -> Element {
         try! root.findName(name) as! Element
+    }
+}
+
+/// The main window's place between launches, as [left, top, right, bottom, maximized]: where it is while not maximized,
+/// in Windows' workspace coordinates, and whether it is. One closed while minimized comes back as it was before that.
+enum WindowPlacement {
+    static let key = "Noodle.mainWindowPlacement"
+
+    static func saved(_ placement: WINDOWPLACEMENT) -> [Int] {
+        let rect = placement.rcNormalPosition
+        let maximized = placement.showCmd == UINT(SW_SHOWMAXIMIZED)
+            || (placement.showCmd == UINT(SW_SHOWMINIMIZED) && placement.flags & UINT(WPF_RESTORETOMAXIMIZED) != 0)
+        return [Int(rect.left), Int(rect.top), Int(rect.right), Int(rect.bottom), maximized ? 1 : 0]
+    }
+
+    /// The placement to restore, shown normally or maximized; nil for anything that isn't a saved one.
+    static func placement(_ saved: [Int]) -> WINDOWPLACEMENT? {
+        guard saved.count == 5, saved[2] > saved[0], saved[3] > saved[1], saved.allSatisfy({ abs($0) < 1_000_000 }) else { return nil }
+        var placement = WINDOWPLACEMENT()
+        placement.length = UINT(MemoryLayout<WINDOWPLACEMENT>.size)
+        placement.showCmd = UINT(saved[4] == 1 ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL)
+        placement.ptMinPosition = POINT(x: -1, y: -1)
+        placement.ptMaxPosition = POINT(x: -1, y: -1)
+        placement.rcNormalPosition = RECT(left: Int32(saved[0]), top: Int32(saved[1]), right: Int32(saved[2]), bottom: Int32(saved[3]))
+        return placement
     }
 }

@@ -58,6 +58,29 @@ struct LocalRuntimeTests {
         #expect(runtime.pause(of: created.conversation.id) == nil)
     }
 
+    /// Set Away… on this PC tells its bots, as Noodle on a Mac does without a Hub: each gets the notice with the note, and
+    /// I'm Back tells them the person is back.
+    @Test func setAwayTellsThisPCsBots() throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: folder) }
+        let runtime = try runtime(in: folder)
+        let ada = try runtime.repository.createAgent(named: "Ada")
+        #expect(runtime.ownerAway == nil)
+
+        try runtime.setOwnerAway(LinkOwnerAway(until: Date().addingTimeInterval(3600), note: "At the dentist"))
+
+        #expect(runtime.ownerAway?.note == "At the dentist")
+        let bodies = { try runtime.repository.loadMessages(conversationID: ada.conversation.id).map(\.body) }
+        #expect(try bodies().contains { $0.contains("away until") && $0.contains("At the dentist") })
+
+        try runtime.setOwnerAway(nil)
+
+        #expect(runtime.ownerAway == nil)
+        #expect(try bodies().last == "Your person is back.")
+    }
+
     /// Each sync leaves a bot's copy of Messenger as it is while the app's program is unchanged, and copies it again once
     /// the program changes. Copying it into every bot at each launch took most of a launch.
     @Test func syncCopiesMessengerOnlyWhenItChanged() throws {
