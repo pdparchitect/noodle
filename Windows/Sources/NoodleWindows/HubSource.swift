@@ -2,6 +2,7 @@ import Foundation
 import HubClient
 import HubLink
 import NoodleCore
+import NoodleRuntime
 import Observation
 import ProductIdentity
 
@@ -201,7 +202,16 @@ import ProductIdentity
                        isWorking: row.thread.bot?.isWorking == true, isPinned: row.thread.pinnedAt != nil,
                        isArchived: row.thread.isArchived, isOwned: row.thread.bot?.owner == nil, tip: tip,
                        detail: ConversationRowDetail.shown.line(isGroup: row.thread.group != nil, about: row.thread.about,
-                                                                status: row.thread.bot?.status, messages: row.chats.messages(of: row.thread)))
+                                                                status: row.thread.bot?.status, messages: row.chats.messages(of: row.thread)),
+                       pause: row.thread.bot.flatMap(Self.pause))
+    }
+
+    /// Why a bot of the Hub doesn't answer for now, as its Hub says it: over its conversation and in its row, with Kick
+    /// for the person's own bot when Kick can start it again, as its profile offers it.
+    private static func pause(of bot: LinkBot) -> ShownChat.Pause? {
+        guard let pause = bot.pause else { return nil }
+        return ShownChat.Pause(summary: pause.shown(), detail: pause.detail, needsSignIn: false, unsuspend: nil, tone: .attention,
+                               kick: pause.kickable && bot.owner == nil ? bot.id : nil)
     }
 
     private func picture(of thread: HubThread) -> Picture {
@@ -245,6 +255,7 @@ import ProductIdentity
                          hasEarlier: chats.hasEarlier(thread), isWorking: working, canStop: thread.bot.map(chats.canStop) ?? false,
                          unreachable: unreachable(chats), background: background(of: thread, on: chats),
                          isOwnBot: thread.bot.map { $0.owner == nil } ?? false,
+                         pause: thread.bot.flatMap(Self.pause),
                          loadingHistory: !chats.isLoaded && chats.error == nil)
     }
 

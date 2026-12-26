@@ -218,6 +218,10 @@ import WinUI
                 guard let self, whileInFront || !self.isInFront else { return }
                 self.notifier.notify(title, body, about: conversation?.uuidString)
             }
+            // Kick in the pause bar, as the bot's profile offers it, asking first.
+            conversation.kick = { [card, localCard] bot, id in
+                Task { @MainActor in await (DesktopSource.isLocal(id) ? localCard : card).kick(bot, in: id) }
+            }
             // A suspended bot says so over the composer, with Unsuspend, as its profile card offers.
             conversation.unsuspend = { id, over in
                 Task { @MainActor in
@@ -840,14 +844,25 @@ import WinUI
         (Xaml.find(row, "Title") as TextBlock).text = title
         // Under the name: a found message's words, or the line the "…" menu's Line chooses.
         let line = match ? chat.title : chat.detail
-        if !line.isEmpty {
-            let snippet: TextBlock = Xaml.find(row, "Snippet")
+        let snippet: TextBlock = Xaml.find(row, "Snippet")
+        if let pause = chat.pause, !match {
+            // Why it doesn't answer, in place of that line, in grey for a suspension, orange for a limit that passes and
+            // red for a problem, as on the Mac.
+            snippet.text = pause.summary
+            snippet.visibility = .visible
+            let brush = switch pause.tone {
+            case .suspended: "TextFillColorSecondaryBrush"
+            case .passing: "SystemFillColorCautionBrush"
+            case .attention: "SystemFillColorCriticalBrush"
+            }
+            snippet.foreground = (Xaml.load(#"<TextBlock xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Foreground="{ThemeResource \#(brush)}"/>"#) as! TextBlock).foreground
+        } else if !line.isEmpty {
             snippet.text = line
             snippet.visibility = .visible
         }
         (Xaml.find(row, "Time") as TextBlock).text = SidebarTimestamp.text(for: chat.lastActivity)
         item.content = row
-        try? AutomationProperties.setName(item, match ? title + ", " + chat.title : title)
+        try? AutomationProperties.setName(item, match ? title + ", " + chat.title : [title, chat.pause?.summary].compactMap { $0 }.joined(separator: ", "))
         // The bot's picture, or for a group the People glyph on a gradient, before the name.
         (Xaml.find(row, "Picture") as Grid).children.append(BotAvatar.element(chat.picture, name: title, size: 24))
         if chat.isUnread { item.infoBadge = InfoBadge() }
@@ -886,6 +901,7 @@ import WinUI
             let localCard = ProfileCard(runtime: runtime, root: opened.pane.root, work: work, pickPicture: pickPicture)
             localCard.export = self.localCard?.export
             opened.pane.showProfile = { id, target in (DesktopSource.isLocal(id) ? localCard : card).show(id, at: target) }
+            opened.pane.kick = { bot, id in Task { @MainActor in await (DesktopSource.isLocal(id) ? localCard : card).kick(bot, in: id) } }
         }
         opened.pane.showInMainWindow = { [weak self] in
             guard let self else { return }

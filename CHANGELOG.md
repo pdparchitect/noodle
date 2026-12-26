@@ -21,6 +21,7 @@ All notable changes to Noodle are documented here, following
 - On Windows, a message’s React menu offers the Mac’s twelve reactions and Other Emoji… for any other, from Windows’ emoji panel. Clicking a reaction shows who reacted, and for yours, Change Reaction… and Remove My Reaction.
 - On Windows, voice messages play in the app, with their levels and length, and show their transcript, with Copy, when clicked or with Show Transcript in their menu.
 - On Windows, a bot on this PC that needs you to sign in again, or that paused, says so in a notification, as on the Mac: a sign-in even while Noodle is in front, a pause only while it isn’t.
+- On Windows, a bot’s pause bar offers Kick when only Kick starts it again, as on the Mac, and asks first. Sidebar rows say why a bot doesn’t answer, in grey for a suspension and red for a problem, and a Hub bot’s pause shows over its conversation too.
 
 ## [0.113.0] - 2026-12-26
 

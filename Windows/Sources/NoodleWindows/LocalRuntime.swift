@@ -400,19 +400,27 @@ import WinSDK
     /// answer. Every bot here runs on this PC, and its owner may unsuspend it.
     func pause(of conversationID: Foundation.UUID) -> ShownChat.Pause? {
         guard let conversation = try? repository.loadConversations().first(where: { $0.id == conversationID }),
-              let agents = try? repository.loadAgents(),
-              let pause = ConversationPause.of(conversation, participants: conversation.shownParticipants(among: agents),
-                                               runtime: coordinator, waitsForKick: { _ in true }, canUnsuspend: { _ in true })
-        else { return nil }
+              let agents = try? repository.loadAgents() else { return nil }
+        return pause(of: conversation, among: agents)
+    }
+
+    /// The same for a conversation and its bots already read, as for each sidebar row, where `namingSuspended` false
+    /// leaves a group's suspended bots out, as suspending one was deliberate.
+    func pause(of conversation: BotConversation, among agents: [AgentRecord], namingSuspended: Bool = true) -> ShownChat.Pause? {
+        guard let pause = ConversationPause.of(conversation, participants: conversation.shownParticipants(among: agents),
+                                               runtime: coordinator, waitsForKick: { _ in true }, canUnsuspend: { _ in true },
+                                               namingSuspended: namingSuspended) else { return nil }
         var needsSignIn = false
         var unsuspend: Foundation.UUID?
+        var kick: Foundation.UUID?
         switch pause.action {
         case .signIn: needsSignIn = true
         case .unsuspend(let agent): unsuspend = agent.id
-        case .kick, nil: break
+        case .kick(let agent): kick = agent.id
+        case nil: break
         }
         return ShownChat.Pause(summary: pause.summary, detail: pause.detail, needsSignIn: needsSignIn, unsuspend: unsuspend,
-                               isProblem: pause.tone != .suspended)
+                               tone: pause.tone, kick: kick)
     }
 
     func retryAfterSignIn() throws {

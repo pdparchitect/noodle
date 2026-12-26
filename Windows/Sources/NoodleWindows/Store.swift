@@ -174,7 +174,8 @@ import NoodleRuntime
                        isUnread: !isArchived && unreadIDs.contains(conversation.id), isWorking: working.contains(conversation.id),
                        isPinned: store.pinned.contains { $0.id == conversation.id }, isArchived: isArchived, isOwned: true,
                        tip: [store.about(conversation), store.statusLine(of: conversation)?.line].compactMap { $0 }.joined(separator: "\n"),
-                       detail: store.line(for: conversation))
+                       detail: store.line(for: conversation),
+                       pause: runtime?.pause(of: conversation, among: store.agents, namingSuspended: false))
     }
 
     var emptyState: (title: String, detail: String) {

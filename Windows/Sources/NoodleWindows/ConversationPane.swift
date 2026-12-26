@@ -90,6 +90,8 @@ import WinUI
     var retryAfterSignIn: ((UIElement) -> Void)?
     /// Lets a suspended bot take new turns again, saying over the pane's window if that failed.
     var unsuspend: ((UUID, UIElement) -> Void)?
+    /// Kick from the pause bar: the bot that waits, in the conversation, asking first as its profile does.
+    var kick: ((UUID, String) -> Void)?
     /// In a window of its own: closes it and shows the conversation in the main window.
     var showInMainWindow: (() -> Void)?
     private let showInMainButton: Button
@@ -116,6 +118,7 @@ import WinUI
     private let signInButton = Button()
     private let retryButton = Button()
     private let unsuspendButton = Button()
+    private let kickButton = Button()
     /// The composer and its buttons, hidden while no conversation is shown.
     private let composerBar: Grid
     private let composer: TextBox
@@ -254,9 +257,17 @@ import WinUI
                 self.unsuspend?(bot, self.root)
             }
         }
+        kickButton.content = "Kick"
+        kickButton.click.addHandler { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, let chat = self.shown, let bot = chat.pause?.kick else { return }
+                self.kick?(bot, chat.id)
+            }
+        }
         pauseActions.children.append(signIn)
         pauseActions.children.append(retry)
         pauseActions.children.append(unsuspendButton)
+        pauseActions.children.append(kickButton)
         composer.selectionChanged.addHandler { [weak self] _, _ in
             MainActor.assumeIsolated { self?.offerMentions() }
         }
@@ -416,8 +427,9 @@ import WinUI
         updateScrollToLatest()
     }
 
-    /// The InfoBar over the composer: why the bot waits, Sign in… and Retry while it waits for a sign-in, and Unsuspend
-    /// while it is suspended. A suspension is informational, as the Mac shows it in grey.
+    /// The InfoBar over the composer: why the bot waits, Sign in… and Retry while it waits for a sign-in, Unsuspend while
+    /// it is suspended, and Kick while only that starts it again, as the Mac's pause bar. A suspension is informational, as
+    /// the Mac shows it in grey.
     private func showPause(_ paused: ShownChat.Pause?) {
         guard let paused else {
             pause.isOpen = false
@@ -428,10 +440,12 @@ import WinUI
         pause.severity = paused.isProblem || paused.needsSignIn ? .warning : .informational
         let signsIn = paused.needsSignIn && signIn != nil
         let unsuspends = paused.unsuspend != nil && unsuspend != nil
+        let kicks = !signsIn && !unsuspends && paused.kick != nil && kick != nil
         signInButton.visibility = signsIn ? .visible : .collapsed
         retryButton.visibility = signsIn ? .visible : .collapsed
         unsuspendButton.visibility = unsuspends ? .visible : .collapsed
-        pauseActions.visibility = signsIn || unsuspends ? .visible : .collapsed
+        kickButton.visibility = kicks ? .visible : .collapsed
+        pauseActions.visibility = signsIn || unsuspends || kicks ? .visible : .collapsed
         pause.isOpen = true
     }
 

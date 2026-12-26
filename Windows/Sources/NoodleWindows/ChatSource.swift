@@ -1,6 +1,7 @@
 import Foundation
 import HubLink
 import NoodleCore
+import NoodleRuntime
 
 /// Where the window's bots, groups and messages come from: a Hub this PC joined, or for development a store folder
 /// read directly. Each source maps its shared model onto the few values the window draws, so the views hold no
@@ -211,6 +212,8 @@ struct ChatRow: Equatable, Identifiable {
     let tip: String
     /// The line under its name, as the "…" menu's Line chooses.
     var detail = ""
+    /// Why its bot, or bots of the group, don't answer for now, which the row says in place of that line, as the Mac's.
+    var pause: ShownChat.Pause? = nil
 }
 
 extension ConversationRowDetail {
@@ -260,7 +263,7 @@ struct ShownChat: Equatable {
     }
 
     /// A bot paused, as the Mac's bar over a conversation says it: in a few words, why, and whether signing in to
-    /// its harness or unsuspending it brings it back.
+    /// its harness, unsuspending it or Kick brings it back.
     struct Pause: Equatable {
         let summary: String
         let detail: String?
@@ -268,8 +271,13 @@ struct ShownChat: Equatable {
         let needsSignIn: Bool
         /// The suspended bot Unsuspend brings back, when no sign-in is offered.
         let unsuspend: UUID?
+        /// How it reads: the grey of a suspension, a limit that passes by itself, or a problem waiting for the person.
+        let tone: PauseTone
+        /// The bot Kick starts again, when neither a sign-in nor Unsuspend is what brings it back.
+        var kick: UUID? = nil
+
         /// It stopped on a problem, rather than being suspended: a warning, not the grey of a suspension.
-        let isProblem: Bool
+        var isProblem: Bool { tone != .suspended }
     }
 }
 

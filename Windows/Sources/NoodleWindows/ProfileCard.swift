@@ -248,6 +248,14 @@ import WinUI
 
     // MARK: Acting
 
+    /// Kick from a conversation's pause bar: the bot of the conversation `id`, or the member of its group, that waits.
+    func kick(_ botID: UUID, in id: String) async {
+        guard let subject = find(id) else { return }
+        let bots = subject.thread.bot.map { [$0] } ?? subject.thread.group.map { subject.actions.members(of: $0) } ?? []
+        guard let bot = bots.first(where: { $0.id == botID }) else { return }
+        await kick(bot, on: subject.actions)
+    }
+
     private func kick(_ bot: LinkBot, on chats: any ProfileActions) async {
         await perform {
             guard let confirmation = try await chats.kick(bot) else { return }
