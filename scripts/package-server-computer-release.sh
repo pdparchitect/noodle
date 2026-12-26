@@ -47,17 +47,17 @@ for library in $(paths "${programs[@]/#/$computer/}"); do
             libstdc++.so.* | libgcc_s.so.*) continue ;;
     esac
     install -m 644 "$(readlink -f "$library")" "$computer/lib/$name"
-    package="$(dpkg-query -S "$(readlink -f "$library")" | sed -n '1s/:.*//p')"
+    package="$(dpkg-query -S "$(readlink -f "$library")" | sed -n '1s/:.*//p' || true)"
     [[ -n "$package" ]] || { echo "No package owns $name, so its licence is unknown." >&2; exit 1; }
     cp -L "/usr/share/doc/$package/copyright" "$computer/licenses/$package.txt"
 done
 install -m 644 "$root/Computer/Resources/Windows/guest/"* "$computer/windows-guest/"
 install -m 644 "$root/Server/Computer/ncomputerd.service" "$root/Server/Computer/ncomputerd.yaml" \
     "$root/Server/Computer/NOTICE.md" "$root/Server/README.md" "$computer/"
-# Linux computers boot Noodle Computer's own kernel, pinned in ncomputerd; there is one for arm64 only. What computers
-# run on, QEMU, swtpm, Cloud Hypervisor and the firmware, is Arm's alone too for now.
+# What computers run on: QEMU, swtpm, the firmware, and on Arm Cloud Hypervisor. Linux computers boot Noodle Computer's
+# own kernel, pinned in ncomputerd; there is one for arm64 only.
+"$root/Server/Computer/Runtime/build-runtime.sh" "$computer/runtime" "$root/.build/server-computer-runtime"
 if [[ "$arch" == arm64 ]]; then
-    "$root/Server/Computer/Runtime/build-runtime.sh" "$computer/runtime" "$root/.build/server-computer-runtime"
     kernel="$root/Computer/Resources/Runtime/vmlinux-arm64"
     pinned="$(grep -o 'pinnedKernel = "[0-9a-f]*"' "$root/Server/Computer/Sources/NComputerKit/CloudHypervisorContainers.swift" | grep -o '[0-9a-f]\{64\}')"
     echo "$pinned  $kernel" | sha256sum -c
@@ -75,10 +75,11 @@ echo "Packed $out/$computer_archive"
 # builds from a pinned tag, and Cloud Hypervisor's own release, are named in Server/Computer/Runtime.
 sources="$stage/ncomputerd-sources"
 mkdir -p "$sources"
-cp "$root"/.build/server-computer-runtime/qemu-*.tar.xz "$sources/" 2>/dev/null || [[ "$arch" != arm64 ]]
+cp "$root"/.build/server-computer-runtime/qemu-*.tar.xz "$sources/"
 for library in "$computer"/lib/* "$computer"/runtime/lib/*; do
     [[ -e "$library" ]] || continue
-    package="$(dpkg-query -S "*/$(basename "$library")" 2>/dev/null | sed -n '1s/:.*//p')"
+    # What no package owns, as libtpms the runtime builds, has its source named in Server/Computer/Runtime.
+    package="$(dpkg-query -S "*/$(basename "$library")" 2>/dev/null | sed -n '1s/:.*//p' || true)"
     [[ -n "$package" ]] || continue
     dpkg-query -W -f='${source:Package}=${source:Version}\n' "$package"
 done | sort -u | (cd "$sources" && xargs -r apt-get source --download-only -qq)

@@ -33,13 +33,14 @@ It links to libjpeg-turbo (https://libjpeg-turbo.org, IJG and BSD 3-Clause) for
 previews.
 
 Noodle Server Computer's download carries the libraries ncomputerd and its clients link that a Linux machine may
-lack, in `lib/`, with each one's licence in `licenses/`. On Arm it also carries what computers run on, in `runtime/`,
-with each licence in `runtime/licenses/`: QEMU (GPL version 2, https://www.qemu.org), swtpm and libtpms (BSD 3-Clause,
-https://github.com/stefanberger), Cloud Hypervisor (Apache 2.0 and BSD 3-Clause, https://www.cloudhypervisor.org),
-edk2's ArmVirtQemu firmware with our framebuffer patch (BSD-2-Clause-Patent, https://github.com/tianocore/edk2), and
-the libraries they link. The source of each, the QEMU release and every library's Ubuntu source package, is published
-with every release beside the download, as `Noodle-Server-Computer-linux-ARCH-sources.tar.gz`; what is built from a
-pinned tag is named in `Runtime/build-runtime.sh` and `Firmware/build-firmware.sh`.
+lack, in `lib/`, with each one's licence in `licenses/`. It also carries what computers run on, in `runtime/`, with
+each licence in `runtime/licenses/`: QEMU (GPL version 2, https://www.qemu.org), swtpm and libtpms (BSD 3-Clause,
+https://github.com/stefanberger), edk2's firmware (BSD-2-Clause-Patent, https://github.com/tianocore/edk2), on Arm
+its ArmVirtQemu with our framebuffer patch and on x86_64 the OVMF in QEMU's release, on Arm Cloud Hypervisor (Apache
+2.0 and BSD 3-Clause, https://www.cloudhypervisor.org), and the libraries they link. The source of each, the QEMU
+release and every library's Ubuntu source package, is published with every release beside the download, as
+`Noodle-Server-Computer-linux-ARCH-sources.tar.gz`; what is built from a pinned tag is named in
+`Runtime/build-runtime.sh` and `Firmware/build-firmware.sh`.
 
 ncomputerd encodes live views with OpenH264 Video Codec provided by Cisco Systems, Inc. It is built with
 openh264 2.7.0's headers (`Sources/CSurfaceEncoding/openh264`, from https://github.com/cisco/openh264), under

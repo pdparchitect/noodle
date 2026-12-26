@@ -1,18 +1,54 @@
 import ComputerCore
 import Foundation
 
-/// The UEFI firmware an Arm virtual machine starts from: its code, read only, and the template of the variables each
-/// computer keeps a copy of.
+/// The processor Windows runs on: this machine's own, as KVM runs no other. Windows 11 for Arm on an Arm machine, and
+/// Windows 11 for PCs on an x86_64 one.
+public enum WindowsArchitecture: Equatable, Sendable {
+    case arm64, x64
+
+    public static var current: WindowsArchitecture {
+        #if arch(x86_64)
+        return .x64
+        #else
+        return .arm64
+        #endif
+    }
+
+    /// QEMU's program for it.
+    public var qemu: String { self == .arm64 ? "qemu-system-aarch64" : "qemu-system-x86_64" }
+    /// Its name in Microsoft's catalogue of Windows images.
+    public var catalog: String { self == .arm64 ? "arm64" : "x64" }
+    /// Its name in answer files.
+    var answers: String { self == .arm64 ? "arm64" : "amd64" }
+    /// Its folders on the virtio-win disc, as `w11\ARM64`.
+    var drivers: String { self == .arm64 ? "ARM64" : "amd64" }
+    /// Its name in the installation disc's.
+    var disc: String { self == .arm64 ? "Arm64" : "x64" }
+}
+
+/// The UEFI firmware a virtual machine starts from: its code, read only, and the template of the variables each
+/// computer keeps a copy of. edk2's ArmVirtQemu on Arm, its OVMF on a PC.
 public struct WindowsFirmware: Equatable, Sendable {
     public var code: URL
     public var variables: URL
 
-    /// Where packages install it, as Fedora's and Debian's do.
-    public static let installed: [(code: URL, variables: URL)] = [
-        ("/usr/share/edk2/aarch64/QEMU_EFI.fd", "/usr/share/edk2/aarch64/QEMU_VARS.fd"),
-        ("/usr/share/AAVMF/AAVMF_CODE.fd", "/usr/share/AAVMF/AAVMF_VARS.fd"),
-        ("/usr/share/qemu/edk2-aarch64-code.fd", "/usr/share/qemu/edk2-arm-vars.fd"),
-    ].map { (URL(fileURLWithPath: $0.0), URL(fileURLWithPath: $0.1)) }
+    /// Where packages install this machine's.
+    public static var installed: [(code: URL, variables: URL)] { installed(for: .current) }
+
+    /// Where packages install it: Debian's and Ubuntu's, Fedora's, Arch's, and QEMU's own.
+    public static func installed(for architecture: WindowsArchitecture) -> [(code: URL, variables: URL)] {
+        let paths = architecture == .arm64 ? [
+            ("/usr/share/edk2/aarch64/QEMU_EFI.fd", "/usr/share/edk2/aarch64/QEMU_VARS.fd"),
+            ("/usr/share/AAVMF/AAVMF_CODE.fd", "/usr/share/AAVMF/AAVMF_VARS.fd"),
+            ("/usr/share/qemu/edk2-aarch64-code.fd", "/usr/share/qemu/edk2-arm-vars.fd"),
+        ] : [
+            ("/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd"),
+            ("/usr/share/edk2/ovmf/OVMF_CODE.fd", "/usr/share/edk2/ovmf/OVMF_VARS.fd"),
+            ("/usr/share/edk2/x64/OVMF_CODE.4m.fd", "/usr/share/edk2/x64/OVMF_VARS.4m.fd"),
+            ("/usr/share/qemu/edk2-x86_64-code.fd", "/usr/share/qemu/edk2-i386-vars.fd"),
+        ]
+        return paths.map { (URL(fileURLWithPath: $0.0), URL(fileURLWithPath: $0.1)) }
+    }
 
     /// `QEMU_EFI.fd` and `QEMU_VARS.fd`: a copy in ncomputerd's `Firmware` folder, else the one ncomputerd brings, built
     /// to run Windows larger (Server/Computer/Firmware), else the firmware an installed package has; nil when none is.
@@ -73,7 +109,7 @@ public enum PerformanceCores {
     }
 }
 
-/// One Windows 11 for Arm computer under QEMU and KVM, in its own folder: its disk, its copy of the firmware's
+/// One Windows 11 computer under QEMU and KVM, in its own folder: its disk, its copy of the firmware's
 /// variables, its TPM's state, and while it runs, the sockets and process files in `run`. It starts on its own, so it
 /// outlives a restart of ncomputerd. Noodle Computer's agent in it is reached through the virtio-serial port
 /// org.noodle.agent, whose other end is QEMU's socket `run/agent.sock`, as on the Mac; nothing in it listens on the
@@ -95,10 +131,12 @@ public struct WindowsMachine: Equatable, Sendable {
     public var cpus: Int
     public var memoryGiB: Int
     public var displayMode: WindowsDisplayMode?
+    public var architecture: WindowsArchitecture
 
-    public init(folder: URL, firmware: WindowsFirmware, cpus: Int, memoryGiB: Int, displayMode: WindowsDisplayMode? = nil) {
+    public init(folder: URL, firmware: WindowsFirmware, cpus: Int, memoryGiB: Int, displayMode: WindowsDisplayMode? = nil,
+                architecture: WindowsArchitecture = .current) {
         self.folder = folder; self.firmware = firmware; self.cpus = cpus; self.memoryGiB = memoryGiB
-        self.displayMode = displayMode
+        self.displayMode = displayMode; self.architecture = architecture
     }
 
     public enum Display: Equatable, Sendable {
@@ -116,15 +154,16 @@ public struct WindowsMachine: Equatable, Sendable {
     }
 
     func stageDisplayDriver(run: (String) async throws -> (String, Int32)) async {
-        let command = #"""
+        var command = #"""
         powershell -NoProfile -NonInteractive -Command "
         $ErrorActionPreference = 'Stop';
         $inf = [IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'CDRom' -and $_.IsReady } |
-            ForEach-Object { Join-Path $_.RootDirectory.FullName 'viogpudo\w11\ARM64\viogpudo.inf' } |
+            ForEach-Object { Join-Path $_.RootDirectory.FullName 'viogpudo\w11\@DRIVERS@\viogpudo.inf' } |
             Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1;
         if (!$inf) { exit 2 };
         pnputil /add-driver $inf; exit $LASTEXITCODE"
         """#.replacingOccurrences(of: "\n", with: " ")
+        command = command.replacingOccurrences(of: "@DRIVERS@", with: architecture.drivers)
         do {
             let (output, status) = try await run(command)
             guard status == 0 || status == 3010 else {
@@ -155,17 +194,19 @@ public struct WindowsMachine: Equatable, Sendable {
         let size = WindowsDisplayMode.pixels(for: displayMode)
         var arguments = [
             "-name", "noodle-windows,process=noodle-windows",
-            "-machine", "virt,gic-version=3,highmem=on", "-accel", "kvm", "-cpu", "host,pmu=on",
+            // A PC also has Hyper-V's enlightenments, which Windows expects of a virtual machine.
+            "-machine", architecture == .arm64 ? "virt,gic-version=3,highmem=on" : "q35", "-accel", "kvm",
+            "-cpu", architecture == .arm64 ? "host,pmu=on" : "host,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_time",
             "-smp", "\(cpus)", "-m", "\(memoryGiB)G",
             "-drive", "if=pflash,format=raw,readonly=on,file=\(firmware.code.path)",
             "-drive", "if=pflash,format=raw,file=\(variables.path)",
             "-drive", "if=none,id=disk,file=\(disk.path),format=qcow2,discard=unmap",
             "-device", "nvme,drive=disk,serial=noodle,bootindex=0",
-            "-device", display == .virtio ? "virtio-gpu-pci,xres=\(size.width),yres=\(size.height)" : "ramfb",
+            "-device", display == .virtio ? "virtio-gpu-pci,xres=\(size.width),yres=\(size.height)" : architecture == .arm64 ? "ramfb" : "VGA,xres=1280,yres=800",
             "-device", "qemu-xhci,id=xhci", "-device", "usb-kbd", "-device", "usb-tablet",
             "-object", "rng-random,filename=/dev/urandom,id=rng0", "-device", "virtio-rng-pci,rng=rng0",
             "-chardev", "socket,id=chrtpm,path=\(tpmSocket.path)", "-tpmdev", "emulator,id=tpm0,chardev=chrtpm",
-            "-device", "tpm-tis-device,tpmdev=tpm0",
+            "-device", architecture == .arm64 ? "tpm-tis-device,tpmdev=tpm0" : "tpm-tis,tpmdev=tpm0",
             "-device", "virtio-serial-pci,id=serial0",
             "-chardev", "socket,id=agent,path=\(agentSocket.path),server=on,wait=off",
             "-device", "virtserialport,bus=serial0.0,chardev=agent,name=org.noodle.agent",
@@ -257,8 +298,8 @@ public enum WindowsSetup {
     public static let account = "agent"
 
     /// The answers, for the base: each computer made from it names itself and makes the account at its first start.
-    public static func answerFile(password: String) -> String {
-        answers.replacingOccurrences(of: "@ACCOUNT@", with: account)
+    public static func answerFile(password: String, architecture: WindowsArchitecture = .current) -> String {
+        answers.replacingOccurrences(of: "@ACCOUNT@", with: account).replacingOccurrences(of: "@ARCHITECTURE@", with: architecture.answers)
             .replacingOccurrences(of: "@PASSWORD@", with: password.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;"))
     }
 
@@ -266,14 +307,14 @@ public enum WindowsSetup {
     <?xml version="1.0" encoding="utf-8"?>
     <unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
       <settings pass="windowsPE">
-        <component name="Microsoft-Windows-International-Core-WinPE" processorArchitecture="arm64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+        <component name="Microsoft-Windows-International-Core-WinPE" processorArchitecture="@ARCHITECTURE@" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
           <SetupUILanguage><UILanguage>en-US</UILanguage></SetupUILanguage>
           <InputLocale>en-US</InputLocale>
           <SystemLocale>en-US</SystemLocale>
           <UILanguage>en-US</UILanguage>
           <UserLocale>en-US</UserLocale>
         </component>
-        <component name="Microsoft-Windows-Setup" processorArchitecture="arm64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+        <component name="Microsoft-Windows-Setup" processorArchitecture="@ARCHITECTURE@" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
           <RunSynchronous>
             <RunSynchronousCommand wcm:action="add"><Order>1</Order><Path>reg add HKLM\SYSTEM\Setup\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand>
             <RunSynchronousCommand wcm:action="add"><Order>2</Order><Path>reg add HKLM\SYSTEM\Setup\LabConfig /v BypassSecureBootCheck /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand>
@@ -308,24 +349,24 @@ public enum WindowsSetup {
         </component>
       </settings>
       <settings pass="specialize">
-        <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="arm64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+        <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="@ARCHITECTURE@" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
           <ComputerName>*</ComputerName>
           <TimeZone>UTC</TimeZone>
         </component>
-        <component name="Microsoft-Windows-Deployment" processorArchitecture="arm64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+        <component name="Microsoft-Windows-Deployment" processorArchitecture="@ARCHITECTURE@" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
           <RunSynchronous>
             <RunSynchronousCommand wcm:action="add"><Order>1</Order><Path>reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE /v BypassNRO /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand>
           </RunSynchronous>
         </component>
       </settings>
       <settings pass="oobeSystem">
-        <component name="Microsoft-Windows-International-Core" processorArchitecture="arm64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+        <component name="Microsoft-Windows-International-Core" processorArchitecture="@ARCHITECTURE@" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
           <InputLocale>en-US</InputLocale>
           <SystemLocale>en-US</SystemLocale>
           <UILanguage>en-US</UILanguage>
           <UserLocale>en-US</UserLocale>
         </component>
-        <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="arm64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+        <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="@ARCHITECTURE@" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
           <OOBE>
             <HideEULAPage>true</HideEULAPage>
             <HideOEMRegistrationScreen>true</HideOEMRegistrationScreen>
@@ -363,18 +404,21 @@ public enum WindowsSetup {
     /// Runs once at the first sign-in, from the answers disc that also holds Noodle Computer's agent and its setup:
     /// adds the VirtIO drivers, the serial one the agent's port needs among them, then copies the agent to
     /// `C:\noodle` and runs its setup there, which builds it, starts it at every sign-in and keeps the computer awake.
-    public static let firstLogon = #"""
+    public static func firstLogon(_ architecture: WindowsArchitecture = .current) -> String {
+        firstLogonScript.replacingOccurrences(of: "@DRIVERS@", with: architecture.drivers)
+    }
+    private static let firstLogonScript = #"""
     $ErrorActionPreference = 'Continue'
     $n = 'C:\noodle'
     New-Item -ItemType Directory -Force -Path $n | Out-Null
     Start-Transcript -Path "$n\first-sign-in.log" -Append
     $media = Split-Path -Parent $MyInvocation.MyCommand.Path
 
-    # VirtIO drivers: every Windows 11 Arm64 folder on the virtio-win disc.
+    # VirtIO drivers: every Windows 11 folder on the virtio-win disc for this processor.
     $virtio = Get-PSDrive -PSProvider FileSystem | Where-Object { Test-Path "$($_.Root)NetKVM" } | Select-Object -First 1
     if ($virtio) {
         Get-ChildItem -Path $virtio.Root -Directory -Recurse -Depth 3 -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -match '\\w11\\ARM64$' } |
+            Where-Object { $_.FullName -match '\\w11\\@DRIVERS@$' } |
             ForEach-Object { pnputil /add-driver "$($_.FullName)\*.inf" /install }
     } else { Write-Output 'virtio-win disc not found' }
 

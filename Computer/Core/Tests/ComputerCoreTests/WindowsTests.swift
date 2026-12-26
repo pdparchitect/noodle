@@ -28,7 +28,7 @@ final class WindowsTests: XCTestCase {
         XCTAssertThrowsError(try computer.validate())
     }
 
-    func testCatalogPicksArmProfessionalInTheRequestedLanguage() throws {
+    func testCatalogPicksProfessionalForTheProcessorInTheRequestedLanguage() throws {
         let xml = """
             <?xml version="1.0"?><MCT><Catalogs><Catalog><PublishedMedia><Files>
             <File><FileName>x64.esd</FileName><LanguageCode>en-us</LanguageCode><Edition>Professional</Edition>
@@ -42,18 +42,19 @@ final class WindowsTests: XCTestCase {
               <FilePath>http://dl.delivery.mp.microsoft.com/files/arm-en.esd</FilePath></File>
             </Files></PublishedMedia></Catalog></Catalogs></MCT>
             """
-        let english = try WindowsCatalog.armProfessional(in: Data(xml.utf8))
+        let english = try WindowsCatalog.professional(in: Data(xml.utf8))
         XCTAssertEqual(english.fileName, "arm-en.esd")
         XCTAssertEqual(english.sha1, "c78fd344e845d3b17cb91c40bf4a856459da1b6c")
         XCTAssertEqual(english.size, 4_527_171_158)
         // Microsoft's delivery network serves the image only over http; the https catalogue's SHA-1 vouches for it.
         XCTAssertEqual(english.url.absoluteString, "http://dl.delivery.mp.microsoft.com/files/arm-en.esd")
-        XCTAssertEqual(try WindowsCatalog.armProfessional(in: Data(xml.utf8), language: "de-DE").fileName, "arm-de.esd")
+        XCTAssertEqual(try WindowsCatalog.professional(in: Data(xml.utf8), language: "de-DE").fileName, "arm-de.esd")
         // A language Microsoft does not offer falls back to English.
-        XCTAssertEqual(try WindowsCatalog.armProfessional(in: Data(xml.utf8), language: "xx-yy").fileName, "arm-en.esd")
-        XCTAssertThrowsError(try WindowsCatalog.armProfessional(in: Data("<MCT/>".utf8)))
+        XCTAssertEqual(try WindowsCatalog.professional(in: Data(xml.utf8), language: "xx-yy").fileName, "arm-en.esd")
+        XCTAssertThrowsError(try WindowsCatalog.professional(in: Data("<MCT/>".utf8)))
+        XCTAssertEqual(try WindowsCatalog.professional(in: Data(xml.utf8), architecture: "x64").fileName, "x64.esd", "A PC's")
         let elsewhere = xml.replacingOccurrences(of: "dl.delivery.mp.microsoft.com", with: "example.net")
-        XCTAssertThrowsError(try WindowsCatalog.armProfessional(in: Data(elsewhere.utf8)))
+        XCTAssertThrowsError(try WindowsCatalog.professional(in: Data(elsewhere.utf8)))
     }
 
     func testAnswerFilesAreWellFormedAndCarryTheSettings() throws {

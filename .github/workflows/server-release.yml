@@ -38,7 +38,7 @@ jobs:
       matrix:
         runner: [ubuntu-24.04-arm, ubuntu-24.04]
     runs-on: ${{ matrix.runner }}
-    # Noodle Server Computer's runtime is built from source on Arm.
+    # Noodle Server Computer's runtime is built from source.
     timeout-minutes: 90
     # The toolchain image Noodle Push builds with.
     container: swift:6.4.1-noble@sha256:19cbe56bdaec1918f7cf5fdeba42b9bd55bdd8a6149c9990d0e0e3a89a127d63
@@ -58,10 +58,9 @@ jobs:
       - name: Build and pack
         run: bash scripts/package-server-release.sh
 
-      # On Arm, with what it builds QEMU, swtpm and the firmware from (Server/Computer/Runtime).
+      # What it builds QEMU, swtpm and, on Arm, the firmware from (Server/Computer/Runtime).
       - name: Install what Noodle Server Computer's runtime is built with
-        if: runner.arch == 'ARM64'
-        run: apt-get install -y --no-install-recommends curl xz-utils python3 python3-venv ninja-build flex bison pkg-config autoconf automake libtool patchelf libglib2.0-dev libpixman-1-dev libslirp-dev libfdt-dev zlib1g-dev libjson-glib-dev uuid-dev acpica-tools gawk
+        run: apt-get install -y --no-install-recommends curl xz-utils bzip2 python3 python3-venv ninja-build flex bison pkg-config autoconf automake libtool patchelf libglib2.0-dev libpixman-1-dev libslirp-dev libfdt-dev zlib1g-dev libjson-glib-dev libtasn1-6-dev uuid-dev acpica-tools gawk
 
       - name: Build and pack Noodle Server Computer
         run: bash scripts/package-server-computer-release.sh

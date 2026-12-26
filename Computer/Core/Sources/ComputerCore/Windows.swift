@@ -18,14 +18,15 @@ public enum WindowsCatalog {
         public let size: Int64
     }
 
-    /// The Arm64 Windows 11 Pro image, in `language` if Microsoft offers it, otherwise in English.
-    public static func armProfessional(in productsXML: Data, language: String = "en-us") throws -> Image {
+    /// The Windows 11 Pro image for `architecture`, the catalogue's name for it, as arm64 or x64, in `language` if
+    /// Microsoft offers it, otherwise in English.
+    public static func professional(in productsXML: Data, architecture: String = "arm64", language: String = "en-us") throws -> Image {
         let document = try XMLDocument(data: productsXML)
         let images = try document.nodes(forXPath: "//File").compactMap { node -> (language: String, image: Image)? in
             func value(_ name: String) -> String {
                 ((try? node.nodes(forXPath: name))?.first?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             }
-            guard value("Architecture").lowercased() == "arm64", value("Edition") == "Professional",
+            guard value("Architecture").lowercased() == architecture.lowercased(), value("Edition") == "Professional",
                   let url = URL(string: value("FilePath")), url.host() == deliveryHost, let size = Int64(value("Size")),
                   value("Sha1").range(of: "^[0-9A-Fa-f]{40}$", options: .regularExpression) != nil else { return nil }
             return (value("LanguageCode").lowercased(),
@@ -33,7 +34,7 @@ public enum WindowsCatalog {
         }
         guard let match = images.first(where: { $0.language == language.lowercased() })
                 ?? images.first(where: { $0.language == "en-us" }) ?? images.first else {
-            throw ComputerError("Microsoft's catalogue has no Windows 11 for Arm.")
+            throw ComputerError(architecture == "arm64" ? "Microsoft's catalogue has no Windows 11 for Arm." : "Microsoft's catalogue has no Windows 11 for \(architecture).")
         }
         return match.image
     }

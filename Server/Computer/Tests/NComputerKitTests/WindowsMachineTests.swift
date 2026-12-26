@@ -33,6 +33,49 @@ final class WindowsMachineTests: XCTestCase {
         XCTAssertTrue(line.contains("-daemonize"), "It outlives a restart of ncomputerd")
     }
 
+    /// On an x86_64 machine Windows runs as a PC: QEMU's q35, Hyper-V's enlightenments Windows expects of a virtual
+    /// machine, the TPM on its LPC bus, and a VGA adapter where Arm has ramfb.
+    func testOnAPCItRunsAsAPC() {
+        let machine = WindowsMachine(folder: folder, firmware: firmware, cpus: 4, memoryGiB: 8, architecture: .x64)
+        let line = machine.arguments().joined(separator: " ")
+        XCTAssertTrue(line.contains("-machine q35 -accel kvm -cpu host,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_time"))
+        XCTAssertTrue(line.contains("-device tpm-tis,tpmdev=tpm0"))
+        XCTAssertTrue(line.contains("-device VGA,xres=1280,yres=800"))
+        XCTAssertFalse(line.contains("ramfb"))
+        XCTAssertFalse(line.contains("gic-version"))
+        XCTAssertTrue(line.contains("-device virtserialport,bus=serial0.0,chardev=agent,name=org.noodle.agent"), "The agent's port, as on Arm")
+        XCTAssertEqual(WindowsArchitecture.x64.qemu, "qemu-system-x86_64")
+        XCTAssertEqual(WindowsArchitecture.arm64.qemu, "qemu-system-aarch64")
+        #if arch(x86_64)
+        XCTAssertEqual(WindowsArchitecture.current, .x64)
+        #else
+        XCTAssertEqual(WindowsArchitecture.current, .arm64)
+        #endif
+    }
+
+    /// A PC's Windows is installed with answers for amd64, and its first sign-in adds the VirtIO drivers for amd64.
+    func testAPCsWindowsIsSetUpForItsProcessor() async {
+        let answers = WindowsSetup.answerFile(password: "Wd-secret", architecture: .x64)
+        XCTAssertTrue(answers.contains(#"processorArchitecture="amd64""#))
+        XCTAssertFalse(answers.contains("arm64"))
+        XCTAssertTrue(WindowsSetup.firstLogon(.x64).contains(#"'\\w11\\amd64$'"#))
+        XCTAssertTrue(WindowsSetup.firstLogon(.arm64).contains(#"'\\w11\\ARM64$'"#))
+        var staged = ""
+        let machine = WindowsMachine(folder: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
+                                     firmware: firmware, cpus: 4, memoryGiB: 8, architecture: .x64)
+        await machine.stageDisplayDriver { staged = $0; return ("", 1) }
+        XCTAssertTrue(staged.contains(#"viogpudo\w11\amd64\viogpudo.inf"#))
+    }
+
+    /// A PC's firmware is OVMF, where Debian, Ubuntu, Fedora, Arch and QEMU itself install it.
+    func testAPCsFirmwareIsOVMF() {
+        let paths = WindowsFirmware.installed(for: .x64).map(\.code.path)
+        XCTAssertTrue(paths.contains("/usr/share/OVMF/OVMF_CODE_4M.fd"))
+        XCTAssertTrue(paths.contains("/usr/share/edk2/x64/OVMF_CODE.4m.fd"))
+        XCTAssertTrue(paths.contains("/usr/share/qemu/edk2-x86_64-code.fd"))
+        XCTAssertTrue(WindowsFirmware.installed(for: .arm64).map(\.code.path).contains("/usr/share/AAVMF/AAVMF_CODE.fd"))
+    }
+
     func testVirtioDisplayNeedsBothTheHostModuleAndAStagedGuestDriver() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -222,8 +265,9 @@ final class WindowsMachineTests: XCTestCase {
         let qemu = bin.appendingPathComponent("qemu-system-aarch64")
         try Data("#!/bin/sh\n".utf8).write(to: qemu)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: qemu.path)
-        XCTAssertEqual(QEMUWindows.qemuCommand(["-name", "w"], cores: [2, 3], runtime: runtime), ["taskset", "-c", "2,3", qemu.path, "-name", "w"])
-        XCTAssertEqual(QEMUWindows.qemuCommand(["-name", "w"], cores: nil, runtime: runtime), ["qemu-system-aarch64", "-name", "w"],
+        XCTAssertEqual(QEMUWindows.qemuCommand(["-name", "w"], cores: [2, 3], architecture: .arm64, runtime: runtime),
+                       ["taskset", "-c", "2,3", qemu.path, "-name", "w"])
+        XCTAssertEqual(QEMUWindows.qemuCommand(["-name", "w"], cores: nil, architecture: .arm64, runtime: runtime), ["qemu-system-aarch64", "-name", "w"],
                        "Started directly, it is looked up as every program is")
     }
 
@@ -256,10 +300,10 @@ final class WindowsMachineTests: XCTestCase {
         XCTAssertFalse(answers.contains("LogonCount"), "It signs in at every start, as the Mac's does: the agent starts at sign-in")
         XCTAssertFalse(answers.contains("@PASSWORD@"))
         XCTAssertTrue(answers.contains("<ComputerName>*</ComputerName>"), "Each computer made from the base names itself")
-        XCTAssertTrue(answers.contains(#"processorArchitecture="arm64""#))
-        XCTAssertTrue(WindowsSetup.firstLogon.contains("C:\\noodle\\setup.ps1"), "Noodle Computer's own setup, as on the Mac")
-        XCTAssertTrue(WindowsSetup.firstLogon.contains("NoodleAgent.cs"))
-        XCTAssertFalse(WindowsSetup.firstLogon.contains("OpenSSH"))
+        XCTAssertTrue(WindowsSetup.answerFile(password: "Wd-secret", architecture: .arm64).contains(#"processorArchitecture="arm64""#))
+        XCTAssertTrue(WindowsSetup.firstLogon().contains("C:\\noodle\\setup.ps1"), "Noodle Computer's own setup, as on the Mac")
+        XCTAssertTrue(WindowsSetup.firstLogon().contains("NoodleAgent.cs"))
+        XCTAssertFalse(WindowsSetup.firstLogon().contains("OpenSSH"))
     }
 
     /// A download left as a link to a file that has gone, as when the folder it pointed into was removed, is missing:

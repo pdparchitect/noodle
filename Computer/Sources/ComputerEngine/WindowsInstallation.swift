@@ -121,7 +121,7 @@ enum WindowsInstallation {
         let xml = pipe.fileHandleForReading.readDataToEndOfFile()
         tar.waitUntilExit()
         guard tar.terminationStatus == 0, !xml.isEmpty else { throw ComputerError("Microsoft's Windows catalogue could not be read.") }
-        return try WindowsCatalog.armProfessional(in: xml)
+        return try WindowsCatalog.professional(in: xml)
     }
 
     /// Whether `file` is the catalogue's image, by size and SHA-1.

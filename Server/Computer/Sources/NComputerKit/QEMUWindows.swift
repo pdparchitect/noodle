@@ -4,13 +4,14 @@ import ComputerService
 import Foundation
 import Glibc
 
-/// Windows 11 for Arm under QEMU and KVM on this machine, as the windev script runs it on an Asahi Mac. The Windows
-/// and VirtIO driver discs are made once in ncomputerd's `Downloads` folder and shared by every Windows computer.
+/// Windows 11 under QEMU and KVM on this machine, for its processor: as the windev script runs it on an Asahi Mac, and
+/// as a PC on an x86_64 machine. The Windows and VirtIO driver discs are made once in ncomputerd's `Downloads` folder
+/// and shared by every Windows computer.
 @MainActor public final class QEMUWindows: WindowsHost {
     private let data: URL
     private var downloads: URL { data.appendingPathComponent("Downloads", isDirectory: true) }
     private var driverDisc: URL { downloads.appendingPathComponent("virtio-win.iso") }
-    private static let tools = ["qemu-system-aarch64", "qemu-img", "swtpm", "xorriso", "wimlib-imagex", "bsdtar", "curl", "sha1sum"]
+    private static let tools = [WindowsArchitecture.current.qemu, "qemu-img", "swtpm", "xorriso", "wimlib-imagex", "bsdtar", "curl", "sha1sum"]
     /// Noodle Computer's agent for Windows and its setup, the Mac's own files.
     private let guest: URL?
     private static let drivers = URL(string: "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso")!
@@ -28,18 +29,15 @@ import Glibc
     static let shutdownWait: Duration = .seconds(140)
 
     public func unavailable() -> String? {
-        #if !arch(arm64)
-        return "Windows computers need an Arm machine here for now."
-        #else
         guard access("/dev/kvm", R_OK | W_OK) == 0 else { return "This machine has no KVM that Noodle Computer may use, which Windows needs." }
         let missing = Self.tools.filter { Self.program($0) == nil }
         guard missing.isEmpty else { return "Windows needs \(missing.joined(separator: ", ")) installed on this machine." }
         guard guest != nil else { return "Windows needs Noodle Computer's agent for it, in windows-guest beside ncomputerd." }
         guard WindowsFirmware.find(data: data) != nil else {
-            return "Windows needs UEFI firmware for Arm: install edk2's, or put QEMU_EFI.fd and QEMU_VARS.fd in \(data.appendingPathComponent("Firmware").path)."
+            let package = WindowsArchitecture.current == .arm64 ? "edk2's for Arm" : "OVMF"
+            return "Windows needs UEFI firmware: install \(package), or put QEMU_EFI.fd and QEMU_VARS.fd in \(data.appendingPathComponent("Firmware").path)."
         }
         return nil
-        #endif
     }
 
     public func install(_ computer: Computer, in folder: URL,
@@ -146,7 +144,7 @@ import Glibc
         try FileManager.default.createDirectory(at: answers, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: answers) }
         if let answerFile { try answerFile.write(to: answers.appendingPathComponent("autounattend.xml"), atomically: true, encoding: .utf8) }
-        try WindowsSetup.firstLogon.write(to: answers.appendingPathComponent("noodle-setup.ps1"), atomically: true, encoding: .utf8)
+        try WindowsSetup.firstLogon().write(to: answers.appendingPathComponent("noodle-setup.ps1"), atomically: true, encoding: .utf8)
         for name in WindowsGuestFiles.names {
             try FileManager.default.copyItem(at: guest.appendingPathComponent(name), to: answers.appendingPathComponent(name))
         }
@@ -177,7 +175,7 @@ import Glibc
 
     private func displayForStart(_ machine: WindowsMachine) async -> WindowsMachine.Display {
         // Some QEMU builds exit successfully even when help says the optional device is missing.
-        let help = try? await Self.output("qemu-system-aarch64", ["-device", "virtio-gpu-pci,help"])
+        let help = try? await Self.output(machine.architecture.qemu, ["-device", "virtio-gpu-pci,help"])
         let supportsGPU = help.map { String(decoding: $0, as: UTF8.self).contains("virtio-gpu-pci options:") } ?? false
         return machine.display(supportsVirtioGPU: supportsGPU, driverDisc: driverDisc)
     }
@@ -303,16 +301,18 @@ import Glibc
         guard !isRunning(in: machine.folder) else { throw ComputerError("This computer is running already.") }
         for stale in [machine.monitor, machine.tpmSocket, machine.agentSocket] { try? FileManager.default.removeItem(at: stale) }
         try await Self.startInBackground("swtpm", machine.tpmArguments, log: machine.run.appendingPathComponent("swtpm.log"))
-        let cores = Self.program("taskset") != nil ? PerformanceCores.onThisMachine() : nil
-        let command = Self.qemuCommand(machine.arguments(installing: installing, stopAtRestart: stopAtRestart, display: display), cores: cores)
+        // A PC's cycle counter is the same on every core: only Arm's Windows is kept to the fastest.
+        let cores = machine.architecture == .arm64 && Self.program("taskset") != nil ? PerformanceCores.onThisMachine() : nil
+        let command = Self.qemuCommand(machine.arguments(installing: installing, stopAtRestart: stopAtRestart, display: display),
+                                       cores: cores, architecture: machine.architecture)
         try await Self.startInBackground(command[0], Array(command.dropFirst()), log: machine.run.appendingPathComponent("qemu.log"))
     }
 
     /// QEMU with `arguments`, kept to `cores` through taskset when there are any. taskset is given QEMU's path, the one
     /// ncomputerd brings or else the system's, as it would otherwise find the system's alone.
-    static func qemuCommand(_ arguments: [String], cores: [Int]?,
+    static func qemuCommand(_ arguments: [String], cores: [Int]?, architecture: WindowsArchitecture,
                             runtime: URL = ContainerTools.runtime(beside: ContainerTools.program)) -> [String] {
-        guard let cores, let qemu = program("qemu-system-aarch64", runtime: runtime) else { return ["qemu-system-aarch64"] + arguments }
+        guard let cores, let qemu = program(architecture.qemu, runtime: runtime) else { return [architecture.qemu] + arguments }
         return ["taskset", "-c", cores.map(String.init).joined(separator: ",")] + [qemu] + arguments
     }
 
@@ -337,7 +337,7 @@ import Glibc
         try await Self.run("curl", ["-fsSL", "-o", cabinet.path, WindowsCatalog.productsURL.absoluteString])
         let catalogue = try await Self.output("bsdtar", ["-xOf", cabinet.path, "products.xml"])
         try? FileManager.default.removeItem(at: cabinet)
-        let image = try WindowsCatalog.armProfessional(in: catalogue)
+        let image = try WindowsCatalog.professional(in: catalogue, architecture: WindowsArchitecture.current.catalog)
         let esd = downloads.appendingPathComponent(image.fileName)
         if !FileManager.default.fileExists(atPath: esd.path) {
             let partial = downloads.appendingPathComponent(image.fileName + ".part")
@@ -386,9 +386,10 @@ import Glibc
         }
         let quiet = "efi/microsoft/boot/efisys_noprompt.bin"
         let boot = FileManager.default.fileExists(atPath: media.appendingPathComponent(quiet).path) ? quiet : "efi/microsoft/boot/efisys.bin"
-        let disc = downloads.appendingPathComponent("Windows11-Pro-Arm64-\(esd.deletingPathExtension().lastPathComponent).iso")
+        let architecture = WindowsArchitecture.current
+        let disc = downloads.appendingPathComponent("Windows11-Pro-\(architecture.disc)-\(esd.deletingPathExtension().lastPathComponent).iso")
         let partial = disc.appendingPathExtension("part")
-        try await Self.run("xorriso", ["-as", "mkisofs", "-quiet", "-iso-level", "3", "-J", "-joliet-long", "-R", "-V", "WIN11_PRO_A64",
+        try await Self.run("xorriso", ["-as", "mkisofs", "-quiet", "-iso-level", "3", "-J", "-joliet-long", "-R", "-V", architecture == .arm64 ? "WIN11_PRO_A64" : "WIN11_PRO_X64",
                                        "-e", boot, "-no-emul-boot", "-o", partial.path, media.path])
         try FileManager.default.moveItem(at: partial, to: disc)
         return disc

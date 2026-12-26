@@ -114,7 +114,7 @@ import SurfaceWire
     /// The kind of computer clients make here.
     static let windowsTemplate = ComputerTemplateSummary(
         id: "windows", name: "Windows",
-        description: "Windows 11 Pro for Arm, with PowerShell for bots. The first one downloads Windows from Microsoft (about 5 GB) and installs it, which takes a while.",
+        description: "Windows 11 Pro, with PowerShell for bots. The first one downloads Windows from Microsoft (about 5 GB) and installs it, which takes a while.",
         symbol: "pc")
 
     /// The Linux computers clients make here: the Mac's own catalogue, its Desktop and Shell.

@@ -1,0 +1,102 @@
+name: Try Windows in Noodle Server Computer
+
+# By hand, as it downloads Windows (about 5 GB) and installs it, which takes an hour or more: packs Noodle Server
+# Computer as the Server release does, on one of GitHub's x86_64 machines, which have KVM, starts ncomputerd from the
+# archive, makes a Windows computer and runs PowerShell in it through Noodle Computer's agent.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      # Windows, its installation disc and the computers' disks need more room than the machine has free.
+      - name: Make room
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost
+          df -h /
+
+      # In the toolchain image the Server release builds with, given KVM.
+      - name: Pack Noodle Server Computer, make a Windows computer and run PowerShell in it
+        env:
+          TRY: |
+            sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends libsqlite3-dev cmake build-essential perl git ca-certificates \
+              libturbojpeg0-dev libarchive-dev libbz2-dev liblzma-dev libssl-dev curl xz-utils bzip2 python3 python3-venv \
+              ninja-build flex bison pkg-config autoconf automake libtool patchelf libglib2.0-dev libpixman-1-dev \
+              libslirp-dev libfdt-dev zlib1g-dev libjson-glib-dev libtasn1-6-dev uuid-dev acpica-tools gawk \
+              libcurl4t64 libxml2 e2fsprogs xorriso wimtools libarchive-tools > /dev/null
+            git config --global --add safe.directory "$PWD"
+            bash scripts/package-server-computer-release.sh
+
+            dist=dist/server-"$(tr -d '[:space:]' < Server/VERSION)"
+            echo "Sources:" && tar tzf "$dist"/Noodle-Server-Computer-linux-x86_64-sources.tar.gz
+
+            # As the README sets it up, with its own data and socket, in a folder only root may change, as ncomputerd
+            # asks of its file; its logs are left readable for the upload.
+            try=/try
+            chown root:root "$try" && chmod 755 "$try"
+            trap 'chmod -R a+rX "$try" || true' EXIT
+            tar -C "$try" -xzf "$dist"/Noodle-Server-Computer-linux-x86_64.tar.gz
+            printf 'data: %s/data\nsocket: %s/ncomputerd.sock\nopenh264: false\n' "$try" "$try" > "$try/ncomputerd.yaml"
+            "$try/ncomputerd/ncomputerd" --config "$try/ncomputerd.yaml" > "$try/ncomputerd.log" 2>&1 &
+            computer() { "$try/ncomputerd/ncomputer" --config "$try/ncomputerd.yaml" "$@"; }
+            for _ in $(seq 30); do [ -S "$try/ncomputerd.sock" ] && break; sleep 1; done
+
+            computer create --template windows --name Try
+            while :; do
+              read -r id state < <(computer list --json | python3 -c 'import json, sys; print(next((c["id"] + " " + c["state"] for c in json.load(sys.stdin)["computers"] if c["name"] == "Try"), "- gone"))')
+              echo "$(date +%T) $state | $(tail -1 "$try/ncomputerd.log")"
+              case "$state" in Running) break ;; gone | *ail* | *rror*) exit 1 ;; esac
+              sleep 60
+            done
+
+            # Noodle Computer's agent answers once Windows has signed in and set it up.
+            for _ in $(seq 30); do
+              terminal=$(computer open --computer "$id" 2>/dev/null | grep -o '[0-9A-F-]\{36\}' | head -1) && [ -n "$terminal" ] && break
+              sleep 20
+            done
+            [ -n "$terminal" ] || { echo "Noodle Computer's agent never answered"; exit 1; }
+            check='$ProgressPreference = "SilentlyContinue"; $t = Get-Tpm; Add-Type -AssemblyName System.Windows.Forms; $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $w = (Invoke-WebRequest -UseBasicParsing https://www.microsoft.com).StatusCode; "TRY OS=$([Environment]::OSVersion.VersionString) arch=$env:PROCESSOR_ARCHITECTURE tpm=$($t.TpmPresent)/$($t.TpmReady) web=$w screen=$($b.Width)x$($b.Height)"'
+            computer write --computer "$id" --terminal "$terminal" --text "$check" > /dev/null
+            for _ in $(seq 30); do
+              sleep 10
+              answer=$(computer read --computer "$id" --terminal "$terminal" | grep -ao 'TRY OS=Microsoft.*screen=[0-9]*x[0-9]*' | tail -1) && [ -n "$answer" ] && break
+            done
+            echo "What the terminal shows:"
+            computer read --computer "$id" --terminal "$terminal" | tail -c 3000 | cat -v
+            echo
+            if ! echo "$answer" | grep -q 'arch=AMD64 tpm=True/True web=200'; then
+              # What Windows' screen shows, for the logs.
+              python3 -c 'import json, socket, sys
+            s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); f = s.makefile("rw"); f.readline()
+            for c in ({"execute": "qmp_capabilities"}, {"execute": "screendump", "arguments": {"filename": sys.argv[2]}}):
+                f.write(json.dumps(c) + "\n"); f.flush(); print(f.readline().strip())' "$try"/data/Computers/*/run/qmp.sock "$try/screen.ppm" || true
+              exit 1
+            fi
+            echo "$answer"
+        run: |
+          mkdir -p "$RUNNER_TEMP/try"
+          docker run --rm --device /dev/kvm -v "$PWD:/noodle" -v "$RUNNER_TEMP/try:/try" -w /noodle -e TRY \
+            swift:6.4.1-noble@sha256:19cbe56bdaec1918f7cf5fdeba42b9bd55bdd8a6149c9990d0e0e3a89a127d63 \
+            bash -euo pipefail -c "$TRY"
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: try-windows-logs
+          path: |
+            ${{ runner.temp }}/try/ncomputerd.log
+            ${{ runner.temp }}/try/screen.ppm
+            ${{ runner.temp }}/try/data/Computers/*/run/*.log
+          if-no-files-found: ignore
+          retention-days: 7

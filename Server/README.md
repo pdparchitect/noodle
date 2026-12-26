@@ -507,9 +507,9 @@ Noodle Server Computer is a download of its own, for Linux on
 [arm64](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Computer-linux-arm64.tar.gz)
 or [x86_64](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Computer-linux-x86_64.tar.gz),
 released with Noodle Server. It runs computers for the people on your server: they make their own
-from Noodle and give them to their bots, as with Noodle Computer on a Mac. Windows and Linux
-computers need an Arm machine with KVM for now; on x86_64 it runs the computers you add, such as
-one you reach over SSH.
+from Noodle and give them to their bots, as with Noodle Computer on a Mac. Windows computers
+need a machine with KVM, on either processor, and Linux computers need an Arm machine with KVM for
+now. It also runs the computers you add, such as one you reach over SSH.
 
 It brings what its computers run on. These steps are for Ubuntu 24.04; elsewhere, install the same
 packages. Install the few things it uses from the system:
