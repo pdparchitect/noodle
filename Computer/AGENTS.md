@@ -1,7 +1,8 @@
 # Noodle Computer release notes
 
 Keep Computer app changes in Computer/CHANGELOG.md and image changes in
-Computer/Images/CHANGELOG.md. Noodle-side integration changes belong in the
+Computer/Images/CHANGELOG.md. ncomputerd is Noodle Server's: its changes go in
+Server/CHANGELOG.md. Noodle-side integration changes belong in the
 main CHANGELOG.md; preserve unrelated entries. Public releases require explicit
 user approval and the checks in Computer/RELEASING.md.
 
@@ -29,17 +30,18 @@ host computers too. `Sources/NoodleComputer` is Noodle Computer's own app: its w
 updater and launch checks. Put what a computer does in the engine and what the app shows around it
 in the app; the engine never depends on the app.
 
-## Linux: ncomputerd, and what the Mac and Linux share
+## ncomputerd, and what the Mac and the Server share
 
-Noodle Computer is one product with a host per platform. On the Mac the engine runs inside the app.
-On Linux it runs inside `ncomputerd`, a service: its own account in the `kvm` group, as a system
+The Computer role has a host in each product line. On the Mac the engine runs inside Noodle Computer.
+In Noodle Server it runs inside `ncomputerd`, released as Noodle Server Computer. On Linux, where it is
+complete, `ncomputerd` is a service: its own account in the `kvm` group, as a system
 service on a server (socket `/run/ncomputerd/ncomputerd.sock`) or a `systemctl --user` service on a
 desktop. Everything on Linux is a client of that daemon: noodled, the `ncomputerctl` command for its
 administrator, `ncomputer` for people and agents and, one day, a Linux app. `ncomputer` is one client on every
 system: what it does is `ComputerClient` in `Bridge`, and only how it reaches its provider differs; the Mac's
-`noodle-computer` becomes it (#436). A Linux UI never hosts the engine itself. Linux computers run on QEMU/KVM only; there is no Docker or Podman kind. Separate
-downloads: noodled never bundles or installs ncomputerd, it only connects to its socket when
-`noodled.yaml` has a `computers:` section.
+`noodle-computer` becomes it (#436). A Linux UI never hosts the engine itself. Linux computers run on QEMU/KVM only; there is no Docker or Podman kind.
+noodled and ncomputerd are separate archives and services of Noodle Server: noodled never installs
+ncomputerd, it only connects to its socket when `noodled.yaml` has a `computers:` section.
 
 Where the code goes:
 
