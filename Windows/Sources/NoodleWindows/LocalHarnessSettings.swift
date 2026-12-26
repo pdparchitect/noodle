@@ -13,6 +13,8 @@ import WinUI
     let root: StackPanel
     private let runtime: LocalRuntime
     private let cards: StackPanel
+    /// Whether each harness offers its Profiles, which open a dialog, as in Settings.
+    private let offersProfiles: Bool
     /// Check Again, with a ring while a check runs, as the Mac's Harness settings end.
     private let footer: StackPanel
 
@@ -20,6 +22,7 @@ import WinUI
     /// beside it, as the Mac's Harness settings have; without one Check Again follows the cards.
     init(runtime: LocalRuntime, footerIn bar: Grid? = nil) {
         self.runtime = runtime
+        offersProfiles = bar != nil
         root = Xaml.load("""
         <StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Spacing="8">
@@ -288,6 +291,19 @@ import WinUI
             } else {
                 add("Sign In", accent: true) { setup.signIn(installation) }
             }
+            if offersProfiles, provider.supportsProfiles {
+                let count = runtime.harnessProfiles.profiles(for: provider).count
+                let button = Xaml.load("""
+                <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Padding="0" Background="Transparent"
+                        BorderThickness="0" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+                """) as! Button
+                button.content = count == 0 ? "Profiles…" : "Profiles (\(count))…"
+                try? AutomationProperties.setName(button, "\(provider.displayName) profiles")
+                button.click.addHandler { [runtime, root] _, _ in
+                    MainActor.assumeIsolated { Task { @MainActor in await HarnessProfilesDialog.show(provider, runtime: runtime, over: root) } }
+                }
+                links.children.append(button)
+            }
             if let more = moreMenu(provider, installation, managed: managed, setup) { actions.children.append(more) }
         }
         return card
@@ -401,32 +417,40 @@ import WinUI
                        Style="{StaticResource DefaultContentDialogStyle}" Title="Harnesses on This PC" CloseButtonText="Done"/>
         """, over: root)
         let cards = HarnessCards(runtime: runtime)
-        dialog.content = cards.root
+        // The profiles bots wait to be signed in to follow the harnesses' own logins.
+        let content = StackPanel(), waiting = runtime.installedHarnesses.map { HarnessProfileRows(runtime: runtime, provider: $0, onlyWaiting: true) }
+        content.spacing = 8
+        content.children.append(cards.root)
+        for rows in waiting { content.children.append(rows.root) }
+        dialog.content = content
         Task { @MainActor in await runtime.checkHarnesses() }
         _ = await Dialog.show(dialog)
-        withExtendedLifetime(cards) {}
+        withExtendedLifetime((cards, waiting)) {}
     }
 }
 
 // MARK: Windows's side of the shared harness setup
 
-/// A harness's default login on this PC: the harness's own sign-in, run as the Agent Host runs it on a Mac, and the
+/// A harness's default login on this PC, or a named profile's: the harness's own sign-in, run as the Agent Host runs it on a Mac, and the
 /// login read as every host reads it.
-@MainActor @Observable final class LocalHarnessLogin: HarnessSetupProviding, HarnessAccountNaming {
+@MainActor @Observable final class LocalHarnessLogin: HarnessSetupProviding, HarnessProfileAccount {
     private let provider: HarnessProvider
     let installationGuide: HarnessInstallationGuide
     private let profiles: HarnessProfileStore
+    /// The named profile it is; nil for the default login.
+    private let named: Foundation.UUID?
     private(set) var browserSignIn: Foundation.UUID?
     @ObservationIgnored var onAccount: (@MainActor (String) -> Void)?
 
-    init(_ harness: WindowsHarness, profiles: HarnessProfileStore) {
+    init(_ harness: WindowsHarness, profiles: HarnessProfileStore, named: Foundation.UUID? = nil) {
+        self.named = named
         provider = harness.provider
         installationGuide = harness.guide
         self.profiles = profiles
     }
 
     private func login() throws -> (profile: HarnessProfile, environment: [String: String]) {
-        let profile = try profiles.defaultProfile(provider)
+        let profile = try named.map { try profiles.validated($0, for: provider) } ?? profiles.defaultProfile(provider)
         // The person's own environment, pointed at the login: the browser a sign-in opens is theirs.
         return (profile, profiles.environment(profile, over: ProcessInfo.processInfo.environment))
     }

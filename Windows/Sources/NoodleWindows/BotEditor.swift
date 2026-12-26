@@ -359,7 +359,7 @@ import WinUI
 
     private func updateSignInHint(announce: Bool = false) {
         let hint: TextBlock = Xaml.find(dialog, "SignInHint")
-        let message = bot == nil ? (places[place].chats as? LocalRuntime)?.creationHint(for: draft.provider) : nil
+        let message = bot == nil ? (places[place].chats as? LocalRuntime)?.creationHint(for: draft.provider, profile: draft.profile) : nil
         let changed = hint.text != (message ?? "")
         try? AutomationProperties.setHelpText(harness, message ?? "")
         hint.text = message ?? ""
