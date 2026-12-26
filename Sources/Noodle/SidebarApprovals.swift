@@ -1,6 +1,7 @@
 import AppKit
 import HubLink
 import NoodleCore
+import NoodleRuntime
 import SwiftUI
 
 /// What the Approvals section needs from the app whose bots' tool calls are held for the person.
@@ -322,19 +323,7 @@ private struct ApprovalValue: View {
     }
 }
 
-enum ApprovalText {
-    /// The bot and tool a grant or a group's decision covers, as the menus name them.
-    static func scope(_ group: AgentApprovalGroup) -> String { "\(group.agent.displayName) · \(group.tool)" }
-
-    static func title(_ length: AgentApprovalGrantLength) -> String {
-        switch length {
-        case .quarterHour: "Approve for 15 Minutes"
-        case .hour: "Approve for 1 Hour"
-        case .fourHours: "Approve for 4 Hours"
-        case .restOfToday: "Approve for Rest of Today"
-        }
-    }
-
+extension ApprovalText {
     /// The first value the call is given, such as who, as plain text on one line: what the row shows after the tool.
     /// A bot may write Markdown; the popover shows each value as it will be sent.
     static func argument(_ approval: AgentApproval) -> String? {

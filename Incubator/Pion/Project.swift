@@ -235,7 +235,6 @@ let project = Project(
                 "../../Sources/Noodle/CompanionAssignmentPicker.swift",
                 "../../Sources/Noodle/TaskBoard.swift",
                 "../../Sources/Noodle/TasksWindow.swift",
-                "../../Sources/Noodle/AgentApprovalDesk.swift",
                 "../../Sources/Noodle/SidebarApprovals.swift",
                 "../../Sources/Noodle/AgentNotifications.swift",
                 "../../Sources/Noodle/GroupMemberPicker.swift",
@@ -347,7 +346,7 @@ let project = Project(
             infoPlist: .default,
             // Test the model without launching the app or starting anyone's harnesses.
             sources: ["Tests/PionAppTests/**", "Sources/PionApp/PionModel.swift", "../Shared/MessageBodyRenderer.swift", "../Shared/AuditLog.swift",
-                      "../../Sources/Noodle/AgentApprovalDesk.swift", "../../Sources/Noodle/MessageMarkdownCache.swift",
+                      "../../Sources/Noodle/MessageMarkdownCache.swift",
                       "Sources/PionApp/WindowState.swift", "Sources/PionApp/Style.swift", "../../Sources/Noodle/SheetControls.swift", "../Shared/BackdropGames.swift",
                       "../../Sources/Noodle/AgentSettingsCheckpoint.swift", "../../Sources/Noodle/ComputerController.swift",
                       "../../Sources/Noodle/BrowserController.swift",
