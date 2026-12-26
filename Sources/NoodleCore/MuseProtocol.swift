@@ -9,6 +9,19 @@ public enum MuseProtocol {
     /// never a bot's.
     public static let serveArguments = ["serve", "--disable-sandbox", "--trust-workspace", "--contributor-mode", "off"]
 
+    /// The Meta key that takes the place of the login Muse Code saved, which its sign-in check honours too.
+    public static let otherLogins = ["META_API_KEY"]
+
+    /// Where a bot's Muse Code keeps its login, in a file in the bot's `home`, and its sessions, their index and the sockets
+    /// its processes find each other by, in the bot's own storage.
+    public static func botEnvironment(home: URL, workspace: URL) -> [String: String] {
+        let storage = workspace.appendingPathComponent(".noodle/muse")
+        return ["XDG_CONFIG_HOME": home.appendingPathComponent(".config").path, "TBH_CREDENTIAL_BACKEND": "file",
+                "XDG_DATA_HOME": storage.appendingPathComponent("data").path,
+                "XDG_STATE_HOME": storage.appendingPathComponent("state").path,
+                "XDG_RUNTIME_DIR": storage.appendingPathComponent("run").path]
+    }
+
     /// MSP mutation idempotency handles must be UUIDv7, not Foundation's UUIDv4.
     public static func commandID(now: Date = Date()) -> String {
         let millis = UInt64(max(0, now.timeIntervalSince1970 * 1_000))

@@ -218,7 +218,7 @@ final class ServerConfigurationTests: XCTestCase {
         """)
         XCTAssertEqual(configuration.problems(), [
             "harnesses.codex: \(notes.path) is not a program noodled can run.",
-            "harnesses.muse: noodled runs only claude-code and codex for now.",
+            "harnesses.muse: noodled runs only codex and claude-code for now.",
             "plans.Family.harnesses: opencode is not one of the harnesses this server has.",
         ])
         XCTAssertEqual(try ServerConfiguration(yaml: "harnesses:\n  claude-code: \(claude.path)\n").problems(), [])

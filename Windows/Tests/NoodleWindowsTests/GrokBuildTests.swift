@@ -41,7 +41,7 @@ struct GrokBuildTests {
         try Data("MZ".utf8).write(to: messenger)
         let runtime = try LocalRuntime(root: folder.appendingPathComponent("Workspace", isDirectory: true), messenger: messenger,
                                        credentialKey: { Data(repeating: 7, count: 32) }, defaults: defaults, findOwn: { [:] })
-        #expect(runtime.offeredHarnesses == [.claudeCode, .codex, .grokBuild])
+        #expect(runtime.offeredHarnesses == [.codex, .claudeCode, .muse, .grokBuild])
         #expect(runtime.harnessLogins[.grokBuild] != nil)
     }
 

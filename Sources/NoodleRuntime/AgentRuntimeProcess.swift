@@ -76,9 +76,12 @@ public struct AgentRuntimeLaunch {
     }
 
     /// The bot's harness run through `connect`'s connection rather than the Agent Host's, as a server runs
-    /// them. Muse Code has its own connection, which only the Agent Host offers.
+    /// them. Muse Code has its own connection, which the Agent Host offers and a connection may offer too.
     public func makeProcess(connect: @escaping @MainActor () throws -> any HarnessRuntimeConnection) -> any AgentRuntimeProcess {
-        makeProcess(connect: connect, connectMuse: { try hostConnection() })
+        makeProcess(connect: connect, connectMuse: {
+            guard let muse = try connect() as? any MuseRuntimeConnection else { return try hostConnection() }
+            return muse
+        })
     }
 
     func hostConnection(_ connect: () throws -> ExtendedAgentConnection = { try ExtendedAgentConnection() }) throws -> ExtendedAgentConnection {

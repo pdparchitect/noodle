@@ -16,6 +16,17 @@ public enum MuseExecutableTrust {
               launcher.resolvingSymlinksInPath() == launcher else {
             throw HarnessSetupError("Muse Code requires its native installation at ~/.local/bin/muse, without redirects.")
         }
+        let binary = try native(in: directory)
+        guard binary.resolvingSymlinksInPath() == binary, FileManager.default.isExecutableFile(atPath: binary.path) else {
+            throw HarnessSetupError("Muse Code’s native executable is missing or redirected. Run its installer in Terminal.")
+        }
+        try verifySignature(binary)
+        return binary
+    }
+
+    /// The native executable Meta's launcher in `directory` runs, as its version pointer names it: muse-bin-<version>,
+    /// an .exe on Windows, where the launcher is a PowerShell script.
+    public static func native(in directory: URL) throws -> URL {
         let pointer = directory.appendingPathComponent(".muse-version")
         guard pointer.resolvingSymlinksInPath() == pointer,
               let size = try? pointer.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 128,
@@ -24,17 +35,24 @@ public enum MuseExecutableTrust {
         }
         let version = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard validVersion(version) else { throw HarnessSetupError("Muse Code has an unsupported installation version.") }
-        let binary = directory.appendingPathComponent("muse-bin-\(version)")
-        guard binary.resolvingSymlinksInPath() == binary, FileManager.default.isExecutableFile(atPath: binary.path) else {
-            throw HarnessSetupError("Muse Code’s native executable is missing or redirected. Run its installer in Terminal.")
-        }
-        try verifySignature(binary)
-        return binary
+        #if os(Windows)
+        return directory.appendingPathComponent("muse-bin-\(version).exe")
+        #else
+        return directory.appendingPathComponent("muse-bin-\(version)")
+        #endif
     }
 
+    /// The publisher Meta signs Muse Code for Windows as, in the certificate's CN and O: seen on the 1.5.5 Windows
+    /// builds for x64 and ARM64, read without running them.
+    static let windowsPublisher = "Meta Platforms, Inc."
+
     static func verifySignature(_ binary: URL) throws {
+        #if os(Windows)
+        try HarnessSignatureVerification.verifyAuthenticode(binary, publisher: windowsPublisher, signatureName: "Muse Code’s Meta signature")
+        #else
         try HarnessSignatureVerification.verify(binary,
             requirement: "anchor apple generic and certificate leaf[subject.OU] = \"V9WTTPBFK9\"",
             signatureName: "Muse Code’s Meta signature")
+        #endif
     }
 }

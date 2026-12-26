@@ -194,8 +194,22 @@ public struct HarnessProfileStore: Sendable {
         loginHome(profile).appendingPathComponent(Self.accountPath(profile.provider), isDirectory: true)
     }
 
-    /// What points the harness at this profile instead of the user's home.
+    /// What points the harness at this profile instead of the user's home. Windows names the home's folders apart from
+    /// HOME, and Devin, Antigravity and Muse Code find their own by those, so they move with it.
     public func environment(_ profile: HarnessProfile) -> [String: String] {
+        #if os(Windows)
+        if [.devin, .antigravity, .muse].contains(profile.provider) {
+            let home = loginHome(profile)
+            func native(_ url: URL) -> String { url.withUnsafeFileSystemRepresentation { String(cString: $0!) } }
+            return homeEnvironment(profile).merging([
+                "USERPROFILE": native(home), "APPDATA": native(home.appendingPathComponent("AppData/Roaming", isDirectory: true)),
+                "LOCALAPPDATA": native(home.appendingPathComponent("AppData/Local", isDirectory: true))]) { $1 }
+        }
+        #endif
+        return homeEnvironment(profile)
+    }
+
+    private func homeEnvironment(_ profile: HarnessProfile) -> [String: String] {
         switch profile.provider {
         case .codex: ["CODEX_HOME": accountHome(profile).path]
         case .grokBuild: GrokProtocol.updatesOff.merging(["GROK_HOME": accountHome(profile).path]) { $1 }
@@ -233,10 +247,15 @@ public struct HarnessProfileStore: Sendable {
     }
 
     /// `base` with this profile's folder taking the place of the user's. Copilot leaves out the person's GitHub tokens,
-    /// and Grok Build their xAI key, which would otherwise take the place of the profile's login; Windows names them in
-    /// any case.
+    /// Grok Build their xAI key and Muse Code their Meta key, which would otherwise take the place of the profile's login;
+    /// Windows names them in any case.
     public func environment(_ profile: HarnessProfile, over base: [String: String]) -> [String: String] {
-        let others: [String] = switch profile.provider { case .copilot: CopilotLaunch.otherLogins; case .grokBuild: GrokProtocol.otherLogins; default: [] }
+        let others: [String] = switch profile.provider {
+        case .copilot: CopilotLaunch.otherLogins
+        case .grokBuild: GrokProtocol.otherLogins
+        case .muse: MuseProtocol.otherLogins
+        default: []
+        }
         let base = base.filter { !others.contains($0.key.uppercased()) }
         return base.merging(environment(profile)) { _, profile in profile }
     }

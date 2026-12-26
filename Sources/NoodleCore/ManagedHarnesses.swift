@@ -442,18 +442,12 @@ enum HarnessPlatform: Sendable {
 }
 
 extension HarnessDistribution {
-    /// The registry. A harness absent here is installed from Terminal. Windows has
-    /// recipes for the harnesses it runs.
+    /// The registry. A harness absent here is installed from Terminal. Each system has
+    /// recipes for the harnesses Noodle runs there.
     public init?(_ provider: HarnessProvider) {
         #if os(Windows)
-        switch provider {
-        case .claudeCode: self = .claudeCode
-        case .codex: self = .codex
-        case .copilot: self = .copilot
-        case .grokBuild: self = .grokBuild
-        default: return nil
-        }
-        #else
+        guard provider.systems.contains(.windows) else { return nil }
+        #endif
         switch provider {
         case .claudeCode: self = .claudeCode
         case .codex: self = .codex
@@ -466,7 +460,6 @@ extension HarnessDistribution {
         case .devin: self = .devin
         case .apple: return nil
         }
-        #endif
     }
 }
 

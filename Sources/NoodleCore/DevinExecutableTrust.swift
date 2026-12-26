@@ -21,8 +21,15 @@ public enum DevinExecutableTrust {
         return executable
     }
 
+    /// The publisher Cognition signs devin.exe as, in the certificate's CN and O, for x64 and ARM64 alike.
+    static let windowsPublisher = "Exafunction, Inc."
+
     public static func verifySignature(_ url: URL) throws {
+        #if os(Windows)
+        try HarnessSignatureVerification.verifyAuthenticode(url, publisher: windowsPublisher, signatureName: "Devin’s Cognition signature")
+        #else
         let rule = "anchor apple generic and identifier \"devin\" and certificate leaf[subject.OU] = \"83Z2LHX6XW\""
         try HarnessSignatureVerification.verify(url, requirement: rule, signatureName: "Devin’s Cognition signature")
+        #endif
     }
 }

@@ -101,8 +101,8 @@ public struct ServerLogins: Sendable {
     /// The harness's own sign-in for `login`, kept to the login's folder, so nothing lands in the home of
     /// the account running it.
     public func signIn(_ provider: HarnessProvider, login: HarnessProfile) throws -> (arguments: [String], environment: [String: String]) {
-        guard [.claudeCode, .codex].contains(provider) else {
-            throw HarnessSetupError("noodled signs in only to Claude Code and Codex.")
+        guard ServerConfiguration.supported.contains(provider) else {
+            throw HarnessSetupError("noodled signs in only to \(ServerConfiguration.supported.map(\.displayName).joined(separator: " and ")).")
         }
         let arguments = try HarnessProfileSignIn.arguments(for: provider, account: profiles.accountHome(login))
         return (arguments, environment(login))

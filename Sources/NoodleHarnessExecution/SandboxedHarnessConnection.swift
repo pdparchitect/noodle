@@ -10,7 +10,7 @@ import NoodleRuntime
 #if os(Linux) || os(macOS) || os(Windows)
 /// A bot's harness run inside the host process's runtime, in this machine's isolation.
 /// Its output arrives in order, and it is reported gone only once all of it has.
-@MainActor public final class SandboxedHarnessConnection: HarnessRuntimeConnection {
+@MainActor public final class SandboxedHarnessConnection: HarnessRuntimeConnection, MuseRuntimeConnection {
     public var onData: ((Data, Bool) -> Void)?
     public var onExit: ((Int32) -> Void)?
     public var onFailure: ((String) -> Void)?
@@ -95,6 +95,14 @@ import NoodleRuntime
             self.prepare(provider: provider, program: program, sessionID: sessionID, resumeSession: resumeSession,
                          modelIdentifier: modelIdentifier, effortIdentifier: effortIdentifier, reply: reply)
         }
+    }
+
+    /// Muse Code, in this machine's isolation as any other harness: its own protocol runs over the same pipes.
+    public func startMuse(agentID: UUID, executablePath: String, modelIdentifier: String?, effortIdentifier: String?,
+                          extendedAccess: Bool, reply: @escaping (Int32, String?) -> Void) {
+        startHarness(provider: .muse, agentID: agentID, executablePath: executablePath, extendedAccess: extendedAccess,
+                     appsEnabled: false, sessionID: nil, resumeSession: false, modelIdentifier: modelIdentifier,
+                     effortIdentifier: effortIdentifier, reply: reply)
     }
 
     /// Readies the bot's home and login for `program`, then starts it.

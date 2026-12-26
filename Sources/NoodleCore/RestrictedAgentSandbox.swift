@@ -82,18 +82,13 @@ public enum RestrictedAgentSandbox {
         case .openCode:
             return OpenCodeStorage.environment(workspace: workspace)
         case .antigravity:
-            return ["HOME": privateHome.path, "AGY_CLI_DISABLE_AUTO_UPDATE": "true"]
+            return AntigravityProtocol.updatesOff.merging(["HOME": privateHome.path]) { _, home in home }
         case .copilot:
             return CopilotLaunch.environment.merging(["HOME": privateHome.path]) { _, home in home }
         case .devin:
             return ["HOME": privateHome.path]
         case .muse:
-            let storage = workspace.appendingPathComponent(".noodle/muse")
-            return ["HOME": privateHome.path, "XDG_CONFIG_HOME": privateHome.appendingPathComponent(".config").path,
-                "TBH_CREDENTIAL_BACKEND": "file",
-                "XDG_DATA_HOME": storage.appendingPathComponent("data").path,
-                "XDG_STATE_HOME": storage.appendingPathComponent("state").path,
-                "XDG_RUNTIME_DIR": storage.appendingPathComponent("run").path]
+            return MuseProtocol.botEnvironment(home: privateHome, workspace: workspace).merging(["HOME": privateHome.path]) { _, home in home }
         default: throw HarnessSetupError("Unsupported restricted harness environment.")
         }
     }

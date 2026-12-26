@@ -102,7 +102,7 @@ struct ManagedHarnessTests {
         #expect(HarnessDistribution(.claudeCode)?.executablePath == "claude.exe")
         #expect(HarnessDistribution(.copilot)?.executablePath == "copilot.exe")
         #expect(HarnessDistribution(.grokBuild)?.executablePath == "grok.exe")
-        #expect(HarnessDistribution(.devin) == nil, "Windows installs only the harnesses it runs.")
+        #expect(HarnessDistribution(.fx) == nil, "Windows installs only the harnesses it runs.")
     }
 
     /// Old versions go, but never one a bot still runs, nor the tools beside its executable: Windows deletes no running
@@ -696,7 +696,7 @@ struct ManagedHarnessTests {
     }
 
     /// Install Manually… or Update that does not start leaves no vendor install waiting: the next install, such as an
-    /// automatic update of Noodle's copy, would otherwise run the vendor's script unasked. Devin cannot be installed on
+    /// automatic update of Noodle's copy, would otherwise run the vendor's script unasked. FX cannot be installed on
     /// Windows, so nothing starts and nothing runs.
     @Test func aVendorInstallThatDidNotStartIsForgotten() throws {
         defer { cleanUp() }
@@ -705,9 +705,9 @@ struct ManagedHarnessTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let runtime = try runtime(defaults: defaults)
 
-        runtime.installHarness(.devin, byVendor: true)
+        runtime.installHarness(.fx, byVendor: true)
 
-        #expect(runtime.harnessSetup.activity[.devin] == nil)
+        #expect(runtime.harnessSetup.activity[.fx] == nil)
         #expect(runtime.harnessInstaller.byVendor.isEmpty)
     }
 }

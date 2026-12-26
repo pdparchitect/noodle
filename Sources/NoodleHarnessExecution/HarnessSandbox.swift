@@ -171,6 +171,25 @@ public struct HarnessSandbox: Sendable {
             environment["GROK_HOME"] = home.appendingPathComponent(HarnessProvider.grokBuild.accountFolder!).path
             environment.merge(GrokProtocol.environment.merging(GrokProtocol.sandboxOff) { $1 }) { _, fixed in fixed }
             return (arguments, environment)
+        case .devin:
+            // As the Mac's Agent Host runs it, in its own process. The model is chosen in the session, where Devin
+            // refuses one its account does not offer.
+            guard effort == nil, model.map(FxProtocol.validIdentifier) ?? true else {
+                throw HarnessSetupError("Devin takes no effort, and this model name is not one it uses.")
+            }
+            return (DevinLaunch.arguments, environment)
+        case .antigravity:
+            // As the Mac's Agent Host runs it: headless, resuming its own conversation, which is the session.
+            guard effort == nil else { throw HarnessSetupError("Antigravity takes no effort.") }
+            environment.merge(AntigravityProtocol.updatesOff) { _, fixed in fixed }
+            return (try AntigravityProtocol.launchArguments(conversationID: resumeSession ? sessionID : nil, model: model), environment)
+        case .muse:
+            // As the Mac's Agent Host runs it, with its own sandbox off: the bot is already in this one.
+            guard model.map(FxProtocol.validIdentifier) ?? true, effort.map(MuseProtocol.efforts.contains) ?? true else {
+                throw HarnessSetupError("Muse Code does not take this model or effort.")
+            }
+            environment.merge(MuseProtocol.botEnvironment(home: home, workspace: workspace)) { _, fixed in fixed }
+            return (MuseProtocol.serveArguments, environment)
         default:
             throw HarnessSetupError("\(provider.displayName) does not run in this sandbox.")
         }

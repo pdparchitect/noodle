@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- On Windows, bots can run on Muse Code, as on the Mac, and it is on for a new install. Install downloads Meta’s Muse Code for this PC’s processor and checks its checksum and its Authenticode signature from Meta; Install Manually… runs Meta’s installer for Windows, and Noodle finds Muse Code where that installer puts it, running the program its launcher names. Sign In shows the code to enter on Meta’s page, with a link to it; a Meta key in your environment (`META_API_KEY`) is left out, so the card shows Noodle’s own sign-in. Muse Code runs with its own sandbox off, inside the bot’s.
+
 ## [0.113.0] - 2026-12-26
 
 ### Added

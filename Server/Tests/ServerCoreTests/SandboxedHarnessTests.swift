@@ -267,7 +267,7 @@ import XCTest
             _ = try await start(try harness("exit 0"), provider: .grokBuild)
             XCTFail("Grok Build started")
         } catch {
-            XCTAssertEqual(error.localizedDescription, "noodled runs only Claude Code and Codex.")
+            XCTAssertEqual(error.localizedDescription, "noodled runs only Codex and Claude Code.")
         }
     }
 
