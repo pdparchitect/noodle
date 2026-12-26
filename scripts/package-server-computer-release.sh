@@ -1,0 +1,66 @@
+#!/bin/bash
+# Builds Noodle Server Computer, ncomputerd and its clients, for this machine's processor at Noodle Server's version,
+# and packs it as dist/server-VERSION/Noodle-Server-Computer-linux-ARCH.tar.gz and its checksum, beside Noodle Server's.
+# Packs on Debian or Ubuntu, as CI does, which says where each bundled library's licence is.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+version="$(tr -d '[:space:]' < "$root/Server/VERSION")"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid Server/VERSION: $version" >&2; exit 1; }
+case "$(uname -m)" in
+    aarch64 | arm64) arch=arm64 ;;
+    x86_64) arch=x86_64 ;;
+    *) echo "Noodle Server Computer is built for arm64 and x86_64 only." >&2; exit 1 ;;
+esac
+stage="$(mktemp -d)"
+trap 'rm -rf "$stage"' EXIT
+out="$root/dist/server-$version"
+mkdir -p "$out"
+
+# ncomputerd and its clients, Noodle Computer's agent for Windows, the kernel its Linux computers boot, and the libraries
+# they link that a Linux machine may lack, in lib/ beside them with their licences. The programs look in lib/ first
+# through an RPATH, which, unlike a RUNPATH, the libraries' own needs follow too. curl and libxml2, with what they
+# need, come from the system as for noodled: the system's curl knows where its certificates are. So do the C library
+# and the compiler's runtime. Cisco's OpenH264 is not packed: ncomputerd downloads it from Cisco.
+programs=(ncomputerd ncomputerctl ncomputer)
+computer_build=(swift build -c release --package-path "$root/Server/Computer" --scratch-path "$root/.build/server-computer-release"
+                --force-resolved-versions --static-swift-stdlib -Xlinker -rpath -Xlinker '$ORIGIN/lib' -Xlinker --disable-new-dtags)
+for program in "${programs[@]}"; do "${computer_build[@]}" --product "$program"; done
+computer_bin="$("${computer_build[@]}" --show-bin-path)"
+computer="$stage/ncomputerd"
+mkdir -p "$computer/lib" "$computer/licenses" "$computer/windows-guest"
+for program in "${programs[@]}"; do
+    install -m 755 "$computer_bin/$program" "$computer/$program"
+    strip "$computer/$program"
+done
+paths() { ldd "$@" | awk '$2 == "=>" && $3 ~ /^\// { print $3 }' | sort -u; }
+systems="$(paths "${programs[@]/#/$computer/}" | grep -E '/lib(curl|xml2)\.so')"
+[[ -n "$systems" ]] || { echo "ncomputerd no longer links curl and libxml2: check what it needs from the system." >&2; exit 1; }
+system="$( { echo "$systems"; paths $systems; } | xargs -n1 basename | sort -u)"
+for library in $(paths "${programs[@]/#/$computer/}"); do
+    name="$(basename "$library")"
+    grep -qxF "$name" <<< "$system" && continue
+    case "$name" in
+        libc.so.* | libm.so.* | libdl.so.* | libpthread.so.* | librt.so.* | libresolv.so.* | libutil.so.* | ld-linux* | \
+            libstdc++.so.* | libgcc_s.so.*) continue ;;
+    esac
+    install -m 644 "$(readlink -f "$library")" "$computer/lib/$name"
+    package="$(dpkg-query -S "$(readlink -f "$library")" | sed -n '1s/:.*//p')"
+    [[ -n "$package" ]] || { echo "No package owns $name, so its licence is unknown." >&2; exit 1; }
+    cp -L "/usr/share/doc/$package/copyright" "$computer/licenses/$package.txt"
+done
+install -m 644 "$root/Computer/Resources/Windows/guest/"* "$computer/windows-guest/"
+install -m 644 "$root/Server/Computer/ncomputerd.service" "$root/Server/Computer/ncomputerd.yaml" \
+    "$root/Server/Computer/NOTICE.md" "$root/Server/README.md" "$computer/"
+# Linux computers boot Noodle Computer's own kernel, pinned in ncomputerd; there is one for arm64 only.
+if [[ "$arch" == arm64 ]]; then
+    kernel="$root/Computer/Resources/Runtime/vmlinux-arm64"
+    pinned="$(grep -o 'pinnedKernel = "[0-9a-f]*"' "$root/Server/Computer/Sources/NComputerKit/CloudHypervisorContainers.swift" | grep -o '[0-9a-f]\{64\}')"
+    echo "$pinned  $kernel" | sha256sum -c
+    install -m 644 "$kernel" "$computer/"
+fi
+for program in "${programs[@]}"; do "$computer/$program" --help > /dev/null; done
+
+computer_archive="Noodle-Server-Computer-linux-$arch.tar.gz"
+tar -C "$stage" --owner=0 --group=0 --numeric-owner -czf "$out/$computer_archive" ncomputerd
+(cd "$out" && sha256sum "$computer_archive" > "$computer_archive.sha256")
+echo "Packed $out/$computer_archive"

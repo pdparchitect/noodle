@@ -1,6 +1,6 @@
 # Noodle Server
 
-[![macOS 26 arm64](https://img.shields.io/badge/macOS_26-arm64-0A84FF?logo=apple&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-macos-arm64.zip) [![Linux arm64](https://img.shields.io/badge/Linux-arm64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-linux-arm64.tar.gz) [![Linux x86_64](https://img.shields.io/badge/Linux-x86__64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-linux-x86_64.tar.gz) [![Windows (Alpha) arm64](https://img.shields.io/badge/Windows_%28Alpha%29-arm64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-windows-arm64.zip) [![Windows (Alpha) x86_64](https://img.shields.io/badge/Windows_%28Alpha%29-x86__64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-windows-x86_64.zip)
+[![macOS 26 arm64](https://img.shields.io/badge/macOS_26-arm64-0A84FF?logo=apple&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-macos-arm64.zip) [![Linux arm64](https://img.shields.io/badge/Linux-arm64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-linux-arm64.tar.gz) [![Linux x86_64](https://img.shields.io/badge/Linux-x86__64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-linux-x86_64.tar.gz) [![Computer for Linux arm64](https://img.shields.io/badge/Computer_for_Linux-arm64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Computer-linux-arm64.tar.gz) [![Computer for Linux x86_64](https://img.shields.io/badge/Computer_for_Linux-x86__64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Computer-linux-x86_64.tar.gz) [![Windows (Alpha) arm64](https://img.shields.io/badge/Windows_%28Alpha%29-arm64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-windows-arm64.zip) [![Windows (Alpha) x86_64](https://img.shields.io/badge/Windows_%28Alpha%29-x86__64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-windows-x86_64.zip)
 
 Noodle Server is [Noodle Hub](../Hub/README.md) without its window, for Linux, the Mac and
 Windows. It is the same Hub that runs in a Mac's menu bar, but you set it up in one file and run it
@@ -11,7 +11,7 @@ own, and sees nothing of the server, of you or of anyone else's bots.
 
 The people you invite chat with their bots from Noodle on a Mac, Noodle Mobile and Noodle
 Terminal, the same way as with Noodle Hub in the menu bar. They can connect tools for their
-bots; Linux also lends computers when Noodle Computer runs alongside it. Browsers, noodlets,
+bots; on Linux, [Noodle Server Computer](#computers) adds computers for them and their bots. Browsers, noodlets,
 image generation and calls stay with Noodle Hub on a Mac. Devices away from home are not told
 about new replies yet.
 
@@ -501,10 +501,75 @@ such as in `/etc/cron.d/noodled-maintenance`:
 0 22 5 12 *  noodled  noodlectl notify --everyone "Maintenance starting now. Save your work; back by 23:00."
 ```
 
-## Lending computers
+## Computers
 
-When Noodle Computer runs on the same server, people make their own computers from Noodle. A
-computer you add yourself, such as an SSH computer added with `ncomputerctl add`, is nobody's
+Noodle Server Computer is a download of its own, for Linux on
+[arm64](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Computer-linux-arm64.tar.gz)
+or [x86_64](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Computer-linux-x86_64.tar.gz),
+released with Noodle Server. It runs computers for the people on your server: they make their own
+from Noodle and give them to their bots, as with Noodle Computer on a Mac. Windows and Linux
+computers need an Arm machine with KVM for now; on x86_64 it runs the computers you add, such as
+one you reach over SSH.
+
+These steps are for Ubuntu 24.04; elsewhere, install the same packages. Install what Windows and
+Linux computers run on:
+
+```
+sudo apt install curl libcurl4t64 libxml2 bzip2 e2fsprogs qemu-system-arm qemu-utils qemu-efi-aarch64 \
+    swtpm xorriso wimtools libarchive-tools cloud-hypervisor
+```
+
+Give it an account of its own and put it in place:
+
+```
+tar xzf Noodle-Server-Computer-linux-*.tar.gz
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin ncomputerd
+sudo rm -rf /usr/local/lib/ncomputerd && sudo cp -r ncomputerd /usr/local/lib/
+sudo ln -sf /usr/local/lib/ncomputerd/ncomputerd /usr/local/lib/ncomputerd/ncomputerctl \
+    /usr/local/lib/ncomputerd/ncomputer /usr/local/bin/
+sudo install -D -m 644 ncomputerd/ncomputerd.yaml /etc/ncomputerd/ncomputerd.yaml
+sudo install -m 644 ncomputerd/ncomputerd.service /etc/systemd/system/
+echo net.ipv4.ip_forward=1 | sudo tee /etc/sysctl.d/90-ncomputerd.conf && sudo sysctl --system
+sudo systemctl daemon-reload && sudo systemctl enable --now ncomputerd
+```
+
+Linux computers reach the network through the server, which is why it forwards their traffic. To
+update, run the same commands from the new download, except the one that installs the
+configuration, then restart it with `sudo systemctl restart ncomputerd`. Computers keep running
+while it restarts.
+
+Then tell Noodle Server where it is, in `/etc/noodled/noodled.yaml`, and restart Noodle Server:
+
+```
+computers:
+  socket: /run/ncomputerd/ncomputerd.sock
+```
+
+Everyone may then make as many computers as they like, of any kind. To limit that, give a plan
+its own:
+
+```
+plans:
+  Family:
+    computers:
+      limit: 2
+      types: [windows, shell]
+```
+
+### Watching a computer
+
+When someone opens a computer to watch it and use it themselves, ncomputerd shows it with
+OpenH264 Video Codec provided by Cisco Systems, Inc. It downloads the codec from Cisco the first
+time someone watches, and keeps it. To keep it from downloading or using the codec, set this in
+`/etc/ncomputerd/ncomputerd.yaml`; computers then show no live view, and bots use them as before:
+
+```
+openh264: false
+```
+
+### Lending computers
+
+A computer you add yourself, such as an SSH computer added with `ncomputerctl add`, is nobody's
 until you lend it to someone:
 
 ```

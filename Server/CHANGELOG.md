@@ -5,6 +5,7 @@
 ### Added
 
 - Bots’ statuses reach the Mac and iPhone with when they were set, so each device can show how old one is.
+- Noodle Server Computer, a download of its own for Linux released with Noodle Server, runs computers for the people on your server and their bots: Windows and Linux computers on an Arm machine, and on any machine the computers you add, such as one you reach over SSH. It comes with the libraries and the Linux computers’ kernel it needs.
 
 ### Changed
 

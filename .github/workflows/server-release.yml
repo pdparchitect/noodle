@@ -42,15 +42,20 @@ jobs:
     # The toolchain image Noodle Push builds with.
     container: swift:6.4.1-noble@sha256:19cbe56bdaec1918f7cf5fdeba42b9bd55bdd8a6149c9990d0e0e3a89a127d63
     steps:
+      # Before the checkout, so it fetches the Linux computers' kernel from Git LFS.
+      - name: Install build dependencies, and for Noodle Server Computer libjpeg-turbo and what Containerization unpacks images with
+        run: apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev cmake build-essential perl git git-lfs ca-certificates libturbojpeg0-dev libarchive-dev libbz2-dev liblzma-dev libssl-dev
+
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-
-      - name: Install build dependencies
-        run: apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev cmake build-essential perl git ca-certificates
+          lfs: true
 
       - name: Build and pack
         run: bash scripts/package-server-release.sh
+
+      - name: Build and pack Noodle Server Computer
+        run: bash scripts/package-server-computer-release.sh
 
       - uses: actions/upload-artifact@v6
         with:

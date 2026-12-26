@@ -441,14 +441,18 @@ class WorkflowTests(unittest.TestCase):
 
     def test_every_server_archive_published_is_built(self):
         # The publish script refuses to run without each archive, so each needs a job that builds it.
-        published = re.findall(r'Noodle-Server-[a-z0-9_-]+\.(?:zip|tar\.gz)',
+        published = re.findall(r'Noodle-Server-[A-Za-z0-9_-]+\.(?:zip|tar\.gz)',
                                (ROOT / 'scripts/publish-server-release.sh').read_text())
         rendered = json.dumps(workflow('server-release.yml'))
         builders = {'macos': 'package-server-macos-release.sh', 'linux': 'package-server-release.sh',
                     'windows': 'package-server-windows-release.ps1'}
+        # Noodle Server Computer, ncomputerd's own archive, for each Linux processor, packed beside noodled's.
+        for processor in ['arm64', 'x86_64']:
+            self.assertIn(f'Noodle-Server-Computer-linux-{processor}.tar.gz', published)
         for archive in set(published):
-            platform = archive.split('-')[2]
-            self.assertIn(builders[platform], rendered, archive)
+            platform = archive.removeprefix('Noodle-Server-').split('-')[0]
+            builder = {'Computer': 'package-server-computer-release.sh'}.get(platform) or builders[platform]
+            self.assertIn(builder, rendered, archive)
         # Signing and notarizing the Mac archive needs the release secrets.
         self.assertEqual(self.jobs['prepare-server'].get('secrets'), 'inherit')
 
