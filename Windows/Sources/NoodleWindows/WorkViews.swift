@@ -326,39 +326,6 @@ import WinUI
 
     // MARK: A bot's tools and sharing
 
-    /// Which tools, and computers and browsers where the Hub lends any, the bot may use.
-    func showBotTools(_ bot: LinkBot, on chats: any ToolActions) async {
-        try? await chats.loadConnections()
-        let dialog = dialog("Tools for \(bot.draft.name)", close: "Done", content: "")
-        let body: StackPanel = Xaml.find(dialog, "Body")
-        var index: UInt32 = 0
-        for (kind, title) in [(HubChats.Tool.connection, "Tools"), (.computer, "Computers"), (.browser, "Browsers")] {
-            let tools = chats.tools(kind, for: bot)
-            guard !tools.isEmpty || kind == .connection else { continue }
-            body.children.insertAt(index, text(title, style: "BodyStrongTextBlockStyle"))
-            index += 1
-            if tools.isEmpty {
-                body.children.insertAt(index, text("No tools yet: add them from Tools", secondary: true))
-                index += 1
-            }
-            for tool in tools {
-                let box = CheckBox()
-                box.content = tool.detail.map { "\(tool.name) (\($0))" } ?? tool.name
-                box.isChecked = tool.assigned
-                let set = { [weak dialog] (assigned: Bool) in
-                    Task { @MainActor in
-                        do { try await chats.setAssigned(assigned, kind, tool.id, for: bot) } catch { if let dialog { self.fail(dialog, error) } }
-                    }
-                }
-                box.checked.addHandler { _, _ in MainActor.assumeIsolated { set(true) } }
-                box.unchecked.addHandler { _, _ in MainActor.assumeIsolated { set(false) } }
-                body.children.insertAt(index, box)
-                index += 1
-            }
-        }
-        _ = await Dialog.show(dialog)
-    }
-
     /// The other people on the Hub, each to share the bot with or stop sharing it.
     func showSharing(_ bot: LinkBot, on chats: HubChats) async {
         let people: [LinkPerson]

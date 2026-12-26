@@ -1,4 +1,5 @@
 import Foundation
+import HubClient
 import HubLink
 import NoodleBrand
 import WindowsFoundation
@@ -84,6 +85,9 @@ import WinUI
     /// The conversation's background, set once the bot is saved, as the Mac's sheet does.
     private let background: BackgroundRow
     private let root: UIElement
+    /// The tools, computers and browsers ticked in their tabs, as the Mac's editor chooses them, and as they were.
+    private var chosen: [HubChats.Tool: Set<Foundation.UUID>] = [:], assigned: [HubChats.Tool: Set<Foundation.UUID>] = [:]
+    private var toolsPlace: Int?
 
     /// Set while an editor is open.
     private static var isOpen = false
@@ -182,8 +186,8 @@ import WinUI
         tabs.selectionChanged.addHandler { [weak self] sender, _ in
             MainActor.assumeIsolated {
                 // The bar's own choice: an item's IsSelected can still be the old one as this is raised.
-                let chosen = ((sender as? SelectorBar)?.selectedItem as? FrameworkElement)?.name
-                self?.showTab(general: chosen != "HarnessItem")
+                guard let chosen = ((sender as? SelectorBar)?.selectedItem as? FrameworkElement)?.name else { return }
+                self?.showTab(String(chosen.dropLast(4)))
             }
         }
         name.textChanged.addHandler { [weak self] _, _ in
@@ -201,6 +205,14 @@ import WinUI
         textChanged()
         updateSignInHint()
         showIcon()
+        fillTools()
+        if let tools = places[place].chats as? any ToolActions {
+            Task { @MainActor [weak self] in
+                try? await tools.loadConnections()
+                self?.toolsPlace = nil
+                self?.fillTools()
+            }
+        }
     }
 
     /// Shows the form until it is saved or cancelled; a save refused says why and keeps the form open.
@@ -214,10 +226,15 @@ import WinUI
             do {
                 if let bot {
                     try await chats().update(bot, to: draft)
+                    try await assignTools(to: bot)
                     await background.apply(to: .bot(bot), on: chats(), over: root)
                     return chats().bots.first { $0.id == bot.id }.map { ($0, places[place]) }
                 }
                 let made = try await chats().create(draft)
+                // Made by now, so a tool that would not take keeps it rather than making a second one.
+                do { try await assignTools(to: made) } catch {
+                    await Dialog.tell("That didn't work", error.localizedDescription, over: root)
+                }
                 await background.apply(to: .bot(made), on: chats(), over: root)
                 return (made, places[place])
             } catch {
@@ -228,9 +245,65 @@ import WinUI
         return nil
     }
 
-    private func showTab(general: Bool) {
-        (Xaml.find(dialog, "General") as StackPanel).visibility = general ? .visible : .collapsed
-        (Xaml.find(dialog, "HarnessTab") as StackPanel).visibility = general ? .collapsed : .visible
+    /// One of General, Harness, Tools, Computers and Browsers.
+    private func showTab(_ name: String) {
+        for tab in ["General", "Harness", "Tools", "Computers", "Browsers"] {
+            (Xaml.find(dialog, tab == "General" ? "General" : tab + "Tab") as StackPanel).visibility = tab == name ? .visible : .collapsed
+        }
+    }
+
+    /// The Tools, Computers and Browsers tabs for the place the bot is made in, as the Mac's editor offers them: a box for
+    /// each, ticked for those the bot uses, and Image Generation for a Hub's bot. Computers and browsers are a Hub's;
+    /// this PC lends none, so their tabs show only for a Hub. A new place starts with nothing ticked.
+    private func fillTools() {
+        guard toolsPlace != place else { return }
+        toolsPlace = place
+        let chats = places[place].chats, hub = chats as? HubChats
+        let subject = bot ?? LinkBot(id: Foundation.UUID(), conversationID: Foundation.UUID(), draft: draft, createdAt: Date())
+        for (kind, name) in [(HubChats.Tool.connection, "Tools"), (.computer, "Computers"), (.browser, "Browsers")] {
+            let tools = (chats as? any ToolActions)?.tools(kind, for: subject) ?? []
+            assigned[kind] = Set(tools.filter(\.assigned).map(\.id))
+            chosen[kind] = assigned[kind]
+            (Xaml.find(dialog, name + "Item") as FrameworkElement).visibility = kind == .connection || hub != nil ? .visible : .collapsed
+            let panel: StackPanel = Xaml.find(dialog, name + "Tab")
+            panel.children.clear()
+            if kind == .connection, let hub {
+                let box = CheckBox()
+                box.content = "Image Generation (\(hub.pairing.status?.imageModel ?? "No model on the Hub yet"))"
+                try? AutomationProperties.setName(box, "Image Generation")
+                box.isChecked = draft.imageGeneration
+                box.checked.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.draft.imageGeneration = true } }
+                box.unchecked.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.draft.imageGeneration = false } }
+                panel.children.append(box)
+            }
+            if tools.isEmpty {
+                let none = TextBlock()
+                none.text = kind == .connection ? "No tools yet: add them in Settings › Tools." : "None on \(places[place].name) yet."
+                none.textWrapping = .wrap
+                none.foreground = (Xaml.load(#"<TextBlock xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>"#) as! TextBlock).foreground
+                panel.children.append(none)
+            }
+            for tool in tools {
+                let box = CheckBox()
+                box.content = tool.detail.map { "\(tool.name) (\($0))" } ?? tool.name
+                try? AutomationProperties.setName(box, tool.name)
+                box.isChecked = tool.assigned
+                box.checked.addHandler { [weak self] _, _ in MainActor.assumeIsolated { _ = self?.chosen[kind]?.insert(tool.id) } }
+                box.unchecked.addHandler { [weak self] _, _ in MainActor.assumeIsolated { _ = self?.chosen[kind]?.remove(tool.id) } }
+                panel.children.append(box)
+            }
+        }
+    }
+
+    /// What was ticked or unticked in the tabs, once the bot is saved.
+    private func assignTools(to bot: LinkBot) async throws {
+        guard let tools = places[place].chats as? any ToolActions else { return }
+        for kind in [HubChats.Tool.connection, .computer, .browser] {
+            let before = assigned[kind] ?? [], after = chosen[kind] ?? []
+            for id in after.subtracting(before) { try await tools.setAssigned(true, kind, id, for: bot) }
+            for id in before.subtracting(after) { try await tools.setAssigned(false, kind, id, for: bot) }
+            assigned[kind] = after
+        }
     }
 
     /// Another of the names the Mac gives new bots, as its Try Another Name does.
@@ -331,6 +404,7 @@ import WinUI
         updateSignInHint(announce: true)
         fillModels()
         textChanged()
+        fillTools()
     }
 
     private func modelChosen() {
@@ -557,6 +631,9 @@ import WinUI
               <SelectorBar x:Name="Tabs" AutomationProperties.Name="Bot settings">
                 <SelectorBarItem x:Name="GeneralItem" Text="General" IsSelected="True"/>
                 <SelectorBarItem x:Name="HarnessItem" Text="Harness"/>
+                <SelectorBarItem x:Name="ToolsItem" Text="Tools"/>
+                <SelectorBarItem x:Name="ComputersItem" Text="Computers"/>
+                <SelectorBarItem x:Name="BrowsersItem" Text="Browsers"/>
               </SelectorBar>
               <Grid MinHeight="252">
                 <StackPanel x:Name="General" Spacing="12">
@@ -573,6 +650,9 @@ import WinUI
                     <ComboBox x:Name="Effort" Grid.Column="1" Header="Effort" HorizontalAlignment="Stretch"/>
                   </Grid>
                 </StackPanel>
+                <StackPanel x:Name="ToolsTab" Spacing="8" Visibility="Collapsed"/>
+                <StackPanel x:Name="ComputersTab" Spacing="8" Visibility="Collapsed"/>
+                <StackPanel x:Name="BrowsersTab" Spacing="8" Visibility="Collapsed"/>
               </Grid>
               <TextBlock x:Name="SignInHint" TextWrapping="Wrap" Visibility="Collapsed" Style="{StaticResource CaptionTextBlockStyle}"
                          Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>

@@ -117,9 +117,6 @@ import WinUI
             // A bot someone shared is only talked with.
             guard bot.owner == nil else { break }
             action("Edit…") { [self] in _ = await BotEditor.run(bot, in: [CreationPlace(name: chats.keptOn, chats: chats)], over: root, pickPicture: pickPicture) }
-            if let work, let tools = chats as? any ToolActions {
-                action("Tools…") { await work.showBotTools(bot, on: tools) }
-            }
             if let work, let hub = chats as? HubChats, hub.canShareBots {
                 action("Share…") { await work.showSharing(bot, on: hub) }
             }
