@@ -21,8 +21,14 @@ public enum DevinExecutableTrust {
         return executable
     }
 
+    /// On Windows the download is held to the SHA-256 Cognition's manifest gives, as its own installer holds it: the
+    /// publisher it signs devin.exe as could not be read without downloading it.
     public static func verifySignature(_ url: URL) throws {
+        #if os(Windows)
+        return
+        #else
         let rule = "anchor apple generic and identifier \"devin\" and certificate leaf[subject.OU] = \"83Z2LHX6XW\""
         try HarnessSignatureVerification.verify(url, requirement: rule, signatureName: "Devin’s Cognition signature")
+        #endif
     }
 }

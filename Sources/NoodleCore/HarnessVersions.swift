@@ -225,7 +225,12 @@ public enum HarnessVersionPolicy {
             command = "copilot update"
             link = "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli"
         case .devin:
+            #if os(Windows)
+            // Cognition's installer for Windows installs the current release beside the one there.
+            command = "irm https://cli.devin.ai/install.ps1 | iex"
+            #else
             command = "devin update"
+            #endif
             link = "https://docs.devin.ai/cli"
         }
         let channel = " Updates follow the provider’s configured release channel; managed or pinned installs may intentionally remain on an older version."

@@ -467,6 +467,25 @@ import WinUI
                 onChallenge: @escaping @MainActor (HarnessSignInChallenge) -> Void) async throws -> HarnessAuthenticationStatus {
         guard let program = installation.executablePath else { throw HarnessSetupError("Install the harness first.") }
         let login = try login()
+        if provider == .devin {
+            // Devin opens its page in the browser itself and answers over ACP once the person signed in there, as the
+            // Mac's Agent Host signs it in.
+            let signIn = DevinSignIn(executable: URL(fileURLWithPath: program), environment: login.environment)
+            let ran: Result<Void, any Error> = await withTaskCancellationHandler {
+                await withCheckedContinuation { answer in Thread { answer.resume(returning: Result { try signIn.run() }) }.start() }
+            } onCancel: { signIn.cancel() }
+            try Task.checkCancellation()
+            try ran.get()
+            return try await status(for: installation)
+        }
+        if provider == .antigravity {
+            // Antigravity signs in only from its own prompt, so it opens in a window of its own, on the login, as the Mac
+            // opens it in Terminal; the card checks again once that window closes.
+            let system = ProcessInfo.processInfo.environment["SystemRoot"] ?? #"C:\Windows"#
+            _ = try await HarnessCommand.run(URL(fileURLWithPath: system + #"\System32\cmd.exe"#), ["/c", "start", "", "/wait", program],
+                                             environment: login.environment)
+            return try await status(for: installation)
+        }
         // Also keeps Codex's login in its file, where bots' copies come from.
         let arguments = try HarnessProfileSignIn.arguments(for: provider, account: profiles.accountHome(login.profile))
         if provider == .codex {
@@ -497,8 +516,8 @@ import WinUI
     }
 }
 
-/// A harness this PC runs: where its vendor's installer for Windows puts it, and that installer. A harness Windows gains
-/// is one more of these in `LocalRuntime.harnesses`.
+/// A harness this PC runs: where its vendor's installer for Windows puts it, and that installer. A harness Noodle runs on
+/// Windows, as `HarnessProvider.systems` says, has one of these.
 struct WindowsHarness {
     let provider: HarnessProvider
     let program: String
@@ -508,6 +527,37 @@ struct WindowsHarness {
     let installer: URL?
     let vendor: String
     let guide: HarnessInstallationGuide
+
+    @MainActor init?(_ provider: HarnessProvider) {
+        let row: (program: String, variable: String, path: String, installer: String?, vendor: String, guide: HarnessInstallationGuide)
+        switch provider {
+        case .claudeCode:
+            row = ("claude.exe", "USERPROFILE", ".local/bin", "https://claude.ai/install.ps1", "Anthropic", ClaudeCodeSetupProvider.installationGuide)
+        case .codex:
+            row = ("codex.exe", "LOCALAPPDATA", "Programs/OpenAI/Codex/bin", "https://chatgpt.com/codex/install.ps1", "OpenAI",
+                   CodexSetupProvider(codexHome: HarnessStorage.codexHome).installationGuide)
+        case .muse:
+            // Run as the native muse-bin-<version>.exe its installer keeps beside a launcher that updates itself.
+            row = ("muse.exe", "LOCALAPPDATA", "Programs/muse", "https://dev.meta.ai/install.ps1", "Meta", MuseSetupProvider.installationGuide)
+        case .grokBuild:
+            row = ("grok.exe", "USERPROFILE", ".grok/bin", "https://x.ai/cli/install.ps1", "xAI", GrokSetupProvider.installationGuide)
+        case .antigravity:
+            row = ("agy.exe", "LOCALAPPDATA", "agy/bin", "https://antigravity.google/cli/install.ps1", "Google",
+                   AntigravitySetupProvider.installationGuide)
+        // GitHub's MSI, as winget installs it, puts it here; GitHub has no installer script for Windows.
+        case .copilot:
+            row = ("copilot.exe", "LOCALAPPDATA", "GitHubCopilotCLI", nil, "GitHub", CopilotSetupProvider.installationGuide)
+        case .devin:
+            row = ("devin.exe", "LOCALAPPDATA", "devin/cli/bin", "https://cli.devin.ai/install.ps1", "Cognition", DevinSetupProvider.installationGuide)
+        case .fx, .openCode, .apple: return nil
+        }
+        self.provider = provider
+        program = row.program
+        folder = (row.variable, row.path)
+        installer = row.installer.flatMap(URL.init(string:))
+        vendor = row.vendor
+        guide = row.guide
+    }
 }
 
 /// Installs, updates and removes the copy of a harness Noodle keeps, downloaded from its vendor and checked with

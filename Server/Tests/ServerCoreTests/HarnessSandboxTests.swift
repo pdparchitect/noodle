@@ -88,7 +88,7 @@ final class HarnessSandboxTests: XCTestCase {
                                          "-c", "features.remote_plugin=false", "-c", "features.memories=false",
                                          "--disable", "apps"])
 
-        XCTAssertThrowsError(try HarnessSandbox.command(provider: .devin, workspace: workspace, sessionID: nil,
+        XCTAssertThrowsError(try HarnessSandbox.command(provider: .fx, workspace: workspace, sessionID: nil,
                                                         resumeSession: false, model: nil, effort: nil))
     }
 
@@ -112,6 +112,49 @@ final class HarnessSandboxTests: XCTestCase {
                                                         model: nil, effort: "max"), "Grok Build has no such effort.")
         XCTAssertThrowsError(try HarnessSandbox.command(provider: .grokBuild, workspace: workspace, sessionID: nil, resumeSession: false,
                                                         model: "--yolo", effort: nil), "Not a model name.")
+    }
+
+    /// Devin runs as the Mac's Agent Host runs it, over ACP in its own process, its model chosen in the session.
+    func testDevinRunsAsOnAMac() throws {
+        let devin = try HarnessSandbox.command(provider: .devin, workspace: workspace, sessionID: UUID(), resumeSession: true,
+                                               model: "swe-1-5", effort: nil)
+        XCTAssertEqual(devin.arguments, ["acp", "--process-model", "in-process"])
+        XCTAssertEqual(devin.environment["HOME"], workspace.appendingPathComponent(".noodle/home").path)
+        XCTAssertEqual(devin.environment["DO_NOT_TRACK"], "1")
+        XCTAssertThrowsError(try HarnessSandbox.command(provider: .devin, workspace: workspace, sessionID: nil, resumeSession: false,
+                                                        model: nil, effort: "high"), "Devin takes no effort.")
+    }
+
+    /// Antigravity runs as the Mac's Agent Host runs it: headless, resuming its own conversation, never updating itself.
+    func testAntigravityRunsAsOnAMac() throws {
+        let session = UUID()
+        let resumed = try HarnessSandbox.command(provider: .antigravity, workspace: workspace, sessionID: session, resumeSession: true,
+                                                 model: "gemini-3-pro", effort: nil)
+        XCTAssertEqual(resumed.arguments, try AntigravityProtocol.launchArguments(conversationID: session, model: "gemini-3-pro"))
+        XCTAssertEqual(resumed.environment["AGY_CLI_DISABLE_AUTO_UPDATE"], "true")
+        XCTAssertEqual(try HarnessSandbox.command(provider: .antigravity, workspace: workspace, sessionID: session, resumeSession: false,
+                                                  model: nil, effort: nil).arguments,
+                       try AntigravityProtocol.launchArguments(conversationID: nil, model: nil))
+        XCTAssertThrowsError(try HarnessSandbox.command(provider: .antigravity, workspace: workspace, sessionID: nil, resumeSession: false,
+                                                        model: nil, effort: "high"), "Antigravity takes no effort.")
+    }
+
+    /// Muse Code runs as the Mac's Agent Host runs it, with its own sandbox off, its login in a file in the bot's home
+    /// and its sessions in the bot's own storage.
+    func testMuseCodeRunsAsOnAMacWithItsOwnSandboxOff() throws {
+        let muse = try HarnessSandbox.command(provider: .muse, workspace: workspace, sessionID: nil, resumeSession: false,
+                                              model: "muse-1", effort: "high")
+        XCTAssertEqual(muse.arguments, ["serve", "--disable-sandbox", "--trust-workspace", "--contributor-mode", "off"])
+        let home = workspace.appendingPathComponent(".noodle/home")
+        for (key, value) in MuseProtocol.botEnvironment(home: home, workspace: workspace) { XCTAssertEqual(muse.environment[key], value, key) }
+        XCTAssertEqual(muse.environment["TBH_DISABLE_TELEMETRY"], "1")
+        XCTAssertThrowsError(try HarnessSandbox.command(provider: .muse, workspace: workspace, sessionID: nil, resumeSession: false,
+                                                        model: nil, effort: "huge"), "Muse Code has no such effort.")
+    }
+
+    /// noodled runs what Noodle runs on Linux, wherever it runs.
+    func testNoodledRunsWhatNoodleRunsOnLinux() {
+        XCTAssertEqual(ServerConfiguration.supported, [.codex, .claudeCode])
     }
 
     /// Copilot runs as the Mac's Agent Host runs it: over ACP, without the account's session history or GitHub's own

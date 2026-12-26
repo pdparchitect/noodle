@@ -78,8 +78,8 @@ import WinSDK
                 _ = try managedHarnesses.trustedExecutable(at: program.path, provider: provider)
             })
         }
-        // Claude Code, Codex and Grok Build are on until the person turns one off, and Copilot off until turned on, with
-        // the choice kept, as on the Mac.
+        // Claude Code, Codex, Muse Code and Grok Build are on until the person turns one off, and the rest off until
+        // turned on, with the choice kept, as on the Mac.
         let selection = HarnessSelection(defaults: defaults, onByDefault: Set(Self.harnesses.map(\.provider).filter(\.isOnByDefault)))
         let runtime = AgentRuntimeCoordinator(discovery: HarnessDiscovery(fixed: own, managedHarnesses: managedHarnesses), defaults: defaults,
                                               harnesses: selection, makeProcess: makeProcess ?? { launch in
@@ -178,20 +178,8 @@ import WinSDK
         signInsEnding = []
     }
 
-    /// The harnesses this PC can run, in the order their cards are shown.
-    static let harnesses: [WindowsHarness] = [
-        WindowsHarness(provider: .claudeCode, program: "claude.exe", folder: ("USERPROFILE", ".local/bin"),
-                       installer: URL(string: "https://claude.ai/install.ps1")!, vendor: "Anthropic",
-                       guide: ClaudeCodeSetupProvider.installationGuide),
-        WindowsHarness(provider: .codex, program: "codex.exe", folder: ("LOCALAPPDATA", "Programs/OpenAI/Codex/bin"),
-                       installer: URL(string: "https://chatgpt.com/codex/install.ps1")!, vendor: "OpenAI",
-                       guide: CodexSetupProvider(codexHome: HarnessStorage.codexHome).installationGuide),
-        // GitHub's MSI, as winget installs it, puts it here; GitHub has no installer script for Windows.
-        WindowsHarness(provider: .copilot, program: "copilot.exe", folder: ("LOCALAPPDATA", "GitHubCopilotCLI"),
-                       installer: nil, vendor: "GitHub", guide: CopilotSetupProvider.installationGuide),
-        WindowsHarness(provider: .grokBuild, program: "grok.exe", folder: ("USERPROFILE", ".grok/bin"),
-                       installer: URL(string: "https://x.ai/cli/install.ps1")!, vendor: "xAI", guide: GrokSetupProvider.installationGuide),
-    ]
+    /// The harnesses this PC can run, those Noodle runs on Windows, in the order the Mac lists them.
+    static let harnesses = HarnessProvider.allCases.filter { $0.systems.contains(.windows) }.compactMap(WindowsHarness.init)
 
     /// The harnesses this PC's bots run on: those it can run that the person has on, as Choose Harnesses sets.
     var offeredHarnesses: [HarnessProvider] {
@@ -208,8 +196,10 @@ import WinSDK
             let installer = environment[harness.folder.variable].map {
                 [URL(fileURLWithPath: $0, isDirectory: true).appendingPathComponent(harness.folder.path, isDirectory: true)]
             } ?? []
-            found[harness.provider] = (installer + path).map { $0.appendingPathComponent(harness.program) }
-                .first { FileManager.default.isExecutableFile(atPath: $0.path) }?.path
+            // Muse Code's installer leaves a launcher that updates itself; the native program it names runs, as on a Mac.
+            let programs = harness.provider == .muse ? installer.compactMap { try? MuseExecutableTrust.native(in: $0) }
+                : (installer + path).map { $0.appendingPathComponent(harness.program) }
+            found[harness.provider] = programs.first { FileManager.default.isExecutableFile(atPath: $0.path) }?.path
         }
         return found
     }

@@ -48,8 +48,12 @@ public enum DevinLaunch {
     /// by every `devin` command, outside the bot's process group and sandbox.
     public static let arguments = ["acp", "--process-model", "in-process"]
 
-    /// Its configuration folder, relative to a home Noodle keeps for it.
+    /// Its configuration folder, relative to a home Noodle keeps for it: on Windows, where APPDATA points, with its login.
+    #if os(Windows)
+    static let configurationPath = "AppData/Roaming/devin"
+    #else
     static let configurationPath = ".config/devin"
+    #endif
 
     /// Noodle's settings over what `existing` holds, which keeps the rest Devin wrote. Devin otherwise
     /// downloads newer versions of itself into the home, and loads the plugins and MCP servers kept with

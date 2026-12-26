@@ -123,6 +123,37 @@ public struct HarnessLoginReading: Sendable {
             }
             return HarnessLoginReading(signedIn: read?.authenticated)
         }
+        switch provider {
+        case .muse:
+            // Its file says, as the Mac's Agent Host reads it; the profile keeps the login in the file, not the system's store.
+            switch MuseAuthentication.inspect(home: loginHome, environment: environment) {
+            case .authenticated: return HarnessLoginReading(signedIn: true)
+            case .unauthenticated: return HarnessLoginReading(signedIn: false)
+            default: return HarnessLoginReading()
+            }
+        case .devin:
+            // On the login itself, as the Mac's Agent Host asks it: Devin's token is not renewed. It opens a session, which
+            // offers models only when signed in, and names the account in `auth status`.
+            guard FileManager.default.fileExists(atPath: loginHome.appendingPathComponent(provider.accountFolder!)
+                .appendingPathComponent("credentials.toml").path) else { return HarnessLoginReading(signedIn: false) }
+            guard let program else { return HarnessLoginReading() }
+            let executable = URL(fileURLWithPath: program)
+            return await onThread {
+                guard let read = try? DevinInspection.inspect(executable: executable, installationPath: program, environment: environment) else {
+                    return HarnessLoginReading()
+                }
+                return HarnessLoginReading(signedIn: read.authenticated, account: read.authenticated
+                    ? (try? DevinInspection.accountName(executable: executable, environment: environment)) : nil)
+            }
+        case .antigravity:
+            // On the login itself, as the Mac's Agent Host asks it: its model listing, which answers only when signed in.
+            guard let program else { return HarnessLoginReading() }
+            return await onThread {
+                HarnessLoginReading(signedIn: try? AntigravityInspection.authenticated(executable: URL(fileURLWithPath: program),
+                                                                                      environment: environment))
+            }
+        default: break
+        }
         guard let copy = HarnessLoginInspection(provider: provider, loginHome: loginHome, storageRoot: storageRoot) else {
             return HarnessLoginReading(signedIn: false)
         }
@@ -163,5 +194,10 @@ public struct HarnessLoginReading: Sendable {
         default:
             return HarnessLoginReading()
         }
+    }
+
+    /// `read` on a thread of its own: it waits for the harness to answer.
+    private static func onThread(_ read: @escaping @Sendable () -> HarnessLoginReading) async -> HarnessLoginReading {
+        await withCheckedContinuation { answer in Thread { answer.resume(returning: read()) }.start() }
     }
 }

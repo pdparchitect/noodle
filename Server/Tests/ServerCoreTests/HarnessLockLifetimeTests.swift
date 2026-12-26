@@ -90,7 +90,7 @@ import XCTest
                                         appsEnabled: false, sessionID: nil, resumeSession: false, modelIdentifier: nil,
                                         effortIdentifier: nil) { _, error in done.resume(returning: error) }
             }
-            XCTAssertEqual(error, "noodled runs only Claude Code and Codex.", provider.rawValue)
+            XCTAssertEqual(error, "noodled runs only Codex and Claude Code.", provider.rawValue)
         }
     }
 

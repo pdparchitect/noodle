@@ -17,6 +17,17 @@ public enum HarnessProvider: String, Codable, CaseIterable, Hashable, Sendable, 
 
     public var isExperimental: Bool { self == .apple }
 
+    /// Where Noodle runs the harness: on a Mac, every one; on Windows, those with a Windows build Noodle runs; on Linux,
+    /// where noodled is Noodle, those its sandbox signs in to and runs. FX has no Windows build and Apple Intelligence
+    /// is the Mac's own. OpenCode's sign-in and the login each bot is given still need the Mac's Agent Host.
+    public var systems: Set<HarnessSystem> {
+        switch self {
+        case .claudeCode, .codex: [.macOS, .windows, .linux]
+        case .muse, .grokBuild, .antigravity, .copilot, .devin: [.macOS, .windows]
+        case .fx, .openCode, .apple: [.macOS]
+        }
+    }
+
     /// On for a new install, and offered by the welcome; the rest wait to be turned on in Settings.
     public var isOnByDefault: Bool { self == .codex || self == .claudeCode || self == .muse || self == .grokBuild }
 
@@ -114,6 +125,22 @@ public enum HarnessProvider: String, Codable, CaseIterable, Hashable, Sendable, 
         }
     }
 
+}
+
+/// A system Noodle runs harnesses on.
+public enum HarnessSystem: Hashable, Sendable {
+    case macOS, windows, linux
+
+    /// The one this build runs on.
+    public static let current: HarnessSystem = {
+        #if os(Windows)
+        .windows
+        #elseif os(Linux)
+        .linux
+        #else
+        .macOS
+        #endif
+    }()
 }
 
 public struct HarnessInstallation: Identifiable, Codable, Hashable, Sendable {
@@ -470,7 +497,12 @@ extension HarnessProvider {
         case .openCode: ".local/share/opencode"
         case .antigravity: ".gemini/antigravity-cli"
         case .copilot: ".copilot"
+        #if os(Windows)
+        // Where APPDATA points, as Devin keeps it on Windows.
+        case .devin: "AppData/Roaming/devin"
+        #else
         case .devin: ".local/share/devin"
+        #endif
         default: nil
         }
     }

@@ -9,6 +9,10 @@ public enum AntigravityProtocol {
         public let detail: String?
     }
 
+    /// Antigravity never updates itself while Noodle runs it: an update would replace a copy Noodle checked, or one the
+    /// person updates with `agy update`.
+    public static let updatesOff = ["AGY_CLI_DISABLE_AUTO_UPDATE": "true"]
+
     /// Headless runs cannot ask, so every tool request would otherwise be denied.
     /// A restricted bot is confined by the host's sandbox, not by these prompts.
     public static func launchArguments(conversationID: UUID?, model: String?) throws -> [String] {

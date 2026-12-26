@@ -109,8 +109,8 @@ public struct ServerConfiguration: Equatable, Sendable {
         }
         public var written: String { profile.map { "\(provider.rawValue)/\($0)" } ?? provider.rawValue }
     }
-    /// The harnesses the server knows how to run in its sandbox.
-    public static let supported: [HarnessProvider] = [.claudeCode, .codex]
+    /// The harnesses the server knows how to run in its sandbox: those Noodle runs on Linux, wherever noodled runs.
+    public static let supported = HarnessProvider.allCases.filter { $0.systems.contains(.linux) }
 
     public var name: String
     public var data: URL
