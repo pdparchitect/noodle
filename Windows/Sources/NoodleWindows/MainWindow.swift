@@ -212,8 +212,12 @@ import WinUI
             self.localCard = localCard
             let pickFolder = { [window] in await Self.pickFolder(for: window) }
             localCard.export = { id in Task { @MainActor in await work.showExport(on: runtime, choosing: [id], pickFolder: pickFolder) } }
-            conversation.showProfile = { [card, localCard] id, target in
-                (DesktopSource.isLocal(id) ? localCard : card).show(id, at: target)
+            conversation.showProfile = { [card, localCard] id, target, from in
+                (DesktopSource.isLocal(id) ? localCard : card).show(id, at: target, from: from)
+            }
+            for profile in [card, localCard] {
+                profile.openChat = { [weak self] in self?.open($0) }
+                profile.reply = { [weak self] in self?.conversation.reply(to: $0) }
             }
             // A bot waiting for a sign-in says so over the composer, with Sign in… and Retry.
             conversation.signIn = { over in Task { @MainActor in await LocalHarnessSettings.show(for: runtime, over: over) } }
@@ -1021,7 +1025,11 @@ import WinUI
             let card = ProfileCard(hubs: hubs, root: opened.pane.root, work: work, pickPicture: pickPicture)
             let localCard = ProfileCard(runtime: runtime, root: opened.pane.root, work: work, pickPicture: pickPicture)
             localCard.export = self.localCard?.export
-            opened.pane.showProfile = { id, target in (DesktopSource.isLocal(id) ? localCard : card).show(id, at: target) }
+            opened.pane.showProfile = { id, target, from in (DesktopSource.isLocal(id) ? localCard : card).show(id, at: target, from: from) }
+            for profile in [card, localCard] {
+                profile.openChat = { [weak self] in self?.open($0) }
+                profile.reply = { [weak pane = opened.pane] in pane?.reply(to: $0) }
+            }
             opened.pane.kick = { bot, id in Task { @MainActor in await (DesktopSource.isLocal(id) ? localCard : card).kick(bot, in: id) } }
         }
         opened.pane.showInMainWindow = { [weak self] in

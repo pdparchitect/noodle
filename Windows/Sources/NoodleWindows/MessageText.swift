@@ -1,13 +1,27 @@
 import Foundation
 import HubWire
+import NoodleCore
 import WinUI
 
 /// A message's markdown as selectable WinUI text: headings and strong text bold, emphasis italic, code in a monospaced
 /// face, lists with their markers hanging, quotes and code blocks dimmed, and web links that open. Read with HubWire's
 /// MarkdownLine and InlineMarkdown, as Noodle Terminal reads it, since Foundation parses markdown only on Apple platforms.
 enum MessageText {
-    static func element(_ body: String) -> FrameworkElement {
-        if let element = (try? XamlReader.load(markup(body))) as? FrameworkElement { return element }
+    /// The bots the words can name, coloured, and with `open` given, opening their profile from a click, as on the Mac.
+    static func element(_ body: String, mentions: [ShownMention] = [],
+                        open: (@MainActor (ShownMention, FrameworkElement) -> Void)? = nil) -> FrameworkElement {
+        var found: [ShownMention] = []
+        if let element = (try? XamlReader.load(markup(body, mentions: mentions, found: &found))) as? FrameworkElement {
+            if let open {
+                for (index, mention) in found.enumerated() {
+                    // The words held strongly: a weak reference to their Swift wrapper is gone once this returns.
+                    (try? element.findName("Mention\(index)") as? Hyperlink)?.click.addHandler { [element] _, _ in
+                        MainActor.assumeIsolated { open(mention, element) }
+                    }
+                }
+            }
+            return element
+        }
         // Markup WinUI would not read: the words as written, rather than a crash.
         let text = TextBlock()
         text.text = body
@@ -18,18 +32,33 @@ enum MessageText {
     }
 
     static func markup(_ body: String) -> String {
+        var found: [ShownMention] = []
+        return markup(body, mentions: [], found: &found)
+    }
+
+    /// `found` gets each mention marked, in the order of their names, Mention0 onwards.
+    static func markup(_ body: String, mentions: [ShownMention], found: inout [ShownMention]) -> String {
         // In a Grid, as RichTextBlock has no Swift projection to cast it to. Without a menu of its own, which offers
         // only Select All, right-clicking the words opens the message's menu, with Copy and the reactions.
         """
         <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
               xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-          <RichTextBlock IsTextSelectionEnabled="True" TextWrapping="Wrap" ContextFlyout="{x:Null}">\(paragraphs(body))</RichTextBlock>
+          <RichTextBlock IsTextSelectionEnabled="True" TextWrapping="Wrap" ContextFlyout="{x:Null}">\(paragraphs(body, mentions: mentions, found: &found))</RichTextBlock>
         </Grid>
         """
     }
 
     /// The markdown's paragraphs, for a RichTextBlock.
     static func paragraphs(_ body: String) -> String {
+        var found: [ShownMention] = []
+        return paragraphs(body, mentions: [], found: &found)
+    }
+
+    private static func paragraphs(_ body: String, mentions: [ShownMention], found: inout [ShownMention]) -> String {
+        func inline(_ text: String) -> String { Self.inline(text, mentions: mentions, found: &found) }
+        func item(_ text: String, marker: String, depth: Int) -> String {
+            Self.item(inline(text), marker: marker, depth: depth)
+        }
         var paragraphs = ""
         for line in MarkdownLine.lines(of: body) {
             switch line {
@@ -55,13 +84,19 @@ enum MessageText {
     }
 
     /// A list item, its later lines lined up under its words rather than its marker.
-    private static func item(_ text: String, marker: String, depth: Int) -> String {
+    private static func item(_ words: String, marker: String, depth: Int) -> String {
         let hang = marker.count > 1 ? 22 : 14
-        return #"<Paragraph Margin="\#(depth * 16 + hang),0,0,0" TextIndent="-\#(hang)">"# + run(marker + " ") + inline(text) + "</Paragraph>"
+        return #"<Paragraph Margin="\#(depth * 16 + hang),0,0,0" TextIndent="-\#(hang)">"# + run(marker + " ") + words + "</Paragraph>"
     }
 
     /// A line's inline markdown. Links open only on the web and in mail, as on the Mac.
     static func inline(_ text: String) -> String {
+        var found: [ShownMention] = []
+        return inline(text, mentions: [], found: &found)
+    }
+
+    private static func inline(_ text: String, mentions: [ShownMention], found: inout [ShownMention]) -> String {
+        let agents = mentions.map { AgentRecord(id: $0.bot, displayName: $0.name) }
         var result = "", openLink: String?
         for piece in InlineMarkdown.runs(text) {
             if piece.link != openLink {
@@ -69,13 +104,29 @@ enum MessageText {
                 openLink = piece.link
                 if let link = openLink, opens(link) { result += #"<Hyperlink NavigateUri="\#(escaped(link))">"# }
             }
-            var markup = run(piece.text, code: piece.code)
+            var markup = piece.code || piece.link != nil || agents.isEmpty ? run(piece.text, code: piece.code)
+                : marked(piece.text, among: agents, mentions: mentions, found: &found)
             if piece.strikethrough { markup = #"<Span TextDecorations="Strikethrough">\#(markup)</Span>"# }
             if piece.emphasis { markup = "<Italic>\(markup)</Italic>" }
             if piece.strong { markup = "<Bold>\(markup)</Bold>" }
             result += markup
         }
         if openLink.map(opens) == true { result += "</Hyperlink>" }
+        return result
+    }
+
+    /// Words with each bot they name, as GroupLead finds them, in the accent colour as a link without its underline.
+    private static func marked(_ text: String, among agents: [AgentRecord], mentions: [ShownMention], found: inout [ShownMention]) -> String {
+        var result = "", rest = text.startIndex
+        for name in GroupLead.names(in: text, among: agents) {
+            guard let mention = mentions.first(where: { $0.bot == name.agent }) else { continue }
+            if rest < name.range.lowerBound { result += run(String(text[rest..<name.range.lowerBound])) }
+            result += #"<Hyperlink x:Name="Mention\#(found.count)" UnderlineStyle="None" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}">"#
+                + run(String(text[name.range])) + "</Hyperlink>"
+            found.append(mention)
+            rest = name.range.upperBound
+        }
+        if rest < text.endIndex || result.isEmpty { result += run(String(text[rest...])) }
         return result
     }
 

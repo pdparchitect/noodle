@@ -22,6 +22,10 @@ import WinUI
     private let find: (String) -> Subject?
     /// Exports a bot or group of this PC, by its ID, to move it to another machine.
     var export: ((Foundation.UUID) -> Void)?
+    /// Message: opens a conversation, by its sidebar ID, from a profile shown elsewhere.
+    var openChat: ((String) -> Void)?
+    /// Reply: addresses a group's member, by name, in the group on screen.
+    var reply: ((String) -> Void)?
 
     init(hubs: HubSource, root: UIElement, work: WorkViews, pickPicture: @escaping () async -> URL?) {
         self.root = root
@@ -48,14 +52,16 @@ import WinUI
 
     // MARK: The card
 
-    func show(_ id: String, at target: FrameworkElement) {
+    /// `from` is the conversation on screen, which a bot of a group shown from it can be replied to in, and which other
+    /// conversations can be opened from with Message, as on the Mac.
+    func show(_ id: String, at target: FrameworkElement, from: String? = nil) {
         guard let subject = find(id) else { return }
         let flyout = Flyout()
-        flyout.content = card(for: subject, closing: flyout)
+        flyout.content = card(for: subject, closing: flyout, from: from ?? id)
         try? flyout.showAt(target)
     }
 
-    private func card(for subject: Subject, closing flyout: Flyout) -> UIElement {
+    private func card(for subject: Subject, closing flyout: Flyout, from: String) -> UIElement {
         let card = Xaml.load(Self.layout) as! Grid
         let chats = subject.actions, thread = subject.thread
         let picture: Picture = thread.bot.map {
@@ -94,6 +100,11 @@ import WinUI
             actions.visibility = actions.children.size > 0 ? .visible : .collapsed
             return card
         }
+        // Reply and Message first, as the Mac's profile lists them.
+        if let reply, let bot = thread.bot, from != subject.chat, find(from)?.thread.group?.draft.botIDs.contains(bot.id) == true {
+            action("Reply") { reply(bot.draft.name) }
+        }
+        if let openChat, from != subject.chat { action("Message") { openChat(subject.chat) } }
         switch thread {
         case .bot(let bot):
             line("Subtitle", bot.owner.map { "\($0)'s bot" })

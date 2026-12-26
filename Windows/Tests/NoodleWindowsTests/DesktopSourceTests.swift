@@ -62,6 +62,36 @@ struct DesktopSourceTests {
         #expect(file.contains(#"<Run Text="**kept**"/><LineBreak/><Run Text="as is"/>"#))
     }
 
+    /// A group's messages can name its bots, as on the Mac: each @Name, whatever its case, and each full name, coloured
+    /// and opening the bot's profile, but not inside code or a link. A bot's message says whose conversation its picture
+    /// opens, and Reply addresses a member as the Mac's does.
+    @Test func mentionsAndPicturesOpenTheBotsProfile() throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? manager.removeItem(at: folder) }
+        let repository = WorkspaceRepository(rootURL: folder)
+        try repository.prepare()
+        let ada = try repository.createAgent(named: "Ada Lovelace"), bob = try repository.createAgent(named: "Bob")
+        let group = try repository.createGroup(named: "Team", participantIDs: [ada.agent.id, bob.agent.id],
+                                               existingAgents: [ada.agent, bob.agent])
+        try repository.append(ChatMessage(conversationID: group.id, author: .agent(ada.agent.id), body: "Done", delivery: .delivered))
+
+        let chat = try #require(StoreSource(folder: folder).chat(group.id.uuidString))
+
+        let adaMention = ShownMention(bot: ada.agent.id, name: "Ada Lovelace", chat: ada.conversation.id.uuidString)
+        #expect(chat.mentionable.sorted { $0.name < $1.name } == [adaMention,
+            ShownMention(bot: bob.agent.id, name: "Bob", chat: bob.conversation.id.uuidString)])
+        #expect(chat.messages.last?.authorChat == ada.conversation.id.uuidString)
+        var found: [ShownMention] = []
+        let markup = MessageText.markup("Thanks @ada lovelace, `@Bob` and [Bob](https://example.com). Ada Lovelace agrees.",
+                                        mentions: chat.mentionable, found: &found)
+        #expect(found == [adaMention, adaMention])
+        #expect(markup.contains(#"<Hyperlink x:Name="Mention0" UnderlineStyle="None" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"><Run Text="@ada lovelace"/></Hyperlink>"#))
+        #expect(markup.contains(#"x:Name="Mention1""#))
+        #expect(!markup.contains(#"x:Name="Mention2""#))
+        #expect(ComposerReply.addressing("Bob", draft: "the tests?") == "Bob, the tests?")
+    }
+
     /// New Bot's Harness list says where the bot runs, as the Mac's harness chooser: This PC's harnesses, then each
     /// joined Hub's under its name, a Hub lending none left out. The chosen row gives the place the bot is made in.
     @Test func harnessChoicesListThisPCThenEachHubAndSayWhereTheBotRuns() {
