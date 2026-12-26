@@ -181,3 +181,25 @@ extension ChatsTests {
         } catch {}
     }
 }
+
+/// What any app shows with a task.
+final class TaskExcerptTests: XCTestCase {
+    /// A task's messages, in any app: a few around the one its bot pointed it to, else around the latest written about
+    /// it, else the conversation's last few.
+    func testTaskExcerptShowsTheMessagesAroundTheOneItIsAbout() {
+        let task = UUID()
+        let ids = (0..<10).map { _ in UUID() }
+        let rows = ids.enumerated().map { ($0.element, $0.offset == 6 ? task : nil as UUID?) }
+        func around(_ message: UUID?) -> (messages: [UUID], pinned: UUID?) {
+            let result = TaskExcerpt.around(rows, task: task, message: message, id: { $0.0 }, about: { $0.1 })
+            return (result.messages.map(\.0), result.pinned)
+        }
+        XCTAssertEqual(around(ids[1]).messages, Array(ids[0...4]))
+        XCTAssertEqual(around(ids[1]).pinned, ids[1])
+        XCTAssertEqual(around(nil).messages, Array(ids[4...9]))
+        XCTAssertEqual(around(nil).pinned, ids[6])
+        let unrelated = TaskExcerpt.around(rows, task: UUID(), message: nil, id: { $0.0 }, about: { $0.1 })
+        XCTAssertEqual(unrelated.messages.map(\.0), Array(ids[6...9]))
+        XCTAssertNil(unrelated.pinned)
+    }
+}

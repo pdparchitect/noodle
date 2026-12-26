@@ -1,0 +1,172 @@
+import Foundation
+import NoodleCore
+import WinUI
+
+/// One row of the command palette and what choosing it does, as on the Mac: a bot or group to switch to, or a command.
+/// What the palette finds and in what order is NoodleCore's CommandPalette.
+struct PaletteItem {
+    let id: String
+    let kind: CommandPaletteKind
+    let title: String
+    var detail = ""
+    /// What else finds it: a bot's description, or the name of what a command acts on.
+    var keywords: [String] = []
+    var picture: Picture?
+    var glyph = ""
+    var shortcut: NoodleShortcut?
+    let run: @MainActor () -> Void
+
+    /// A command, acting on `target` when it names one, which it is then found by too.
+    static func command(_ title: String, glyph: String, on target: String? = nil, shortcut: NoodleShortcut? = nil,
+                        run: @escaping @MainActor () -> Void) -> Self {
+        Self(id: "command:\(title)", kind: .command, title: title, detail: target ?? "", keywords: target.map { [$0] } ?? [],
+             glyph: glyph, shortcut: shortcut, run: run)
+    }
+
+    /// The sidebar's bots and groups, the most recent first, each once: not its held calls or tasks, which open on their
+    /// own, nor found messages.
+    static func conversations(in sections: [ChatSection], open: @escaping @MainActor (String) -> Void) -> [Self] {
+        var seen = Set<String>()
+        let rows = sections.flatMap(\.rows).filter {
+            !$0.id.hasPrefix("approval/") && !$0.id.hasPrefix("task/") && !$0.id.hasPrefix("match/") && seen.insert($0.id).inserted
+        }
+        return rows.sorted { $0.lastActivity > $1.lastActivity }.map { row in
+            let about = row.tip.components(separatedBy: "\n").first ?? ""
+            let isGroup = if case .group = row.picture { true } else { false }
+            return Self(id: row.id, kind: isGroup ? .group : .bot, title: row.title, detail: about,
+                        keywords: row.tip.isEmpty ? [] : [row.tip], picture: row.picture) { open(row.id) }
+        }
+    }
+
+    /// What a conversation's command does, given with the conversation it names.
+    enum Action: Equatable {
+        case openInNewWindow, floatOnTop, pin(Bool), stop, archive
+    }
+
+    /// The commands of the sidebar's menu and the profile for the conversation `row`, as the Mac's palette lists them,
+    /// each naming it and acting on it.
+    static func commands(on row: ChatRow, canStop: Bool, edit: [Self], delete: Self?,
+                         act: @escaping @MainActor (Action, String) -> Void) -> [Self] {
+        let name = row.title, id = row.id
+        var items: [Self] = [
+            .command("Open in New Window", glyph: "\u{E8A7}", on: name) { act(.openInNewWindow, id) },
+            .command("Float on Top", glyph: "\u{E7C4}", on: name) { act(.floatOnTop, id) },
+            .command(row.isPinned ? "Unpin" : "Pin", glyph: row.isPinned ? "\u{E77A}" : "\u{E718}", on: name) { act(.pin(!row.isPinned), id) },
+        ]
+        items += edit
+        if canStop { items.append(.command("Stop", glyph: "\u{E71A}", on: name, shortcut: .stopBot) { act(.stop, id) }) }
+        if row.isOwned {
+            let noun = if case .group = row.picture { "Group" } else { "Bot" }
+            items.append(.command("Archive " + noun, glyph: "\u{E7B8}", on: name) { act(.archive, id) })
+            if let delete { items.append(delete) }
+        }
+        return items
+    }
+
+    /// The items `text` finds, best first.
+    static func results(_ items: [Self], for text: String) -> [Self] {
+        let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let entries = items.map { CommandPaletteEntry(id: $0.id, kind: $0.kind, title: $0.title, keywords: $0.keywords) }
+        return CommandPalette.results(entries, for: text).compactMap { byID[$0.id] }
+    }
+}
+
+/// The palette over a window: a search field over what it finds, in a dialog, as Windows apps search their commands.
+/// The arrow keys move through the list, Enter chooses and Escape closes. A command runs once the palette has gone,
+/// so one that opens a dialog can.
+@MainActor enum CommandPaletteDialog {
+    static func show(_ items: [PaletteItem], over root: UIElement) async {
+        let dialog = Dialog.load(markup, over: root)
+        let field: TextBox = Xaml.find(dialog, "Field")
+        let list: ListView = Xaml.find(dialog, "Results")
+        let empty: TextBlock = Xaml.find(dialog, "Empty")
+        var shown: [PaletteItem] = [], chosen: PaletteItem?
+        func choose(_ index: Int) {
+            guard shown.indices.contains(index) else { return }
+            chosen = shown[index]
+            try? dialog.hide()
+        }
+        func fill() {
+            shown = PaletteItem.results(items, for: field.text)
+            list.items.clear()
+            for (index, item) in shown.enumerated() {
+                let row = self.row(item)
+                row.tapped.addHandler { _, _ in MainActor.assumeIsolated { choose(index) } }
+                list.items.append(row)
+            }
+            list.selectedIndex = shown.isEmpty ? -1 : 0
+            empty.visibility = shown.isEmpty ? .visible : .collapsed
+        }
+        field.textChanged.addHandler { _, _ in MainActor.assumeIsolated { fill() } }
+        field.previewKeyDown.addHandler { _, args in
+            MainActor.assumeIsolated {
+                guard let args else { return }
+                switch args.key.rawValue {
+                case 0x26, 0x28:
+                    args.handled = true
+                    guard !shown.isEmpty else { return }
+                    let step: Int32 = args.key.rawValue == 0x26 ? -1 : 1
+                    list.selectedIndex = min(max(list.selectedIndex + step, 0), Int32(shown.count - 1))
+                    if let item = list.selectedItem { try? list.scrollIntoView(item) }
+                case 0x0D:
+                    args.handled = true
+                    choose(Int(list.selectedIndex))
+                case 0x1B:
+                    args.handled = true
+                    try? dialog.hide()
+                default: break
+                }
+            }
+        }
+        dialog.opened.addHandler { _, _ in MainActor.assumeIsolated { _ = try? field.focus(.programmatic) } }
+        fill()
+        _ = await Dialog.show(dialog)
+        chosen?.run()
+    }
+
+    private static func row(_ item: PaletteItem) -> Grid {
+        let detail = item.detail.isEmpty ? "" : """
+        <TextBlock Text="\(MessageText.escaped(item.detail))" TextTrimming="CharacterEllipsis" MaxLines="1"
+                   Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+        """
+        let shortcut = item.shortcut.flatMap { Shortcuts.text($0) }.map {
+            #"<TextBlock Grid.Column="2" Text="\#($0)" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>"#
+        } ?? ""
+        let row = Xaml.load("""
+        <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Height="40" ColumnSpacing="10" Background="Transparent"
+              AutomationProperties.Name="\(MessageText.escaped(item.detail.isEmpty ? item.title : item.title + ", " + item.detail))">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="24"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
+          </Grid.ColumnDefinitions>
+          <Grid x:Name="Picture" Width="24" Height="24" VerticalAlignment="Center">
+            <FontIcon Glyph="\(item.glyph)" FontSize="16" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+          </Grid>
+          <StackPanel Grid.Column="1" VerticalAlignment="Center">
+            <TextBlock Text="\(MessageText.escaped(item.title))" TextTrimming="CharacterEllipsis" MaxLines="1"/>
+            \(detail)
+          </StackPanel>
+          \(shortcut)
+        </Grid>
+        """) as! Grid
+        if let picture = item.picture {
+            let holder: Grid = Xaml.find(row, "Picture")
+            holder.children.clear()
+            holder.children.append(BotAvatar.element(picture, name: item.title, size: 24))
+        }
+        return row
+    }
+
+    private static let markup = """
+    <ContentDialog xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                   xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Style="{StaticResource DefaultContentDialogStyle}">
+      <Grid Width="500" RowSpacing="8">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="360"/></Grid.RowDefinitions>
+        <TextBox x:Name="Field" PlaceholderText="Search" AutomationProperties.Name="Command Palette"/>
+        <ListView x:Name="Results" Grid.Row="1" SelectionMode="Single" IsTabStop="False"/>
+        <TextBlock x:Name="Empty" Grid.Row="1" Text="No Results" HorizontalAlignment="Center" VerticalAlignment="Center"
+                   Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+      </Grid>
+    </ContentDialog>
+    """
+}

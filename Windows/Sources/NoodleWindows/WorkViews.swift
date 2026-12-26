@@ -326,35 +326,25 @@ import WinUI
 
     // MARK: A bot's tools and sharing
 
-    /// Which tools, and computers and browsers where the Hub lends any, the bot may use.
-    func showBotTools(_ bot: LinkBot, on chats: any ToolActions) async {
-        try? await chats.loadConnections()
-        let dialog = dialog("Tools for \(bot.draft.name)", close: "Done", content: "")
+    /// The bots that can use a tool, each switched on or off at once, as the Mac's Settings › Tools chooses them.
+    func showAssignments(_ connection: LinkConnection, on chats: any ToolActions) async {
+        let dialog = dialog("Bots for \(connection.draft.name)", close: "Done", content: "")
         let body: StackPanel = Xaml.find(dialog, "Body")
-        var index: UInt32 = 0
-        for (kind, title) in [(HubChats.Tool.connection, "Tools"), (.computer, "Computers"), (.browser, "Browsers")] {
-            let tools = chats.tools(kind, for: bot)
-            guard !tools.isEmpty || kind == .connection else { continue }
-            body.children.insertAt(index, text(title, style: "BodyStrongTextBlockStyle"))
-            index += 1
-            if tools.isEmpty {
-                body.children.insertAt(index, text("No tools yet: add them from Tools", secondary: true))
-                index += 1
-            }
-            for tool in tools {
-                let box = CheckBox()
-                box.content = tool.detail.map { "\(tool.name) (\($0))" } ?? tool.name
-                box.isChecked = tool.assigned
-                let set = { [weak dialog] (assigned: Bool) in
-                    Task { @MainActor in
-                        do { try await chats.setAssigned(assigned, kind, tool.id, for: bot) } catch { if let dialog { self.fail(dialog, error) } }
-                    }
+        let bots = chats.bots.filter { $0.archivedAt == nil && $0.owner == nil }
+            .sorted { $0.draft.name.localizedStandardCompare($1.draft.name) == .orderedAscending }
+        if bots.isEmpty { body.children.insertAt(0, text("No bots yet.", secondary: true)) }
+        for (index, bot) in bots.enumerated() {
+            let box = CheckBox()
+            box.content = bot.draft.name
+            box.isChecked = connection.botIDs.contains(bot.id)
+            let set = { [weak dialog] (assigned: Bool) in
+                Task { @MainActor in
+                    do { try await chats.setAssigned(assigned, .connection, connection.id, for: bot) } catch { if let dialog { self.fail(dialog, error) } }
                 }
-                box.checked.addHandler { _, _ in MainActor.assumeIsolated { set(true) } }
-                box.unchecked.addHandler { _, _ in MainActor.assumeIsolated { set(false) } }
-                body.children.insertAt(index, box)
-                index += 1
             }
+            box.checked.addHandler { _, _ in MainActor.assumeIsolated { set(true) } }
+            box.unchecked.addHandler { _, _ in MainActor.assumeIsolated { set(false) } }
+            body.children.insertAt(UInt32(index), box)
         }
         _ = await Dialog.show(dialog)
     }
@@ -493,7 +483,18 @@ import WinUI
         let duration: ComboBox = Xaml.find(dialog, "Duration"), note: TextBox = Xaml.find(dialog, "Note")
         for hours in LinkOwnerAway.hours { duration.items.append(hours == 1 ? "1 hour" : "\(hours) hours") }
         duration.selectedIndex = 0
-        while await Dialog.show(dialog) == .primary {
+        // Ctrl+Enter sets it from the note, as Command-Return does on the Mac; Enter starts a new line.
+        var submitted = false
+        note.previewKeyDown.addHandler { _, args in
+            MainActor.assumeIsolated {
+                guard let args, args.key.rawValue == 0x0D, Shortcuts.pressed(0x0D).control else { return }
+                args.handled = true
+                submitted = true
+                try? dialog.hide()
+            }
+        }
+        while await Dialog.show(dialog) == .primary || submitted {
+            submitted = false
             let hours = LinkOwnerAway.hours[max(0, Int(duration.selectedIndex))]
             let away = LinkOwnerAway(until: Date().addingTimeInterval(TimeInterval(hours * 3600)),
                                      note: note.text.trimmingCharacters(in: .whitespacesAndNewlines))

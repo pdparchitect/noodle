@@ -82,8 +82,9 @@ import WinUI
     var attachmentAction: ((AttachmentAction, ShownAttachment, String) -> Void)?
     /// Saves a message's table as a CSV file where the person chooses.
     var saveTable: ((MessageTable) -> Void)?
-    /// Shows the profile of the conversation's bot or group, from its name.
-    var showProfile: ((String, FrameworkElement) -> Void)?
+    /// Shows the profile of a bot or group, by its conversation, from its name, a message's picture or a mention, with
+    /// the conversation on screen, from which a group's member can be replied to.
+    var showProfile: ((String, FrameworkElement, String) -> Void)?
     /// Signing in to this PC's harnesses, over the pane's window, from Sign in… where a bot waits for it.
     var signIn: ((UIElement) -> Void)?
     /// Starts the bots that waited for a sign-in again, saying over the pane's window if that failed.
@@ -326,7 +327,7 @@ import WinUI
         titleButton.click.addHandler { [weak self] _, _ in
             MainActor.assumeIsolated {
                 guard let self, let chat = self.shown else { return }
-                self.showProfile?(chat.id, self.titleButton)
+                self.showProfile?(chat.id, self.titleButton, chat.id)
             }
         }
         // Pasting files or a picture attaches them, as does text long enough to take over the conversation; other text
@@ -824,6 +825,13 @@ import WinUI
         }
     }
 
+    /// Reply, from a group member's profile: the message starts by addressing them, as on the Mac.
+    func reply(to name: String) {
+        composer.text = ComposerReply.addressing(name, draft: composer.text)
+        composer.selectionStart = Int32(composer.text.utf16.count)
+        _ = try? composer.focus(.programmatic)
+    }
+
     /// Writes the chosen bot's plain name where the @ and what followed it were.
     private func complete(with name: String) {
         let selection = NSRange(location: Int(composer.selectionStart), length: Int(composer.selectionLength))
@@ -970,7 +978,9 @@ import WinUI
     // MARK: Messages
 
     /// A message's picture, author, time, task and words, here and in the choosers' previews.
-    static func messageElement(_ message: ShownMessage, saveTable: ((MessageTable) -> Void)? = nil) -> Grid {
+    static func messageElement(_ message: ShownMessage, mentions: [ShownMention] = [],
+                               open: (@MainActor (ShownMention, FrameworkElement) -> Void)? = nil,
+                               saveTable: ((MessageTable) -> Void)? = nil) -> Grid {
         let row = Xaml.load(Self.messageRow) as! Grid
         let picture: Grid = Xaml.find(row, "Picture")
         picture.children.append(BotAvatar.element(message.picture, name: message.author, size: 32))
@@ -984,13 +994,36 @@ import WinUI
         // A voice message's player says it all: its "Voice message" words are left out, as on the Mac.
         if VoiceMessage.showsText(message.body, recordings: message.attachments.map { $0.voice != nil }) {
             let body: Grid = Xaml.find(row, "Body")
-            body.children.append(MessageBody.element(message.body) { table in saveTable?(table) })
+            body.children.append(MessageBody.element(message.body, mentions: mentions, open: open) { table in saveTable?(table) })
         }
         return row
     }
 
     private func row(for message: ShownMessage, in id: String) -> UIElement {
-        let row = Self.messageElement(message) { [weak self] table in self?.saveTable?(table) }
+        let mentions = shown?.mentionable ?? []
+        var open: (@MainActor (ShownMention, FrameworkElement) -> Void)?
+        if showProfile != nil {
+            open = { [weak self] (mention: ShownMention, target: FrameworkElement) in self?.showProfile?(mention.chat, target, id) }
+        }
+        let row = Self.messageElement(message, mentions: mentions, open: open) { [weak self] table in self?.saveTable?(table) }
+        // A bot's picture opens its profile, as on the Mac.
+        if let chat = message.authorChat, showProfile != nil {
+            let holder: Grid = Xaml.find(row, "Picture")
+            let button = Xaml.load("""
+            <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Padding="0" BorderThickness="0" CornerRadius="16"
+                    Background="Transparent" ToolTipService.ToolTip="Show Profile"
+                    AutomationProperties.Name="\(MessageText.escaped("Show \(message.author)’s profile"))"/>
+            """) as! Button
+            button.content = BotAvatar.element(message.picture, name: message.author, size: 32)
+            holder.children.clear()
+            holder.children.append(button)
+            button.click.addHandler { [weak self] sender, _ in
+                MainActor.assumeIsolated {
+                    guard let target = sender as? FrameworkElement else { return }
+                    self?.showProfile?(chat, target, id)
+                }
+            }
+        }
         if !message.attachments.isEmpty {
             let list: StackPanel = Xaml.find(row, "Attachments")
             for attachment in message.attachments {

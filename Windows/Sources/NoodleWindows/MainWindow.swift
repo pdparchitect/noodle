@@ -139,14 +139,7 @@ import WinUI
             root.previewKeyDown.addHandler { [weak self] _, args in
                 MainActor.assumeIsolated {
                     guard let self, let args else { return }
-                    let key = Shortcuts.pressed(args.key.rawValue)
-                    if key == Shortcuts.settings {
-                        args.handled = true
-                        return self.showSettings()
-                    }
-                    guard let shortcut = Shortcuts.shortcut(for: key) else { return }
-                    args.handled = true
-                    self.perform(shortcut)
+                    if self.handle(Shortcuts.pressed(args.key.rawValue), in: nil) { args.handled = true }
                 }
             }
             (Xaml.find(root, "SidebarHeader") as Grid).visibility = .visible
@@ -166,6 +159,8 @@ import WinUI
             createMenu.opening.addHandler { [weak self] _, _ in
                 MainActor.assumeIsolated {
                     guard let self, let newGroup = self.createMenu.items.getAt(1) as? MenuFlyoutItem else { return }
+                    (self.createMenu.items.getAt(0) as? MenuFlyoutItem)?.keyboardAcceleratorTextOverride = Shortcuts.text(.newBot) ?? ""
+                    newGroup.keyboardAcceleratorTextOverride = Shortcuts.text(.newGroup) ?? ""
                     newGroup.isEnabled = GroupEditor.canStart(in: self.places)
                 }
             }
@@ -217,8 +212,12 @@ import WinUI
             self.localCard = localCard
             let pickFolder = { [window] in await Self.pickFolder(for: window) }
             localCard.export = { id in Task { @MainActor in await work.showExport(on: runtime, choosing: [id], pickFolder: pickFolder) } }
-            conversation.showProfile = { [card, localCard] id, target in
-                (DesktopSource.isLocal(id) ? localCard : card).show(id, at: target)
+            conversation.showProfile = { [card, localCard] id, target, from in
+                (DesktopSource.isLocal(id) ? localCard : card).show(id, at: target, from: from)
+            }
+            for profile in [card, localCard] {
+                profile.openChat = { [weak self] in self?.open($0) }
+                profile.reply = { [weak self] in self?.conversation.reply(to: $0) }
             }
             // A bot waiting for a sign-in says so over the composer, with Sign in… and Retry.
             conversation.signIn = { over in Task { @MainActor in await LocalHarnessSettings.show(for: runtime, over: over) } }
@@ -373,6 +372,46 @@ import WinUI
 
     // MARK: Menu, shortcuts and pages
 
+    /// A key pressed in this window or in a conversation's own, as the Mac's menus take their shortcuts in any window:
+    /// F11 shows the window full screen, Stop stops the conversation in front, and the rest act here. Says whether it
+    /// was a shortcut.
+    private func handle(_ key: Shortcuts.Key, in opened: ConversationWindow?) -> Bool {
+        guard !Shortcuts.isRecording else { return false }
+        if key == Shortcuts.fullScreen {
+            Self.toggleFullScreen(opened?.window ?? window)
+            return true
+        }
+        let shortcut = Shortcuts.shortcut(for: key)
+        guard key == Shortcuts.settings || shortcut != nil else { return false }
+        if let opened, let shortcut {
+            let target = Self.target(of: shortcut, from: opened.id)
+            if target.inWindow { opened.pane.stopBot(); return true }
+            // The main window comes forward on the window's own conversation, which the palette's commands then act on.
+            open(target.conversation)
+        } else if opened != nil {
+            open(nil)
+        }
+        if let shortcut { perform(shortcut) } else { showSettings() }
+        return true
+    }
+
+    /// Where a shortcut pressed in the window of the conversation `window` acts: Stop in that window, the palette in the
+    /// main window on that conversation, and the rest, the app's own, in the main window as it is.
+    static func target(of shortcut: NoodleShortcut, from window: String) -> (inWindow: Bool, conversation: String?) {
+        switch shortcut {
+        case .stopBot: (true, window)
+        case .commandPalette: (false, window)
+        default: (false, nil)
+        }
+    }
+
+    /// Full screen, or back to the window as it was.
+    static func toggleFullScreen(_ window: Window) {
+        guard let appWindow = window.appWindow else { return }
+        let full = appWindow.presenter?.kind == .fullScreen
+        try? appWindow.setPresenter(full ? .overlapped : .fullScreen)
+    }
+
     private func perform(_ shortcut: NoodleShortcut) {
         switch shortcut {
         case .newBot:
@@ -391,11 +430,66 @@ import WinUI
             if let tasks, page === tasks.root { return tasks.focusSearch() }
             navigation.isPaneOpen = true
             _ = try? search.focus(.keyboard)
+        case .commandPalette:
+            Task { @MainActor in await CommandPaletteDialog.show(paletteItems, over: root) }
         case .showTasks: showTasks()
         case .showUsage: showUsage()
         case .stopBot: if page == nil { conversation.stopBot() }
         default: break
         }
+    }
+
+    /// Every bot and group, the most recent first, then the commands of the Create button, the sidebar's menus and the
+    /// conversation's, acting on the one on screen, as the Mac's palette lists them.
+    private var paletteItems: [PaletteItem] {
+        var items = PaletteItem.conversations(in: source.sections) { [weak self] id in
+            guard let self else { return }
+            self.open(id)
+            _ = try? (Xaml.find(self.conversation.root, "Composer") as TextBox).focus(.programmatic)
+        }
+        if !places.isEmpty {
+            items.append(.command("New Bot", glyph: "\u{E8FA}", shortcut: .newBot) { [weak self] in self?.perform(.newBot) })
+        }
+        if GroupEditor.canStart(in: places) {
+            items.append(.command("New Group", glyph: "\u{E716}", shortcut: .newGroup) { [weak self] in self?.perform(.newGroup) })
+        }
+        items.append(.command("Search Conversations", glyph: "\u{E721}", shortcut: .searchConversations) { [weak self] in
+            self?.perform(.searchConversations)
+        })
+        if let id = selection, let row = source.sections.flatMap(\.rows).first(where: { $0.id == id }), let chat = source.chat(id) {
+            let source = source
+            let commands = (DesktopSource.isLocal(id) ? localCard : card)?.commands(for: id)
+            items += PaletteItem.commands(on: row, canStop: chat.canStop, edit: commands?.edit ?? [], delete: commands?.delete) {
+                [weak self, root] action, id in
+                guard let self else { return }
+                Task { @MainActor in
+                    do {
+                        switch action {
+                        case .openInNewWindow: self.openWindow(id)
+                        case .floatOnTop: self.openWindow(id, floating: true)
+                        case .pin(let pinned): try await source.setPinned(pinned, id)
+                        case .stop: try await source.stop(id)
+                        case .archive: try await source.setArchived(true, id)
+                        }
+                    } catch {
+                        await Dialog.tell("That didn’t work", error.localizedDescription, over: root)
+                    }
+                }
+            }
+        }
+        if tasks != nil {
+            items.append(.command("Tasks", glyph: "\u{E9D5}", shortcut: .showTasks) { [weak self] in self?.showTasks() })
+        }
+        if hubs?.hasHubs == true {
+            items.append(.command("Usage", glyph: "\u{E9D2}", shortcut: .showUsage) { [weak self] in self?.showUsage() })
+        }
+        for away in awayItems where away.isEnabled {
+            items.append(.command(away.title, glyph: work?.ownerAway == nil ? "\u{E708}" : "\u{E77B}", run: away.action))
+        }
+        if settings != nil {
+            items.append(.command("Settings…", glyph: "\u{E713}") { [weak self] in self?.showSettings() })
+        }
+        return items
     }
 
     /// Where a new bot or group can be made: this PC, then each joined Hub.
@@ -942,7 +1036,11 @@ import WinUI
             let card = ProfileCard(hubs: hubs, root: opened.pane.root, work: work, pickPicture: pickPicture)
             let localCard = ProfileCard(runtime: runtime, root: opened.pane.root, work: work, pickPicture: pickPicture)
             localCard.export = self.localCard?.export
-            opened.pane.showProfile = { id, target in (DesktopSource.isLocal(id) ? localCard : card).show(id, at: target) }
+            opened.pane.showProfile = { id, target, from in (DesktopSource.isLocal(id) ? localCard : card).show(id, at: target, from: from) }
+            for profile in [card, localCard] {
+                profile.openChat = { [weak self] in self?.open($0) }
+                profile.reply = { [weak pane = opened.pane] in pane?.reply(to: $0) }
+            }
             opened.pane.kick = { bot, id in Task { @MainActor in await (DesktopSource.isLocal(id) ? localCard : card).kick(bot, in: id) } }
         }
         opened.pane.showInMainWindow = { [weak self] in
@@ -951,6 +1049,7 @@ import WinUI
             self.open(id)
         }
         opened.closed = { [weak self] in self?.windows[id] = nil }
+        opened.onKey = { [weak self, weak opened] key in self?.handle(key, in: opened) ?? false }
         windows[id] = opened
         // Shown first, so the list it draws is measured and opens at its newest message.
         opened.activate(floating: floating)

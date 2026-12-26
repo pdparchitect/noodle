@@ -1,4 +1,5 @@
 import Foundation
+import NoodleCore
 import ProductIdentity
 import Testing
 import WinSDK
@@ -13,6 +14,121 @@ struct AppShellTests {
         placement.flags = UINT(flags)
         placement.rcNormalPosition = RECT(left: left, top: top, right: right, bottom: bottom)
         return placement
+    }
+
+    /// Ctrl+K opens the command palette, as Command-K does on the Mac. It lists the sidebar's bots and groups, the most
+    /// recent first and each once, but not its held calls, tasks or found messages; with words typed, NoodleCore's ranking
+    /// orders them and the commands, and a prefix narrows them, > to commands, @ to bots and # to groups.
+    @MainActor @Test func theCommandPaletteListsConversationsThenCommands() {
+        #expect(Shortcuts.shortcut(for: .init(code: 0x4B, control: true, shift: false, alt: false)) == .commandPalette)
+        func row(_ id: String, _ title: String, _ age: Double, group: Bool = false) -> ChatRow {
+            ChatRow(id: id, title: title, lastActivity: Date(timeIntervalSince1970: 1000 - age),
+                    picture: group ? .group(UUID()) : .person(title), isUnread: false, isWorking: false, isPinned: false,
+                    isArchived: false, isOwned: true, tip: "About \(title)\nWorking")
+        }
+        var opened: [String] = []
+        let sections = [ChatSection(title: "Pinned", rows: [row("ada", "Ada", 50)]),
+                        ChatSection(title: "Approvals", rows: [row("approval/1", "Run tests", 0)]),
+                        ChatSection(title: "Tasks", rows: [row("task/1", "Ship", 0)]),
+                        ChatSection(title: "Bots", rows: [row("team", "Team", 10, group: true), row("ada", "Ada", 50), row("bob", "Bob", 90)])]
+        let conversations = PaletteItem.conversations(in: sections) { opened.append($0) }
+        #expect(conversations.map(\.id) == ["team", "ada", "bob"])
+        #expect(conversations.map(\.kind) == [.group, .bot, .bot])
+        #expect(conversations[1].detail == "About Ada")
+        conversations[1].run()
+        #expect(opened == ["ada"])
+
+        let items = conversations + [.command("New Bot", glyph: "", shortcut: .newBot) {}, .command("Pin", glyph: "", on: "Ada") {}]
+        #expect(PaletteItem.results(items, for: "").map(\.title) == ["Team", "Ada", "Bob"])
+        #expect(PaletteItem.results(items, for: "ada").map(\.title) == ["Ada", "Pin"])
+        #expect(PaletteItem.results(items, for: ">").map(\.title) == ["New Bot", "Pin"])
+        #expect(PaletteItem.results(items, for: "#").map(\.title) == ["Team"])
+        #expect(PaletteItem.results(items, for: "@bob").map(\.title) == ["Bob"])
+    }
+
+    /// A shortcut pressed in a conversation's own window acts on that window's conversation, never on the one the main
+    /// window has selected: Stop there, the palette on it in the main window; the rest are the app's own.
+    @MainActor @Test func shortcutsInAConversationsWindowActOnItsConversation() {
+        for shortcut in Shortcuts.offered {
+            let target = MainWindow.target(of: shortcut, from: "window")
+            switch shortcut {
+            case .stopBot: #expect(target.inWindow && target.conversation == "window")
+            case .commandPalette: #expect(!target.inWindow && target.conversation == "window")
+            default: #expect(!target.inWindow && target.conversation == nil, "\(shortcut)")
+            }
+        }
+    }
+
+    /// The palette's commands for a conversation name it and act on it, whichever the window shows.
+    @MainActor @Test func thePalettesCommandsActOnTheConversationTheyName() {
+        let row = ChatRow(id: "ada", title: "Ada", lastActivity: Date(), picture: .person("Ada"), isUnread: false, isWorking: false,
+                          isPinned: false, isArchived: false, isOwned: true, tip: "")
+        var acted: [(PaletteItem.Action, String)] = []
+        let items = PaletteItem.commands(on: row, canStop: true, edit: [], delete: nil) { acted.append(($0, $1)) }
+        #expect(items.map(\.title) == ["Open in New Window", "Float on Top", "Pin", "Stop", "Archive Bot"])
+        #expect(items.allSatisfy { $0.detail == "Ada" })
+        for item in items { item.run() }
+        #expect(acted.map(\.1) == ["ada", "ada", "ada", "ada", "ada"])
+        #expect(acted.map(\.0) == [.openInNewWindow, .floatOnTop, .pin(true), .stop, .archive])
+    }
+
+    /// A box ticked or cleared in New Bot's Tools tab stays so when the place's tools arrive.
+    @MainActor @Test func toolsTickedWhileLoadingAreKept() {
+        let a = Foundation.UUID(), b = Foundation.UUID(), c = Foundation.UUID()
+        #expect(BotEditor.ticked(assigned: [a, b], changes: [c: true, a: false]) == [b, c])
+        #expect(BotEditor.ticked(assigned: [a], changes: [:]) == [a])
+    }
+
+    /// A double click on a task opens its conversation: its first click opens the card in place, the second soon after opens
+    /// the conversation.
+    @MainActor @Test func aSecondClickOnTheSameTaskSoonAfterIsADoubleClick() {
+        let start = Date()
+        #expect(TasksPage.isDoubleClick(after: ("a", start), on: "a", at: start.addingTimeInterval(0.2), limit: 0.5))
+        #expect(!TasksPage.isDoubleClick(after: ("a", start), on: "b", at: start.addingTimeInterval(0.2), limit: 0.5))
+        #expect(!TasksPage.isDoubleClick(after: ("a", start), on: "a", at: start.addingTimeInterval(0.8), limit: 0.5))
+        #expect(!TasksPage.isDoubleClick(after: nil, on: "a", at: start, limit: 0.5))
+    }
+
+    /// Settings changes a shortcut as the Mac's Keybindings do, through NoodleCore's preferences kept under the Mac's
+    /// name: the new key acts and shows, the old one no longer does, a key another shortcut has or one without Ctrl or
+    /// Alt is refused with why, and Restore Defaults brings every key back.
+    @MainActor @Test func shortcutsCanBeChangedAndRestored() throws {
+        let kept = Shortcuts.preferences
+        defer { try? Shortcuts.change { $0 = kept } }
+        try Shortcuts.change { $0.resetAll() }
+        let ctrlJ = Shortcuts.Key(code: 0x4A, control: true, shift: false, alt: false)
+        let ctrlK = Shortcuts.Key(code: 0x4B, control: true, shift: false, alt: false)
+        let binding = try #require(Shortcuts.binding(for: ctrlJ))
+        #expect(binding == KeyBinding("j"))
+        #expect(Shortcuts.binding(for: .init(code: 0x70, control: true, shift: false, alt: false)) == nil)
+
+        try Shortcuts.change { try $0.set(binding, for: NoodleShortcut.commandPalette.definition) }
+
+        #expect(Shortcuts.shortcut(for: ctrlJ) == .commandPalette)
+        #expect(Shortcuts.shortcut(for: ctrlK) == nil)
+        #expect(Shortcuts.text(.commandPalette) == "Ctrl+J")
+        #expect(UserDefaults.standard.data(forKey: Shortcuts.defaultsKey) != nil)
+        #expect(throws: ShortcutError.self) {
+            try Shortcuts.change { try $0.set(KeyBinding("n"), for: NoodleShortcut.commandPalette.definition) }
+        }
+        do {
+            try Shortcuts.change { try $0.set(Shortcuts.binding(for: .init(code: 0x4A, control: false, shift: true, alt: false)),
+                                               for: NoodleShortcut.commandPalette.definition) }
+            Issue.record("Shift+J was taken")
+        } catch {
+            #expect(Shortcuts.problem(error) == "Use Ctrl or Alt with a key.")
+        }
+        #expect(Shortcuts.takenOnWindows(try #require(Shortcuts.binding(for: .init(code: 13, control: true, shift: false, alt: false)))) == "Send Immediately")
+        #expect(Shortcuts.takenOnWindows(try #require(Shortcuts.binding(for: .init(code: 0x56, control: true, shift: false, alt: true)))) == "Paste as Attachment")
+        #expect(Shortcuts.takenOnWindows(binding) == nil)
+        try Shortcuts.change { try $0.set(nil, for: NoodleShortcut.stopBot.definition) }
+        #expect(Shortcuts.text(.stopBot) == nil)
+
+        try Shortcuts.change { $0.resetAll() }
+
+        #expect(Shortcuts.shortcut(for: ctrlK) == .commandPalette)
+        #expect(Shortcuts.text(.stopBot) == "Ctrl+.")
+        #expect(UserDefaults.standard.data(forKey: Shortcuts.defaultsKey) == nil)
     }
 
     /// The window comes back where it was and as big, maximized if it was, and one closed minimized as it was before.

@@ -22,7 +22,7 @@ import WinSDK
     let hub: HubBots
     let desktopHub: DesktopHub
     /// This PC's tool connections, which its bots are given.
-    private let toolConnections: HubConnections
+    let toolConnections: HubConnections
     /// Why tool sign-ins cannot be kept on this PC, when the key for them cannot be unlocked.
     let toolCredentialProblem: String?
     let owner: HubUser
@@ -648,6 +648,27 @@ extension LocalRuntime: ToolActions {
     }
 
     func deleteConnection(_ connection: LinkConnection) async throws { try toolConnections.remove(connection.id, for: owner) }
+
+    /// Whether Sign Out applies: signed in, to a service that has a sign-in to forget, as on the Mac.
+    func offersSignOut(_ connection: LinkConnection) -> Bool {
+        connection.signedIn && toolConnections.connections(for: owner).first { $0.id == connection.id }
+            .map { !ToolConnectionService.needsNoSignIn($0) } == true
+    }
+
+    /// Sign Out, as the Mac's Settings › Tools offers it: revokes what the connection signed in with at its service,
+    /// where the service allows it, and forgets it here; the connection stays, to sign in again. Says what the service
+    /// could not revoke, if anything.
+    func signOut(_ connection: LinkConnection) async -> String? {
+        guard let record = toolConnections.connections(for: owner).first(where: { $0.id == connection.id }) else { return nil }
+        let revocation = await toolConnections.store.signOut(record)
+        switch revocation {
+        case .revoked: return nil
+        case .notOffered:
+            return "\(record.name) is signed out of Noodle, but the service offers no way to revoke its key from here. Revoke it in the service’s account settings."
+        case .failed(let reason):
+            return "\(record.name) is signed out of Noodle, but the service could not revoke it: \(reason) Revoke it in the service’s account settings."
+        }
+    }
 
     func startSignIn(_ connectionID: Foundation.UUID, redirect: URL) async throws {
         try toolConnections.signIn(connectionID, redirect: redirect, for: owner) { page in
