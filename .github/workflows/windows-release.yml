@@ -2,6 +2,9 @@ name: Prepare Noodle for Windows release
 
 on:
   workflow_call:
+    secrets:
+      WINSPARKLE_PRIVATE_KEY:
+        required: false
   # To build the ZIPs on a branch, as artifacts only, before a release depends on them.
   workflow_dispatch:
 
@@ -9,7 +12,7 @@ permissions:
   contents: read
 
 jobs:
-  # Noodle for Windows, one ZIP for each processor, with Noodle's version. It is unsigned.
+  # Noodle for Windows, one ZIP and one MSI for each processor, with Noodle's version. Neither is Authenticode-signed yet.
   build:
     strategy:
       matrix:
@@ -20,6 +23,11 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+
+      # The WiX Toolset that package-windows-release.ps1 installs, pinned there, runs on .NET 8.
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
 
       # Only the app's icon, which its Windows resources are built from, not every LFS asset.
       - name: Fetch the app icon from Git LFS
@@ -40,4 +48,41 @@ jobs:
           name: windows-release-${{ matrix.runner }}
           path: dist/windows-${{ env.NOODLE_VERSION }}/
           if-no-files-found: error
+          retention-days: 7
+
+  # The update feed, appcast-windows.xml, with both processors' MSIs signed by the Windows key, never the Mac's.
+  feed:
+    needs: build
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: windows-release-*
+          path: dist
+          merge-multiple: true
+      - name: Sign the Windows update feed
+        env:
+          WINSPARKLE_PRIVATE_KEY: ${{ secrets.WINSPARKLE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          # Until the key and the app's public key both exist, the release goes out without the Windows feed.
+          if [ -z "${WINSPARKLE_PRIVATE_KEY:-}" ] || grep -q 'static let publicKey = ""' Windows/Sources/NoodleWindows/Updater.swift; then
+            echo "::warning::No Windows update key yet; this release has no appcast-windows.xml."
+            exit 0
+          fi
+          umask 077
+          key="$RUNNER_TEMP/winsparkle.key"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$WINSPARKLE_PRIVATE_KEY" > "$key"
+          python3 scripts/prepare-windows-feed.py --version "$(cat VERSION)" --dist dist --key-file "$key" \
+            --output dist/appcast-windows.xml
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows-feed
+          path: dist/appcast-windows.xml
+          if-no-files-found: ignore
           retention-days: 7

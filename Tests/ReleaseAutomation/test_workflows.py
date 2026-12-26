@@ -178,6 +178,8 @@ class WorkflowTests(unittest.TestCase):
                   'needs.prepare-windows.result': 'skipped'}
         self.assertTrue(condition(gate, others))
         self.assertTrue(condition(gate, {**others, 'needs.test-windows.result': 'failure'}))
+        # The app's own tests run there too, not only its build.
+        self.assertIn('./scripts/test-windows.ps1', json.dumps(self.jobs['test-windows']['steps']))
         # One ZIP for each processor, named as package-windows-release.ps1 names them, for publish-noodle to attach.
         build = workflow('windows-release.yml')['jobs']['build']
         self.assertEqual(build['strategy']['matrix']['runner'], ['windows-11-arm', 'windows-2025'])
@@ -465,7 +467,7 @@ class WorkflowTests(unittest.TestCase):
     def test_noodle_publishes_fixed_name_assets_only_after_checksum_verification(self):
         publish = next(step['run'] for step in self.jobs['publish-noodle']['steps']
                        if 'gh release create' in step.get('run', ''))
-        for scenario in ['valid', 'corrupt', 'corrupt-dmg', 'missing-dmg', 'corrupt-windows', 'missing-windows', 'existing']:
+        for scenario in ['valid', 'valid-without-feed', 'corrupt', 'corrupt-dmg', 'missing-dmg', 'corrupt-windows', 'missing-windows', 'existing']:
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 (root / 'dist').mkdir()
@@ -480,7 +482,9 @@ class WorkflowTests(unittest.TestCase):
                 (root / 'dist' / (disk_image + '.sha256')).write_text(f'{digest}  {disk_image}\n')
                 for name in ['appcast.xml', 'release-notes.md']:
                     (root / 'dist' / name).write_text('fixture')
-                for name in ['Noodle-windows-arm64.zip', 'Noodle-windows-x86_64.zip']:
+                if scenario != 'valid-without-feed':
+                    (root / 'dist' / 'appcast-windows.xml').write_text('fixture')
+                for name in ['Noodle-windows-arm64.zip', 'Noodle-windows-x86_64.zip', 'Noodle-windows-arm64.msi', 'Noodle-windows-x86_64.msi']:
                     (root / 'dist' / name).write_bytes(b'prepared archive')
                     (root / 'dist' / (name + '.sha256')).write_text(f'{digest}  {name}\n')
                 if scenario == 'corrupt-windows':
@@ -504,15 +508,22 @@ class WorkflowTests(unittest.TestCase):
                          'TEST_GH_LOG': str(log), 'TEST_RELEASE_EXISTS': '0' if scenario == 'existing' else '1'},
                     capture_output=True, text=True)
                 commands = log.read_text()
-                if scenario == 'valid':
+                if scenario in ('valid', 'valid-without-feed'):
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertIn('release create v1.2.3 dist/Noodle-arm64.zip dist/Noodle-arm64.zip.sha256 dist/appcast.xml', commands)
-                    self.assertIn('dist/Noodle-arm64.dmg dist/Noodle-arm64.dmg.sha256', commands)
-                    self.assertIn('dist/Noodle-windows-arm64.zip dist/Noodle-windows-arm64.zip.sha256 '
-                                  'dist/Noodle-windows-x86_64.zip dist/Noodle-windows-x86_64.zip.sha256', commands)
                     self.assertIn('--draft --verify-tag', commands)
                     self.assertIn('release edit v1.2.3 --draft=false --latest', commands)
                     self.assertNotIn('--clobber', commands)
+                if scenario == 'valid':
+                    self.assertIn('release create v1.2.3 dist/Noodle-arm64.zip dist/Noodle-arm64.zip.sha256 dist/appcast.xml', commands)
+                    self.assertIn('dist/Noodle-arm64.dmg dist/Noodle-arm64.dmg.sha256', commands)
+                    self.assertIn('dist/Noodle-windows-arm64.zip dist/Noodle-windows-arm64.zip.sha256 '
+                                  'dist/Noodle-windows-x86_64.zip dist/Noodle-windows-x86_64.zip.sha256 '
+                                  'dist/Noodle-windows-arm64.msi dist/Noodle-windows-arm64.msi.sha256 '
+                                  'dist/Noodle-windows-x86_64.msi dist/Noodle-windows-x86_64.msi.sha256 '
+                                  'dist/appcast-windows.xml', commands)
+                elif scenario == 'valid-without-feed':
+                    self.assertIn('dist/Noodle-windows-x86_64.msi.sha256 --draft', commands)
+                    self.assertNotIn('appcast-windows.xml', commands)
                 else:
                     self.assertNotEqual(result.returncode, 0)
                     self.assertNotIn('release create', commands)
@@ -1016,6 +1027,7 @@ class PathScopeTests(unittest.TestCase):
             # Noodle for Windows, and what its release packs beside it.
             (['Windows/Sources/NoodleWindows/MainWindow.swift', 'Windows/generate-bindings.ps1'], ['checks', 'windows']),
             (['scripts/package-windows-release.ps1'], ['checks', 'windows']),
+            (['scripts/test-windows.ps1'], ['checks', 'windows']),
             (['Server/Sources/NoodleServer/Server.swift'], ['checks', 'server', 'server-linux', 'server-windows', 'windows']),
             (['scripts/windows-common.ps1'], ['checks', 'terminal-windows', 'server-windows', 'windows']),
             # The Omarchy plugin is QML and JavaScript that no Swift package builds; its own suite tests it.
@@ -1207,10 +1219,13 @@ class QuickTestWorkflowTests(unittest.TestCase):
     def ci_setups(self):
         # How CI tests each package, in the plan table's terms: the macOS and Linux jobs that run swift test
         # (but not the macOS 27 harness job, which retests packages test-noodle and test-shared already
-        # cover), Push's Linux job, and the packages the Windows scripts test.
+        # cover), Push's Linux job, the incubator apps' release test jobs, and the packages the Windows
+        # scripts test.
         setups = {}
         jobs = [(name, job) for name, job in self.release.items() if name.startswith('test-') and name != 'test-noodle-macos27']
-        for name, job in jobs + [('push.yml test-linux', workflow('push.yml')['jobs']['test-linux'])]:
+        jobs += [('push.yml test-linux', workflow('push.yml')['jobs']['test-linux'])]
+        jobs += [(f'{product}-release.yml test', workflow(product + '-release.yml')['jobs']['test']) for product in ['pion', 'rook']]
+        for name, job in jobs:
             runs = '\n'.join(step.get('run', '') for step in job['steps'])
             checkout = next(step for step in job['steps'] if step.get('uses', '').startswith('actions/checkout@'))
             container = job.get('container')
@@ -1244,6 +1259,7 @@ class QuickTestWorkflowTests(unittest.TestCase):
         self.assertIn(('macos', 'Computer'), setups)
         self.assertIn(('linux', 'Server'), setups)
         self.assertIn(('windows', 'Terminal'), setups)
+        self.assertIn(('macos', 'Incubator/Pion'), setups)
         self.assertEqual(sorted(self.table), sorted(setups))
         for key, (source, setup) in setups.items():
             with self.subTest(key=key, source=source):
@@ -1287,9 +1303,12 @@ class QuickTestWorkflowTests(unittest.TestCase):
         self.assertEqual(self.plan('Computer/Bridge')['cache-path'], ['Computer/Bridge/.build'])
         self.assertEqual(self.plan('Server', platform='linux')['privileged'], 'true')
         self.assertEqual(self.plan('Terminal', platform='linux')['privileged'], 'false')
-        pion = self.plan('Incubator/Pion')
-        self.assertEqual((pion['slug'], pion['runner'], pion['scratch']), ('Incubator-Pion', 'macos-26', '.build/quick-Incubator-Pion'))
+        untested = self.plan('Shared/TrustedFiles')
+        self.assertEqual((untested['slug'], untested['runner'], untested['scratch']), ('Shared-TrustedFiles', 'macos-26', '.build/quick-Shared-TrustedFiles'))
         self.assertEqual(self.plan('Incubator/Pion', platform='windows')['scratch'], '.build/windows-Incubator-Pion')
+        # Pion is tested as its release's test job does, not on the fallback that times out type-checking PionCore.
+        pion = self.plan('Incubator/Pion')
+        self.assertEqual((pion['runner'], pion['xcode'], pion['scratch']), ('xcode-27', '27.2', '.build/pion'))
         # The root package keeps test-noodle's cache paths exactly, so main's cache of it restores.
         for package in ['', '.']:
             root = self.plan(package)

@@ -496,7 +496,7 @@ jobs:
         shell: pwsh
         run: ./scripts/test-server-windows.ps1
 
-  # Noodle for Windows, built and packed as its release is; on x86_64 only, as a release builds arm64 too.
+  # Noodle for Windows, built and packed as its release is, then tested; on x86_64 only, as a release builds arm64 too.
   test-windows:
     needs: [versions]
     if: contains(fromJSON(needs.versions.outputs.suites), 'windows')
@@ -515,6 +515,9 @@ jobs:
       - name: Build and pack Noodle for Windows
         shell: pwsh
         run: ./scripts/package-windows-release.ps1
+      - name: Test Noodle for Windows
+        shell: pwsh
+        run: ./scripts/test-windows.ps1
 
   test-omarchy:
     needs: [versions]
@@ -554,6 +557,9 @@ jobs:
     needs: [versions, checks]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.versions.outputs.noodle == 'true'
     uses: ./.github/workflows/windows-release.yml
+    # Only the Windows update key: this workflow also builds third-party code.
+    secrets:
+      WINSPARKLE_PRIVATE_KEY: ${{ secrets.WINSPARKLE_PRIVATE_KEY }}
 
   prepare-computer:
     needs: [versions, checks]
@@ -936,6 +942,12 @@ jobs:
           pattern: windows-release-*
           path: dist
           merge-multiple: true
+      # Only once the Windows update key exists; until then the release goes out without the Windows feed.
+      - uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          name: windows-feed
+          path: dist
       - name: Publish the verified Noodle archive and update channel
         env:
           GH_TOKEN: ${{ github.token }}
@@ -948,7 +960,11 @@ jobs:
           sha256sum -c Noodle-arm64.dmg.sha256
           sha256sum -c Noodle-windows-arm64.zip.sha256
           sha256sum -c Noodle-windows-x86_64.zip.sha256
+          sha256sum -c Noodle-windows-arm64.msi.sha256
+          sha256sum -c Noodle-windows-x86_64.msi.sha256
           cd ..
+          feed=()
+          if [ -s dist/appcast-windows.xml ]; then feed=(dist/appcast-windows.xml); fi
           # Existing releases (including drafts) require recovery, never replacement.
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release $tag exists; inspect it before retrying." >&2
@@ -959,6 +975,9 @@ jobs:
             dist/Noodle-arm64.dmg dist/Noodle-arm64.dmg.sha256 \
             dist/Noodle-windows-arm64.zip dist/Noodle-windows-arm64.zip.sha256 \
             dist/Noodle-windows-x86_64.zip dist/Noodle-windows-x86_64.zip.sha256 \
+            dist/Noodle-windows-arm64.msi dist/Noodle-windows-arm64.msi.sha256 \
+            dist/Noodle-windows-x86_64.msi dist/Noodle-windows-x86_64.msi.sha256 \
+            ${feed[@]+"${feed[@]}"} \
             --draft --verify-tag --notes-file dist/release-notes.md --title "Noodle $version"
           gh release edit "$tag" --draft=false --latest
 

@@ -47,7 +47,7 @@ SUITES = {
                        ["scripts/test-server-windows.ps1", "scripts/install-swift-windows.ps1", "scripts/fetch-msquic-windows.ps1",
                         "scripts/windows-common.ps1"]),
     # Noodle for Windows, built and packed as its release is: the app, and the Noodle Server it sets up beside it.
-    "windows": (["Windows", "Server"], ["scripts/package-windows-release.ps1", "scripts/install-swift-windows.ps1",
+    "windows": (["Windows", "Server"], ["scripts/package-windows-release.ps1", "scripts/test-windows.ps1", "scripts/install-swift-windows.ps1",
                                         "scripts/fetch-msquic-windows.ps1", "scripts/windows-common.ps1"]),
     # The Omarchy plugin: QML and JavaScript no Swift package builds, tested and packed by its own job.
     "omarchy": ([], ["scripts/package-omarchy-release.sh"]),
