@@ -1,6 +1,7 @@
 import Foundation
 import HubLink
 import NoodleBrand
+import NoodleCore
 import Testing
 @testable import NoodleWindowsApp
 
@@ -29,6 +30,36 @@ struct DesktopSourceTests {
                     == manager.temporaryDirectory.standardizedFileURL)
             #expect(try Data(contentsOf: renamed) == Data([1, 2, 3]))
         }
+    }
+
+    /// A comment on this PC's bot shows as a comment, as a Hub's does, and says when it quotes a message. A quoted message
+    /// and the comment are drawn as messages are, as on the Mac since #671; text quoted from a file is shown as written,
+    /// line by line.
+    @Test func commentsShowAsCardsAndDrawAQuotedMessage() throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? manager.removeItem(at: folder) }
+        let repository = WorkspaceRepository(rootURL: folder)
+        try repository.prepare()
+        let ada = try repository.createAgent(named: "Ada")
+        let message = ChatMessage(conversationID: ada.conversation.id, author: .agent(ada.agent.id), body: "**#669 is ready**",
+                                  delivery: .delivered)
+        try repository.append(message)
+        let excerpt = try repository.importAttachment(data: Data(message.body.utf8), originalFilename: "Message.txt",
+                                                      into: ada.conversation.id, mediaType: "text/plain")
+        let note = AttachmentAnnotation(source: excerpt, quote: message.body, comment: "Merged *now*", sourceMessageID: message.id)
+        let comment = try repository.importAnnotation(note, content: Data(note.textRepresentation.utf8), on: excerpt)
+        _ = try repository.sendUserMessage(conversationID: ada.conversation.id, body: "See", attachmentIDs: [comment.id])
+
+        let shown = StoreSource(folder: folder).chat(ada.conversation.id.uuidString)?.messages.last?.attachments.first?.annotation
+        #expect(shown == ShownAttachment.Annotation(source: "Message.txt", quote: "**#669 is ready**", comment: "Merged *now*",
+                                                    message: message.id))
+
+        let drawn = AttachmentView.annotationMarkup(try #require(shown))
+        #expect(drawn.contains(##"<Bold><Run Text="#669 is ready"/></Bold>"##))
+        #expect(drawn.contains(#"<Italic><Run Text="now"/></Italic>"#))
+        let file = AttachmentView.annotationMarkup(.init(source: "a.md", quote: "**kept**\nas is", comment: "Why?", message: nil))
+        #expect(file.contains(#"<Run Text="**kept**"/><LineBreak/><Run Text="as is"/>"#))
     }
 
     /// New Bot's Harness list says where the bot runs, as the Mac's harness chooser: This PC's harnesses, then each

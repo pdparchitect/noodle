@@ -257,6 +257,9 @@ import ProductIdentity
                              ShownAttachment(id: attachment.id, message: message.id, filename: attachment.originalFilename,
                                              mediaType: attachment.mediaType, byteCount: Int(attachment.byteCount), url: attachment.url,
                                              title: attachment.card?.title,
+                                             annotation: attachment.annotation.map {
+                                                 .init(source: $0.sourceFilename, quote: $0.quote, comment: $0.comment, message: $0.sourceMessageID)
+                                             },
                                              voice: attachment.voice.map { .init(transcript: $0.transcript, duration: $0.duration, waveform: $0.waveform) })
                          },
                          reactions: message.reactionGroups.map { group in

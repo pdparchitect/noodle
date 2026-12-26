@@ -328,7 +328,7 @@ import ProductIdentity
         let attachments = message.attachments.map {
             ShownAttachment(id: $0.id, message: message.id, filename: $0.filename, mediaType: $0.mediaType, byteCount: $0.byteCount,
                             url: $0.url, title: $0.card?.title, detail: $0.card?.detail, image: $0.card?.image,
-                            annotation: $0.annotation.map { .init(source: $0.sourceFilename, quote: $0.quote, comment: $0.comment) },
+                            annotation: $0.annotation.map { .init(source: $0.sourceFilename, quote: $0.quote, comment: $0.comment, message: $0.sourceMessageID) },
                             voice: $0.voice.map { .init(transcript: $0.transcript, duration: $0.duration, waveform: $0.waveform) })
         }
         return ShownMessage(id: message.id, author: author, picture: picture, createdAt: message.createdAt, body: message.body,

@@ -329,6 +329,8 @@ struct ShownAttachment: Equatable {
         let source: String
         let quote: String?
         let comment: String
+        /// The message quoted, when the comment is on one rather than on a file.
+        let message: UUID?
     }
 
     var isPicture: Bool { url == nil && annotation == nil && mediaType.hasPrefix("image/") }

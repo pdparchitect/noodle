@@ -18,6 +18,18 @@ enum MessageText {
     }
 
     static func markup(_ body: String) -> String {
+        // In a Grid, as RichTextBlock has no Swift projection to cast it to. Without a menu of its own, which offers
+        // only Select All, right-clicking the words opens the message's menu, with Copy and the reactions.
+        """
+        <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+          <RichTextBlock IsTextSelectionEnabled="True" TextWrapping="Wrap" ContextFlyout="{x:Null}">\(paragraphs(body))</RichTextBlock>
+        </Grid>
+        """
+    }
+
+    /// The markdown's paragraphs, for a RichTextBlock.
+    static func paragraphs(_ body: String) -> String {
         var paragraphs = ""
         for line in MarkdownLine.lines(of: body) {
             switch line {
@@ -39,14 +51,7 @@ enum MessageText {
                 paragraphs += "<Paragraph>" + inline(text) + "</Paragraph>"
             }
         }
-        // In a Grid, as RichTextBlock has no Swift projection to cast it to. Without a menu of its own, which offers
-        // only Select All, right-clicking the words opens the message's menu, with Copy and the reactions.
-        return """
-        <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-          <RichTextBlock IsTextSelectionEnabled="True" TextWrapping="Wrap" ContextFlyout="{x:Null}">\(paragraphs)</RichTextBlock>
-        </Grid>
-        """
+        return paragraphs
     }
 
     /// A list item, its later lines lined up under its words rather than its marker.
