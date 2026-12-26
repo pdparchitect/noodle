@@ -381,6 +381,8 @@ struct ShownReaction: Equatable {
     var taskFilter = TaskListFilter(rawValue: UserDefaults.standard.string(forKey: TaskListFilter.key) ?? "") ?? .standard
     /// Whether the sidebar lists every task the filter shows rather than the first few.
     var showsAllTasks = false
+    /// Whether the sidebar lists every held call rather than the first few.
+    var showsAllApprovals = false
 
     var tasks: [ListedTask] { local.tasks + remote.tasks }
 
@@ -392,13 +394,20 @@ struct ShownReaction: Equatable {
                            more: tasks.count > limit ? (showsAllTasks ? "Show Fewer" : "Show All \(tasks.count)") : nil)
     }
 
+    /// The calls this PC's bots and the Hubs' hold, in one section: the first few, then Show More, as on the Mac.
+    private func approvalSection(_ rows: [ChatRow]) -> ChatSection {
+        let limit = AgentApprovalDesk.collapsedCount
+        return ChatSection(title: "Approvals", rows: showsAllApprovals ? rows : Array(rows.prefix(limit)),
+                           more: rows.count > limit ? (showsAllApprovals ? "Show Less" : "Show \(rows.count - limit) More") : nil)
+    }
+
     var sections: [ChatSection] {
         let all = local.sections + remote.sections
         let chats = all.filter { ["Pinned", "Bots", "Groups"].contains($0.title) }.flatMap(\.rows)
         let ordered = Self.order.sections(chats, pinned: chats.filter(\.isPinned).map(\.id),
                                           lastActivity: { $0.lastActivity }, isUnread: { $0.isUnread })
         let groups = Set(all.filter { $0.title == "Groups" }.flatMap(\.rows).map(\.id))
-        return (all.filter { $0.title == "Approvals" } + [taskSection]).filter { !$0.rows.isEmpty }
+        return [approvalSection(all.filter { $0.title == "Approvals" }.flatMap(\.rows)), taskSection].filter { !$0.rows.isEmpty }
             + [ChatSection(title: "Pinned", rows: ordered.pinned),
                ChatSection(title: "Unread", rows: ordered.unread),
                ChatSection(title: "Bots", rows: ordered.rest.filter { !groups.contains($0.id) }),

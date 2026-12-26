@@ -114,6 +114,17 @@ import WinSDK
         }
     }
 
+    /// Takes back the notification about `chat` while it is the latest, as for a held call decided meanwhile.
+    func withdraw(_ chat: String) {
+        guard isShown, latest == chat else { return }
+        latest = nil
+        data.uFlags = UINT(NIF_INFO)
+        // A notification with no words is taken away.
+        Self.copy("", into: &data.szInfoTitle)
+        Self.copy("", into: &data.szInfo)
+        _ = Shell_NotifyIconW(DWORD(NIM_MODIFY), &data)
+    }
+
     /// Takes the icon out of the notification area, as the app quits.
     func remove() {
         guard isShown else { return }

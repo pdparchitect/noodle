@@ -105,6 +105,9 @@ import Observation
         return (shown, pending(agents).count - shown.reduce(0) { $0 + $1.approvals.count })
     }
 
+    /// How many calls the sidebar lists before the rest fold under Show More.
+    public static let collapsedCount = 5
+
     public var pendingCount: Int { byAgent.values.reduce(0) { $0 + $1.filter { $0.state == .pending }.count } }
 
     /// A decision from a notification's button.
@@ -249,6 +252,9 @@ import Observation
 public enum ApprovalText {
     /// The bot and tool a grant or a group's decision covers, as the menus name them.
     public static func scope(_ group: AgentApprovalGroup) -> String { "\(group.agent.displayName) · \(group.tool)" }
+
+    /// What a notification of a newly held call says under the bot's name.
+    public static func asks(_ approval: AgentApproval) -> String { "Asks to run \(approval.tool) on \(approval.providerTitle)" }
 
     public static func title(_ length: AgentApprovalGrantLength) -> String {
         switch length {

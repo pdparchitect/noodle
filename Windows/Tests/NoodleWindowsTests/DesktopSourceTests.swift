@@ -398,6 +398,27 @@ struct DesktopSourceTests {
         #expect(desktop.sections[0].more == "Show Fewer")
     }
 
+    /// The calls this PC's bots and the Hubs' hold share one Approvals section: this PC's first, then the first five in
+    /// all, then Show N More, as on the Mac.
+    @Test func heldCallsOfThisPCAndTheHubsShareOneSectionThatFoldsAfterFive() {
+        let pc = Source(), hub = Source()
+        let desktop = DesktopSource(local: pc, remote: hub)
+        pc.sections = [ChatSection(title: "Approvals", rows: (0..<4).map { row("approval/pc\($0)", Double($0)) }),
+                       ChatSection(title: "Bots", rows: [row(id, 1)])]
+        hub.sections = [ChatSection(title: "Approvals", rows: (0..<3).map { row("approval/hub\($0)", Double($0)) })]
+        let section = desktop.sections[0]
+        #expect(desktop.sections.filter { $0.title == "Approvals" }.count == 1)
+        #expect(section.rows.map(\.id) == ["approval/pc0", "approval/pc1", "approval/pc2", "approval/pc3", "approval/hub0"])
+        #expect(section.more == "Show 2 More")
+        desktop.showsAllApprovals = true
+        #expect(desktop.sections[0].rows.count == 7)
+        #expect(desktop.sections[0].more == "Show Less")
+        hub.sections = []
+        desktop.showsAllApprovals = false
+        #expect(desktop.sections[0].rows.count == 4)
+        #expect(desktop.sections[0].more == nil)
+    }
+
     @Test func forwardsBothSourcesWithoutSwallowingNotifications() {
         let pc = Source(), hub = Source()
         let desktop = DesktopSource(local: pc, remote: hub)

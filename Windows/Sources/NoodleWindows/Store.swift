@@ -84,6 +84,9 @@ import NoodleRuntime
             self.store = store
             working = LocalRuntime.working(among: bots)
             if let runtime {
+                // Read now rather than with the store: a call decided while the store was read must not come back as new.
+                let approvals = runtime.approvals
+                approvals.reload(Dictionary(uniqueKeysWithValues: store.agents.map { ($0.id, approvals.load($0.id)) }))
                 unreadIDs = Set(store.conversations.filter { runtime.hub.unread(in: $0.id, among: store.messages(in: $0)) > 0 }.map(\.id))
                 announce(in: store, through: runtime)
             } else {
@@ -118,11 +121,48 @@ import NoodleRuntime
         markRead(shown)
     }
 
+    /// The calls this PC's bots hold for approval, one bot's calls to one tool together, then pinned, bots and groups.
     var sections: [ChatSection] {
         guard let store else { return [] }
-        return [("Pinned", store.pinned), ("Bots", store.bots), ("Groups", store.groups)].filter { !$0.1.isEmpty }.map { title, list in
-            ChatSection(title: title, rows: list.map { row($0, in: store) })
+        return [ChatSection(title: "Approvals", rows: approvalRows(in: store))].filter { !$0.rows.isEmpty }
+            + [("Pinned", store.pinned), ("Bots", store.bots), ("Groups", store.groups)].filter { !$0.1.isEmpty }.map { title, list in
+                ChatSection(title: title, rows: list.map { row($0, in: store) })
+            }
+    }
+
+    /// A held call as the Mac's row shows it: the tool, then the first value it is given, and under it the bot and tool.
+    private func approvalRows(in store: Store) -> [ChatRow] {
+        guard let runtime else { return [] }
+        return runtime.approvals.groups(store.agents).flatMap { group in
+            group.approvals.map { approval in
+                let argument = approval.inputLines.first.map { MarkdownPlainText.convert($0.value) } ?? ""
+                return ChatRow(id: HubSource.approvalID(approval.id), title: argument.isEmpty ? approval.tool : "\(approval.tool) \(argument)",
+                               lastActivity: approval.createdAt, picture: store.picture(of: .agent(group.agent.id)), isUnread: true,
+                               isWorking: false, isPinned: false, isArchived: false, isOwned: true,
+                               tip: MarkdownPlainText.convert(approval.reason), detail: "\(group.agent.displayName) · \(approval.providerTitle)")
+            }
         }
+    }
+
+    /// The held call a sidebar row stands for, with its bot and the calls listed with it, if it is one of this PC's.
+    func held(_ id: String) -> (group: AgentApprovalGroup, approval: AgentApproval)? {
+        guard let runtime, let store else { return nil }
+        for group in runtime.approvals.groups(store.agents) {
+            if let approval = group.approvals.first(where: { HubSource.approvalID($0.id) == id }) { return (group, approval) }
+        }
+        return nil
+    }
+
+    /// Every call the sidebar lists of this PC's bots, for Approve All and Decline All.
+    var allHeld: [(agent: AgentRecord, approval: AgentApproval)] {
+        guard let runtime, let store else { return [] }
+        return runtime.approvals.pending(store.agents)
+    }
+
+    /// The conversation a held call was asked in.
+    func conversation(of approval: AgentApproval, agentID: UUID) -> String? {
+        guard let store else { return nil }
+        return approval.conversationID(in: store.conversations + store.archived, agentID: agentID)?.uuidString
     }
 
     /// The open tasks of the bots on this PC.

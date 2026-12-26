@@ -4,6 +4,7 @@ import FoundationXML
 #endif
 import HubLink
 import NoodleCore
+import NoodleRuntime
 import Testing
 @testable import NoodleWindowsApp
 
@@ -124,6 +125,76 @@ struct LocalRuntimeTests {
         #expect(told.first?.1 == "The harness needs you to sign in again.")
         #expect(told.first?.2 == ada.conversation.id)
         #expect(told.first?.3 == true)
+    }
+
+    /// A call this PC's bot holds shows in the sidebar as on a Mac, the tool and what it is given, then the bot and
+    /// provider, and is decided through the desk, which a phone's decision also goes through. The runtime is never
+    /// started, so declining claims the call without running any tool.
+    @Test func aHeldCallOfThisPCsBotIsListedAndDecidedThroughTheDesk() async throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: folder) }
+        let runtime = try runtime(in: folder)
+        #expect(runtime.hub.approvalGrants === runtime.approvals.grants)
+        #expect(runtime.hub.approvalGranting != nil)
+        let ben = try runtime.repository.createAgent(named: "Ben")
+        func hold(_ user: String) throws -> AgentApproval {
+            try runtime.repository.addApproval(AgentApprovalRequest(
+                agentID: ben.agent.id, conversationID: nil, provider: "workspace", providerTitle: "Workspace", tool: "suspend",
+                input: #"{"user":"\#(user)"}"#, reason: "Signed in from a **known-bad** IP"))
+        }
+        let first = try hold("m.okafor@kestrel.example"), second = try hold("j.doe@kestrel.example")
+
+        let source = StoreSource(folder: folder, runtime: runtime)
+        let section = try #require(source.sections.first)
+        #expect(section.title == "Approvals")
+        #expect(section.rows.map(\.id) == [first, second].map { HubSource.approvalID($0.id) })
+        #expect(section.rows.first?.title == "suspend m.okafor@kestrel.example")
+        #expect(section.rows.first?.detail == "Ben · Workspace")
+        #expect(section.rows.first?.tip == "Signed in from a known-bad IP")
+        let held = try #require(source.held(HubSource.approvalID(first.id)))
+        #expect(held.group.approvals.count == 2)
+        #expect(source.allHeld.count == 2)
+        #expect(source.conversation(of: held.approval, agentID: ben.agent.id) == ben.conversation.id.uuidString)
+
+        try await runtime.approvals.settle(first.id, of: ben.agent.id, approve: false)
+        #expect(try runtime.repository.currentApprovals(agentID: ben.agent.id).first { $0.id == first.id }?.state == .declined)
+        #expect(runtime.approvals.pending([ben.agent]).map(\.approval.id) == [second.id])
+        // The phone's decision goes through the same desk.
+        _ = try await runtime.hub.decideElsewhere?(second.id, ben.agent.id, false)
+        #expect(runtime.approvals.pending([ben.agent]).isEmpty)
+        #expect(StoreSource(folder: folder, runtime: runtime).sections.first?.title != "Approvals")
+    }
+
+    /// The ⋯ menu offers what the Mac's does: the bot's calls to the tool, approving it for a while, then every call,
+    /// and only what applies; a running grant offers Stop Auto-Approving with the minutes left.
+    @Test func theSeveralCallsMenuOffersWhatTheMacsDoes() async throws {
+        let desk = AgentApprovalDesk()
+        let ben = AgentRecord(displayName: "Ben"), ada = AgentRecord(displayName: "Ada")
+        desk.agent = { [ben, ada] id in [ben, ada].first { $0.id == id } }
+        func held(_ tool: String) -> AgentApproval {
+            AgentApproval(conversationID: nil, provider: "workspace", providerTitle: "Workspace", tool: tool, input: "{}", reason: "r",
+                          createdAt: Date())
+        }
+        func titles(_ group: AgentApprovalGroup, all: [(agent: AgentRecord, approval: AgentApproval)]) -> [[String]] {
+            WorkViews.severalChoices(desk: desk, group: group, all: all, now: Date()).map { $0.map(\.title) }
+        }
+        let lengths = ["Approve for 15 Minutes", "Approve for 1 Hour", "Approve for 4 Hours", "Approve for Rest of Today"]
+        desk.reload([ben.id: [held("suspend")]])
+        let one = try #require(desk.groups([ben]).first)
+        #expect(titles(one, all: desk.pending([ben])) == [lengths])
+
+        desk.reload([ben.id: [held("suspend"), held("suspend")], ada.id: [held("delete")]])
+        let two = try #require(desk.groups([ben, ada]).first { $0.agent.id == ben.id })
+        #expect(titles(two, all: desk.pending([ben, ada])) == [["Approve All 2 from Ben · suspend"], lengths, ["Approve All 3"],
+                                                              ["Decline All 2 from Ben · suspend"], ["Decline All 3"]])
+
+        // Approving for a while decides those waiting through `decide`, which here leaves them as they are.
+        _ = await desk.allow(one, for: .quarterHour)
+        #expect(titles(one, all: [(ben, one.approvals[0])]) == [["Stop Auto-Approving Ben · suspend (15 min left)"]])
+        desk.canGrant = { _ in false }
+        #expect(titles(one, all: [(ben, one.approvals[0])]).isEmpty)
     }
 
     /// Each sync leaves a bot's copy of Messenger as it is while the app's program is unchanged, and copies it again once

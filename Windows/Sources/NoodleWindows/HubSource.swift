@@ -173,14 +173,17 @@ import ProductIdentity
 
     private var approvalRows: [ChatRow] {
         allHeld.map { item in
-            ChatRow(id: "approval/\(item.approval.id)", title: item.approval.action, lastActivity: item.approval.createdAt,
+            ChatRow(id: Self.approvalID(item.approval.id), title: item.approval.action, lastActivity: item.approval.createdAt,
                     picture: picture(of: item.bot), isUnread: true, isWorking: false, isPinned: false, isArchived: false,
                     isOwned: true, tip: "\(item.bot.draft.name) · \(item.approval.providerTitle)")
         }
     }
 
     /// The approval a sidebar row stands for, if it is one.
-    func held(_ id: String) -> Held? { allHeld.first { "approval/\($0.approval.id)" == id } }
+    func held(_ id: String) -> Held? { allHeld.first { Self.approvalID($0.approval.id) == id } }
+
+    /// The sidebar ID of a held call, of this PC's bots or a Hub's.
+    static func approvalID(_ id: UUID) -> String { "approval/\(id)" }
 
     /// The open tasks of the bots on every Hub.
     var tasks: [ListedTask] {
