@@ -9,6 +9,10 @@ let bindings = "Bindings/Generated"
 let generated: [SwiftSetting] = [.swiftLanguageMode(.v5)]
 // The app's icon and version as Windows resources, from generate-resources.ps1.
 let resources = Context.packageDirectory + "/Bindings/Noodle.res"
+// Development hooks, such as a local update feed, are compiled into debug builds, and into any build made with
+// NOODLE_DEV_HOOKS=1; package-windows-release.ps1 refuses to pack one.
+let developmentHooks: [SwiftSetting] = [.define("NOODLE_DEV_HOOKS", .when(configuration: .debug))]
+    + (Context.environment["NOODLE_DEV_HOOKS"] == "1" ? [.define("NOODLE_DEV_HOOKS")] : [])
 
 let package = Package(
     name: "Windows",
@@ -53,7 +57,7 @@ let package = Package(
                 .product(name: "NoodleBrand", package: "Brand"),
             ],
             path: "Sources/NoodleWindows",
-            swiftSettings: [.swiftLanguageMode(.v5)],
+            swiftSettings: [.swiftLanguageMode(.v5)] + developmentHooks,
             linkerSettings: [.linkedLibrary("ws2_32"), .linkedLibrary("winmm"), .linkedLibrary("crypt32"), .linkedLibrary("version")]
         ),
         // Keep the GUI entry point out of the test DLL.

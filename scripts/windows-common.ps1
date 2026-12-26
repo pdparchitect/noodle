@@ -84,7 +84,13 @@ function Write-ReleaseZip {
     } finally {
         $zip.Dispose()
     }
-    $hash = (Get-FileHash -Algorithm SHA256 $Archive).Hash.ToLowerInvariant()
+    Write-Checksum $Archive
+}
+
+# Writes the checksum of $File beside it, as FILE.sha256.
+function Write-Checksum {
+    param([Parameter(Mandatory)] [string] $File)
+    $hash = (Get-FileHash -Algorithm SHA256 $File).Hash.ToLowerInvariant()
     # The checksum line sha256sum and shasum -c read, with Unix line endings.
-    [IO.File]::WriteAllText("$Archive.sha256", "$hash  $(Split-Path -Leaf $Archive)`n")
+    [IO.File]::WriteAllText("$File.sha256", "$hash  $(Split-Path -Leaf $File)`n")
 }

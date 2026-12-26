@@ -314,8 +314,9 @@ import WinUI
                         about: nil)
     }
 
-    /// Closes every window, which stops this PC's bots and leaves the Hubs, and so quits.
-    private func quit() {
+    /// Closes every window, which stops this PC's bots and leaves the Hubs, and so quits: Quit Noodle in the icon's menu,
+    /// and an update about to install.
+    func quit() {
         quitting = true
         for opened in windows.values { opened.close() }
         try? window.close()
