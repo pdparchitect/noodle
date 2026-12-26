@@ -8,7 +8,7 @@ import WinUI
 
 /// Harnesses on This PC, as cards: whether each is installed and signed in, and its version, with Install, Update,
 /// Sign In, Sign Out and Cancel, and what an install, update or sign-in is doing while it runs. The shared
-/// HarnessSetupController does the work; the cards draw it again whenever it changes. Shown in Settings, on the welcome page and from Sign in… over a conversation.
+/// HarnessSetupController does the work; the cards draw it again whenever it changes. Shown in Settings and from Sign in… over a conversation.
 @MainActor final class HarnessCards {
     let root: StackPanel
     private let runtime: LocalRuntime
@@ -405,26 +405,6 @@ import WinUI
         Task { @MainActor in await runtime.checkHarnesses() }
         _ = await Dialog.show(dialog)
         withExtendedLifetime(cards) {}
-    }
-}
-
-/// Account setup and joining a Hub are two ways to start. Creation stays in the sidebar.
-@MainActor final class LocalHarnessPage {
-    let root: ScrollViewer
-    private let cards: HarnessCards
-
-    init(runtime: LocalRuntime, joinHub: @escaping @MainActor () -> Void) {
-        root = Xaml.page("""
-            <TextBlock Text="Welcome to Noodle" Style="{StaticResource TitleTextBlockStyle}" TextWrapping="Wrap"/>
-            <TextBlock Text="Sign in to run bots on this PC, or join a Hub with an invitation." TextWrapping="Wrap"/>
-            <Button x:Name="JoinHub" Content="Join Hub…"/>
-            <TextBlock Text="On this PC" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,12,0,0"/>
-        """, spacing: 12)
-        let join: Button = Xaml.find(root, "JoinHub")
-        join.click.addHandler { _, _ in MainActor.assumeIsolated { joinHub() } }
-        cards = HarnessCards(runtime: runtime)
-        let content: StackPanel = Xaml.find(root, "Content")
-        content.children.append(cards.root)
     }
 }
 
