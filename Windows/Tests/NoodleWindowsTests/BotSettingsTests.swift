@@ -64,6 +64,27 @@ struct BotSettingsTests {
         }
     }
 
+    /// The welcome makes the starter team and its group on the account just signed in, once: someone with bots gets none.
+    @Test func theWelcomeMakesTheStarterTeamForSomeoneWithNoBots() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("welcome-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let messenger = folder.appendingPathComponent("NoodleWindowsMessenger.exe")
+        try Data("MZ".utf8).write(to: messenger)
+        let runtime = try LocalRuntime(root: folder.appendingPathComponent("Workspace", isDirectory: true), messenger: messenger,
+                                       credentialKey: { Data(repeating: 7, count: 32) }, findOwn: { [:] }, makeProcess: { StandInBots().make($0) })
+
+        let made = try #require(try runtime.makeStarterTeamIfFirst(on: .claudeCode, style: .real))
+
+        #expect(made.team.count == 3)
+        #expect(Set(runtime.bots.map(\.id)) == Set(made.team.map(\.id)))
+        #expect(made.team.allSatisfy { $0.draft.provider == HarnessProvider.claudeCode.rawValue && $0.draft.avatarImageData != nil })
+        #expect(runtime.groups.map(\.draft.name) == ["Team"])
+        #expect(Set(made.group.draft.botIDs) == Set(made.team.map(\.id)))
+        #expect(try runtime.makeStarterTeamIfFirst(on: .codex, style: .real) == nil)
+        #expect(runtime.bots.count == 3)
+    }
+
     /// The reply sound is None, Windows' own choice, or a sound this PC has; earlier versions kept only whether one plays.
     @Test func theReplySoundIsChosenAndKept() {
         let defaults = UserDefaults.standard, keys = ["PlaysReplySound", "ReplySound"], kept = keys.map { defaults.object(forKey: $0) }

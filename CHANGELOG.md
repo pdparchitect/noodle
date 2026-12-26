@@ -33,6 +33,7 @@ All notable changes to Noodle are documented here, following
 - On Windows, bots can run on Muse Code, as on the Mac, and it is on for a new install. Install downloads Meta’s Muse Code for this PC’s processor and checks its checksum and its Authenticode signature from Meta; Install Manually… runs Meta’s installer for Windows, and Noodle finds Muse Code where that installer puts it, running the program its launcher names. Sign In shows the code to enter on Meta’s page, with a link to it; a Meta key in your environment (`META_API_KEY`) is left out, so the card shows Noodle’s own sign-in. Muse Code runs with its own sandbox off, inside the bot’s.
 - A bot that runs on a Hub shows in its profile how long ago it set its status, dimmed once it is old, as a bot on this Mac does. The Hub needs this update too.
 - On Windows, Settings has more of what the Mac’s has. General chooses how new bots are named, Real or Playful, and can keep the PC awake while bots work. Bots turns off waking idle bots, or chooses after how long. Conversation chooses the sound for a new reply, from None, Windows’ own or one of ten sounds, and plays it as you choose. Harness and Tools show how many of their rows need attention.
+- On Windows, the first launch has the Mac’s welcome: choose an account, and Noodle installs its harness, opens its sign-in and makes a team of three bots with a group, which Continue opens as they introduce themselves; or join a Hub there. After Not Now, Set Up Your First Bot brings it back, and Help › Welcome shows it any time.
 
 ### Fixed
 
