@@ -4,7 +4,7 @@ import WinSDK
 
 /// Noodle's own updates, through WinSparkle, which the installer puts beside the app (scripts/build-winsparkle-windows.ps1).
 /// WinSparkle reads the feed, shows its own dialogs and checks each download's Ed25519 signature; Noodle sets it up, asks it
-/// to check, runs the MSI it downloaded, and quits so the MSI can replace the app.
+/// to check, runs the MSI it downloaded, quits so the MSI can replace the app, and opens again once it has.
 @MainActor final class Updater {
     static let shared = Updater()
 
@@ -87,23 +87,29 @@ import WinSDK
         DispatchQueue.main.async { MainActor.assumeIsolated { Updater.shared.quit?() } }
     }
 
-    /// msiexec's arguments for the update WinSparkle downloaded and checked: only an MSI, and always these arguments,
-    /// never the feed's installerArguments. The feed itself is not signed, and arguments such as TRANSFORMS could change
-    /// what even a signed MSI installs.
-    nonisolated static func installerArguments(for file: String) -> String? {
-        guard file.lowercased().hasSuffix(".msi"), !file.contains("\"") else { return nil }
-        return "/i \"\(file)\" /passive"
+    /// What runs the update WinSparkle downloaded and checked, then opens Noodle again, as cmd's arguments: cmd waits for
+    /// Windows' own msiexec on the MSI, with Noodle's arguments, then starts this program again, in the environment Noodle
+    /// ran in, whatever msiexec returned. One that failed or was cancelled leaves the version before, which Windows Installer
+    /// rolls back to, and Noodle's bots should not stay stopped with nothing on screen; a program no longer there is not
+    /// started, so no error is left up. Opening again never installs anything: WinSparkle installs only when the person
+    /// chooses Install update. Never the feed's installerArguments: the feed itself is not signed, and arguments such as
+    /// TRANSFORMS could change what even a signed MSI installs. Only an MSI, and only paths in which cmd would read
+    /// nothing more, as it would a quote or a %.
+    nonisolated static func updateCommand(installer: String, msiexec: String, program: String) -> String? {
+        guard installer.lowercased().hasSuffix(".msi") else { return nil }
+        for path in [installer, msiexec, program] where path.contains(where: { "\"%\r\n".contains($0) }) { return nil }
+        return "/d /c start \"\" /wait \"\(msiexec)\" /i \"\(installer)\" /passive & if exist \"\(program)\" start \"\" \"\(program)\""
     }
 
-    /// Runs the downloaded update with Windows' own msiexec, from WinSparkle's thread: 1 when it started, else
-    /// WinSparkle's error, and WinSparkle says the installer could not start.
+    /// Runs the update from WinSparkle's thread, through cmd without a window: 1 when it started, else WinSparkle's
+    /// error, and WinSparkle says the installer could not start.
     nonisolated fileprivate static func runInstaller(_ file: String) -> Int32 {
-        guard let arguments = installerArguments(for: file) else { return -1 }
         var folder = [UInt16](repeating: 0, count: Int(MAX_PATH))
         let length = GetSystemDirectoryW(&folder, UINT(folder.count))
         guard length > 0, Int(length) < folder.count else { return -1 }
-        let msiexec = String(decoding: folder[..<Int(length)], as: UTF16.self) + "\\msiexec.exe"
-        let result = ShellExecuteW(nil, "open".wide, msiexec.wide, arguments.wide, nil, SW_SHOWNORMAL)
+        let system = String(decoding: folder[..<Int(length)], as: UTF16.self)
+        guard let arguments = updateCommand(installer: file, msiexec: system + "\\msiexec.exe", program: programPath) else { return -1 }
+        let result = ShellExecuteW(nil, "open".wide, (system + "\\cmd.exe").wide, arguments.wide, nil, SW_HIDE)
         return Int(bitPattern: result) > 32 ? 1 : -1
     }
 
