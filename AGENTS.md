@@ -10,6 +10,10 @@ No changelog entries for `website/` changes; they would trigger rebuilds.
 
 Do not publish a release unless the user explicitly asks.
 
+# Crediting people
+
+External pull requests are closed; people contribute through issues. When a commit comes from an issue opened by someone outside the project, end its message with `Co-authored-by: Name <ID+username@users.noreply.github.com>` for that person, unless they asked not to be credited. Get the numeric ID with `gh api users/USERNAME --jq .id`. Never use their real email address. Keep the line when squashing or merging.
+
 # Documentation
 
 READMEs and `docs/` are for people using the apps. Code is documented only in its own comments; follow the `no-code-docs` skill.
