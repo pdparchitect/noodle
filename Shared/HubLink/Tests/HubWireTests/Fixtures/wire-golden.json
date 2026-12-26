@@ -2274,6 +2274,8 @@
           "00000000-0000-0000-0000-000000000051"
         ],
         "status" : "Reading papers",
+        "statusSetAt" : 1700000150,
+        "statusStaleAt" : 1700001950,
         "suspendedUntil" : 1700000400,
         "tasks" : [
           {
@@ -2429,6 +2431,8 @@
             "00000000-0000-0000-0000-000000000051"
           ],
           "status" : "Reading papers",
+          "statusSetAt" : 1700000150,
+          "statusStaleAt" : 1700001950,
           "suspendedUntil" : 1700000400,
           "tasks" : [
             {

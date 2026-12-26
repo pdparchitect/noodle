@@ -4356,12 +4356,21 @@ struct AgentProfile: View {
                 .font(.title2.weight(.semibold))
                 .multilineTextAlignment(.center)
             if let note = bot.archivedAt == nil ? bot.status : "Archived" {
-                Text(note)
-                    .font(.callout)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(.quaternary, in: Capsule())
+                VStack(spacing: 4) {
+                    Text(note)
+                        .font(.callout)
+                        .foregroundStyle(bot.archivedAt == nil && bot.isStatusStale() ? .secondary : .primary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(.quaternary, in: Capsule())
+                    if bot.archivedAt == nil, let setAt = bot.statusSetAt {
+                        Text(setAt, format: .relative(presentation: .named, unitsStyle: .abbreviated))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityElement(children: .combine)
             }
             let about = bot.draft.publicDescription.trimmingCharacters(in: .whitespacesAndNewlines)
             let description = Text(about.isEmpty ? "No description yet." : about)

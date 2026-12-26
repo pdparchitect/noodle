@@ -72,6 +72,8 @@ final class LinkWireGoldenTests: XCTestCase {
             """#)
         XCTAssertNil(bot.phase)
         XCTAssertNil(bot.pause)
+        XCTAssertNil(bot.statusSetAt)
+        XCTAssertFalse(bot.isStatusStale())
         XCTAssertEqual(bot.sharedWith, [])
         XCTAssertEqual(bot.tasks, [])
         XCTAssertFalse(bot.canCall)

@@ -118,7 +118,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// What each bot was last reported doing.
     private var phases: [UUID: AgentRuntimePhase] = [:]
     /// Each bot's status when last checked; an absent bot has not been checked yet.
-    private var statuses: [UUID: String?] = [:]
+    private var statuses: [UUID: (String?, Date?)] = [:]
     /// Why each bot was last reported paused; an absent bot has not been checked yet.
     private var pauses: [UUID: LinkBotPause?] = [:]
     /// How many checks have been applied, so a check read in the background yields to one made meanwhile.
@@ -1934,8 +1934,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             }
             phases[agent.id] = phase
             // A bot sets its status through Messenger; devices list the bots again to see it.
-            if let known = statuses[agent.id], known != agent.status { restated.insert(owner) }
-            statuses[agent.id] = .some(agent.status)
+            if let known = statuses[agent.id], known != (agent.status, agent.statusSetAt) { restated.insert(owner) }
+            statuses[agent.id] = (agent.status, agent.statusSetAt)
             // Devices list the bots again to see why one paused, or that it no longer is; its guests too.
             // Its detail may say "in 5 hours", which changes by itself.
             var pause = self.pause(of: agent)
@@ -2541,7 +2541,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                        approvals: approvals(of: agent, direct: conversation.id, conversations: conversations),
                        approvalGrants: approvalGranting?.running(agent.id)?.map {
                            LinkApprovalGrant(id: $0.id, providerTitle: $0.providerTitle, tool: $0.tool, until: $0.until)
-                       })
+                       },
+                       statusSetAt: agent.statusSetAt, statusStaleAt: agent.statusStaleAt(after: runtime.heartbeatConfiguration.interval))
     }
 
     /// The calls the bot holds for its owner's approval, each with the conversation it was asked in.

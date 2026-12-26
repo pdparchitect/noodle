@@ -695,7 +695,7 @@ struct PatchFileScreen: View {
     private func comment() {
         guard let source, let quote = model.selectedQuote else { return }
         commenting = AnnotationRequest(sourceAttachmentID: source.id, sourceFilename: source.filename, quote: quote,
-                                       shownQuote: model.selectedText, caption: model.selectedCaption, monospaced: true)
+                                       shownQuote: model.selectedText.map { AttributedString($0) }, caption: model.selectedCaption, monospaced: true)
     }
 
     /// A comment under the lines it quotes, as on the Mac.

@@ -149,8 +149,9 @@ struct AnnotationRequest: Identifiable {
     var sourceMessageID: UUID?
     /// The text commented on, as the bot reads it.
     var quote: String?
-    /// The quote as it shows above the field, when that differs, as a patch's lines without where they are.
-    var shownQuote: String?
+    /// The quote as it shows above the field, when that differs, as a patch's lines without where they are, or a
+    /// message's text with its styles.
+    var shownQuote: AttributedString?
     /// Under the quote: where it is from.
     var caption: String?
     var monospaced = false
@@ -166,10 +167,12 @@ struct AnnotationRequest: Identifiable {
         AnnotationRequest(sourceAttachmentID: attachment.id, sourceFilename: attachment.filename)
     }
 
-    /// A comment on a message, quoting what was pressed of it. Its source is the message, as on the Mac.
-    static func message(_ message: LinkMessage, quote: String, author: String, in conversation: String) -> Self {
-        AnnotationRequest(sourceAttachmentID: UUID(), sourceFilename: AnnotationNotes.messageSource(in: conversation),
-                          sourceMessageID: message.id, quote: quote, caption: author)
+    /// A comment on a message, quoting what was pressed of it as it reads, without its Markdown. Its source is the
+    /// message, as on the Mac.
+    @MainActor static func message(_ message: LinkMessage, quote: String, author: String, in conversation: String) -> Self {
+        let shown = MessageText.markdown(quote)
+        return AnnotationRequest(sourceAttachmentID: UUID(), sourceFilename: AnnotationNotes.messageSource(in: conversation),
+                          sourceMessageID: message.id, quote: String(shown.characters), shownQuote: shown, caption: author)
     }
 }
 
@@ -391,8 +394,10 @@ struct AnnotationCommentSheet: View {
                     Spacer(minLength: 8)
                     Text(request.sourceFilename).font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
-            } else if let quote = request.shownQuote ?? request.quote {
+            } else if let quote = request.shownQuote ?? request.quote.map({ AttributedString($0) }) {
+                // Its links are only shown: a tap here is not meant to leave the comment.
                 Text(quote)
+                    .allowsHitTesting(false)
                     .font(request.monospaced ? .system(.footnote, design: .monospaced) : .subheadline)
                     .lineLimit(8)
                     .frame(maxWidth: .infinity, alignment: .leading)

@@ -186,6 +186,19 @@ import UIKit
         #expect(!AnnotationNotes.isValid(AnnotationNotes.note(request, comment: "  ")))
     }
 
+    /// A comment quotes a message as it reads, as on the Mac: its Markdown shows as styles in the sheet, and not at all
+    /// in the note.
+    @Test func aCommentQuotesAMessageAsItReads() throws {
+        let body = "**#670 is ready:** see [the PR](https://example.com/670)\nIt moves `AgentApprovalDesk`."
+        let message = LinkMessage(id: UUID(), conversationID: UUID(), author: .bot(UUID()), body: body, createdAt: Date(), delivered: true)
+        let request = AnnotationRequest.message(message, quote: body, author: "Theo", in: "Theo")
+        let words = "#670 is ready: see the PR\nIt moves AgentApprovalDesk."
+        #expect(AnnotationNotes.note(request, comment: "Merged").quote == words)
+        let shown = try #require(request.shownQuote)
+        #expect(String(shown.characters) == words)
+        #expect(shown.runs.first?.inlinePresentationIntent == .stronglyEmphasized)
+    }
+
     /// The sheet says which lines a quote is from.
     @Test func quotesSayWhichLinesTheyAreFrom() {
         #expect(AnnotationNotes.linesCaption("Recording.swift", new: [12, 13, 14, 15]) == "Recording.swift · lines 12–15")

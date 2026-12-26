@@ -1559,6 +1559,10 @@ public struct LinkBot: Codable, Equatable, Identifiable, Sendable {
     public var readUpTo: Date?
     /// The one line the bot set itself, such as what it is busy with. Not part of the draft: devices never set it.
     public var status: String?
+    /// When it set that. Nil without a status, or from a Hub that does not say.
+    public var statusSetAt: Date?
+    /// When that status is too old to rely on, by the Hub's own heartbeat. Nil when `statusSetAt` is.
+    public var statusStaleAt: Date?
     /// When it was archived: it keeps everything but does not run or take messages. Set with `archive`.
     public var archivedAt: Date?
     /// Its conversation's background. Nil from a Hub that does not keep backgrounds.
@@ -1590,7 +1594,7 @@ public struct LinkBot: Codable, Equatable, Identifiable, Sendable {
                 readUpTo: Date? = nil, status: String? = nil, archivedAt: Date? = nil, background: LinkBackground? = nil,
                 sharedWith: [UUID] = [], owner: String? = nil, canCall: Bool = false, pinnedAt: Date? = nil, pause: LinkBotPause? = nil,
                 suspendedUntil: Date? = nil, tasks: [LinkTask] = [], approvals: [LinkApproval] = [],
-                approvalGrants: [LinkApprovalGrant]? = nil) {
+                approvalGrants: [LinkApprovalGrant]? = nil, statusSetAt: Date? = nil, statusStaleAt: Date? = nil) {
         self.id = id
         self.conversationID = conversationID
         self.draft = draft
@@ -1609,10 +1613,12 @@ public struct LinkBot: Codable, Equatable, Identifiable, Sendable {
         self.tasks = tasks
         self.approvals = approvals
         self.approvalGrants = approvalGrants
+        self.statusSetAt = statusSetAt
+        self.statusStaleAt = statusStaleAt
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, conversationID, draft, createdAt, phase, readUpTo, status, archivedAt, background, sharedWith, owner, canCall, pinnedAt, pause,
+        case id, conversationID, draft, createdAt, phase, readUpTo, status, statusSetAt, statusStaleAt, archivedAt, background, sharedWith, owner, canCall, pinnedAt, pause,
              suspendedUntil, tasks, approvals, approvalGrants
     }
 
@@ -1625,6 +1631,8 @@ public struct LinkBot: Codable, Equatable, Identifiable, Sendable {
         phase = try c.decodeIfPresent(String.self, forKey: .phase).flatMap(LinkBotPhase.init(rawValue:))
         readUpTo = try c.decodeIfPresent(Date.self, forKey: .readUpTo)
         status = try c.decodeIfPresent(String.self, forKey: .status)
+        statusSetAt = try c.decodeIfPresent(Date.self, forKey: .statusSetAt)
+        statusStaleAt = try c.decodeIfPresent(Date.self, forKey: .statusStaleAt)
         archivedAt = try c.decodeIfPresent(Date.self, forKey: .archivedAt)
         background = try c.decodeIfPresent(LinkBackground.self, forKey: .background)
         sharedWith = try c.decodeIfPresent([UUID].self, forKey: .sharedWith) ?? []
@@ -1637,6 +1645,9 @@ public struct LinkBot: Codable, Equatable, Identifiable, Sendable {
         approvals = try c.decode(.approvals, or: [])
         approvalGrants = try c.decodeIfPresent([LinkApprovalGrant].self, forKey: .approvalGrants)
     }
+
+    /// Whether its status is so old that it may no longer hold.
+    public func isStatusStale(at now: Date = Date()) -> Bool { statusStaleAt.map { now > $0 } ?? false }
 
     /// Whether it waits for someone to unsuspend it, rather than for a time: suspended until
     /// `LinkSuspensionChoice.indefinitely`, the distant future. As `AgentRecord.isSuspendedIndefinitely` in NoodleCore,

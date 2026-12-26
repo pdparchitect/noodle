@@ -317,17 +317,22 @@ import XCTest
         XCTAssertNil(mirror.phase(ofAgent: UUID()), "a bot not on the Hub had a phase")
     }
 
-    /// A bot on the Hub shows here the status it set there.
+    /// A bot on the Hub shows here the status it set there, and when, also when it sets the same one again.
     func testABotShowsItsStatusFromTheHub() async throws {
         let f = try await fixture()
         let mirror = f.mirror()
         let remote = try f.hub.bots.create(LinkBotDraft(name: "Jeeves", provider: "claude-code"), for: f.ada)
-        _ = try f.hub.repository.setAgentStatus("Polishing silver", agentID: remote.id)
-        await mirror.sync()
-        XCTAssertEqual(try f.local.loadAgents().first?.status, "Polishing silver")
+        for time in [1_700_000_000, 1_700_000_600] {
+            let setAt = Date(timeIntervalSince1970: TimeInterval(time))
+            _ = try f.hub.repository.setAgentStatus("Polishing silver", agentID: remote.id, setAt: setAt)
+            await mirror.sync()
+            XCTAssertEqual(try f.local.loadAgents().first?.status, "Polishing silver")
+            XCTAssertEqual(try f.local.loadAgents().first?.statusSetAt, setAt)
+        }
         _ = try f.hub.repository.setAgentStatus(nil, agentID: remote.id)
         await mirror.sync()
         XCTAssertNil(try f.local.loadAgents().first?.status)
+        XCTAssertNil(try f.local.loadAgents().first?.statusSetAt)
     }
 
     /// A bot on the Hub shows here the tasks it keeps there, and writing from one carries it back.
