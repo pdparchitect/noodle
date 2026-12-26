@@ -55,7 +55,8 @@ Where the code goes:
   hosts build on it, and it pins the same Containerization (a fork until #397 is done).
 - `Sources/ComputerEngine`: the Mac's kinds (Virtualization, Containerization, Local Mac) and its
   provider. It stays Mac-only.
-- `Linux/`: `ncomputerd`, its kinds, `ncomputerctl`, and Linux's `ncomputer`. Linux only.
+- `Server/Computer` (outside this folder, as it is Noodle Server's): `ncomputerd`, its kinds, `ncomputerctl`, and
+  Linux's `ncomputer`. Linux only for now.
 
 The sharing is staged, so the Mac app's core changes only when someone can check it by hand.
 

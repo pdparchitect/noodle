@@ -1029,6 +1029,8 @@ class PathScopeTests(unittest.TestCase):
             (['scripts/package-windows-release.ps1'], ['checks', 'windows']),
             (['scripts/test-windows.ps1'], ['checks', 'windows']),
             (['Server/Sources/NoodleServer/Server.swift'], ['checks', 'server', 'server-linux', 'server-windows', 'windows']),
+            # ncomputerd is a package of its own inside Server's folder: only the Linux suite builds it.
+            (['Server/Computer/Sources/NComputerKit/QEMUWindows.swift'], ['checks', 'server-linux']),
             (['scripts/windows-common.ps1'], ['checks', 'terminal-windows', 'server-windows', 'windows']),
             # The Omarchy plugin is QML and JavaScript that no Swift package builds; its own suite tests it.
             (['Omarchy/noodle/Panel.qml', 'Omarchy/Tests/model.test.mjs', 'Omarchy/VERSION'], ['checks', 'omarchy']),

@@ -15,7 +15,7 @@ public struct WindowsFirmware: Equatable, Sendable {
     ].map { (URL(fileURLWithPath: $0.0), URL(fileURLWithPath: $0.1)) }
 
     /// The copy in ncomputerd's `Firmware` folder, `QEMU_EFI.fd` and `QEMU_VARS.fd`, built to run Windows larger
-    /// (Computer/Linux/Firmware), else the firmware an installed package has; nil when neither is there.
+    /// (Server/Computer/Firmware), else the firmware an installed package has; nil when neither is there.
     public static func find(data: URL, installed: [(code: URL, variables: URL)] = installed) -> WindowsFirmware? {
         let own = data.appendingPathComponent("Firmware", isDirectory: true)
         for pair in [(own.appendingPathComponent("QEMU_EFI.fd"), own.appendingPathComponent("QEMU_VARS.fd"))] + installed

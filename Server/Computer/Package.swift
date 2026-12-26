@@ -1,20 +1,20 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
-// Noodle Computer on Linux: ncomputerd, the service that runs computers and serves them over the Bridge protocol, and
+// Noodle Server Computer: ncomputerd, the service that runs computers and serves them over the Bridge protocol, and
 // ncomputerctl, which adds, lists and removes them. NComputerKit is their logic, tested on Linux.
 let package = Package(
-    name: "ComputerLinux",
+    name: "ServerComputer",
     products: [
         .executable(name: "ncomputerd", targets: ["ncomputerd"]),
         .executable(name: "ncomputerctl", targets: ["ncomputerctl"]),
         .executable(name: "ncomputer", targets: ["ncomputer"]),
     ],
     dependencies: [
-        .package(path: "../Core"),
+        .package(path: "../../Computer/Core"),
         // Linux computers' images, disks and shells, as the Mac makes them.
-        .package(path: "../Containers"),
-        .package(path: "../Bridge"),
+        .package(path: "../../Computer/Containers"),
+        .package(path: "../../Computer/Bridge"),
         .package(path: "../../Shared/ExternalTools"),
         .package(path: "../../Shared/TrustedFiles"),
         // What the command lines print for scripts with --json, as every Noodle command line does.

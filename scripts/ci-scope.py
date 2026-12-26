@@ -41,7 +41,7 @@ SUITES = {
     # Noodle Server, on macOS and on Linux with the Hub engine and the wire it builds on there, and on Linux the
     # computer packages ncomputerd shares with Noodle Computer.
     "server": (["Server"], []),
-    "server-linux": (["", "Shared/HubLink", "Shared/Surface", "Server", "Computer/Bridge", "Computer/Core", "Computer/Containers", "Computer/Linux"], []),
+    "server-linux": (["", "Shared/HubLink", "Shared/Surface", "Server", "Computer/Bridge", "Computer/Core", "Computer/Containers", "Server/Computer"], []),
     # Noodle Server on Windows, with the POSIX calls it makes there and the Hub link over msquic.
     "server-windows": (["", "Shared/HubLink", "Shared/Surface", "Shared/WindowsPOSIX", "Server"],
                        ["scripts/test-server-windows.ps1", "scripts/install-swift-windows.ps1", "scripts/fetch-msquic-windows.ps1",
@@ -140,7 +140,10 @@ def affected(paths, nodes=None):
             return list(EVERYTHING)
         if any(path.startswith(prefix) for prefix in SEPARATE):
             continue
+        # The innermost package owns a file: one inside another's folder, as Server/Computer is in Server's, is
+        # its own and not built by the outer one.
         owners = {node for node in nodes if node and inside(path, node)}
+        owners = {max(owners, key=len)} if owners else owners
         if not owners:
             if not any(path == prefix or path.startswith(prefix) for prefix in ROOT_FILES):
                 return list(EVERYTHING)
