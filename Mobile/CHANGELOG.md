@@ -9,10 +9,11 @@
 ### Fixed
 
 - A comment on a message quotes it as it reads, as on the Mac, with bold and links shown as in the message, instead of with its Markdown, such as `**`. The comment in the conversation and what the bot gets are clean too.
+- A comment in a conversation shows the message it quotes in normal type instead of as code, and both the quote and your own words with their bold and links. Comments already sent show this way too.
 
 ### What to Test
 
-- Hold a message that has bold text or a link and tap Comment…: the quote above the field looks like the message, with no `**`. Save it and send: the comment in the conversation shows the same words, here and on the Mac. Comment on some code in a patch: its lines still show as code.
+- Hold a message that has bold text or a link and tap Comment…: the quote above the field looks like the message, with no `**`. Save it and send: the comment in the conversation shows the same words in normal type, here and on the Mac. A comment you sent before this update shows no `**` either. Comment on some code in a patch: its lines still show as code.
 - In a group, tap the picture of a bot that has a status, on a Hub with this update: its profile shows under the status how long ago it was set, such as “2 hr. ago”. A status older than the Hub’s heartbeat, 30 minutes unless you changed it, is dimmed. On an older Hub the status shows with no time.
 
 ## [0.67.0] - 2026-12-26

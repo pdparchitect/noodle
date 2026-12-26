@@ -290,12 +290,12 @@ struct AttachmentInlinePreview: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             }
             // A capture around a field marks it and quotes its text too.
-            if let quote = note.quote {
+            if let quote = note.shownQuote {
                 Text(quote).font(.callout).foregroundStyle(.secondary).lineLimit(3)
                     .padding(.leading, 9)
                     .overlay(alignment: .leading) { Rectangle().fill(.orange.opacity(0.6)).frame(width: 2) }
             }
-            Text(note.comment).font(.callout).lineLimit(4)
+            Text(note.shownComment).font(.callout).lineLimit(4)
         }
         .padding(14).frame(idealWidth: 280, maxWidth: 280, alignment: .leading)
         .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 13))
