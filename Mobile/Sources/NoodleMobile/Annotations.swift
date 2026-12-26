@@ -587,6 +587,14 @@ struct AnnotationDraftChip: View {
     }
 }
 
+extension LinkAnnotation {
+    /// The quote as it shows: a message's as its bubble draws it, since a comment may carry its Markdown, and a file's text
+    /// as it is.
+    @MainActor var shownQuote: AttributedString? {
+        quote.map { sourceMessageID == nil ? AttributedString($0) : MessageRendering.markdown($0, onTint: false, foreground: .secondary) }
+    }
+}
+
 /// A note in the conversation, as the Mac shows one: the part marked or the text quoted, the comment,
 /// and the file it is about.
 struct AnnotationCard: View {
@@ -607,13 +615,14 @@ struct AnnotationCard: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
-            if let quote = note.quote {
-                Text(quote).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).lineLimit(5)
+            if let quote = note.shownQuote {
+                Text(quote).font(note.sourceMessageID == nil ? .system(.caption, design: .monospaced) : .footnote)
+                    .foregroundStyle(.secondary).lineLimit(5).allowsHitTesting(false)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.leading, 10)
                     .overlay(alignment: .leading) { Capsule().fill(.orange).frame(width: 3) }
             }
-            Text(note.comment).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+            Text(MessageRendering.markdown(note.comment, onTint: false, foreground: .primary)).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
             Text(note.sourceFilename).font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
         }
         .padding(12)

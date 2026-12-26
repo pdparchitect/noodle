@@ -199,6 +199,20 @@ import UIKit
         #expect(shown.runs.first?.inlinePresentationIntent == .stronglyEmphasized)
     }
 
+    /// A note in the conversation draws a quoted message as its bubble does, also one that carries its Markdown, as
+    /// comments sent before this did. Text quoted from a file is shown as it is.
+    @Test func aNoteDrawsAQuotedMessageAndLeavesAFilesText() throws {
+        func note(message: UUID?) -> LinkAnnotation {
+            LinkAnnotation(version: 2, sourceAttachmentID: UUID(), sourceFilename: "a", sourceMessageID: message,
+                           quote: "**#669 is ready**", comment: "Merged")
+        }
+        let message = try #require(note(message: UUID()).shownQuote)
+        #expect(String(message.characters) == "#669 is ready")
+        #expect(message.runs.first?.inlinePresentationIntent == .stronglyEmphasized)
+        let file = try #require(note(message: nil).shownQuote)
+        #expect(String(file.characters) == "**#669 is ready**")
+    }
+
     /// The sheet says which lines a quote is from.
     @Test func quotesSayWhichLinesTheyAreFrom() {
         #expect(AnnotationNotes.linesCaption("Recording.swift", new: [12, 13, 14, 15]) == "Recording.swift · lines 12–15")

@@ -144,7 +144,7 @@ struct AnnotationPreviewContent: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let quote = note.quote {
+                } else if let quote = note.shownQuote {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
                             Text("Selected text").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
@@ -163,7 +163,7 @@ struct AnnotationPreviewContent: View {
                             commentHeader(wholeAttachment: true)
                             if isEditing && editingAllowed { commentEditor }
                             else {
-                                Text(note.comment).font(.system(size: 16)).lineSpacing(5)
+                                Text(note.shownComment).font(.system(size: 16)).lineSpacing(5)
                                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                             }
                         }
@@ -177,7 +177,7 @@ struct AnnotationPreviewContent: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 6) {
                             // A capture around a field marks it above and quotes its text here.
-                            if note.region != nil, let quote = note.quote {
+                            if note.region != nil, let quote = note.shownQuote {
                                 Text(quote).font(.system(size: 14)).lineSpacing(3).foregroundStyle(.secondary)
                                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                                     .padding(.leading, 12)
@@ -187,7 +187,7 @@ struct AnnotationPreviewContent: View {
                             commentHeader()
                             if isEditing && editingAllowed { commentEditor }
                             else {
-                                Text(note.comment).font(.system(size: 14)).lineSpacing(3)
+                                Text(note.shownComment).font(.system(size: 14)).lineSpacing(3)
                                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                             }
                         }
@@ -252,3 +252,14 @@ struct AnnotationPreviewContent: View {
 
 /// Uses the same native HUD material and compact chrome as Noodle's other
 /// preview panels. The header is draggable; feedback stays outside the image.
+
+extension AttachmentAnnotation {
+    /// The quote as it shows: a message's with its Markdown drawn, since a comment made on a phone may carry it, and a file's
+    /// text as it is.
+    var shownQuote: AttributedString? {
+        quote.map { sourceMessageID == nil ? AttributedString($0) : MessageMarkdownCache.render($0) }
+    }
+
+    /// The comment as a message would show it.
+    var shownComment: AttributedString { MessageMarkdownCache.render(comment) }
+}
