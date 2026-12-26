@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Search existing issues before opening a new report. Remove credentials and personal data from logs and screenshots.
+        Search existing issues before opening a new report. We don't accept external pull requests; when your issue leads to a fix, we credit you as a co-author. Remove credentials and personal data from logs and screenshots.
   - type: dropdown
     id: area
     attributes:

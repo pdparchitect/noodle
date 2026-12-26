@@ -1,8 +1,10 @@
 # Contributing
 
-Bug fixes and features are welcome. Rook is incubating inside the
-[Noodle repository](https://github.com/pdparchitect/noodle), so report issues and open pull
-requests there, and follow its [Code of Conduct](../../CODE_OF_CONDUCT.md).
+Bug reports and ideas are welcome as issues. Rook is incubating inside the
+[Noodle repository](https://github.com/pdparchitect/noodle), so open them there, and follow its
+[Code of Conduct](../../CODE_OF_CONDUCT.md). For practical reasons we don't accept external pull
+requests, and any that are opened will be closed. When your issue leads to a change, we add you as
+a co-author of the commit; see [how you are credited](../../CONTRIBUTING.md#how-you-are-credited).
 
 ## Report an issue
 
@@ -34,6 +36,8 @@ timeline.
 
 ## Make a change
 
+These steps are for maintainers.
+
 1. Read the [project instructions](AGENTS.md).
 2. Keep the change focused and run the relevant checks.
 3. For user-visible changes, add a concise **Unreleased** note to the [changelog](CHANGELOG.md).
@@ -41,5 +45,5 @@ timeline.
 
 ## License
 
-By contributing, you agree that your contribution is licensed under the
-[PolyForm Noncommercial License 1.0.0](LICENSE.md), as the rest of Rook is.
+By contributing, including code or text you put in an issue, you agree that your contribution is
+licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE.md), as the rest of Rook is.

@@ -1,3 +1,7 @@
+<!-- For maintainers only. We don't accept external pull requests, and any that are opened will be closed.
+Please open an issue instead: https://github.com/pdparchitect/noodle/issues/new/choose
+We credit you as a co-author when it leads to a change. -->
+
 ## Summary
 
 <!-- What problem does this solve, and what changes for users? Link the related issue, if any. -->

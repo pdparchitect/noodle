@@ -1,6 +1,9 @@
 # Contributing
 
-Bug fixes, documentation improvements, and features are welcome.
+The best way to contribute to Noodle is to open an issue. Bug reports, ideas and
+documentation improvements are all welcome. For practical reasons we don't accept
+external pull requests, and any that are opened will be closed. We make the changes
+ourselves and credit you for your part in them.
 Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Report an issue
@@ -15,7 +18,16 @@ requests should explain the problem and desired outcome, with current screenshot
 and proposed mockups where relevant. Remove credentials and personal data from
 logs and screenshots.
 
-For substantial changes, open an issue first to discuss the approach.
+If you already know the cause or have a fix in mind, describe it in the issue. A
+short code snippet or a link to a branch in your fork helps too.
+
+## How you are credited
+
+When your issue leads to a change, we add you as a co-author of the commit with a
+`Co-authored-by` line linked to your GitHub account. Once the commit is on the main
+branch, GitHub counts it as your contribution and can list you among the repository's
+contributors. We use your GitHub no-reply address, so your email stays private. If you
+would rather not be credited, say so in the issue.
 
 ## Where help is most valuable
 
@@ -24,18 +36,10 @@ For substantial changes, open an issue first to discuss the approach.
 - Animated avatars.
 - Bug fixes and performance.
 
-## Make a change
-
-1. Fork the repository and create a branch.
-2. Read the [project instructions](AGENTS.md).
-3. Keep the change focused and run the relevant checks. Keep documentation short and practical.
-4. For user-visible changes, add a concise **Unreleased** note to the appropriate changelog: [Noodle](CHANGELOG.md), [Computer](Computer/CHANGELOG.md), or [images](Computer/Images/CHANGELOG.md).
-5. Open a pull request explaining the problem, the change, and how you verified it. Link the related issue, if any, and follow the visual review requirements below.
-
 ## Visual changes
 
-Pull requests that change the interface must include **before and after
-screenshots** in the PR description before they are ready for review. This
+This section is for maintainers. Pull requests that change the interface must
+include **before and after screenshots** in the PR description before they are ready for review. This
 includes layout, spacing, typography, colors, icons, and new screens in Noodle,
 its companion apps, or the website.
 
@@ -57,7 +61,8 @@ See [releases](docs/releases.md) for versioning and publishing.
 
 ## License
 
-Noodle is released under the [Functional Source License](LICENSE). By contributing, you agree that
-your contribution is licensed under the Apache License 2.0, so it can be released with Noodle under
-its current and future licences. `Enterprise/` and `Incubator/` have their own contribution terms;
+Noodle is released under the [Functional Source License](LICENSE). By contributing, including
+code or text you put in an issue, you agree that your contribution is licensed under the Apache
+License 2.0, so it can be released with Noodle under its current and future licences.
+`Enterprise/` and `Incubator/` have their own contribution terms;
 see [ENTERPRISE.md](ENTERPRISE.md) and each tool's CONTRIBUTING.md.

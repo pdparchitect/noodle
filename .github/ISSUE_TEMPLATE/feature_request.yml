@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Search existing issues first. Discuss substantial changes here before starting a pull request.
+        Search existing issues first. We don't accept external pull requests; when your issue leads to a change, we credit you as a co-author.
   - type: dropdown
     id: area
     attributes:
@@ -48,5 +48,5 @@ body:
     attributes:
       label: Visual context
       description: |
-        For interface proposals, attach a screenshot of the current experience and any proposed mockup or sketch you have. Label mockups as proposals; an implemented after screenshot is only required with a visual pull request. For a new screen, describe the existing workflow it would replace or extend.
+        For interface proposals, attach a screenshot of the current experience and any proposed mockup or sketch you have. Label mockups as proposals. For a new screen, describe the existing workflow it would replace or extend.
         Drag images into this field. Remove credentials and personal data.
