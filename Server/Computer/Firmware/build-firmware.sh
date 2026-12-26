@@ -3,10 +3,12 @@
 # as Windows 11 needs, and our patch letting its framebuffer (ramfb) start at 1280x800 or the computer's preferred size.
 # Usage: build-firmware.sh OUTPUT_FOLDER [WORK_FOLDER]. Needs git, gcc, make, python3, uuid headers and iasl (acpica).
 # Writes QEMU_EFI.fd and QEMU_VARS.fd, padded to the 64 MB QEMU's virt machine takes, and SHA256SUMS.
-# Not ready (#431): what it builds stops at start with a "Synchronous Exception" under KVM when the machine has a TPM,
-# as every Windows computer does, so Windows never boots on it. Do not put it in ncomputerd's Firmware folder.
+# Not edk2-stable202611: it stopped mapping the TPM before the TPM's early driver reads it, which faults at start on a
+# machine with a TPM, as every Windows computer has (#431). edk2 fixed it after that release (18200168f3); move past
+# 202608 once a release has the fix.
 set -euo pipefail
-release=edk2-stable202611
+release=edk2-stable202608
+commit=2970e5699ba6267f3384ffab20f96647578aebc8
 here=$(cd "$(dirname "$0")" && pwd)
 output=$(mkdir -p "$1" && cd "$1" && pwd)
 work=${2:-$(mktemp -d)}
@@ -16,6 +18,7 @@ if [ ! -d "$work/edk2" ]; then
     git clone -q --depth 1 --branch "$release" https://github.com/tianocore/edk2.git "$work/edk2"
     git -C "$work/edk2" submodule update -q --init --depth 1
 fi
+[ "$(git -C "$work/edk2" rev-parse HEAD)" = "$commit" ] || { echo "build-firmware.sh: $release is not $commit" >&2; exit 1; }
 cd "$work/edk2"
 git checkout -q -- OvmfPkg/QemuRamfbDxe
 git apply "$here/edk2-ramfb-resolution.patch"

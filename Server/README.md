@@ -511,12 +511,11 @@ from Noodle and give them to their bots, as with Noodle Computer on a Mac. Windo
 computers need an Arm machine with KVM for now; on x86_64 it runs the computers you add, such as
 one you reach over SSH.
 
-These steps are for Ubuntu 24.04; elsewhere, install the same packages. Install what Windows and
-Linux computers run on:
+It brings what its computers run on. These steps are for Ubuntu 24.04; elsewhere, install the same
+packages. Install the few things it uses from the system:
 
 ```
-sudo apt install curl libcurl4t64 libxml2 bzip2 e2fsprogs qemu-system-arm qemu-utils qemu-efi-aarch64 \
-    swtpm xorriso wimtools libarchive-tools cloud-hypervisor
+sudo apt install curl libcurl4t64 libxml2 bzip2 e2fsprogs xorriso wimtools libarchive-tools
 ```
 
 Give it an account of its own and put it in place:

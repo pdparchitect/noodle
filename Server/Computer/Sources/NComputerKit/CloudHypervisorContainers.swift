@@ -42,11 +42,18 @@ enum ContainerTools {
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Cloud Hypervisor: beside ncomputerd, in its data folder, or installed.
+    /// What Noodle Server Computer brings to run computers on, QEMU, swtpm, Cloud Hypervisor and the firmware, in
+    /// `runtime` beside ncomputerd (Server/Computer/Runtime).
+    static func runtime(beside program: URL) -> URL {
+        program.deletingLastPathComponent().appendingPathComponent("runtime", isDirectory: true)
+    }
+
+    /// Cloud Hypervisor: the one ncomputerd brings, beside ncomputerd, in its data folder, or installed.
     static func hypervisor(beside program: URL, data: URL) -> URL? {
         let folder = program.deletingLastPathComponent()
         let path = (ProcessInfo.processInfo.environment["PATH"] ?? "/usr/local/bin:/usr/bin").split(separator: ":").map { URL(fileURLWithPath: String($0)) }
-        let candidates = [folder, folder.appendingPathComponent("../share/ncomputerd"), data.appendingPathComponent("Runtime")] + path
+        let candidates = [runtime(beside: program).appendingPathComponent("bin"), folder, folder.appendingPathComponent("../share/ncomputerd"),
+                          data.appendingPathComponent("Runtime")] + path
         return candidates.map { $0.appendingPathComponent("cloud-hypervisor") }.first { FileManager.default.isExecutableFile(atPath: $0.path) }
     }
 

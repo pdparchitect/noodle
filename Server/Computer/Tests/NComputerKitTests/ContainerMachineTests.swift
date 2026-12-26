@@ -43,6 +43,23 @@ final class ContainerMachineTests: XCTestCase {
                        own.appendingPathComponent("vmlinux-arm64").path)
     }
 
+    /// Cloud Hypervisor comes from runtime/ beside ncomputerd when Noodle Server Computer brings it, before one beside
+    /// ncomputerd or installed.
+    func testCloudHypervisorComesFromTheRuntimeNcomputerdBrings() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("ncomputerd"), bin = folder.appendingPathComponent("runtime/bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        for hypervisor in [folder.appendingPathComponent("cloud-hypervisor"), bin.appendingPathComponent("cloud-hypervisor")] {
+            try Data("#!/bin/sh\n".utf8).write(to: hypervisor)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hypervisor.path)
+        }
+        let program = folder.appendingPathComponent("ncomputerd")
+        XCTAssertEqual(ContainerTools.runtime(beside: program), folder.appendingPathComponent("runtime"))
+        XCTAssertEqual(ContainerTools.hypervisor(beside: program, data: root.appendingPathComponent("data")),
+                       bin.appendingPathComponent("cloud-hypervisor"))
+    }
+
     /// Each running computer has its own address on the computers' bridge, behind the bridge's own, and its own TAP
     /// device, named so ncomputerd knows its own after a restart.
     func testEachRunningComputerHasItsOwnAddressAndTAP() throws {

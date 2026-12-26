@@ -447,8 +447,10 @@ class WorkflowTests(unittest.TestCase):
         builders = {'macos': 'package-server-macos-release.sh', 'linux': 'package-server-release.sh',
                     'windows': 'package-server-windows-release.ps1'}
         # Noodle Server Computer, ncomputerd's own archive, for each Linux processor, packed beside noodled's.
+        # Each with the source of what it carries, beside it.
         for processor in ['arm64', 'x86_64']:
             self.assertIn(f'Noodle-Server-Computer-linux-{processor}.tar.gz', published)
+            self.assertIn(f'Noodle-Server-Computer-linux-{processor}-sources.tar.gz', published)
         for archive in set(published):
             platform = archive.removeprefix('Noodle-Server-').split('-')[0]
             builder = {'Computer': 'package-server-computer-release.sh'}.get(platform) or builders[platform]

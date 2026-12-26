@@ -175,6 +175,58 @@ final class WindowsMachineTests: XCTestCase {
                        own.appendingPathComponent("QEMU_EFI.fd"), "Its own, built to run Windows larger, before a package's")
     }
 
+    /// The firmware Noodle Server Computer brings, in runtime/ beside ncomputerd, comes before a package's; a copy in
+    /// ncomputerd's own folder still comes first.
+    func testTheFirmwareNcomputerdBringsComesBeforeAPackages() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let data = root.appendingPathComponent("data"), runtime = root.appendingPathComponent("ncomputerd/runtime")
+        let system = root.appendingPathComponent("edk2"), brought = runtime.appendingPathComponent("firmware")
+        for folder in [system, brought] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            for name in ["QEMU_EFI.fd", "QEMU_VARS.fd"] { try Data([1]).write(to: folder.appendingPathComponent(name)) }
+        }
+        let installed = [(system.appendingPathComponent("QEMU_EFI.fd"), system.appendingPathComponent("QEMU_VARS.fd"))]
+        XCTAssertEqual(WindowsFirmware.find(data: data, runtime: runtime, installed: installed)?.code, brought.appendingPathComponent("QEMU_EFI.fd"))
+        XCTAssertEqual(WindowsFirmware.find(data: data, runtime: runtime, installed: installed)?.variables, brought.appendingPathComponent("QEMU_VARS.fd"))
+
+        let own = data.appendingPathComponent("Firmware")
+        try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
+        for name in ["QEMU_EFI.fd", "QEMU_VARS.fd"] { try Data([2]).write(to: own.appendingPathComponent(name)) }
+        XCTAssertEqual(WindowsFirmware.find(data: data, runtime: runtime, installed: installed)?.code, own.appendingPathComponent("QEMU_EFI.fd"))
+    }
+
+    /// QEMU, qemu-img and swtpm come from runtime/ beside ncomputerd when Noodle Server Computer brings them, before
+    /// any the system has.
+    @MainActor func testQEMUComesFromTheRuntimeNcomputerdBrings() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let runtime = root.appendingPathComponent("runtime"), bin = runtime.appendingPathComponent("bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let qemu = bin.appendingPathComponent("qemu-img")
+        XCTAssertNotEqual(QEMUWindows.program("qemu-img", runtime: runtime), qemu.path)
+        try Data("#!/bin/sh\n".utf8).write(to: qemu)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: qemu.path)
+        XCTAssertEqual(QEMUWindows.program("qemu-img", runtime: runtime), qemu.path)
+        let shell = try XCTUnwrap(QEMUWindows.program("sh", runtime: runtime))
+        XCTAssertFalse(shell.hasPrefix(runtime.path), "What it does not bring is the system's")
+    }
+
+    /// QEMU kept to the performance cores is still the QEMU ncomputerd brings: taskset is given its path, not its name
+    /// for taskset to look up on its own.
+    @MainActor func testQEMUKeptToTheFastCoresIsTheOneNcomputerdBrings() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let runtime = root.appendingPathComponent("runtime"), bin = runtime.appendingPathComponent("bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let qemu = bin.appendingPathComponent("qemu-system-aarch64")
+        try Data("#!/bin/sh\n".utf8).write(to: qemu)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: qemu.path)
+        XCTAssertEqual(QEMUWindows.qemuCommand(["-name", "w"], cores: [2, 3], runtime: runtime), ["taskset", "-c", "2,3", qemu.path, "-name", "w"])
+        XCTAssertEqual(QEMUWindows.qemuCommand(["-name", "w"], cores: nil, runtime: runtime), ["qemu-system-aarch64", "-name", "w"],
+                       "Started directly, it is looked up as every program is")
+    }
+
     /// A computer remembers the firmware it last ran on; one moving to another, or never remembered, has Windows'
     /// display layout cleared once, so its desktop fills the new firmware's screen.
     func testMovingToOtherFirmwareClearsWindowsDisplayLayoutOnce() throws {

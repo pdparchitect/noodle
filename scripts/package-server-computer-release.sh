@@ -32,6 +32,9 @@ for program in "${programs[@]}"; do
     install -m 755 "$computer_bin/$program" "$computer/$program"
     strip "$computer/$program"
 done
+# What they read beside themselves, as SwiftPM leaves each module's resources: the Linux computers' images and Windows'
+# time zones among them.
+cp -R "$computer_bin"/*.bundle "$computer/"
 paths() { ldd "$@" | awk '$2 == "=>" && $3 ~ /^\// { print $3 }' | sort -u; }
 systems="$(paths "${programs[@]/#/$computer/}" | grep -E '/lib(curl|xml2)\.so')"
 [[ -n "$systems" ]] || { echo "ncomputerd no longer links curl and libxml2: check what it needs from the system." >&2; exit 1; }
@@ -51,8 +54,10 @@ done
 install -m 644 "$root/Computer/Resources/Windows/guest/"* "$computer/windows-guest/"
 install -m 644 "$root/Server/Computer/ncomputerd.service" "$root/Server/Computer/ncomputerd.yaml" \
     "$root/Server/Computer/NOTICE.md" "$root/Server/README.md" "$computer/"
-# Linux computers boot Noodle Computer's own kernel, pinned in ncomputerd; there is one for arm64 only.
+# Linux computers boot Noodle Computer's own kernel, pinned in ncomputerd; there is one for arm64 only. What computers
+# run on, QEMU, swtpm, Cloud Hypervisor and the firmware, is Arm's alone too for now.
 if [[ "$arch" == arm64 ]]; then
+    "$root/Server/Computer/Runtime/build-runtime.sh" "$computer/runtime" "$root/.build/server-computer-runtime"
     kernel="$root/Computer/Resources/Runtime/vmlinux-arm64"
     pinned="$(grep -o 'pinnedKernel = "[0-9a-f]*"' "$root/Server/Computer/Sources/NComputerKit/CloudHypervisorContainers.swift" | grep -o '[0-9a-f]\{64\}')"
     echo "$pinned  $kernel" | sha256sum -c
@@ -64,3 +69,20 @@ computer_archive="Noodle-Server-Computer-linux-$arch.tar.gz"
 tar -C "$stage" --owner=0 --group=0 --numeric-owner -czf "$out/$computer_archive" ncomputerd
 (cd "$out" && sha256sum "$computer_archive" > "$computer_archive.sha256")
 echo "Packed $out/$computer_archive"
+
+# The source of everything it carries that others wrote, beside it, as QEMU's GPL and the LGPL of libraries such as
+# glib ask: the QEMU release its runtime is built from, and each library's Ubuntu source package. What the runtime
+# builds from a pinned tag, and Cloud Hypervisor's own release, are named in Server/Computer/Runtime.
+sources="$stage/ncomputerd-sources"
+mkdir -p "$sources"
+cp "$root"/.build/server-computer-runtime/qemu-*.tar.xz "$sources/" 2>/dev/null || [[ "$arch" != arm64 ]]
+for library in "$computer"/lib/* "$computer"/runtime/lib/*; do
+    [[ -e "$library" ]] || continue
+    package="$(dpkg-query -S "*/$(basename "$library")" 2>/dev/null | sed -n '1s/:.*//p')"
+    [[ -n "$package" ]] || continue
+    dpkg-query -W -f='${source:Package}=${source:Version}\n' "$package"
+done | sort -u | (cd "$sources" && xargs -r apt-get source --download-only -qq)
+sources_archive="Noodle-Server-Computer-linux-$arch-sources.tar.gz"
+tar -C "$stage" --owner=0 --group=0 --numeric-owner -czf "$out/$sources_archive" ncomputerd-sources
+(cd "$out" && sha256sum "$sources_archive" > "$sources_archive.sha256")
+echo "Packed $out/$sources_archive"

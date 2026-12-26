@@ -14,11 +14,13 @@ public struct WindowsFirmware: Equatable, Sendable {
         ("/usr/share/qemu/edk2-aarch64-code.fd", "/usr/share/qemu/edk2-arm-vars.fd"),
     ].map { (URL(fileURLWithPath: $0.0), URL(fileURLWithPath: $0.1)) }
 
-    /// The copy in ncomputerd's `Firmware` folder, `QEMU_EFI.fd` and `QEMU_VARS.fd`, built to run Windows larger
-    /// (Server/Computer/Firmware), else the firmware an installed package has; nil when neither is there.
-    public static func find(data: URL, installed: [(code: URL, variables: URL)] = installed) -> WindowsFirmware? {
-        let own = data.appendingPathComponent("Firmware", isDirectory: true)
-        for pair in [(own.appendingPathComponent("QEMU_EFI.fd"), own.appendingPathComponent("QEMU_VARS.fd"))] + installed
+    /// `QEMU_EFI.fd` and `QEMU_VARS.fd`: a copy in ncomputerd's `Firmware` folder, else the one ncomputerd brings, built
+    /// to run Windows larger (Server/Computer/Firmware), else the firmware an installed package has; nil when none is.
+    public static func find(data: URL, runtime: URL? = nil, installed: [(code: URL, variables: URL)] = installed) -> WindowsFirmware? {
+        let runtime = runtime ?? ContainerTools.runtime(beside: ContainerTools.program)
+        let own = data.appendingPathComponent("Firmware", isDirectory: true), brought = runtime.appendingPathComponent("firmware", isDirectory: true)
+        for pair in [(own.appendingPathComponent("QEMU_EFI.fd"), own.appendingPathComponent("QEMU_VARS.fd")),
+                     (brought.appendingPathComponent("QEMU_EFI.fd"), brought.appendingPathComponent("QEMU_VARS.fd"))] + installed
             where FileManager.default.isReadableFile(atPath: pair.code.path) && FileManager.default.isReadableFile(atPath: pair.variables.path) {
             return WindowsFirmware(code: pair.code, variables: pair.variables)
         }

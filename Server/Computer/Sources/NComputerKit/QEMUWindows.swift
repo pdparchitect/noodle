@@ -303,11 +303,17 @@ import Glibc
         guard !isRunning(in: machine.folder) else { throw ComputerError("This computer is running already.") }
         for stale in [machine.monitor, machine.tpmSocket, machine.agentSocket] { try? FileManager.default.removeItem(at: stale) }
         try await Self.startInBackground("swtpm", machine.tpmArguments, log: machine.run.appendingPathComponent("swtpm.log"))
-        var command = ["qemu-system-aarch64"] + machine.arguments(installing: installing, stopAtRestart: stopAtRestart, display: display)
-        if let cores = PerformanceCores.onThisMachine(), Self.program("taskset") != nil {
-            command = ["taskset", "-c", cores.map(String.init).joined(separator: ",")] + command
-        }
+        let cores = Self.program("taskset") != nil ? PerformanceCores.onThisMachine() : nil
+        let command = Self.qemuCommand(machine.arguments(installing: installing, stopAtRestart: stopAtRestart, display: display), cores: cores)
         try await Self.startInBackground(command[0], Array(command.dropFirst()), log: machine.run.appendingPathComponent("qemu.log"))
+    }
+
+    /// QEMU with `arguments`, kept to `cores` through taskset when there are any. taskset is given QEMU's path, the one
+    /// ncomputerd brings or else the system's, as it would otherwise find the system's alone.
+    static func qemuCommand(_ arguments: [String], cores: [Int]?,
+                            runtime: URL = ContainerTools.runtime(beside: ContainerTools.program)) -> [String] {
+        guard let cores, let qemu = program("qemu-system-aarch64", runtime: runtime) else { return ["qemu-system-aarch64"] + arguments }
+        return ["taskset", "-c", cores.map(String.init).joined(separator: ",")] + [qemu] + arguments
     }
 
     // MARK: The Windows and driver discs
@@ -418,9 +424,11 @@ import Glibc
 
     // MARK: Programs
 
-    static func program(_ name: String) -> String? {
+    /// A program: the one ncomputerd brings, as QEMU, else the system's.
+    static func program(_ name: String, runtime: URL = ContainerTools.runtime(beside: ContainerTools.program)) -> String? {
         let path = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/local/bin:/usr/bin:/bin"
-        return (path.split(separator: ":").map { "\($0)/\(name)" } + ["/usr/sbin/\(name)", "/sbin/\(name)"])
+        return ([runtime.appendingPathComponent("bin/\(name)").path] + path.split(separator: ":").map { "\($0)/\(name)" }
+                + ["/usr/sbin/\(name)", "/sbin/\(name)"])
             .first { access($0, X_OK) == 0 }
     }
 

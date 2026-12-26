@@ -12,11 +12,12 @@ channel="server-latest"
 repo="pdparchitect/noodle"
 assets="$project_root/dist/server-$version"
 # Linux's and Windows's for each processor, and the Mac's; and Noodle Server Computer, ncomputerd's, for each Linux
-# processor.
+# processor, with the source of what it carries.
 files=()
 for archive in Noodle-Server-linux-arm64.tar.gz Noodle-Server-linux-x86_64.tar.gz Noodle-Server-macos-arm64.zip \
     Noodle-Server-windows-arm64.zip Noodle-Server-windows-x86_64.zip \
-    Noodle-Server-Computer-linux-arm64.tar.gz Noodle-Server-Computer-linux-x86_64.tar.gz; do
+    Noodle-Server-Computer-linux-arm64.tar.gz Noodle-Server-Computer-linux-x86_64.tar.gz \
+    Noodle-Server-Computer-linux-arm64-sources.tar.gz Noodle-Server-Computer-linux-x86_64-sources.tar.gz; do
     [[ -s "$assets/$archive" && -s "$assets/$archive.sha256" ]]
     (cd "$assets"; sha256sum -c "$archive.sha256")
     files+=("$assets/$archive" "$assets/$archive.sha256")
