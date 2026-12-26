@@ -10,7 +10,7 @@ import Testing
 struct BotSettingsTests {
     /// Runs `test` on a runtime of its own whose one bot, on a stand-in for Codex, last did something an hour ago.
     private func withBot(_ test: (LocalRuntime, StandInBot) throws -> Void) throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("settings-\(UUID().uuidString)", isDirectory: true)
+        let folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("settings-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let suite = "NoodleWindowsTests.\(UUID().uuidString)", defaults = try #require(UserDefaults(suiteName: suite))
         defer {
@@ -97,7 +97,7 @@ struct BotSettingsTests {
     /// Usage of this PC's bots: the ledger keeps what each used, one bot's alone when asked, and the chart has a column for
     /// every day of the period under a round number.
     @Test func thisPCsBotsHaveUsage() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("usage-\(UUID().uuidString)", isDirectory: true)
+        let folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("usage-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let usage = UsageHistory(url: folder.appendingPathComponent("usage.sqlite")), ada = UUID(), now = Date()
@@ -118,7 +118,7 @@ struct BotSettingsTests {
     /// A bot of this PC can run on a named login of its harness, offered after the default one; deleting the login puts the
     /// bot back on the default, never on another account.
     @Test func aBotRunsOnAProfileOfItsHarnessUntilTheProfileIsDeleted() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("profiles-\(UUID().uuidString)", isDirectory: true)
+        let folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("profiles-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let messenger = folder.appendingPathComponent("NoodleWindowsMessenger.exe")
@@ -146,7 +146,7 @@ struct BotSettingsTests {
 
     /// The welcome makes the starter team and its group on the account just signed in, once: someone with bots gets none.
     @Test func theWelcomeMakesTheStarterTeamForSomeoneWithNoBots() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("welcome-\(UUID().uuidString)", isDirectory: true)
+        let folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("welcome-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let messenger = folder.appendingPathComponent("NoodleWindowsMessenger.exe")
