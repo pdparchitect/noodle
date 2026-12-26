@@ -20,6 +20,7 @@ All notable changes to Noodle are documented here, following
 - On Windows, earlier messages load as you scroll up, without a click, and Scroll to Latest shows once you’re well above the newest message.
 - On Windows, a message’s React menu offers the Mac’s twelve reactions and Other Emoji… for any other, from Windows’ emoji panel. Clicking a reaction shows who reacted, and for yours, Change Reaction… and Remove My Reaction.
 - On Windows, voice messages play in the app, with their levels and length, and show their transcript, with Copy, when clicked or with Show Transcript in their menu.
+- On Windows, a bot on this PC that needs you to sign in again, or that paused, says so in a notification, as on the Mac: a sign-in even while Noodle is in front, a pause only while it isn’t.
 
 ## [0.113.0] - 2026-12-26
 

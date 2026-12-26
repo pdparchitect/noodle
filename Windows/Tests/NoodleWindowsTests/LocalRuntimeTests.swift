@@ -105,6 +105,27 @@ struct LocalRuntimeTests {
         #expect(groups?.first?.isMine == true)
     }
 
+    /// A bot here that needs a sign-in tells the person, even with the window in front, at its own conversation, as the
+    /// Mac's notification does. Nothing is started: the runtime is told as its harness would tell it.
+    @Test func aSignInThatIsNeededIsToldAtTheBotsConversation() throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: folder) }
+        let runtime = try runtime(in: folder)
+        let ada = try runtime.repository.createAgent(named: "Ada")
+        var told: [(String, String, UUID?, Bool)] = []
+        runtime.onAlert = { told.append(($0, $1, $2, $3)) }
+
+        runtime.coordinator.onSignInRequired?(ada.agent.id)
+
+        #expect(told.count == 1)
+        #expect(told.first?.0 == "Ada")
+        #expect(told.first?.1 == "The harness needs you to sign in again.")
+        #expect(told.first?.2 == ada.conversation.id)
+        #expect(told.first?.3 == true)
+    }
+
     /// Each sync leaves a bot's copy of Messenger as it is while the app's program is unchanged, and copies it again once
     /// the program changes. Copying it into every bot at each launch took most of a launch.
     @Test func syncCopiesMessengerOnlyWhenItChanged() throws {

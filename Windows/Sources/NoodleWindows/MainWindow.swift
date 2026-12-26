@@ -212,6 +212,12 @@ import WinUI
                     Task { @MainActor in await Dialog.tell("That didn't work", error.localizedDescription, over: over) }
                 }
             }
+            // A bot here that needs a sign-in, or paused, says so in a notification as on the Mac: a sign-in even while the
+            // window is in front, a pause only while it isn't, as the sidebar and the conversation show it then.
+            runtime.onAlert = { [weak self] title, body, conversation, whileInFront in
+                guard let self, whileInFront || !self.isInFront else { return }
+                self.notifier.notify(title, body, about: conversation?.uuidString)
+            }
             // A suspended bot says so over the composer, with Unsuspend, as its profile card offers.
             conversation.unsuspend = { id, over in
                 Task { @MainActor in

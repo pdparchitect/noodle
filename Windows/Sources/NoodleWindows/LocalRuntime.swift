@@ -45,6 +45,9 @@ import WinSDK
     private var harnessUpdates: Task<Void, Never>?
     /// How long an update of the person's own installation waits for its bots to finish their turns.
     var updateWait: Duration = .seconds(120)
+    /// What to tell the person of a bot here, as Noodle on a Mac notifies it: a title, the words, the bot's conversation,
+    /// and whether it is told even while the app is in front, as a sign-in that is needed is, unlike a pause.
+    var onAlert: ((_ title: String, _ body: String, _ conversation: Foundation.UUID?, _ whileInFront: Bool) -> Void)?
 
     /// `credentialKey` unwraps this PC's key for tool sign-ins; tests give their own, so the person's key is left alone, and
     /// their own `defaults`, where the harnesses turned on and their last check are kept, their own `findOwn`, and with
@@ -152,6 +155,8 @@ import WinSDK
         runtime.connectSignIns(setup: harnessSetup, repository: repository) {
             (try? repository.loadAgents()) ?? []
         }
+        runtime.onSignInRequired = { [weak self] id in self?.signInRequired(id) }
+        runtime.onPaused = { [weak self] id in self?.paused(id) }
         // The shared sign-in says which person's sign-in ended, not which connection's: the flow says that, just before.
         let flow = connections.signInFlow
         connections.signInFlow = { [weak self] record, redirect, browser in
@@ -172,6 +177,27 @@ import WinSDK
     }
 
     private func signInEnding(_ id: Foundation.UUID) { signInsEnding.insert(id) }
+
+    /// A bot waits until the person signs in to its harness again, said with the harness's name, as on the Mac.
+    private func signInRequired(_ id: Foundation.UUID) {
+        guard let agent = try? repository.loadAgents().first(where: { $0.id == id }) else { return }
+        let harness = HarnessProvider(rawValue: agent.harnessIdentifier ?? "")?.displayName ?? "The harness"
+        onAlert?(agent.displayName, "\(harness) needs you to sign in again.", conversation(of: id), true)
+    }
+
+    /// A bot paused until Kick, for a reason other than a sign-in: why, in a few words and in full.
+    private func paused(_ id: Foundation.UUID) {
+        guard let agent = try? repository.loadAgents().first(where: { $0.id == id }) else { return }
+        let snapshot = coordinator.snapshot(for: id)
+        guard let summary = snapshot.pauseSummary else { return }
+        let body = [summary, snapshot.detail].filter { !$0.isEmpty }.joined(separator: "\n")
+        onAlert?(agent.displayName, body, conversation(of: id), false)
+    }
+
+    /// The bot's own conversation.
+    private func conversation(of bot: Foundation.UUID) -> Foundation.UUID? {
+        (try? repository.loadConversations())?.first { $0.kind == .direct && $0.participantIDs == [bot] }?.id
+    }
 
     private func endSignIns() {
         for id in signInsEnding { signInWaits.removeValue(forKey: id)?.end() }
