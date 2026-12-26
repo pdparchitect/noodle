@@ -95,6 +95,15 @@ struct DesktopSourceTests {
         #expect(ComposerReply.addressing("Bob", draft: "the tests?") == "Bob, the tests?")
     }
 
+    /// XAML's parser refuses markup with a character XML can't hold, which ends the app where the markup must load: a bot's
+    /// table, a file's name or a transcript with one kept Noodle from opening again.
+    @Test func markupHoldsOnlyCharactersXMLAllows() {
+        let refused = String(String.UnicodeScalarView((Array(UInt32(0)..<0x20) + [0xFFFE, 0xFFFF]).filter { $0 != 9 }.compactMap(Unicode.Scalar.init)))
+        #expect(MessageText.escaped("a\(refused)b") == "ab")
+        #expect(MessageText.escaped("{a}\t<\u{FFFD}\u{1F600}\u{1FFFF}>") == "{}{a}&#9;&lt;\u{FFFD}\u{1F600}\u{1FFFF}&gt;")
+        #expect(MessageText.escaped("\u{FFFF}{a}") == "{}{a}")
+    }
+
     /// New Bot's Harness list says where the bot runs, as the Mac's harness chooser: This PC's harnesses, then each
     /// joined Hub's under its name, a Hub lending none left out. The chosen row gives the place the bot is made in.
     @Test func harnessChoicesListThisPCThenEachHubAndSayWhereTheBotRuns() {
