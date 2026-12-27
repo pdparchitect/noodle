@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.34.12] - 2026-12-27
+
 ### Fixed
 
 - Noodlets can play a video in picture in picture, so a film player's mini player floats over other apps instead of failing.

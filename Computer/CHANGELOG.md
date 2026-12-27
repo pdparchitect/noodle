@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-27
+
 ### Added
 
 - Noodle Hub can browse the files of the computers it keeps for people, so their devices can list, change and move files in them, as Files does here, and open a person's own terminal in them.
