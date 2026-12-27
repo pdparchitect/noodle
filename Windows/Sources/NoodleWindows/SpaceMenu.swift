@@ -185,7 +185,7 @@ import WinUI
                         if let name = await name(custom.name) { try list.rename(custom.id, to: name) }
                     }
                     button("×", "Delete") { [self] in
-                        guard await Dialog.ask("Delete “\(custom.name)”?", "Its bots and groups will stay.",
+                        guard await Dialog.ask("Delete “\(custom.name)”?", "Only the space is deleted. Its bots and groups stay in All.",
                                                confirm: "Delete", over: root) == .primary else { return }
                         try list.delete(custom.id)
                         if desktop.shownSpace.spaces.shown == .all { desktop.choose(.all) }
