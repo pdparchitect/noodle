@@ -41,6 +41,11 @@ final class DesktopSurfaceTests: XCTestCase {
 
         try await surface.send(.pointer(.down, x: 3.4, y: 1))
         XCTAssertEqual(try guest.read(upToCount: 10), Data([2, 1]) + words([3, 1]))
+        // The secondary button's press, drag and release, which a helper that predates them takes as moves.
+        try await surface.send(.secondary(.down, x: 5, y: 6))
+        XCTAssertEqual(try guest.read(upToCount: 10), Data([2, 4]) + words([5, 6]))
+        try await surface.send(.secondary(.up, x: 5, y: 6))
+        XCTAssertEqual(try guest.read(upToCount: 10), Data([2, 6]) + words([5, 6]))
         try await surface.send(.key(.enter))
         XCTAssertEqual(try guest.read(upToCount: 5), Data([4]) + words([0xff0d]))
         try await surface.send(.text("hé"))

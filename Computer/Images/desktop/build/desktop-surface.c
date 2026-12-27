@@ -5,7 +5,8 @@
 //   1 frame                      reply: u32 width, u32 height, u32 tiles, then per
 //                                tile u32 x, y, w, h and w*h BGRX pixels. Only tiles
 //                                that changed since the last reply are sent.
-//   2 pointer u8 phase, i32 x, i32 y   phase 0 move, 1 press, 2 drag, 3 release
+//   2 pointer u8 phase, i32 x, i32 y   phase 0 move, 1 press, 2 drag, 3 release, and 4 press, 5 drag,
+//                                      6 release of the secondary button, which helpers before it take as moves
 //   3 scroll  i32 x, i32 y, i32 dx, i32 dy   pixels; about 40 make one wheel step
 //   4 key     u32 keysym
 //   5 text    u32 length, UTF-8 bytes
@@ -279,6 +280,7 @@ static int serve(int fd) {
             if (full(fd, &phase, 1, 0) || full(fd, values, 8, 0)) return 0;
             XTestFakeMotionEvent(display, -1, values[0], values[1], CurrentTime);
             if (phase == 1 || phase == 3) XTestFakeButtonEvent(display, 1, phase == 1, CurrentTime);
+            if (phase == 4 || phase == 6) XTestFakeButtonEvent(display, 3, phase == 4, CurrentTime);
             break;
         }
         case 3:
