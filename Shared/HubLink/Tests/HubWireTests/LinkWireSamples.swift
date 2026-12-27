@@ -242,7 +242,7 @@ enum LinkWireSamples {
         protocolVersion: 1, canPairDevices: true, isAdmin: true, canShareBots: true, userID: id(0xC0), avatar: avatar,
         imageModel: "flux", keepsAnnotations: true, signsInToBrowsers: true, ringsThroughPush: true, callPushExpiresAt: date(86_400),
         explainsPauses: true, mutesGroups: true, notifiesMentions: true, groupNotifications: .mentions, suspendsBots: true,
-        stopsBots: true, hostsGroupMembers: true, showsActivity: true)
+        stopsBots: true, hostsGroupMembers: true, showsActivity: true, browsesComputerFiles: true, opensComputerTerminals: true)
     static let activity = LinkActivity(lines: [
         HubActivityLine(id: id(0xF5), date: date(30), title: "Running command", detail: "swift test\nBuilding…"),
         HubActivityLine(id: id(0xF6), date: date(31), title: "Reading files", detail: ""),
@@ -349,6 +349,16 @@ enum LinkWireSamples {
             S.request("updateComputer", .updateComputer(id: id(0xA0), LinkComputerDraft(name: "Renamed"))),
             S.request("assignComputers", .assignComputers(botID: id(0x01), computerIDs: [id(0xA0)])),
             S.request("deleteComputer", .deleteComputer(id: id(0xA0))),
+            S.request("computerFiles", .computerFiles(LinkComputerFiles(computerID: id(0xA0), path: "~/notes"))),
+            S.request("changeComputerFile", .changeComputerFile(LinkComputerFileChange(
+                computerID: id(0xA0), path: "/home/agent/a.txt", change: "copy", destination: "/home/agent/b.txt", version: "13:1"))),
+            S.request("changeComputerFile.minimal", .changeComputerFile(LinkComputerFileChange(
+                computerID: id(0xA0), path: "/home/agent/old", change: "remove"))),
+            S.request("downloadComputerFile", .downloadComputerFile(LinkComputerFileFetch(
+                computerID: id(0xA0), path: "/home/agent/a.txt", offset: 4))),
+            S.request("uploadComputerFile", .uploadComputerFile(LinkComputerFilePiece(
+                computerID: id(0xA0), path: "/home/agent/b.txt", size: 8, offset: 4, data: Data([1, 2, 3, 4])))),
+            S.request("openComputerTerminal", .openComputerTerminal(LinkComputerTerminal(computerID: id(0xA0), columns: 120, rows: 30))),
             S.request("browsers", .browsers),
             S.request("createBrowser", .createBrowser(LinkBrowserDraft(name: "Work", description: "For work", symbol: "briefcase",
                                                                        colour: 5))),
@@ -461,6 +471,8 @@ enum LinkWireSamples {
             S.response("computerTemplates", .computerTemplates([LinkComputerTemplate(id: "linux", name: "Linux",
                                                                                      description: "A Linux computer",
                                                                                      symbol: "terminal")])),
+            S.response("computerFiles", .computerFiles(LinkComputerFolder(path: "/home/agent", files: [
+                LinkComputerFile(name: "a.txt", kind: "file", size: 13, modified: date(60), version: "13:1")]))),
             S.response("browsers", .browsers([fullBrowser, minimalBrowser])),
             S.response("browser", .browser(fullBrowser)),
             S.response("chunk", .chunk(data: Data([1, 2, 3, 4]), total: 10)),

@@ -1149,7 +1149,7 @@ public struct LinkComputerFolder: Codable, Equatable, Sendable {
     }
 }
 
-/// An entry in a computer's folder. `kind` is file, directory or link; `version` changes whenever the file does,
+/// An entry in a computer's folder. `kind` is file, directory or symlink; `version` changes whenever the file does,
 /// so a copy of what someone saw is refused once it changed.
 public struct LinkComputerFile: Codable, Equatable, Sendable {
     public var name: String
