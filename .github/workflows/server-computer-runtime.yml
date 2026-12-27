@@ -2,7 +2,8 @@ name: Build Noodle Server Computer's runtime
 
 # What ncomputerd runs computers on, as the Server release builds it into Noodle Server Computer: QEMU and swtpm at
 # pinned releases, and the firmware Windows starts on, on Arm edk2's ArmVirtQemu with our framebuffer patch beside Cloud
-# Hypervisor (Server/Computer/Runtime, Server/Computer/Firmware). Built here whenever what builds it changes.
+# Hypervisor (Server/Computer/Runtime, Server/Computer/Firmware), and on Arm reims-vgpu's QEMU for macOS. Built here
+# whenever what builds it changes.
 on:
   pull_request:
     paths:
@@ -20,13 +21,24 @@ jobs:
       matrix:
         runner: [ubuntu-24.04-arm, ubuntu-24.04]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Install the build tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential git curl xz-utils bzip2 python3 python3-venv ninja-build flex bison pkg-config autoconf automake libtool patchelf libglib2.0-dev libpixman-1-dev libslirp-dev libfdt-dev zlib1g-dev libjson-glib-dev libtasn1-6-dev libssl-dev uuid-dev acpica-tools gawk
+      # What reims-vgpu, for macOS computers, is built with, as the Server release installs it.
+      - name: Install what macOS's runtime is built with
+        if: matrix.runner == 'ubuntu-24.04-arm'
+        run: |
+          sudo apt-get install -y --no-install-recommends unzip python3-venv ninja-build flex bison bzip2 cmake binutils clang \
+            zlib1g-dev libfdt-dev libpipewire-0.3-dev libpulse-dev libasound2-dev libusb-1.0-0-dev libspice-server-dev \
+            libgnutls28-dev libzstd-dev libvulkan1 libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev \
+            libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libwayland-bin libdecor-0-dev libegl-dev libgl-dev libdrm-dev \
+            libgbm-dev libdbus-1-dev libudev-dev
+          command -v rustup || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Build the runtime
         run: Server/Computer/Runtime/build-runtime.sh "$RUNNER_TEMP/runtime" "$RUNNER_TEMP/work"
       - uses: actions/upload-artifact@v6
