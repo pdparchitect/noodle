@@ -119,7 +119,7 @@ import WinUI
         harnesses = lists
         let rows = Self.harnessRows(zip(places, lists).map { ($0.name, $1) })
         self.rows = rows
-        // This PC's first harness, else the first a Hub lends, as the Mac starts with the first one installed.
+        // The first available harness, starting with the shown Hub or this PC, as the Mac starts with the first one installed.
         let first = rows.first { $0.harness != nil }
         place = first?.place ?? 0
         let lent = first.flatMap { row in row.harness.map { lists[row.place][$0] } }
@@ -702,4 +702,5 @@ import WinUI
 struct CreationPlace {
     let name: String
     let chats: any ConversationEditing
+    var preferred: Set<Foundation.UUID> = []
 }
