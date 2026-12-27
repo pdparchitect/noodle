@@ -446,7 +446,7 @@ struct MessageBubble: View {
         return AttachmentInlinePreview(
             attachment: attachment,
             fileURL: store.attachmentFileURL(attachment),
-            hubPreview: hub.map { hub in { try? await hub.preview(of: attachment) } },
+            hubPreview: hub.map { hub in { try await hub.preview(of: attachment) } },
             shouldLoad: isVisible,
             isSelected: selectedAttachmentID == attachment.id,
             select: { selectedAttachmentID = attachment.id },
