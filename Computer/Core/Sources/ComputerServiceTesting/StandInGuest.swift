@@ -1,8 +1,8 @@
 import ComputerCore
 import Foundation
 
-/// The guest's end of the Windows agent's port in tests: says hello and answers frames as `answer` decides, as
-/// NoodleAgent.cs does in Windows. Never shipped.
+/// The guest's end of the agent's port in tests: says hello and answers frames as `answer` decides, as NoodleAgent.cs
+/// does in Windows and NoodleAgent.swift in macOS. Never shipped.
 public final class StandInGuest: @unchecked Sendable {
     private let handle: FileHandle
     private let lock = NSLock()
@@ -19,9 +19,10 @@ public final class StandInGuest: @unchecked Sendable {
 
     deinit { handle.readabilityHandler = nil }
 
-    public func hello() {
-        let hello = #"{"agent":"test","computer":"NOODLE","user":"agent","home":"C:\\Users\\agent"}"#
-        send(100, channel: 0, payload: Data(hello.utf8))
+    /// Its hello, from the home Windows' agent has, or another's, as macOS's `/Users/agent`.
+    public func hello(home: String = "C:\\Users\\agent") {
+        let said: [String: String] = ["agent": "test", "computer": "NOODLE", "user": "agent", "home": home]
+        send(100, channel: 0, payload: (try? JSONSerialization.data(withJSONObject: said)) ?? Data())
     }
 
     public func send(_ type: UInt8, channel: UInt32, payload: Data = Data()) {

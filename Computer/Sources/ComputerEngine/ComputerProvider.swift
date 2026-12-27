@@ -265,6 +265,8 @@ public enum ComputerExternalPeer {
             response.byteCount = moved.bytes
             return response
         }
+        // ncomputerd's macOS computers open terminals and move files through Noodle's agent in them, as Windows does;
+        // the Mac's own macOS computers have no agent yet, so its kind answers for them without one until they do.
         if request.operation == .terminalOpen {
             return .init(terminalID: try await openTerminal(on: session, runtime: runtime, owner: owner, person: false), offset: 0, exited: false)
         }

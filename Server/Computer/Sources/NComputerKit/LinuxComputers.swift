@@ -17,7 +17,9 @@ import SurfaceWire
     public let library: ComputerLibrary
     let secrets: SSHSecretStore
     /// Runs Windows computers; nil where ncomputerd makes none.
-    private let windows: (any WindowsHost)?
+    private let windows: (any AgentHost)?
+    /// Runs macOS computers; nil where ncomputerd makes none.
+    private let macOS: (any AgentHost)?
     /// Runs Linux container computers; nil where ncomputerd makes none.
     private let containers: (any ContainerHost)?
     /// The computers running now, each with the connection its shells and transfers share.
@@ -49,35 +51,37 @@ import SurfaceWire
     /// What live views are encoded with; nil where ncomputerd shows none, as for ncomputerctl.
     private let openH264: OpenH264?
 
-    public init(data: URL, windows: (any WindowsHost)? = nil, containers: (any ContainerHost)? = nil, transfers: URL? = nil,
-                openH264: OpenH264? = nil) throws {
+    public init(data: URL, windows: (any AgentHost)? = nil, macOS: (any AgentHost)? = nil, containers: (any ContainerHost)? = nil,
+                transfers: URL? = nil, openH264: OpenH264? = nil) throws {
         library = try ComputerLibrary(root: data)
         self.openH264 = openH264
         self.transfers = transfers ?? data.appendingPathComponent("Transfers", isDirectory: true)
         try FileManager.default.createDirectory(at: self.transfers, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         secrets = .files(in: data.appendingPathComponent("Secrets", isDirectory: true))
         self.windows = windows
+        self.macOS = macOS
         self.containers = containers
         if let data = try? Data(contentsOf: noticesFile), let kept = try? JSONDecoder().decode([ComputerIdleNotice].self, from: data) {
             notices = kept
         }
         // Why an installation failed is kept with the computer. One that was under way when ncomputerd stopped is
-        // watched still while its Windows runs; one whose Windows stopped too never will finish: it is marked so,
-        // and its bots are told, once.
-        // Windows that ran on while ncomputerd was away came up with no bot behind it.
-        for computer in (try? library.load()) ?? [] where computer.kind == .windows && computer.installationComplete {
-            if windows?.isRunning(in: library.directory(for: computer.id)) == true { idle.cameUp(computer.id, at: Date()) }
+        // watched still while its Windows or macOS runs; one whose system stopped too never will finish: it is marked
+        // so, and its bots are told, once.
+        // Windows or macOS that ran on while ncomputerd was away came up with no bot behind it.
+        for computer in (try? library.load()) ?? [] where computer.installationComplete {
+            if agentHost(for: computer.kind)?.isRunning(in: library.directory(for: computer.id)) == true { idle.cameUp(computer.id, at: Date()) }
         }
-        // Only ncomputerd, which runs Windows, judges an installation under way; ncomputerctl reads the same
-        // computers without a host and leaves them be.
-        for computer in (try? library.load()) ?? [] where windows != nil && computer.kind == .windows && !computer.installationComplete {
+        // Only ncomputerd, which runs them, judges an installation under way; ncomputerctl reads the same computers
+        // without a host and leaves them be.
+        for computer in (try? library.load()) ?? [] where !computer.installationComplete {
+            guard let host = agentHost(for: computer.kind) else { continue }
             if let reason = try? String(contentsOf: failure(of: computer.id), encoding: .utf8) {
                 failed[computer.id] = reason
-            } else if let windows, windows.isRunning(in: library.directory(for: computer.id)) {
+            } else if host.isRunning(in: library.directory(for: computer.id)) {
                 let id = computer.id, folder = library.directory(for: id)
-                installing[id] = "Setting up Windows"
+                installing[id] = "Setting up \(Self.system(computer.kind))"
                 Task { [weak self] in
-                    do { self?.installed(computer, agent: try await windows.awaitInstallation(in: folder)) } catch {
+                    do { self?.installed(computer, agent: try await host.awaitInstallation(in: folder)) } catch {
                         self?.installing[id] = nil
                         self?.fail(computer, because: error.localizedDescription)
                     }
@@ -88,17 +92,31 @@ import SurfaceWire
         }
     }
 
-    /// A Windows computer whose agent said hello at the end of its installation: running, and its bots are told.
+    /// The host of a computer reached through Noodle's agent in it, Windows' or macOS's; nil for other kinds and where
+    /// ncomputerd runs none of that kind. The Mac's own macOS computers have no agent yet: its ComputerProvider answers
+    /// for them without one. TODO: give them this agent, over a virtio socket, so both hosts answer alike.
+    private func agentHost(for kind: ComputerKind) -> (any AgentHost)? {
+        switch kind {
+        case .windows: windows
+        case .macOS: macOS
+        default: nil
+        }
+    }
+
+    /// The system a computer reached through its agent runs, as its people and bots are told.
+    private static func system(_ kind: ComputerKind) -> String { kind == .macOS ? "macOS" : "Windows" }
+
+    /// A Windows or macOS computer whose agent said hello at the end of its installation: running, and its bots are told.
     private func installed(_ computer: Computer, agent: WindowsAgent) {
         let id = computer.id
         var current = (try? library.load().first { $0.id == id }) ?? computer
         current.installationComplete = true
         _ = try? library.save(current)
-        adopt(AgentRun(agent: agent), for: id)
+        adopt(AgentRun(agent: agent, macOS: computer.kind == .macOS), for: id)
         idle.cameUp(id, at: now())
         installing[id] = nil
         print("ncomputerd: \(current.name): installed")
-        notices.append(ComputerIdleNotice(computerID: id, agentID: nil, note: "\(current.name) finished installing Windows and is running. You can use it now.", assigned: true))
+        notices.append(ComputerIdleNotice(computerID: id, agentID: nil, note: "\(current.name) finished installing \(Self.system(computer.kind)) and is running. You can use it now.", assigned: true))
     }
 
     private func failure(of id: UUID) -> URL { library.directory(for: id).appendingPathComponent("failed") }
@@ -108,7 +126,7 @@ import SurfaceWire
         failed[computer.id] = reason
         try? reason.write(to: failure(of: computer.id), atomically: true, encoding: .utf8)
         notices.append(ComputerIdleNotice(computerID: computer.id, agentID: nil, note:
-            "\(computer.name) could not install Windows: \(reason) Ask whoever made it to delete it and make another.", assigned: true))
+            "\(computer.name) could not install \(Self.system(computer.kind)): \(reason) Ask whoever made it to delete it and make another.", assigned: true))
     }
 
     /// The kind of computer clients make here.
@@ -116,6 +134,14 @@ import SurfaceWire
         id: "windows", name: "Windows",
         description: "Windows 11 Pro, with PowerShell for bots. The first one downloads Windows from Microsoft (about 5 GB) and installs it, which takes a while.",
         symbol: "pc")
+
+    // TODO: Apple's licence lets macOS run in up to two virtual machines on an Apple-branded computer that runs macOS.
+    // A Mac running Linux is Apple's hardware, but whether it counts as running macOS is unclear; ncomputerd agrees to
+    // the licence in Setup Assistant on its administrator's behalf, and keeps to two at once (QEMUMacOS).
+    static let macOSTemplate = ComputerTemplateSummary(
+        id: "macos", name: "macOS",
+        description: "macOS, with zsh for bots. The first one downloads macOS from Apple (about 26 GB) and sets it up, which takes a while.",
+        symbol: "desktopcomputer")
 
     /// The Linux computers clients make here: the Mac's own catalogue, its Desktop and Shell.
     static var containerTemplates: [ComputerTemplate] { ContainerRegistry.bundled.templates }
@@ -220,8 +246,9 @@ import SurfaceWire
             // What this machine can run; why not, when it can run none.
             var problems: [String] = []
             var templates: [ComputerTemplateSummary] = []
-            if let windows {
-                if let problem = windows.unavailable() { problems.append(problem) } else { templates.append(Self.windowsTemplate) }
+            for (host, template) in [(windows, Self.windowsTemplate), (macOS, Self.macOSTemplate)] {
+                guard let host else { continue }
+                if let problem = host.unavailable() { problems.append(problem) } else { templates.append(template) }
             }
             if let containers {
                 if let problem = containers.unavailable() { problems.append(problem) } else {
@@ -234,8 +261,8 @@ import SurfaceWire
             response.templates = templates
             return response
         case .create:
-            if request.computer?.template == Self.windowsTemplate.id {
-                return ComputerResponse(computers: [remote(try makeWindows(request.computer))])
+            if [Self.windowsTemplate.id, Self.macOSTemplate.id].contains(request.computer?.template) {
+                return ComputerResponse(computers: [remote(try makeAgentComputer(request.computer))])
             }
             return ComputerResponse(computers: [remote(try await makeContainer(request.computer))])
         default:
@@ -275,14 +302,14 @@ import SurfaceWire
             try computer.validate()
             return ComputerResponse(computers: [remote(try library.save(computer))])
         case .delete:
-            // Clients make Windows and container computers, so they delete them too.
-            guard computer.kind == .windows || computer.kind == .container else {
+            // Clients make Windows, macOS and container computers, so they delete them too.
+            guard [.windows, .macOS, .container].contains(computer.kind) else {
                 throw ComputerBridgeError("Remove this computer on its server with ncomputerctl.")
             }
-            guard installing[id] == nil else { throw ComputerBridgeError("Windows is still installing. Try again when it finishes.") }
+            guard installing[id] == nil else { throw ComputerBridgeError("\(Self.system(computer.kind)) is still installing. Try again when it finishes.") }
             guard updating[id] == nil else { throw ComputerBridgeError("This computer is updating its image. Try again when it finishes.") }
             await stop(id)
-            if computer.kind == .windows { await windows?.stop(in: library.directory(for: id)) }
+            await agentHost(for: computer.kind)?.stop(in: library.directory(for: id))
             try FileManager.default.removeItem(at: library.directory(for: id))
             secrets.delete(id)
             failed[id] = nil
@@ -291,7 +318,7 @@ import SurfaceWire
             // A person using the computer live keeps it running until they close the view.
             if isWatched(id) { throw ComputerBridgeError("A person is using this computer right now. Try again when they're done.") }
             await stop(id)
-            if computer.kind == .windows { await windows?.stop(in: library.directory(for: id)) }
+            await agentHost(for: computer.kind)?.stop(in: library.directory(for: id))
             idle.stopped(id)
             return ComputerResponse(computers: [remote(computer)])
         case .revoke:
@@ -321,8 +348,8 @@ import SurfaceWire
             break
         }
 
-        // Windows that ran on while ncomputerd restarted is running: reach its agent again, as start would.
-        if runs[id] == nil, computer.kind == .windows, windows?.isRunning(in: library.directory(for: id)) == true {
+        // Windows or macOS that ran on while ncomputerd restarted is running: reach its agent again, as start would.
+        if runs[id] == nil, agentHost(for: computer.kind)?.isRunning(in: library.directory(for: id)) == true {
             _ = try await start(computer)
         }
         guard let run = runs[id] else {
@@ -420,10 +447,10 @@ import SurfaceWire
     /// disk only growing, a Linux computer's keeping its size. It takes effect at the next start.
     private func applyResources(_ draft: ComputerDraft, to computer: inout Computer) async throws {
         let id = computer.id, folder = library.directory(for: id)
-        guard computer.kind == .container || computer.kind == .windows else {
+        guard [.container, .windows, .macOS].contains(computer.kind) else {
             throw ComputerBridgeError("This computer's resources are its own; ncomputerd does not set them.")
         }
-        let running = runs[id] != nil || (computer.kind == .windows && windows?.isRunning(in: folder) == true)
+        let running = runs[id] != nil || agentHost(for: computer.kind)?.isRunning(in: folder) == true
         guard !running, installing[id] == nil, updating[id] == nil else {
             throw ComputerBridgeError("Stop the computer before changing its resources.")
         }
@@ -440,7 +467,7 @@ import SurfaceWire
             computer.diskGiB = disk
             try computer.validate()
             // Grown while stopped; Windows takes the space into C: when it starts, a Linux computer has it at once.
-            // The Mac grows Windows' only, so far (#404).
+            // The Mac grows Windows' only, so far (#404). macOS would need its APFS container resized inside it.
             if computer.kind == .windows, let windows {
                 try await windows.growDisk(in: folder, to: disk)
             } else if computer.kind == .container, let containers {
@@ -516,9 +543,9 @@ import SurfaceWire
         }
     }
 
-    /// The computers clients may use: those reached over SSH, and the Windows and container computers it runs.
+    /// The computers clients may use: those reached over SSH, and the Windows, macOS and container computers it runs.
     private func served() throws -> [Computer] {
-        try library.load().filter { $0.kind == .ssh || ($0.kind == .windows && windows != nil) || ($0.kind == .container && containers != nil) }
+        try library.load().filter { $0.kind == .ssh || agentHost(for: $0.kind) != nil || ($0.kind == .container && containers != nil) }
     }
 
     /// A Linux computer from the Mac's catalogue for whoever asked, listed once its image is downloaded and its disks
@@ -553,17 +580,22 @@ import SurfaceWire
         }
     }
 
-    /// A Windows computer for whoever asked, installing in the background; it is running once installed.
-    private func makeWindows(_ draft: ComputerDraft?) throws -> Computer {
-        guard let draft, draft.template == Self.windowsTemplate.id, let windows else {
+    /// A Windows or macOS computer for whoever asked, installing in the background; it is running once installed.
+    private func makeAgentComputer(_ draft: ComputerDraft?) throws -> Computer {
+        let kind: ComputerKind = draft?.template == Self.macOSTemplate.id ? .macOS : .windows
+        let template = kind == .macOS ? Self.macOSTemplate : Self.windowsTemplate
+        guard let draft, let host = agentHost(for: kind) else {
             throw ComputerBridgeError("This Noodle Computer does not make that kind of computer.")
         }
-        if let problem = windows.unavailable() { throw ComputerBridgeError(problem) }
-        var computer = Computer(name: draft.name, kind: .windows, cpuCount: min(6, max(2, ProcessInfo.processInfo.activeProcessorCount)),
-                                memoryGiB: Computer.defaultWindowsMemoryGiB(), diskGiB: 128)
+        if let problem = host.unavailable() { throw ComputerBridgeError(problem) }
+        let cores = ProcessInfo.processInfo.activeProcessorCount
+        // A Mac's disk is its base's size, which its thin disk keeps.
+        var computer = kind == .macOS
+            ? Computer(name: draft.name, kind: .macOS, cpuCount: min(4, max(2, cores)), memoryGiB: 6, diskGiB: 96)
+            : Computer(name: draft.name, kind: .windows, cpuCount: min(6, max(2, cores)), memoryGiB: Computer.defaultWindowsMemoryGiB(), diskGiB: 128)
         computer.description = draft.description
         var appearance = ComputerAppearance()
-        appearance.iconSymbol = draft.symbol ?? Self.windowsTemplate.symbol
+        appearance.iconSymbol = draft.symbol ?? template.symbol
         appearance.iconColour = draft.colour ?? 0
         computer.appearance = appearance
         try computer.validate()
@@ -578,7 +610,7 @@ import SurfaceWire
         installing[id] = "Installing…"
         Task { [weak self] in
             do {
-                let agent = try await windows.install(computer, in: folder) { [weak self] doing in
+                let agent = try await host.install(computer, in: folder) { [weak self] doing in
                     guard self?.installing[id] != nil, self?.installing[id] != doing else { return }
                     self?.installing[id] = doing
                     // Each step but a download's every percent, for whoever looks after the machine.
@@ -598,7 +630,8 @@ import SurfaceWire
 
     private func adopt(_ run: any ComputerRun, for id: UUID) {
         runs[id] = run
-        if let agent = (run as? AgentRun)?.agent, !updateAgentIfOlder(agent, of: id) {
+        if let run = run as? AgentRun, !updateAgentIfOlder(run, of: id), !run.macOS {
+            let agent = run.agent
             // As on the Mac, each time Windows starts: C: takes any space after it, as after its disk grew.
             Task {
                 if let said = await WindowsGuestAgent.extendSystemDrive(run: { try await agent.run($0) }) { print("ncomputerd: \(said)") }
@@ -616,7 +649,7 @@ import SurfaceWire
 
     private func start(_ computer: Computer) async throws -> any ComputerRun {
         if let run = runs[computer.id] { return run }
-        if computer.kind == .windows { return try await startWindows(computer) }
+        if agentHost(for: computer.kind) != nil { return try await startAgentComputer(computer) }
         if computer.kind == .container {
             guard let containers else { throw ComputerBridgeError("This Noodle Computer does not run Linux computers.") }
             guard updating[computer.id] == nil else { throw ComputerBridgeError("This computer is updating its image. Try again when it finishes.") }
@@ -644,18 +677,18 @@ import SurfaceWire
         return runs[computer.id]!
     }
 
-    /// Starts Windows, or finds it running, and reaches its agent once it says hello.
-    private func startWindows(_ computer: Computer) async throws -> any ComputerRun {
-        let id = computer.id
-        if installing[id] != nil { throw ComputerBridgeError("Windows is still installing. Try again when it finishes.") }
-        if let reason = failed[id] { throw ComputerBridgeError("Windows did not install: \(reason) Delete this computer and make another.") }
-        guard let windows, computer.installationComplete else {
-            throw ComputerBridgeError("Windows did not install. Delete this computer and make another.")
+    /// Starts Windows or macOS, or finds it running, and reaches its agent once it says hello.
+    private func startAgentComputer(_ computer: Computer) async throws -> any ComputerRun {
+        let id = computer.id, system = Self.system(computer.kind)
+        if installing[id] != nil { throw ComputerBridgeError("\(system) is still installing. Try again when it finishes.") }
+        if let reason = failed[id] { throw ComputerBridgeError("\(system) did not install: \(reason) Delete this computer and make another.") }
+        guard let host = agentHost(for: computer.kind), computer.installationComplete else {
+            throw ComputerBridgeError("\(system) did not install. Delete this computer and make another.")
         }
         let folder = library.directory(for: id)
-        let agent = windows.isRunning(in: folder) ? try await windows.connect(in: folder) : try await windows.start(computer, in: folder)
+        let agent = host.isRunning(in: folder) ? try await host.connect(in: folder) : try await host.start(computer, in: folder)
         if let run = runs[id] { return run }
-        adopt(AgentRun(agent: agent), for: id)
+        adopt(AgentRun(agent: agent, macOS: computer.kind == .macOS), for: id)
         return runs[id]!
     }
 
@@ -665,10 +698,10 @@ import SurfaceWire
         guard let openH264 else { throw ComputerBridgeError("This program shows no live views.") }
         try await openH264.ready()
         let id = computer.id
-        if computer.kind == .windows {
+        if let host = agentHost(for: computer.kind) {
             // Its screen, from the machine's display; Noodle Computer on a Mac shows it only in its own window.
-            guard let screen = windows?.screen(in: library.directory(for: id)) else {
-                throw ComputerBridgeError("Windows' screen cannot be shown. Try again in a minute.")
+            guard let screen = host.screen(in: library.directory(for: id)) else {
+                throw ComputerBridgeError("\(computer.kind == .macOS ? "macOS's" : "Windows'") screen cannot be shown. Try again in a minute.")
             }
             return streamer("screen:\(id)", computer: id) {
                 DesktopStreamer(capture: { try await screen.capture() }, apply: { try await screen.apply($0) })
@@ -709,17 +742,18 @@ import SurfaceWire
         }
     }
 
-    /// Windows computers whose agent was sent a newer one since ncomputerd started.
+    /// Windows and macOS computers whose agent was sent a newer one since ncomputerd started.
     private var agentsUpdated: Set<UUID> = []
 
     /// Replaces an agent older than the one ncomputerd brings, as Noodle Computer does on the Mac, at most once a run
     /// for each computer, so one that does not build is not sent again and again. The new agent says hello on its own.
     /// Whether it sent one.
-    @discardableResult private func updateAgentIfOlder(_ agent: WindowsAgent, of id: UUID) -> Bool {
-        guard let windows, let bundled = windows.agentVersion, let running = agent.hello?.agent, running != bundled,
+    @discardableResult private func updateAgentIfOlder(_ run: AgentRun, of id: UUID) -> Bool {
+        let agent = run.agent, kind: ComputerKind = run.macOS ? .macOS : .windows
+        guard let host = agentHost(for: kind), let bundled = host.agentVersion, let running = agent.hello?.agent, running != bundled,
               agentsUpdated.insert(id).inserted else { return false }
-        print("ncomputerd: updating a Windows computer's agent from \(running) to \(bundled)")
-        Task { do { try await windows.updateAgent(agent) } catch { print("ncomputerd: the agent update did not go: \(error.localizedDescription)") } }
+        print("ncomputerd: updating a \(Self.system(kind)) computer's agent from \(running) to \(bundled)")
+        Task { do { try await host.updateAgent(agent) } catch { print("ncomputerd: the agent update did not go: \(error.localizedDescription)") } }
         return true
     }
 
@@ -758,7 +792,7 @@ import SurfaceWire
         if let doing = installing[computer.id] { return doing }
         if runs[computer.id] != nil { return "Running" }
         // Running still, as after ncomputerd restarted, until someone signs in again.
-        if computer.kind == .windows, windows?.isRunning(in: library.directory(for: computer.id)) == true { return "Running" }
+        if agentHost(for: computer.kind)?.isRunning(in: library.directory(for: computer.id)) == true { return "Running" }
         return "Stopped"
     }
 
@@ -773,8 +807,9 @@ import SurfaceWire
     }
 }
 
-/// What runs Windows computers: QEMU on this machine, or a stand-in in tests.
-@MainActor public protocol WindowsHost: AnyObject {
+/// What runs Windows or macOS computers, each reached through Noodle's agent in it: QEMU on this machine, or a
+/// stand-in in tests. Its words are Windows', for the first it ran; macOS's host means the same of macOS.
+@MainActor public protocol AgentHost: AnyObject {
     /// Why this machine cannot run Windows, or nil when it can.
     func unavailable() -> String?
     /// Installs Windows for `computer` in its `folder`, saying what it does as it goes. Returns once Noodle Computer's
@@ -793,7 +828,7 @@ import SurfaceWire
     /// Shuts the Windows in `folder` down, turning it off if it does not finish in time.
     func stop(in folder: URL) async
     /// The screen of the Windows running in `folder`, with its keyboard and mouse, or nil when it cannot be shown.
-    func screen(in folder: URL) -> (any WindowsScreen)?
+    func screen(in folder: URL) -> (any MachineScreen)?
     /// Grows the stopped Windows' disk in `folder` to `gibibytes`; Windows takes the space when it next starts.
     func growDisk(in folder: URL, to gibibytes: Int) async throws
     /// The version of Noodle Computer's agent this host puts in Windows, when it knows it.
@@ -803,8 +838,8 @@ import SurfaceWire
     func updateAgent(_ agent: WindowsAgent) async throws
 }
 
-/// A Windows computer's screen as its machine shows it, and its keyboard and mouse.
-@MainActor public protocol WindowsScreen: AnyObject {
+/// A Windows or macOS computer's screen as its machine shows it, and its keyboard and mouse.
+@MainActor public protocol MachineScreen: AnyObject {
     func capture() async throws -> DesktopSurfaceConnection.Frame?
     func apply(_ input: SurfaceInput) async throws
 }
@@ -896,27 +931,39 @@ final class SSHRun: ComputerRun {
     func close() { connection.close() }
 }
 
-/// A Windows computer reached through Noodle Computer's agent in it, with the same shells and file transfers as the
-/// Mac's Windows computers.
+/// A Windows or macOS computer reached through Noodle's agent in it, with the same shells and file transfers as the
+/// Mac's Windows computers. macOS's agent speaks Windows' frames; its paths and shell are macOS's own.
 final class AgentRun: ComputerRun {
-    /// The account's home, as the agent said it: C:\Users\agent as /C/Users/agent.
+    /// The account's home, as the agent said it: C:\Users\agent as /C/Users/agent, and macOS's as it is.
     func home() async throws -> String {
-        guard let home = agent.hello?.home, home.count >= 2, home.dropFirst().first == ":" else {
+        guard let home = agent.hello?.home else { throw ComputerBridgeError("\(system) is still starting. Try again in a minute.") }
+        if macOS { return home }
+        guard home.count >= 2, home.dropFirst().first == ":" else {
             throw ComputerBridgeError("Windows is still starting. Try again in a minute.")
         }
         return "/" + home.prefix(1).uppercased() + home.dropFirst(2).replacingOccurrences(of: "\\", with: "/")
     }
     let agent: WindowsAgent
+    let macOS: Bool
     var onEnd: (() -> Void)?
+    private var system: String { macOS ? "macOS" : "Windows" }
 
-    init(agent: WindowsAgent) {
+    init(agent: WindowsAgent, macOS: Bool = false) {
         self.agent = agent
+        self.macOS = macOS
         agent.onClose = { [weak self] in Task { @MainActor in self?.onEnd?() } }
     }
 
     func openShell() async throws -> any ComputerShell {
-        guard agent.hello != nil else { throw ComputerBridgeError("Windows is still starting. Try again in a minute.") }
-        return WindowsAgentShell(agent: agent, current: { [weak self] in self?.agent })
+        guard agent.hello != nil else { throw ComputerBridgeError("\(system) is still starting. Try again in a minute.") }
+        // The account's login zsh, as Terminal opens it.
+        return WindowsAgentShell(agent: agent, current: { [weak self] in self?.agent },
+                                 command: macOS ? "exec /bin/zsh -l" : "powershell.exe -NoLogo")
+    }
+
+    /// A path on the computer as its agent takes it.
+    private func guestPath(_ path: String) throws -> String {
+        macOS ? try GuestPaths.sftp(path, windows: false) : try GuestPaths.windows(path)
     }
 
     func upload(_ staging: URL, to path: String) async throws -> Int64 {
@@ -932,11 +979,11 @@ final class AgentRun: ComputerRun {
                 continuation.yield(data)
             }
         }
-        return try await agent.write(try GuestPaths.windows(path), from: chunks, expected: size)
+        return try await agent.write(try guestPath(path), from: chunks, expected: size)
     }
 
     func download(_ path: String, to staging: URL) async throws -> Int64 {
-        let target = try GuestPaths.windows(path)
+        let target = try guestPath(path)
         let item = try await agent.item(at: target)
         guard item.kind == "file", item.size >= 0, item.size <= ComputerTransferFiles.limit else {
             throw ComputerBridgeError("Only regular files up to 8 GB can be downloaded.")

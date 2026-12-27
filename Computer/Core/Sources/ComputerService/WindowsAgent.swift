@@ -10,6 +10,10 @@ import Foundation
 /// The Noodle agent in Windows, over the virtio-serial port "org.noodle.agent" (see Computer/Resources/Windows/guest).
 /// Replies and output arrive on the channel a request opened; a new hello means the agent restarted. Noodle Computer
 /// reaches it through a virtio console on the Mac, ncomputerd through QEMU's socket for the same port on Linux.
+/// ncomputerd's macOS computers run an agent speaking the same frames (Computer/Resources/macOS/guest), reached through
+/// QEMU's socket for a network port, so this serves both.
+/// TODO: Name it for what it is, a guest's agent, once the Mac's macOS kind uses it too (it has no agent yet, so its bots
+/// have no terminal): the rename reaches Noodle Computer's own code, which only a Mac builds.
 public final class WindowsAgent: @unchecked Sendable {
     public struct Hello: Decodable, Sendable {
         public let agent: String
@@ -296,8 +300,9 @@ public struct WindowsAgentItem: Decodable, Equatable, Sendable {
     /// It ends with the agent it was opened through, as when Windows starts again.
     public var exited: Bool { ended || current() !== agent }
 
-    /// `current` is the agent the computer has now.
-    public init(agent: WindowsAgent, current: @escaping () -> WindowsAgent?) {
+    /// `current` is the agent the computer has now; `command` is the shell it runs, PowerShell in Windows and the
+    /// account's login zsh in macOS.
+    public init(agent: WindowsAgent, current: @escaping () -> WindowsAgent?, command: String = "powershell.exe -NoLogo") {
         self.agent = agent
         self.current = current
         var number: UInt32 = 0
@@ -313,7 +318,7 @@ public struct WindowsAgentItem: Decodable, Equatable, Sendable {
         }
         channel = number
         weakSelf = self
-        let request: [String: Any] = ["cmd": "powershell.exe -NoLogo", "pty": true, "cols": 120, "rows": 30]
+        let request: [String: Any] = ["cmd": command, "pty": true, "cols": 120, "rows": 30]
         agent.send(1, channel: channel, payload: (try? JSONSerialization.data(withJSONObject: request)) ?? Data())
     }
 

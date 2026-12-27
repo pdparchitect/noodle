@@ -6,7 +6,7 @@ import SurfaceWire
 
 /// The screen of a Windows that QEMU runs, as its machine shows it, without VNC: QEMU's monitor writes the screen to
 /// a file in memory, and presses keys and moves the pointer through the machine's USB keyboard and tablet.
-@MainActor final class QEMUScreen: WindowsScreen {
+@MainActor final class QEMUScreen: MachineScreen {
     /// What QMP's `input-send-event` takes.
     enum Event: Encodable, Equatable {
         case key(String, down: Bool)

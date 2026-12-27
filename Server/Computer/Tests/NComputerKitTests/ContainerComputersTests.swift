@@ -513,7 +513,7 @@ import XCTest
 }
 
 /// A machine that runs Windows, for what is offered beside it.
-@MainActor private final class StandInWindowsHost: WindowsHost {
+@MainActor private final class StandInWindowsHost: AgentHost {
     func unavailable() -> String? { nil }
     func install(_ computer: Computer, in folder: URL, progress: @escaping @MainActor (String) -> Void) async throws -> WindowsAgent { throw CancellationError() }
     func awaitInstallation(in folder: URL) async throws -> WindowsAgent { throw CancellationError() }
@@ -521,7 +521,7 @@ import XCTest
     func isRunning(in folder: URL) -> Bool { false }
     func connect(in folder: URL) async throws -> WindowsAgent { throw CancellationError() }
     func stop(in folder: URL) async {}
-    func screen(in folder: URL) -> (any WindowsScreen)? { nil }
+    func screen(in folder: URL) -> (any MachineScreen)? { nil }
     var agentVersion: String? { nil }
     func updateAgent(_ agent: WindowsAgent) async throws {}
     func growDisk(in folder: URL, to gibibytes: Int) async throws {}

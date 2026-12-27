@@ -7,7 +7,7 @@ import Glibc
 /// Windows 11 under QEMU and KVM on this machine, for its processor: as the windev script runs it on an Asahi Mac, and
 /// as a PC on an x86_64 machine. The Windows and VirtIO driver discs are made once in ncomputerd's `Downloads` folder
 /// and shared by every Windows computer.
-@MainActor public final class QEMUWindows: WindowsHost {
+@MainActor public final class QEMUWindows: AgentHost {
     private let data: URL
     private var downloads: URL { data.appendingPathComponent("Downloads", isDirectory: true) }
     private var driverDisc: URL { downloads.appendingPathComponent("virtio-win.iso") }
@@ -229,7 +229,7 @@ import Glibc
         }, run: { _ = try await agent.run($0) })
     }
 
-    public func screen(in folder: URL) -> (any WindowsScreen)? {
+    public func screen(in folder: URL) -> (any MachineScreen)? {
         guard let screens, isRunning(in: folder) else { return nil }
         return QEMUScreen(monitor: folder.appendingPathComponent("run/qmp.sock"),
                           dump: screens.appendingPathComponent("\(folder.lastPathComponent).ppm"))
