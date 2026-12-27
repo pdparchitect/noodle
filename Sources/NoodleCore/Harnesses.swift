@@ -247,9 +247,13 @@ public enum ClaudeCodeCapabilities {
 }
 
 public struct HarnessDiscovery: Sendable {
+    private let executableSearchDirectories: [URL]
+    #if os(Windows)
+    private let userProfile: URL?
+    private let localAppData: URL?
+    #else
     private let bundledAppleURL: URL
     private let applicationsDirectory: URL
-    private let executableSearchDirectories: [URL]
     private let standaloneCodexURL: URL
     private let standaloneClaudeURL: URL
     private let standaloneFxURL: URL
@@ -259,6 +263,7 @@ public struct HarnessDiscovery: Sendable {
     private let standaloneAntigravityURL: URL
     private let standaloneCopilotURL: URL
     private let standaloneDevinURL: URL
+    #endif
     private let managedHarnesses: ManagedHarnessStore?
     /// Where each harness is, when someone said so; then nothing else is looked for.
     private var fixed: [HarnessProvider: String]?
@@ -278,8 +283,16 @@ public struct HarnessDiscovery: Sendable {
         #if NOODLE_DEV_HOOKS
         simulateNoHarnesses = environment["NOODLE_SIMULATE_NO_HARNESSES"] == "1"
         #endif
-        self.applicationsDirectory = applicationsDirectory.standardizedFileURL
         self.managedHarnesses = managedHarnesses
+        #if os(Windows)
+        userProfile = environment["USERPROFILE"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        localAppData = environment["LOCALAPPDATA"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let path = environment["PATH"] ?? environment["Path"] ?? ""
+        self.executableSearchDirectories = executableSearchDirectories ?? path.split(separator: ";").map {
+            URL(fileURLWithPath: String($0), isDirectory: true)
+        }
+        #else
+        self.applicationsDirectory = applicationsDirectory.standardizedFileURL
         self.bundledAppleURL = applicationBundleURL.appendingPathComponent("Contents/Helpers/NoodleAppleAgent")
         self.standaloneCodexURL = homeDirectory.appendingPathComponent(".codex/packages/standalone/current/bin/codex")
         self.standaloneClaudeURL = homeDirectory.appendingPathComponent(".local/bin/claude")
@@ -310,10 +323,10 @@ public struct HarnessDiscovery: Sendable {
             URL(fileURLWithPath: "/usr/local/bin", isDirectory: true)
         ]
         #endif
+        #endif
     }
 
-    /// Only these harnesses, where they are: a server's are named in its configuration. With `managedHarnesses`,
-    /// as Windows finds the person's own, the copies Noodle installed stand beside them by the same rules as on a Mac.
+    /// Only these harnesses, where they are: a server's are named in its configuration.
     public init(fixed: [HarnessProvider: String], managedHarnesses: ManagedHarnessStore? = nil) {
         self.init(homeDirectory: URL(fileURLWithPath: "/nonexistent"), executableSearchDirectories: [],
                   managedHarnesses: managedHarnesses, environment: [:])
@@ -325,11 +338,13 @@ public struct HarnessDiscovery: Sendable {
     }
 
     public func allowsHostDiscovery(for provider: HarnessProvider) -> Bool {
-        guard fixed == nil else { return false }
-        #if NOODLE_DEV_HOOKS
-        return !simulateNoHarnesses || externalInstallChecks.contains(provider)
+        #if os(Windows)
+        // Windows looks directly. There is no Mac Agent Host to ask about other installations.
+        return false
+        #elseif NOODLE_DEV_HOOKS
+        return fixed == nil && (!simulateNoHarnesses || externalInstallChecks.contains(provider))
         #else
-        return true
+        return fixed == nil
         #endif
     }
 
@@ -380,6 +395,9 @@ public struct HarnessDiscovery: Sendable {
     #endif
 
     private func executableCandidates(for provider: HarnessProvider) -> [URL] {
+        #if os(Windows)
+        return standaloneCandidates(for: provider)
+        #else
         switch provider {
         case .apple: return [bundledAppleURL]
         case .codex:
@@ -390,9 +408,31 @@ public struct HarnessDiscovery: Sendable {
         case .claudeCode, .fx, .grokBuild, .muse, .openCode, .antigravity, .copilot, .devin:
             return standaloneCandidates(for: provider)
         }
+        #endif
     }
 
     private func standaloneCandidates(for provider: HarnessProvider) -> [URL] {
+        #if os(Windows)
+        // PATH is the one Noodle started with. Check the vendor's folder first on every lookup, even
+        // for a harness installed since then. Muse's self-updating launcher is never a candidate.
+        func programs(_ root: URL?, _ folder: String, _ name: String) -> [URL] {
+            let installer = root.map { [$0.appendingPathComponent(folder, isDirectory: true)] } ?? []
+            return (installer + executableSearchDirectories).map { $0.appendingPathComponent(name, isDirectory: false) }
+        }
+        switch provider {
+        case .codex: return programs(localAppData, "Programs/OpenAI/Codex/bin", "codex.exe")
+        case .claudeCode: return programs(userProfile, ".local/bin", "claude.exe")
+        case .grokBuild: return programs(userProfile, ".grok/bin", "grok.exe")
+        case .antigravity: return programs(localAppData, "agy/bin", "agy.exe")
+        case .copilot: return programs(localAppData, "GitHubCopilotCLI", "copilot.exe")
+        case .devin: return programs(localAppData, "devin/cli/bin", "devin.exe")
+        case .muse:
+            guard let directory = localAppData?.appendingPathComponent("Programs/muse", isDirectory: true),
+                  let native = try? MuseExecutableTrust.native(in: directory) else { return [] }
+            return [native]
+        case .apple, .fx, .openCode: return []
+        }
+        #else
         switch provider {
         case .apple: return []
         // The package location is accessible through the existing ~/.codex grant,
@@ -410,6 +450,7 @@ public struct HarnessDiscovery: Sendable {
         case .copilot: return [standaloneCopilotURL]
         case .devin: return [standaloneDevinURL]
         }
+        #endif
     }
 
     private func isExecutable(_ url: URL) -> Bool {
