@@ -1233,10 +1233,52 @@ private actor RecordedSubscriptions: PushSubscriptions {
     /// The title menu ticks All once the chosen space is gone: deleted on another device, or its Hub left.
     @Test func aSpaceGoneLeavesAllTicked() {
         let work = CustomSpace(name: "Work")
-        #expect(AgentsView.tickedSpace(work.id.uuidString, hubs: ["studio"], spaces: [work]) == work.id.uuidString)
-        #expect(AgentsView.tickedSpace("studio", hubs: ["studio"], spaces: []) == "studio")
-        #expect(AgentsView.tickedSpace(work.id.uuidString, hubs: ["studio"], spaces: []) == "")
-        #expect(AgentsView.tickedSpace("left", hubs: ["studio"], spaces: [work]) == "")
+        func ticked(_ stored: String, _ spaces: [CustomSpace]) -> [String] {
+            let selection = Spaces(stored: stored, hubs: [("studio", "Studio")], custom: spaces)
+            return AgentsView.commands(for: selection, show: { _ in }).filter(\.isShown).map(\.id)
+        }
+        #expect(ticked(work.id.uuidString, [work]) == [work.id.uuidString])
+        #expect(ticked("studio", []) == ["studio"])
+        #expect(ticked(work.id.uuidString, []) == [""])
+        #expect(ticked("left", [work]) == [""])
+    }
+
+    @Test func twoHubsKeepTheirOwnPinsAndCustomSpacesAcrossSelections() async throws {
+        let (first, firstServer) = try await paired(to: FakeHub())
+        defer { firstServer.stop() }
+        let (second, secondServer) = try await paired(to: FakeHub())
+        defer { secondServer.stop() }
+        try await first.reload()
+        try await second.reload()
+        let scout = try #require(first.agents.first)
+        let other = try #require(second.agents.first)
+        let atlas = try await first.create(LinkBotDraft(name: "Atlas", provider: "codex"))
+        second.togglePin(other)
+        try await first.toggleHubPin(scout)
+        let firstKey = CurrentHub.space(of: first.pairing)
+        let secondKey = CurrentHub.space(of: second.pairing)
+        let members = [second.spaceMember(of: other), first.spaceMember(of: scout), first.spaceMember(of: atlas)]
+        let work = CustomSpace(name: "Work", members: members, pins: [members[2], members[0]])
+        let hubs = [first, second]
+        func selection(_ key: String) -> Spaces {
+            HubChats.spaces(key, of: hubs, custom: [work], order: secondKey)
+        }
+        func ids(_ key: String) -> [UUID] {
+            HubChats.threads(in: selection(key), of: hubs).map(\.1.id)
+        }
+        var selected = ""
+        let commands = AgentsView.commands(for: selection(work.id.uuidString)) { selected = $0 }
+        #expect(commands.map(\.id) == ["", secondKey, firstKey, work.id.uuidString])
+        #expect(commands.filter(\.isShown).map(\.id) == [work.id.uuidString])
+        commands.first { $0.id == secondKey }?.show()
+        #expect(selected == secondKey)
+        #expect(ids("") == [other.id, atlas.id, scout.id])
+        #expect(ids(firstKey) == [scout.id, atlas.id])
+        #expect(ids(secondKey) == [other.id])
+        #expect(ids(work.id.uuidString) == [atlas.id, other.id, scout.id])
+        #expect(ids("left") == ids(""))
+        #expect(HubChats.threads(in: work, of: [first]).map(\.1.id) == [atlas.id, scout.id])
+        #expect(ids(work.id.uuidString) == [atlas.id, other.id, scout.id])
     }
 
     /// Group Info lists the group's bots first, so one can be removed without hunting, then those in the space shown,
@@ -1251,7 +1293,8 @@ private actor RecordedSubscriptions: PushSubscriptions {
         let work = CustomSpace(name: "Work", members: [CustomSpace.Member(hub: "studio", conversation: scout.conversationID),
                                                       CustomSpace.Member(hub: "other", conversation: nova.conversationID)])
         func order(_ space: String, members: [LinkBot]) -> [String] {
-            let inSpace = GroupEditor.inSpace(space, hub: "studio", spaces: [work])
+            let spaces = Spaces(stored: space, hubs: [("studio", "Studio"), ("other", "Other")], custom: [work])
+            let inSpace = GroupEditor.inSpace(spaces, hub: "studio")
             return GroupEditor.ordered(bots, members: Set(members.map(\.id)), inSpace: inSpace).map(\.draft.name)
         }
 
