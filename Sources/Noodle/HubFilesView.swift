@@ -11,7 +11,7 @@ struct HubComputerPlace: Codable, Hashable {
     let hub: String
     let computer: UUID
 
-    init(_ computer: UUID, on mirror: HubMirror) {
+    @MainActor init(_ computer: UUID, on mirror: HubMirror) {
         hub = mirror.pairing.directory.path
         self.computer = computer
     }
