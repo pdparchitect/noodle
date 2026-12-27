@@ -668,6 +668,22 @@ final class SurfaceTests: XCTestCase {
         XCTAssertEqual(touches.hold(.ended, at: CGPoint(x: 330, y: 300), surface: surface, view: view), [.pointer(.up, x: 660, y: 400)])
     }
 
+    /// Two fingers tapping press and let go of the right button there, also zoomed in, and are no part of a double click.
+    func testATapWithTwoFingersRightClicks() {
+        let (surface, view) = (CGSize(width: 1280, height: 800), CGSize(width: 640, height: 600))
+        var touches = SurfaceTouches()
+        func rightClick(_ x: CGFloat, _ y: CGFloat) -> [SurfaceInput] {
+            touches.secondaryTap(CGPoint(x: x, y: y), surface: surface, view: view)
+        }
+        _ = touches.tap(CGPoint(x: 320, y: 300), at: 1, surface: surface, view: view)
+        XCTAssertEqual(rightClick(320, 300), [.secondary(.down, x: 640, y: 400), .secondary(.up, x: 640, y: 400)])
+        XCTAssertEqual(touches.tap(CGPoint(x: 320, y: 300), at: 1.2, surface: surface, view: view).first,
+                       .pointer(.down, x: 640, y: 400, clickCount: 1))
+        XCTAssertEqual(rightClick(320, 10), [], "a tap in the letterbox reaches nothing")
+        touches.zoom(by: 2, around: CGPoint(x: 320, y: 300), moved: .zero, surface: surface, view: view)
+        XCTAssertEqual(rightClick(0, 300).first, .secondary(.down, x: 320, y: 400))
+    }
+
     /// A drag that leaves the picture keeps to its edge and still lets go, so no button stays held.
     func testADragThatLeavesThePictureStillLetsGo() {
         let (surface, view) = (CGSize(width: 1280, height: 800), CGSize(width: 640, height: 600))

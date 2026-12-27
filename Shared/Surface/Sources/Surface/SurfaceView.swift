@@ -227,7 +227,7 @@ private struct SurfaceCanvas: UIViewRepresentable {
     func updateUIView(_ view: SurfaceUIView, context: Context) { view.control = send }
 }
 
-/// Taps click and a finger drag scrolls, as in Safari; touch and hold drags, two fingers zoom,
+/// Taps click, one with two fingers right-clicks, and a finger drag scrolls, as in Safari; touch and hold drags, two fingers zoom,
 /// and the keyboard types into what is focused.
 final class SurfaceUIView: UIView, UIKeyInput {
     /// Where controls go. Whoever that is learns the view's size and the last frame it has shown,
@@ -275,6 +275,13 @@ final class SurfaceUIView: UIView, UIKeyInput {
             self.map { $0.touches.visiblePart($0.feed.size, in: $0.bounds.size) } ?? CGRect(x: 0, y: 0, width: 1, height: 1)
         }
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tap)))
+        let twoFingers = UITapGestureRecognizer(target: self, action: #selector(secondaryTap))
+        twoFingers.numberOfTouchesRequired = 2
+        addGestureRecognizer(twoFingers)
+        let rightButton = UITapGestureRecognizer(target: self, action: #selector(secondaryTap))
+        rightButton.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+        rightButton.buttonMaskRequired = .secondary
+        addGestureRecognizer(rightButton)
         let pan = UIPanGestureRecognizer(target: self, action: #selector(pan))
         pan.maximumNumberOfTouches = 1
         addGestureRecognizer(pan)
@@ -304,6 +311,10 @@ final class SurfaceUIView: UIView, UIKeyInput {
 
     @objc private func tap(_ gesture: UITapGestureRecognizer) {
         touches.tap(gesture.location(in: self), at: ProcessInfo.processInfo.systemUptime, surface: feed.size, view: bounds.size).forEach(send)
+    }
+
+    @objc private func secondaryTap(_ gesture: UITapGestureRecognizer) {
+        touches.secondaryTap(gesture.location(in: self), surface: feed.size, view: bounds.size).forEach(send)
     }
 
     @objc private func pan(_ gesture: UIPanGestureRecognizer) {
