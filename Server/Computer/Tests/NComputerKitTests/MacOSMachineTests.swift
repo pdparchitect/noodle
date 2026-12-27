@@ -114,6 +114,30 @@ final class MacOSMachineTests: XCTestCase {
         XCTAssertEqual(MacOSBase.bundle(in: command)?.path, "/r/data/reims-ctl/prebuilt/Config-543fe8ed50d22707.cpio")
     }
 
+    /// A base ncomputerd was making when it stopped is turned off once it picks up the installation again, rather than
+    /// left running with nobody going through its setup, holding memory and one of the two Macs Apple's licence allows.
+    @MainActor func testABaseLeftMakingIsTurnedOffWhenAnInstallationIsPickedUpAgain() async throws {
+        let data = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: data) }
+        let machine = data.appendingPathComponent("macOS/reims/data/reims-ctl/vms/base")
+        try FileManager.default.createDirectory(at: machine, withIntermediateDirectories: true)
+        let left = Process()
+        left.executableURL = URL(fileURLWithPath: "/bin/bash")
+        left.arguments = ["-c", "exec -a qemu-system-aarch64 sleep 60"]
+        try left.run()
+        defer { if left.isRunning { left.terminate() } }
+        try "\(left.processIdentifier)".write(to: machine.appendingPathComponent("qemu.pid"), atomically: true, encoding: .utf8)
+        try await Task.sleep(for: .milliseconds(200))
+
+        let host = QEMUMacOS(data: data, guest: nil, runtime: data)
+        do {
+            _ = try await host.awaitInstallation(in: data.appendingPathComponent("Computers/one"))
+            XCTFail("Reached an agent in a computer that never ran")
+        } catch {}
+        left.waitUntilExit()
+        XCTAssertEqual(left.terminationReason, .uncaughtSignal)
+    }
+
     /// Apple's licence lets a Mac run two macOS virtual machines besides its own: the running ones are counted.
     func testRunningMacsAreCounted() throws {
         let proc = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

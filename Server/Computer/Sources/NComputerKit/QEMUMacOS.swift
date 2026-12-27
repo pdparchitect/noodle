@@ -37,6 +37,7 @@ import Glibc
 
     private var runtime: MacOSRuntime? { MacOSRuntime.find(runtime: runtimeFolder, data: data) }
     private var macOS: URL { data.appendingPathComponent("macOS", isDirectory: true) }
+    private var reimsFolder: URL { macOS.appendingPathComponent("reims", isDirectory: true) }
 
     public func unavailable() -> String? {
         #if arch(arm64)
@@ -86,7 +87,12 @@ import Glibc
     }
 
     public func awaitInstallation(in folder: URL) async throws -> WindowsAgent {
-        try await reach(folder.appendingPathComponent("run/agent.sock"), in: folder, within: Self.agentWait)
+        // A base this ncomputerd is not making, left by one that stopped while it made it, has nobody going through its
+        // setup: it is turned off rather than left holding its memory and one of the Macs the licence allows.
+        if making == nil, let pid = Self.running(reimsFolder.appendingPathComponent("data/reims-ctl/vms/base/qemu.pid")) {
+            kill(pid, SIGKILL)
+        }
+        return try await reach(folder.appendingPathComponent("run/agent.sock"), in: folder, within: Self.agentWait)
     }
 
     public func start(_ computer: Computer, in folder: URL) async throws -> WindowsAgent {
@@ -305,7 +311,7 @@ import Glibc
 
     private func make(_ base: MacOSBase, runtime: MacOSRuntime, guest: URL, progress: @escaping @MainActor (String) -> Void) async throws {
         let installer = try await download(progress: progress)
-        let reims = Reims(folder: macOS.appendingPathComponent("reims", isDirectory: true), runtime: runtime)
+        let reims = Reims(folder: reimsFolder, runtime: runtime)
         let making = macOS.appendingPathComponent("making", isDirectory: true)
         // One left making the base when ncomputerd stopped is turned off: this one starts again.
         if let pid = Self.running(reims.machine.appendingPathComponent("qemu.pid")) { kill(pid, SIGKILL) }
