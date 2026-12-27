@@ -52,7 +52,7 @@ struct HarnessUpdateTests {
         var ran: [(program: URL, arguments: [String], environment: [String: String], command: String?)] = []
         var status: Int32 = 0
         let store = ManagedHarnessStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
-        let installer = LocalHarnessInstaller(managed: ManagedHarnessInstaller(store: store), rescan: { [claude] in [.claudeCode: claude] },
+        let installer = LocalHarnessInstaller(managed: ManagedHarnessInstaller(store: store), ownExecutable: { [claude] _ in claude },
                                               elevated: false) { program, arguments, environment, command in
             ran.append((program, arguments, environment, command))
             return (status, "Checking for updates\nupdate failed: disk full")

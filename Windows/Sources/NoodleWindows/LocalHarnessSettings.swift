@@ -537,44 +537,38 @@ import WinUI
     }
 }
 
-/// A harness this PC runs: where its vendor's installer for Windows puts it, and that installer. A harness Noodle runs on
+/// A harness this PC runs: its vendor's installer and the guide shown in Settings. A harness Noodle runs on
 /// Windows, as `HarnessProvider.systems` says, has one of these.
 struct WindowsHarness {
     let provider: HarnessProvider
-    let program: String
-    /// The folder its installer puts it in: an environment variable's folder, and the path under it.
-    let folder: (variable: String, path: String)
     /// Its vendor's own installer for Windows, where it has one: Noodle runs no other.
     let installer: URL?
     let vendor: String
     let guide: HarnessInstallationGuide
 
     @MainActor init?(_ provider: HarnessProvider) {
-        let row: (program: String, variable: String, path: String, installer: String?, vendor: String, guide: HarnessInstallationGuide)
+        let row: (installer: String?, vendor: String, guide: HarnessInstallationGuide)
         switch provider {
         case .claudeCode:
-            row = ("claude.exe", "USERPROFILE", ".local/bin", "https://claude.ai/install.ps1", "Anthropic", ClaudeCodeSetupProvider.installationGuide)
+            row = ("https://claude.ai/install.ps1", "Anthropic", ClaudeCodeSetupProvider.installationGuide)
         case .codex:
-            row = ("codex.exe", "LOCALAPPDATA", "Programs/OpenAI/Codex/bin", "https://chatgpt.com/codex/install.ps1", "OpenAI",
+            row = ("https://chatgpt.com/codex/install.ps1", "OpenAI",
                    CodexSetupProvider(codexHome: HarnessStorage.codexHome).installationGuide)
         case .muse:
-            // Run as the native muse-bin-<version>.exe its installer keeps beside a launcher that updates itself.
-            row = ("muse.exe", "LOCALAPPDATA", "Programs/muse", "https://dev.meta.ai/install.ps1", "Meta", MuseSetupProvider.installationGuide)
+            row = ("https://dev.meta.ai/install.ps1", "Meta", MuseSetupProvider.installationGuide)
         case .grokBuild:
-            row = ("grok.exe", "USERPROFILE", ".grok/bin", "https://x.ai/cli/install.ps1", "xAI", GrokSetupProvider.installationGuide)
+            row = ("https://x.ai/cli/install.ps1", "xAI", GrokSetupProvider.installationGuide)
         case .antigravity:
-            row = ("agy.exe", "LOCALAPPDATA", "agy/bin", "https://antigravity.google/cli/install.ps1", "Google",
+            row = ("https://antigravity.google/cli/install.ps1", "Google",
                    AntigravitySetupProvider.installationGuide)
-        // GitHub's MSI, as winget installs it, puts it here; GitHub has no installer script for Windows.
+        // GitHub has no installer script for Windows.
         case .copilot:
-            row = ("copilot.exe", "LOCALAPPDATA", "GitHubCopilotCLI", nil, "GitHub", CopilotSetupProvider.installationGuide)
+            row = (nil, "GitHub", CopilotSetupProvider.installationGuide)
         case .devin:
-            row = ("devin.exe", "LOCALAPPDATA", "devin/cli/bin", "https://cli.devin.ai/install.ps1", "Cognition", DevinSetupProvider.installationGuide)
+            row = ("https://cli.devin.ai/install.ps1", "Cognition", DevinSetupProvider.installationGuide)
         case .fx, .openCode, .apple: return nil
         }
         self.provider = provider
-        program = row.program
-        folder = (row.variable, row.path)
         installer = row.installer.flatMap(URL.init(string:))
         vendor = row.vendor
         guide = row.guide
@@ -601,8 +595,8 @@ struct WindowsHarness {
     /// The harnesses whose next install runs their vendor's own way, as Install Manually… and Update for the person's
     /// own installation ask, instead of the copy Noodle keeps.
     var byVendor: Set<HarnessProvider> = []
-    /// Looks for the harnesses again once one is installed, answering where the person's own now are.
-    private let rescan: @MainActor () -> [HarnessProvider: String]
+    /// Only the person's own installation is updated by the vendor.
+    private let ownExecutable: @MainActor (HarnessProvider) -> String?
     /// Holds the harness's bots for an update of the person's own installation, answering what starts them again, or
     /// throws why the update cannot run now.
     private let pauseBots: @MainActor (HarnessProvider) async throws -> @MainActor () -> Void
@@ -610,11 +604,11 @@ struct WindowsHarness {
     private let run: Run
 
     /// `run` runs the command in PowerShell, as HarnessCommand does unless a test stands in for it.
-    init(managed: any HarnessInstalling, rescan: @escaping @MainActor () -> [HarnessProvider: String],
+    init(managed: any HarnessInstalling, ownExecutable: @escaping @MainActor (HarnessProvider) -> String?,
          pauseBots: @escaping @MainActor (HarnessProvider) async throws -> @MainActor () -> Void = { _ in {} },
          elevated: Bool = LocalHarnessInstaller.isElevated, run: Run? = nil) {
         self.managed = managed
-        self.rescan = rescan
+        self.ownExecutable = ownExecutable
         self.pauseBots = pauseBots
         self.elevated = elevated
         self.run = run ?? { try await HarnessCommand.run($0, $1, environment: $2, installerCommand: $3) }
@@ -634,7 +628,7 @@ struct WindowsHarness {
 
     /// Runs the vendor's installer, or its update of the person's own installation.
     func installByVendor(_ provider: HarnessProvider, progress: @escaping @MainActor (HarnessDownloadProgress) -> Void) async throws {
-        let installed = rescan()[provider]
+        let installed = ownExecutable(provider)
         guard let command = Self.command(provider, installedAt: installed) else {
             throw HarnessSetupError("Noodle cannot install \(provider.displayName) on Windows.")
         }
@@ -659,9 +653,6 @@ struct WindowsHarness {
         defer { resume() }
         let ran = try await run(powerShell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"],
                                 environment, command)
-        // Before returning, so the controller's own check once this ends finds the new harness and reads its sign-in:
-        // the cards update by themselves, with no Check Again.
-        let found = rescan()
         guard ran.status == 0 else {
             if Self.asksForAdministrator(ran.output) {
                 throw HarnessSetupError(installed == nil
@@ -671,7 +662,7 @@ struct WindowsHarness {
             let said = ran.output.split(whereSeparator: \.isNewline).suffix(3).joined(separator: " ")
             throw HarnessSetupError("\(provider.displayName) was not \(installed == nil ? "installed" : "updated"). \(said)")
         }
-        guard let program = found[provider] else {
+        guard let program = ownExecutable(provider) else {
             throw HarnessSetupError("\(provider.displayName)’s installer finished, but Noodle cannot find \(provider.displayName).")
         }
         // An update is checked as every harness is once it changes: the card's version line says how it went.

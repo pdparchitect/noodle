@@ -26,8 +26,6 @@ struct CopilotTests {
     @Test func copilotIsAHarnessOffUntilTurnedOn() throws {
         defer { cleanUp() }
         let copilot = try #require(LocalRuntime.harnesses.first { $0.provider == .copilot })
-        #expect(copilot.program == "copilot.exe")
-        #expect(copilot.folder.variable == "LOCALAPPDATA" && copilot.folder.path == "GitHubCopilotCLI")
         #expect(copilot.vendor == "GitHub")
         #expect(copilot.installer == nil, "GitHub has no installer script for Windows; Noodle installs its release.")
         #expect(HarnessProvider.copilot.supportsManagedInstallation)
@@ -37,7 +35,7 @@ struct CopilotTests {
         let messenger = folder.appendingPathComponent("NoodleWindowsMessenger.exe")
         try Data("MZ".utf8).write(to: messenger)
         let runtime = try LocalRuntime(root: folder.appendingPathComponent("Workspace", isDirectory: true), messenger: messenger,
-                                       credentialKey: { Data(repeating: 7, count: 32) }, defaults: defaults, findOwn: { [:] })
+                                       credentialKey: { Data(repeating: 7, count: 32) }, defaults: defaults, discovery: HarnessDiscovery(fixed: [:]))
         #expect(runtime.offeredHarnesses == [.codex, .claudeCode, .muse, .grokBuild])
         #expect(runtime.harnessLogins[.copilot] != nil)
     }
