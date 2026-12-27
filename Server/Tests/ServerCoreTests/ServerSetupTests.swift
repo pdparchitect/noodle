@@ -1,4 +1,5 @@
 import Foundation
+import NoodleCore
 @testable import ServerCore
 import XCTest
 
@@ -63,6 +64,9 @@ final class ServerSetupTests: XCTestCase {
             return 0
         }
         func program(_ name: String) -> String? { name == manager ? "/usr/bin/\(name)" : programs[name] }
+        /// Where noodled would find each harness itself, as the service: the system's folders.
+        var found: [HarnessProvider: String] = [:]
+        func noodledFinds(_ provider: HarnessProvider) -> String? { found[provider] }
         func isProgram(_ path: String) -> Bool { programs.values.contains(path) }
         func hasPackage(_ name: String) -> Bool { packages.contains(name) }
         func hasUser(_ name: String) -> Bool { users.contains(name) }
@@ -134,9 +138,15 @@ final class ServerSetupTests: XCTestCase {
         // sign in to each.
         let machine = Machine(answers: ["y", "", "noodle.example.com", "y", "y", "Ada", "y", "y"],
                               packages: [])
+        // Where noodled finds Claude Code itself, the file leaves its path out, so noodled finds it again wherever it
+        // goes; Codex is somewhere else, so the file names where.
+        machine.found = [.claudeCode: "/usr/local/bin/claude"]
         try ServerSetup(conversation: machine, system: machine, paths: paths(), now: Date(timeIntervalSince1970: 0)).run()
 
-        let configuration = try ServerConfiguration(contentsOf: paths().configuration)
+        let text = try String(contentsOf: paths().configuration, encoding: .utf8)
+        XCTAssertTrue(text.contains("  claude-code:\n"), text)
+        XCTAssertTrue(text.contains("  codex: \"/usr/local/bin/codex\""), text)
+        let configuration = try ServerConfiguration(contentsOf: paths().configuration, find: machine.noodledFinds(_:))
         XCTAssertEqual(configuration.name, "studio")
         XCTAssertEqual(configuration.network.addresses.first?.host, "noodle.example.com")
         XCTAssertEqual(configuration.harnesses, [.claudeCode: "/usr/local/bin/claude", .codex: "/usr/local/bin/codex"])

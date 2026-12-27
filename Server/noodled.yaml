@@ -35,12 +35,12 @@ name: Home Server
 #   memory: 75%
 #   processes: 4096
 
-# The harnesses you installed, by where their program is. A harness can also have profiles: logins
-# of their own, such as for another account.
+# The harnesses you installed. noodled finds each where it is installed for the whole system, such as
+# /usr/bin or /usr/local/bin, each time it starts; give a path to use one somewhere else. A harness can
+# also have profiles: logins of their own, such as for another account.
 harnesses:
-  claude-code: /usr/local/bin/claude
+  claude-code:
   codex:
-    path: /usr/local/bin/codex
     profiles: [Work]
 
 # What the people on each plan may use. A plan lends a harness's own login, such as codex, or one of

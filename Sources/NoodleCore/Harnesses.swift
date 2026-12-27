@@ -290,11 +290,26 @@ public struct HarnessDiscovery: Sendable {
         self.standaloneAntigravityURL = homeDirectory.appendingPathComponent(".local/bin/agy")
         self.standaloneCopilotURL = homeDirectory.appendingPathComponent(".local/bin/copilot")
         self.standaloneDevinURL = homeDirectory.appendingPathComponent(".local/bin/devin")
+        #if os(Linux)
+        // Where Linux installers put a harness with everything it runs beside it, as a bot's sandbox needs: the
+        // account's own folders first, as on a Mac, then the system's and Homebrew's, then the PATH. Version managers'
+        // shims, as mise's, asdf's and Volta's, are left out: one starts the manager, which a bot's sandbox does not have.
+        let path = (environment["PATH"] ?? "").split(separator: ":").map { URL(fileURLWithPath: String($0), isDirectory: true) }
+        self.executableSearchDirectories = executableSearchDirectories ?? [
+            homeDirectory.appendingPathComponent(".local/bin", isDirectory: true),
+            homeDirectory.appendingPathComponent(".npm-global/bin", isDirectory: true),
+            homeDirectory.appendingPathComponent(".bun/bin", isDirectory: true),
+            URL(fileURLWithPath: "/usr/local/bin", isDirectory: true),
+            URL(fileURLWithPath: "/usr/bin", isDirectory: true),
+            URL(fileURLWithPath: "/home/linuxbrew/.linuxbrew/bin", isDirectory: true)
+        ] + path.filter { !$0.path.contains("/shims") && !$0.path.contains("/.volta/") }
+        #else
         self.executableSearchDirectories = executableSearchDirectories ?? [
             homeDirectory.appendingPathComponent(".local/bin", isDirectory: true),
             URL(fileURLWithPath: "/opt/homebrew/bin", isDirectory: true),
             URL(fileURLWithPath: "/usr/local/bin", isDirectory: true)
         ]
+        #endif
     }
 
     /// Only these harnesses, where they are: a server's are named in its configuration. With `managedHarnesses`,

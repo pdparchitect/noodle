@@ -138,12 +138,14 @@ public struct ServerConfiguration: Equatable, Sendable {
 
     /// Only a file nobody but noodled's own account and root can change: any other could let itself in or move the
     /// server's data.
-    public init(contentsOf url: URL) throws {
+    public init(contentsOf url: URL, find: (HarnessProvider) -> String? = { ServerConfiguration.find($0) }) throws {
         try TrustedFile.check(url, service: "noodled")
-        try self.init(yaml: String(decoding: try Data(contentsOf: url), as: UTF8.self))
+        try self.init(yaml: String(decoding: try Data(contentsOf: url), as: UTF8.self), find: find)
     }
 
-    public init(yaml: String) throws {
+    /// `find` says where a harness is when the file leaves its path out; the file is read at every start, so one
+    /// installed again elsewhere is found there.
+    public init(yaml: String, find: (HarnessProvider) -> String? = { ServerConfiguration.find($0) }) throws {
         let root: Node
         do {
             root = try Yams.compose(yaml: yaml) ?? Node("")
@@ -172,15 +174,19 @@ public struct ServerConfiguration: Equatable, Sendable {
         for (key, value) in try Self.named(settings["harnesses"], at: "harnesses", expected: "expected each harness by name, with the path to it.") {
             let path = "harnesses.\(key)"
             let provider = try Self.harness(key, at: path)
-            // Just the path, or the path with the harness's profiles.
+            // Nothing, the path, or settings: the path and the harness's profiles. Without a path it is found, or is
+            // empty, a problem to fix.
+            var program: String?
             if case .mapping = value {
                 let harness = try Self.settings(value, at: path, known: ["path", "profiles"])
-                guard let program = harness["path"] else { throw ServerConfigurationError("\(path).path: expected the path to the harness.") }
-                harnesses[provider] = try Self.text(program, at: "\(path).path", expected: "expected the path to the harness.")
+                program = try harness["path"].map { try Self.text($0, at: "\(path).path", expected: "expected the path to the harness.") }
                 if let names = harness["profiles"] { profiles[provider] = try Self.list(names, at: "\(path).profiles") }
+            } else if case .scalar(let scalar) = value, scalar.string.isEmpty {
+                program = nil
             } else {
-                harnesses[provider] = try Self.text(value, at: path, expected: "expected the path to the harness.")
+                program = try Self.text(value, at: path, expected: "expected the path to the harness.")
             }
+            harnesses[provider] = program ?? find(provider) ?? ""
         }
         self.harnesses = harnesses
         self.profiles = profiles
@@ -222,6 +228,8 @@ public struct ServerConfiguration: Equatable, Sendable {
         for (provider, path) in harnesses.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
             if !Self.supported.contains(provider) {
                 problems.append("harnesses.\(provider.rawValue): noodled runs only \(Self.supported.map(\.rawValue).joined(separator: " and ")) for now.")
+            } else if path.isEmpty {
+                problems.append("harnesses.\(provider.rawValue): noodled finds no \(provider.displayName) where it looks; install it for the whole system, or give its path.")
             } else if !isProgram(path) {
                 problems.append("harnesses.\(provider.rawValue): \(path) is not a program noodled can run.")
             }
@@ -246,6 +254,13 @@ public struct ServerConfiguration: Equatable, Sendable {
             }
         }
         return problems
+    }
+
+    /// Where Noodle looks for a harness on this system, in `home` and then the system's folders and `path`, as for a
+    /// harness the file names without its path.
+    public static func find(_ provider: HarnessProvider, home: URL = HarnessStorage.userHome,
+                            path: String = ProcessInfo.processInfo.environment["PATH"] ?? "") -> String? {
+        HarnessDiscovery(homeDirectory: home, environment: ["PATH": path]).ownExecutable(provider)?.path
     }
 
     public static func isProgram(_ path: String) -> Bool {

@@ -224,6 +224,46 @@ final class ServerConfigurationTests: XCTestCase {
         XCTAssertEqual(try ServerConfiguration(yaml: "harnesses:\n  claude-code: \(claude.path)\n").problems(), [])
     }
 
+    /// A harness given without a path is found where noodled looks, each time it reads the file, so one installed again
+    /// elsewhere, as by another installer, is still found; one found nowhere is a problem to fix.
+    func testAHarnessWithoutAPathIsFoundWhereNoodledLooks() throws {
+        let configuration = try ServerConfiguration(yaml: """
+        harnesses:
+          claude-code:
+          codex:
+            profiles: [Work]
+        """, find: { $0 == .claudeCode ? "/usr/bin/claude" : nil })
+        XCTAssertEqual(configuration.harnesses, [.claudeCode: "/usr/bin/claude", .codex: ""])
+        XCTAssertEqual(configuration.profiles, [.codex: ["Work"]])
+        XCTAssertEqual(configuration.problems(isProgram: { _ in true }), [
+            "harnesses.codex: noodled finds no Codex where it looks; install it for the whole system, or give its path.",
+        ])
+    }
+
+    #if os(Linux)
+    /// On Linux noodled looks where installers put a harness with all it runs beside it, so a bot's sandbox can reach
+    /// it: the account's own folders first, as on a Mac, then the system's, then its PATH.
+    func testNoodledFindsHarnessesWhereLinuxInstallersPutThem() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("home-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: home) }
+        func install(_ path: String) throws -> String {
+            let program = home.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: program.deletingLastPathComponent(), withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: program.path, contents: Data(), attributes: [.posixPermissions: 0o755])
+            return program.path
+        }
+        let claude = try install(".npm-global/bin/claude"), codex = try install(".bun/bin/codex")
+        XCTAssertEqual(ServerConfiguration.find(.claudeCode, home: home, path: ""), claude)
+        XCTAssertEqual(ServerConfiguration.find(.codex, home: home, path: ""), codex)
+
+        let elsewhere = try install("elsewhere/claude")
+        try FileManager.default.removeItem(atPath: claude)
+        let system = ["/usr/local/bin/claude", "/usr/bin/claude"].first { FileManager.default.isExecutableFile(atPath: $0) }
+        XCTAssertEqual(ServerConfiguration.find(.claudeCode, home: home, path: "/nonexistent:" + home.appendingPathComponent("elsewhere").path),
+                       system ?? elsewhere)
+    }
+    #endif
+
     /// A harness may have profiles, each its own login; a plan lends a harness's own login, or a profile of it.
     func testHarnessesCanHaveProfilesThatPlansLend() throws {
         let configuration = try ServerConfiguration(yaml: """

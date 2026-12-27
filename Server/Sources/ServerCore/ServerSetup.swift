@@ -24,6 +24,8 @@ public protocol SetupSystem {
     func run(_ command: [String], interactive: Bool) -> Int32
     /// Where a program is, if it is installed.
     func program(_ name: String) -> String?
+    /// Where noodled, as the service, finds a harness itself, so the file need not say.
+    func noodledFinds(_ provider: HarnessProvider) -> String?
     /// Whether `path` is a program that can be run.
     func isProgram(_ path: String) -> Bool
     func hasPackage(_ name: String) -> Bool
@@ -181,12 +183,16 @@ public struct ServerSetup {
         let interface = conversation.ask("Which interface or IP should accept devices? Use all for every interface, or 127.0.0.1 for this machine only.", default: "127.0.0.1")
         let address = conversation.ask("How do devices away from this network reach it, such as a domain name? Leave it empty for none.",
                                        default: "")
-        var harnesses: [(HarnessProvider, String)] = []
+        var harnesses: [(HarnessProvider, String?)] = []
+        // Where noodled finds a harness itself, the file leaves the path out, so it is found again wherever it goes.
+        func found(_ provider: HarnessProvider, at path: String) -> (HarnessProvider, String?) {
+            (provider, system.noodledFinds(provider) == path ? nil : path)
+        }
         var hasNode = system.program("npm") != nil
         for harness in Self.installable {
             if let path = system.program(harness.program) {
                 conversation.say("Found \(harness.provider.displayName) at \(path).")
-                harnesses.append((harness.provider, path))
+                harnesses.append(found(harness.provider, at: path))
                 continue
             }
             guard conversation.confirm("Install \(harness.provider.displayName)\(hasNode ? "" : ", with Node.js")?", default: true) else { continue }
@@ -201,7 +207,7 @@ public struct ServerSetup {
             guard let path = system.program(harness.program) else {
                 throw SetupError("\(harness.provider.displayName) was installed, but \(harness.program) is not where noodled can find it.")
             }
-            harnesses.append((harness.provider, path))
+            harnesses.append(found(harness.provider, at: path))
         }
         guard !harnesses.isEmpty else {
             throw SetupError("Noodle Server needs Claude Code or Codex. Install either, then run noodled setup again.")
@@ -229,7 +235,7 @@ public struct ServerSetup {
     }
 
     /// A first file: the harnesses found, and one plan lending all of them, which the admin is put on.
-    static func yaml(name: String, address: String, harnesses: [(HarnessProvider, String)], interface: String = "127.0.0.1") -> String {
+    static func yaml(name: String, address: String, harnesses: [(HarnessProvider, String?)], interface: String = "127.0.0.1") -> String {
         var lines = ["# Noodle Server's configuration, written by noodled setup. After changing it, run",
                      "# `noodlectl check`, then `sudo systemctl restart noodled`. The README explains every setting.", "",
                      "name: \(quoted(name))",
@@ -241,7 +247,7 @@ public struct ServerSetup {
                 ?? LinkEndpoint(host: address, port: LinkEndpoint.defaultPort)
             lines += ["  addresses:", "    - host: \(quoted(endpoint.host))", "      port: \(endpoint.port)"]
         }
-        lines += ["", "harnesses:"] + harnesses.map { "  \($0.0.rawValue): \(quoted($0.1))" }
+        lines += ["", "harnesses:"] + harnesses.map { "  \($0.0.rawValue):" + ($0.1.map { " " + quoted($0) } ?? "") }
         lines += ["", "plans:", "  Everyone:", "    harnesses: [\(harnesses.map(\.0.rawValue).joined(separator: ", "))]", ""]
         return lines.joined(separator: "\n")
     }
@@ -355,6 +361,11 @@ public struct LiveSetupSystem: SetupSystem {
     }
 
     public func isProgram(_ path: String) -> Bool { ServerConfiguration.isProgram(path) }
+
+    /// The service's account has no home of its own, and systemd gives it this PATH.
+    public func noodledFinds(_ provider: HarnessProvider) -> String? {
+        ServerConfiguration.find(provider, home: URL(fileURLWithPath: "/nonexistent"), path: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin")
+    }
 
     public func hasPackage(_ name: String) -> Bool {
         switch name {

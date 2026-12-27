@@ -90,9 +90,11 @@ same names:
 
 Setup installs bubblewrap, and Node.js for the harnesses it installs, with apt, dnf, zypper or pacman.
 
-Name each harness in the configuration by its full path, where the `noodled` account can run it. A
-harness installed under your home folder, as mise, nvm or a harness's own installer puts it, is out
-of that account's reach: install it for the whole system, or copy it to `/usr/local/bin`.
+Noodle Server finds each harness where your distribution's packages or `npm install -g` put it, such
+as `/usr/bin` or `/usr/local/bin`, each time it starts, so one installed again in another of those places
+is found there. A harness installed under your home folder, as mise, nvm or a harness's own installer puts
+it, is out of the `noodled` account's reach: install it for the whole system. To use one somewhere else,
+give its full path in the configuration.
 
 ## Harnesses
 
