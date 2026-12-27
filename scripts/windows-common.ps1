@@ -26,6 +26,19 @@ function Get-SwiftTargetArchitecture {
 # Visual Studio 2026's C++ library asks for a newer Clang than Swift 6.4 has, though it builds with it.
 $SwiftWindowsFlags = @('-Xcc', '-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH', '-Xcxx', '-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH')
 
+# SwiftTerm's build-info plugin can crash Foundation when it starts Git on Windows.
+# Give the generator its supported metadata for the exact checkout SwiftPM uses.
+$windowsLockfile = Join-Path $PSScriptRoot '../Windows/Package.resolved'
+if (Test-Path $windowsLockfile) {
+    $terminalPin = (Get-Content $windowsLockfile -Raw | ConvertFrom-Json).pins | Where-Object identity -eq 'swiftterm'
+    if ($terminalPin) {
+        $env:SWIFTTERM_BUILD_BRANCH = 'HEAD'
+        $env:SWIFTTERM_BUILD_TAG = "v$($terminalPin.state.version)"
+        $env:SWIFTTERM_BUILD_COMMIT = $terminalPin.state.revision
+        $env:SWIFTTERM_BUILD_DIRTY = 'false'
+    }
+}
+
 # Runs swift, passing its output on as text. Its warnings on standard error are not failures; its exit code
 # says whether it built and passed.
 function Invoke-Swift {
