@@ -71,6 +71,8 @@ $Include = @(
     "Microsoft.UI.Xaml.Media.MicaBackdrop"
     "Microsoft.UI.Xaml.Markup.XamlReader"
     "Microsoft.UI.Xaml.Controls.GridView"
+    "Microsoft.UI.Xaml.Controls.Image"
+    "Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap"
     "Windows.Storage.StorageFile"
     "Windows.Storage.StorageFolder"
     "Windows.Graphics.Imaging.BitmapDecoder"
