@@ -17,11 +17,15 @@ struct AtomicFileTests {
         let folder = try folder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let system = ProcessInfo.processInfo.environment["SystemRoot"] ?? #"C:\Windows"#
-        let stop = Date().addingTimeInterval(3)
+        // Keep launching programs for at least three seconds and 101 writes. A busy CI runner
+        // can take longer to do that much work, so give both loops the same upper bound.
+        let minimum = ContinuousClock.now + .seconds(3)
+        let deadline = minimum + .seconds(12)
+        let finished = DispatchSemaphore(value: 0)
         let programs = Programs()
         let started = Thread {
             defer { programs.done.signal() }
-            while Date() < stop {
+            while ContinuousClock.now < deadline {
                 let program = Process()
                 program.executableURL = URL(fileURLWithPath: system + #"\System32\PING.EXE"#)
                 // About two seconds, so whatever it inherits stays held far longer than AtomicFile tries again.
@@ -31,7 +35,7 @@ struct AtomicFileTests {
                 if (try? program.run()) != nil { programs.add(program) }
                 // More at once only load the rest of the suite, and with other suites starting programs too,
                 // Foundation's Process.run crashed now and then (4 in about 330 full runs on a VM at every 0.05 s).
-                Thread.sleep(forTimeInterval: 0.25)
+                if finished.wait(timeout: .now() + .milliseconds(250)) == .success { break }
             }
         }
         started.start()
@@ -40,7 +44,7 @@ struct AtomicFileTests {
         defer { programs.end() }
         var writes = 0
         var held: [String] = []
-        while Date() < stop {
+        while ContinuousClock.now < deadline && (writes <= 100 || ContinuousClock.now < minimum) {
             do {
                 try AtomicFile.write(Data("\(writes)".utf8), to: folder.appendingPathComponent("file\(writes % 10).json"))
             } catch {
@@ -51,7 +55,8 @@ struct AtomicFileTests {
             }
             writes += 1
         }
-        #expect(writes > 100)
+        finished.signal()
+        #expect(writes > 100, "Completed only \(writes) writes before the deadline")
         #expect(held.isEmpty, "\(held.count) of \(writes) writes failed, first: \(held.first ?? "")")
         let left = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { !$0.hasPrefix("file") }
         #expect(left.isEmpty)
