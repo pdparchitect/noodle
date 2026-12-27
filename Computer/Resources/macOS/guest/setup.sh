@@ -36,10 +36,12 @@ sudo -u $user defaults -currentHost delete com.apple.loginwindow MiniBuddyLaunch
 # TODO: Keyboard Setup Assistant opens at the first sign-in, as the virtual keyboard is not one macOS knows; setup
 # closes it in the base, a step of its own. Find the preference that marks the keyboard known.
 
-# TODO: Terminal and Finder's windows from setting up the base open again in every computer made from it, at every
-# start. It is not loginwindow's list of apps to relaunch, which is empty in the copies, nor a Saved Application State
-# folder, which macOS 27 does not have; find what macOS 27 restores them from, and clear it before the base shuts down,
-# without the agent asking to control those apps, which macOS would ask someone to allow.
+# What is open when a computer shuts down does not open again at its next start, nor what was open in the base in
+# every computer made from it: macOS reopens no apps at sign-in, and apps keep no windows when they quit. Finder opens
+# its own again whatever these say, so setup closes its windows itself before the base shuts down.
+sudo -u $user defaults write com.apple.loginwindow TALLogoutSavesState -bool false
+sudo -u $user defaults write com.apple.loginwindow LoginwindowLaunchesRelaunchApps -bool false
+sudo -u $user defaults write -g NSQuitAlwaysKeepsWindows -bool false
 
 sudo -u $user launchctl bootstrap gui/$(id -u $user) /Library/LaunchAgents/org.noodle.agent.plist 2>/dev/null || true
 rm -f $here/password

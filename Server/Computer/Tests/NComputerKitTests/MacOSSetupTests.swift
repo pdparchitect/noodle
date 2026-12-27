@@ -123,6 +123,16 @@ import XCTest
         XCTAssertEqual(screen.clicks, 0)
     }
 
+    /// Setup leaves none of its windows open: the base shuts down with them, and Finder opens its own again in every
+    /// computer made from it. Once the agent is let on the local network, Terminal is quitted and Finder's windows closed.
+    func testSetupClosesTheWindowsItOpened() throws {
+        let last = try XCTUnwrap(MacOSSetup.steps.last)
+        XCTAssertEqual(last.name, "Local Network access")
+        let keys = last.actions.compactMap { if case .keys(let keys) = $0 { keys } else { nil } }
+        XCTAssertEqual(keys, [["meta_l", "q"], ["meta_l", "alt", "w"]])
+        XCTAssertEqual(last.actions.first, .click(1020, 408), "the agent is allowed first, while Terminal is in front")
+    }
+
     /// The recorded steps for the macOS ncomputerd installs: Setup Assistant's screens in order, ending with the
     /// setup script run in Terminal and the agent let on the local network.
     func testTheRecordedStepsCoverSetupAssistantAndTheAgent() {

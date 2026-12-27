@@ -299,6 +299,9 @@ extension MacOSSetup {
              [.command, .keys(["ret"]), .wait(4), .password, .keys(["ret"]), .wait(10)], within: .seconds(120), once: true, required: true),
         Step("Local Network access", Region(x: 830, y: 190, width: 260, height: 190),
              "U4WUlZeZn6u+1eLo6+7v7+/v7+7u7u7u7ezq6enq6eKQlZWRlaerpZqt4ujr7e7t7Orp6enq7O3u7u7u7u3t65WVlXyHoqaZvYzg6Ovs6uPWy8XDxcvW4+rt7u7t7OjllZWVk42NkpazsuHo6+vo3c3Bu7m7wMvd6Ozu7uzq5N+VlZR9foOEo6u6xMfDyta/tbe1x8G4ycvM0u7u7evo5pWVk3uBfYmZp7/Fxs3MyMvFyr3IxMHCzurs7e7t6ujolZWTfnuCjIybr77Kv9HE0MO+usvHz7/KyMPJzu7t6+qVlZN0foeHjq64tcvCzNXJvb68vrS51uLo4OXo7erk3w==",
-             [.click(1020, 408), .wait(3)], within: .seconds(180), required: true),
+             // Allowed while Terminal is in front; then nothing setup opened is left for the base to shut down with:
+             // Terminal, done, is quitted, and Finder's windows, which Finder opens again by itself, closed.
+             [.click(1020, 408), .wait(3), .keys(["meta_l", "q"]), .wait(3), .keys(["meta_l", "alt", "w"]), .wait(2)],
+             within: .seconds(180), required: true),
     ]
 }
