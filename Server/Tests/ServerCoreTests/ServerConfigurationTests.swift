@@ -349,7 +349,9 @@ final class ServerConfigurationTests: XCTestCase {
         let example = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("noodled.yaml")
         // Its text, read without the trust check: a checkout may belong to another account, as CI's does.
-        let configuration = try ServerConfiguration(yaml: String(decoding: try Data(contentsOf: example), as: UTF8.self))
+        // It leaves the harnesses' paths out, and the machine that tests it may have none of them.
+        let configuration = try ServerConfiguration(yaml: String(decoding: try Data(contentsOf: example), as: UTF8.self),
+                                                    find: { "/usr/bin/\($0.rawValue)" })
         XCTAssertEqual(configuration.problems(isProgram: { _ in true }), [])
     }
 
