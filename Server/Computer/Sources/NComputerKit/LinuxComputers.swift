@@ -591,7 +591,7 @@ import SurfaceWire
         let cores = ProcessInfo.processInfo.activeProcessorCount
         // A Mac's disk is its base's size, which its thin disk keeps.
         var computer = kind == .macOS
-            ? Computer(name: draft.name, kind: .macOS, cpuCount: min(4, max(2, cores)), memoryGiB: 6, diskGiB: 96)
+            ? Computer(name: draft.name, kind: .macOS, cpuCount: min(4, max(2, cores)), memoryGiB: 6, diskGiB: MacOSBase.diskGiB)
             : Computer(name: draft.name, kind: .windows, cpuCount: min(6, max(2, cores)), memoryGiB: Computer.defaultWindowsMemoryGiB(), diskGiB: 128)
         computer.description = draft.description
         var appearance = ComputerAppearance()

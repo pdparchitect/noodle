@@ -155,7 +155,7 @@ import Glibc
     }
 
     /// A password for the account, which only someone signing in themselves would need.
-    private static func password() -> String {
+    static func password() -> String {
         let letters = Array("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789")
         return "Nd-" + String((0..<20).map { _ in letters.randomElement()! })
     }
@@ -325,7 +325,7 @@ import Glibc
         let drivers = driverDisc
         if !Self.usable(drivers) {
             progress("Downloading Windows drivers")
-            try await download(Self.drivers, to: drivers, size: nil, progress: { _ in })
+            try await Self.download(Self.drivers, to: drivers, size: nil, progress: { _ in })
         }
         guard wanted else { return (nil, drivers) }
         let discs = ((try? FileManager.default.contentsOfDirectory(at: downloads, includingPropertiesForKeys: nil)) ?? [])
@@ -341,7 +341,7 @@ import Glibc
         let esd = downloads.appendingPathComponent(image.fileName)
         if !FileManager.default.fileExists(atPath: esd.path) {
             let partial = downloads.appendingPathComponent(image.fileName + ".part")
-            try await download(image.url, to: partial, size: image.size) { percent in progress("Downloading Windows \(percent)%") }
+            try await Self.download(image.url, to: partial, size: image.size) { percent in progress("Downloading Windows \(percent)%") }
             progress("Checking the Windows download")
             let sum = String(decoding: try await Self.output("sha1sum", [partial.path]), as: UTF8.self).prefix(40)
             guard sum == image.sha1 else {
@@ -396,7 +396,7 @@ import Glibc
     }
 
     /// Downloads `url` to `file`, picking up where an earlier try stopped, saying how far it got when `size` is known.
-    private func download(_ url: URL, to file: URL, size: Int64?, progress: @escaping @MainActor (Int) -> Void) async throws {
+    static func download(_ url: URL, to file: URL, size: Int64?, progress: @escaping @MainActor (Int) -> Void) async throws {
         let partial = size == nil ? file.appendingPathExtension("part") : file
         let watch = Task { @MainActor in
             while !Task.isCancelled, let size, size > 0 {
@@ -492,7 +492,7 @@ import Glibc
         }.value
     }
 
-    private static func number(in file: URL) -> Int? {
+    static func number(in file: URL) -> Int? {
         (try? String(contentsOf: file, encoding: .utf8)).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
 

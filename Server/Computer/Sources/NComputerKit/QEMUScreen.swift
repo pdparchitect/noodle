@@ -39,7 +39,7 @@ import SurfaceWire
         }
     }
 
-    private let monitor: URL
+    let monitor: URL
     private let dump: URL
     private var last = Data()
     private var size = (width: 0, height: 0)

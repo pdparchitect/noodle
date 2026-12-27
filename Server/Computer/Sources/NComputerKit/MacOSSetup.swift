@@ -1,0 +1,244 @@
+import ComputerContainers
+import ComputerCore
+import Foundation
+
+/// A screen that setup can press keys on, as QEMU's monitor presses them: chords with modifiers too, which a person's
+/// live view does not send.
+@MainActor protocol SetupScreen: AnyObject {
+    func capture() async throws -> DesktopSurfaceConnection.Frame?
+    func send(_ events: [QEMUScreen.Event]) async throws
+}
+
+/// macOS's Setup Assistant, gone through with nobody at the screen, as a person would: each step waits until its screen
+/// shows, known by a fingerprint of part of it, then clicks and types. It then opens Terminal and runs the setup
+/// script, which puts Noodle's agent in place, and lets the agent on the local network when macOS asks.
+///
+/// The steps are recorded by hand for one macOS build, the one MacOSRelease pins, on its 1920x1080 screen; a screen
+/// that does not come stops setup, naming the step, rather than clicking at whatever shows.
+/// TODO: Record the steps again for each new macOS release, on an Apple silicon Mac running Linux: no CI machine runs
+/// these virtual machines. The recording's tools were a screenshot, a fingerprint of a region and these actions.
+/// TODO: Siri's screen showed once, in a machine that had a sound card; ncomputerd gives none and it has not shown
+/// since. Record it as a step that may be skipped if it ever does.
+struct MacOSSetup {
+    struct Region: Equatable, Sendable {
+        var x, y, width, height: Int
+    }
+
+    enum Action: Equatable, Sendable {
+        case click(Int, Int)
+        case type(String)
+        /// Keys pressed together, by QEMU's names for them.
+        case keys([String])
+        /// The account's password, typed.
+        case password
+        /// The command that fetches and runs the setup script, typed.
+        case command
+        case wait(Double)
+    }
+
+    struct Step: Sendable {
+        /// The screen's title, as the person looking after the machine is told it.
+        let name: String
+        let region: Region
+        let fingerprint: [UInt8]
+        let actions: [Action]
+        let within: Duration
+
+        init(_ name: String, _ region: Region, _ fingerprint: [UInt8], _ actions: [Action], within: Duration = .seconds(120)) {
+            self.name = name; self.region = region; self.fingerprint = fingerprint; self.actions = actions; self.within = within
+        }
+
+        init(_ name: String, _ region: Region, _ base64: String, _ actions: [Action], within: Duration = .seconds(120)) {
+            self.init(name, region, [UInt8](Data(base64Encoded: base64) ?? Data()), actions, within: within)
+        }
+    }
+
+    let steps: [Step]
+    /// Pauses are this many times as long; 0 in tests. How long a screen may take to come is not scaled.
+    var timeScale: Double = 1
+
+    /// How far a screen's fingerprint may be from a step's, on average, of 255: the pointer and a clock's seconds move.
+    static let tolerance = 6.0
+
+    // MARK: The fingerprint
+
+    static let columns = 32, rows = 8
+
+    /// `region` of `frame`, BGRX, as 32 by 8 grey cells, each the mean of every other pixel of every other row in it:
+    /// the fingerprint the steps were recorded with, to the byte.
+    static func fingerprint(of frame: DesktopSurfaceConnection.Frame, in region: Region) -> [UInt8] {
+        var cells: [UInt8] = []
+        cells.reserveCapacity(columns * rows)
+        frame.pixels.withUnsafeBufferPointer { pixels in
+            for row in 0..<rows {
+                for column in 0..<columns {
+                    var total = 0, count = 0
+                    var y = region.y + row * region.height / rows
+                    while y < region.y + (row + 1) * region.height / rows {
+                        var x = region.x + column * region.width / columns
+                        while x < region.x + (column + 1) * region.width / columns {
+                            if x < frame.width, y < frame.height {
+                                let at = (y * frame.width + x) * 4
+                                total += (Int(pixels[at + 2]) * 3 + Int(pixels[at + 1]) * 6 + Int(pixels[at])) / 10
+                            }
+                            count += 1
+                            x += 2
+                        }
+                        y += 2
+                    }
+                    cells.append(UInt8(total / max(count, 1)))
+                }
+            }
+        }
+        return cells
+    }
+
+    static func distance(_ a: [UInt8], _ b: [UInt8]) -> Double {
+        guard a.count == b.count, !a.isEmpty else { return 255 }
+        return Double(zip(a, b).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }) / Double(a.count)
+    }
+
+    // MARK: Going through it
+
+    /// Goes through every step on `screen`, saying each as it starts.
+    @MainActor func run(on screen: some SetupScreen, password: String, command: String,
+                        progress: @MainActor (String) -> Void) async throws {
+        var size = (width: 1920, height: 1080)
+        for step in steps {
+            let deadline = ContinuousClock.now + step.within
+            while true {
+                if let frame = try await screen.capture() {
+                    size = (frame.width, frame.height)
+                    if Self.distance(Self.fingerprint(of: frame, in: step.region), step.fingerprint) <= Self.tolerance { break }
+                }
+                guard ContinuousClock.now < deadline else {
+                    throw ComputerError("Setup Assistant did not show \(step.name); macOS could not be set up.")
+                }
+                try await pause(1)
+            }
+            progress("Setting up macOS: \(step.name)")
+            for action in step.actions {
+                switch action {
+                case .click(let x, let y):
+                    let at: [QEMUScreen.Event] = [.abs("x", x * 32767 / max(size.width, 1)), .abs("y", y * 32767 / max(size.height, 1))]
+                    try await screen.send(at)
+                    try await pause(0.15)
+                    try await screen.send([.button("left", down: true)])
+                    try await pause(0.1)
+                    try await screen.send([.button("left", down: false)])
+                case .type(let text): try await type(text, on: screen)
+                case .password: try await type(password, on: screen)
+                case .command: try await type(command, on: screen)
+                case .keys(let keys):
+                    try await screen.send(keys.map { .key($0, down: true) } + keys.reversed().map { .key($0, down: false) })
+                case .wait(let seconds): try await pause(seconds)
+                }
+                try await pause(0.5)
+            }
+        }
+    }
+
+    /// Types `text` a key at a time, on the US keyboard macOS was set up with.
+    @MainActor private func type(_ text: String, on screen: some SetupScreen) async throws {
+        for press in QEMUScreen.events(for: .text(text), width: 1, height: 1) {
+            try await screen.send(press)
+            try await pause(0.03)
+        }
+    }
+
+    private func pause(_ seconds: Double) async throws {
+        guard timeScale > 0 else { return }
+        try await Task.sleep(for: .seconds(seconds * timeScale))
+    }
+}
+
+extension QEMUScreen: SetupScreen {
+    /// Sends `events` at once through the monitor.
+    func send(_ events: [Event]) async throws {
+        try await QEMUMonitor.execute(monitor, try JSONSerialization.data(withJSONObject: [
+            "execute": "input-send-event",
+            "arguments": ["events": try JSONSerialization.jsonObject(with: JSONEncoder().encode(events))],
+        ]))
+    }
+}
+
+extension MacOSSetup {
+    /// Setup Assistant for macOS 27.3.1 (26C91), as MacOSRelease.current installs it: the account `agent`, no Apple
+    /// Account, Location Services, analytics, Screen Time or FileVault; then Terminal from Finder's Utilities, since
+    /// Spotlight finds nothing while it indexes a new Mac, the setup script, and the agent allowed on the local network,
+    /// which macOS asks once the agent first reaches ncomputerd. The copies of the base never see any of it.
+    static let steps: [Step] = [
+        Step("Hello", Region(x: 1300, y: 150, width: 400, height: 350),
+             "bWxra2ppaWhoZURSU1RLRlxdXFpZV1ZVVFJRUE9OTUxycXBwb25ubW1lRT5HRUNIX2BgXF1cW1lYV1ZVU1JRUHd2dnV0c3NybW1BRUxKQ0FiY2RfYl5fXl1cW1pZWFdTfXx7e3p5eXVxdUBNZ2JKP2lpamJiYWRiS1ZfVlFMRjyCgoGAgIB+d3t7PzlHRDA/b25vaWReWl8yOzo2MTIqK4iJh4eGhXuBgHtAWnx2SkNcT0o6MykncDYqJjc8PDw3bm9ujoyDhoFvYDM+Oy4oJzdBS1VdZm91ODU2LzIzKydgX1hpXU5KTFJdNjhaWzxBhoWDgX9/fnc9NiAtPkg9Gw==",
+             [.click(960, 962), .wait(6)], within: .seconds(900)),
+        Step("Language", Region(x: 800, y: 320, width: 320, height: 140),
+             "////////////////0aaWoJyXps3///////////////////////////////+S1JW8sZXUl/j//////////////////////////////6P6m76znPqo/P//////////////////////////////6qORn5iPoeX///////////////////////////////////jl5Pf////////////////////////////////6/////////////////////////////////////////6nGl7uOoLuPm52Zp//////////////////////////////+//Ld/v7+2/T9/////////////w==",
+             [.click(1324, 810)], within: .seconds(120)),
+        Step("Select Your Country or Region", Region(x: 730, y: 300, width: 460, height: 150),
+             "//Xa29/////////////////////////////////////pvvHa39H//////////////////////////////////8rwy9Le0f//////////////////////////////////397g09jJ////////////////////////////////////4M+5zff/////////////////////////////////////////////////////////////////////////////0MK8wNW80s3BwMfVu8jEscHq//////////////////////////////////j////0/////////////////////w==",
+             [.type("United States"), .wait(2), .click(1276, 802)], within: .seconds(120)),
+        Step("Transfer Your Data to This Mac", Region(x: 730, y: 300, width: 460, height: 150),
+             "///U///////////////////////////////////////Ti6qKj+z//////////////////////////////////6Vot45in9P/////////////////////////////////oVdeWFeOt//////////////////////////////////mmH19f3O2///////////////////////////////////4vrq6vvX/////////////////////////////////8vv/+P/6+f/z//38+PT5+fn////////////////////kyre+uN7Dwc7CvsbfxrXOt9v//////////////////w==",
+             [.click(744, 712), .wait(1), .click(1276, 802)], within: .seconds(120)),
+        Step("Written and Spoken Languages", Region(x: 730, y: 300, width: 460, height: 150),
+             "//ra2/r////////////////////////////////////kvaqzu+b//////////////////////////////////7u3v8u2wv//////////////////////////////////x7+1w73N///////////////////////////////////2wJGZv/f/////////////////////////////////////////////////////////////////////////////9/f3/v//+/b/+v/9+//////////////////////////XubzG1cOv08O6vdjExLS+rbz//////////////////w==",
+             [.click(1276, 802)], within: .seconds(120)),
+        Step("Accessibility", Region(x: 730, y: 300, width: 460, height: 150),
+             "//ra2/r////////////////////////////////////g1eLo1uP//////////////////////////////////8Lwqa7vyP//////////////////////////////////vvzGwvzF///////////////////////////////////2w8HBw/f/////////////////////////////////////////////////////////////////////////////+P////f19f/////////////////////////////////Xy7vDurO42P///////////////////////////////w==",
+             [.click(1276, 802)], within: .seconds(120)),
+        Step("Data & Privacy", Region(x: 730, y: 300, width: 460, height: 150),
+             "/+X0//vx////////////////////////////////////gbz/4cD//////////////////////////////////+OG3//0wu3/////////////////////////////////plOAvL6lzP/////////////////////////////////Tpt//8tDl////////////////////////////////////////////////////////////////////////////07y6x9nHxcfU///////////////////////////////u4+zl6erk5eDv5uPq6/Hl5ePn5O3u7Ojv5fHl8Ojt/w==",
+             [.click(1276, 802)], within: .seconds(120)),
+        Step("Create a Mac Account", Region(x: 730, y: 295, width: 500, height: 70),
+             "///////////////////////////////////////////a2Nje7s3e3+fg493//////////////////////////8eolJ25lpW6mZmcuP//////////////////////////7/v///////v////+/P////f7///7/vz/+/7++f/////mzuPS19jY3ODozs3W0c/k2tfi1cre4dbg3eHa6f////jr7efn6uvq6e7s5+/u7vDx6+/n5vDw3vLx7+/z////7uL1///////////////////////////////////////q2/T//////////////////////////////////////w==",
+             [.click(956, 498), .wait(1), .type("Agent"), .wait(1), .click(844, 600), .wait(1), .password, .wait(1), .click(1072, 600), .wait(1), .password, .wait(1), .click(1276, 802)], within: .seconds(120)),
+        Step("Sign In to Your Apple Account", Region(x: 730, y: 415, width: 460, height: 60),
+             "///////////////////////////////////////////j8f/1+fnn///t//Ds////9////////////////////7SGeZKPooV2wFRtXKGFfmpb9v//////////////////zaezzsTQ1LLdp5yz3LCtsLv3///////////////////t9//6+f//+un2+vTz//T/6vn////3+/n/9P/4/////+nG3tXV49LS5MbP5snUx87hxcXwvtzNzNPYyMjz////8un49vPx7/Py8Ovz8PLu7PLt8vPu8vDz8/bh8P3////38PHv9P///////////////////////////////////w==",
+             [.click(668, 802), .wait(3), .click(668, 856), .wait(4), .click(1018, 642)], within: .seconds(180)),
+        Step("Terms and Conditions", Region(x: 730, y: 295, width: 500, height: 70),
+             "///////////////////////////////////////////d293t2tnV2tDR2uv//////////////////////////+ean7qFobKLkKWcsf///////////////////////////P///v77/P/6///7+//////+//z////29v/6///////l1dbS1Ore2eDg4NLP6dvX4Mrl097Y0tbc2dTK0P////Xl6e7t9Onx8Ozo7+Xx5u7l5vHx8evl7e/p7Ojt////8+fm5OPn7u3k7Ozw5eXl7ezm7Orr5vXm6//////////m3+Pe2+Lj5uTi5ebb1eTs7eTc6+bm697o/////////w==",
+             [.click(1276, 802), .wait(4), .click(1018, 614)], within: .seconds(120)),
+        Step("Age Range", Region(x: 730, y: 300, width: 460, height: 150),
+             "////////7dn////////////////////////////////+7f/z3v/Nrfj///////////////////////////////Pi98K433FvwP//////////////////////////////8Nn1ycPpmYbg///////////////////////////////73f/dzv+1lP////////////////////////////////76//r5//bz////////////////////////////////+P/89P/////////////////////////////////////XtMW1vrbh/////////////////////////////////w==",
+             [.click(958, 714)], within: .seconds(120)),
+        Step("Choose Your Look", Region(x: 730, y: 295, width: 500, height: 70),
+             "///////////////////////////////////////////a0t7k5Nbh597f/////////////////////////////8eqmpLFo5u4mbH/////////////////////////////9vz//v///////////P//+//+/PT+/P/////////////h0tLi19fZz9DW19rX38ne0+LO4dTd7c3g3f////////Du6PDr4+Xq5uns6evv6vLr7+zv6+r06uvk////////7ero5/jp6ubh7ev04+vp4uvp4e7r7Onh7+rv7vb////r4+Hg7N3n1t/c3ufa4efW4+bf1+Xn4d/v4OPc6////w==",
+             [.click(1276, 802)], within: .seconds(120)),
+        Step("Enable Location Services", Region(x: 730, y: 300, width: 460, height: 150),
+             "//////v3////////////////////////////////////+9vZxOX//////////////////////////////////8WtyfzF///////////////////////////////////////JyPX//////////////////////////////////////9HT////////////////////////////////////////////////////////////////////////////////8/37+vr///j/+/n/+f/////////////////////////NvrO7y8vCtsHTudC9vtr//////////////////////w==",
+             [.click(1276, 802), .wait(5), .click(958, 576)], within: .seconds(120)),
+        Step("Select Your Time Zone", Region(x: 730, y: 295, width: 500, height: 70),
+             "///////////////////////////////////////////b2eLgzOvYz9/c4uH//////////////////////////7maksqsnMioj7+hlf///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////g==",
+             [.click(1276, 802)], within: .seconds(120)),
+        Step("Analytics", Region(x: 730, y: 300, width: 460, height: 150),
+             "///0/P/////////////////////////////////////474a6tv///////////////////////////////////8B7eJx7q+L/////////////////////////////////um5rk25vzf/////////////////////////////////cu7nEurvf////////////////////////////////////////////////////////////////////////////+P/7/Pr////////////////////////////////////Xu721wtr//////////////////////////////////w==",
+             [.click(742, 522), .wait(1), .click(1276, 802)], within: .seconds(120)),
+        Step("Screen Time", Region(x: 730, y: 295, width: 500, height: 70),
+             "///////////////////////////////////////////b4+Ld2dHn/////////////////////////////////7mjlpDampb/////////////////////////////////9v7////5/////v/3+/v6/v/8//7///////77///////iw+LezM7oy9rV3s7bz9XS3tjb4tjj2tHR4M3Y//////Dr7O/r6u/n6PDv7evm4+3q6efq7O/q7e3y6uf/////8+fp5OXq6+Hf6u7s6fDp5enn4Ory7e/r6uT////////m3+Ti5ebp3d7p6djX5ePm3d/c3+Hd5dzu4f7//////w==",
+             [.click(1132, 802)], within: .seconds(120)),
+        Step("FileVault", Region(x: 730, y: 300, width: 460, height: 150),
+             "////////////////////////////////////////////z+Tk3+Ti4P/////////////////////////////////G/9SS/f/N/////////////////////////////////8H/36/9/8j////////////////////////////////Wq7KysrKyrfb/////////////////////////////////////////////////////////////////////////+fv/+fj8+vX/+f/4/u34+//5///////////////////dxcLJsM/Gw7qs1bXhvba2wMn//////////////////w==",
+             [.click(1132, 802), .wait(6), .click(1018, 602)], within: .seconds(120)),
+        Step("Update Mac Automatically", Region(x: 730, y: 300, width: 460, height: 150),
+             "//fj0+H////////////////////////////////////xu8H02sH9/////////////////////////////////7bw58XYp+P/////////////////////////////////ytDQ8f+s8f/////////////////////////////////+vanDrN3////////////////////////////////////++vb5/v//////////////////////////////////+fr8/f73//r//f//9//1///////////////////////cqMK90La40bm7ur22x6/u/////////////////////w==",
+             [.click(682, 802)], within: .seconds(120)),
+        Step("Liquid Glass", Region(x: 730, y: 295, width: 500, height: 70),
+             "///////////////////////////////////////////r2eLYyNvq/////////////////////////////////86alq6mg7X/////////////////////////////////9vP7+v//+//++/3/+/////z//v7+/P///P//+/v////h1dDZ2OTL1N/W19Lc3czX2t/Ny9vQ1MrQ6NzP6P////Dp7fHs7+jp7+3u6fDs8Ozt6ezn8eju5O7y7uXy////7+nt7evh8v/////////////////////////////////u3+rc3t/k/////////////////////////////////w==",
+             [.click(1276, 802)], within: .seconds(120)),
+        Step("Welcome", Region(x: 1300, y: 150, width: 400, height: 350),
+             "gH9+fX18fHt7d1BiY2RYVW9vbm1samlnZmVkYmFgX16FhIOCgoGBgH92UUtVUk9WcnJybm9ubWxramhnZmVkY4qJiIiHhoaFfoBNVFpZT091dHVydHFxcG9ubm1sa2plj46OjYyMi4eEh0tbd3NWTHx7fHR0c3Z0W2dxZmBaUkeUlJOSkpKQiYyMSUVUUTtMgoGCe3ZuaW09RUM/OjoxM5qamJmYlo2TkotJaY6IVk9rXVVEPDEvfUIzLUBGRkU/f39/n52UmJKAbj1JRjcvL0FLV2JrdoCERD8/ODs9My5vb2h5a1tXWV9qPkFnaUZMmJaVk5GRkYRJPyg1SVVHIg==",
+             [.click(958, 962)], within: .seconds(180)),
+        Step("Keyboard Setup Assistant", Region(x: 730, y: 420, width: 500, height: 70),
+             "//////////////////////////////////////////////////////////////////////////////////////z++v//9/3///36+f//////////////////////////qaqlnp+wqo21mpuToK3////////////////////////UuMi+xNDMt77FvsK10////////////////////////+zx8N3l4u3w7/Pu7e/w9Oru5u3r8fDs8ert9v//////8NbdztTW4c7Y2c3Z2uLe0tTiyt3V49Lrz+PZ//////////X///X6+/r/9/b6/////////////////////////w==",
+             [.click(958, 400), .wait(1), .keys(["meta_l", "q"])], within: .seconds(180)),
+        Step("the desktop", Region(x: 0, y: 0, width: 400, height: 30),
+             "f39/gICAf3+Af39/f39/f39+fn5+fX19fXx8fHx8fHyAgICAgIB/f4B/fn9/f39/fn5+fn59fX19fHx8fHx8fICAnYCBiYaAgJSDf42PgIORfn5+jH1+kH2FfHyAh3x9gabUgLSwv5yAl6SAkaiRgaemhY+liH27o7KZfZavmH2CqNaCqMzeqoGdw4GUu5CBsNeQjcSRf8i0u8V+jdGpfoSi2YOQpbKQgo+cgpukjIGQo4yBpIiAl5mjkX+FpaZ+hoWGhYWFhISEhYWEhISDg4ODg4OCgYGBgYGBgYCAgICIh4eHh4eHhoaGhoaGhoaGhYWFhYWEhISDg4ODgoKCgg==",
+             [.keys(["esc"]), .wait(1), .click(1500, 700), .wait(1), .keys(["meta_l", "shift", "u"]), .wait(3), .type("Terminal"), .wait(1), .keys(["meta_l", "o"]), .wait(6)], within: .seconds(120)),
+        Step("Terminal", Region(x: 0, y: 0, width: 400, height: 30),
+             "f39/f39/f39/f35+f39/f39+fX19fX19fHx8fHx7e3yAgIB/f39/f39+fn5+fn5+fX19fX18fHx8fHx8fHt7fICAnX+Bf36Hhn6MhI19kIt9gYp9fYKQfIZ7e4WGe3p7gabUgLettq+zfqCrqX6Rt4SNoKOGirGntY57p7GPenuCqNaAnMvJytB+pMKzfpXGhoPD2n+Nyq6/oHum1pl7e4Oi2YGOoKOkpn6Zn5Z+n5+IfY+cfIWYlpuOe46ni3p7hYSEgoGAf39/fn5+fn5+fn5+fX18fHx8fHx7e3t7e3uHhoWDgoB/fn5+fn5+fn59fX19fXx8fHx8e3t7e3p6eg==",
+             [.command, .keys(["ret"]), .wait(4), .password, .keys(["ret"]), .wait(10)], within: .seconds(120)),
+        Step("Local Network access", Region(x: 830, y: 190, width: 260, height: 190),
+             "U4WUlZeZn6u+1eLo6+7v7+/v7+7u7u7u7ezq6enq6eKQlZWRlaerpZqt4ujr7e7t7Orp6enq7O3u7u7u7u3t65WVlXyHoqaZvYzg6Ovs6uPWy8XDxcvW4+rt7u7t7OjllZWVk42NkpazsuHo6+vo3c3Bu7m7wMvd6Ozu7uzq5N+VlZR9foOEo6u6xMfDyta/tbe1x8G4ycvM0u7u7evo5pWVk3uBfYmZp7/Fxs3MyMvFyr3IxMHCzurs7e7t6ujolZWTfnuCjIybr77Kv9HE0MO+usvHz7/KyMPJzu7t6+qVlZN0foeHjq64tcvCzNXJvb68vrS51uLo4OXo7erk3w==",
+             [.click(1020, 408), .wait(3)], within: .seconds(180)),
+    ]
+}
