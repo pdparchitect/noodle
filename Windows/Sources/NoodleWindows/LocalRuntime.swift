@@ -36,10 +36,7 @@ import WinSDK
     private var signInWaits: [Foundation.UUID: SignInWait] = [:]
     /// Connections whose sign-in flow just returned, which `onSignInEnded`, coming right after, ends the waits of.
     private var signInsEnding: Set<Foundation.UUID> = []
-    /// Where the person's own harnesses are on this PC, as last looked for.
-    private var own: [HarnessProvider: String]
-    /// How they are looked for.
-    private let findOwn: @MainActor () -> [HarnessProvider: String]
+    private let discovery: HarnessDiscovery
     /// The copies of the harnesses Noodle installs and keeps updated, as on a Mac.
     let managedHarnesses: ManagedHarnessStore
     /// Installing, signing in to and checking this PC's harnesses, as every app does it.
@@ -57,21 +54,19 @@ import WinSDK
     var onAlert: ((_ title: String, _ body: String, _ conversation: Foundation.UUID?, _ whileInFront: Bool) -> Void)?
 
     /// `credentialKey` unwraps this PC's key for tool sign-ins; tests give their own, so the person's key is left alone, and
-    /// their own `defaults`, where the harnesses turned on and their last check are kept, their own `findOwn`, and with
-    /// `makeProcess` stand-ins for the bots' harnesses, which then run nothing.
+    /// their own `defaults`, `discovery` and stand-in processes so no harness runs.
     init(root: URL, messenger: URL, credentialKey loadCredentialKey: @MainActor () throws -> Data = ToolCredentialKey.load,
-         defaults: UserDefaults = .standard, findOwn: @escaping @MainActor () -> [HarnessProvider: String] = LocalRuntime.findHarnesses,
+         defaults: UserDefaults = .standard, discovery supplied: HarnessDiscovery? = nil,
          makeProcess: (@MainActor (AgentRuntimeLaunch) -> any AgentRuntimeProcess)? = nil) throws {
         let repository = WorkspaceRepository(rootURL: root, launcherExecutableURL: messenger)
         try repository.prepare()
         let profiles = repository.harnessProfiles
         let managedHarnesses = repository.managedHarnesses
         self.managedHarnesses = managedHarnesses
-        self.findOwn = findOwn
-        let own = findOwn()
-        self.own = own
+        let discovery = supplied ?? HarnessDiscovery(managedHarnesses: managedHarnesses)
+        self.discovery = discovery
         // Noodle's copy goes once the person has their own, unless they chose Noodle's, as on a Mac: before any bot starts.
-        HarnessDiscovery(fixed: own, managedHarnesses: managedHarnesses).removeSupersededManagedHarnesses()
+        discovery.removeSupersededManagedHarnesses()
         let sandbox = RestrictedTokenSandbox(messenger: messenger)
         func connection(_ workspace: URL, profile: Foundation.UUID?) -> SandboxedHarnessConnection {
             SandboxedHarnessConnection(workspace: workspace, profiles: profiles, profileOverride: profile,
@@ -91,7 +86,7 @@ import WinSDK
         // Claude Code, Codex, Muse Code and Grok Build are on until the person turns one off, and the rest off until
         // turned on, with the choice kept, as on the Mac.
         let selection = HarnessSelection(defaults: defaults, onByDefault: Set(Self.harnesses.map(\.provider).filter(\.isOnByDefault)))
-        let runtime = AgentRuntimeCoordinator(discovery: HarnessDiscovery(fixed: own, managedHarnesses: managedHarnesses), defaults: defaults,
+        let runtime = AgentRuntimeCoordinator(discovery: discovery, defaults: defaults,
                                               harnesses: selection, makeProcess: makeProcess ?? { launch in
             launch.makeProcess { connection(launch.workspaceURL, profile: launch.profileOverride) }
         }, connectHarness: { _, workspace in
@@ -140,9 +135,9 @@ import WinSDK
         desktopHub = DesktopHub(repository: repository, access: access, bots: hub, connections: connections)
         self.repository = repository
         self.owner = owner
-        var rescan: @MainActor () -> [HarnessProvider: String] = { [:] }
         var holdBots: @MainActor (HarnessProvider) async throws -> @MainActor () -> Void = { _ in {} }
-        let installer = LocalHarnessInstaller(managed: ManagedHarnessInstaller(store: managedHarnesses), rescan: { rescan() },
+        let installer = LocalHarnessInstaller(managed: ManagedHarnessInstaller(store: managedHarnesses),
+                                              ownExecutable: { discovery.ownExecutable($0)?.path },
                                               pauseBots: { try await holdBots($0) })
         harnessInstaller = installer
         harnessLogins = Dictionary(uniqueKeysWithValues: Self.harnesses.map { harness in
@@ -168,11 +163,6 @@ import WinSDK
             }),
             installer: installer,
             profiles: profiles, signOut: { login in try profiles.signOut(login, deleteSecret: { _, _ in }) })
-        rescan = { [weak self] in
-            guard let self else { return [:] }
-            self.findHarnessesAgain()
-            return self.own
-        }
         holdBots = { [weak self] provider in try await self?.holdBots(on: provider) ?? {} }
         runtime.connectSignIns(setup: harnessSetup, profiles: harnessProfiles, repository: repository) {
             (try? repository.loadAgents()) ?? []
@@ -235,44 +225,19 @@ import WinSDK
         Self.harnesses.map(\.provider).filter(coordinator.harnesses.isOn)
     }
 
-    /// Each harness the person installed, where its own installer puts it or on the PATH. The PATH is the one the app
-    /// started with, so a harness installed since is found where its installer puts it.
-    static func findHarnesses() -> [HarnessProvider: String] {
-        let environment = ProcessInfo.processInfo.environment
-        let path = (environment["PATH"] ?? environment["Path"] ?? "").split(separator: ";").map { URL(fileURLWithPath: String($0)) }
-        var found: [HarnessProvider: String] = [:]
-        for harness in harnesses {
-            let installer = environment[harness.folder.variable].map {
-                [URL(fileURLWithPath: $0, isDirectory: true).appendingPathComponent(harness.folder.path, isDirectory: true)]
-            } ?? []
-            // Muse Code's installer leaves a launcher that updates itself; the native program it names runs, as on a Mac.
-            let programs = harness.provider == .muse ? installer.compactMap { try? MuseExecutableTrust.native(in: $0) }
-                : (installer + path).map { $0.appendingPathComponent(harness.program) }
-            found[harness.provider] = programs.first { FileManager.default.isExecutableFile(atPath: $0.path) }?.path
-        }
-        return found
-    }
-
-    /// Looks for the person's harnesses again, as after one was installed, and has the bots use what is found. Noodle's
-    /// copies are looked at each time a harness is found, so one installed, updated, chosen or removed is found then.
-    private func findHarnessesAgain() {
-        let found = findOwn()
-        guard found != own else { return }
-        own = found
-        coordinator.replaceDiscovery(HarnessDiscovery(fixed: found, managedHarnesses: managedHarnesses))
-    }
-
     /// The harness as this PC has it, installed or not: the person's own, or Noodle's copy where they have none or chose
     /// it, by the Mac's rules.
     func installation(_ provider: HarnessProvider) -> HarnessInstallation {
-        HarnessDiscovery(fixed: own, managedHarnesses: managedHarnesses).discover(provider)
+        discovery.discover(provider)
     }
 
     /// Looks for the harnesses again and checks their sign-ins, then their versions, as Check Again does. `forceLatest`
     /// asks each vendor for its latest release even when it was asked in the last six hours, as Check Again does.
     func checkHarnesses(forceLatest: Bool = false) async {
-        findHarnessesAgain()
-        let installations = offeredHarnesses.map(installation)
+        await coordinator.refreshInstallations()
+        guard !Task.isCancelled, !coordinator.isRefreshingInstallations else { return }
+        let offered = offeredHarnesses
+        let installations = coordinator.installations.filter { offered.contains($0.provider) }
         await harnessSetup.refresh(installations)
         await harnessSetup.refreshVersions(installations, forceLatest: forceLatest)
     }
@@ -333,6 +298,8 @@ import WinSDK
         holdHarnessesBots()
         let release: @MainActor () -> Void = { [weak self] in
             guard let self else { return }
+            // A vendor update can change the program's name, as Muse's does. Find it before any bot resumes.
+            self.coordinator.refreshInstallation(provider)
             self.heldForHarness[provider] = nil
             let released = self.holdHarnessesBots()
             for agent in agents where released.contains(agent.id) { self.coordinator.start(agent: agent, repository: self.repository) }

@@ -442,7 +442,7 @@ struct DesktopSourceTests {
         let defaults = try #require(UserDefaults(suiteName: id))
         defer { defaults.removePersistentDomain(forName: id) }
         let file = folder.appendingPathComponent("spaces.json")
-        let list = SpaceList(file: file)
+        let list = SpaceList(file: file, save: AtomicFile.write)
         let desktop = DesktopSource(local: pc, remote: hub, spaceList: list, defaults: defaults)
         let uuid = UUID()
         pc.sections = [ChatSection(title: "Pinned", rows: [row(id, 3, pinned: true)])]
@@ -461,7 +461,7 @@ struct DesktopSourceTests {
         hub.spaceHubs = []
         #expect(desktop.shownSpace.ids == [id])
         hub.spaceHubs = [SpaceHub(key: "home", name: "Home", rows: [uuid: "new/row"])]
-        let saved = SpaceList(file: file)
+        let saved = SpaceList(file: file, save: AtomicFile.write)
         let reopened = DesktopSource(local: pc, remote: hub, spaceList: saved, defaults: defaults)
         #expect(reopened.shownSpace.spaces.shownCustom?.name == "Friday")
         #expect(reopened.shownSpace.pins == ["new/row"])
@@ -489,7 +489,7 @@ struct DesktopSourceTests {
         let pc = Source(), hub = Source()
         let defaults = try #require(UserDefaults(suiteName: id))
         defer { defaults.removePersistentDomain(forName: id) }
-        let list = SpaceList(file: FileManager.default.temporaryDirectory.appendingPathComponent(id))
+        let list = SpaceList(file: FileManager.default.temporaryDirectory.appendingPathComponent(id), save: AtomicFile.write)
         let desktop = DesktopSource(local: pc, remote: hub, spaceList: list, defaults: defaults)
         let uuid = try #require(UUID(uuidString: id))
         pc.sections = [ChatSection(title: "Bots", rows: [row(id, 1)])]

@@ -25,8 +25,6 @@ struct GrokBuildTests {
     @Test func grokBuildIsAHarnessOnAsOnTheMac() throws {
         defer { cleanUp() }
         let grok = try #require(LocalRuntime.harnesses.first { $0.provider == .grokBuild })
-        #expect(grok.program == "grok.exe")
-        #expect(grok.folder.variable == "USERPROFILE" && grok.folder.path == ".grok/bin")
         #expect(grok.vendor == "xAI")
         #expect(grok.installer?.absoluteString == "https://x.ai/cli/install.ps1")
         #expect(LocalHarnessInstaller.command(.grokBuild, installedAt: nil) == "irm https://x.ai/cli/install.ps1 | iex")
@@ -40,7 +38,7 @@ struct GrokBuildTests {
         let messenger = folder.appendingPathComponent("NoodleWindowsMessenger.exe")
         try Data("MZ".utf8).write(to: messenger)
         let runtime = try LocalRuntime(root: folder.appendingPathComponent("Workspace", isDirectory: true), messenger: messenger,
-                                       credentialKey: { Data(repeating: 7, count: 32) }, defaults: defaults, findOwn: { [:] })
+                                       credentialKey: { Data(repeating: 7, count: 32) }, defaults: defaults, discovery: HarnessDiscovery(fixed: [:]))
         #expect(runtime.offeredHarnesses == [.codex, .claudeCode, .muse, .grokBuild])
         #expect(runtime.harnessLogins[.grokBuild] != nil)
     }

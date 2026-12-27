@@ -25,7 +25,7 @@ struct DevinAntigravityMuseTests {
         let messenger = folder.appendingPathComponent("NoodleWindowsMessenger.exe")
         if !FileManager.default.fileExists(atPath: messenger.path) { try Data("MZ".utf8).write(to: messenger) }
         return try LocalRuntime(root: folder.appendingPathComponent("Workspace", isDirectory: true), messenger: messenger,
-                                credentialKey: { Data(repeating: 7, count: 32) }, defaults: defaults, findOwn: { [:] })
+                                credentialKey: { Data(repeating: 7, count: 32) }, defaults: defaults, discovery: HarnessDiscovery(fixed: [:]))
     }
 
     /// This PC's harnesses are those the core says Noodle runs on Windows, in the Mac's order, each found where its
@@ -44,15 +44,13 @@ struct DevinAntigravityMuseTests {
         for provider in [HarnessProvider.fx, .openCode, .apple] {
             #expect(HarnessDistribution(provider) == nil, "Windows installs only the harnesses it runs.")
         }
-        let rows: [(HarnessProvider, String, String, String, String, String)] = [
-            (.devin, "devin.exe", "LOCALAPPDATA", "devin/cli/bin", "Cognition", "https://cli.devin.ai/install.ps1"),
-            (.antigravity, "agy.exe", "LOCALAPPDATA", "agy/bin", "Google", "https://antigravity.google/cli/install.ps1"),
-            (.muse, "muse.exe", "LOCALAPPDATA", "Programs/muse", "Meta", "https://dev.meta.ai/install.ps1"),
+        let rows: [(HarnessProvider, String, String)] = [
+            (.devin, "Cognition", "https://cli.devin.ai/install.ps1"),
+            (.antigravity, "Google", "https://antigravity.google/cli/install.ps1"),
+            (.muse, "Meta", "https://dev.meta.ai/install.ps1"),
         ]
-        for (provider, program, variable, path, vendor, installer) in rows {
+        for (provider, vendor, installer) in rows {
             let row = try #require(WindowsHarness(provider))
-            #expect(row.program == program)
-            #expect(row.folder.variable == variable && row.folder.path == path)
             #expect(row.vendor == vendor)
             #expect(row.installer?.absoluteString == installer)
             #expect(row.guide.command == "irm \(installer) | iex")

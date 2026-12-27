@@ -26,7 +26,7 @@ struct BotSettingsTests {
         defaults.set([ada.id.uuidString: Date().addingTimeInterval(-3600).timeIntervalSince1970], forKey: "Noodle.heartbeat.lastActivityDates")
         let bots = StandInBots()
         let runtime = try LocalRuntime(root: root, messenger: messenger, credentialKey: { Data(repeating: 7, count: 32) }, defaults: defaults,
-                                       findOwn: { [.codex: #"C:\Stand-in\codex.exe"#] }, makeProcess: { bots.make($0) })
+                                       discovery: HarnessDiscovery(fixed: [.codex: #"C:\Stand-in\codex.exe"#]), makeProcess: { bots.make($0) })
         runtime.coordinator.start(agent: ada, repository: runtime.repository)
         let bot = try #require(bots.started.last)
         bot.takesHeartbeats = true
@@ -126,7 +126,7 @@ struct BotSettingsTests {
         let messenger = folder.appendingPathComponent("NoodleWindowsMessenger.exe")
         try Data("MZ".utf8).write(to: messenger)
         let runtime = try LocalRuntime(root: folder.appendingPathComponent("Workspace", isDirectory: true), messenger: messenger,
-                                       credentialKey: { Data(repeating: 7, count: 32) }, findOwn: { [.codex: #"C:\Stand-in\codex.exe"#] },
+                                       credentialKey: { Data(repeating: 7, count: 32) }, discovery: HarnessDiscovery(fixed: [.codex: #"C:\Stand-in\codex.exe"#]),
                                        makeProcess: { StandInBots().make($0) })
         let work = try runtime.harnessProfiles.create(provider: .codex, named: "Work")
         #expect(throws: (any Error).self) { try runtime.harnessProfiles.create(provider: .codex, named: " ") }
@@ -154,7 +154,7 @@ struct BotSettingsTests {
         let messenger = folder.appendingPathComponent("NoodleWindowsMessenger.exe")
         try Data("MZ".utf8).write(to: messenger)
         let runtime = try LocalRuntime(root: folder.appendingPathComponent("Workspace", isDirectory: true), messenger: messenger,
-                                       credentialKey: { Data(repeating: 7, count: 32) }, findOwn: { [:] }, makeProcess: { StandInBots().make($0) })
+                                       credentialKey: { Data(repeating: 7, count: 32) }, discovery: HarnessDiscovery(fixed: [:]), makeProcess: { StandInBots().make($0) })
 
         let made = try #require(try runtime.makeStarterTeamIfFirst(on: .claudeCode, style: .real))
 

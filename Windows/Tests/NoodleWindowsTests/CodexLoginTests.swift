@@ -45,10 +45,9 @@ struct CodexLoginTests {
         let csc = Process()
         csc.executableURL = URL(fileURLWithPath: compiler)
         csc.arguments = ["/nologo", "/out:" + Self.native(program), Self.native(source)]
-        csc.standardOutput = FileHandle.nullDevice
         try csc.run()
         await csc.ended()
-        #expect(csc.terminationStatus == 0)
+        try #require(csc.terminationStatus == 0)
 
         let profiles = HarnessProfileStore(root: folder.appendingPathComponent("Workspace", isDirectory: true))
         let login = try profiles.defaultProfile(.codex)

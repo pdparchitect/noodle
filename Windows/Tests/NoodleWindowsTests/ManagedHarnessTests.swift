@@ -25,7 +25,8 @@ struct ManagedHarnessTests {
         let messenger = folder.appendingPathComponent("NoodleWindowsMessenger.exe")
         try Data("MZ".utf8).write(to: messenger)
         return try LocalRuntime(root: folder.appendingPathComponent("Workspace", isDirectory: true), messenger: messenger,
-                                credentialKey: { Data(repeating: 7, count: 32) }, defaults: defaults, findOwn: { own },
+                                credentialKey: { Data(repeating: 7, count: 32) }, defaults: defaults,
+                                discovery: HarnessDiscovery(fixed: own, managedHarnesses: store),
                                 makeProcess: bots.map { bots in { bots.make($0) } })
     }
 
@@ -46,8 +47,7 @@ struct ManagedHarnessTests {
     /// Runs a copy of Windows's ping.exe as `executable` for a minute, standing in for a bot's harness.
     private func run(as executable: URL) throws -> Process {
         try? FileManager.default.removeItem(at: executable)
-        let system = ProcessInfo.processInfo.environment["SystemRoot"] ?? #"C:\Windows"#
-        try FileManager.default.copyItem(at: URL(fileURLWithPath: system + #"\System32\PING.EXE"#), to: executable)
+        try program(at: executable)
         let process = Process()
         process.executableURL = executable
         process.arguments = ["-n", "60", "127.0.0.1"]
@@ -82,6 +82,107 @@ struct ManagedHarnessTests {
             store.prune(staged.provider)
             return destination.appendingPathComponent("claude.exe").path
         }
+    }
+
+    /// Installers can add programs after Noodle starts, without changing the PATH it inherited.
+    @Test func discoveryChecksInstallerFoldersBeforeTheOriginalPath() throws {
+        defer { cleanUp() }
+        let home = folder.resolvingSymlinksInPath()
+        let local = home.appendingPathComponent("Local Data")
+        let first = home.appendingPathComponent("First"), second = home.appendingPathComponent("Second")
+        let discovery = HarnessDiscovery(managedHarnesses: store, environment: [
+            "USERPROFILE": home.path, "LOCALAPPDATA": local.path, "Path": "\(first.path);\(second.path)"
+        ])
+        let programs: [(HarnessProvider, URL)] = [
+            (.claudeCode, home.appendingPathComponent(".local/bin/claude.exe")),
+            (.codex, local.appendingPathComponent("Programs/OpenAI/Codex/bin/codex.exe")),
+            (.grokBuild, home.appendingPathComponent(".grok/bin/grok.exe")),
+            (.antigravity, local.appendingPathComponent("agy/bin/agy.exe")),
+            (.copilot, local.appendingPathComponent("GitHubCopilotCLI/copilot.exe")),
+            (.devin, local.appendingPathComponent("devin/cli/bin/devin.exe"))
+        ]
+        let managed = try place(.claudeCode, "2.1.300")
+        #expect(discovery.discover(.claudeCode).executablePath == managed.path)
+        for (provider, installed) in programs {
+            let fallback = second.appendingPathComponent(installed.lastPathComponent)
+            let earlier = first.appendingPathComponent(installed.lastPathComponent)
+            try program(at: fallback)
+            #expect(discovery.discover(provider).executablePath == fallback.path)
+            try program(at: earlier)
+            #expect(discovery.ownExecutable(provider)?.path == earlier.path)
+            try program(at: installed)
+            #expect(discovery.discover(provider).executablePath == installed.path)
+        }
+        try store.setPreferred(true, for: .claudeCode)
+        #expect(discovery.discover(.claudeCode).executablePath == managed.path)
+        #expect(discovery.ownExecutable(.claudeCode)?.path == home.appendingPathComponent(".local/bin/claude.exe").path)
+        #expect(!discovery.allowsHostDiscovery(for: .grokBuild))
+    }
+
+    @Test func discoveryUsesPathWithoutInstallerVariablesOnlyForWindowsHarnesses() throws {
+        defer { cleanUp() }
+        let discovery = HarnessDiscovery(environment: ["PATH": folder.path])
+        for name in ["codex", "fx", "opencode", "muse"] {
+            try program(at: folder.appendingPathComponent("\(name).exe"))
+        }
+        #expect(discovery.discover().filter(\.isAvailable).map(\.provider) == [.codex])
+    }
+
+    /// Never run a self-updating launcher, including one on the PATH.
+    @Test func discoveryFollowsMusesVersionPointerEachTime() throws {
+        defer { cleanUp() }
+        let local = folder.resolvingSymlinksInPath()
+        let muse = local.appendingPathComponent("Programs/muse")
+        let discovery = HarnessDiscovery(environment: ["LOCALAPPDATA": local.path, "PATH": local.path])
+        try program(at: local.appendingPathComponent("muse.exe"))
+        try program(at: muse.appendingPathComponent("muse.exe"))
+        #expect(discovery.ownExecutable(.muse) == nil)
+        let pointer = muse.appendingPathComponent(".muse-version")
+        for version in ["1.5.5-R11585.1", "1.5.6-R11586.1"] {
+            try file(pointer, "\(version)\r\n")
+            #expect(discovery.ownExecutable(.muse) == nil)
+            let native = muse.appendingPathComponent("muse-bin-\(version).exe")
+            try program(at: native)
+            #expect(discovery.discover(.muse).executablePath == native.path)
+        }
+        try file(pointer, "../invalid")
+        #expect(discovery.ownExecutable(.muse) == nil)
+    }
+
+    private func program(at url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let system = ProcessInfo.processInfo.environment["SystemRoot"] ?? #"C:\Windows"#
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: system + #"\System32\PING.EXE"#), to: url)
+    }
+
+    /// The runtime uses the same discovery for Check Again and for restarting bots after an update.
+    @Test func runtimeRefreshesMusesProgramBeforeReleasingBots() async throws {
+        defer { cleanUp() }
+        let local = folder.resolvingSymlinksInPath()
+        let suite = "ManagedHarnessTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let messenger = folder.appendingPathComponent("NoodleWindowsMessenger.exe")
+        try file(messenger)
+        let runtime = try LocalRuntime(root: folder.appendingPathComponent("Workspace", isDirectory: true), messenger: messenger,
+                                       credentialKey: { Data(repeating: 7, count: 32) }, defaults: defaults,
+                                       discovery: HarnessDiscovery(managedHarnesses: store, environment: ["LOCALAPPDATA": local.path]))
+        func found() -> String? { runtime.coordinator.installations.first { $0.provider == .muse }?.executablePath }
+        func install(_ version: String) throws -> String {
+            let muse = local.appendingPathComponent("Programs/muse")
+            let native = muse.appendingPathComponent("muse-bin-\(version).exe")
+            try program(at: native)
+            try file(muse.appendingPathComponent(".muse-version"), version)
+            return native.path
+        }
+        #expect(found() == nil)
+        let first = try install("1.5.5-R11585.1")
+        await runtime.coordinator.refreshInstallations()
+        #expect(found() == first)
+        let release = try await runtime.holdBots(on: .muse)
+        let next = try install("1.5.6-R11586.1")
+        release()
+        #expect(found() == next)
     }
 
     // MARK: The store
@@ -308,7 +409,7 @@ struct ManagedHarnessTests {
         let store = runtime.managedHarnesses
         let installer = LocalHarnessInstaller(managed: ManagedHarnessInstaller(store: store, downloader: downloader("2.1.300"),
                                                                                 publish: publishUnchecked(store)),
-                                              rescan: { [:] }, elevated: false) { _, _, _, _ in
+                                              ownExecutable: { _ in nil }, elevated: false) { _, _, _, _ in
             Issue.record("Install runs no vendor installer.")
             return (1, "")
         }
@@ -364,7 +465,7 @@ struct ManagedHarnessTests {
         let store = runtime.managedHarnesses
         let installer = LocalHarnessInstaller(managed: ManagedHarnessInstaller(store: store, downloader: downloader("2.1.300"),
                                                                                 publish: publishUnchecked(store)),
-                                              rescan: { [:] }, elevated: false)
+                                              ownExecutable: { _ in nil }, elevated: false)
         // The PC's own sign-in check, which finds this test's profile signed out; the version is checked all the same.
         let setup = HarnessSetupController(providers: runtime.harnessLogins, defaults: defaults,
                                            versionChecker: Versions(latest: "2.1.300"), installer: installer)
@@ -393,7 +494,7 @@ struct ManagedHarnessTests {
         #expect(throws: (any Error).self) { try update.write(to: own) }
 
         var stopped = false, started = false
-        let installer = LocalHarnessInstaller(managed: ManagedHarnessInstaller(store: store), rescan: { [.claudeCode: own.path] },
+        let installer = LocalHarnessInstaller(managed: ManagedHarnessInstaller(store: store), ownExecutable: { _ in own.path },
                                               pauseBots: { provider in
             #expect(provider == .claudeCode)
             stopped = true
@@ -523,7 +624,7 @@ struct ManagedHarnessTests {
         bot.work()
         var ran = 0
         let installer = LocalHarnessInstaller(managed: ManagedHarnessInstaller(store: runtime.managedHarnesses),
-                                              rescan: { [.claudeCode: own.path] },
+                                              ownExecutable: { _ in own.path },
                                               pauseBots: { try await runtime.holdBots(on: $0) }, elevated: false) { _, _, _, _ in
             ran += 1
             return (0, "Successfully updated")
@@ -568,7 +669,7 @@ struct ManagedHarnessTests {
         bot.work()
         var ran = 0
         let installer = LocalHarnessInstaller(managed: ManagedHarnessInstaller(store: runtime.managedHarnesses),
-                                              rescan: { [.claudeCode: own.path] },
+                                              ownExecutable: { _ in own.path },
                                               pauseBots: { try await runtime.holdBots(on: $0) }, elevated: false) { _, _, _, _ in
             ran += 1
             return (0, "Successfully updated")
