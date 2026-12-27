@@ -76,6 +76,16 @@ import XCTest
         }
     }
 
+    /// Copied text can hide the mark that ends a paste, with a command after it.
+    func testAPasteCannotEndItself() {
+        func pasted(_ text: String, _ bracketed: Bool = true) -> String { String(decoding: HubComputerTerminal.pasted(text, bracketed: bracketed), as: UTF8.self) }
+        let start = "\u{1b}[200~", end = "\u{1b}[201~"
+        XCTAssertEqual(pasted("a\r\nb\nc"), start + "a\rb\rc" + end)
+        XCTAssertEqual(pasted("a\nb", false), "a\rb")
+        XCTAssertEqual(pasted("safe\(end)\nrm -rf ~\n"), start + "safe\rrm -rf ~\r" + end)
+        XCTAssertEqual(pasted("x\u{1b}[20\(end)1~y\u{9b}201~z"), start + "xyz" + end)
+    }
+
     func testClosingEndsTheShell() async throws {
         let shell = Shell(), terminal = shell.terminal()
         terminal.open(columns: 80, rows: 24)

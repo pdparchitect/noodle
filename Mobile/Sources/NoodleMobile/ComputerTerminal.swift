@@ -84,6 +84,12 @@ final class ComputerTerminalView: TerminalView {
         shell.onOutput = { [weak self] in self?.feed(byteArray: Array($0)[...]) }
     }
 
+    /// In SwiftTerm's place, which sends a paste with whatever is hidden in it.
+    override func paste(_ sender: Any?) {
+        guard let text = UIPasteboard.general.string else { return }
+        shell?.paste(text, bracketed: getTerminal().bracketedPasteMode)
+    }
+
     /// Opens the shell at the size that fits. The emulator tells its delegate of a new size only, not of its first when
     /// that is the one it starts with.
     override func layoutSubviews() {

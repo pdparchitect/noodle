@@ -15,6 +15,7 @@ import SwiftUI
         shell = makeShell()
         super.init()
         view.terminalDelegate = self
+        view.onPaste = { [weak self] text, bracketed in self?.shell.paste(text, bracketed: bracketed) }
         view.nativeBackgroundColor = .black
         view.nativeForegroundColor = .white
         view.setAccessibilityLabel("Computer terminal")
@@ -62,6 +63,14 @@ final class HubTerminalView: TerminalView {
             guard let self else { return }
             self.window?.makeFirstResponder(self)
         }
+    }
+
+    /// Takes a paste in SwiftTerm's place, which sends it with whatever is hidden in it.
+    var onPaste: ((_ text: String, _ bracketed: Bool) -> Void)?
+
+    override func paste(_ sender: Any) {
+        guard let text = NSPasteboard.general.string(forType: .string) else { return }
+        onPaste?(text, getTerminal().bracketedPasteMode)
     }
 
     /// The selection as plain text.

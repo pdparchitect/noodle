@@ -102,6 +102,22 @@ import SurfaceWire
         }
     }
 
+    /// Types what the person pasted. `bracketed` when the program asked to be told where a paste starts and ends.
+    public func paste(_ text: String, bracketed: Bool) { type(Self.pasted(text, bracketed: bracketed)) }
+
+    /// A paste as a terminal sends it, with Return for each new line. The marks around it are taken out of the text itself:
+    /// one hidden in what was copied, as from a web page, would end the paste early and run the rest as typed.
+    public nonisolated static func pasted(_ text: String, bracketed: Bool) -> Data {
+        var text = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: "\r")
+        guard bracketed else { return Data(text.utf8) }
+        let marks = ["\u{1b}[200~", "\u{1b}[201~", "\u{9b}200~", "\u{9b}201~"]
+        // Again until none is left, as taking one out can join another.
+        while marks.contains(where: { text.range(of: $0, options: .literal) != nil }) {
+            for mark in marks { text = text.replacingOccurrences(of: mark, with: "", options: .literal) }
+        }
+        return Data((marks[0] + text + marks[1]).utf8)
+    }
+
     /// The emulator's new size, within what a computer takes.
     public func resize(columns: Int, rows: Int) {
         guard columns > 0, rows > 0 else { return }
