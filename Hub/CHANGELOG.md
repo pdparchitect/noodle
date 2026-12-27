@@ -5,6 +5,7 @@
 ### Added
 
 - Bots’ statuses reach the Mac and iPhone with when they were set, so each device can show how old one is.
+- People's devices can browse and change the files of the computers they keep on this Hub, and open a terminal of their own in them, once their Noodle offers it. Noodle Computer needs its update too.
 
 ## [0.72.0] - 2026-12-26
 

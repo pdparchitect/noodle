@@ -606,6 +606,49 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.changeComputerFile" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "changeComputerFile" : {
+        "_0" : {
+          "change" : "copy",
+          "computerID" : "00000000-0000-0000-0000-0000000000A0",
+          "destination" : "/home/agent/b.txt",
+          "path" : "/home/agent/a.txt",
+          "version" : "13:1"
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.changeComputerFile.minimal" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "changeComputerFile" : {
+        "_0" : {
+          "change" : "remove",
+          "computerID" : "00000000-0000-0000-0000-0000000000A0",
+          "path" : "/home/agent/old"
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.computerFiles" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "computerFiles" : {
+        "_0" : {
+          "computerID" : "00000000-0000-0000-0000-0000000000A0",
+          "path" : "~/notes"
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.computers" : {
     "fetchesPictures" : true,
     "request" : {
@@ -836,6 +879,20 @@
         "attachmentID" : "00000000-0000-0000-0000-000000000070",
         "conversationID" : "00000000-0000-0000-0000-000000000011",
         "offset" : 524288
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.downloadComputerFile" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "downloadComputerFile" : {
+        "_0" : {
+          "computerID" : "00000000-0000-0000-0000-0000000000A0",
+          "offset" : 4,
+          "path" : "/home/agent/a.txt"
+        }
       }
     },
     "version" : 1,
@@ -1454,6 +1511,20 @@
           "id" : "00000000-0000-0000-0000-0000000000AC",
           "offset" : 0,
           "total" : 3
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.openComputerTerminal" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "openComputerTerminal" : {
+        "_0" : {
+          "columns" : 120,
+          "computerID" : "00000000-0000-0000-0000-0000000000A0",
+          "rows" : 30
         }
       }
     },
@@ -2150,6 +2221,22 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.uploadComputerFile" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "uploadComputerFile" : {
+        "_0" : {
+          "computerID" : "00000000-0000-0000-0000-0000000000A0",
+          "data" : "AQIDBA==",
+          "offset" : 4,
+          "path" : "/home/agent/b.txt",
+          "size" : 8
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.users" : {
     "fetchesPictures" : true,
     "request" : {
@@ -2595,6 +2682,22 @@
         "name" : "Box",
         "state" : "running",
         "symbol" : "desktopcomputer"
+      }
+    }
+  },
+  "response.computerFiles" : {
+    "computerFiles" : {
+      "_0" : {
+        "files" : [
+          {
+            "kind" : "file",
+            "modified" : 1700000060,
+            "name" : "a.txt",
+            "size" : 13,
+            "version" : "13:1"
+          }
+        ],
+        "path" : "/home/agent"
       }
     }
   },
@@ -3380,6 +3483,7 @@
           "imageDigest" : "abababababababababababababababababababababababababababababababab",
           "symbol" : "star"
         },
+        "browsesComputerFiles" : true,
         "callPushExpiresAt" : 1700086400,
         "canPairDevices" : true,
         "canShareBots" : true,
@@ -3458,6 +3562,7 @@
         "keepsAnnotations" : true,
         "mutesGroups" : true,
         "notifiesMentions" : true,
+        "opensComputerTerminals" : true,
         "planName" : "Family",
         "protocolVersion" : 1,
         "ringsThroughPush" : true,
@@ -3473,6 +3578,7 @@
   "response.status.minimal" : {
     "status" : {
       "_0" : {
+        "browsesComputerFiles" : false,
         "canPairDevices" : false,
         "canShareBots" : false,
         "endpoints" : [
@@ -3488,6 +3594,7 @@
         "keepsAnnotations" : false,
         "mutesGroups" : false,
         "notifiesMentions" : false,
+        "opensComputerTerminals" : false,
         "planName" : "",
         "protocolVersion" : 1,
         "ringsThroughPush" : false,

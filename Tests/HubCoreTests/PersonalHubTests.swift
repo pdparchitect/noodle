@@ -838,6 +838,12 @@ import XCTest
             _ = try await f.device.request(.createBrowser(LinkBrowserDraft(name: "Work")))
             XCTFail("the phone made a browser")
         } catch {}
+        var first: Data?
+        if let channel = try? await f.device.channel(.openComputerTerminal(LinkComputerTerminal(computerID: UUID(), columns: 80, rows: 24))) {
+            defer { channel.cancel() }
+            do { for try await frame in channel.frames { first = frame; break } } catch {}
+        }
+        XCTAssertFalse(first.map { String(decoding: $0, as: UTF8.self).contains("surfaceOpened") } ?? false, "the phone was given a shell")
     }
 
     /// The phone makes, changes, assigns and deletes the Mac's own tools, computers and browsers:
