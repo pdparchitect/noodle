@@ -111,13 +111,13 @@ import XCTest
     }
 
     /// While a noodlet is open its sound plays with the ring switch set to silent, alongside what
-    /// else is playing; afterwards the app goes back to the switch.
+    /// else is playing; afterwards the app goes back to the switch, still alongside it.
     func testANoodletIsHeardWithTheRingSwitchSilent() {
         let session = AVAudioSession.sharedInstance()
         NoodletSound.start()
         XCTAssertEqual(session.category, .playback)
         XCTAssertTrue(session.categoryOptions.contains(.mixWithOthers))
         NoodletSound.stop()
-        XCTAssertEqual(session.category, .soloAmbient)
+        XCTAssertEqual(session.category, .ambient)
     }
 }

@@ -30,6 +30,32 @@ import XCTest
         }
     }
 
+    /// iOS's own default stops other apps' music for anything the app plays, a silent background video too.
+    func testMusicGoesOnWhileNothingIsHeard() throws {
+        try withCallCategory { session in
+            AppAudio.rest()
+            XCTAssertEqual(session.category, .ambient)
+        }
+    }
+
+    func testEndingACallGoesBackToPlayingAlongsideMusic() throws {
+        try withCallCategory { session in
+            EngineCallAudio().close()
+            XCTAssertEqual(session.category, .ambient)
+        }
+    }
+
+    func testOnlyTheVoiceMessagesOwnAudioIsGivenBack() throws {
+        try withCallCategory { session in
+            AppAudio.release(ifStill: .playback, mode: .spokenAudio)
+            XCTAssertEqual(session.category, .playAndRecord, "A call that began since keeps its audio")
+            try session.setCategory(.playback, mode: .spokenAudio)
+            AppAudio.release(ifStill: .playback, mode: .spokenAudio)
+            XCTAssertEqual(session.category, .ambient)
+            XCTAssertEqual(session.mode, .default)
+        }
+    }
+
     private func withCallCategory(_ body: (AVAudioSession) throws -> Void) throws {
         let session = AVAudioSession.sharedInstance()
         let category = session.category, mode = session.mode, options = session.categoryOptions
