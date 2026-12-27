@@ -890,7 +890,7 @@ import WinUI
     }
 
     /// Windows App SDK's own picker, which an app without a package can use given its window.
-    private static func pickFiles(for window: Window) async -> [URL] {
+    static func pickFiles(for window: Window) async -> [URL] {
         guard let id = window.appWindow?.id else { return [] }
         let picker = FileOpenPicker(id)
         picker.fileTypeFilter.append("*")

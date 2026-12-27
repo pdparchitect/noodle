@@ -4,8 +4,6 @@ import HubLink
 import NoodleCore
 
 enum LiveComputer {
-    static func offersDesktop(supported: Bool, hasDesktop: Bool?) -> Bool { supported && hasDesktop != false }
-
     static func id(in url: URL?) -> UUID? {
         guard let url, case .computer(let id, _, _)? = CompanionLink(url) else { return nil }
         return id

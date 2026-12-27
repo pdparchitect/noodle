@@ -4,50 +4,7 @@ import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Where a computer's Files have been, what is chosen in them and what they leave out.
-@MainActor @Observable final class HubFilesModel {
-    let files: HubComputerFiles
-    var selection: Set<String> = []
-    var showsHidden = false
-    private(set) var history: [String] = []
-    private(set) var forwardHistory: [String] = []
-
-    init(files: HubComputerFiles) { self.files = files }
-
-    var visible: [LinkComputerFile] { files.files.filter { showsHidden || !$0.name.hasPrefix(".") } }
-
-    func files(named names: Set<String>) -> [LinkComputerFile] { visible.filter { names.contains($0.name) } }
-
-    func go(to folder: String) async {
-        let left = files.isLoaded ? files.path : nil
-        guard await files.open(folder) else { return }
-        selection = []
-        guard let left, left != files.path else { return }
-        history.append(left)
-        forwardHistory = []
-    }
-
-    func goBack() async {
-        let left = files.path
-        guard let last = history.last, await files.open(last) else { return }
-        history.removeLast()
-        forwardHistory.append(left)
-        selection = []
-    }
-
-    func goForward() async {
-        let left = files.path
-        guard let next = forwardHistory.last, await files.open(next) else { return }
-        forwardHistory.removeLast()
-        history.append(left)
-        selection = []
-    }
-
-    /// Uploads files in turn, stopping at the first that is refused.
-    func upload(_ urls: [URL]) async {
-        for url in urls { guard await files.upload(url) else { return } }
-    }
-
+extension HubFilesModel {
     func download(_ file: LinkComputerFile, to destination: URL) async {
         guard let copy = await files.download(file) else { return }
         do { try Self.place(copy, at: destination) } catch { files.problem = error.localizedDescription }
@@ -251,9 +208,4 @@ struct HubFilesView: View {
         let type = file.isFolder ? UTType.folder : UTType(filenameExtension: (file.name as NSString).pathExtension) ?? .data
         return NSWorkspace.shared.icon(for: type)
     }
-}
-
-private extension LinkComputerFile {
-    /// A file with contents of its own, rather than a folder or a link.
-    var isPlainFile: Bool { kind == "file" }
 }

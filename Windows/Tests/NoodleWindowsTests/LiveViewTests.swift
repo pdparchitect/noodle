@@ -119,11 +119,19 @@ struct LiveSessionTests {
                 ComputerWindow.Key(hub: ObjectIdentifier(second), computer: id))
     }
 
-    @Test func aListLaunchNeedsSupportAndADesktop() {
-        #expect(!LiveComputer.offersDesktop(supported: false, hasDesktop: true))
-        #expect(!LiveComputer.offersDesktop(supported: true, hasDesktop: false))
-        #expect(LiveComputer.offersDesktop(supported: true, hasDesktop: nil))
-        #expect(LiveComputer.offersDesktop(supported: true, hasDesktop: true))
+    @Test func theComputerButtonNamesASingleViewAndOpensAChoice() {
+        func action(_ desktop: Bool?, files: Bool = true, live: Bool = true) -> String? {
+            let computer = LinkComputer(id: UUID(), name: "Box", kind: "linux", state: "Running", symbol: "pc", hasDesktop: desktop)
+            let status = LinkStatus(hubName: "Hub", userName: "Ada", planName: "", harnesses: [], endpoints: [],
+                                    browsesComputerFiles: files, opensComputerSurfaces: live)
+            return ComputerWindow.action(for: computer, status: status)
+        }
+        #expect(action(true) == "Open")
+        #expect(action(false) == "Files")
+        #expect(action(true, live: false) == "Files")
+        #expect(action(nil, files: false) == "Desktop")
+        #expect(action(false, files: false) == nil)
+        #expect(action(true, files: false, live: false) == nil)
     }
 }
 
@@ -144,5 +152,21 @@ struct DesktopInputTests {
         #expect(input.character(0xd83d) == nil)
         #expect(input.character(0xde00) == .text("😀"))
         #expect(input.character(233) == .text("é"))
+    }
+}
+
+struct ComputerFilesTests {
+    @Test func aDownloadDoesNotLoseThePreviousFileIfTheCopyCannotBeRead() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let copy = folder.appendingPathComponent("copy")
+        let destination = folder.appendingPathComponent("résumé.txt")
+        try Data("first".utf8).write(to: destination)
+        #expect(throws: (any Error).self) { try ComputerFilesPane.save(copy, to: destination) }
+        #expect(try Data(contentsOf: destination) == Data("first".utf8))
+        try Data("second".utf8).write(to: copy)
+        try ComputerFilesPane.save(copy, to: destination)
+        #expect(try Data(contentsOf: destination) == Data("second".utf8))
     }
 }

@@ -81,7 +81,7 @@ import ProductIdentity
             _ = sections
             _ = archived
             _ = ownerAway
-            _ = hubs.chats.map { ($0.isLoaded, $0.isConnected, $0.error, $0.computers, $0.pairing.status?.opensComputerSurfaces) }
+            _ = hubs.chats.map { ($0.isLoaded, $0.isConnected, $0.error, $0.computers, $0.pairing.status) }
             if let shown { _ = chat(shown) }
         } onChange: { [weak self] in
             Task { @MainActor in self?.scheduleChange() }
@@ -451,7 +451,7 @@ import ProductIdentity
             throw LinkError("This computer card is no longer available.")
         }
         ComputerWindow.show(on: row.chats, computer: computer, title: file.card?.title ?? file.filename,
-                            request: .openSurface(conversationID: row.thread.conversationID, attachmentID: file.id))
+                            card: .openSurface(conversationID: row.thread.conversationID, attachmentID: file.id))
     }
 
     /// Where a file can be forwarded: every bot and group that takes messages now, but its own conversation.

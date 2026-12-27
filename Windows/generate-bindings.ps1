@@ -41,6 +41,7 @@ $Include = @(
     "Microsoft.UI.Xaml.Documents.Hyperlink"
     "Microsoft.UI.Xaml.Controls.Button"
     "Microsoft.UI.Xaml.Controls.ListView"
+    "Microsoft.UI.Xaml.Controls.ProgressBar"
     "Microsoft.UI.Xaml.Controls.FontIcon"
     "Microsoft.UI.Xaml.Controls.PersonPicture"
     "Microsoft.UI.Xaml.Controls.TitleBar"

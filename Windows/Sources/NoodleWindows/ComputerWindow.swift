@@ -1,6 +1,7 @@
 import Foundation
 import HubClient
 import HubLink
+import Observation
 import WinSDK
 import WinUI
 
@@ -12,25 +13,41 @@ import WinUI
     }
     private static var opened: [Key: ComputerWindow] = [:]
 
-    static func show(on chats: HubChats, computer: Foundation.UUID, title: String, request: LinkRequest) {
+    private static func available(card: Bool, computer: LinkComputer?, status: LinkStatus?) -> [HubComputerPart] {
+        HubComputerPart.offered(card: card, kept: computer, status: status).filter { $0 != .terminal }
+    }
+
+    static func action(for computer: LinkComputer, status: LinkStatus?) -> String? {
+        let parts = available(card: false, computer: computer, status: status)
+        guard let first = parts.first else { return nil }
+        return parts.count > 1 ? "Open" : first == .live ? "Desktop" : "Files"
+    }
+
+    static func show(on chats: HubChats, computer: Foundation.UUID, title: String, card: LinkRequest? = nil) {
         let key = Key(hub: chats.id, computer: computer)
         if let viewer = opened[key] {
-            if viewer.session == nil || viewer.session?.failure != nil { viewer.startDesktop(request) }
+            if let card {
+                viewer.card = card
+                viewer.show(.live, restart: true)
+            } else if viewer.part == .live && viewer.session?.failure != nil {
+                viewer.show(.live, restart: true)
+            }
             try? viewer.window.activate()
             return
         }
-        let viewer = ComputerWindow(title: title, chats: chats)
+        let viewer = ComputerWindow(title: title, chats: chats, computer: computer, card: card)
         opened[key] = viewer
         viewer.window.closed.addHandler { _, _ in
             MainActor.assumeIsolated {
                 guard let viewer = opened.removeValue(forKey: key) else { return }
+                viewer.files?.close()
                 viewer.stopDesktop()
                 viewer.window.content = nil
                 viewer.window.systemBackdrop = nil
             }
         }
+        viewer.trackParts()
         try? viewer.window.activate()
-        viewer.startDesktop(request)
     }
 
     static func type(_ unit: UInt16, in target: HWND?) -> Bool {
@@ -54,11 +71,20 @@ import WinUI
     private let notice: TextBlock
     private let message: TextBlock
     private let retry: Button
-    private var request: LinkRequest?
+    private let computer: Foundation.UUID
+    private var card: LinkRequest?
+    private var part: HubComputerPart?
+    private var files: ComputerFilesPane?
+    private let mode: SelectorBar
+    private let desktop: Grid
+    private let browser: Grid
+    private var request: LinkRequest { card ?? .openComputerSurface(id: computer) }
     private var session: LiveSession?
     private var canvas: DesktopCanvas?
 
-    private init(title: String, chats: HubChats) {
+    private init(title: String, chats: HubChats, computer: Foundation.UUID, card: LinkRequest?) {
+        self.computer = computer
+        self.card = card
         self.chats = chats
         window.title = "\(title) — \(chats.hubName)"
         window.systemBackdrop = MicaBackdrop()
@@ -66,12 +92,16 @@ import WinUI
         <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
               xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-          <Grid x:Name="Header" Padding="16,10" ColumnSpacing="12">
+          <Grid x:Name="Header" Padding="12,0" ColumnSpacing="12">
             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-            <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Desktop"/>
-            <TextBlock Grid.Column="1" x:Name="Notice" TextAlignment="Right" TextTrimming="CharacterEllipsis"/>
+            <SelectorBar x:Name="Mode" AutomationProperties.Name="Show">
+              <SelectorBarItem x:Name="DesktopItem" Text="Desktop"/>
+              <SelectorBarItem x:Name="FilesItem" Text="Files"/>
+            </SelectorBar>
+            <TextBlock Grid.Column="1" x:Name="Notice" VerticalAlignment="Center" TextAlignment="Right" TextTrimming="CharacterEllipsis"/>
           </Grid>
-          <Grid Grid.Row="1" Background="{ThemeResource LayerFillColorDefaultBrush}">
+          <Grid x:Name="Browser" Grid.Row="1" Visibility="Collapsed"/>
+          <Grid x:Name="Desktop" Grid.Row="1" Background="{ThemeResource LayerFillColorDefaultBrush}">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="480" Padding="20" Spacing="16">
               <TextBlock x:Name="Message" TextAlignment="Center" TextWrapping="Wrap"/>
               <Button x:Name="Retry" HorizontalAlignment="Center" Content="Retry" Visibility="Collapsed"/>
@@ -80,6 +110,9 @@ import WinUI
           </Grid>
         </Grid>
         """) as! Grid
+        mode = Xaml.find(root, "Mode")
+        desktop = Xaml.find(root, "Desktop")
+        browser = Xaml.find(root, "Browser")
         viewport = Xaml.find(root, "Viewport")
         notice = Xaml.find(root, "Notice")
         message = Xaml.find(root, "Message")
@@ -87,17 +120,59 @@ import WinUI
         window.content = root
         MainWindow.setIcon(of: window)
         try? window.appWindow?.resize(.init(width: 1100, height: 760))
+        mode.selectionChanged.addHandler { [weak self] sender, _ in
+            MainActor.assumeIsolated {
+                guard self?.part != nil, let item = sender?.selectedItem, item.visibility == .visible else { return }
+                self?.show(item.name == "FilesItem" ? .files : .live)
+            }
+        }
         retry.click.addHandler { [weak self] _, _ in
             MainActor.assumeIsolated {
-                guard let self, let request = self.request else { return }
-                self.startDesktop(request)
+                self?.show(.live, restart: true)
             }
         }
     }
 
-    private func startDesktop(_ request: LinkRequest) {
+    private func trackParts() {
+        let (kept, status) = withObservationTracking {
+            (chats.computers.first { $0.id == computer }, chats.pairing.status)
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.trackParts() }
+        }
+        let offered = Self.available(card: card != nil, computer: kept, status: status)
+        let live: SelectorBarItem = Xaml.find(root, "DesktopItem")
+        live.text = kept?.hasDesktop == false ? "Live" : "Desktop"
+        live.visibility = offered.contains(.live) || part == .live ? .visible : .collapsed
+        (Xaml.find(root, "FilesItem") as SelectorBarItem).visibility = offered.contains(.files) || files != nil ? .visible : .collapsed
+        if part == nil, let first = offered.first { show(first) }
+        if card != nil && kept == nil && !askedForComputers {
+            askedForComputers = true
+            Task { [chats] in try? await chats.loadComputers() }
+        }
+    }
+
+    private var askedForComputers = false
+
+    private func show(_ next: HubComputerPart, restart: Bool = false) {
+        guard part != next || restart else { return }
+        part = next
         stopDesktop()
-        self.request = request
+        let live = next == .live
+        desktop.visibility = live ? .visible : .collapsed
+        browser.visibility = live ? .collapsed : .visible
+        notice.text = ""
+        let item: SelectorBarItem = Xaml.find(root, live ? "DesktopItem" : "FilesItem")
+        item.visibility = .visible
+        mode.selectedItem = item
+        if !live {
+            if files == nil {
+                let pane = ComputerFilesPane(window: window, files: HubComputerFiles(computer: computer, on: chats.pairing))
+                files = pane
+                browser.children.append(pane.root)
+                pane.start()
+            }
+            return
+        }
         let session = LiveSession()
         let canvas = DesktopCanvas(session: session)
         viewport.children.append(canvas.root)

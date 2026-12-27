@@ -173,3 +173,81 @@ import XCTest
         XCTAssertNil(files.transfer)
     }
 }
+
+extension HubComputerFilesTests {
+    func testFilesRequireAnOwnedComputerEvenWhenACardOpensLive() {
+        let hub = LinkStatus(hubName: "Hub", userName: "Ada", planName: "", harnesses: [], endpoints: [], browsesComputerFiles: true)
+        let shell = LinkComputer(id: UUID(), name: "Box", kind: "linux", state: "Running", symbol: "desktopcomputer", hasDesktop: false)
+        XCTAssertEqual(HubComputerPart.offered(card: true, kept: nil, status: hub), [.live])
+        XCTAssertEqual(HubComputerPart.offered(card: false, kept: shell, status: hub), [.files])
+        XCTAssertEqual(HubComputerPart.offered(card: true, kept: shell, status: hub), [.live, .files])
+        XCTAssertEqual(HubComputerPart.offered(card: true, kept: shell, status: nil), [.live])
+    }
+
+    func testFileSelectionAndHistorySurviveFailedNavigation() async {
+        let computer = Computer()
+        computer.folders["/home/agent"] = [computer.file(".hidden"), computer.file("notes"), computer.file("link", "symlink")]
+        let model = HubFilesModel(files: browser(computer))
+        await model.go(to: "~")
+        model.selection = [".hidden", "notes"]
+        XCTAssertEqual(model.files(named: model.selection).map(\.name), ["notes"])
+        XCTAssertEqual(model.visible.filter(\.isPlainFile).map(\.name), ["notes"])
+        model.showsHidden = true
+        await model.go(to: "/missing")
+        XCTAssertEqual(model.selection.count, 2)
+        XCTAssertTrue(model.history.isEmpty)
+        await model.go(to: "/")
+        XCTAssertTrue(model.selection.isEmpty)
+        await model.goBack()
+        XCTAssertEqual(model.files.path, "/home/agent")
+        XCTAssertEqual(model.visible.count, 3)
+        await model.goForward()
+        XCTAssertEqual(model.files.path, "/")
+    }
+
+    func testAConflictingUploadStopsTheBatchWithoutReplacingAnything() async throws {
+        let computer = Computer()
+        let existing = computer.file("taken.txt")
+        computer.folders["/home/agent"] = [existing]
+        let model = HubFilesModel(files: HubComputerFiles(computer: computer.id) { request in
+            if case .uploadComputerFile(let piece) = request, piece.path == "/home/agent/taken.txt" {
+                throw LinkError("That name is already in use.")
+            }
+            return try await computer.answer(request)
+        })
+        await model.go(to: "~")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let batch = ["first.txt", "taken.txt", "last.txt"].map { folder.appendingPathComponent($0) }
+        for file in batch { try Data("hello".utf8).write(to: file) }
+        await model.upload(batch)
+        XCTAssertEqual(computer.contents, ["/home/agent/first.txt": Data("hello".utf8)])
+        XCTAssertEqual(model.files.problem, "That name is already in use.")
+        XCTAssertEqual(model.visible, [existing])
+        XCTAssertNil(model.files.transfer)
+    }
+
+    func testAChangedFileCannotBeDuplicatedFromTheOldListing() async {
+        let computer = Computer()
+        let listed = computer.file("notes.txt", size: 3)
+        computer.folders["/home/agent"] = [listed]
+        let files = HubComputerFiles(computer: computer.id) { request in
+            if case .changeComputerFile(let change) = request {
+                XCTAssertEqual(change.version, listed.version)
+                guard change.version == computer.folders["/home/agent"]?.first?.version else {
+                    throw LinkError("The file changed.")
+                }
+            }
+            return try await computer.answer(request)
+        }
+        await files.open()
+        let latest = computer.file("notes.txt", size: 7)
+        computer.folders["/home/agent"] = [latest]
+        let copied = await files.duplicate(listed)
+        XCTAssertFalse(copied)
+        XCTAssertEqual(files.problem, "The file changed.")
+        XCTAssertEqual(files.files, [latest])
+        XCTAssertTrue(computer.asked.isEmpty)
+    }
+}
