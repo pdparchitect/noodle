@@ -29,6 +29,7 @@ let package = Package(
         .package(path: "../Shared/Patch"),
         .package(path: "../Shared/Product"),
         .package(path: "../Shared/Wallpaper"),
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", exact: "1.20.0"),
     ],
     targets: [
         .testTarget(name: "NoodleWindowsTests", dependencies: ["NoodleWindowsApp", "StrictHandles", "UWP", "WindowsFoundation", .product(name: "NoodlePatch", package: "Patch")]),
@@ -37,6 +38,7 @@ let package = Package(
         .executableTarget(name: "NoodleWindowsMessenger", dependencies: [.product(name: "NoodleCore", package: "Noodle")]),
         // Only the codec identifiers are linked. Media Foundation itself is optional on Windows N.
         .target(name: "CLiveVideo", linkerSettings: [.linkedLibrary("mfuuid"), .linkedLibrary("wmcodecdspuuid"), .linkedLibrary("ole32")]),
+        .target(name: "CTerminalCanvas", linkerSettings: [.linkedLibrary("gdi32")]),
         .target(name: "CWinRT", path: "\(bindings)/CWinRT"),
         .target(name: "WindowsFoundation", dependencies: ["CWinRT"], path: "\(bindings)/WindowsFoundation",
                 swiftSettings: generated),
@@ -48,7 +50,8 @@ let package = Package(
         .target(
             name: "NoodleWindowsApp",
             dependencies: [
-                "WinUI", "WinAppSDK", "UWP", "WindowsFoundation", "CLiveVideo",
+                "WinUI", "WinAppSDK", "UWP", "WindowsFoundation", "CLiveVideo", "CTerminalCanvas",
+                .product(name: "SwiftTerm", package: "SwiftTerm"),
                 .product(name: "NoodleCore", package: "Noodle"),
                 .product(name: "NoodleRuntime", package: "Noodle"),
                 .product(name: "NoodleHarnessExecution", package: "Noodle"),

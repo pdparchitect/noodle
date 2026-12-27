@@ -13,14 +13,15 @@ import WinUI
     }
     private static var opened: [Key: ComputerWindow] = [:]
 
-    private static func available(card: Bool, computer: LinkComputer?, status: LinkStatus?) -> [HubComputerPart] {
-        HubComputerPart.offered(card: card, kept: computer, status: status).filter { $0 != .terminal }
-    }
-
     static func action(for computer: LinkComputer, status: LinkStatus?) -> String? {
-        let parts = available(card: false, computer: computer, status: status)
+        let parts = HubComputerPart.offered(card: false, kept: computer, status: status)
         guard let first = parts.first else { return nil }
-        return parts.count > 1 ? "Open" : first == .live ? "Desktop" : "Files"
+        if parts.count > 1 { return "Open" }
+        switch first {
+        case .live: return "Desktop"
+        case .files: return "Files"
+        case .terminal: return "Terminal"
+        }
     }
 
     static func show(on chats: HubChats, computer: Foundation.UUID, title: String, card: LinkRequest? = nil) {
@@ -41,6 +42,7 @@ import WinUI
             MainActor.assumeIsolated {
                 guard let viewer = opened.removeValue(forKey: key) else { return }
                 viewer.files?.close()
+                viewer.terminal?.close()
                 viewer.stopDesktop()
                 viewer.window.content = nil
                 viewer.window.systemBackdrop = nil
@@ -53,6 +55,7 @@ import WinUI
     static func type(_ unit: UInt16, in target: HWND?) -> Bool {
         guard !opened.isEmpty, let target, let window = GetAncestor(target, UINT(GA_ROOT)), window == GetForegroundWindow(),
               let viewer = opened.values.first(where: { MainWindow.handle(of: $0.window) == window }) else { return false }
+        if viewer.part == .terminal { return viewer.terminal?.type(unit) == true }
         return viewer.canvas?.type(unit) == true
     }
 
@@ -75,9 +78,11 @@ import WinUI
     private var card: LinkRequest?
     private var part: HubComputerPart?
     private var files: ComputerFilesPane?
+    private var terminal: ComputerTerminalPane?
     private let mode: SelectorBar
     private let desktop: Grid
     private let browser: Grid
+    private let shell: Grid
     private var request: LinkRequest { card ?? .openComputerSurface(id: computer) }
     private var session: LiveSession?
     private var canvas: DesktopCanvas?
@@ -97,9 +102,11 @@ import WinUI
             <SelectorBar x:Name="Mode" AutomationProperties.Name="Show">
               <SelectorBarItem x:Name="DesktopItem" Text="Desktop"/>
               <SelectorBarItem x:Name="FilesItem" Text="Files"/>
+              <SelectorBarItem x:Name="TerminalItem" Text="Terminal"/>
             </SelectorBar>
             <TextBlock Grid.Column="1" x:Name="Notice" VerticalAlignment="Center" TextAlignment="Right" TextTrimming="CharacterEllipsis"/>
           </Grid>
+          <Grid x:Name="Shell" Grid.Row="1" Visibility="Collapsed"/>
           <Grid x:Name="Browser" Grid.Row="1" Visibility="Collapsed"/>
           <Grid x:Name="Desktop" Grid.Row="1" Background="{ThemeResource LayerFillColorDefaultBrush}">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="480" Padding="20" Spacing="16">
@@ -113,6 +120,7 @@ import WinUI
         mode = Xaml.find(root, "Mode")
         desktop = Xaml.find(root, "Desktop")
         browser = Xaml.find(root, "Browser")
+        shell = Xaml.find(root, "Shell")
         viewport = Xaml.find(root, "Viewport")
         notice = Xaml.find(root, "Notice")
         message = Xaml.find(root, "Message")
@@ -123,7 +131,12 @@ import WinUI
         mode.selectionChanged.addHandler { [weak self] sender, _ in
             MainActor.assumeIsolated {
                 guard self?.part != nil, let item = sender?.selectedItem, item.visibility == .visible else { return }
-                self?.show(item.name == "FilesItem" ? .files : .live)
+                switch item.name {
+                case "DesktopItem": self?.show(.live)
+                case "FilesItem": self?.show(.files)
+                case "TerminalItem": self?.show(.terminal)
+                default: break
+                }
             }
         }
         retry.click.addHandler { [weak self] _, _ in
@@ -139,11 +152,12 @@ import WinUI
         } onChange: { [weak self] in
             Task { @MainActor in self?.trackParts() }
         }
-        let offered = Self.available(card: card != nil, computer: kept, status: status)
+        let offered = HubComputerPart.offered(card: card != nil, kept: kept, status: status)
         let live: SelectorBarItem = Xaml.find(root, "DesktopItem")
         live.text = kept?.hasDesktop == false ? "Live" : "Desktop"
         live.visibility = offered.contains(.live) || part == .live ? .visible : .collapsed
         (Xaml.find(root, "FilesItem") as SelectorBarItem).visibility = offered.contains(.files) || files != nil ? .visible : .collapsed
+        (Xaml.find(root, "TerminalItem") as SelectorBarItem).visibility = offered.contains(.terminal) || terminal != nil ? .visible : .collapsed
         if part == nil, let first = offered.first { show(first) }
         if card != nil && kept == nil && !askedForComputers {
             askedForComputers = true
@@ -156,15 +170,30 @@ import WinUI
     private func show(_ next: HubComputerPart, restart: Bool = false) {
         guard part != next || restart else { return }
         part = next
+        if next != .terminal { terminal?.hide() }
         stopDesktop()
-        let live = next == .live
-        desktop.visibility = live ? .visible : .collapsed
-        browser.visibility = live ? .collapsed : .visible
+        desktop.visibility = next == .live ? .visible : .collapsed
+        browser.visibility = next == .files ? .visible : .collapsed
+        shell.visibility = next == .terminal ? .visible : .collapsed
         notice.text = ""
-        let item: SelectorBarItem = Xaml.find(root, live ? "DesktopItem" : "FilesItem")
+        let name = switch next {
+        case .live: "DesktopItem"
+        case .files: "FilesItem"
+        case .terminal: "TerminalItem"
+        }
+        let item: SelectorBarItem = Xaml.find(root, name)
         item.visibility = .visible
         mode.selectedItem = item
-        if !live {
+        if next == .terminal {
+            if terminal == nil {
+                let pane = ComputerTerminalPane { [computer, chats] in HubComputerTerminal(computer: computer, on: chats.pairing) }
+                terminal = pane
+                shell.children.append(pane.root)
+            }
+            terminal?.focus()
+            return
+        }
+        if next == .files {
             if files == nil {
                 let pane = ComputerFilesPane(window: window, files: HubComputerFiles(computer: computer, on: chats.pairing))
                 files = pane

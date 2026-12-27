@@ -120,13 +120,16 @@ struct LiveSessionTests {
     }
 
     @Test func theComputerButtonNamesASingleViewAndOpensAChoice() {
-        func action(_ desktop: Bool?, files: Bool = true, live: Bool = true) -> String? {
+        func action(_ desktop: Bool?, files: Bool = true, live: Bool = true, terminal: Bool = false) -> String? {
             let computer = LinkComputer(id: UUID(), name: "Box", kind: "linux", state: "Running", symbol: "pc", hasDesktop: desktop)
             let status = LinkStatus(hubName: "Hub", userName: "Ada", planName: "", harnesses: [], endpoints: [],
-                                    browsesComputerFiles: files, opensComputerSurfaces: live)
+                                    browsesComputerFiles: files, opensComputerTerminals: terminal, opensComputerSurfaces: live)
             return ComputerWindow.action(for: computer, status: status)
         }
         #expect(action(true) == "Open")
+        #expect(action(false, terminal: true) == "Open")
+        #expect(action(true, files: false, terminal: true) == "Open")
+        #expect(action(false, files: false, terminal: true) == "Terminal")
         #expect(action(false) == "Files")
         #expect(action(true, live: false) == "Files")
         #expect(action(nil, files: false) == "Desktop")
