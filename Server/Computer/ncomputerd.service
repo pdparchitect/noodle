@@ -8,8 +8,8 @@ Before=noodled.service
 [Service]
 User=ncomputerd
 Group=ncomputerd
-# Its virtual machines need KVM.
-SupplementaryGroups=kvm
+# Its virtual machines need KVM, and udmabuf, also kvm's; macOS computers also draw with the GPU, through its render node.
+SupplementaryGroups=kvm render
 ExecStart=/usr/local/bin/ncomputerd --client noodled
 Restart=on-failure
 RestartSec=5
