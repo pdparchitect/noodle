@@ -18,7 +18,7 @@ import WinUI
         let name: String
         let computers: [LinkComputer]
         let status: String?
-        let desktop: Bool
+        let actions: [String?]
     }
 
     init(hubs: HubSource) {
@@ -55,7 +55,7 @@ import WinUI
         let sections = hubs.hubs.chats.map { chats in
             let status = loading.contains(chats.id) ? "Loading…" : failures[chats.id] ?? chats.error
             return Section(id: chats.id, name: chats.hubName, computers: chats.computers, status: status,
-                           desktop: chats.pairing.status?.opensComputerSurfaces == true)
+                           actions: chats.computers.map { ComputerWindow.action(for: $0, status: chats.pairing.status) })
         }
         guard sections != displayed || rows.children.size == 0 else { return }
         displayed = sections
@@ -68,7 +68,7 @@ import WinUI
             rows.children.append(heading)
             if let status = section.status { rows.children.append(MessageText.plain(status)) }
             else if section.computers.isEmpty { rows.children.append(MessageText.plain("No computers on this Hub.")) }
-            for computer in section.computers {
+            for (computer, action) in zip(section.computers, section.actions) {
                 let card = Xaml.load("""
                 <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Padding="16,12" ColumnSpacing="14" CornerRadius="8"
@@ -79,19 +79,19 @@ import WinUI
                     <TextBlock x:Name="Name" TextTrimming="CharacterEllipsis" Style="{StaticResource BodyStrongTextBlockStyle}"/>
                     <TextBlock x:Name="Detail" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                   </StackPanel>
-                  <Button x:Name="Desktop" Content="Desktop" Grid.Column="2" VerticalAlignment="Center" Visibility="Collapsed"/>
+                  <Button x:Name="Open" Grid.Column="2" VerticalAlignment="Center" Visibility="Collapsed"/>
                 </Grid>
                 """) as! Grid
                 (Xaml.find(card, "Name") as TextBlock).text = computer.name
                 (Xaml.find(card, "Detail") as TextBlock).text = [computer.kind, computer.state, computer.description]
                     .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-                if LiveComputer.offersDesktop(supported: section.desktop, hasDesktop: computer.hasDesktop) {
-                    let desktop: Button = Xaml.find(card, "Desktop")
-                    desktop.visibility = .visible
-                    desktop.click.addHandler { _, _ in
+                if let action {
+                    let button: Button = Xaml.find(card, "Open")
+                    button.content = action
+                    button.visibility = .visible
+                    button.click.addHandler { _, _ in
                         MainActor.assumeIsolated {
-                            ComputerWindow.show(on: chats, computer: computer.id, title: computer.name,
-                                                request: .openComputerSurface(id: computer.id))
+                            ComputerWindow.show(on: chats, computer: computer.id, title: computer.name)
                         }
                     }
                 }
