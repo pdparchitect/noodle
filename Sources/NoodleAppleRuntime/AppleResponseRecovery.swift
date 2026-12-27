@@ -8,9 +8,12 @@ import NoodleCore
 enum AppleResponseRecovery {
     static let incompletePrompt = "Your last response reached its output limit. Continue from the recorded tool results, then give a complete concise final answer. Do not repeat completed actions. If blocked, state what remains unfinished and why."
     static let emptyPrompt = "Your last response contained no answer. Continue from the recorded tool results: take the next necessary action or give the final answer. Do not repeat completed actions. If blocked, explain the blocker."
+    static let uncheckedInboxPrompt = "A new message may be waiting, and you have not checked Messenger since this event. Check it once now, as the Messenger skill describes, and handle what is unread. If nothing is unread, finish quietly. Do not repeat completed actions."
 
+    /// `checksInbox` is for a wake that says a message may have come: a turn that ends without reading the
+    /// inbox is asked once to read it, as nothing else would bring that message up again.
     static func respond(session: LanguageModelSession, prompt: Prompt, responseTokens: Int,
-                        control: AppleTurnControl, allowsEmptyReply: Bool = false,
+                        control: AppleTurnControl, allowsEmptyReply: Bool = false, checksInbox: Bool = false,
                         onEvent: @escaping @Sendable (AppleActivityEvent) async -> Void = { _ in },
                         onActivity: @escaping @Sendable () -> Void = {}) async throws -> String {
         // Response snapshots can be buffered until a generation ends. The
@@ -36,6 +39,7 @@ enum AppleResponseRecovery {
         let options = GenerationOptions(sampling: .greedy, maximumResponseTokens: responseTokens)
         #endif
         var next = prompt
+        var inboxSettled = !checksInbox
         for attempt in 0...2 {
             try Task.checkCancellation()
             onActivity()
@@ -45,7 +49,15 @@ enum AppleResponseRecovery {
             try Task.checkCancellation()
             let incomplete = isIncomplete(response.transcriptEntries)
             let empty = response.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            if !incomplete && (!empty || allowsEmptyReply) { return response.content }
+            if readsInbox(response.transcriptEntries) { inboxSettled = true }
+            if !incomplete && (!empty || allowsEmptyReply) {
+                guard !inboxSettled, attempt < 2, await !control.finishing else { return response.content }
+                inboxSettled = true
+                await control.recover()
+                await onEvent(.status("Checking for the new message"))
+                next = Prompt(uncheckedInboxPrompt)
+                continue
+            }
             guard attempt < 2 else {
                 throw HarnessSetupError(incomplete
                     ? "The model repeatedly reached its output limit without finishing a reply."
@@ -63,7 +75,15 @@ enum AppleResponseRecovery {
         let text = prompt.segments.compactMap { segment -> String? in
             if case .text(let text) = segment { return text.content }; return nil
         }.joined()
-        return text == incompletePrompt || text == emptyPrompt
+        return text == incompletePrompt || text == emptyPrompt || text == uncheckedInboxPrompt
+    }
+
+    /// Whether these entries include a tool call that reads the inbox.
+    private static func readsInbox(_ entries: ArraySlice<Transcript.Entry>) -> Bool {
+        entries.contains { entry in
+            guard case .toolCalls(let calls) = entry else { return false }
+            return calls.contains { $0.arguments.jsonString.contains("--get-latest") }
+        }
     }
 
     static func isIncomplete(_ entries: ArraySlice<Transcript.Entry>) -> Bool {

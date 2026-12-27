@@ -28,7 +28,8 @@ final class AppleHarnessParityTests: XCTestCase {
     func testTurnGetsOnlyAgentsFileSkillsAndWakeEvent() async throws {
         guard #available(macOS 27, *) else { return }
         let message = try repository.sendUserMessage(conversationID: bot.conversation.id, body: "Remember saffron")
-        let state = ScriptState(answers: ["Done."])
+        // This model never reads its inbox, so it is asked once to.
+        let state = ScriptState(answers: ["Done.", "Done."])
         let wake = AgentWakeReason.inboxChanged.eventText
         try await AppleModel.run(workspace: workspace, backend: backend(state), wake: wake, onEvent: { _ in }, onActivity: {})
 
@@ -46,7 +47,7 @@ final class AppleHarnessParityTests: XCTestCase {
     func testEveryWakeResumesOneSession() async throws {
         guard #available(macOS 27, *) else { return }
         let state = ScriptState(answers: ["First wake handled.", "Second wake handled."])
-        for reason in [AgentWakeReason.inboxChanged, .heartbeat] {
+        for reason in [AgentWakeReason.wake, .heartbeat] {
             try await AppleModel.run(workspace: workspace, backend: backend(state), wake: reason.eventText, onEvent: { _ in }, onActivity: {})
         }
         let requests = await state.requests

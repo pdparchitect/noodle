@@ -167,6 +167,49 @@ final class AppleTurnRecoveryTests: XCTestCase {
         XCTAssertEqual(requests.count, 1)
     }
 
+    /// #213: a bot told of a new message read its skill and finished, so the message was never read or answered.
+    func testAnInboxWakeThatNeverReadTheInboxIsAskedOnceToReadIt() async throws {
+        guard #available(macOS 27, *) else { return }
+        let state = RecoveryFixture([.call("cat SKILL.md"), .text("Here is my answer.", false),
+                                     .call("messenger --get-latest"), .text("Replied.", false)])
+        let control = AppleTurnControl()
+        let reply = try await AppleResponseRecovery.respond(session: session(state, control: control), prompt: Prompt("Inbox changed."),
+            responseTokens: 256, control: control, allowsEmptyReply: true, checksInbox: true)
+        XCTAssertEqual(reply, "Replied.")
+        let requests = await state.requests
+        let calls = await state.calls
+        XCTAssertEqual(requests.count, 4)
+        XCTAssertEqual(calls, ["cat SKILL.md", "messenger --get-latest"])
+        let asked = requests[2].transcript.map(\.description).joined(separator: "\n")
+        XCTAssertTrue(asked.contains("you have not checked Messenger"))
+        XCTAssertTrue(asked.contains("Inbox changed."), "The wake stays the task")
+    }
+
+    func testAnInboxWakeStillWithoutACheckIsNotAskedAgain() async throws {
+        guard #available(macOS 27, *) else { return }
+        let state = RecoveryFixture([.text("", false), .text("", false)])
+        let control = AppleTurnControl()
+        _ = try await AppleResponseRecovery.respond(session: session(state, control: control), prompt: Prompt("Inbox changed."),
+            responseTokens: 256, control: control, allowsEmptyReply: true, checksInbox: true)
+        let requests = await state.requests
+        XCTAssertEqual(requests.count, 2)
+    }
+
+    /// A check counts for its own turn only.
+    func testAnInboxWakeThatReadTheInboxEndsThereAndTheNextOneChecksAgain() async throws {
+        guard #available(macOS 27, *) else { return }
+        let state = RecoveryFixture([.call("messenger --get-latest"), .text("Replied.", false),
+                                     .text("Done.", false), .text("Still done.", false)])
+        let control = AppleTurnControl()
+        let current = session(state, control: control)
+        for expected in [2, 4] {
+            _ = try await AppleResponseRecovery.respond(session: current, prompt: Prompt("Inbox changed."),
+                responseTokens: 256, control: control, allowsEmptyReply: true, checksInbox: true)
+            let requests = await state.requests
+            XCTAssertEqual(requests.count, expected)
+        }
+    }
+
     func testThrownErrorAndCancellationAreNeverRetried() async throws {
         guard #available(macOS 27, *) else { return }
         for step in [RecoveryFixture.Step.failure, .cancel] {
