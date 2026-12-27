@@ -183,6 +183,21 @@ final class ChatsCacheFile: @unchecked Sendable {
     }
 }
 
+/// A phone has no local conversations. A member is already the ID the phone needs, including its Hub key.
+private extension Spaces {
+    var phoneMembers: Set<CustomSpace.Member>? {
+        guard shownCustom != nil else { return nil }
+        return conversationIDs(all: [], onHubs: [], onHub: { _ in [] }, resolve: CustomSpace.Member.init)
+    }
+
+    var phonePins: [CustomSpace.Member]? { customPins(resolve: CustomSpace.Member.init) }
+
+    @MainActor func selectedHub(in chats: [HubChats]) -> HubChats? {
+        guard case .hub(let key) = shown else { return nil }
+        return chats.first { CurrentHub.space(of: $0.pairing) == key }
+    }
+}
+
 /// The bots and groups this phone's user keeps on the Hub and their conversations, kept current from the Hub's events.
 @MainActor @Observable final class HubChats {
     let pairing: HubPairing
@@ -775,14 +790,27 @@ final class ChatsCacheFile: @unchecked Sendable {
         return matches
     }
 
-    /// The bots and groups a space the person made holds: its pins first, in the order they were pinned, then newest
-    /// conversation first. Members on Hubs this phone has not joined stay in the space, unseen.
+    static func spaces(_ stored: String, of hubs: [HubChats], custom: [CustomSpace], order: String = "") -> Spaces {
+        Spaces(stored: stored, hubs: hubs.map { (CurrentHub.space(of: $0.pairing), $0.pairing.hubName) },
+               order: HubSpaceOrder(stored: order), custom: custom)
+    }
+
+    /// Widgets show each custom space even when a different one is selected in the app.
     static func threads(in space: CustomSpace, of hubs: [HubChats]) -> [(HubChats, HubThread)] {
-        let members = Set(space.members)
+        threads(in: spaces(space.id.uuidString, of: hubs, custom: [space]), of: hubs)
+    }
+
+    /// Each space keeps its own pins. Unpinned conversations stay in recency order.
+    static func threads(in spaces: Spaces, of hubs: [HubChats]) -> [(HubChats, HubThread)] {
+        guard let members = spaces.phoneMembers, let pins = spaces.phonePins else {
+            let selected = spaces.selectedHub(in: hubs)
+            let shown = selected.map { [$0] } ?? hubs
+            return sorted(shown.flatMap { hub in hub.listedThreads.map { (hub, $0) } }, onHub: selected != nil)
+        }
         let listed = hubs.flatMap { hub in hub.listedThreads.filter { members.contains(hub.spaceMember(of: $0)) }.map { (hub, $0) } }
         return listed.sorted { lhs, rhs in
-            let left = space.pins.firstIndex(of: lhs.0.spaceMember(of: lhs.1))
-            let right = space.pins.firstIndex(of: rhs.0.spaceMember(of: rhs.1))
+            let left = pins.firstIndex(of: lhs.0.spaceMember(of: lhs.1))
+            let right = pins.firstIndex(of: rhs.0.spaceMember(of: rhs.1))
             if (left == nil) != (right == nil) { return left != nil }
             if let left, let right { return left < right }
             return lhs.0.recency(of: lhs.1) > rhs.0.recency(of: rhs.1)
@@ -2106,20 +2134,15 @@ struct AgentsView: View {
         var adding: Row?
     }
 
-    /// The space the person made that is shown; nil for All and the Hubs' spaces.
-    private var customSpace: CustomSpace? { UUID(uuidString: space).flatMap(spaceList.space) }
-
-    /// The Hub whose bots and groups alone are shown, with the pins it keeps; nil shows All, with this phone's pins.
-    private var spaceChats: HubChats? { chats.first { CurrentHub.space(of: $0.pairing) == space } }
+    private var spaces: Spaces { HubChats.spaces(space, of: chats, custom: spaceList.spaces, order: hubOrder) }
+    private var customSpace: CustomSpace? { spaces.shownCustom }
+    private var spaceChats: HubChats? { spaces.selectedHub(in: chats) }
 
     /// The joined Hubs in the order the person put their spaces in.
     private var spaceHubs: [HubChats] { HubSpaceOrder(stored: hubOrder).sorted(chats) { CurrentHub.space(of: $0.pairing) } }
 
     private var rows: [Row] {
-        let shown = spaceChats.map { [$0] } ?? chats
-        let threads = customSpace.map { HubChats.threads(in: $0, of: chats) }
-            ?? HubChats.sorted(shown.flatMap { hub in hub.listedThreads.map { (hub, $0) } }, onHub: spaceChats != nil)
-        return threads.map { hub, thread in
+        HubChats.threads(in: spaces, of: chats).map { hub, thread in
             Row(chats: hub, thread: thread, id: ChatLink(hub: CurrentHub.name(of: hub.pairing), thread: thread.id))
         }
     }
@@ -2249,6 +2272,7 @@ struct AgentsView: View {
             return listing
         }
         // As in Messages: pinned bots in circles above the rest.
+        let isPinned = isPinned
         listing.pinned = rows.filter(isPinned)
         let others = rows.filter { !isPinned($0) }
         let order = ConversationOrder(rawValue: conversationOrder) ?? .standard
@@ -2298,15 +2322,6 @@ struct AgentsView: View {
     private func commands(_ rows: [Row]) -> HomeCommands {
         let order = listing(rows).order
         let canCreate = !chats.isEmpty
-        let spaces = [SpaceCommand(id: "", title: "All", isShown: ticked.wrappedValue == "") { space = "" }]
-            + spaceHubs.map { hub in
-                let key = CurrentHub.space(of: hub.pairing)
-                return SpaceCommand(id: key, title: hub.pairing.hubName, isShown: ticked.wrappedValue == key) { space = key }
-            }
-            + spaceList.spaces.map { custom in
-                let key = custom.id.uuidString
-                return SpaceCommand(id: key, title: custom.name, isShown: ticked.wrappedValue == key) { space = key }
-            }
         return HomeCommands(
             newBot: canCreate ? { creating = true } : nil,
             newGroup: canCreate ? { creatingGroup = true } : nil,
@@ -2319,7 +2334,7 @@ struct AgentsView: View {
             previous: order.isEmpty ? nil : { navigation.step(-1, through: order, in: layout) },
             close: navigation.current == nil ? nil : { navigation.close() },
             settings: { showingSettings = true },
-            spaces: chats.isEmpty ? [] : spaces,
+            spaces: chats.isEmpty ? [] : spaceCommands,
             newSpace: chats.isEmpty ? nil : { name(SpaceNaming(adding: nil)) },
             editSpaces: !spaceList.spaces.isEmpty || chats.count > 1 ? { editingSpaces = true } : nil)
     }
@@ -2330,7 +2345,7 @@ struct AgentsView: View {
         let mentions = shownMentions(listing, rows: rows)
         let shownThreads = rows.map { (chats: $0.chats, thread: $0.thread) }
         let tasks = TaskEntry.listed(in: shownThreads, filter: taskFilter)
-        let showsAllSpaces = customSpace == nil && spaceChats == nil
+        let showsAllSpaces = spaces.shown == .all
         let (approvals, elsewhere) = ApprovalEntry.shown(ApprovalEntry.listed(in: chats), in: showsAllSpaces ? nil : shownThreads)
         let grants = ApprovalGrantEntry.running(in: chats, threads: showsAllSpaces ? nil : shownThreads)
         let showsApprovals = !approvals.isEmpty || elsewhere > 0 || !grants.isEmpty
@@ -2578,18 +2593,33 @@ struct AgentsView: View {
             }
     }
 
-    /// All, a space for each joined Hub with its bots and groups alone and the pins it keeps, then the spaces the person made.
+    /// The keyboard and the title menu offer the same choices in the same order.
+    private var spaceCommands: [SpaceCommand] {
+        Self.commands(for: spaces) { space = $0 }
+    }
+
+    static func commands(for spaces: Spaces, show: @escaping (String) -> Void) -> [SpaceCommand] {
+        spaces.choices.map { choice, title in
+            let key = spaces.stored(choice) ?? ""
+            return SpaceCommand(id: key, title: title, isShown: spaces.shown == choice) { show(key) }
+        }
+    }
+
     private var spaceMenu: some View {
-        Menu {
+        let commands = spaceCommands
+        let title = commands.first(where: \.isShown)?.title ?? "All"
+        let ticked = Binding(get: {
+            let current = spaces
+            return current.stored(current.shown) ?? ""
+        }, set: { space = $0 })
+        let builtIn = 1 + chats.count
+        return Menu {
             Picker("Space", selection: ticked) {
-                Text("All").tag("")
-                ForEach(spaceHubs, id: \.pairing.directory) { hub in
-                    Text(hub.pairing.hubName).tag(CurrentHub.space(of: hub.pairing))
-                }
+                ForEach(commands.prefix(builtIn)) { Text($0.title).tag($0.id) }
             }
-            if !spaceList.spaces.isEmpty {
+            if commands.count > builtIn {
                 Picker("Space", selection: ticked) {
-                    ForEach(spaceList.spaces) { Text($0.name).tag($0.id.uuidString) }
+                    ForEach(commands.dropFirst(builtIn)) { Text($0.title).tag($0.id) }
                 }
             }
             Divider()
@@ -2599,26 +2629,14 @@ struct AgentsView: View {
             }
         } label: {
             HStack(spacing: 4) {
-                Text(spaceTitle).font(.headline)
+                Text(title).font(.headline)
                 Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             }
             .foregroundStyle(.primary)
         }
         .accessibilityLabel("Space")
-        .accessibilityValue(spaceTitle)
+        .accessibilityValue(title)
     }
-
-    /// The space the title menu ticks: All once the chosen one is gone, deleted on another device or its Hub left.
-    static func tickedSpace(_ space: String, hubs: [String], spaces: [CustomSpace]) -> String {
-        hubs.contains(space) || spaces.contains { $0.id.uuidString == space } ? space : ""
-    }
-
-    private var ticked: Binding<String> {
-        Binding(get: { Self.tickedSpace(space, hubs: chats.map { CurrentHub.space(of: $0.pairing) }, spaces: spaceList.spaces) },
-                set: { space = $0 })
-    }
-
-    private var spaceTitle: String { customSpace?.name ?? spaceChats?.pairing.hubName ?? "All" }
 
     private func name(_ naming: SpaceNaming) {
         spaceName = ""
@@ -2760,9 +2778,13 @@ struct AgentsView: View {
     }
 
     /// This phone's pin in All, the Hub's in its space, or the one a space the person made keeps.
-    private func isPinned(_ row: Row) -> Bool {
-        if let customSpace { return customSpace.pins.contains(row.chats.spaceMember(of: row.thread)) }
-        return row.chats.isPinned(row.thread, onHub: spaceChats != nil)
+    private var isPinned: (Row) -> Bool {
+        let spaces = spaces
+        if let pins = spaces.phonePins.map(Set.init) {
+            return { pins.contains($0.chats.spaceMember(of: $0.thread)) }
+        }
+        let onHub = spaces.selectedHub(in: chats) != nil
+        return { $0.chats.isPinned($0.thread, onHub: onHub) }
     }
 
     private func togglePin(_ row: Row) {
@@ -5022,8 +5044,9 @@ struct GroupEditor: View {
     /// Archived bots stay members until removed, but are never added.
     private var bots: [LinkBot] {
         let bots = chats.agents.filter { $0.owner == nil && ($0.archivedAt == nil || draft.botIDs.contains($0.id)) }
+        let spaces = HubChats.spaces(space, of: hubs.isEmpty ? [chats] : hubs, custom: spaceList.spaces)
         return Self.ordered(bots, members: listedFirst, lead: group?.draft.leadID,
-                            inSpace: Self.inSpace(space, hub: CurrentHub.space(of: chats.pairing), spaces: spaceList.spaces))
+                            inSpace: Self.inSpace(spaces, hub: CurrentHub.space(of: chats.pairing)))
     }
 
     /// The group's lead as the sheet opened, then its other bots, so one is removed without hunting, then those in the
@@ -5037,13 +5060,12 @@ struct GroupEditor: View {
     }
 
     /// Whether the space shown holds a bot on the Hub keyed `hub`: All, and that Hub's own space, hold them all.
-    static func inSpace(_ space: String, hub: String, spaces: [CustomSpace]) -> (LinkBot) -> Bool {
-        if let custom = spaces.first(where: { $0.id.uuidString == space }) {
-            let members = Set(custom.members)
-            return { members.contains(CustomSpace.Member(hub: hub, conversation: $0.conversationID)) }
+    static func inSpace(_ spaces: Spaces, hub: String) -> (LinkBot) -> Bool {
+        guard let members = spaces.phoneMembers else {
+            let holdsAll = spaces.shown == .all || spaces.shown == .hub(hub)
+            return { _ in holdsAll }
         }
-        let holdsAll = space.isEmpty || space == hub
-        return { _ in holdsAll }
+        return { members.contains(CustomSpace.Member(hub: hub, conversation: $0.conversationID)) }
     }
 
     var body: some View {
