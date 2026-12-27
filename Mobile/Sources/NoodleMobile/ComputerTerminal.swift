@@ -2,48 +2,44 @@ import HubLink
 import SwiftTerm
 import SwiftUI
 
-/// The person's own shell in one of their computers on the Hub, over the whole screen so a swipe can't end it.
-struct ComputerTerminalScreen: View {
-    let name: String
-    let computer: UUID
-    let pairing: HubPairing
-    @Environment(\.dismiss) private var dismiss
-    @State private var shell: HubComputerTerminal
+/// A shell and the emulator that shows it, kept together so what it printed is still there after another part showed.
+@MainActor final class ComputerTerminalSession {
+    let shell: HubComputerTerminal
+    let view = ComputerTerminalView(frame: .zero, font: .monospacedSystemFont(ofSize: 12, weight: .regular))
+    private let input: ComputerTerminalInput
 
-    init(name: String, computer: UUID, on pairing: HubPairing) {
-        self.name = name
-        self.computer = computer
-        self.pairing = pairing
-        _shell = State(initialValue: HubComputerTerminal(computer: computer, on: pairing))
+    init(_ shell: HubComputerTerminal) {
+        self.shell = shell
+        input = ComputerTerminalInput(shell)
+        view.show(shell, input: input)
     }
+}
+
+/// The person's own shell in one of their computers on the Hub.
+struct ComputerTerminalScreen: View {
+    let open: OpenComputer
 
     var body: some View {
-        NavigationStack {
-            ComputerTerminalCanvas(shell: shell, state: shell.state)
-                .id(ObjectIdentifier(shell))
-                .overlay {
-                    if shell.state == .opening { ProgressView().tint(.white) }
-                }
-                .background(.black)
-                .safeAreaInset(edge: .bottom) {
-                    if case .ended(let reason) = shell.state { ended(reason) }
-                }
-                .navigationTitle(name)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    // No shortcut: Escape is the shell's.
-                    ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
-                }
+        ZStack {
+            Rectangle().fill(.black).ignoresSafeArea()
+            if let session = open.terminal {
+                ComputerTerminalCanvas(session: session, state: session.shell.state).id(ObjectIdentifier(session))
+                if session.shell.state == .opening { ProgressView().tint(.white) }
+            }
         }
-        .onDisappear { shell.close() }
+        .safeAreaInset(edge: .bottom) {
+            if case .ended(let reason)? = open.terminal?.shell.state { ended(reason) }
+        }
+        .navigationTitle(open.name)
+        .onAppear { open.openTerminal() }
     }
 
     /// What the shell printed stays above it.
     private func ended(_ reason: String?) -> some View {
         HStack {
-            Text(reason ?? "The shell ended").font(.callout)
+            Text(reason ?? "The shell ended.").font(.callout)
             Spacer()
-            Button("Open Again") { shell = HubComputerTerminal(computer: computer, on: pairing) }
+            Button("Open Again") { open.openTerminal(again: true) }
         }
         .padding()
         .background(.bar)
@@ -52,16 +48,13 @@ struct ComputerTerminalScreen: View {
 
 /// SwiftTerm's emulator and the keys a phone's keyboard lacks above it: Esc, Ctrl, Tab and the arrows.
 private struct ComputerTerminalCanvas: UIViewRepresentable {
-    let shell: HubComputerTerminal
+    final class Coordinator { var hasShownKeyboard = false }
+
+    let session: ComputerTerminalSession
     let state: HubComputerTerminal.State
 
-    func makeCoordinator() -> ComputerTerminalInput { ComputerTerminalInput(shell) }
-
-    func makeUIView(context: Context) -> ComputerTerminalView {
-        let view = ComputerTerminalView(frame: .zero, font: .monospacedSystemFont(ofSize: 12, weight: .regular))
-        view.show(shell, input: context.coordinator)
-        return view
-    }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeUIView(context: Context) -> ComputerTerminalView { session.view }
 
     func updateUIView(_ view: ComputerTerminalView, context: Context) {
         switch state {
@@ -105,7 +98,6 @@ final class ComputerTerminalView: TerminalView {
 /// Copy and Paste are the person's.
 @MainActor final class ComputerTerminalInput: NSObject, @preconcurrency TerminalViewDelegate {
     private let shell: HubComputerTerminal
-    var hasShownKeyboard = false
 
     init(_ shell: HubComputerTerminal) { self.shell = shell }
 

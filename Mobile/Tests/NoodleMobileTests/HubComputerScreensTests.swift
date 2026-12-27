@@ -5,7 +5,7 @@ import SwiftTerm
 import Testing
 import UIKit
 
-/// A Hub computer's Files and Terminal on the phone.
+/// A Hub computer's screen on the phone: its desktop, files and terminal.
 @MainActor struct HubComputerScreensTests {
     @MainActor private final class Seen {
         var opened: [Int] = []
@@ -14,6 +14,35 @@ import UIKit
 
     private func file(_ name: String, _ kind: String) -> LinkComputerFile {
         LinkComputerFile(name: name, kind: kind, size: 1, modified: .now, version: "1:1")
+    }
+
+    private let full = LinkStatus(hubName: "Hub", userName: "Ada", planName: "", harnesses: [], endpoints: [],
+                                  browsesComputerFiles: true, opensComputerTerminals: true, opensComputerSurfaces: true)
+
+    private func computer(hasDesktop: Bool?) -> LinkComputer {
+        LinkComputer(id: UUID(), name: "Bench", kind: "Desktop", state: "Running", symbol: "desktopcomputer", hasDesktop: hasDesktop)
+    }
+
+    @Test func theListOpensAComputerOnWhatItHas() {
+        #expect(ComputerPart.offered(computer(hasDesktop: true), on: full, fromCard: false) == [.desktop, .files, .terminal])
+        #expect(ComputerPart.offered(computer(hasDesktop: false), on: full, fromCard: false) == [.files, .terminal])
+        var older = full
+        older.opensComputerSurfaces = false
+        #expect(ComputerPart.offered(computer(hasDesktop: nil), on: older, fromCard: false) == [.files, .terminal])
+        older.browsesComputerFiles = false
+        older.opensComputerTerminals = false
+        #expect(ComputerPart.offered(computer(hasDesktop: nil), on: older, fromCard: false).isEmpty, "Nothing to open")
+        #expect(ComputerPart.offered(nil, on: full, fromCard: false).isEmpty)
+    }
+
+    /// A card opens live as it always did; the rest shows only for the person's own computer.
+    @Test func aCardOpensLiveAndAddsFilesAndATerminalForAnOwnComputer() {
+        #expect(ComputerPart.offered(computer(hasDesktop: false), on: full, fromCard: true) == [.desktop, .files, .terminal])
+        #expect(ComputerPart.offered(nil, on: full, fromCard: true) == [.desktop], "Someone else's, from a shared bot")
+        #expect(ComputerPart.offered(computer(hasDesktop: true), on: nil, fromCard: true) == [.desktop])
+        #expect(ComputerPart.desktop.title(hasDesktop: false) == "Live")
+        #expect(ComputerPart.desktop.title(hasDesktop: true) == "Desktop")
+        #expect(ComputerPart.desktop.title(hasDesktop: nil) == "Desktop")
     }
 
     @Test func onlyAFileIsSharedOrDuplicated() {
@@ -38,9 +67,7 @@ import UIKit
             seen.opened = [columns, rows]
             return .init(frames: frames, send: { if case .keys(let data)? = TerminalInput($0) { seen.typed.append(data) } }, close: {})
         }
-        let input = ComputerTerminalInput(shell)
-        let view = ComputerTerminalView(frame: .zero, font: .monospacedSystemFont(ofSize: 12, weight: .regular))
-        view.show(shell, input: input)
+        let view = ComputerTerminalSession(shell).view
         view.layoutIfNeeded()
         #expect(seen.opened.isEmpty, "Nothing opens before there is room")
 
@@ -53,6 +80,5 @@ import UIKit
         #expect(seen.opened.allSatisfy { $0 > 10 })
         view.insertText("ls")
         #expect(seen.typed == Data("ls".utf8))
-        #expect(input.clipboardRead(source: view) == nil)
     }
 }

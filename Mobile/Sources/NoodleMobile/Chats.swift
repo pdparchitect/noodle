@@ -3985,6 +3985,9 @@ struct ChatView: View {
                               choices: LinkAttachment.shared(newestFirst: messages.reversed().flatMap(\.attachments))
                                   .filter { $0.liveKind == .noodlet },
                               playing: attachment, requested: watchingAt)
+            } else if let computer = attachment.computerID {
+                ComputerScreen(chats: chats, id: computer, name: attachment.card?.title ?? "Computer",
+                               card: ComputerScreen.Card(thread: thread, attachment: attachment, annotating: annotating(in: thread)))
             } else {
                 LiveSurfaceScreen(chats: chats, thread: thread, attachment: attachment, annotating: annotating(in: thread))
             }
