@@ -45,14 +45,16 @@ struct PaletteItem {
 
     /// The commands of the sidebar's menu and the profile for the conversation `row`, as the Mac's palette lists them,
     /// each naming it and acting on it.
-    static func commands(on row: ChatRow, canStop: Bool, edit: [Self], delete: Self?,
+    static func commands(on row: ChatRow, canPin: Bool = true, canStop: Bool, edit: [Self], delete: Self?,
                          act: @escaping @MainActor (Action, String) -> Void) -> [Self] {
         let name = row.title, id = row.id
         var items: [Self] = [
             .command("Open in New Window", glyph: "\u{E8A7}", on: name) { act(.openInNewWindow, id) },
             .command("Float on Top", glyph: "\u{E7C4}", on: name) { act(.floatOnTop, id) },
-            .command(row.isPinned ? "Unpin" : "Pin", glyph: row.isPinned ? "\u{E77A}" : "\u{E718}", on: name) { act(.pin(!row.isPinned), id) },
         ]
+        if canPin {
+            items.append(.command(row.isPinned ? "Unpin" : "Pin", glyph: row.isPinned ? "\u{E77A}" : "\u{E718}", on: name) { act(.pin(!row.isPinned), id) })
+        }
         items += edit
         if canStop { items.append(.command("Stop", glyph: "\u{E71A}", on: name, shortcut: .stopBot) { act(.stop, id) }) }
         if row.isOwned {

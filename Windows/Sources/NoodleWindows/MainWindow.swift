@@ -36,6 +36,8 @@ import WinUI
     private var contextMenus: [String: MenuFlyout] = [:]
     private var work: WorkViews?
     private let sidebarMenu = MenuFlyout()
+    private var spaceMenu: SpaceMenu?
+    private var desktop: DesktopSource? { source as? DesktopSource }
     private var tasks: TasksPage?
     private var previousChat: String?
     /// Conversations open in windows of their own, by their sidebar ID.
@@ -61,7 +63,10 @@ import WinUI
         self.local = local
         self.hubs = hubs
         let source: ChatSource
-        if let hubs { source = DesktopSource(local: local, remote: hubs) } else { source = local }
+        if let hubs {
+            let list = local.runtime.map { SpaceList(file: $0.repository.rootURL.appendingPathComponent("spaces.json")) }
+            source = DesktopSource(local: local, remote: hubs, spaceList: list)
+        } else { source = local }
         self.source = source
         let root = Xaml.load(Self.shell) as! Grid
         self.root = root
@@ -147,6 +152,9 @@ import WinUI
                 }
             }
             (Xaml.find(root, "SidebarHeader") as Grid).visibility = .visible
+            if let desktop = source as? DesktopSource, let list = desktop.spaceList {
+                spaceMenu = SpaceMenu(desktop: desktop, list: list, root: root)
+            }
             // One Create button for New Bot and New Group, as the Mac's toolbar has; New Group waits for a bot.
             createMenu.placement = .bottomEdgeAlignedLeft
             (Xaml.find(root, "Create") as Button).flyout = createMenu
@@ -200,10 +208,14 @@ import WinUI
                                   self.source.selectedChat(id, matches: self.foundMessages)?.id == selected else { return }
                             _ = try? (Xaml.find(self.conversation.root, "Composer") as TextBox).focus(.programmatic)
                         }
-                    } else if let item = args?.invokedItemContainer as? FrameworkElement, ["MoreTasks", "MoreApprovals"].contains(item.name),
+                    } else if let item = args?.invokedItemContainer as? FrameworkElement, ["MoreTasks", "MoreApprovals", "OtherSpaces"].contains(item.name),
                               let desktop = self?.source as? DesktopSource {
                         // After the click is handled: redrawing the sidebar removes the item clicked, which WinUI is
                         // still using until then.
+                        if item.name == "OtherSpaces" {
+                            Task { @MainActor in desktop.choose(.all) }
+                            return
+                        }
                         let approvals = item.name == "MoreApprovals"
                         Task { @MainActor [weak self] in
                             if approvals { desktop.showsAllApprovals.toggle() } else { desktop.showsAllTasks.toggle() }
@@ -409,6 +421,15 @@ import WinUI
     /// was a shortcut.
     private func handle(_ key: Shortcuts.Key, in opened: ConversationWindow?) -> Bool {
         guard !Shortcuts.isRecording else { return false }
+        if key.control, !key.shift, !key.alt, (0x31...0x39).contains(key.code), let desktop {
+            let index = Int(key.code - 0x31)
+            let choices = desktop.shownSpace.spaces.choices
+            guard choices.count > 1, choices.indices.contains(index) else { return false }
+            if opened != nil { open(nil) }
+            navigation.isPaneOpen = true
+            desktop.choose(choices[index].choice)
+            return true
+        }
         if key == Shortcuts.fullScreen {
             Self.toggleFullScreen(opened?.window ?? window)
             return true
@@ -501,7 +522,10 @@ import WinUI
         if let id = conversation, let row = source.sections.flatMap(\.rows).first(where: { $0.id == id }), let chat = source.chat(id) {
             let source = source
             let commands = (DesktopSource.isLocal(id) ? localCard : card)?.commands(for: id)
-            items += PaletteItem.commands(on: row, canStop: chat.canStop, edit: commands?.edit ?? [], delete: commands?.delete) {
+            let space = desktop?.shownSpace
+            let canPin = space?.spaces.shownCustom == nil || space?.ids?.contains(id) == true
+            items += PaletteItem.commands(on: space?.row(row) ?? row, canPin: canPin, canStop: chat.canStop,
+                                          edit: commands?.edit ?? [], delete: commands?.delete) {
                 [weak self, root] action, id in
                 guard let self else { return }
                 Task { @MainActor in
@@ -534,19 +558,39 @@ import WinUI
         return items
     }
 
-    /// Where a new bot or group can be made: this PC, then each joined Hub.
+    /// Start on the selected Hub when it can host the new bot or group.
     private var places: [CreationPlace] {
         guard let runtime = local.runtime else { return [] }
-        return [CreationPlace(name: "This PC", chats: runtime)] + (hubs?.hubs.chats ?? []).map { CreationPlace(name: $0.hubName, chats: $0) }
+        let space = desktop?.shownSpace
+        var places = [CreationPlace(name: "This PC", chats: runtime)]
+        for hub in hubs?.hubs.chats ?? [] {
+            let place = CreationPlace(name: hub.hubName, chats: hub)
+            if case .hub(let key) = space?.spaces.shown, hub.spaceKey == key {
+                places.insert(place, at: 0)
+            } else { places.append(place) }
+        }
+        if let custom = space?.spaces.shownCustom {
+            for index in places.indices {
+                let key = (places[index].chats as? HubChats)?.spaceKey
+                places[index].preferred = Set(custom.members.filter { $0.hub == key }.map(\.conversation))
+            }
+        }
+        return places
     }
 
-    /// The conversation of a bot or group just made, once the sidebar lists it.
+    /// A new bot or group joins the custom space on screen. A Hub need not have refreshed yet.
     private func open(_ thread: HubThread, in place: CreationPlace) {
-        if let chats = place.chats as? HubChats {
-            open(HubSource.id(HubList.Row(chats: chats, thread: thread).id))
-        } else {
-            open(thread.conversationID.uuidString)
+        let hub = place.chats as? HubChats
+        if let desktop, let space = desktop.shownSpace.spaces.shownCustom, hub == nil || hub?.spaceKey != nil {
+            let member = CustomSpace.Member(hub: hub?.spaceKey, conversation: thread.conversationID)
+            do {
+                try desktop.spaceList?.setMember(true, member, of: space.id)
+                refresh()
+            } catch {
+                Task { @MainActor in await Dialog.tell("Couldn’t Save Spaces", error.localizedDescription, over: root) }
+            }
         }
+        open(hub.map { HubSource.id(HubList.Row(chats: $0, thread: thread).id) } ?? thread.conversationID.uuidString)
     }
 
     private func fillSidebarMenu() {
@@ -560,6 +604,7 @@ import WinUI
             item.click.addHandler { _, _ in MainActor.assumeIsolated { action() } }
             if let submenu { submenu.items.append(item) } else { menu.items.append(item) }
         }
+        if let spaceMenu { menu.items.append(spaceMenu.submenu()) }
         // The line under each name, as the Mac's View › Sidebar offers it.
         let line = MenuFlyoutSubItem()
         line.text = "Line under names"
@@ -840,7 +885,14 @@ import WinUI
         // Windows does not always say when the window goes to the background, such as when it is minimized.
         source.isOnScreen = isInFront
         source.pruneMatches(&foundMessages)
-        let sections = shownSections, archived = isSearching ? [] : source.archived
+        let space = desktop?.shownSpace
+        if let space { spaceMenu?.refresh(space.spaces) }
+        let sections = shownSections(in: space)
+        let archived = isSearching ? [] : source.archived.filter { space?.ids?.contains($0.id) != false }
+        if let pending, source.chat(pending) != nil {
+            self.pending = nil
+            select(pending)
+        }
         // A conversation deleted, here or elsewhere, gives way to the first.
         if let selection, source.chat(selection) == nil, pending == nil {
             self.selection = nil
@@ -860,6 +912,9 @@ import WinUI
         for (id, opened) in windows { opened.refresh(source.chat(id)) }
         if let selection, let chat = source.chat(selection) {
             conversation.show(chat)
+        } else if space?.ids != nil && selection == nil {
+            source.show(nil)
+            conversation.showProblem("No conversation selected", detail: "Choose a conversation or switch to All.")
         } else if sections.isEmpty && archived.isEmpty {
             selection = nil
             source.show(nil)
@@ -867,7 +922,7 @@ import WinUI
             conversation.showProblem(empty.title, detail: empty.detail)
         }
         let hadPage = page != nil
-        refreshWelcome(isEmpty: sections.isEmpty && archived.isEmpty && !isSearching && hubs?.hasHubs != true)
+        refreshWelcome(isEmpty: space?.ids == nil && sections.isEmpty && archived.isEmpty && !isSearching && hubs?.hasHubs != true)
         if hadPage && page == nil { fillPane() }
     }
 
@@ -876,11 +931,10 @@ import WinUI
     private var isSearching: Bool { ConversationSearch(searchText) != nil }
 
     /// The sidebar: every bot and group, or while searching those found, then the messages found.
-    private var shownSections: [ChatSection] {
-        guard isSearching, let hubs else { return source.sections }
+    private func shownSections(in space: DesktopSpace?) -> [ChatSection] {
+        guard isSearching, let hubs else { return desktop?.sections(in: space) ?? source.sections }
         let found = local.sections(matching: searchText) + hubs.sections(matching: searchText)
-        let merged = DesktopSource.searchSections(found)
-        return foundMessages.isEmpty ? merged : merged + [ChatSection(title: "Messages", rows: foundMessages.map(\.row))]
+        return DesktopSource.searchSections(found, messages: foundMessages, in: space)
     }
 
     /// Bots and groups filter as the words are typed; the Hubs are asked for messages once typing pauses.
@@ -948,10 +1002,6 @@ import WinUI
         items.clear()
         contextMenus.removeAll()
         var first: (String, NavigationViewItem)?, selected: NavigationViewItem?
-        if let pending, (sections.flatMap(\.rows) + archived).contains(where: { $0.id == pending }) {
-            self.pending = nil
-            select(pending)
-        }
         for section in sections {
             let heading = NavigationViewItemHeader()
             heading.content = section.title
@@ -964,6 +1014,7 @@ import WinUI
                 items.append(item)
             }
             if let more = section.more { items.append(moreItem(more, name: section.title == "Approvals" ? "MoreApprovals" : "MoreTasks")) }
+            if let elsewhere = section.elsewhere { items.append(moreItem(elsewhere, name: "OtherSpaces")) }
         }
         // Archived bots and groups last, folded away until opened.
         if !archived.isEmpty {
@@ -987,8 +1038,7 @@ import WinUI
         if page != nil { return }
         if let selected {
             navigation.selectedItem = selected
-        } else if let first, !isSearching || selection == nil {
-            selection = nil
+        } else if let first, selection == nil {
             navigation.selectedItem = first.1
             select(first.0)
         }
@@ -1148,6 +1198,7 @@ import WinUI
         }
         add("Open in New Window") { [weak self] in self?.openWindow(id) }
         add("Float on Top") { [weak self] in self?.openWindow(id, floating: true) }
+        if let spaceMenu { menu.items.append(spaceMenu.submenu(for: id)) }
         if !chat.isArchived {
             menu.items.append(MenuFlyoutSeparator())
             add(chat.isPinned ? "Unpin" : "Pin") { [source] in try await source.setPinned(!chat.isPinned, id) }
@@ -1196,7 +1247,15 @@ import WinUI
       <NavigationView x:Name="Navigation" Grid.Row="1" PaneDisplayMode="Left" OpenPaneLength="280"
                       IsSettingsVisible="False" IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False">
         <NavigationView.PaneCustomContent>
-          <Grid x:Name="SidebarHeader" Margin="12,4,12,8" ColumnSpacing="4" Visibility="Collapsed">
+          <StackPanel Margin="12,4,12,8" Spacing="6">
+          <Button x:Name="SpacePicker" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Visibility="Collapsed">
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <TextBlock x:Name="SpaceTitle" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+              <FontIcon Grid.Column="1" Glyph="&#xE70D;" FontSize="12"/>
+            </Grid>
+          </Button>
+          <Grid x:Name="SidebarHeader" ColumnSpacing="4" Visibility="Collapsed">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
@@ -1211,6 +1270,7 @@ import WinUI
               <FontIcon Glyph="&#xE712;" FontSize="14"/>
             </Button>
           </Grid>
+          </StackPanel>
         </NavigationView.PaneCustomContent>
       </NavigationView>
     </Grid>

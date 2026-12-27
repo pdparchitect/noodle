@@ -115,6 +115,14 @@ import ProductIdentity
 
     static func id(_ key: HubList.Row.Key) -> String { "\(UInt(bitPattern: key.hub.hashValue))/\(key.thread)" }
 
+    var spaceHubs: [SpaceHub] {
+        hubs.chats.compactMap { chats in
+            guard let key = chats.spaceKey else { return nil }
+            let rows = chats.threads.map { ($0.conversationID, Self.id(HubList.Row(chats: chats, thread: $0).id)) }
+            return SpaceHub(key: key, name: chats.hubName, rows: Dictionary(rows, uniquingKeysWith: { first, _ in first }))
+        }
+    }
+
     /// A bot or group listed or archived.
     func row(_ id: String) -> HubList.Row? {
         for chats in hubs.chats {
@@ -177,7 +185,8 @@ import ProductIdentity
             ChatRow(id: Self.approvalID(item.approval.id), title: item.approval.action, lastActivity: item.approval.createdAt,
                     picture: picture(of: item.bot), isUnread: true, isWorking: false, isPinned: false, isArchived: false,
                     isOwned: true, tip: MarkdownPlainText.convert(item.approval.reason),
-                    detail: "\(item.bot.draft.name) · \(item.approval.providerTitle)")
+                    detail: "\(item.bot.draft.name) · \(item.approval.providerTitle)",
+                    work: item.chats.spaceKey.map { CustomSpace.Member(hub: $0, conversation: item.approval.conversationID) })
         }
     }
 
@@ -189,7 +198,10 @@ import ProductIdentity
 
     /// The open tasks of the bots on every Hub.
     var tasks: [ListedTask] {
-        hubs.tasks(.allOpen).compactMap { item in item.row.thread.bot.map { ListedTask(item.task, of: $0) } }
+        hubs.tasks(.allOpen).compactMap { item in
+            guard let bot = item.row.thread.bot, let key = item.row.chats.spaceKey else { return nil }
+            return ListedTask(item.task, of: bot, hub: key)
+        }
     }
 
     /// Whether the person said they are away, on any Hub.
@@ -551,4 +563,8 @@ import ProductIdentity
         defer { downloads[shown.id] = nil }
         return try await task.value
     }
+}
+
+extension HubChats {
+    var spaceKey: String? { pairing.hub?.key.x963.base64EncodedString() }
 }

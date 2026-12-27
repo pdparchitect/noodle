@@ -16,6 +16,7 @@ import NoodleRuntime
     /// Conversations eligible for search hits, without loading their transcripts.
     var listedChatIDs: Set<String> { get }
     var hasHubs: Bool { get }
+    var spaceHubs: [SpaceHub] { get }
     func chat(_ id: String) -> ShownChat?
     func readingPosition(_ id: String) -> (TranscriptPositionStore, UUID)?
     /// What the window says while there is no bot or group to show.
@@ -66,6 +67,7 @@ struct MessageResult {
 }
 
 extension ChatSource {
+    var spaceHubs: [SpaceHub] { [] }
     func readingPosition(_ id: String) -> (TranscriptPositionStore, UUID)? { nil }
     func thumbnail(of attachment: ShownAttachment, in id: String) async -> URL? {
         guard let file = try? await file(of: attachment, in: id) else { return nil }
@@ -184,6 +186,7 @@ struct ChatSection: Equatable {
     let rows: [ChatRow]
     /// Show All or Show Fewer under the rows, for a section that lists only some.
     var more: String? = nil
+    var elsewhere: String? = nil
 }
 
 /// One of a bot's open tasks, with its sidebar row, which opens it on the Tasks page.
@@ -193,10 +196,11 @@ struct ListedTask: Equatable {
 }
 
 extension ListedTask {
-    init(_ task: LinkTask, of bot: LinkBot) {
+    init(_ task: LinkTask, of bot: LinkBot, hub: String? = nil) {
         self.init(row: ChatRow(id: "task/\(task.id)", title: MarkdownPlainText.convert(task.title), lastActivity: task.updatedAt,
                                picture: Picture(bot), isUnread: false, isWorking: false, isPinned: false, isArchived: false,
-                               isOwned: true, tip: bot.draft.name),
+                               isOwned: true, tip: bot.draft.name,
+                               work: CustomSpace.Member(hub: hub, conversation: task.conversationID)),
                   task: task)
     }
 }
@@ -209,7 +213,7 @@ struct ChatRow: Equatable, Identifiable {
     let picture: Picture
     let isUnread: Bool
     let isWorking: Bool
-    let isPinned: Bool
+    var isPinned: Bool
     let isArchived: Bool
     /// The person's own, rather than a bot someone shared with them, which they only talk with.
     let isOwned: Bool
@@ -219,6 +223,8 @@ struct ChatRow: Equatable, Identifiable {
     var detail = ""
     /// Why its bot, or bots of the group, don't answer for now, which the row says in place of that line, as the Mac's.
     var pause: ShownChat.Pause? = nil
+    /// For a task or approval, the conversation it belongs to.
+    var work: CustomSpace.Member? = nil
 }
 
 extension ConversationRowDetail {
@@ -370,7 +376,12 @@ struct ShownReaction: Equatable {
     var changed: (() -> Void)?
     var onReply: ((Reply) -> Void)?
 
-    init(local: ChatSource, remote: ChatSource) {
+    let spaceList: SpaceList?
+    let defaults: UserDefaults
+
+    init(local: ChatSource, remote: ChatSource, spaceList: SpaceList? = nil, defaults: UserDefaults = .standard) {
+        self.spaceList = spaceList
+        self.defaults = defaults
         self.local = local
         self.remote = remote
         for source in [local, remote] {
@@ -382,13 +393,17 @@ struct ShownReaction: Equatable {
     static func isLocal(_ id: String) -> Bool { UUID(uuidString: id) != nil }
     private func owner(_ id: String) -> ChatSource { Self.isLocal(id) ? local : remote }
 
-    static func searchSections(_ sections: [ChatSection]) -> [ChatSection] {
+    static func searchSections(_ sections: [ChatSection], messages: [MessageResult], in space: DesktopSpace?) -> [ChatSection] {
         let grouped = Dictionary(grouping: sections, by: \.title)
-        return ["Bots", "Groups"].compactMap { title in
+        var result = ["Bots", "Groups"].compactMap { title -> ChatSection? in
             guard let parts = grouped[title] else { return nil }
-            let rows = parts.flatMap(\.rows)
+            let rows = parts.flatMap(\.rows).filter { space?.ids?.contains($0.id) != false }.map { space?.row($0) ?? $0 }
+            guard !rows.isEmpty else { return nil }
             return ChatSection(title: title, rows: parts.count == 1 ? rows : rows.sorted { $0.lastActivity > $1.lastActivity })
         }
+        let hits = messages.filter { space?.ids?.contains($0.chat) != false }
+        if !hits.isEmpty { result.append(ChatSection(title: "Messages", rows: hits.map(\.row))) }
+        return result
     }
 
     static var order: ConversationOrder {
@@ -405,8 +420,8 @@ struct ShownReaction: Equatable {
     var tasks: [ListedTask] { local.tasks + remote.tasks }
 
     /// The tasks the filter shows, of this PC's bots and the Hubs' together: the first few, then Show All, as on the Mac.
-    private var taskSection: ChatSection {
-        let tasks = taskFilter.list(self.tasks) { $0.task }
+    private func taskSection(_ visible: [ListedTask]) -> ChatSection {
+        let tasks = taskFilter.list(visible) { $0.task }
         let limit = TaskListFilter.collapsedCount
         return ChatSection(title: "Tasks", rows: (showsAllTasks ? tasks : Array(tasks.prefix(limit))).map(\.row),
                            more: tasks.count > limit ? (showsAllTasks ? "Show Fewer" : "Show All \(tasks.count)") : nil)
@@ -419,13 +434,32 @@ struct ShownReaction: Equatable {
                            more: rows.count > limit ? (showsAllApprovals ? "Show Less" : "Show \(rows.count - limit) More") : nil)
     }
 
-    var sections: [ChatSection] {
+    /// Settings and the command palette always see every conversation.
+    var sections: [ChatSection] { sections(in: nil) }
+
+    func sections(in space: DesktopSpace?) -> [ChatSection] {
         let all = local.sections + remote.sections
-        let chats = all.filter { ["Pinned", "Bots", "Groups"].contains($0.title) }.flatMap(\.rows)
-        let ordered = Self.order.sections(chats, pinned: chats.filter(\.isPinned).map(\.id),
+        let visible = space?.ids
+        let pins = space?.pins
+        let pinned = Set(pins ?? [])
+        let chats = all.filter { ["Pinned", "Bots", "Groups"].contains($0.title) }.flatMap(\.rows).compactMap { row -> ChatRow? in
+            guard visible?.contains(row.id) != false else { return nil }
+            var shown = row
+            if pins != nil { shown.isPinned = pinned.contains(row.id) }
+            return shown
+        }
+        let ordered = Self.order.sections(chats, pinned: pins ?? chats.filter(\.isPinned).map(\.id),
                                           lastActivity: { $0.lastActivity }, isUnread: { $0.isUnread })
-        let groups = Set(all.filter { $0.title == "Groups" }.flatMap(\.rows).map(\.id))
-        return [approvalSection(all.filter { $0.title == "Approvals" }.flatMap(\.rows)), taskSection].filter { !$0.rows.isEmpty }
+        let groups = Set(chats.compactMap { row -> String? in
+            if case .group = row.picture { return row.id }
+            return nil
+        })
+        let held = all.filter { $0.title == "Approvals" }.flatMap(\.rows)
+        let here = held.filter { space?.holdsWork($0.work) != false }
+        var approvals = approvalSection(here)
+        if held.count > here.count { approvals.elsewhere = LinkApproval.elsewhere(held.count - here.count) }
+        let tasks = taskSection(self.tasks.filter { space?.holdsWork($0.row.work) != false })
+        return [approvals, tasks].filter { !$0.rows.isEmpty || $0.elsewhere != nil }
             + [ChatSection(title: "Pinned", rows: ordered.pinned),
                ChatSection(title: "Unread", rows: ordered.unread),
                ChatSection(title: "Bots", rows: ordered.rest.filter { !groups.contains($0.id) }),
@@ -478,6 +512,15 @@ struct ShownReaction: Equatable {
         try await owner(id).file(of: attachment, in: id)
     }
     func thumbnail(of attachment: ShownAttachment, in id: String) async -> URL? { await owner(id).thumbnail(of: attachment, in: id) }
-    func setPinned(_ pinned: Bool, _ id: String) async throws { try await owner(id).setPinned(pinned, id) }
+    func setPinned(_ pinned: Bool, _ id: String) async throws {
+        let space = shownSpace
+        if let custom = space.spaces.shownCustom {
+            guard let member = space.held(id, in: custom) else { return }
+            try spaceList?.setPinned(pinned, member, in: custom.id)
+            changed?()
+        } else {
+            try await owner(id).setPinned(pinned, id)
+        }
+    }
     func setArchived(_ archived: Bool, _ id: String) async throws { try await owner(id).setArchived(archived, id) }
 }

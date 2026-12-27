@@ -435,6 +435,86 @@ struct DesktopSourceTests {
         #expect(second.label(descriptions: true) == "@Kim")
     }
 
+    @Test func customSpaceKeepsItsOwnPinsAndResolvesHubConversationsAfterRelaunch() async throws {
+        let pc = Source(), hub = Source()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(id, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let defaults = try #require(UserDefaults(suiteName: id))
+        defer { defaults.removePersistentDomain(forName: id) }
+        let file = folder.appendingPathComponent("spaces.json")
+        let list = SpaceList(file: file)
+        let desktop = DesktopSource(local: pc, remote: hub, spaceList: list, defaults: defaults)
+        let uuid = UUID()
+        pc.sections = [ChatSection(title: "Pinned", rows: [row(id, 3, pinned: true)])]
+        hub.spaceHubs = [SpaceHub(key: "home", name: "Home", rows: [uuid: remoteID])]
+        hub.sections = [ChatSection(title: "Bots", rows: [row(remoteID, 2)])]
+        let space = try list.add(named: " Friday ")
+        let member = try #require(desktop.shownSpace.member(remoteID))
+        #expect(member == CustomSpace.Member(hub: "home", conversation: uuid))
+        try list.setMember(true, member, of: space.id)
+        try list.setMember(true, try #require(desktop.shownSpace.member(id)), of: space.id)
+        desktop.choose(.custom(space.id))
+        try await desktop.setPinned(true, remoteID)
+        #expect(desktop.sections(in: desktop.shownSpace).flatMap(\.rows).map(\.id) == [remoteID, id])
+        #expect(desktop.sections(in: desktop.shownSpace).last?.rows.first?.isPinned == false)
+        #expect(desktop.sections.first?.rows.first?.id == id)
+        hub.spaceHubs = []
+        #expect(desktop.shownSpace.ids == [id])
+        hub.spaceHubs = [SpaceHub(key: "home", name: "Home", rows: [uuid: "new/row"])]
+        let saved = SpaceList(file: file)
+        let reopened = DesktopSource(local: pc, remote: hub, spaceList: saved, defaults: defaults)
+        #expect(reopened.shownSpace.spaces.shownCustom?.name == "Friday")
+        #expect(reopened.shownSpace.pins == ["new/row"])
+        try saved.setMember(false, member, of: space.id)
+        #expect(reopened.shownSpace.pins == [])
+        #expect(reopened.shownSpace.ids == [id])
+        try saved.delete(space.id)
+        #expect(reopened.shownSpace.spaces.shown == .all)
+    }
+
+    @Test func searchFiltersNamesAndMessagesByConversationAndKeepsHitsForOtherSpaces() {
+        let names = [ChatSection(title: "Bots", rows: [row(id, 1)]), ChatSection(title: "Groups", rows: [row(remoteID, 2)])]
+        let messages = [MessageResult(chat: id, row: row("match/local", 2), messageID: UUID()),
+                        MessageResult(chat: remoteID, row: row("match/hub", 1), messageID: UUID())]
+        let home = SpaceHub(key: "home", name: "Home", rows: [UUID(): remoteID])
+        let space = DesktopSpace(stored: "home", order: HubSpaceOrder(), custom: [], hubs: [home], local: [id])
+        let result = DesktopSource.searchSections(names, messages: messages, in: space)
+        #expect(result.map(\.title) == ["Groups", "Messages"])
+        #expect(result.flatMap(\.rows).map(\.id) == [remoteID, "match/hub"])
+        let all = DesktopSource.searchSections(names, messages: messages, in: nil)
+        #expect(all.flatMap(\.rows).map(\.id) == [id, remoteID, "match/local", "match/hub"])
+    }
+
+    @Test func spaceFiltersTasksAndCountsApprovalsInOtherSpaces() throws {
+        let pc = Source(), hub = Source()
+        let defaults = try #require(UserDefaults(suiteName: id))
+        defer { defaults.removePersistentDomain(forName: id) }
+        let list = SpaceList(file: FileManager.default.temporaryDirectory.appendingPathComponent(id))
+        let desktop = DesktopSource(local: pc, remote: hub, spaceList: list, defaults: defaults)
+        let uuid = try #require(UUID(uuidString: id))
+        pc.sections = [ChatSection(title: "Bots", rows: [row(id, 1)])]
+        var approval = row("approval/1", 1)
+        approval.work = CustomSpace.Member(hub: "home", conversation: uuid)
+        hub.sections = [ChatSection(title: "Approvals", rows: [approval]), ChatSection(title: "Bots", rows: [row(remoteID, 2)])]
+        hub.spaceHubs = [SpaceHub(key: "home", name: "Home", rows: [uuid: remoteID]), SpaceHub(key: "work", name: "Work", rows: [:])]
+        var localTask = row("task/1", 2)
+        localTask.work = CustomSpace.Member(hub: nil, conversation: uuid)
+        pc.tasks = [ListedTask(row: localTask, task: task("Notes", 2).task)]
+        desktop.taskFilter = .allOpen
+        desktop.choose(.here)
+        let here = desktop.sections(in: desktop.shownSpace)
+        #expect(here.first?.elsewhere == "1 more in another space")
+        #expect(here.flatMap(\.rows).map(\.id) == ["task/1", id])
+        desktop.moveHub("home", by: 1)
+        #expect(desktop.shownSpace.spaces.choices.map(\.title) == ["All", "This PC", "Work", "Home"])
+        desktop.choose(.hub("home"))
+        let there = desktop.sections(in: desktop.shownSpace)
+        #expect(there.flatMap(\.rows).map(\.id) == ["approval/1", remoteID])
+        #expect(there.first?.elsewhere == nil)
+        desktop.choose(.all)
+        #expect(desktop.sections(in: desktop.shownSpace) == desktop.sections)
+    }
+
     @Test func sidebarCombinesSectionsAndKeepsPins() {
         let pc = Source(), hub = Source()
         let desktop = DesktopSource(local: pc, remote: hub)
@@ -544,6 +624,7 @@ struct DesktopSourceTests {
     var selected: String?
     var sent: [String] = []
     var hasHubs = false
+    var spaceHubs: [SpaceHub] = []
     var listedChatIDs: Set<String> { Set(sections.flatMap(\.rows).map(\.id)) }
     var emptyState = (title: "", detail: "")
     let canOrganize = true
