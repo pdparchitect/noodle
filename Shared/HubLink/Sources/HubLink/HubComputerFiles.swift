@@ -92,9 +92,13 @@ import Observation
     /// Whether a new item can take the name here: one part of a path, and no other item's.
     public func canName(_ name: String, renaming file: LinkComputerFile? = nil) -> Bool {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\\"), !name.utf8.contains(0),
-              name.utf8.count <= 255 else { return false }
-        return name == file?.name || !files.contains { $0.name == name }
+        return Self.isOnePart(name) && (name == file?.name || !files.contains { $0.name == name })
+    }
+
+    /// Whether a name is one part of a path, and so stays in the folder it is put in.
+    static func isOnePart(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\\") && !name.utf8.contains(0)
+            && name.utf8.count <= 255
     }
 
     @discardableResult public func makeFolder(named name: String) async -> Bool {
@@ -151,6 +155,11 @@ import Observation
     /// Fetches a file into a folder of its own among this device's temporary files, for the app to save or share and then
     /// delete with that folder. Nil when it failed or was cancelled.
     public func download(_ file: LinkComputerFile) async -> URL? {
+        // The computer says what its files are called, and this one names a file on the device.
+        guard Self.isOnePart(file.name) else {
+            problem = "This file’s name can’t be used here."
+            return nil
+        }
         let source = path(of: file.name)
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("computer-file-\(UUID().uuidString)", isDirectory: true)
         let copy = folder.appendingPathComponent(file.name)

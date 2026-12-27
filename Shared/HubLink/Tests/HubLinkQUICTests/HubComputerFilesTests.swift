@@ -157,6 +157,22 @@ import XCTest
         XCTAssertNotNil(files.problem)
     }
 
+    /// A computer gone wrong cannot choose where on the device its file goes.
+    func testAFileNamedLikeAPathIsNotFetched() async {
+        let computer = Computer()
+        let names = ["../escape.txt", "..", "a/b.txt", "..\\escape.txt", ""]
+        computer.folders["/home/agent"] = names.map { computer.file($0) }
+        computer.beforeAnswer = { request in if case .downloadComputerFile = request { XCTFail("It was asked for") } }
+        let files = browser(computer)
+        await files.open()
+        for file in files.files {
+            files.problem = nil
+            let copy = await files.download(file)
+            XCTAssertNil(copy, file.name)
+            XCTAssertNotNil(files.problem, file.name)
+        }
+    }
+
     /// A cancelled download is no problem to show, and leaves nothing behind.
     func testACancelledDownloadEndsQuietly() async {
         let computer = Computer()
