@@ -1,4 +1,6 @@
+import CoreTransferable
 import HubLink
+import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -12,6 +14,10 @@ struct ComputerFilesScreen: View {
     @State private var newName = ""
     @State private var deleting: LinkComputerFile?
     @State private var importing = false
+    @State private var pickingPhotos = false
+    @State private var photos: [PhotosPickerItem] = []
+    /// While chosen photos are copied out of the library, which may first fetch them from iCloud.
+    @State private var preparing = false
 
     private var files: HubComputerFiles { open.files }
 
@@ -43,14 +49,25 @@ struct ComputerFilesScreen: View {
             ToolbarItem(placement: .primaryAction) {
                 Menu("Add", systemImage: "plus") {
                     Button("New Folder…", systemImage: "folder.badge.plus") { ask(nil) }
-                    Button("Upload Files…", systemImage: "square.and.arrow.up") { importing = true }
-                        .disabled(files.transfer != nil)
+                    Group {
+                        Button("Upload Files…", systemImage: "square.and.arrow.up") { importing = true }
+                        Button("Upload Photos…", systemImage: "photo.on.rectangle") { pickingPhotos = true }
+                    }
+                    .disabled(files.transfer != nil || preparing)
                 }
                 .disabled(!files.isLoaded)
             }
         }
         .safeAreaInset(edge: .bottom) {
-            if let transfer = files.transfer { progress(transfer) }
+            if let transfer = files.transfer { progress(transfer) } else if preparing {
+                HStack(spacing: 12) {
+                    ProgressView()
+                    Text("Preparing photos…").font(.callout)
+                }
+                .padding()
+                .frame(maxWidth: .infinity)
+                .background(.bar)
+            }
         }
         .task { if !files.isLoaded { await files.open() } }
         .wordmarkRefreshable { await files.refresh() }
@@ -74,6 +91,13 @@ struct ComputerFilesScreen: View {
             case .success(let chosen): Task { await upload(chosen) }
             case .failure(let error): files.problem = error.localizedDescription
             }
+        }
+        .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 50, matching: .any(of: [.images, .videos]),
+                      preferredItemEncoding: .current)
+        .onChange(of: photos) { _, chosen in
+            guard !chosen.isEmpty else { return }
+            photos = []
+            Task { await upload(chosen) }
         }
         .sheet(item: $open.sharing) { shared in
             ShareSheet(file: shared.url) { open.sharing = nil }
@@ -182,6 +206,40 @@ struct ComputerFilesScreen: View {
             defer { if scoped { file.stopAccessingSecurityScopedResource() } }
             guard await files.upload(file) else { return }
         }
+    }
+
+    /// Sends chosen photos and videos as they are, one after another, stopping at the first that fails.
+    private func upload(_ chosen: [PhotosPickerItem]) async {
+        for item in chosen {
+            preparing = true
+            let original = try? await item.loadTransferable(type: LibraryOriginal.self)
+            preparing = false
+            guard let original else {
+                files.problem = "A photo could not be read from the library."
+                return
+            }
+            defer { try? FileManager.default.removeItem(at: original.url.deletingLastPathComponent()) }
+            guard await files.upload(original.url) else { return }
+        }
+    }
+}
+
+/// A photo or video from the library with its own name and contents, copied to a file rather than read into memory, as a
+/// video can be large. Whoever uploads it deletes the folder it is in.
+private struct LibraryOriginal: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .movie) { try copy($0) }
+        FileRepresentation(importedContentType: .image) { try copy($0) }
+    }
+
+    @Sendable private static func copy(_ received: ReceivedTransferredFile) throws -> LibraryOriginal {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("library-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let copy = folder.appendingPathComponent(received.file.lastPathComponent)
+        try FileManager.default.copyItem(at: received.file, to: copy)
+        return LibraryOriginal(url: copy)
     }
 }
 
