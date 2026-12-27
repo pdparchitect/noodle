@@ -39,6 +39,7 @@ import WinUI
     private var spaceMenu: SpaceMenu?
     private var desktop: DesktopSource? { source as? DesktopSource }
     private var tasks: TasksPage?
+    private var computers: ComputersPage?
     private var previousChat: String?
     /// Conversations open in windows of their own, by their sidebar ID.
     private var windows: [String: ConversationWindow] = [:]
@@ -100,6 +101,12 @@ import WinUI
         }
         conversation.pickFiles = { [window] in await Self.pickFiles(for: window) }
         conversation.saveTable = { [window] table in Task { @MainActor in await Self.save(table, for: window) } }
+        conversation.openComputer = { [weak self] attachment, id in
+            guard let self else { return }
+            do { try self.hubs?.openComputer(attachment, in: id) } catch {
+                Task { @MainActor in await Dialog.tell("Can’t open computer", error.localizedDescription, over: self.root) }
+            }
+        }
         conversation.attachmentAction = { [weak self] action, attachment, id in self?.act(action, attachment, in: id) }
         source.onReply = { [weak self] reply in
             guard let self else { return }
@@ -268,6 +275,7 @@ import WinUI
             // Quitting stops this PC's bots and leaves the Hubs; closing the window only hides it, as below.
             window.closed.addHandler { _, _ in
                 MainActor.assumeIsolated {
+                    ComputerWindow.closeExcept([])
                     hubs.stop()
                     runtime.stop()
                 }
@@ -663,6 +671,16 @@ import WinUI
         }
         if work != nil {
             menu.items.append(MenuFlyoutSeparator())
+            if let hubs, hubs.hasHubs {
+                add("Computers") { [weak self] in
+                    guard let self else { return }
+                    let computers = ComputersPage(hubs: hubs)
+                    self.computers = computers
+                    computers.back = { [weak self] in self?.returnToChat() }
+                    self.showPage(computers.root)
+                    computers.reload()
+                }
+            }
             if usage != nil { add("Usage") { [weak self] in self?.showUsage() } }
             for item in awayItems { add(item.title, enabled: item.isEnabled, item.action) }
         }
@@ -904,6 +922,8 @@ import WinUI
             fillPane()
         }
         if let tasks, page === tasks.root { tasks.refresh() }
+        ComputerWindow.closeExcept(hubs?.hubs.chats ?? [])
+        if let computers, page === computers.root { computers.refresh() }
         let unread = source.unreadCount
         if unread != badgeCount {
             badgeCount = unread
@@ -1122,6 +1142,7 @@ import WinUI
         let opened = ConversationWindow(id: id, source: source, drafts: conversation.drafts)
         opened.pane.pickFiles = { [window = opened.window] in await Self.pickFiles(for: window) }
         opened.pane.saveTable = conversation.saveTable
+        opened.pane.openComputer = conversation.openComputer
         opened.pane.attachmentAction = conversation.attachmentAction
         opened.pane.signIn = conversation.signIn
         opened.pane.retryAfterSignIn = conversation.retryAfterSignIn

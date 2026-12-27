@@ -1,0 +1,120 @@
+import Foundation
+import HubLink
+
+/// A stream belongs to one opening of Desktop. A retry always gets a new channel and decoder.
+struct LiveStream {
+    let frames: AsyncThrowingStream<Data, Error>
+    let send: (Data) -> Void
+    let cancel: () -> Void
+}
+
+@MainActor final class LiveSession {
+    private var stream: LiveStream?
+    private var closed = false
+    private var reader: Task<Void, Never>?
+    private(set) var picture: LivePicture?
+    private(set) var failure: String?
+    private(set) var notice: SurfaceNotice?
+    var changed: (() -> Void)?
+    var size: CGSize = .zero {
+        didSet { if oldValue != size { reportSize() } }
+    }
+
+    func start(on pairing: HubPairing, request: LinkRequest) {
+        reader = Task {
+            do {
+                let channel = try await pairing.channel(request)
+                await follow(LiveStream(frames: channel.frames, send: channel.send, cancel: channel.cancel))
+            } catch {
+                if !closed { fail(error.localizedDescription) }
+            }
+        }
+    }
+
+    func close() {
+        closed = true
+        changed = nil
+        stream?.cancel()
+        stream = nil
+        reader?.cancel()
+        reader = nil
+        picture = nil
+    }
+
+    private func fail(_ reason: String) {
+        failure = reason
+        picture = nil
+        notice = nil
+        changed?()
+    }
+
+    func send(_ control: SurfaceControl) { stream?.send(LinkSurface.control(control)) }
+
+    private func reportSize() {
+        guard size.width > 0, size.height > 0 else { return }
+        send(.view(width: size.width, height: size.height))
+    }
+
+    func follow(_ channel: LiveStream) async {
+        guard !closed else { return channel.cancel() }
+        stream = channel
+        let worker = VideoWorker()
+        defer {
+            worker.stop()
+            stream?.cancel()
+            stream = nil
+            reader = nil
+        }
+        var waitingForKeyFrame = true
+        var last: UInt64?
+        var askedForFirstPicture = false
+        do {
+            for try await frame in channel.frames {
+                guard !closed else { return }
+                switch LinkSurface.message(frame) {
+                case .opened?: reportSize()
+                case .failed(let reason)?: return fail(reason)
+                case .notice(let value)?:
+                    notice = value
+                    changed?()
+                case .packets(let packets)?:
+                    for packet in packets {
+                        if packet.keyFrame {
+                            waitingForKeyFrame = false
+                        } else if waitingForKeyFrame {
+                            continue
+                        } else if let last, packet.sequence != last &+ 1, !packet.recovery {
+                            waitingForKeyFrame = true
+                            send(.keyFrame)
+                            continue
+                        }
+                        last = packet.sequence
+                        do {
+                            let next = try await worker.decode(packet)
+                            guard !closed else { return }
+                            if let next {
+                                picture = next
+                                changed?()
+                            } else if packet.keyFrame, picture == nil, !askedForFirstPicture {
+                                // A decoder may buffer its first sample. A still desktop might send no other frame.
+                                askedForFirstPicture = true
+                                send(.keyFrame)
+                            }
+                        } catch {
+                            guard !closed else { return }
+                            if packet.keyFrame { throw error }
+                            waitingForKeyFrame = true
+                            send(.keyFrame)
+                        }
+                    }
+                case nil:
+                    if case .failure(let reason)? = try? LinkProtocol.decodeResponse(frame) { return fail(reason) }
+                default: break
+                }
+            }
+            if !closed { fail(LinkSurface.ending(reason: nil, showing: picture != nil) ?? "The live view ended.") }
+        } catch {
+            if !closed { fail(error.localizedDescription) }
+        }
+    }
+}

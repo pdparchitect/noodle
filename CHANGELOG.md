@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
+- On Windows, open a Hub computer’s live desktop from its chat card or from Computers in the sidebar menu. Click, right-click, scroll and type in its window. Close the window to let waiting bots continue.
 - On Windows, choose Spaces from the sidebar’s More menu or right-click a conversation to put it in a new space. Switch between All, This PC, joined Hubs and your own spaces with Ctrl+1 through Ctrl+9. Turn on Show Space Picker in the Spaces menu to switch above Search. Custom spaces and their pins stay on this PC.
 
 - Noodle for Windows comes as an installer too, for arm64 and x86_64 PCs: it installs for your account only, without administrator rights, adds Noodle to the Start menu, and a newer one replaces the app in place while your bots and conversations stay. Noodle then updates itself: Settings › Update shows the installed version, Check for Updates and Automatically check for updates, which is on. An update installs only with Noodle’s signature; Noodle stops your bots, closes while it installs and opens again. Noodle and its installer are not signed for Windows yet, so SmartScreen still asks the first time.

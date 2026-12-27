@@ -13,9 +13,18 @@ import WinUI
     /// `file` gives the attachment's local copy, fetching it first if need be, and `thumbnail` its picture without that.
     /// `chat` is the conversation it is in.
     static func element(_ attachment: ShownAttachment, in chat: String, file: @escaping () async throws -> URL,
-                        thumbnail: @escaping () async -> URL?) -> FrameworkElement {
+                        thumbnail: @escaping () async -> URL?, live: (() -> Void)? = nil) -> FrameworkElement {
         if let note = attachment.annotation { return annotation(note) }
         if let url = attachment.url {
+            if let live, let button: Button = Xaml.words("""
+            <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Padding="0" HorizontalAlignment="Left"
+                    AutomationProperties.Name="Open \(MessageText.escaped(attachment.title ?? "computer")) live"
+                    ToolTipService.ToolTip="Open live view"/>
+            """) {
+                button.content = card(url, attachment)
+                button.click.addHandler { _, _ in MainActor.assumeIsolated { live() } }
+                return button
+            }
             if attachment.detail != nil || attachment.image != nil { return card(url, attachment) }
             // A shared web page looks like one a message links to.
             if let page = MessageLink.publicWebURL(from: url, preservingFragment: true) { return LinkCard.element(page, title: attachment.title) }
@@ -33,7 +42,7 @@ import WinUI
             """) else { return MessageText.plain(attachment.filename) }
             Task { @MainActor in
                 guard let url = try? await file() else { return }
-                // In a button, as Image has no Swift projection: a click, Enter or Space opens the picture in the app
+                // A click, Enter or Space opens the picture in the app
                 // Windows opens pictures with, as a click on the Mac opens it in Quick Look.
                 guard let picture: Button = Xaml.words("""
                 <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Padding="0" BorderThickness="0"
@@ -83,7 +92,6 @@ import WinUI
                 (Xaml.find(card, "Detail") as TextBlock).text = patch.totals
                 return
             }
-            // In a Grid, as Image has no Swift projection.
             guard let picture = await thumbnail(), let image: Grid = Xaml.words("""
             <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
               <Image Stretch="Uniform" Source="\(MessageText.escaped(picture.absoluteString))"/>

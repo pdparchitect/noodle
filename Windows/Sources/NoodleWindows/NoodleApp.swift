@@ -221,6 +221,10 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
         while true {
             while PeekMessageW(&message, nil, 0, 0, UINT(PM_REMOVE)) {
                 if message.message == UINT(WM_QUIT) { return }
+                if message.message == UINT(WM_CHAR),
+                   MainActor.assumeIsolated({ ComputerWindow.type(UInt16(truncatingIfNeeded: message.wParam), in: message.hwnd) }) {
+                    continue
+                }
                 if preTranslate?(&message) != true {
                     TranslateMessage(&message)
                     DispatchMessageW(&message)
