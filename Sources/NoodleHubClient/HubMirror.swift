@@ -862,6 +862,12 @@ import Observation
         try await pairing.signIn(connectionID: id, redirect: redirect)
     }
 
+    /// The files of one of this user's computers on the Hub, to browse from here.
+    public func files(of computer: UUID) -> HubComputerFiles { HubComputerFiles(computer: computer, on: pairing) }
+
+    /// A shell of this user's own in one of their computers on the Hub.
+    public func terminal(on computer: UUID) -> HubComputerTerminal { HubComputerTerminal(computer: computer, on: pairing) }
+
     public func computerTemplates() async throws -> [LinkComputerTemplate] {
         guard case .computerTemplates(let templates) = try await pairing.request(.computerTemplates) else {
             throw LinkError("The Hub sent an unexpected answer.")

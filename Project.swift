@@ -132,6 +132,7 @@ let project = Project(
         .local(path: "Computer/Bridge"),
         .local(path: "Browser/BrowserProtocol"),
         .remote(url: "https://github.com/sparkle-project/Sparkle", requirement: .exact("2.9.4")),
+        .remote(url: "https://github.com/migueldeicaza/SwiftTerm.git", requirement: .exact("1.20.0")),
     ],
     settings: .settings(
         base: [
@@ -215,6 +216,7 @@ let project = Project(
                 .package(product: "NoodleDocument"),
                 .package(product: "NoodleBrand"),
                 .package(product: "Sparkle"),
+                .package(product: "SwiftTerm"),
                 .package(product: "ComputerBridge"),
                 .target(name: "NoodleAgentHost"),
                 .target(name: "NoodleShareExtension"),
