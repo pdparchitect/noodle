@@ -17,23 +17,6 @@ struct HubComputerPlace: Hashable {
     }
 }
 
-/// What a computer's panel shows, one at a time.
-enum HubComputerPart: CaseIterable {
-    case live, files, terminal
-
-    /// What can be shown of a computer: live from a `card` a bot shared, or from the person's own list when it has a desktop
-    /// and the Hub opens it without a card; its files and a terminal only when it is the person's (`kept`), since a shared
-    /// bot's card may show someone else's.
-    static func offered(card: Bool, kept: LinkComputer?, status: LinkStatus?) -> [Self] {
-        var parts: [Self] = []
-        if card || (kept.map { $0.hasDesktop != false } == true && status?.opensComputerSurfaces == true) { parts.append(.live) }
-        guard kept != nil else { return parts }
-        if status?.browsesComputerFiles == true { parts.append(.files) }
-        if status?.opensComputerTerminals == true { parts.append(.terminal) }
-        return parts
-    }
-}
-
 /// A computer's panel: what it can show, what it shows, and the folder and shell it keeps while something else shows.
 @MainActor @Observable final class HubComputerModel {
     typealias OpenLive = @MainActor (HubSurfaceTarget?) async throws -> HubLiveStream

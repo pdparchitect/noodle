@@ -68,7 +68,6 @@ import WinUI
                 (Xaml.find(card, "Title") as TextBlock).text = title
                 try? AutomationProperties.setName(card, "Open link: \(title)")
             }
-            // In a Grid, as Image has no Swift projection.
             guard let picture = page.picture, let image: Grid = Xaml.words("""
             <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
               <Image Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center">

@@ -81,7 +81,7 @@ import ProductIdentity
             _ = sections
             _ = archived
             _ = ownerAway
-            _ = hubs.chats.map { ($0.isLoaded, $0.isConnected, $0.error) }
+            _ = hubs.chats.map { ($0.isLoaded, $0.isConnected, $0.error, $0.computers, $0.pairing.status) }
             if let shown { _ = chat(shown) }
         } onChange: { [weak self] in
             Task { @MainActor in self?.scheduleChange() }
@@ -443,6 +443,15 @@ import ProductIdentity
         guard let row = row(id), let message = row.chats.messages(of: row.thread).first(where: { $0.id == attachment.message }),
               let file = message.attachments.first(where: { $0.id == attachment.id }) else { return nil }
         return (row, message, file)
+    }
+
+    func openComputer(_ attachment: ShownAttachment, in id: String) throws {
+        guard let (row, _, file) = message(of: attachment, in: id),
+              let computer = LiveComputer.id(in: file.url), file.url == attachment.url else {
+            throw LinkError("This computer card is no longer available.")
+        }
+        ComputerWindow.show(on: row.chats, computer: computer, title: file.card?.title ?? file.filename,
+                            card: .openSurface(conversationID: row.thread.conversationID, attachmentID: file.id))
     }
 
     /// Where a file can be forwarded: every bot and group that takes messages now, but its own conversation.
