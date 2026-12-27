@@ -286,7 +286,6 @@ private struct HubArchivedSheet: View {
 private struct HubCompanionsSheet: View {
     @Environment(NoodleStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openWindow) private var openWindow
     let hubName: String
     let mirror: HubMirror
     @State private var kind = Kind.computers
@@ -394,10 +393,9 @@ private struct HubCompanionsSheet: View {
             }
             Spacer(minLength: 8)
             Menu {
-                if item.kind == .computers, let status = mirror.pairing.status, status.browsesComputerFiles || status.opensComputerTerminals {
-                    let place = HubComputerPlace(item.id, on: mirror)
-                    if status.browsesComputerFiles { Button("Files") { openWindow(id: HubComputerWindows.filesID, value: place) } }
-                    if status.opensComputerTerminals { Button("Terminal") { openWindow(id: HubComputerWindows.terminalID, value: place) } }
+                if item.kind == .computers, !HubComputerPart.offered(card: false, kept: mirror.computers.first { $0.id == item.id },
+                                                                    status: mirror.pairing.status).isEmpty {
+                    Button("Open") { store.surfacePanels.open(computer: item.id, on: mirror, title: item.name, store: store) }
                     Divider()
                 }
                 Button("Edit…") { editing = item }

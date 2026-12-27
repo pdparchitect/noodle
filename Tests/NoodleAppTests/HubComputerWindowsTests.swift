@@ -1,11 +1,88 @@
 import AppKit
 import HubLink
+import NoodleCore
+import SwiftUI
 import XCTest
 @testable import Noodle
 
-/// The windows for a Hub computer's files and terminal, against stand-ins for the computer.
-@MainActor final class HubComputerWindowsTests: XCTestCase {
-    private func model(_ folders: [String: [String]]) -> HubFilesModel {
+/// A Hub computer's panel, its files and its terminal, against stand-ins for the computer.
+@MainActor final class HubComputerWindowsTests: HiddenViewTests {
+    private func computer(desktop: Bool?) -> LinkComputer {
+        LinkComputer(id: UUID(), name: "Box", kind: "linux", state: "Running", symbol: "desktopcomputer", hasDesktop: desktop)
+    }
+
+    private func status(files: Bool = true, terminals: Bool = true, surfaces: Bool = true) -> LinkStatus {
+        LinkStatus(hubName: "Hub", userName: "Ada", planName: "", harnesses: [], endpoints: [], browsesComputerFiles: files,
+                   opensComputerTerminals: terminals, opensComputerSurfaces: surfaces)
+    }
+
+    private let card = HubSurfaceTarget(conversationID: UUID(), attachmentID: UUID(), title: "Box")
+
+    func testWhatAComputerCanShowFromTheListAndFromACard() {
+        func offered(_ card: Bool, _ kept: LinkComputer?, _ status: LinkStatus?) -> [HubComputerPart] {
+            HubComputerPart.offered(card: card, kept: kept, status: status)
+        }
+        XCTAssertEqual(offered(false, computer(desktop: true), status()), [.live, .files, .terminal])
+        XCTAssertEqual(offered(false, computer(desktop: false), status()), [.files, .terminal], "Nothing to watch without a screen")
+        XCTAssertEqual(offered(false, computer(desktop: true), status(surfaces: false)), [.files, .terminal])
+        XCTAssertEqual(offered(false, computer(desktop: true), status(files: false, terminals: false, surfaces: false)), [])
+        XCTAssertEqual(offered(true, computer(desktop: false), status(surfaces: false)), [.live, .files, .terminal], "A card always opens live")
+        XCTAssertEqual(offered(true, computer(desktop: true), status(files: false)), [.live, .terminal])
+        XCTAssertEqual(offered(true, nil, status()), [.live], "Someone else's computer, by a shared bot's card")
+        XCTAssertEqual(offered(true, nil, nil), [.live])
+    }
+
+    private func model(card: HubSurfaceTarget?, _ computer: LinkComputer?, live: @escaping HubComputerModel.OpenLive = { _ in throw LinkError("No screen.") },
+                       status: @escaping () -> LinkStatus?) -> HubComputerModel {
+        HubComputerModel(card: card, computer: { computer }, status: status, live: live,
+                         files: { HubComputerFiles(computer: UUID()) { _ in .computerFiles(LinkComputerFolder(path: "/home", files: [])) } },
+                         shell: { HubComputerTerminal { _, _ in throw LinkError("No shell.") } })
+    }
+
+    func testTheSwitchNamesThePartsAndShowsTheOneChosen() {
+        let model = self.model(card: card, computer(desktop: false), status: { [status = status()] in status })
+        let control = HubComputerSwitch(model: model)
+        XCTAssertEqual((0..<control.segmentCount).map { control.label(forSegment: $0) }, ["Live", "Files", "Terminal"])
+        XCTAssertFalse(control.isHidden)
+        XCTAssertEqual(control.selectedSegment, 0)
+        control.choose(1)
+        control.update()
+        XCTAssertEqual(model.part, .files)
+        XCTAssertEqual(control.selectedSegment, 1)
+        XCTAssertEqual(model.title(of: .live), "Live")
+
+        let listed = self.model(card: nil, computer(desktop: false), status: { [status = status()] in status })
+        XCTAssertEqual(listed.part, .files, "Without a screen the list opens its files")
+        let desktop = self.model(card: nil, computer(desktop: true), status: { [status = status()] in status })
+        XCTAssertEqual(desktop.part, .live)
+        XCTAssertEqual(desktop.title(of: .live), "Desktop")
+        XCTAssertTrue(HubComputerSwitch(model: self.model(card: card, nil, status: { nil })).isHidden, "One part needs no switch")
+    }
+
+    /// Bots wait while someone watches, so looking at the files ends the live view; the files and the shell stay as they were.
+    func testLeavingTheDesktopEndsItsChannelAndComingBackOpensIt() async throws {
+        var opened = 0, closed = 0
+        let model = self.model(card: nil, computer(desktop: true), live: { card in
+            XCTAssertNil(card)
+            opened += 1
+            return HubLiveStream(frames: AsyncThrowingStream { _ in }, send: { _ in }, close: { closed += 1 })
+        }, status: { [status = status()] in status })
+        let store = try fixture().store
+        let view = host(HubComputerView(model: model).environment(store))
+        try await wait { opened == 1 }
+        XCTAssertEqual(closed, 0)
+        let files = model.files, terminal = model.terminal
+        model.show(.files)
+        view.layoutSubtreeIfNeeded()
+        try await wait { closed > 0 }
+        XCTAssertEqual(opened, 1)
+        model.show(.live)
+        view.layoutSubtreeIfNeeded()
+        try await wait { opened == 2 }
+        XCTAssertTrue(model.files === files && model.terminal === terminal)
+    }
+
+    private func filesModel(_ folders: [String: [String]]) -> HubFilesModel {
         HubFilesModel(files: HubComputerFiles(computer: UUID()) { request in
             guard case .computerFiles(let folder) = request else { return .done }
             let path = folder.path == "~" ? "/home" : folder.path
@@ -17,7 +94,7 @@ import XCTest
     }
 
     func testBackAndForwardFollowTheFoldersShown() async {
-        let model = model(["/home": [".profile", "a.txt"], "/etc": ["hosts"], "/": []])
+        let model = filesModel(["/home": [".profile", "a.txt"], "/etc": ["hosts"], "/": []])
         await model.go(to: "~")
         XCTAssertTrue(model.history.isEmpty, "Home is where the window starts")
         XCTAssertEqual(model.visible.map(\.name), ["a.txt"])
@@ -64,14 +141,10 @@ import XCTest
             }
         }
         defer { session.close() }
-        func wait(_ what: String, _ predicate: () -> Bool) async throws {
-            for _ in 0..<500 where !predicate() { try await Task.sleep(for: .milliseconds(10)) }
-            XCTAssertTrue(predicate(), what)
-        }
         session.begin()
-        try await wait("asked") { hubs.count == 1 }
+        try await wait { hubs.count == 1 }
         hubs[0].yield(LinkProtocol.encode(LinkEvent.surfaceOpened(sessionID: UUID())))
-        try await wait("open") { session.shell.state == .open }
+        try await wait { session.shell.state == .open }
 
         let before = NSPasteboard.general.changeCount
         session.show(Data("\u{1b}]52;c;aGVsbG8=\u{07}".utf8))
@@ -80,9 +153,9 @@ import XCTest
         session.openAgain()
         XCTAssertEqual(opened, 1, "A shell that is open stays")
         hubs[0].finish()
-        try await wait("ended") { session.shell.state == .ended(nil) }
+        try await wait { session.shell.state == .ended(nil) }
         session.openAgain()
-        try await wait("asked again") { opened == 2 }
+        try await wait { opened == 2 }
         XCTAssertEqual(session.shell.state, .opening)
     }
 }

@@ -255,8 +255,6 @@ struct NoodleApp: App {
         .windowResizability(.contentMinSize)
         .commandsRemoved()
 
-        HubComputerWindows(store: store)
-
         TasksWindowScene(store: store) { store.openNotification(conversationID: $0, messageID: $1, highlights: true) }
 
         Settings {

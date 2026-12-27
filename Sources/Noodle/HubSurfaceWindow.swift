@@ -3,6 +3,7 @@ import HubLink
 import NoodleHubClient
 import NoodleRuntimeSettings
 import NoodletRuntime
+import Observation
 import ProductIdentity
 import SwiftUI
 
@@ -23,9 +24,73 @@ struct HubSurfaceTarget: Hashable {
     private var panels: [HubSurfaceTarget: NSPanel] = [:]
     private var runs: [HubSurfaceTarget: HubNoodletRun] = [:]
     private var annotations: [HubSurfaceTarget: ConversationAnnotationController] = [:]
+    private var computers: [HubComputerPlace: Computer] = [:]
+
+    /// A computer's panel, one however it is opened.
+    @MainActor final class Computer {
+        let panel: NSPanel
+        let model: HubComputerModel
+        let annotations = ConversationAnnotationController()
+        fileprivate let control: HubComputerSwitch
+
+        fileprivate init(panel: NSPanel, model: HubComputerModel) {
+            self.panel = panel
+            self.model = model
+            control = HubComputerSwitch(model: model)
+        }
+    }
 
     func panel(for target: HubSurfaceTarget) -> NSPanel? { panels[target] }
     func annotations(for target: HubSurfaceTarget) -> ConversationAnnotationController? { annotations[target] }
+    func computer(_ place: HubComputerPlace) -> Computer? { computers[place] }
+
+    /// Opens a computer a Hub knows, from a card a bot shared or from the person's list, or brings its panel forward. A
+    /// card shows its own live view there.
+    func open(computer id: UUID, on mirror: HubMirror, title: String, card: HubSurfaceTarget? = nil, store: NoodleStore) {
+        let place = HubComputerPlace(id, on: mirror)
+        if let open = computers[place] {
+            if let card {
+                configure(open.annotations, for: card, kind: "Live View", store: store)
+                open.model.show(card)
+            }
+            return open.panel.makeKeyAndOrderFront(nil)
+        }
+        let model = HubComputerModel(id, on: mirror, card: card)
+        let title = mirror.computers.first { $0.id == id }?.name ?? title
+        let panel = makePanel(title: title)
+        panel.choosePart = { [weak model] number in
+            guard let model, model.parts.count > 1, model.parts.indices.contains(number) else { return false }
+            model.show(model.parts[number])
+            return true
+        }
+        let open = Computer(panel: panel, model: model)
+        if let card { configure(open.annotations, for: card, kind: "Live View", store: store) }
+        let content = NSHostingView(rootView: HubComputerView(model: model).environment(store).preferredColorScheme(.dark))
+        content.sizingOptions = []
+        panel.contentView = AnnotationPreviewFrame(content: content, filename: title, kindLabel: "",
+            closeHint: "Close Computer (⌘W)", closeLabel: "Close Computer", accessory: open.control)
+        center(panel)
+        computers[place] = open
+        follow(open, at: place)
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    /// Keeps the header and what can be annotated with what the panel shows.
+    private func follow(_ open: Computer, at place: HubComputerPlace) {
+        guard computers[place] === open else { return }
+        withObservationTracking {
+            let model = open.model, part = model.part
+            open.control.update()
+            (open.panel.contentView as? AnnotationPreviewFrame)?.kindLabel =
+                model.parts.count > 1 ? "" : part.map { $0 == .live ? "Live" : model.title(of: $0) } ?? ""
+            // Only the live view is annotated, into the conversation its card is in.
+            open.annotations.attach(to: part == .live && model.card != nil ? open.panel : nil)
+        } onChange: { [weak self, weak open] in
+            Task { @MainActor in
+                if let self, let open { self.follow(open, at: place) }
+            }
+        }
+    }
 
     /// Opens a live view, or a noodlet `at` the place the person asked for, if they did.
     func open(_ target: HubSurfaceTarget, store: NoodleStore, at place: NoodletManifest.Placement? = nil) {
@@ -33,24 +98,9 @@ struct HubSurfaceTarget: Hashable {
             if let place { runs[target]?.choose(place) }
             return panel.makeKeyAndOrderFront(nil)
         }
-        let panel = HubSurfacePanel(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
-            styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-        panel.isReleasedWhenClosed = false; panel.hidesOnDeactivate = false
-        panel.isFloatingPanel = true
-        panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true
-        panel.titleVisibility = .hidden; panel.titlebarAppearsTransparent = true
-        panel.titlebarSeparatorStyle = .none
-        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            panel.standardWindowButton(button)?.isHidden = true
-        }
-        panel.collectionBehavior = [.fullScreenAuxiliary, .fullScreenDisallowsTiling]
-        panel.minSize = NSSize(width: 480, height: 340)
-        panel.title = target.title
+        let panel = makePanel(title: target.title)
         let annotations = ConversationAnnotationController()
-        annotations.configure(conversationID: target.conversationID, title: target.title,
-            kind: target.noodlet ? "Noodlet" : "Live View", save: { [weak store] note, content, source, raw in
-                try store?.saveConversationAnnotation(note, content: content, source: source, sourceData: raw)
-            })
+        configure(annotations, for: target, kind: target.noodlet ? "Noodlet" : "Live View", store: store)
         if target.noodlet {
             let run = HubNoodletRun(target: target, requested: place)
             runs[target] = run
@@ -79,22 +129,57 @@ struct HubSurfaceTarget: Hashable {
             panel.contentView = AnnotationPreviewFrame(content: content, filename: target.title, kindLabel: "Live",
                 closeHint: "Close Live View (⌘W)", closeLabel: "Close Live View", accessory: accessory)
         }
-        let screen = NSApp.keyWindow?.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? panel.frame
-        var frame = panel.frame
-        frame.size.width = min(frame.width, screen.width)
-        frame.size.height = min(frame.height, screen.height)
-        frame.origin = NSPoint(x: screen.midX - frame.width / 2, y: screen.midY - frame.height / 2)
-        panel.setFrame(frame, display: false)
-        panel.delegate = self
+        center(panel)
         panels[target] = panel
         self.annotations[target] = annotations
         annotations.attach(to: panel)
         panel.makeKeyAndOrderFront(nil)
     }
 
+    private func makePanel(title: String) -> HubSurfacePanel {
+        let panel = HubSurfacePanel(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false; panel.hidesOnDeactivate = false
+        panel.isFloatingPanel = true
+        panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true
+        panel.titleVisibility = .hidden; panel.titlebarAppearsTransparent = true
+        panel.titlebarSeparatorStyle = .none
+        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            panel.standardWindowButton(button)?.isHidden = true
+        }
+        panel.collectionBehavior = [.fullScreenAuxiliary, .fullScreenDisallowsTiling]
+        panel.minSize = NSSize(width: 480, height: 340)
+        panel.title = title
+        panel.delegate = self
+        return panel
+    }
+
+    private func configure(_ annotations: ConversationAnnotationController, for target: HubSurfaceTarget, kind: String, store: NoodleStore) {
+        annotations.configure(conversationID: target.conversationID, title: target.title,
+            kind: kind, save: { [weak store] note, content, source, raw in
+                try store?.saveConversationAnnotation(note, content: content, source: source, sourceData: raw)
+            })
+    }
+
+    private func center(_ panel: NSPanel) {
+        let screen = NSApp.keyWindow?.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? panel.frame
+        var frame = panel.frame
+        frame.size.width = min(frame.width, screen.width)
+        frame.size.height = min(frame.height, screen.height)
+        frame.origin = NSPoint(x: screen.midX - frame.width / 2, y: screen.midY - frame.height / 2)
+        panel.setFrame(frame, display: false)
+    }
+
     func windowWillClose(_ notification: Notification) {
-        guard let closing = notification.object as? NSPanel,
-              let target = panels.first(where: { $0.value === closing })?.key else { return }
+        guard let closing = notification.object as? NSPanel else { return }
+        if let (place, open) = computers.first(where: { $0.value.panel === closing }) {
+            computers[place] = nil
+            open.annotations.attach(to: nil)
+            open.model.close()
+            closing.contentView = nil
+            return
+        }
+        guard let target = panels.first(where: { $0.value === closing })?.key else { return }
         panels[target] = nil
         runs[target] = nil
         annotations[target]?.attach(to: nil)
@@ -105,11 +190,32 @@ struct HubSurfaceTarget: Hashable {
 }
 
 private final class HubSurfacePanel: NSPanel {
+    /// Shows one of a computer's parts by its place in the header's switch, for ⌘1 to ⌘3; false when there is none.
+    var choosePart: ((Int) -> Bool)?
     override var canBecomeKey: Bool { true }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
-           event.charactersIgnoringModifiers == "w" { close(); return true }
+        if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command {
+            if event.charactersIgnoringModifiers == "w" { close(); return true }
+            if let number = event.charactersIgnoringModifiers.flatMap({ Int($0) }), choosePart?(number - 1) == true { return true }
+        }
         return super.performKeyEquivalent(with: event)
+    }
+}
+
+/// A live view's two ways, and its end.
+struct HubLiveStream {
+    var frames: AsyncThrowingStream<Data, Error>
+    var send: @MainActor (Data) -> Void
+    var close: @MainActor () -> Void
+
+    init(frames: AsyncThrowingStream<Data, Error>, send: @escaping @MainActor (Data) -> Void, close: @escaping @MainActor () -> Void) {
+        self.frames = frames
+        self.send = send
+        self.close = close
+    }
+
+    init(_ channel: LinkChannel) {
+        self.init(frames: channel.frames, send: { channel.send($0) }, close: { channel.cancel() })
     }
 }
 
@@ -117,16 +223,28 @@ private final class HubSurfacePanel: NSPanel {
 /// does over the same channel. Closing its panel ends it, and the bot may go on.
 struct HubSurfaceWindow: View {
     @Environment(NoodleStore.self) private var store
-    let target: HubSurfaceTarget
+    let open: @MainActor (NoodleStore) async throws -> HubLiveStream
     /// Signing in to a browser's page, which the header's button starts.
     var signIn: HubBrowserSignIn?
     @State private var feed = SurfaceFeed()
-    @State private var channel: LinkChannel?
+    @State private var channel: HubLiveStream?
     @State private var showing = false
     @State private var failure: String?
     /// The keys a game declared, for a controller in hand to play.
     @State private var controls: Gamepad?
     @State private var notice: SurfaceNotice?
+
+    init(open: @escaping @MainActor (NoodleStore) async throws -> HubLiveStream) { self.open = open }
+
+    init(target: HubSurfaceTarget, signIn: HubBrowserSignIn? = nil) {
+        self.signIn = signIn
+        open = { store in
+            guard let mirror = store.hubMirror(forConversation: target.conversationID) else {
+                throw LinkError("Join that Noodle Hub again to open this.")
+            }
+            return HubLiveStream(try await mirror.openSurface(attachment: target.attachmentID, in: target.conversationID))
+        }
+    }
 
     var body: some View {
         ZStack {
@@ -151,19 +269,15 @@ struct HubSurfaceWindow: View {
         } message: { Text(signIn?.problem ?? "") }
         .onChange(of: showing) { signIn?.showing = showing }
         .task { await follow() }
-        .onDisappear { channel?.cancel() }
+        .onDisappear { channel?.close() }
     }
 
     private func follow() async {
-        guard let mirror = store.hubMirror(forConversation: target.conversationID) else {
-            failure = "Join that Noodle Hub again to open this."
-            return
-        }
         feed.onFirstPicture = { showing = true }
         do {
-            let channel = try await mirror.openSurface(attachment: target.attachmentID, in: target.conversationID)
+            let channel = try await open(store)
             self.channel = channel
-            defer { channel.cancel() }
+            defer { channel.close() }
             for try await frame in channel.frames {
                 switch LinkSurface.message(frame) {
                 case .packets(let packets)?: feed.receive(packets)
