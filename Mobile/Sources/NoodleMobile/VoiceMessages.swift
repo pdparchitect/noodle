@@ -40,9 +40,7 @@ import SwiftUI
     private var ownsAudioSession = false
     @ObservationIgnored private let deactivateAudioSession: @MainActor () -> Void
 
-    init(directory: URL, deactivateAudioSession: @escaping @MainActor () -> Void = {
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-    }) {
+    init(directory: URL, deactivateAudioSession: @escaping @MainActor () -> Void = { AppAudio.release() }) {
         self.directory = directory
         self.deactivateAudioSession = deactivateAudioSession
     }
@@ -574,6 +572,7 @@ struct VoiceWaveform: View {
     private var player: AVAudioPlayer?
     private var loadedURL: URL?
     private var timer: Task<Void, Never>?
+    private var ownsAudioSession = false
     private(set) var playing = false
     private(set) var position: Double = 0
     private(set) var error: String?
@@ -582,16 +581,18 @@ struct VoiceWaveform: View {
         if loadedURL != url { reset() }
         if playing { stop(); return }
         do {
+            if player == nil { player = try Self.open(url); loadedURL = url }
+            // Before the audio is set up for this one, as stopping gives it back.
+            Self.active?.stop()
+            Self.active = self
             // Through the speaker even with the ring switch set to silent, as a voice message expects.
             let session = AVAudioSession.sharedInstance()
             // A call or voice recording already owns the session and its microphone.
             if session.category != .playAndRecord {
                 try session.setCategory(.playback, mode: .spokenAudio)
+                ownsAudioSession = true
                 try session.setActive(true)
             }
-            if player == nil { player = try Self.open(url); loadedURL = url }
-            Self.active?.stop()
-            Self.active = self
             guard let player else { return }
             if player.currentTime >= player.duration { player.currentTime = 0 }
             guard player.play() else { throw VoiceFailure("The recording couldn’t be played.") }
@@ -607,6 +608,7 @@ struct VoiceWaveform: View {
                 }
             }
         } catch {
+            stop()
             self.error = error.localizedDescription
         }
     }
@@ -650,9 +652,14 @@ struct VoiceWaveform: View {
     func stop(rewind: Bool = false) {
         timer?.cancel()
         timer = nil
-        player?.pause()
+        // Stopped, not paused, so the audio is free to give back; the position stays.
+        player?.stop()
         playing = false
         if rewind { player?.currentTime = 0; position = 0 }
+        if ownsAudioSession {
+            ownsAudioSession = false
+            AppAudio.release(ifStill: .playback, mode: .spokenAudio)
+        }
     }
 
     func reset() {

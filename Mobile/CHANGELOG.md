@@ -12,11 +12,13 @@
 
 ### Fixed
 
+- Music from another app, such as Spotify, goes on when you open Noodle. Only a call, a recording or a voice message stops it, and it goes on once that ends.
 - A comment on a message quotes it as it reads, as on the Mac, with bold and links shown as in the message, instead of with its Markdown, such as `**`. The comment in the conversation and what the bot gets are clean too.
 - A comment in a conversation shows the message it quotes in normal type instead of as code, and both the quote and your own words with their bold and links. Comments already sent show this way too.
 
 ### What to Test
 
+- Play music in Spotify or Music and open Noodle, then a conversation with a video background: the music goes on. Call a bot: it stops, and goes on after the call. The same with a voice message, played or recorded. Open the conversation again: the music still goes on.
 - In a Hub’s details, tap Computers, then **⋯** beside a computer and Open. It starts on Desktop, or on Files for a computer without one. Switch to Files, open a folder and go back up with Enclosing Folder. Make a folder, rename it and delete it. Tap a file: it downloads and the share sheet opens, where Save to Files keeps it. Upload a photo or document with **+**, and cancel a large one halfway.
 - Run a command in Terminal, switch to Desktop and back: what it printed is still there. Start a large upload, switch to Terminal and back: it goes on. Open a computer from its card in a conversation: the same switch shows, and Mark Up works on Desktop. Turn the phone sideways on Desktop: the switch is at the top. A card for a browser or a noodlet looks as before.
 - In a computer’s Files, tap **+**, then Upload Photos…. Choose a few photos and a video: each uploads in turn with its progress, and arrives as the original, not a smaller copy.

@@ -537,7 +537,7 @@ final class ControllerReader: NSObject, WKScriptMessageHandler {
     static func stop() {
         guard AVAudioSession.sharedInstance().category != .playAndRecord else { return }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        try? AVAudioSession.sharedInstance().setCategory(.soloAmbient)
+        AppAudio.rest()
     }
 }
 

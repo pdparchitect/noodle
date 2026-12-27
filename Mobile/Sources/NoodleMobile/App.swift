@@ -13,6 +13,7 @@ struct NoodleMobileApp: App {
     @State private var welcoming: HubPairing?
 
     init() {
+        AppAudio.rest()
         let shared = AppGroup.hubs ?? URL.applicationSupportDirectory.appendingPathComponent("Hubs", isDirectory: true)
         let memberships = HubMemberships(directory: shared, deviceName: UIDevice.current.name)
         _hubs = State(initialValue: memberships)

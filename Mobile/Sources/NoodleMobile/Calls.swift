@@ -707,7 +707,7 @@ final class SpokenAudio: @unchecked Sendable {
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
         engine = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        AppAudio.release()
     }
 
     /// Two rising notes, played to the person only.
@@ -973,7 +973,12 @@ struct VoicePicker: View {
         }
         .navigationTitle("Voice")
         .navigationBarTitleDisplayMode(.inline)
-        .onDisappear { player?.stop() }
+        .onDisappear {
+            guard playing != nil else { return }
+            player?.stop()
+            playing = nil
+            AppAudio.release(ifStill: .playback, mode: .default)
+        }
     }
 
     private func group(_ title: String, _ presentation: LinkCallVoice.Presentation) -> some View {
@@ -1021,7 +1026,7 @@ struct VoicePicker: View {
         // in progress keeps its own audio set-up.
         let session = AVAudioSession.sharedInstance()
         if session.category != .playAndRecord {
-            try? session.setCategory(.playback)
+            try? session.setCategory(.playback, mode: .default)
             try? session.setActive(true)
         }
         next.play()
@@ -1029,7 +1034,10 @@ struct VoicePicker: View {
         playing = voice
         Task {
             try? await Task.sleep(for: .seconds(next.duration))
-            if player === next { playing = nil }
+            if player === next, playing != nil {
+                playing = nil
+                AppAudio.release(ifStill: .playback, mode: .default)
+            }
         }
     }
 }
