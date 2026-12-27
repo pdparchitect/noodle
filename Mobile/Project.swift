@@ -9,7 +9,9 @@ let project = Project(
     name: "NoodleMobile",
     packages: [.local(path: "../Shared/HubLink"), .local(path: "../Shared/Wallpaper"), .local(path: "../Shared/Brand"),
                .local(path: "../Shared/Patch"), .local(path: "../Shared/Document"), .local(path: "../Applet/Protocol"),
-               .local(path: "../Shared/Product")],
+               .local(path: "../Shared/Product"),
+               // As Noodle Computer pins it, for the terminals of a Hub's computers.
+               .remote(url: "https://github.com/migueldeicaza/SwiftTerm.git", requirement: .exact("1.20.0"))],
     settings: .settings(
         base: [
             "DEVELOPMENT_TEAM": "S8VNVK39LH",
@@ -77,7 +79,7 @@ let project = Project(
             entitlements: .file(path: "Support/NoodleMobile.entitlements"),
             dependencies: [.package(product: "HubLink"), .package(product: "NoodleWallpaperCore"), .package(product: "NoodleBrand"),
                            .package(product: "NoodletRuntime"), .package(product: "NoodlePatch"), .package(product: "NoodleDocument"),
-                           .package(product: "ProductIdentity"),
+                           .package(product: "ProductIdentity"), .package(product: "SwiftTerm"),
                            .target(name: "NoodleMobileNotifications"), .target(name: "NoodleMobileShare"),
                            .target(name: "NoodleMobileWidgets")],
             settings: .settings(base: [

@@ -66,6 +66,9 @@ extension HubChats {
 
     // MARK: Computers and browsers
 
+    var browsesComputerFiles: Bool { pairing.status?.browsesComputerFiles == true }
+    var opensComputerTerminals: Bool { pairing.status?.opensComputerTerminals == true }
+
     func computerTemplates() async throws -> [LinkComputerTemplate] {
         guard case .computerTemplates(let templates) = try await pairing.request(.computerTemplates) else {
             throw LinkError("The Hub sent an unexpected answer.")
@@ -409,14 +412,18 @@ struct HubCompanion: Identifiable, Hashable {
 }
 
 /// All of this user's computers or browsers on the Hub, whichever bots have them: tap one to rename
-/// or describe it, swipe to delete it.
+/// or describe it, swipe to delete it. A computer's menu opens its files and a terminal, on a Hub that has them.
 struct HubCompanionsScreen: View {
     let chats: HubChats
     let kind: HubTool
     @State private var editing: HubCompanion?
     @State private var deleting: HubCompanion?
+    @State private var browsing: HubCompanion?
+    @State private var typingIn: HubCompanion?
     @State private var busy: UUID?
     @State private var problem: String?
+
+    private var hasMenu: Bool { kind == .computer && (chats.browsesComputerFiles || chats.opensComputerTerminals) }
 
     private var items: [HubCompanion] {
         kind == .computer ? chats.computers.map { HubCompanion($0) } : chats.browsers.map { HubCompanion($0) }
@@ -428,17 +435,19 @@ struct HubCompanionsScreen: View {
                 Text("None on this Hub yet").foregroundStyle(.secondary)
             }
             ForEach(items) { item in
-                Button { editing = item } label: {
-                    HStack {
+                HStack {
+                    Button { editing = item } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(item.name).foregroundStyle(.primary)
                             if let detail = item.detail {
                                 Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                             }
                         }
-                        Spacer()
-                        if busy == item.id { ProgressView() }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(.rect)
                     }
+                    .buttonStyle(.plain)
+                    if busy == item.id { ProgressView() } else if hasMenu { menu(for: item) }
                 }
                 .disabled(busy == item.id)
                 .swipeActions {
@@ -451,6 +460,8 @@ struct HubCompanionsScreen: View {
         }
         .navigationTitle(kind == .computer ? "Computers" : "Browsers")
         .sheet(item: $editing) { HubCompanionEditor(chats: chats, kind: kind, item: $0).formSheetSizing() }
+        .navigationDestination(item: $browsing) { ComputerFilesScreen(name: $0.name, computer: $0.id, on: chats.pairing) }
+        .fullScreenCover(item: $typingIn) { ComputerTerminalScreen(name: $0.name, computer: $0.id, on: chats.pairing) }
         .confirmationDialog("Delete “\(deleting?.name ?? "")”?",
                             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             titleVisibility: .visible, presenting: deleting) { item in
@@ -459,6 +470,19 @@ struct HubCompanionsScreen: View {
             Text(chats.deletionSummary(kind, item.id))
         }
         .wordmarkRefreshable { try? await load() }
+    }
+
+    private func menu(for item: HubCompanion) -> some View {
+        Menu {
+            if chats.browsesComputerFiles { Button("Files", systemImage: "folder") { browsing = item } }
+            if chats.opensComputerTerminals { Button("Terminal", systemImage: "terminal") { typingIn = item } }
+            Divider()
+            Button("Edit…", systemImage: "pencil") { editing = item }
+            Button("Delete", systemImage: "trash", role: .destructive) { deleting = item }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .accessibilityLabel("\(item.name) Actions")
     }
 
     private func load() async throws {
