@@ -8,6 +8,33 @@ import XCTest
 @MainActor final class AttachmentArrivalTests: HiddenViewTests {
     private final class Asked { var count = 0 }
 
+    /// A Hub that could not be asked for the picture is asked again when the row shows again; one that has none is not.
+    func testAPictureThatFailedIsAskedForAgainButNotOneTheHubLacks() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("arrival-\(UUID()).png")
+        let picture = ConversationAttachment(conversationID: UUID(), originalFilename: "Red.png", storedFilename: "Red.png",
+                                             mediaType: "image/png", byteCount: 1)
+        let asked = Asked()
+        func bubble(isShown: Bool) -> AttachmentInlinePreview {
+            AttachmentInlinePreview(attachment: picture, fileURL: file, hubPreview: {
+                asked.count += 1
+                if asked.count == 1 { throw URLError(.networkConnectionLost) }
+                return nil
+            }, shouldLoad: isShown, isSelected: false, select: {}, preview: {})
+        }
+        let view = host(bubble(isShown: true))
+        try await wait { asked.count == 1 }
+        for expected in [2, 2] {
+            view.rootView = bubble(isShown: false)
+            view.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(200))
+            view.rootView = bubble(isShown: true)
+            view.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(200))
+            try await wait { asked.count >= expected }
+            XCTAssertEqual(asked.count, expected)
+        }
+    }
+
     /// #680: with no picture from the Hub, the bubble stayed a placeholder after its file was opened, until
     /// its row was scrolled away and back.
     func testAPictureShowsOnceItsFileComesDownWithoutScrolling() async throws {

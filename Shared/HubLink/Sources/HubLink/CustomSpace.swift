@@ -37,6 +37,7 @@ public struct CustomSpace: Identifiable, Codable, Hashable, Sendable {
 @MainActor @Observable public final class SpaceList {
     public private(set) var spaces: [CustomSpace] = []
     @ObservationIgnored private let file: URL
+    @ObservationIgnored private let save: (Data, URL) throws -> Void
     /// Each edit made here: the spaces saved and those deleted, for iCloud to carry to the person's other devices.
     @ObservationIgnored public var onChange: ((_ saved: [UUID], _ deleted: [UUID]) -> Void)?
 
@@ -45,7 +46,9 @@ public struct CustomSpace: Identifiable, Codable, Hashable, Sendable {
         var spaces: [CustomSpace]
     }
 
-    public init(file: URL) {
+    /// Windows supplies NoodleCore's AtomicFile writer so child processes cannot inherit the temporary file.
+    public init(file: URL, save: @escaping (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }) {
+        self.save = save
         self.file = file
         reload()
     }
@@ -142,7 +145,7 @@ public struct CustomSpace: Identifiable, Codable, Hashable, Sendable {
 
     private func write(_ updated: [CustomSpace]) throws {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(Stored(spaces: updated)).write(to: file, options: .atomic)
+        try save(JSONEncoder().encode(Stored(spaces: updated)), file)
         spaces = Self.ordered(updated)
     }
 

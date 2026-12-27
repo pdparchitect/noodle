@@ -17,6 +17,12 @@ from the phone. Tap … at the top of a conversation to choose from the things s
 there, with their titles and previews. A noodlet runs on the phone itself; Run on Hub
 shows it live from the Hub instead, and Noodle remembers which you chose. In a bot's settings, Tools, Computers and Browsers choose what it
 may use on the Hub.
+In a live view, tap with two fingers to right-click.
+
+The Computers list in a Hub's details shows your computers there. Tap ⋯ beside one, then
+Open, and switch at the top between Desktop, to see and use it, Files, to look through its
+folders, change them, and move files between it and the phone, and Terminal, to type
+commands in it. A computer's card in a conversation opens the same way.
 
 To send something from another app, such as a screenshot, a photo or a page, tap Share
 and choose Noodle, then a bot or group. The ones you talk to most also show at the top

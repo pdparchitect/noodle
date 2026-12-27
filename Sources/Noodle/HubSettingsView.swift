@@ -393,6 +393,11 @@ private struct HubCompanionsSheet: View {
             }
             Spacer(minLength: 8)
             Menu {
+                if item.kind == .computers, !HubComputerPart.offered(card: false, kept: mirror.computers.first { $0.id == item.id },
+                                                                    status: mirror.pairing.status).isEmpty {
+                    Button("Open") { store.surfacePanels.open(computer: item.id, on: mirror, title: item.name, store: store) }
+                    Divider()
+                }
                 Button("Edit…") { editing = item }
                 Divider()
                 Button("Delete", role: .destructive) { deleting = item }

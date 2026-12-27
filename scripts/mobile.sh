@@ -42,7 +42,12 @@ require_key() {
     : "${APPLE_API_ISSUER_ID:?Missing App Store Connect issuer}"
 }
 
-build() { zsh "$project_root/scripts/build-priority.sh" xcodebuild "$@"; }
+# SwiftTerm generates a source file with a package plugin, which Xcode otherwise asks to trust, and compiles a Metal
+# shader, whose toolchain CI's machines come without.
+build() {
+    [[ -z "${CI:-}" ]] || xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain >&2
+    zsh "$project_root/scripts/build-priority.sh" xcodebuild -skipPackagePluginValidation -skipMacroValidation "$@"
+}
 
 on_mac=(-destination 'platform=macOS,arch=arm64,variant=Designed for iPad' -allowProvisioningUpdates)
 use_simulator() { [[ -n "${CI:-}${MOBILE_SIMULATOR:-}" ]]; }

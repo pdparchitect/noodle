@@ -89,7 +89,7 @@ import XCTest
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let computer = FakeComputer(), surfaces = FakeSurfaces(width: 1024)
         let hub = Hub(root: root.appendingPathComponent("Hub"), messenger: nil, computer: { try computer.call($0) },
-                      surfaces: SurfaceOpeners(computer: { try surfaces.open("\($0.computerID!) \($0.terminalID!) \($0.agentID!)") }))
+                      surfaces: SurfaceOpeners(computer: { try surfaces.open("\($0.computerID!) \($0.terminalID?.uuidString ?? "-") \($0.agentID?.uuidString ?? "-")") }))
         try hub.repository.prepare()
         let family = try hub.access.addPlan(named: "Family")
         hub.access.set(HubHarness(provider: .claudeCode, profile: nil), included: true, in: family)
@@ -414,5 +414,21 @@ import XCTest
         await waitUntil { !f.surfaces.inputs.isEmpty }
         XCTAssertEqual(f.surfaces.inputs.map(\.view), ["\(made.id) \(terminal) \(bot.id)"])
         XCTAssertEqual(f.surfaces.inputs.map(\.input), [.key(.enter)])
+
+        // From the list of computers, with no card: as the person, not as a bot. Another person's stays closed.
+        let (own, _) = try await device.firstSurfacePackets(.openComputerSurface(id: made.id))
+        defer { own.cancel() }
+        own.send(LinkSurface.control(.input(.text("hi"))))
+        await waitUntil { f.surfaces.inputs.count == 2 }
+        XCTAssertEqual(f.surfaces.inputs.last?.view, "\(made.id) - -")
+        let bobs = try await f.hub.computers.create(ComputerDraft(template: "ubuntu", name: "Bob's"), for: f.bob)
+        for request in [LinkRequest.openComputerSurface(id: bobs.id), .openComputerTerminal(LinkComputerTerminal(computerID: bobs.id, columns: 80, rows: 24))] {
+            var first: Data?
+            if let refused = try? await device.channel(request) {
+                defer { refused.cancel() }
+                do { for try await frame in refused.frames { first = frame; break } } catch {}
+            }
+            XCTAssertFalse(first.map { String(decoding: $0, as: UTF8.self).contains("surfaceOpened") } ?? false, "\(request)")
+        }
     }
 }

@@ -240,6 +240,9 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     /// `surfaceOpened` first, then what the shell prints, a piece a frame, until it ends; or `surfaceFailed` and the end.
     /// The device sends what is typed and the terminal's size up it as `TerminalInput`. `opensComputerTerminals` knows it.
     case openComputerTerminal(LinkComputerTerminal)
+    /// Opens one of this user's computers live, as `openSurface` does the one a card shows, with no card and as the person
+    /// rather than a bot. `opensComputerSurfaces` knows it.
+    case openComputerSurface(id: UUID)
     /// This user's browsers on the Hub.
     case browsers
     /// Makes a browser for this user. Answers with it; it reaches no bot until assigned.
@@ -1241,9 +1244,12 @@ public struct LinkComputer: Codable, Equatable, Identifiable, Sendable {
     public var iconDigest: String?
     /// The bots it is assigned to.
     public var botIDs: [UUID]
+    /// Whether it has a screen to watch, rather than terminals alone; nil from a Hub that does not say.
+    public var hasDesktop: Bool?
 
     public init(id: UUID, name: String, description: String? = nil, kind: String, state: String, symbol: String,
-                colour: Int = 0, icon: Data? = nil, botIDs: [UUID] = []) {
+                colour: Int = 0, icon: Data? = nil, botIDs: [UUID] = [], hasDesktop: Bool? = nil) {
+        self.hasDesktop = hasDesktop
         self.id = id
         self.name = name
         self.description = description
@@ -1422,6 +1428,8 @@ public struct LinkStatus: Codable, Equatable, Sendable {
     public var browsesComputerFiles: Bool
     /// Whether the Hub takes `openComputerTerminal`, so a device may offer a computer's terminal.
     public var opensComputerTerminals: Bool
+    /// Whether the Hub takes `openComputerSurface`, so a device may show a computer live from its list of them.
+    public var opensComputerSurfaces: Bool
 
     public init(hubName: String, userName: String, planName: String, harnesses: [LinkHarness], endpoints: [LinkEndpoint],
                 protocolVersion: Int = LinkProtocol.version, canPairDevices: Bool = false, isAdmin: Bool = false,
@@ -1430,7 +1438,8 @@ public struct LinkStatus: Codable, Equatable, Sendable {
                 callPushExpiresAt: Date? = nil, explainsPauses: Bool = false, mutesGroups: Bool = false,
                 notifiesMentions: Bool = false, groupNotifications: LinkNotifications? = nil, suspendsBots: Bool = false,
                 stopsBots: Bool = false, hostsGroupMembers: Bool = false, showsActivity: Bool = false,
-                browsesComputerFiles: Bool = false, opensComputerTerminals: Bool = false) {
+                browsesComputerFiles: Bool = false, opensComputerTerminals: Bool = false,
+                opensComputerSurfaces: Bool = false) {
         self.hubName = hubName
         self.userName = userName
         self.planName = planName
@@ -1457,13 +1466,14 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         self.showsActivity = showsActivity
         self.browsesComputerFiles = browsesComputerFiles
         self.opensComputerTerminals = opensComputerTerminals
+        self.opensComputerSurfaces = opensComputerSurfaces
     }
 
     private enum CodingKeys: String, CodingKey {
         case hubName, userName, planName, harnesses, endpoints, protocolVersion, canPairDevices, isAdmin, canShareBots, userID, avatar, imageModel,
              keepsAnnotations, signsInToBrowsers, ringsThroughPush, callPushExpiresAt, explainsPauses, mutesGroups,
              notifiesMentions, groupNotifications, suspendsBots, stopsBots, hostsGroupMembers, showsActivity, browsesComputerFiles,
-             opensComputerTerminals
+             opensComputerTerminals, opensComputerSurfaces
     }
 
     public init(from decoder: Decoder) throws {
@@ -1494,6 +1504,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         showsActivity = try c.decode(.showsActivity, or: false)
         browsesComputerFiles = try c.decode(.browsesComputerFiles, or: false)
         opensComputerTerminals = try c.decode(.opensComputerTerminals, or: false)
+        opensComputerSurfaces = try c.decode(.opensComputerSurfaces, or: false)
     }
 }
 

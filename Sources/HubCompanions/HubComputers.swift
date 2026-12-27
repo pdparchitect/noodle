@@ -71,7 +71,7 @@ import NoodleCore
         }
         return LinkComputer(id: computer.id, name: computer.name, description: computer.description, kind: computer.kind,
                             state: computer.state, symbol: computer.symbol, colour: computer.colour, icon: computer.icon,
-                            botIDs: bots.sorted { $0.uuidString < $1.uuidString })
+                            botIDs: bots.sorted { $0.uuidString < $1.uuidString }, hasDesktop: computer.hasWebDisplay)
     }
 
     /// The kinds of computer Noodle Computer on this Mac can make.
@@ -140,9 +140,9 @@ import NoodleCore
         tell(changedFrom: before)
     }
 
-    /// A live view of one of the user's computers, its display or the bot's terminal: video down
+    /// A live view of one of the user's computers, its display or the bot's terminal, or with no bot the user's own: video down
     /// the socket, what the person does up it. While it is open, the computer's bots wait.
-    public func openSurface(computer: UUID, terminal: UUID?, bot: UUID, for user: HubUser) async throws -> SurfaceSocket {
+    public func openSurface(computer: UUID, terminal: UUID?, bot: UUID?, for user: HubUser) async throws -> SurfaceSocket {
         try owned(computer, by: user)
         do { return try await surface(ComputerRequest(.surfaceStream, computerID: computer, agentID: bot, terminalID: terminal)) }
         catch {
@@ -556,5 +556,9 @@ extension HubComputers: HubComputing {
 
     public func liveView(computer: UUID, terminal: UUID?, bot: UUID, for user: HubUser) async throws -> any HubLiveView {
         SurfaceLiveView(socket: try await openSurface(computer: computer, terminal: terminal, bot: bot, for: user))
+    }
+
+    public func liveView(computer: UUID, for user: HubUser) async throws -> any HubLiveView {
+        SurfaceLiveView(socket: try await openSurface(computer: computer, terminal: nil, bot: nil, for: user))
     }
 }

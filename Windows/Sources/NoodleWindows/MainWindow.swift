@@ -64,7 +64,7 @@ import WinUI
         self.hubs = hubs
         let source: ChatSource
         if let hubs {
-            let list = local.runtime.map { SpaceList(file: $0.repository.rootURL.appendingPathComponent("spaces.json")) }
+            let list = local.runtime.map { SpaceList(file: $0.repository.rootURL.appendingPathComponent("spaces.json"), save: AtomicFile.write) }
             source = DesktopSource(local: local, remote: hubs, spaceList: list)
         } else { source = local }
         self.source = source

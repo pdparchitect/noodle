@@ -19,8 +19,8 @@ public enum SurfaceGeometry {
     }
 }
 
-/// How fingers work a live view on iPhone: a tap clicks, a finger drag scrolls, touching and holding
-/// then moving drags the pointer, and two fingers zoom into the picture and move around it.
+/// How fingers work a live view on iPhone: a tap clicks, a tap with two fingers right-clicks, a finger drag scrolls,
+/// touching and holding then moving drags the pointer, and two fingers zoom into the picture and move around it.
 /// Points are in the view, from its top-left corner.
 struct SurfaceTouches {
     enum Hold { case began, moved, ended }
@@ -79,6 +79,13 @@ struct SurfaceTouches {
         }
         tapped = (point, time, count)
         return [.pointer(.down, x: target.x, y: target.y, clickCount: count), .pointer(.up, x: target.x, y: target.y, clickCount: count)]
+    }
+
+    /// A right click where two fingers tapped, or a mouse's right button did.
+    mutating func secondaryTap(_ point: CGPoint, surface: CGSize, view: CGSize) -> [SurfaceInput] {
+        tapped = nil
+        guard let target = target(point, surface: surface, view: view) else { return [] }
+        return [.secondary(.down, x: target.x, y: target.y), .secondary(.up, x: target.x, y: target.y)]
     }
 
     mutating func scroll(_ point: CGPoint, by moved: CGPoint, surface: CGSize, view: CGSize) -> [SurfaceInput] {

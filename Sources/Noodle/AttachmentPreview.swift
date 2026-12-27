@@ -18,12 +18,16 @@ extension NoodleStore {
     func openCompanion(_ attachment: ConversationAttachment, at place: NoodletManifest.Placement? = nil) async throws {
         guard let link = attachment.companion, let url = attachment.url else { return }
         // On a Noodle Hub they run on the Hub's Mac, so their links open a live view instead.
-        if hubMirrors.contains(where: { $0.owns(conversation: attachment.conversationID) }) {
+        if let mirror = hubMirrors.first(where: { $0.owns(conversation: attachment.conversationID) }) {
             var target = HubSurfaceTarget(conversationID: attachment.conversationID, attachmentID: attachment.id,
                                           title: attachment.companionTitle)
             if case .noodlet = link { target.noodlet = true }
             if case .browser = link { target.browser = true }
-            surfacePanels.open(target, store: self, at: place)
+            if case .computer(let computer, _, _) = link {
+                surfacePanels.open(computer: computer, on: mirror, title: target.title, card: target, store: self)
+            } else {
+                surfacePanels.open(target, store: self, at: place)
+            }
             return
         }
         switch link {

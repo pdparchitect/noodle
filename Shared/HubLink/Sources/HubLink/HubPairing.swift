@@ -492,8 +492,10 @@ import Observation
     /// own, since it can fill the link and answers on the shared one would queue behind it.
     public func channel(_ request: LinkRequest) async throws -> LinkChannel {
         guard let hub else { throw LinkError("This Mac has not joined a Noodle Hub.") }
-        var video = false
-        if case .openSurface = request { video = true }
+        let video = switch request {
+        case .openSurface, .openComputerSurface: true
+        default: false
+        }
         let channel = try await LinkClient.channel(try LinkProtocol.encode(request), identity: try identity(),
                                                    hubKey: hub.key, endpoints: try Self.allowed(hub.reachableEndpoints), ownConnection: video)
         return channel
