@@ -12,7 +12,7 @@ final class WindowsMachineTests: XCTestCase {
     /// Noodle Computer's agent talks over the virtio-serial port org.noodle.agent, as on the Mac; nothing in Windows
     /// listens on the network for it.
     func testItBootsFromItsOwnDiskWithATPMAndTheAgentsPort() {
-        let machine = WindowsMachine(folder: folder, firmware: firmware, cpus: 6, memoryGiB: 8)
+        let machine = WindowsMachine(folder: folder, firmware: firmware, cpus: 6, memoryGiB: 8, architecture: .arm64)
         let arguments = machine.arguments()
         let line = arguments.joined(separator: " ")
         XCTAssertEqual(arguments.first, "-name")
@@ -80,7 +80,7 @@ final class WindowsMachineTests: XCTestCase {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let machine = WindowsMachine(folder: folder, firmware: firmware, cpus: 2, memoryGiB: 4)
+        let machine = WindowsMachine(folder: folder, firmware: firmware, cpus: 2, memoryGiB: 4, architecture: .arm64)
         let disc = folder.appendingPathComponent("virtio-win.iso")
         func display(_ supported: Bool) -> WindowsMachine.Display {
             machine.display(supportsVirtioGPU: supported, driverDisc: disc)
