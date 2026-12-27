@@ -106,7 +106,7 @@ import WinUI
         }
     }
 
-    private func problem(_ error: Error) async {
+    private func problem(_ error: Swift.Error) async {
         await Dialog.tell("Couldn’t Save Spaces", error.localizedDescription, over: root)
     }
 
