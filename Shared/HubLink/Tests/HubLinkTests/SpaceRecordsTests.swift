@@ -1,0 +1,28 @@
+import CloudKit
+import Foundation
+@testable import HubLink
+import XCTest
+
+@MainActor final class SpaceRecordsTests: XCTestCase {
+    /// One record per space in the private database, its contents encrypted.
+    func testASpaceRoundTripsThroughItsRecord() throws {
+        let member = CustomSpace.Member(hub: "studio", conversation: UUID())
+        let space = CustomSpace(name: "Work", members: [member, CustomSpace.Member(hub: nil, conversation: UUID())], pins: [member],
+                                position: 2.5)
+        let record = SpaceRecords.record(for: space, systemFields: nil)
+        XCTAssertEqual(record.recordID, SpaceRecords.recordID(for: space.id))
+        XCTAssertEqual(record.recordID.zoneID, SpaceRecords.zoneID)
+        XCTAssertEqual(record.recordType, SpaceRecords.recordType)
+        XCTAssertNil(record["name"])
+        XCTAssertEqual(SpaceRecords.space(from: record), space)
+        XCTAssertEqual(SpaceRecords.space(from: SpaceRecords.record(for: CustomSpace(name: "Home"), systemFields: nil))?.position, nil)
+
+        // Saved again over what iCloud last returned, so it is a change rather than a conflict.
+        let fields = SpaceRecords.systemFields(of: record)
+        var renamed = space
+        renamed.name = "Projects"
+        let again = SpaceRecords.record(for: renamed, systemFields: fields)
+        XCTAssertEqual(again.recordID, record.recordID)
+        XCTAssertEqual(SpaceRecords.space(from: again)?.name, "Projects")
+    }
+}

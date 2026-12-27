@@ -576,62 +576,38 @@ final class NoodleStore {
         creationSheet = .bot
     }
 
-    /// The Hub whose space is shown, while it is still joined; nil for All and the spaces the person made.
+    private var spaces: Spaces {
+        Spaces(stored: space, here: ("this-mac", "This Mac", thisMac.key),
+               hubs: hubMirrors.map { (Self.spaceKey(of: $0), $0.pairing.hub?.name ?? "Noodle Hub") },
+               order: hubSpaceOrder, custom: customSpaces)
+    }
+
+    private func mirror(withSpaceKey key: String) -> HubMirror? {
+        hubMirrors.first { Self.spaceKey(of: $0) == key }
+    }
+
     var spaceMirror: HubMirror? {
-        space.flatMap { key in hubMirrors.first { Self.spaceKey(of: $0) == key } }
+        guard case .hub(let key) = shownSpace else { return nil }
+        return mirror(withSpaceKey: key)
     }
 
-    /// The space the person made that is shown; nil for All and the Hubs' spaces.
-    var shownCustomSpace: CustomSpace? {
-        space.flatMap { id in customSpaces.first { $0.id.uuidString == id } }
-    }
+    var shownCustomSpace: CustomSpace? { spaces.shownCustom }
+    var isShowingAll: Bool { shownSpace == .all }
+    var showsThisMac: Bool { shownSpace == .here }
 
-    /// Neither a joined Hub's space, this Mac's nor one the person made, including one left or deleted elsewhere.
-    var isShowingAll: Bool { spaceMirror == nil && shownCustomSpace == nil && !showsThisMac }
-
-    /// Only the bots and groups kept on this Mac; with no Hub joined, that is All.
-    var showsThisMac: Bool { space == Self.thisMacSpace && !hubMirrors.isEmpty }
-    private static let thisMacSpace = "this-mac"
-
-    func showThisMac() {
-        setSpace(Self.thisMacSpace)
-    }
+    func showThisMac() { show(.here) }
 
     func showSpace(_ mirror: HubMirror?) {
         setSpace(mirror.flatMap(Self.spaceKey(of:)))
     }
 
-    func showSpace(custom id: UUID) {
-        setSpace(id.uuidString)
-    }
+    func showSpace(custom id: UUID) { show(.custom(id)) }
 
-    /// A space to show, as the Spaces menu and the sidebar's picker offer it.
-    enum SpaceChoice: Hashable {
-        case all, thisMac, hub(String), custom(UUID)
-    }
+    typealias SpaceChoice = Spaces.Choice
+    var spaceChoices: [(choice: SpaceChoice, title: String)] { spaces.choices }
+    var shownSpace: SpaceChoice { spaces.shown }
 
-    /// All, This Mac's beside a Hub, each joined Hub's in the person's order, then the spaces the person made.
-    var spaceChoices: [(choice: SpaceChoice, title: String)] {
-        [(.all, "All")] + (hubMirrors.isEmpty ? [] : [(.thisMac, "This Mac")])
-            + spaceMirrors.compactMap { mirror in Self.spaceKey(of: mirror).map { (.hub($0), mirror.pairing.hub?.name ?? "Noodle Hub") } }
-            + customSpaces.map { (.custom($0.id), $0.name) }
-    }
-
-    var shownSpace: SpaceChoice {
-        if showsThisMac { return .thisMac }
-        if let mirror = spaceMirror, let key = Self.spaceKey(of: mirror) { return .hub(key) }
-        if let custom = shownCustomSpace { return .custom(custom.id) }
-        return .all
-    }
-
-    func show(_ choice: SpaceChoice) {
-        switch choice {
-        case .all: setSpace(nil)
-        case .thisMac: showThisMac()
-        case .hub(let key): setSpace(key)
-        case .custom(let id): showSpace(custom: id)
-        }
-    }
+    func show(_ choice: SpaceChoice) { setSpace(spaces.stored(choice)) }
 
     private func setSpace(_ space: String?) {
         self.space = space
@@ -681,7 +657,7 @@ final class NoodleStore {
     /// Only the space goes; its bots and groups stay where they are.
     func deleteSpace(_ id: UUID) {
         changeSpaces { try spaceList.delete(id) }
-        if shownCustomSpace == nil, spaceMirror == nil { setSpace(nil) }
+        if isShowingAll { setSpace(nil) }
     }
 
     func isMember(_ conversationID: UUID, of spaceID: UUID) -> Bool {
@@ -721,13 +697,12 @@ final class NoodleStore {
     /// The member a space holds for the conversation, however it was named: this Mac's own may be named by
     /// this Mac's key or, from before it served any device, by none.
     private func heldMember(for conversationID: UUID, in space: CustomSpace) -> CustomSpace.Member? {
-        space.members.first { self.conversationID(of: $0) == conversationID }
+        spaces.heldMember(for: conversationID, in: space, resolve: resolveConversation)
     }
 
-    /// The local conversation a member names, while its Hub is joined.
-    private func conversationID(of member: CustomSpace.Member) -> UUID? {
-        guard let hub = member.hub, hub != thisMac.key else { return member.conversation }
-        return hubMirrors.first { Self.spaceKey(of: $0) == hub }?.localConversation(remote: member.conversation)
+    private func resolveConversation(hub: String?, conversation: UUID) -> UUID? {
+        guard let hub else { return conversation }
+        return mirror(withSpaceKey: hub)?.localConversation(remote: conversation)
     }
 
     /// The harness New Bot starts on: in a Hub's space, the first that Hub lends, so the bot shows there.
@@ -746,15 +721,14 @@ final class NoodleStore {
     /// All's pins are this Mac's own, and This Mac shows them too; a Hub's space shows the pins the Hub keeps
     /// for every device, and a space the person made its own.
     private var shownPinnedIDs: [UUID] {
-        if let custom = shownCustomSpace { return custom.pins.compactMap(conversationID(of:)) }
-        return spaceMirror?.pinnedConversations ?? pinnedConversationIDs
+        spaces.customPins(resolve: resolveConversation) ?? spaceMirror?.pinnedConversations ?? pinnedConversationIDs
     }
 
     /// The conversations the shown space holds; nil in All.
     private var shownSpaceConversationIDs: Set<UUID>? {
-        if let custom = shownCustomSpace { return Set(custom.members.compactMap(conversationID(of:))) }
-        if showsThisMac { return Set(conversations.map(\.id)).subtracting(hubMirrors.flatMap(\.localConversationIDs)) }
-        return spaceMirror.map { Set($0.localConversationIDs) }
+        spaces.conversationIDs(all: conversations.map(\.id), onHubs: hubMirrors.flatMap(\.localConversationIDs),
+                               onHub: { mirror(withSpaceKey: $0)?.localConversationIDs ?? [] },
+                               resolve: resolveConversation)
     }
 
     /// Whether the shown space holds the conversation; All holds every one.

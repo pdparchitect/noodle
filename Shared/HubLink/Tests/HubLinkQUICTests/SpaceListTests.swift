@@ -1,21 +1,16 @@
-import CloudKit
 import Foundation
 @testable import HubLink
 import XCTest
 
 /// The spaces a person makes, which every device shows the same, kept in one file per device.
 @MainActor final class SpaceListTests: XCTestCase {
-    private var file: URL!
-
-    override func setUpWithError() throws {
-        file = FileManager.default.temporaryDirectory.appendingPathComponent("SpaceListTests-\(UUID())/spaces.json")
-    }
+    private let file = FileManager.default.temporaryDirectory.appendingPathComponent("SpaceListTests-\(UUID())/spaces.json")
 
     override func tearDownWithError() throws {
         try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
     }
 
-    func testSpacesKeepTheirMembersAndPinsInOrder() throws {
+    func testSpacesKeepTheirMembersAndPinsInOrder() async throws {
         let list = SpaceList(file: file)
         XCTAssertTrue(list.spaces.isEmpty)
         let work = try list.add(named: "  Work ")
@@ -45,7 +40,7 @@ import XCTest
     }
 
     /// Only members are pinned.
-    func testPinningAddsNoMember() throws {
+    func testPinningAddsNoMember() async throws {
         let list = SpaceList(file: file)
         let work = try list.add(named: "Work")
         try list.setPinned(true, CustomSpace.Member(hub: nil, conversation: UUID()), in: work.id)
@@ -53,7 +48,7 @@ import XCTest
     }
 
     /// Edits made here are handed on for iCloud; those from iCloud are kept without being sent back.
-    func testEditsHereAreSentOnAndThoseFromOtherDevicesAreNot() throws {
+    func testEditsHereAreSentOnAndThoseFromOtherDevicesAreNot() async throws {
         let list = SpaceList(file: file)
         var sent: [([UUID], [UUID])] = []
         list.onChange = { sent.append(($0, $1)) }
@@ -78,7 +73,7 @@ import XCTest
     }
 
     /// The person's own order, the same on every device: new spaces go last, and a move sends only the space moved.
-    func testSpacesKeepThePersonsOrder() throws {
+    func testSpacesKeepThePersonsOrder() async throws {
         let list = SpaceList(file: file)
         let work = try list.add(named: "Work")
         let home = try list.add(named: "Home")
@@ -102,7 +97,7 @@ import XCTest
     }
 
     /// Spaces from before there was an order come first, by name, and are all given places once one is moved.
-    func testSpacesWithoutAPlaceAreGivenOneWhenMoved() throws {
+    func testSpacesWithoutAPlaceAreGivenOneWhenMoved() async throws {
         let list = SpaceList(file: file)
         let home = CustomSpace(name: "Home")
         let errands = CustomSpace(name: "errands")
@@ -120,7 +115,7 @@ import XCTest
 
     /// The joined Hubs' spaces in the person's order, on this device: a Hub not yet put in order, such as one just
     /// joined, follows in the order it was joined, and one left keeps its place for when it is joined again.
-    func testHubSpacesKeepThePersonsOrder() {
+    func testHubSpacesKeepThePersonsOrder() async {
         var order = HubSpaceOrder()
         XCTAssertEqual(order.sorted(["studio", "office", "home"]) { $0 }, ["studio", "office", "home"])
 
@@ -134,27 +129,5 @@ import XCTest
 
         XCTAssertEqual(HubSpaceOrder(stored: order.stored), order)
         XCTAssertEqual(HubSpaceOrder(stored: ""), HubSpaceOrder())
-    }
-
-    /// One record per space in the private database, its contents encrypted.
-    func testASpaceRoundTripsThroughItsRecord() throws {
-        let member = CustomSpace.Member(hub: "studio", conversation: UUID())
-        let space = CustomSpace(name: "Work", members: [member, CustomSpace.Member(hub: nil, conversation: UUID())], pins: [member],
-                                position: 2.5)
-        let record = SpaceRecords.record(for: space, systemFields: nil)
-        XCTAssertEqual(record.recordID, SpaceRecords.recordID(for: space.id))
-        XCTAssertEqual(record.recordID.zoneID, SpaceRecords.zoneID)
-        XCTAssertEqual(record.recordType, SpaceRecords.recordType)
-        XCTAssertNil(record["name"])
-        XCTAssertEqual(SpaceRecords.space(from: record), space)
-        XCTAssertEqual(SpaceRecords.space(from: SpaceRecords.record(for: CustomSpace(name: "Home"), systemFields: nil))?.position, nil)
-
-        // Saved again over what iCloud last returned, so it is a change rather than a conflict.
-        let fields = SpaceRecords.systemFields(of: record)
-        var renamed = space
-        renamed.name = "Projects"
-        let again = SpaceRecords.record(for: renamed, systemFields: fields)
-        XCTAssertEqual(again.recordID, record.recordID)
-        XCTAssertEqual(SpaceRecords.space(from: again)?.name, "Projects")
     }
 }
