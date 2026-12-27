@@ -5,8 +5,9 @@
 ### Added
 
 - A bot’s profile shows how long ago it set its status, dimmed once it is old, as on the Mac. The Hub needs this update too.
-- Files for the computers you keep on a Hub: in the Hub’s details, tap Computers, then **⋯** beside one. Open its folders, make a folder, rename, duplicate or delete, share a file or save it to your phone, and upload files from it. Only an empty folder can be deleted. The Hub and Noodle Computer need this update too.
-- Terminal in the same menu opens a shell of your own in the computer, starting it if it is stopped, with Esc, Ctrl, Tab and the arrows above the keyboard. What runs in it can’t read or change your phone’s clipboard; Copy and Paste are yours.
+- A computer you keep on a Hub has a screen of its own, with Desktop, Files and Terminal switched at the top. Open it from its card in a conversation, or in the Hub’s details under Computers: tap **⋯** beside it, then Open. Its shell, folder and transfers go on while you look at another part, and end when you tap Done. Bots wait only while Desktop shows. The Hub and Noodle Computer need this update too.
+- Files opens a computer’s folders. Make a folder, rename, duplicate or delete, share a file or save it to your phone, and upload files from it. Only an empty folder can be deleted.
+- Terminal opens a shell of your own in the computer, starting it if it is stopped, with Esc, Ctrl, Tab and the arrows above the keyboard. What runs in it can’t read or change your phone’s clipboard; Copy and Paste are yours.
 - Right-click in a live view of a computer by tapping with two fingers, or with the right button of a mouse on iPad.
 
 ### Fixed
@@ -16,8 +17,9 @@
 
 ### What to Test
 
-- In a Hub’s details, tap Computers, then **⋯** beside a computer and Files. Open a folder and go back up with Enclosing Folder. Make a folder, rename it and delete it. Tap a file: it downloads and the share sheet opens, where Save to Files keeps it. Upload a photo or document with **+**, and cancel a large one halfway.
-- Choose Terminal for a stopped computer: it starts, then shows a prompt. Type a command, use Ctrl and C to stop one, and the arrows for earlier ones. Turn the phone sideways: the text fits the new width. Type `exit`, then tap Open Again.
+- In a Hub’s details, tap Computers, then **⋯** beside a computer and Open. It starts on Desktop, or on Files for a computer without one. Switch to Files, open a folder and go back up with Enclosing Folder. Make a folder, rename it and delete it. Tap a file: it downloads and the share sheet opens, where Save to Files keeps it. Upload a photo or document with **+**, and cancel a large one halfway.
+- Run a command in Terminal, switch to Desktop and back: what it printed is still there. Start a large upload, switch to Terminal and back: it goes on. Open a computer from its card in a conversation: the same switch shows, and Mark Up works on Desktop. Turn the phone sideways on Desktop: the switch is at the top. A card for a browser or a noodlet looks as before.
+- Open Terminal on a stopped computer: it starts, then shows a prompt. Type a command, use Ctrl and C to stop one, and the arrows for earlier ones. Turn the phone sideways: the text fits the new width. Type `exit`, then tap Open Again.
 - In a live view of a Windows or Mac computer or a desktop, tap with two fingers on an icon: its menu opens. Tapping, double-tapping, scrolling, dragging and zooming work as before.
 - Hold a message that has bold text or a link and tap Comment…: the quote above the field looks like the message, with no `**`. Save it and send: the comment in the conversation shows the same words in normal type, here and on the Mac. A comment you sent before this update shows no `**` either. Comment on some code in a patch: its lines still show as code.
 - In a group, tap the picture of a bot that has a status, on a Hub with this update: its profile shows under the status how long ago it was set, such as “2 hr. ago”. A status older than the Hub’s heartbeat, 30 minutes unless you changed it, is dimmed. On an older Hub the status shows with no time.

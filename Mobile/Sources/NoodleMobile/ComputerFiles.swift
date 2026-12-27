@@ -4,21 +4,16 @@ import UniformTypeIdentifiers
 
 /// The files of one of the person's computers on the Hub: folders open in place, and each item's menu changes it.
 struct ComputerFilesScreen: View {
-    let name: String
-    @State private var files: HubComputerFiles
+    /// Holds the folder, its transfer and the file to share, which last while another part of the computer shows.
+    @Bindable var open: OpenComputer
     /// The item being renamed, or nil while a new folder is named.
     @State private var renaming: LinkComputerFile?
     @State private var naming = false
     @State private var newName = ""
     @State private var deleting: LinkComputerFile?
     @State private var importing = false
-    /// A file fetched to share, in a folder of its own that goes once the share sheet closes.
-    @State private var sharing: SharedFile?
 
-    init(name: String, computer: UUID, on pairing: HubPairing) {
-        self.name = name
-        _files = State(initialValue: HubComputerFiles(computer: computer, on: pairing))
-    }
+    private var files: HubComputerFiles { open.files }
 
     var body: some View {
         List {
@@ -26,20 +21,24 @@ struct ComputerFilesScreen: View {
                 Text(problem).foregroundStyle(.red)
             }
             if files.isLoaded {
-                if !files.isAtTop {
-                    Button { Task { await files.openParent() } } label: { Label("Enclosing Folder", systemImage: "arrow.up") }
+                Section {
+                    if !files.isAtTop {
+                        Button { Task { await files.openParent() } } label: { Label("Enclosing Folder", systemImage: "arrow.up") }
+                    }
+                    if files.files.isEmpty {
+                        Text("This folder is empty").foregroundStyle(.secondary)
+                    }
+                    ForEach(files.files) { row($0) }
+                } header: {
+                    // The title's place may hold the switch between the computer's parts.
+                    Text(files.path).textCase(nil).lineLimit(1).truncationMode(.head)
                 }
-                if files.files.isEmpty {
-                    Text("This folder is empty").foregroundStyle(.secondary)
-                }
-                ForEach(files.files) { row($0) }
             }
         }
         .overlay {
             if !files.isLoaded, files.isLoading { ProgressView() }
         }
-        .navigationTitle(files.isLoaded ? Self.title(of: files.path, on: name) : name)
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(files.isLoaded ? Self.title(of: files.path, on: open.name) : open.name)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu("Add", systemImage: "plus") {
@@ -76,10 +75,10 @@ struct ComputerFilesScreen: View {
             case .failure(let error): files.problem = error.localizedDescription
             }
         }
-        .sheet(item: $sharing) { shared in
-            ShareSheet(file: shared.url) { sharing = nil }
+        .sheet(item: $open.sharing) { shared in
+            ShareSheet(file: shared.url) { open.sharing = nil }
                 .ignoresSafeArea()
-                .onDisappear { try? FileManager.default.removeItem(at: shared.url.deletingLastPathComponent()) }
+                .onDisappear { shared.delete() }
         }
     }
 
@@ -106,7 +105,7 @@ struct ComputerFilesScreen: View {
 
     private func row(_ file: LinkComputerFile) -> some View {
         HStack {
-            Button { open(file) } label: {
+            Button { show(file) } label: {
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(file.name).foregroundStyle(.primary)
@@ -153,7 +152,7 @@ struct ComputerFilesScreen: View {
         .background(.bar)
     }
 
-    private func open(_ file: LinkComputerFile) {
+    private func show(_ file: LinkComputerFile) {
         if file.isFolder { Task { await files.open(file) } } else if file.kind == "file" { share(file) }
     }
 
@@ -172,7 +171,7 @@ struct ComputerFilesScreen: View {
 
     private func share(_ file: LinkComputerFile) {
         Task {
-            if let copy = await files.download(file) { sharing = SharedFile(url: copy) }
+            if let copy = await files.download(file) { open.sharing = SharedFile(url: copy) }
         }
     }
 
@@ -186,9 +185,12 @@ struct ComputerFilesScreen: View {
     }
 }
 
-private struct SharedFile: Identifiable {
+struct SharedFile: Identifiable {
     let url: URL
     var id: URL { url }
+
+    /// With the folder it was fetched into.
+    func delete() { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
 }
 
 /// The system's share sheet, which also saves to Files, and says when it is done with the file.

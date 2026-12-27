@@ -66,8 +66,8 @@ extension HubChats {
 
     // MARK: Computers and browsers
 
-    var browsesComputerFiles: Bool { pairing.status?.browsesComputerFiles == true }
-    var opensComputerTerminals: Bool { pairing.status?.opensComputerTerminals == true }
+    /// One of this user's computers live, with no card of it.
+    func openSurface(computer: UUID) async throws -> LinkChannel { try await pairing.channel(.openComputerSurface(id: computer)) }
 
     func computerTemplates() async throws -> [LinkComputerTemplate] {
         guard case .computerTemplates(let templates) = try await pairing.request(.computerTemplates) else {
@@ -412,18 +412,19 @@ struct HubCompanion: Identifiable, Hashable {
 }
 
 /// All of this user's computers or browsers on the Hub, whichever bots have them: tap one to rename
-/// or describe it, swipe to delete it. A computer's menu opens its files and a terminal, on a Hub that has them.
+/// or describe it, swipe to delete it. A computer's menu opens it, on a Hub that can.
 struct HubCompanionsScreen: View {
     let chats: HubChats
     let kind: HubTool
     @State private var editing: HubCompanion?
     @State private var deleting: HubCompanion?
-    @State private var browsing: HubCompanion?
-    @State private var typingIn: HubCompanion?
+    @State private var opening: HubCompanion?
     @State private var busy: UUID?
     @State private var problem: String?
 
-    private var hasMenu: Bool { kind == .computer && (chats.browsesComputerFiles || chats.opensComputerTerminals) }
+    private func canOpen(_ item: HubCompanion) -> Bool {
+        kind == .computer && !ComputerPart.offered(chats.computers.first { $0.id == item.id }, on: chats.pairing.status, fromCard: false).isEmpty
+    }
 
     private var items: [HubCompanion] {
         kind == .computer ? chats.computers.map { HubCompanion($0) } : chats.browsers.map { HubCompanion($0) }
@@ -447,7 +448,7 @@ struct HubCompanionsScreen: View {
                         .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
-                    if busy == item.id { ProgressView() } else if hasMenu { menu(for: item) }
+                    if busy == item.id { ProgressView() } else if canOpen(item) { menu(for: item) }
                 }
                 .disabled(busy == item.id)
                 .swipeActions {
@@ -460,8 +461,7 @@ struct HubCompanionsScreen: View {
         }
         .navigationTitle(kind == .computer ? "Computers" : "Browsers")
         .sheet(item: $editing) { HubCompanionEditor(chats: chats, kind: kind, item: $0).formSheetSizing() }
-        .navigationDestination(item: $browsing) { ComputerFilesScreen(name: $0.name, computer: $0.id, on: chats.pairing) }
-        .fullScreenCover(item: $typingIn) { ComputerTerminalScreen(name: $0.name, computer: $0.id, on: chats.pairing) }
+        .fullScreenCover(item: $opening) { ComputerScreen(chats: chats, id: $0.id, name: $0.name) }
         .confirmationDialog("Delete “\(deleting?.name ?? "")”?",
                             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             titleVisibility: .visible, presenting: deleting) { item in
@@ -474,8 +474,7 @@ struct HubCompanionsScreen: View {
 
     private func menu(for item: HubCompanion) -> some View {
         Menu {
-            if chats.browsesComputerFiles { Button("Files", systemImage: "folder") { browsing = item } }
-            if chats.opensComputerTerminals { Button("Terminal", systemImage: "terminal") { typingIn = item } }
+            Button("Open", systemImage: "desktopcomputer") { opening = item }
             Divider()
             Button("Edit…", systemImage: "pencil") { editing = item }
             Button("Delete", systemImage: "trash", role: .destructive) { deleting = item }
@@ -949,15 +948,20 @@ struct LiveStill {
     }
 }
 
-/// A link a bot shared to a browser tab, computer or noodlet, shown live and usable from the phone.
+/// A link a bot shared to a browser tab, computer or noodlet, shown live and usable from the phone; or one of the
+/// person's computers, with no conversation around it.
 struct LiveSurfaceScreen: View {
     let chats: HubChats
-    let thread: HubThread
-    let attachment: LinkAttachment
+    let thread: HubThread?
+    let attachment: LinkAttachment?
     /// How a comment on what shows is kept. Nil offers no Mark Up.
     var annotating: Annotating?
     /// For a noodlet this phone can run itself, switches to running it here.
     var runHere: (() -> Void)?
+    /// The computer to show when there is no card.
+    var computer: LinkComputer?
+    /// In place of the title, the switch to the computer's other parts.
+    var partSwitch: ComputerPartSwitch?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.closeNoodlet) private var closeNoodlet
     @AppStorage(ScreenControlHaptics.key) private var haptics = false
@@ -1021,7 +1025,7 @@ struct LiveSurfaceScreen: View {
             }
             Button("Keyboard", systemImage: "keyboard") { feed.toggleKeyboard() }
         }
-        if attachment.liveKind == .browser, chats.signsInToBrowsers, showing {
+        if attachment?.liveKind == .browser, chats.signsInToBrowsers, showing {
             Button("Sign In…", systemImage: "key", action: findSignIn).disabled(findingSignIn)
         }
         if let runHere { Button("Run on \(UIDevice.current.model)", systemImage: ThisDevice.symbol(), action: runHere) }
@@ -1029,7 +1033,7 @@ struct LiveSurfaceScreen: View {
 
     /// As in a file's preview: it freezes what shows to drag a box on, and its menu comments on the whole.
     @ViewBuilder private var markUp: some View {
-        if annotating != nil, showing, !onTV {
+        if annotating != nil, let attachment, showing, !onTV {
             MarkUpMenu(isOn: still != nil) {
                 still = nil
                 commented = false
@@ -1047,7 +1051,7 @@ struct LiveSurfaceScreen: View {
         markUp
     }
 
-    private var title: String { attachment.card?.title ?? "Live" }
+    private var title: String { attachment?.card?.title ?? computer?.name ?? "Live" }
 
     private func toggleMarkUp() {
         guard still == nil else {
@@ -1068,6 +1072,7 @@ struct LiveSurfaceScreen: View {
     /// The bot gets the whole surface with the box on it, also when only a part showed.
     private func comment(on region: LinkAnnotation.Region, of still: LiveStill) {
         let region = AnnotationNotes.region(region, onPart: still.part)
+        guard let attachment else { return }
         commented = false
         commenting = AnnotationRequest(sourceAttachmentID: attachment.id, sourceFilename: title, region: region,
                                        markedPNG: AnnotationNotes.markedPNG(still.whole, region: region))
@@ -1102,6 +1107,10 @@ struct LiveSurfaceScreen: View {
                     HStack {
                         Button("Done", action: close)
                         Spacer()
+                        if let partSwitch, still == nil {
+                            partSwitch.background(.regularMaterial, in: .capsule)
+                            Spacer()
+                        }
                         buttons.labelStyle(.iconOnly)
                     }
                     .buttonStyle(.glass).padding(.horizontal, 12)
@@ -1113,6 +1122,8 @@ struct LiveSurfaceScreen: View {
             .statusBarHidden(fullScreen)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done", action: close) }
+                // Nothing but Mark Up while something is being marked.
+                if let partSwitch, still == nil { ToolbarItem(placement: .principal) { partSwitch } }
                 ToolbarItemGroup(placement: .primaryAction) { buttons }
             }
         }
@@ -1123,7 +1134,7 @@ struct LiveSurfaceScreen: View {
         }
         .tvConnectionAlert(isPresented: $connectingTV)
         .sheet(isPresented: Binding(get: { signInForm != nil }, set: { if !$0 { signInForm = nil } })) {
-            if let form = signInForm {
+            if let form = signInForm, let thread, let attachment {
                 BrowserSignInSheet(form: form) { entry in
                     try await chats.fillSignIn(entry.fill(form, conversationID: thread.conversationID, attachmentID: attachment.id))
                 }
@@ -1160,6 +1171,7 @@ struct LiveSurfaceScreen: View {
 
     /// Asks the Hub, once, for the sign-in fields of the page shown.
     private func findSignIn() {
+        guard let thread, let attachment else { return }
         findingSignIn = true
         Task {
             defer { findingSignIn = false }
@@ -1171,11 +1183,14 @@ struct LiveSurfaceScreen: View {
     private func follow() async {
         feed.onFirstPicture = { showing = true }
         do {
-            let channel = try await chats.openSurface(attachment, in: thread)
+            let channel: LinkChannel
+            if let attachment, let thread { channel = try await chats.openSurface(attachment, in: thread) }
+            else if let computer { channel = try await chats.openSurface(computer: computer.id) }
+            else { throw LinkError("The computer is no longer on the Hub.") }
             self.channel = channel
             defer { channel.cancel() }
             // A noodlet with no keys still gets the View button's menu.
-            if attachment.liveKind == .noodlet {
+            if attachment?.liveKind == .noodlet {
                 hardware.attach(Gamepad(), onKey: hold)
                 gameMenu.follow(hardware: hardware, menu: { noodletMenu }, close: close)
             }
@@ -1208,6 +1223,9 @@ extension LinkAttachment {
     }
 
     var isLive: Bool { liveKind != nil }
+
+    /// The computer a link points at.
+    var computerID: UUID? { liveKind == .computer ? url?.host.flatMap { UUID(uuidString: $0) } : nil }
 
     /// A web page a bot shared, shown as the card a link in a message gets rather than as its bookmark file.
     var webLink: URL? { url.flatMap { LinkPreview.isPublicWeb($0) ? $0 : nil } }
