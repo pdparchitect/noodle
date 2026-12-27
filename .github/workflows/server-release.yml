@@ -33,13 +33,34 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Noodle's agent for macOS computers, which Noodle Server Computer on arm64 puts in the macOS it installs.
+  # TODO: Sign it with the Developer ID the macos job uses, so macOS keeps letting it on the local network after an update.
+  macos-agent:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: swiftc -O -target arm64-apple-macos26 -o noodle-agent Computer/Resources/macOS/guest/NoodleAgent.swift
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: server-macos-agent
+          path: noodle-agent
+          if-no-files-found: error
+          retention-days: 7
+
   build:
+    needs: macos-agent
     strategy:
       matrix:
         runner: [ubuntu-24.04-arm, ubuntu-24.04]
     runs-on: ${{ matrix.runner }}
-    # Noodle Server Computer's runtime is built from source.
-    timeout-minutes: 90
+    # Noodle Server Computer's runtime is built from source, and on Arm reims-vgpu's QEMU for macOS with it.
+    timeout-minutes: 180
     # The toolchain image Noodle Push builds with.
     container: swift:6.4.1-noble@sha256:19cbe56bdaec1918f7cf5fdeba42b9bd55bdd8a6149c9990d0e0e3a89a127d63
     steps:
@@ -62,7 +83,28 @@ jobs:
       - name: Install what Noodle Server Computer's runtime is built with
         run: apt-get install -y --no-install-recommends curl xz-utils bzip2 python3 python3-venv ninja-build flex bison pkg-config autoconf automake libtool patchelf libglib2.0-dev libpixman-1-dev libslirp-dev libfdt-dev zlib1g-dev libjson-glib-dev libtasn1-6-dev uuid-dev acpica-tools gawk
 
+      # What reims-vgpu, for macOS computers, is built with: the packages its scripts/install-ctl.sh lists for Ubuntu,
+      # and rustup for the Rust toolchain it pins.
+      - name: Install what macOS's runtime is built with
+        if: matrix.runner == 'ubuntu-24.04-arm'
+        run: |
+          apt-get install -y --no-install-recommends unzip python3-venv ninja-build flex bison bzip2 cmake binutils clang \
+            zlib1g-dev libfdt-dev libpipewire-0.3-dev libpulse-dev libasound2-dev libusb-1.0-0-dev libspice-server-dev \
+            libgnutls28-dev libzstd-dev libvulkan1 libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev \
+            libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libwayland-bin libdecor-0-dev libegl-dev libgl-dev libdrm-dev \
+            libgbm-dev libdbus-1-dev libudev-dev
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/download-artifact@v7
+        if: matrix.runner == 'ubuntu-24.04-arm'
+        with:
+          name: server-macos-agent
+          path: .build/macos-agent
+
       - name: Build and pack Noodle Server Computer
+        env:
+          NOODLE_MACOS_AGENT: ${{ github.workspace }}/.build/macos-agent/noodle-agent
         run: bash scripts/package-server-computer-release.sh
 
       - uses: actions/upload-artifact@v6

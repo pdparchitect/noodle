@@ -1,7 +1,9 @@
 #!/bin/bash
 # Builds Noodle Server Computer, ncomputerd and its clients, for this machine's processor at Noodle Server's version,
 # and packs it as dist/server-VERSION/Noodle-Server-Computer-linux-ARCH.tar.gz and its checksum, beside Noodle Server's.
-# Packs on Debian or Ubuntu, as CI does, which says where each bundled library's licence is.
+# Packs on Debian or Ubuntu, as CI does, which says where each bundled library's licence is. On arm64,
+# NOODLE_MACOS_AGENT names Noodle's agent for macOS, which only a Mac builds (swiftc -O -o noodle-agent
+# Computer/Resources/macOS/guest/NoodleAgent.swift), for macOS computers on Apple silicon Macs running Linux.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 version="$(tr -d '[:space:]' < "$root/Server/VERSION")"
@@ -52,9 +54,17 @@ for library in $(paths "${programs[@]/#/$computer/}"); do
     cp -L "/usr/share/doc/$package/copyright" "$computer/licenses/$package.txt"
 done
 install -m 644 "$root/Computer/Resources/Windows/guest/"* "$computer/windows-guest/"
+if [[ "$arch" == arm64 ]]; then
+    agent="${NOODLE_MACOS_AGENT:?Set NOODLE_MACOS_AGENT to the agent for macOS, built on a Mac.}"
+    # A 64-bit Mach-O program for arm64: its magic, then CPU_TYPE_ARM64, little-endian.
+    [[ "$(head -c 8 "$agent" | od -An -tx1 | tr -d ' \n')" == cffaedfe0c000001 ]] || { echo "$agent is not an arm64 macOS program." >&2; exit 1; }
+    mkdir -p "$computer/macos-guest"
+    install -m 755 "$agent" "$computer/macos-guest/noodle-agent"
+    install -m 644 "$root/Computer/Resources/macOS/guest/setup.sh" "$root/Computer/Resources/macOS/guest/org.noodle.agent.plist" "$computer/macos-guest/"
+fi
 install -m 644 "$root/Server/Computer/ncomputerd.service" "$root/Server/Computer/ncomputerd.yaml" \
     "$root/Server/Computer/NOTICE.md" "$root/Server/README.md" "$computer/"
-# What computers run on: QEMU, swtpm, the firmware, and on Arm Cloud Hypervisor. Linux computers boot Noodle Computer's
+# What computers run on: QEMU, swtpm, the firmware, and on Arm Cloud Hypervisor and what macOS runs on. Linux computers boot Noodle Computer's
 # own kernel, pinned in ncomputerd; there is one for arm64 only.
 "$root/Server/Computer/Runtime/build-runtime.sh" "$computer/runtime" "$root/.build/server-computer-runtime"
 if [[ "$arch" == arm64 ]]; then
@@ -71,12 +81,14 @@ tar -C "$stage" --owner=0 --group=0 --numeric-owner -czf "$out/$computer_archive
 echo "Packed $out/$computer_archive"
 
 # The source of everything it carries that others wrote, beside it, as QEMU's GPL and the LGPL of libraries such as
-# glib ask: the QEMU release its runtime is built from, and each library's Ubuntu source package. What the runtime
+# glib ask: the QEMU release its runtime is built from, reims-vgpu's for macOS, and each library's Ubuntu source package. What the runtime
 # builds from a pinned tag, and Cloud Hypervisor's own release, are named in Server/Computer/Runtime.
 sources="$stage/ncomputerd-sources"
 mkdir -p "$sources"
 cp "$root"/.build/server-computer-runtime/qemu-*.tar.xz "$sources/"
-for library in "$computer"/lib/* "$computer"/runtime/lib/*; do
+# reims-vgpu's QEMU, for macOS, from its pinned commit with the patch it is built with.
+[[ "$arch" != arm64 ]] || cp "$root"/.build/server-computer-runtime/reims-vgpu-*.{tar.xz,patch} "$sources/"
+for library in "$computer"/lib/* "$computer"/runtime/lib/* "$computer"/runtime/macos/lib/*; do
     [[ -e "$library" ]] || continue
     # What no package owns, as libtpms the runtime builds, has its source named in Server/Computer/Runtime.
     package="$(dpkg-query -S "*/$(basename "$library")" 2>/dev/null | sed -n '1s/:.*//p' || true)"

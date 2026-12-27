@@ -1,0 +1,13 @@
+diff --git a/crates/reims-vgpu-window/src/native/linux/x11_dnd/source.rs b/crates/reims-vgpu-window/src/native/linux/x11_dnd/source.rs
+index 73edcc631..166eec925 100644
+--- a/crates/reims-vgpu-window/src/native/linux/x11_dnd/source.rs
++++ b/crates/reims-vgpu-window/src/native/linux/x11_dnd/source.rs
+@@ -653,7 +653,7 @@ impl Drag {
+         let mut keys: [c_char; 32] = [0; 32];
+         // SAFETY: the drag's connection, and 32 bytes to write, a bit a key.
+         unsafe { (self.xlib.query_keymap)(self.display, &mut keys) };
+-        let bits = keys[usize::from(self.escape / 8)].cast_unsigned();
++        let bits = keys[usize::from(self.escape / 8)] as u8;
+         self.escape != 0 && bits & (1 << (self.escape % 8)) != 0
+     }
+ 

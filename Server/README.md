@@ -508,8 +508,9 @@ Noodle Server Computer is a download of its own, for Linux on
 or [x86_64](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Computer-linux-x86_64.tar.gz),
 released with Noodle Server. It runs computers for the people on your server: they make their own
 from Noodle and give them to their bots, as with Noodle Computer on a Mac. Windows computers
-need a machine with KVM, on either processor, and Linux computers need an Arm machine with KVM for
-now. It also runs the computers you add, such as one you reach over SSH.
+need a machine with KVM, on either processor, Linux computers need an Arm machine with KVM for
+now, and macOS computers need an Apple silicon Mac running Linux. It also runs the computers you
+add, such as one you reach over SSH.
 
 It brings what its computers run on. These steps are for Ubuntu 24.04; elsewhere, install the same
 packages. Install the few things it uses from the system:
@@ -554,6 +555,25 @@ plans:
       limit: 2
       types: [windows, shell]
 ```
+
+### macOS computers
+
+On an Apple silicon Mac running [Asahi Linux](https://asahilinux.org), the arm64 download also runs
+macOS computers. The Mac needs Asahi's graphics driver for Vulkan, which Asahi Linux installs, and
+either Linux 7.3 or later or, on an older kernel, this added to the kernel's command line, so a
+computer's screen fits in the memory it shares with the Mac's graphics:
+
+```
+udmabuf.size_limit_mb=2048
+```
+
+The first macOS computer anyone makes downloads macOS from Apple, about 26 GB, and sets it up by
+itself, which takes about ten minutes more; nobody needs to be at a screen. Each one after it is
+ready in about a minute. A macOS computer has 4 processors, 6 GB of memory and a 96 GB disk, and
+only the disk's size cannot change. Two can run at once, as Apple's licence lets one Mac run two
+copies of macOS besides its own; a third cannot start until one of them stops. macOS does not update
+itself in them: a newer release of Noodle Server Computer brings newer macOS for the computers made
+after it.
 
 ### Watching a computer
 

@@ -37,8 +37,11 @@ lack, in `lib/`, with each one's licence in `licenses/`. It also carries what co
 each licence in `runtime/licenses/`: QEMU (GPL version 2, https://www.qemu.org), swtpm and libtpms (BSD 3-Clause,
 https://github.com/stefanberger), edk2's firmware (BSD-2-Clause-Patent, https://github.com/tianocore/edk2), on Arm
 its ArmVirtQemu with our framebuffer patch and on x86_64 the OVMF in QEMU's release, on Arm Cloud Hypervisor (Apache
-2.0 and BSD 3-Clause, https://www.cloudhypervisor.org), and the libraries they link. The source of each, the QEMU
-release and every library's Ubuntu source package, is published with every release beside the download, as
+2.0 and BSD 3-Clause, https://www.cloudhypervisor.org), on arm64, in `runtime/macos/`, reims-vgpu's QEMU and
+reims-ctl (GPL version 2 or later, or LGPL version 3 or later, https://github.com/steelbrain/reims-vgpu) and
+Ambrosia's firmware (https://github.com/steelbrain/ambrosia) for macOS computers, and the libraries they link. The source of each, the QEMU
+release, reims-vgpu at the commit it is built from with the patch it is built with, and every library's Ubuntu
+source package, is published with every release beside the download, as
 `Noodle-Server-Computer-linux-ARCH-sources.tar.gz`; what is built from a pinned tag is named in
 `Runtime/build-runtime.sh` and `Firmware/build-firmware.sh`.
 
