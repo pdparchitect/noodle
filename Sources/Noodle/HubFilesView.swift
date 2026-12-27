@@ -1,69 +1,10 @@
 import AppKit
 import HubLink
-import NoodleHubClient
-import NoodleRuntimeSettings
+import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// One of the person's computers on a Hub, for the windows that show its files and its terminal.
-struct HubComputerPlace: Codable, Hashable {
-    /// The joined Hub's folder, which names it on this Mac.
-    let hub: String
-    let computer: UUID
-
-    @MainActor init(_ computer: UUID, on mirror: HubMirror) {
-        hub = mirror.pairing.directory.path
-        self.computer = computer
-    }
-}
-
-/// The Files and Terminal windows of the computers a Hub keeps for the person, one of each per computer.
-struct HubComputerWindows: Scene {
-    static let filesID = "hub-computer-files", terminalID = "hub-computer-terminal"
-    let store: NoodleStore
-
-    var body: some Scene {
-        WindowGroup("Files", id: Self.filesID, for: HubComputerPlace.self) { $place in
-            HubComputerWindow(place: place) { mirror, computer in HubFilesView(files: mirror.files(of: computer)) }
-                .environment(store)
-                .frame(minWidth: 460, minHeight: 320)
-        }
-        .defaultSize(width: 720, height: 520)
-        .restorationBehavior(.disabled)
-        .windowResizability(.contentMinSize)
-        // Opened from a computer's menu in Settings.
-        .commandsRemoved()
-
-        WindowGroup("Terminal", id: Self.terminalID, for: HubComputerPlace.self) { $place in
-            HubComputerWindow(place: place) { mirror, computer in HubTerminalWindow { mirror.terminal(on: computer) } }
-                .environment(store)
-                .frame(minWidth: 420, minHeight: 260)
-        }
-        .defaultSize(width: 820, height: 520)
-        .restorationBehavior(.disabled)
-        .windowResizability(.contentMinSize)
-        .commandsRemoved()
-    }
-}
-
-/// A computer's window, named after it, while its Hub is joined.
-private struct HubComputerWindow<Content: View>: View {
-    @Environment(NoodleStore.self) private var store
-    let place: HubComputerPlace?
-    @ViewBuilder let content: (HubMirror, UUID) -> Content
-
-    var body: some View {
-        if let place, let mirror = store.hubMirrors.first(where: { $0.pairing.directory.path == place.hub }) {
-            content(mirror, place.computer)
-                .navigationTitle(mirror.computers.first { $0.id == place.computer }?.name ?? "Computer")
-        } else {
-            Text("Join that Noodle Hub again to open this.").foregroundStyle(.secondary).padding()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-}
-
-/// Where a Files window has been, what is chosen in it and what it leaves out.
+/// Where a computer's Files have been, what is chosen in them and what they leave out.
 @MainActor @Observable final class HubFilesModel {
     let files: HubComputerFiles
     var selection: Set<String> = []
@@ -124,18 +65,18 @@ private struct HubComputerWindow<Content: View>: View {
 struct HubFilesView: View {
     private enum Naming: Equatable { case folder, rename(LinkComputerFile) }
 
-    @State private var model: HubFilesModel
+    @Bindable var model: HubFilesModel
     @State private var naming: Naming?
     @State private var name = ""
     @State private var deleting: [LinkComputerFile] = []
-
-    init(files: HubComputerFiles) { _model = State(initialValue: HubFilesModel(files: files)) }
 
     private var files: HubComputerFiles { model.files }
     private var isBusy: Bool { files.transfer != nil }
 
     var body: some View {
         VStack(spacing: 0) {
+            toolbar
+            Divider()
             table
                 .overlay { notice }
                 .dropDestination(for: URL.self) { urls, _ in
@@ -146,10 +87,7 @@ struct HubFilesView: View {
                 }
             if let transfer = files.transfer { progress(transfer) }
         }
-        .navigationSubtitle(files.isLoaded ? files.path : "")
-        .toolbar { toolbar }
         .task { if !files.isLoaded { await model.go(to: "~") } }
-        .onDisappear { files.cancelTransfer() }
         .alert("File operation failed", isPresented: Binding(get: { files.isLoaded && files.problem != nil }, set: { if !$0 { files.problem = nil } })) {
             Button("OK") { files.problem = nil }
         } message: { Text(files.problem ?? "") }
@@ -185,6 +123,7 @@ struct HubFilesView: View {
             }
             .width(min: 70, ideal: 85, max: 120)
         }
+        .scrollContentBackground(.hidden)
         .contextMenu(forSelectionType: String.self) { actions(for: $0) } primaryAction: { names in
             if let folder = model.files(named: names).first, folder.isFolder { go(files.path(of: folder.name)) }
         }
@@ -226,25 +165,19 @@ struct HubFilesView: View {
         }
     }
 
-    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .navigation) {
-            ControlGroup {
-                Button { Task { await model.goBack() } } label: { Label("Back", systemImage: "chevron.left") }
-                    .disabled(model.history.isEmpty).keyboardShortcut("[").help("Back (⌘[)")
-                Button { Task { await model.goForward() } } label: { Label("Forward", systemImage: "chevron.right") }
-                    .disabled(model.forwardHistory.isEmpty).keyboardShortcut("]").help("Forward (⌘])")
-            }
-            .controlGroupStyle(.navigation)
-            .labelStyle(.iconOnly)
-        }
-        ToolbarItem(placement: .navigation) {
+    private var toolbar: some View {
+        HStack(spacing: 10) {
+            Button { Task { await model.goBack() } } label: { Label("Back", systemImage: "chevron.left") }
+                .disabled(model.history.isEmpty).keyboardShortcut("[").help("Back (⌘[)")
+            Button { Task { await model.goForward() } } label: { Label("Forward", systemImage: "chevron.right") }
+                .disabled(model.forwardHistory.isEmpty).keyboardShortcut("]").help("Forward (⌘])")
             Button { if let parent = HubComputerFiles.parent(of: files.path) { go(parent) } } label: {
                 Label("Enclosing Folder", systemImage: "chevron.up")
             }
-            .labelStyle(.iconOnly).disabled(!files.isLoaded || files.isAtTop)
-            .keyboardShortcut(.upArrow).help("Enclosing Folder (⌘↑)")
-        }
-        ToolbarItem(placement: .primaryAction) {
+            .disabled(!files.isLoaded || files.isAtTop).keyboardShortcut(.upArrow).help("Enclosing Folder (⌘↑)")
+            Text(files.isLoaded ? files.path : "").font(.callout).foregroundStyle(.secondary)
+                .lineLimit(1).truncationMode(.head).textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
             Menu {
                 actions(for: model.selection)
                 Divider()
@@ -253,9 +186,12 @@ struct HubFilesView: View {
                 Divider()
                 Button("Refresh") { Task { await files.refresh() } }.keyboardShortcut("r")
                 Toggle("Show Hidden Files", isOn: $model.showsHidden)
-            } label: { Label("File Actions", systemImage: "ellipsis") }
-                .menuIndicator(.hidden).help("File Actions").disabled(!files.isLoaded)
+            } label: { Label("File Actions", systemImage: "ellipsis.circle") }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("File Actions").disabled(!files.isLoaded)
         }
+        .buttonStyle(.borderless)
+        .labelStyle(.iconOnly)
+        .padding(.horizontal, 12).padding(.vertical, 8)
     }
 
     @ViewBuilder private func actions(for names: Set<String>) -> some View {
@@ -294,15 +230,21 @@ struct HubFilesView: View {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.prompt = "Upload"
-        guard await panel.begin() == .OK else { return }
+        guard await Self.run(panel) else { return }
         await model.upload(panel.urls)
     }
 
     private func chooseDownload(_ file: LinkComputerFile) async {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = file.name
-        guard await panel.begin() == .OK, let destination = panel.url else { return }
+        guard await Self.run(panel), let destination = panel.url else { return }
         await model.download(file, to: destination)
+    }
+
+    /// Over the computer's panel, which floats above other windows and would cover one that stands alone.
+    private static func run(_ panel: NSSavePanel) async -> Bool {
+        if let window = NSApp.keyWindow { return await panel.beginSheetModal(for: window) == .OK }
+        return await panel.begin() == .OK
     }
 
     private static func icon(_ file: LinkComputerFile) -> NSImage {

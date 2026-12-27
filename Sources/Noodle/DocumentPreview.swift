@@ -124,33 +124,50 @@ private final class ReadableTextView: NSTextView {
     }
 }
 
-/// Preview | Source, in the document window's header.
-final class DocumentModeControl: NSSegmentedControl {
-    private let model: DocumentPreviewModel
-
-    init(model: DocumentPreviewModel) {
-        self.model = model
+/// A switch between what a window in a preview's frame shows, in its header.
+class PreviewHeaderSwitch: NSSegmentedControl {
+    init(labels: [String], selected: Int) {
         super.init(frame: .zero)
-        segmentCount = 2
-        setLabel("Preview", forSegment: 0)
-        setLabel("Source", forSegment: 1)
+        setLabels(labels)
         trackingMode = .selectOne
         controlSize = .small
         // Grey, as everything in a preview's header is, rather than the accent.
         selectedSegmentBezelColor = NSColor.white.withAlphaComponent(0.2)
-        selectedSegment = model.showsSource ? 1 : 0
+        selectedSegment = selected
         setAccessibilityLabel("Show")
         target = self; action = #selector(changed)
     }
 
     required init?(coder: NSCoder) { nil }
 
-    func show(source: Bool) {
-        selectedSegment = source ? 1 : 0
-        changed()
+    func setLabels(_ labels: [String]) {
+        segmentCount = labels.count
+        for (segment, label) in labels.enumerated() { setLabel(label, forSegment: segment) }
     }
 
-    @objc private func changed() { model.showsSource = selectedSegment == 1 }
+    @objc private func changed() { choose(selectedSegment) }
+
+    /// Shows what the person chose.
+    func choose(_ segment: Int) {}
+}
+
+/// Preview | Source, in the document window's header.
+final class DocumentModeControl: PreviewHeaderSwitch {
+    private let model: DocumentPreviewModel
+
+    init(model: DocumentPreviewModel) {
+        self.model = model
+        super.init(labels: ["Preview", "Source"], selected: model.showsSource ? 1 : 0)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func show(source: Bool) {
+        selectedSegment = source ? 1 : 0
+        choose(selectedSegment)
+    }
+
+    override func choose(_ segment: Int) { model.showsSource = segment == 1 }
 }
 
 /// The selected text of the key window, as Copy puts it on the pasteboard, which is then put back as it was; nil

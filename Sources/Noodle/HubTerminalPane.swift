@@ -109,38 +109,26 @@ private struct HubTerminalSurface: NSViewRepresentable {
     func updateNSView(_ view: HubTerminalView, context: Context) {}
 }
 
-/// A Hub computer's terminal. Closing its window ends the shell.
-struct HubTerminalWindow: View {
-    let makeShell: () -> HubComputerTerminal
-    @State private var session: HubTerminalSession?
+/// A Hub computer's terminal, in its panel, which keeps the session and ends it.
+struct HubTerminalPane: View {
+    let session: HubTerminalSession
 
     var body: some View {
         VStack(spacing: 0) {
-            if let session {
-                HubTerminalSurface(view: session.view).padding(12)
-                    .overlay { if session.shell.state == .opening { ProgressView() } }
-                if case .ended(let reason) = session.shell.state {
-                    Divider()
-                    HStack(spacing: 12) {
-                        Text(reason ?? "The shell ended.").foregroundStyle(.secondary).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Button("Open Again") { session.openAgain() }
-                    }
-                    .padding(12)
+            HubTerminalSurface(view: session.view).padding(12)
+                .overlay { if session.shell.state == .opening { ProgressView() } }
+            if case .ended(let reason) = session.shell.state {
+                Divider()
+                HStack(spacing: 12) {
+                    Text(reason ?? "The shell ended.").foregroundStyle(.secondary).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("Open Again") { session.openAgain() }
                 }
+                .padding(12)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.black)
-        .preferredColorScheme(.dark)
-        .onAppear {
-            guard session == nil else { return }
-            session = HubTerminalSession(makeShell)
-        }
-        .task(id: session.map { ObjectIdentifier($0) }) { session?.begin() }
-        .onDisappear {
-            session?.close()
-            session = nil
-        }
+        .task { session.begin() }
     }
 }
