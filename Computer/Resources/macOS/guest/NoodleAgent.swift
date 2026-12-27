@@ -312,11 +312,12 @@ final class Session: @unchecked Sendable {
     private func startTerminal(done: @escaping () -> Void) throws {
         var size = winsize(ws_row: UInt16(rows), ws_col: UInt16(cols), ws_xpixel: 0, ws_ypixel: 0)
         // Everything the child needs is made before the fork: between fork and exec it only calls chdir, execve and _exit.
-        let arguments = ["/bin/zsh", "-l", "-c", command].map { strdup($0) } + [nil]
+        let words = ["/bin/zsh", "-l", "-c", command]
+        let arguments: [UnsafeMutablePointer<CChar>?] = words.map { strdup($0) } + [nil]
         var environment = ProcessInfo.processInfo.environment
         environment["TERM"] = "xterm-256color"
         environment["LANG"] = environment["LANG"] ?? "en_US.UTF-8"
-        let variables = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        let variables: [UnsafeMutablePointer<CChar>?] = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
         let directory = strdup(cwd)
         defer { (arguments + variables).forEach { free($0) }; free(directory) }
         var master: Int32 = -1
