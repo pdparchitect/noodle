@@ -7,8 +7,8 @@ import sys
 import uuid
 
 runtime, *images = sys.argv[1:]
-source = Path(__file__).resolve().parents[2] / 'Sources/ComputerEngine/GuestFiles.swift'
-match = re.search(r'let output = try await run\(arguments: \["/bin/sh", "-c", #"""\n(.*?)\n\s*"""#', source.read_text(), re.S)
+source = Path(__file__).resolve().parents[2] / 'Core/Sources/ComputerService/SFTPClient.swift'
+match = re.search(r'installScript = #"""\n(.*?)\n\s*"""#', source.read_text(), re.S)
 assert match, 'Production file helper installer was not found'
 installer = match.group(1)
 fixture = r'''
