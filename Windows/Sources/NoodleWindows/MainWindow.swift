@@ -1193,6 +1193,10 @@ private final class ConversationItem: NavigationViewItem {
 enum Xaml {
     static func load(_ markup: String) -> Any { try! XamlReader.load(markup)! }
 
+    /// Markup around words a bot or a person wrote: nil when WinUI refuses it, for the caller to show the words plainly.
+    /// One message must never end the app, least of all the newest, which opens as Noodle starts.
+    static func words<Element>(_ markup: String) -> Element? { (try? XamlReader.load(markup)) as? Element }
+
     /// Stretch the viewport, then cap just its first column. A MaxWidth on the content itself
     /// centers narrow pages in a wide ScrollViewer and moves their left edge as the page changes.
     static func page(_ contents: String = "", spacing: Int = 8) -> ScrollViewer {

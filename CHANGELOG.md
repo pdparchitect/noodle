@@ -40,6 +40,7 @@ All notable changes to Noodle are documented here, following
 - A picture from a bot on a Hub that showed only a grey placeholder shows in its message as soon as you open it, without scrolling away and back.
 - An Apple Intelligence bot told of a new message that finishes without checking Messenger is asked once to check, so your message is less likely to go unanswered.
 - On Windows, the sidebar no longer empties and shows the welcome page for a moment when this PC’s bots’ files are being changed, such as while Decline All declines several calls: it keeps what it showed and reads them again shortly after.
+- On Windows, a rare character that text can’t show (U+FFFF or U+FFFE) in a bot’s table, a bot’s or file’s name or a voice message no longer closes Noodle, which could then close again each time it opened. Noodle leaves the character out.
 
 ## [0.113.0] - 2026-12-26
 

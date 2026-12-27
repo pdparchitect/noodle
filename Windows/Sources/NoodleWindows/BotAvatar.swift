@@ -9,10 +9,10 @@ enum BotAvatar {
         switch picture {
         case .bot(let id, let symbol, let colour, let image):
             if let image, let file = imageFile(image, for: id) {
-                return Xaml.load("""
+                return Xaml.words("""
                 <PersonPicture xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                               Width="\(size)" Height="\(size)" DisplayName="\(escaped(name))" ProfilePicture="\(escaped(file.absoluteString))"/>
-                """) as! FrameworkElement
+                               Width="\(size)" Height="\(size)" DisplayName="\(MessageText.escaped(name))" ProfilePicture="\(MessageText.escaped(file.absoluteString))"/>
+                """) ?? badge(glyph: glyph(symbol), colour: colour, size: size)
             }
             return badge(glyph: glyph(symbol), colour: colour, size: size)
         case .group(let id):
@@ -47,10 +47,10 @@ enum BotAvatar {
     }
 
     private static func initials(_ name: String, size: Double) -> FrameworkElement {
-        Xaml.load("""
+        Xaml.words("""
         <PersonPicture xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                       Width="\(size)" Height="\(size)" DisplayName="\(escaped(name))"/>
-        """) as! FrameworkElement
+                       Width="\(size)" Height="\(size)" DisplayName="\(MessageText.escaped(name))"/>
+        """) ?? PersonPicture()
     }
 
     /// The Mac's IconPalette: SwiftUI's blue and cyan, purple and pink, orange and yellow, mint and teal, indigo and
@@ -96,15 +96,5 @@ enum BotAvatar {
         } catch {
             return nil
         }
-    }
-
-    /// Text for an attribute: XML's own escapes, and a leading brace marked as text rather than a markup extension,
-    /// so a bot named `{Binding}` is shown by its name.
-    static func escaped(_ text: String) -> String {
-        // XML has no way to write most control characters, and a name has no use for them.
-        let text = String(String.UnicodeScalarView(text.unicodeScalars.filter { $0.value >= 0x20 }))
-        let escaped = text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;")
-            .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
-        return escaped.hasPrefix("{") ? "{}" + escaped : escaped
     }
 }

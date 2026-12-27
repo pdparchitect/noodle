@@ -11,7 +11,7 @@ enum MessageText {
     static func element(_ body: String, mentions: [ShownMention] = [],
                         open: (@MainActor (ShownMention, FrameworkElement) -> Void)? = nil) -> FrameworkElement {
         var found: [ShownMention] = []
-        if let element = (try? XamlReader.load(markup(body, mentions: mentions, found: &found))) as? FrameworkElement {
+        if let element: FrameworkElement = Xaml.words(markup(body, mentions: mentions, found: &found)) {
             if let open {
                 for (index, mention) in found.enumerated() {
                     // The words held strongly: a weak reference to their Swift wrapper is gone once this returns.
@@ -22,7 +22,11 @@ enum MessageText {
             }
             return element
         }
-        // Markup WinUI would not read: the words as written, rather than a crash.
+        return plain(body)
+    }
+
+    /// Words as written, for markup WinUI would not read.
+    static func plain(_ body: String) -> FrameworkElement {
         let text = TextBlock()
         text.text = body
         text.textWrapping = .wrap
@@ -141,10 +145,13 @@ enum MessageText {
         return #"<Run\#(font) Text="\#(escaped(text))"/>"#
     }
 
-    /// Text for an attribute: XML's own escapes, and a leading brace marked as text rather than a markup extension.
+    /// Text for an attribute: XML's own escapes, and a leading brace marked as text rather than a markup extension, so a
+    /// bot named `{Binding}` is shown by its name.
     static func escaped(_ text: String) -> String {
-        // XML has no way to write most control characters, and a message has no use for them.
-        let text = String(String.UnicodeScalarView(text.unicodeScalars.filter { $0.value >= 0x20 || $0 == "\t" }))
+        // XML has no way to write most control characters, U+FFFE or U+FFFF, and the parser refuses markup that holds one.
+        let text = String(String.UnicodeScalarView(text.unicodeScalars.filter {
+            ($0.value >= 0x20 && $0.value != 0xFFFE && $0.value != 0xFFFF) || $0 == "\t"
+        }))
         let escaped = text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;")
             .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
             .replacingOccurrences(of: "\t", with: "&#9;")
