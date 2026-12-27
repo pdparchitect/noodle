@@ -28,7 +28,12 @@ import XCTest
 
     func testAPersonTypesInTheirShellOverAStream() async throws {
         var fds: [Int32] = [0, 0]
-        XCTAssertEqual(socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0, &fds), 0)
+        #if canImport(Darwin)
+        let kind = SOCK_STREAM
+        #else
+        let kind = Int32(SOCK_STREAM.rawValue)
+        #endif
+        XCTAssertEqual(socketpair(AF_UNIX, kind, 0, &fds), 0)
         let companion = SurfaceSocket(fd: fds[0]), viewer = SurfaceSocket(fd: fds[1])
         let shell = Echo()
         shell.replay.append(Data("$ ".utf8))

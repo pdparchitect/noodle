@@ -24,6 +24,10 @@ class QUICPackagingTests(unittest.TestCase):
                 (root / product / 'VERSION').write_text('1.2.3\n')
             for name in ['noodled.yaml', 'noodled.service', 'README.md']:
                 (root / 'Server' / name).write_text('fixture\n')
+            for library in ['wuffs', 'stb']:
+                licence = root / 'Sources/CPictures' / library / 'LICENSE'
+                licence.parent.mkdir(parents=True)
+                licence.write_text('fixture\n')
             for name in ['noodle', 'noodled', 'noodlectl']:
                 path = binaries / name
                 path.write_text(f'#!/bin/sh\necho "USAGE: {name}"\n')
