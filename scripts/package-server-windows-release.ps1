@@ -26,6 +26,8 @@ try {
     Copy-WindowsRuntime -Folder $folder -Program noodlectl.exe -Architecture $arch
     & "$PSScriptRoot/fetch-msquic-windows.ps1" -Destination $folder -Architecture $arch
     Copy-Item "$root/Shared/HubLink/Sources/CNoodleQUIC/msquic/LICENSE" "$folder/msquic-LICENSE.txt"
+    Copy-Item "$root/Sources/CPictures/wuffs/LICENSE" "$folder/wuffs-LICENSE.txt"
+    Copy-Item "$root/Sources/CPictures/stb/LICENSE" "$folder/stb-LICENSE.txt"
     Copy-Item "$root/Server/noodled.yaml", "$root/Server/README.md" $folder
     $usage = & "$folder/noodled.exe" --help | Out-String
     if ($usage -notmatch 'USAGE: noodled') { throw 'The release binary did not start.' }

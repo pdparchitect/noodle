@@ -1597,8 +1597,13 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// takes the frames the device sends up. Nil on a Hub that takes no calls.
     public var makeCallAudio: (@Sendable (_ peer: any VoiceCallPeering, _ send: @escaping @Sendable (Data) -> Void) throws
                                -> @Sendable (Data) -> Void)?
-    /// Makes a small picture of a conversation's file at most `pixels` on its long side; nil on a Hub that makes none.
-    public var makePreview: (@Sendable (_ file: URL, _ mediaType: String, _ pixels: Int) async -> Data?)?
+    /// Makes a small picture of a conversation's file at most `pixels` on its long side. Every Hub makes them of
+    /// pictures, as `Pictures` redraws them where it runs, off the caller's actor; the Mac's set their own, which also
+    /// show a video's first frame and a PDF's first page.
+    public var makePreview: (@Sendable (_ file: URL, _ mediaType: String, _ pixels: Int) async -> Data?)? = { file, mediaType, pixels in
+        guard mediaType.hasPrefix("image/") else { return nil }
+        return await Task.detached(priority: .utility) { Pictures.preview(at: file, pixels: pixels) }.value
+    }
 
     /// Starts a call with the bot of one of the user's conversations: their own bot, or one shared
     /// with them, who calls it as they talk with it, on its owner's plan. The bot need not be

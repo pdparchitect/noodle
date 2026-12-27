@@ -10,3 +10,10 @@ Except for Enterprise/, which is licensed under the PolyForm Small Business
 License 1.0.0 in Enterprise/LICENSE (see ENTERPRISE.md), and Incubator/, whose tools are each
 licensed under the PolyForm Noncommercial License 1.0.0. See the LICENSE.md and
 NOTICE in each tool's folder.
+
+On Linux and Windows, Noodle redraws pictures with two libraries compiled in, each under the MIT
+License, whose text is beside it in Sources/CPictures:
+- Wuffs, Copyright 2023 The Wuffs Authors (https://github.com/google/wuffs), also available
+  under the Apache License 2.0.
+- stb_image_write, Copyright (c) 2017 Sean Barrett (https://github.com/nothings/stb), also in
+  the public domain.

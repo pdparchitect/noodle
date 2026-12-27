@@ -1,17 +1,17 @@
 import AVFoundation
 import Foundation
 import ImageIO
+import NoodleCore
 import PDFKit
 import UniformTypeIdentifiers
 
-/// Small pictures of conversation files for devices: a picture scaled down, a video's first frame or
-/// a PDF's first page, as JPEG, or PNG where the picture is see-through.
+/// Small pictures of conversation files for devices: a picture scaled down, as every Hub makes it, or, on a Mac, a
+/// video's first frame or a PDF's first page, as JPEG, or PNG where the picture is see-through.
 enum AttachmentPictures {
     static func make(of file: URL, mediaType: String, pixels: Int) async -> Data? {
+        if mediaType.hasPrefix("image/") { return Pictures.preview(at: file, pixels: pixels) }
         let image: CGImage?
-        if mediaType.hasPrefix("image/") {
-            image = picture(file, pixels: pixels)
-        } else if mediaType.hasPrefix("video/") {
+        if mediaType.hasPrefix("video/") {
             image = await frame(file, pixels: pixels)
         } else if mediaType == "application/pdf" {
             image = page(file, pixels: pixels)
@@ -19,14 +19,6 @@ enum AttachmentPictures {
             return nil
         }
         return image.flatMap(encoded)
-    }
-
-    private static func picture(_ file: URL, pixels: Int) -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: pixels,
-        ] as CFDictionary)
     }
 
     private static func frame(_ file: URL, pixels: Int) async -> CGImage? {

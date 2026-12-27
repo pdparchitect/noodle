@@ -123,7 +123,7 @@ let package = Package(
         /// The system's SQLite where the SDK has no module for it: libsqlite3 on Linux, winsqlite3 on Windows.
         /// NoodleCore links whichever it is, since a module map cannot choose by platform.
         .systemLibrary(name: "CSQLite", providers: [.apt(["libsqlite3-dev"])]),
-        .target(name: "NoodleCore", dependencies: [.target(name: "CSQLite", condition: .when(platforms: [.linux, .windows])), .target(name: "CWindowsTrust", condition: .when(platforms: [.windows])), .product(name: "WindowsPOSIX", package: "WindowsPOSIX", condition: .when(platforms: [.windows])), .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows])), .product(name: "ProductIdentity", package: "Product"), .product(name: "BrowserBridge", package: "BrowserProtocol"), .product(name: "AppletBridge", package: "Protocol"), .product(name: "ComputerBridge", package: "Bridge"), .product(name: "NoodleWallpaperCore", package: "Wallpaper"), .product(name: "NoodlePatch", package: "Patch")],
+        .target(name: "NoodleCore", dependencies: [.target(name: "CSQLite", condition: .when(platforms: [.linux, .windows])), .target(name: "CPictures", condition: .when(platforms: [.linux, .windows])), .target(name: "CWindowsTrust", condition: .when(platforms: [.windows])), .product(name: "WindowsPOSIX", package: "WindowsPOSIX", condition: .when(platforms: [.windows])), .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows])), .product(name: "ProductIdentity", package: "Product"), .product(name: "BrowserBridge", package: "BrowserProtocol"), .product(name: "AppletBridge", package: "Protocol"), .product(name: "ComputerBridge", package: "Bridge"), .product(name: "NoodleWallpaperCore", package: "Wallpaper"), .product(name: "NoodlePatch", package: "Patch")],
             swiftSettings: developmentHooks,
             linkerSettings: [.linkedLibrary("sqlite3", .when(platforms: [.linux])), .linkedLibrary("winsqlite3", .when(platforms: [.windows]))]),
         /// Noodle Enterprise: managed preferences from a configuration profile. Source-available under
@@ -140,6 +140,9 @@ let package = Package(
         .target(name: "NoodleToolProbe", dependencies: ["NoodleCore", "NoodleToolConnections"]),
         .executableTarget(name: "NoodleToolProbeCommand", dependencies: ["NoodleCore", "NoodleToolProbe"]),
         .target(name: "NoodleSharing", dependencies: ["NoodleCore", .product(name: "ProductIdentity", package: "Product")]),
+        /// Pictures where there is no ImageIO: Wuffs decodes and stb_image_write encodes, each kept in its own folder with
+        /// its licence and compiled from CPictures.c.
+        .target(name: "CPictures", exclude: ["wuffs", "stb"]),
         .target(name: "CLinuxSandbox"),
         /// Windows's Authenticode check of the harnesses Noodle installs.
         .target(name: "CWindowsTrust", linkerSettings: [
@@ -268,8 +271,8 @@ package.targets += tool("Vision")
 
 // Only the Apple harness and its tests, for CI's macOS 27 job; the app is tested separately.
 if ProcessInfo.processInfo.environment["NOODLE_APPLE_HARNESS_ONLY"] == "1" {
-    // CSQLite and CWindowsTrust stay declared, since NoodleCore names them, though only Linux and Windows build them.
-    let targets: Set<String> = ["CSQLite", "CWindowsTrust", "NoodleCore", "NoodleAppleRuntime", "StableDiffusion", "NoodleAppleAgent",
+    // CSQLite, CWindowsTrust and CPictures stay declared, since NoodleCore names them, though only Linux and Windows build them.
+    let targets: Set<String> = ["CSQLite", "CWindowsTrust", "CPictures", "NoodleCore", "NoodleAppleRuntime", "StableDiffusion", "NoodleAppleAgent",
                                "NoodleMessenger", "NoodleToolScripting", "NoodleCoreTests", "NoodleAppleRuntimeTests"]
     package.targets.removeAll { !targets.contains($0.name) }
     package.products.removeAll { !["NoodleCore", "NoodleMessenger"].contains($0.name) }
@@ -277,7 +280,7 @@ if ProcessInfo.processInfo.environment["NOODLE_APPLE_HARNESS_ONLY"] == "1" {
 
 #if os(Linux) || os(Windows)
 // Only the Hub engine builds on Linux and Windows, with the tests that run there.
-var linux: Set<String> = ["CSQLite", "CWindowsTrust", "NoodleCore", "NoodleToolConnections", "NoodleAgentBridge", "NoodleRuntime", "NoodleHarnessExecution", "CLinuxSandbox", "CWindowsSandbox", "HubCore", "NoodleCorePortableTests", "NoodleToolConnectionsPortableTests", "HubCorePortableTests"]
+var linux: Set<String> = ["CSQLite", "CWindowsTrust", "CPictures", "NoodleCore", "NoodleToolConnections", "NoodleAgentBridge", "NoodleRuntime", "NoodleHarnessExecution", "CLinuxSandbox", "CWindowsSandbox", "HubCore", "NoodleCorePortableTests", "NoodleToolConnectionsPortableTests", "HubCorePortableTests"]
 var linuxProducts: Set<String> = ["NoodleCore", "NoodleToolConnections", "NoodleAgentBridge", "NoodleRuntime", "NoodleHarnessExecution", "HubCore"]
 #if os(Linux)
 // On Linux a Hub lends computers too, from ncomputerd.

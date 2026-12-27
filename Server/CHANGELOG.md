@@ -14,6 +14,10 @@
 - On Linux, live views of computers are encoded with OpenH264 Video Codec provided by Cisco Systems, Inc., which ncomputerd downloads from Cisco the first time someone watches, instead of the openh264 the system installs. `openh264: false` in `ncomputerd.yaml` keeps it from downloading or using it, which turns live views off.
 - Noodle Server finds Claude Code and Codex where they are installed for the whole system each time it starts, so one installed again elsewhere, as by another installer, no longer keeps it from starting. Setup leaves their paths out of the configuration when Noodle Server finds them itself; a path given there is still used as it is.
 
+### Fixed
+
+- Pictures in conversations with your bots show in the Mac app without being downloaded first, as from a Hub on a Mac: Noodle Server now makes their small previews, of PNG, JPEG and GIF pictures, turned upright. Before, they stayed grey placeholders until opened. Setting a bot’s picture from one also works now.
+
 ## [0.16.0] - 2026-12-26
 
 ### Changed

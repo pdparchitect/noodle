@@ -31,6 +31,9 @@ strip "$stage/noodled/noodled"
 install -m 755 "$(dirname "$binary")/noodlectl" "$stage/noodled/noodlectl"
 strip "$stage/noodled/noodlectl"
 install -m 644 "$transport/msquic-LICENSE.txt" "$transport/openssl-LICENSE.txt" "$stage/noodled/"
+# What redraws pictures: Wuffs decodes them and stb_image_write encodes them (Sources/CPictures).
+install -m 644 "$root/Sources/CPictures/wuffs/LICENSE" "$stage/noodled/wuffs-LICENSE.txt"
+install -m 644 "$root/Sources/CPictures/stb/LICENSE" "$stage/noodled/stb-LICENSE.txt"
 install -m 644 "$root/Server/noodled.yaml" "$root/Server/noodled.service" "$root/Server/README.md" "$stage/noodled/"
 
 out="$root/dist/server-$version"

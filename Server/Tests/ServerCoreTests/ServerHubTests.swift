@@ -233,6 +233,101 @@ import XCTest
         XCTAssertTrue(try hub("45").runtime.heartbeatConfiguration.isEnabled, "a later file turns them back on")
     }
 
+    /// A device shows a file's picture from a small copy the server makes, as a Mac's Hub does, rather than downloading
+    /// the whole file; a file with nothing to show has none.
+    func testADeviceGetsASmallPictureOfAFileWithoutDownloadingIt() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodled-\(UUID())")
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        var configuration = try ServerConfiguration(yaml: """
+        name: Test Server
+        data: \(root.appendingPathComponent("Data").path)
+        harnesses:
+          claude-code: /bin/sh
+        plans:
+          Family:
+            harnesses: [claude-code]
+        """)
+        configuration.port = 0
+        #if os(Linux) || os(Windows)
+        let listen = QUICListener.listen(certificates: root.appendingPathComponent("Certificates"))
+        #else
+        let listen = LinkServer.listen
+        #endif
+        let hub = try ServerHub(configuration: configuration, listen: listen)
+        try hub.add("Ada", plan: "Family")
+        try await hub.start()
+        addTeardownBlock { await MainActor.run { hub.stop() } }
+        guard case .listening = hub.link.state else { throw XCTSkip("Could not listen: \(hub.link.state)") }
+        let ada = try XCTUnwrap(hub.access.users.first { $0.name == "Ada" })
+        let device = HubPairing(directory: root.appendingPathComponent("Device"), deviceName: "Mac")
+        await device.join(try hub.link.invite(ada).url().absoluteString)
+        XCTAssertNil(device.error)
+        guard case .bot(let bot) = try await device.request(.createBot(LinkBotDraft(name: "Alfred", provider: "claude-code"))) else {
+            return XCTFail("no bot")
+        }
+
+        // A red picture, 1000 by 500.
+        let red = Data(base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAA+gAAAH0CAIAAAAhSpB6AAAIeklEQVR42u3WMQ0AAAjAsPk3DSY4OJpUwa41BQAAPCcBAAAYdwAA"
+        + "wLgDAIBxBwAAjDsAAGDcAQDAuAMAAMYdAAAw7gAAYNwBAADjDgAAxh0AADDuAACAcQcAAOMOAAAYdwAAwLgDAIBxBwAAjDsAACAB"
+        + "AAAYdwAAwLgDAIBxBwAAjDsAAGDcAQDAuAMAAMYdAAAw7gAAYNwBAADjDgAAxh0AADDuAACAcQcAAOMOAAAYdwAAwLgDAIBxBwAA"
+        + "jDsAAGDcAQDAuAMAAMYdAACMOwAAYNwBAADjDgAAxh0AADDuAACAcQcAAOMOAAAYdwAAMO4AAIBxBwAAjDsAABh3AADAuAMAAMYd"
+        + "AACMOwAAYNwBAADjDgAAxh0AADDuAABg3AEAAOMOAAAYdwAAMO4AAIBxBwAAjDsAABh3AADAuAMAgHEHAACMOwAAYNwBAMC4AwAA"
+        + "xh0AADDuAABg3AEAAOMOAAAYdwAAMO4AAIBxBwAA4w4AABh3AADAuAMAgHEHAACMOwAAYNwBAMC4AwAAxh0AAIw7AABg3AEAAOMO"
+        + "AADGHQAAMO4AAIBxBwAA4w4AABh3AADAuAMAgHEHAACMOwAAGHcAAMC4AwAAxh0AAIw7AABg3AEAAOMOAADGHQAAMO4AAGDcAQAA"
+        + "4w4AABh3AAAw7gAAgHEHAACMOwAAGHcAAMC4AwAAxh0AAIw7AABg3AEAwLgDAADGHQAAMO4AAGDcAQAA4w4AABh3AAAw7gAAgHEH"
+        + "AADjDgAAGHcAAMC4AwCAcQcAAIw7AABg3AEAwLgDAADGHQAAMO4AAGDcAQAA4w4AAMYdAAAw7gAAgHEHAADjDgAAGHcAAMC4AwCA"
+        + "cQcAAIw7AAAYdwAAwLgDAADGHQAAjDsAAGDcAQAA4w4AAMYdAAAw7gAAgHEHAADjDgAAGHcAADDuAACAcQcAAIw7AAAYdwAAwLgD"
+        + "AADGHQAAjDsAAGDcAQDAuAMAAMYdAAAw7gAAYNwBAADjDgAAGHcAADDuAACAcQcAAIw7AAAYdwAAwLgDAIBxBwAAjDsAAGDcAQDA"
+        + "uAMAAMYdAAAw7gAAYNwBAADjDgAAxh0AADDuAACAcQcAAOMOAAAYdwAAwLgDAIBxBwAAjDsAAGDcAQDAuAMAAMYdAACMOwAAYNwB"
+        + "AADjDgAAxh0AADDuAACAcQcAAOMOAAAYdwAAMO4AAIBxBwAAjDsAABh3AADAuAMAAMYdAACMOwAAYNwBAADjDgAAxh0AADDuAABg"
+        + "3AEAAOMOAAAYdwAAMO4AAIBxBwAAjDsAABh3AADAuAMAgHEHAACMOwAAYNwBAMC4AwAAxh0AADDuAABg3AEAAOMOAAAYdwAAMO4A"
+        + "AIBxBwAA4w4AABh3AADAuAMAgHEHAACMOwAAYNwBAMC4AwAAxh0AAIy7BAAAYNwBAADjDgAAxh0AADDuAACAcQcAAOMOAAAYdwAA"
+        + "wLgDAIBxBwAAjDsAABh3AADAuAMAAMYdAACMOwAAYNwBAADjDgAAxh0AADDuAACABAAAYNwBAADjDgAAxh0AADDuAACAcQcAAOMO"
+        + "AAAYdwAAwLgDAIBxBwAAjDsAABh3AADAuAMAAMYdAACMOwAAYNwBAADjDgAAxh0AADDuAACABAAAYNwBAADjDgAAxh0AADDuAACA"
+        + "cQcAAOMOAAAYdwAAwLgDAIBxBwAAjDsAABh3AADAuAMAAMYdAACMOwAAYNwBAADjDgAAxh0AADDuAACAcQcAAOMOAAAYdwAAMO4A"
+        + "AIBxBwAAjDsAABh3AADAuAMAAMYdAACMOwAAYNwBAMC4AwAAxh0AADDuAABg3AEAAOMOAAAYdwAAMO4AAIBxBwAAjDsAABh3AADA"
+        + "uAMAgHEHAACMOwAAYNwBAMC4AwAAxh0AADDuAABg3AEAAOMOAADGHQAAMO4AAIBxBwAA4w4AABh3AADAuAMAgHEHAACMOwAAYNwB"
+        + "AMC4AwAAxh0AAIw7AABg3AEAAOMOAADGHQAAMO4AAIBxBwAA4w4AABh3AAAw7gAAgHEHAACMOwAAGHcAAMC4AwAAxh0AAIw7AABg"
+        + "3AEAAOMOAADGHQAAMO4AAGDcAQAA4w4AABh3AAAw7gAAgHEHAACMOwAAGHcAAMC4AwCAcQcAAIw7AABg3AEAwLgDAADGHQAAMO4A"
+        + "AGDcAQAA4w4AABh3AAAw7gAAgHEHAADjDgAAGHcAAMC4AwCAcQcAAIw7AABg3AEAwLgDAADGHQAAjDsAAGDcAQAA4w4AAMYdAAAw"
+        + "7gAAgHEHAADjDgAAGHcAAMC4AwCAcQcAAIw7AAAYdwAAwLgDAADGHQAAjDsAAGDcAQAA4w4AAMYdAAAw7gAAYNwBAADjDgAAGHcA"
+        + "ADDuAACAcQcAAIw7AAAYdwAAwLgDAADGHQAAjDsAAGDcAQDAuAMAAMYdAAAw7gAAYNwBAADjDgAAGHcAADDuAACAcQcAAOMOAAAY"
+        + "dwAAwLgDAIBxBwAAjDsAAGDcAQDAuAMAAMYdAAAw7gAAYNwBAADjDgAAxh0AADDuAACAcQcAAOMOAAAYdwAAwLgDAIBxBwAAjDsA"
+        + "ABh3AADAuAMAAMYdAACMOwAAYNwBAADjDgAAxh0AADDuAACAcQcAAOMOAAAYdwAAMO4AAIBxBwAAjDsAABh3AADAuAMAAMYdAACM"
+        + "OwAAYNwBAMC4AwAAxh0AADDuAABg3AEAAOMOAAAYdwAAMO4AAIBxBwAAjDsAABh3AADAuAMAgHEHAACMOwAAYNwBAMC4AwAAxh0A"
+        + "ADDuAABg3AEAAOMOAADGHQAAMO4AAIBxBwAA4w4AABh3AADAuAMAgHEHAACMOwAAYNwBAMC4AwAAxh0AAIw7AABg3AEAAOMOAADG"
+        + "HQAAMO4AAIBxBwAA4w4AABh3AAAw7hIAAIBxBwAADiwae/DYRIkxrAAAAABJRU5ErkJggg==")!
+        let picture = LinkAttachment(id: UUID(), filename: "Red.png", mediaType: "image/png", byteCount: red.count)
+        _ = try await device.request(.upload(conversationID: bot.conversationID, attachment: picture, offset: 0, data: red))
+        guard case .picture(let preview?) = try await device.request(
+            .attachmentPreview(conversationID: bot.conversationID, attachmentID: picture.id, pixels: 720)) else {
+            return XCTFail("No preview")
+        }
+        XCTAssertEqual(Self.jpegSize(preview)?.width, 720)
+        XCTAssertEqual(Self.jpegSize(preview)?.height, 360)
+
+        let note = LinkAttachment(id: UUID(), filename: "Note.txt", mediaType: "text/plain", byteCount: 3)
+        _ = try await device.request(.upload(conversationID: bot.conversationID, attachment: note, offset: 0, data: Data("cat".utf8)))
+        let none = try await device.request(.attachmentPreview(conversationID: bot.conversationID, attachmentID: note.id, pixels: 720))
+        XCTAssertEqual(none, .picture(nil))
+    }
+
+    /// A JPEG's size, from its frame header.
+    private static func jpegSize(_ data: Data) -> (width: Int, height: Int)? {
+        let bytes = [UInt8](data)
+        guard bytes.starts(with: [0xFF, 0xD8]) else { return nil }
+        var offset = 2
+        while offset + 9 < bytes.count, bytes[offset] == 0xFF {
+            let marker = bytes[offset + 1], length = Int(bytes[offset + 2]) << 8 | Int(bytes[offset + 3])
+            if (0xC0...0xC3).contains(marker) {
+                return (Int(bytes[offset + 7]) << 8 | Int(bytes[offset + 8]), Int(bytes[offset + 5]) << 8 | Int(bytes[offset + 6]))
+            }
+            offset += 2 + length
+        }
+        return nil
+    }
+
     func testSomeoneInTheFilePairsKeepsABotAndIsRefusedTheRest() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodled-\(UUID())")
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
