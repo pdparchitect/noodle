@@ -161,7 +161,9 @@ import ProductIdentity
                 return ChatRow(id: HubSource.approvalID(approval.id), title: argument.isEmpty ? approval.tool : "\(approval.tool) \(argument)",
                                lastActivity: approval.createdAt, picture: store.picture(of: .agent(group.agent.id)), isUnread: true,
                                isWorking: false, isPinned: false, isArchived: false, isOwned: true,
-                               tip: MarkdownPlainText.convert(approval.reason), detail: "\(group.agent.displayName) · \(approval.providerTitle)")
+                               tip: MarkdownPlainText.convert(approval.reason), detail: "\(group.agent.displayName) · \(approval.providerTitle)",
+                               work: approval.conversationID(in: store.conversations + store.archived, agentID: group.agent.id)
+                                   .map { CustomSpace.Member(hub: nil, conversation: $0) })
             }
         }
     }

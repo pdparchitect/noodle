@@ -41,7 +41,7 @@ import WinUI
         self.group = group
         self.root = root
         background = BackgroundRow(group.map { BackgroundChoice(.group($0), on: places[0].chats) } ?? .none, pickPicture: pickPicture)
-        // The first place with a bot to put in it, this PC first.
+        // The first place with a bot to put in it, starting with the shown Hub or this PC.
         place = places.firstIndex { !$0.chats.bots.isEmpty } ?? 0
         leadID = group?.draft.leadID
         dialog = Dialog.load(Self.layout(title: group == nil ? "New Group" : "Edit Group", save: group == nil ? "Create" : "Save"), over: root)
@@ -93,7 +93,11 @@ import WinUI
         members.children.clear()
         boxes = []
         let chosen = Set(group?.draft.botIDs ?? [])
-        for bot in places[place].chats.bots where bot.archivedAt == nil || chosen.contains(bot.id) {
+        let preferred = places[place].preferred
+        let bots = places[place].chats.bots
+        let ordered = preferred.isEmpty ? bots : bots.filter { preferred.contains($0.conversationID) }
+            + bots.filter { !preferred.contains($0.conversationID) }
+        for bot in ordered where bot.archivedAt == nil || chosen.contains(bot.id) {
             let box = CheckBox()
             box.content = bot.draft.name
             box.isChecked = chosen.contains(bot.id)
