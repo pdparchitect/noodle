@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-27
+
 ### Fixed
 
 - Right-clicking in a Desktop computer's live view right-clicks in the desktop, opening its context menus.

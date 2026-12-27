@@ -6,10 +6,11 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.114.0] - 2026-12-27
+
 ### Added
 
 - On Windows, choose Terminal in your Hub computer’s window to open a shell. Switch to Files or Desktop and back without losing your session. Closing the window ends the shell.
-
 - On Windows, open a Hub computer’s live desktop from its chat card or from Computers in the sidebar menu. Click, right-click, scroll and type in its window. Switch away from Desktop or close the window to let waiting bots continue.
 - On Windows, choose Files in your Hub computer’s window to browse folders, upload and download files, create folders, rename, duplicate or delete items. Return from Desktop to the same folder.
 - On Windows, choose Spaces from the sidebar’s More menu or right-click a conversation to put it in a new space. Switch between All, This PC, joined Hubs and your own spaces with Ctrl+1 through Ctrl+9. Turn on Show Space Picker in the Spaces menu to switch above Search. Custom spaces and their pins stay on this PC.

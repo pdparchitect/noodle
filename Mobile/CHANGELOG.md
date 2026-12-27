@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.68.0] - 2026-12-27
+
 ### Added
 
 - A bot’s profile shows how long ago it set its status, dimmed once it is old, as on the Mac. The Hub needs this update too.
