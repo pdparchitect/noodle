@@ -382,6 +382,7 @@ import ProductIdentity
         if case .openComputerTerminal(let open) = request {
             do {
                 let user = try user(key)
+                guard devicesManageTools else { throw LinkError("Manage tools, computers and browsers on the Mac.") }
                 if access.isPersonal { try readNoodlesTools() }
                 guard try access.isPersonal || hubComputers().keeps(open.computerID, for: user) else {
                     throw LinkError("That computer is not yours or no longer exists.")
