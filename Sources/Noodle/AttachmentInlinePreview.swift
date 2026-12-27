@@ -72,8 +72,9 @@ extension EnvironmentValues {
 struct AttachmentInlinePreview: View {
     let attachment: ConversationAttachment
     let fileURL: URL
-    /// For a file only its Hub has, the Hub's picture of it, fetched when the bubble shows.
-    let hubPreview: (() async -> URL?)?
+    /// For a file only its Hub has, the Hub's picture of it, fetched when the bubble shows: nil when it has none, and an
+    /// error when it could not be asked.
+    let hubPreview: (() async throws -> URL?)?
     let shouldLoad: Bool
     let isSelected: Bool
     let select: () -> Void
@@ -88,6 +89,8 @@ struct AttachmentInlinePreview: View {
 
     @State private var thumbnail: NSImage?
     @State private var thumbnailUnavailable = false
+    /// The Hub said it has no picture of the file, so it is not asked again.
+    @State private var hubHasNoPicture = false
     /// The shape of the Hub's picture, once it came.
     @State private var hubPictureSize: CGSize?
     /// What a patch file reads as, once read; nil while it is read and for a file that is not one.
@@ -103,7 +106,7 @@ struct AttachmentInlinePreview: View {
     init(
         attachment: ConversationAttachment,
         fileURL: URL,
-        hubPreview: (() async -> URL?)? = nil,
+        hubPreview: (() async throws -> URL?)? = nil,
         shouldLoad: Bool,
         isSelected: Bool,
         select: @escaping () -> Void,
@@ -454,8 +457,16 @@ struct AttachmentInlinePreview: View {
 
     /// The Hub's picture of a file not downloaded yet, in place of one made from the file.
     @MainActor
-    private func loadHubPicture(_ hubPreview: () async -> URL?) async {
-        guard let url = await hubPreview() else {
+    private func loadHubPicture(_ hubPreview: () async throws -> URL?) async {
+        guard !hubHasNoPicture else { return }
+        let answer: URL?
+        // One that failed, as when the connection dropped, is asked for again when the row shows again.
+        do { answer = try await hubPreview() } catch {
+            thumbnailUnavailable = true
+            return
+        }
+        guard let url = answer else {
+            hubHasNoPicture = true
             thumbnailUnavailable = true
             return
         }
