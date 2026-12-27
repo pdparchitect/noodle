@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Noodle Hub can browse the files of the computers it keeps for people, so their devices can list, change and move files in them, as Files does here.
+
 ### Fixed
 
 - Right-clicking in this Mac's live view, when it is shared as a computer, right-clicks on the Mac.

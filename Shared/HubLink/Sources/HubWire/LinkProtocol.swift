@@ -227,6 +227,15 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     case assignComputers(botID: UUID, computerIDs: [UUID])
     /// Moves one of this user's computers to the Trash on the Hub's Mac.
     case deleteComputer(id: UUID)
+    /// A folder in one of this user's running computers, as Noodle Computer's Files lists it. `browsesComputerFiles` knows it.
+    case computerFiles(LinkComputerFiles)
+    /// Makes a folder in one of this user's computers, or renames, removes or copies what is in one. Answers done.
+    case changeComputerFile(LinkComputerFileChange)
+    /// A piece of a file in one of this user's computers, from `offset`: the first piece fetches it from the computer,
+    /// and the Hub keeps it until the last is sent. Answers with a chunk.
+    case downloadComputerFile(LinkComputerFileFetch)
+    /// A piece of a file for one of this user's computers; the last one puts it there, replacing nothing. Answers done.
+    case uploadComputerFile(LinkComputerFilePiece)
     /// This user's browsers on the Hub.
     case browsers
     /// Makes a browser for this user. Answers with it; it reaches no bot until assigned.
@@ -803,6 +812,7 @@ public enum LinkResponse: Codable, Equatable, Sendable {
     case computers([LinkComputer])
     case computer(LinkComputer)
     case computerTemplates([LinkComputerTemplate])
+    case computerFiles(LinkComputerFolder)
     case browsers([LinkBrowser])
     case browser(LinkBrowser)
     /// A piece of a file, and the file's full size.
@@ -1113,6 +1123,94 @@ public struct LinkComputerDraft: Codable, Equatable, Sendable {
 }
 
 /// A computer one user keeps on the Hub.
+/// A folder to list in one of the user's computers: a full path, or `~` for its home and what is under it.
+public struct LinkComputerFiles: Codable, Equatable, Sendable {
+    public var computerID: UUID
+    public var path: String
+
+    public init(computerID: UUID, path: String) {
+        self.computerID = computerID
+        self.path = path
+    }
+}
+
+/// A folder's entries, folders first, and its full path, as the computer resolved it.
+public struct LinkComputerFolder: Codable, Equatable, Sendable {
+    public var path: String
+    public var files: [LinkComputerFile]
+
+    public init(path: String, files: [LinkComputerFile]) {
+        self.path = path
+        self.files = files
+    }
+}
+
+/// An entry in a computer's folder. `kind` is file, directory or link; `version` changes whenever the file does,
+/// so a copy of what someone saw is refused once it changed.
+public struct LinkComputerFile: Codable, Equatable, Sendable {
+    public var name: String
+    public var kind: String
+    public var size: Int64
+    public var modified: Date
+    public var version: String
+
+    public init(name: String, kind: String, size: Int64, modified: Date, version: String) {
+        self.name = name
+        self.kind = kind
+        self.size = size
+        self.modified = modified
+        self.version = version
+    }
+}
+
+/// A change in one of the user's computers: `change` is mkdir, rename, remove or copy. Rename and copy name the
+/// `destination`, and a copy the `version` of the file as listed. A folder is removed only when it is empty.
+public struct LinkComputerFileChange: Codable, Equatable, Sendable {
+    public var computerID: UUID
+    public var path: String
+    public var change: String
+    public var destination: String?
+    public var version: String?
+
+    public init(computerID: UUID, path: String, change: String, destination: String? = nil, version: String? = nil) {
+        self.computerID = computerID
+        self.path = path
+        self.change = change
+        self.destination = destination
+        self.version = version
+    }
+}
+
+/// Which piece of a file in one of the user's computers to send.
+public struct LinkComputerFileFetch: Codable, Equatable, Sendable {
+    public var computerID: UUID
+    public var path: String
+    public var offset: Int
+
+    public init(computerID: UUID, path: String, offset: Int) {
+        self.computerID = computerID
+        self.path = path
+        self.offset = offset
+    }
+}
+
+/// A piece of a file of `size` bytes for `path` in one of the user's computers, at `offset`. Pieces come in order.
+public struct LinkComputerFilePiece: Codable, Equatable, Sendable {
+    public var computerID: UUID
+    public var path: String
+    public var size: Int64
+    public var offset: Int64
+    public var data: Data
+
+    public init(computerID: UUID, path: String, size: Int64, offset: Int64, data: Data) {
+        self.computerID = computerID
+        self.path = path
+        self.size = size
+        self.offset = offset
+        self.data = data
+    }
+}
+
 public struct LinkComputer: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     public var name: String
@@ -1303,6 +1401,8 @@ public struct LinkStatus: Codable, Equatable, Sendable {
     /// Whether the Hub shows its user their own bots' activity, with `activity` and `watchActivity`, so a device may offer
     /// Show Activity for them.
     public var showsActivity: Bool
+    /// Whether the Hub takes `computerFiles` and the requests after it, so a device may offer to browse a computer's files.
+    public var browsesComputerFiles: Bool
 
     public init(hubName: String, userName: String, planName: String, harnesses: [LinkHarness], endpoints: [LinkEndpoint],
                 protocolVersion: Int = LinkProtocol.version, canPairDevices: Bool = false, isAdmin: Bool = false,
@@ -1310,7 +1410,8 @@ public struct LinkStatus: Codable, Equatable, Sendable {
                 keepsAnnotations: Bool = false, signsInToBrowsers: Bool = false, ringsThroughPush: Bool = false,
                 callPushExpiresAt: Date? = nil, explainsPauses: Bool = false, mutesGroups: Bool = false,
                 notifiesMentions: Bool = false, groupNotifications: LinkNotifications? = nil, suspendsBots: Bool = false,
-                stopsBots: Bool = false, hostsGroupMembers: Bool = false, showsActivity: Bool = false) {
+                stopsBots: Bool = false, hostsGroupMembers: Bool = false, showsActivity: Bool = false,
+                browsesComputerFiles: Bool = false) {
         self.hubName = hubName
         self.userName = userName
         self.planName = planName
@@ -1335,12 +1436,13 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         self.stopsBots = stopsBots
         self.hostsGroupMembers = hostsGroupMembers
         self.showsActivity = showsActivity
+        self.browsesComputerFiles = browsesComputerFiles
     }
 
     private enum CodingKeys: String, CodingKey {
         case hubName, userName, planName, harnesses, endpoints, protocolVersion, canPairDevices, isAdmin, canShareBots, userID, avatar, imageModel,
              keepsAnnotations, signsInToBrowsers, ringsThroughPush, callPushExpiresAt, explainsPauses, mutesGroups,
-             notifiesMentions, groupNotifications, suspendsBots, stopsBots, hostsGroupMembers, showsActivity
+             notifiesMentions, groupNotifications, suspendsBots, stopsBots, hostsGroupMembers, showsActivity, browsesComputerFiles
     }
 
     public init(from decoder: Decoder) throws {
@@ -1369,6 +1471,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         stopsBots = try c.decode(.stopsBots, or: false)
         hostsGroupMembers = try c.decode(.hostsGroupMembers, or: false)
         showsActivity = try c.decode(.showsActivity, or: false)
+        browsesComputerFiles = try c.decode(.browsesComputerFiles, or: false)
     }
 }
 

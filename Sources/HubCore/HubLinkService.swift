@@ -729,6 +729,7 @@ import ProductIdentity
             case .browsers where !devicesManageTools: return .browsers([])
             case .saveConnection, .deleteConnection, .assignConnections, .signIn, .finishSignIn,
                  .createComputer, .updateComputer, .deleteComputer, .assignComputers,
+                 .computerFiles, .changeComputerFile, .downloadComputerFile, .uploadComputerFile,
                  .createBrowser, .updateBrowser, .deleteBrowser, .assignBrowsers:
                 guard devicesManageTools else { throw LinkError("Manage tools, computers and browsers on the Mac.") }
                 try readNoodlesTools()
@@ -984,6 +985,17 @@ import ProductIdentity
             let changed = try await computers.update(id, with: draft, for: user)
             push(.computersChanged, to: user.id)
             return .computer(changed)
+        case .computerFiles(let folder):
+            return .computerFiles(try await hubComputers().files(folder, for: try user(key)))
+        case .changeComputerFile(let change):
+            try await hubComputers().change(change, for: try user(key))
+            return .done
+        case .downloadComputerFile(let fetch):
+            let (data, total) = try await hubComputers().download(fetch, for: try user(key))
+            return .chunk(data: data, total: total)
+        case .uploadComputerFile(let piece):
+            try await hubComputers().upload(piece, for: try user(key))
+            return .done
         case .openSurface:
             throw LinkError("Surfaces open a stream.")
         case .signInForm(let conversationID, let attachmentID):
@@ -1293,7 +1305,7 @@ import ProductIdentity
                           callPushExpiresAt: device.callPush?.expiresAt, explainsPauses: bots != nil, mutesGroups: bots != nil,
                           notifiesMentions: bots != nil, groupNotifications: user.flatMap { bots?.groupNotifications(for: $0) },
                           suspendsBots: bots != nil, stopsBots: bots != nil, hostsGroupMembers: !access.isPersonal && bots != nil,
-                          showsActivity: bots != nil)
+                          showsActivity: bots != nil, browsesComputerFiles: computers != nil)
     }
 
     /// Desktop settings and explicit server bindings use the same lease implementation.

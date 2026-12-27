@@ -20,6 +20,9 @@ import NoodleCore
     private let access: HubAccess
     private let assignments: ToolAssignmentStore
     private let call: ComputerToolProvider.Transport
+    private let stagingRoot: @Sendable () throws -> URL
+    /// Files people move between their devices and computers, kept here between pieces.
+    private var transfers: [FileTransfer.Key: FileTransfer] = [:]
     private let surface: @Sendable (ComputerRequest) async throws -> SurfaceSocket
     private var registry: ComputerAssignments
     /// Computers being made for each user, which count towards their plan's limit already.
@@ -45,6 +48,7 @@ import NoodleCore
         self.access = access
         self.assignments = assignments
         self.call = call
+        self.stagingRoot = stagingRoot
         self.surface = openSurface
         registry = (try? ComputerAssignments.load(root: root)) ?? ComputerAssignments()
         try? tools.register(ComputerToolProvider(stagingRoot: stagingRoot, transport: call))
@@ -149,6 +153,106 @@ import NoodleCore
                 throw LinkError("Update \(ComputerBuildIdentity.current.appName) to watch it live.")
             }
             throw error
+        }
+    }
+
+    // MARK: Files, as a person browses them from a device
+
+    /// A folder in one of the user's computers, as Noodle Computer's Files lists it.
+    public func files(_ folder: LinkComputerFiles, for user: HubUser) async throws -> LinkComputerFolder {
+        try owned(folder.computerID, by: user)
+        var request = ComputerRequest(.fileList, computerID: folder.computerID)
+        request.path = folder.path
+        let response = try await browse(request)
+        return LinkComputerFolder(path: response.path ?? folder.path, files: (response.files ?? []).map {
+            LinkComputerFile(name: $0.name, kind: $0.kind, size: $0.size, modified: Date(timeIntervalSince1970: TimeInterval($0.modified)), version: $0.version)
+        })
+    }
+
+    public func change(_ change: LinkComputerFileChange, for user: HubUser) async throws {
+        try owned(change.computerID, by: user)
+        var request = ComputerRequest(.fileChange, computerID: change.computerID)
+        request.path = change.path
+        request.change = change.change
+        request.destination = change.destination
+        request.fileVersion = change.version
+        _ = try await browse(request)
+    }
+
+    /// A piece of a file in one of the user's computers. The first piece fetches the whole file from the computer, as
+    /// bots' downloads are fetched, and it is kept here until its last piece is sent.
+    public func download(_ fetch: LinkComputerFileFetch, for user: HubUser) async throws -> (data: Data, total: Int) {
+        try owned(fetch.computerID, by: user)
+        let key = FileTransfer.Key(user: user.id, computer: fetch.computerID, path: fetch.path, upload: false)
+        sweepTransfers()
+        if fetch.offset == 0 {
+            transfers.removeValue(forKey: key)?.discard()
+            let transfer = try FileTransfer(root: try stagingRoot())
+            var request = ComputerRequest(.fileDownload, computerID: fetch.computerID)
+            request.path = fetch.path
+            request.transferID = transfer.id
+            do {
+                guard let size = try await browse(request).byteCount, size >= 0 else {
+                    throw LinkError("The computer did not say how large the file is.")
+                }
+                transfer.size = size
+            } catch { transfer.discard(); throw error }
+            transfers[key] = transfer
+        }
+        guard let transfer = transfers[key], fetch.offset >= 0, Int64(fetch.offset) <= transfer.size else {
+            throw LinkError("Download the file again.")
+        }
+        let data = try transfer.read(at: Int64(fetch.offset), count: LinkProtocol.chunkSize)
+        if Int64(fetch.offset + data.count) >= transfer.size { transfers.removeValue(forKey: key)?.discard() }
+        return (data, Int(transfer.size))
+    }
+
+    /// A piece of a file for one of the user's computers, kept here until the last arrives, which puts it there.
+    public func upload(_ piece: LinkComputerFilePiece, for user: HubUser) async throws {
+        try owned(piece.computerID, by: user)
+        guard piece.size >= 0, piece.size <= ComputerTransferFiles.limit else { throw LinkError("Files up to 8 GB move this way.") }
+        let key = FileTransfer.Key(user: user.id, computer: piece.computerID, path: piece.path, upload: true)
+        sweepTransfers()
+        if piece.offset == 0 {
+            transfers.removeValue(forKey: key)?.discard()
+            let transfer = try FileTransfer(root: try stagingRoot())
+            transfer.size = piece.size
+            transfers[key] = transfer
+        }
+        guard let transfer = transfers[key], transfer.size == piece.size, transfer.written == piece.offset,
+              piece.offset + Int64(piece.data.count) <= piece.size else {
+            transfers.removeValue(forKey: key)?.discard()
+            throw LinkError("Upload the file again.")
+        }
+        do { try transfer.append(piece.data) } catch { transfers.removeValue(forKey: key)?.discard(); throw error }
+        guard transfer.written == transfer.size else { return }
+        transfers.removeValue(forKey: key)
+        defer { transfer.discard() }
+        var request = ComputerRequest(.fileUpload, computerID: piece.computerID)
+        request.path = piece.path
+        request.transferID = transfer.id
+        guard try await browse(request).byteCount == transfer.size else {
+            throw LinkError("The computer did not confirm the complete upload. Check the file before retrying.")
+        }
+    }
+
+    /// Asks the computer, and says which app to update when it is too old to answer.
+    private func browse(_ request: ComputerRequest) async throws -> ComputerResponse {
+        do { return try await call(request).checked() }
+        catch {
+            var capabilities = ComputerRequest(.list)
+            capabilities.capabilitiesOnly = true
+            if let listed = try? await call(capabilities), !(listed.capabilities?.features ?? []).contains(ComputerCapabilities.fileBrowser) {
+                throw LinkError("Update \(ComputerBuildIdentity.current.appName) to browse its files.")
+            }
+            throw error
+        }
+    }
+
+    /// Lets go of transfers left unfinished for an hour, as the staging folder does.
+    private func sweepTransfers() {
+        for (key, transfer) in transfers where transfer.touched.timeIntervalSinceNow < -3600 {
+            transfers.removeValue(forKey: key)?.discard()
         }
     }
 
@@ -353,6 +457,50 @@ import NoodleCore
         assignments.replace("computer", with: registry.toolAssignments(readable: true))
         onAssignmentsChange?()
     }
+}
+
+/// A file on its way between a person's device and one of their computers, staged where bots' transfers are.
+private final class FileTransfer {
+    struct Key: Hashable {
+        let user: UUID, computer: UUID, path: String, upload: Bool
+    }
+    let id = UUID()
+    let payload: URL
+    var size: Int64 = 0
+    private(set) var written: Int64 = 0
+    private(set) var touched = Date()
+
+    init(root: URL) throws {
+        payload = try ComputerTransferFiles.staging(root: root, id: id, create: true)
+    }
+
+    func read(at offset: Int64, count: Int) throws -> Data {
+        touch()
+        let handle = try FileHandle(forReadingFrom: payload)
+        defer { try? handle.close() }
+        try handle.seek(toOffset: UInt64(offset))
+        return try handle.read(upToCount: count) ?? Data()
+    }
+
+    func append(_ data: Data) throws {
+        touch()
+        if written == 0, !FileManager.default.createFile(atPath: payload.path, contents: nil, attributes: [.posixPermissions: 0o600]) {
+            throw LinkError("Cannot stage the upload.")
+        }
+        let handle = try FileHandle(forWritingTo: payload)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: data)
+        written += Int64(data.count)
+    }
+
+    /// Keeps the staging folder's sweep, which goes by its folder's age, off a transfer still under way.
+    private func touch() {
+        touched = Date()
+        try? FileManager.default.setAttributes([.modificationDate: touched], ofItemAtPath: payload.deletingLastPathComponent().path)
+    }
+
+    func discard() { try? FileManager.default.removeItem(at: payload.deletingLastPathComponent()) }
 }
 
 extension ComputerDraft {
