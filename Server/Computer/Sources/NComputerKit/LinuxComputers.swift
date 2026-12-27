@@ -389,10 +389,13 @@ import SurfaceWire
             response.terminals = await terminals.list(of: owner, on: id)
             return response
         case .preview:
-            // A Desktop's card shows its screen, unless a terminal is asked for.
-            if let surface = run.surface, (request.view ?? (request.terminalID != nil ? "terminal" : "web")) == "web" {
+            // The card of a computer with a screen, a Desktop, Windows or macOS, shows it, as on the Mac, unless a
+            // terminal is asked for.
+            let screen = agentHost(for: computer.kind)?.screen(in: library.directory(for: id))
+            if run.surface != nil || screen != nil, (request.view ?? (request.terminalID != nil ? "terminal" : "web")) == "web" {
                 var response = ComputerResponse()
-                response.previewImage = await PreviewPicture.capture(surface)
+                if let screen { response.previewImage = await PreviewPicture.capture { try await screen.capture() } }
+                else if let surface = run.surface { response.previewImage = await PreviewPicture.capture { try await surface.frame() } }
                 response.computerID = id
                 response.view = "web"
                 return response

@@ -31,6 +31,9 @@ import AppKit
             case .drag: target.mouseDragged(with: event)
             case .up: pressed = nil; target.mouseUp(with: event)
             }
+        // A context menu runs its own event loop, which a view off screen would never end.
+        case .secondary:
+            return
         case .scroll(let x, let y, let dx, let dy):
             guard let scroll = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
                                        wheel1: Int32(-dy.rounded()), wheel2: Int32(-dx.rounded()), wheel3: 0) else { return }

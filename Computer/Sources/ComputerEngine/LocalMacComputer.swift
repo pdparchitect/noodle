@@ -749,6 +749,11 @@ enum LocalMacLiveView {
             var event = at(kinds[phase] ?? .move, x, y)
             event.clickCount = min(10, max(1, clickCount))
             return [event]
+        case .secondary(let phase, let x, let y):
+            let kinds: [SurfaceInput.Phase: LocalMacInput.Kind] = [.move: .move, .drag: .move, .down: .down, .up: .up]
+            var event = at(kinds[phase] ?? .move, x, y)
+            event.button = 1
+            return [event]
         case .scroll(let x, let y, _, let dy):
             var event = at(.scroll, x, y)
             event.scroll = min(10_000, max(-10_000, -dy))

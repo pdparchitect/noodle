@@ -7,6 +7,9 @@ public enum SurfaceInput: Codable, Equatable, Sendable {
         case enter, tab, escape, backspace, space, left, right, up, down
     }
     case pointer(Phase, x: Double, y: Double, clickCount: Int = 1)
+    /// The secondary button, a right click or a two-finger click, which opens a context menu: pressed, moved with and
+    /// let go. A case of its own, so a surface that predates it drops it rather than taking it as the main button.
+    case secondary(Phase, x: Double, y: Double)
     case scroll(x: Double, y: Double, dx: Double, dy: Double)
     case key(Key)
     case text(String)

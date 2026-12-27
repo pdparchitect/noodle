@@ -18,7 +18,7 @@ final class SurfaceWireTests: XCTestCase {
 
     func testInputRoundTripsThroughJSON() throws {
         let inputs: [SurfaceInput] = [.pointer(.down, x: 10, y: 20, clickCount: 2), .scroll(x: 5, y: 6, dx: 0, dy: -40),
-                                      .key(.enter), .text("héllo")]
+                                      .secondary(.up, x: 3, y: 4), .key(.enter), .text("héllo")]
         for input in inputs {
             XCTAssertEqual(try JSONDecoder().decode(SurfaceInput.self, from: JSONEncoder().encode(input)), input)
         }

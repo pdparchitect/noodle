@@ -172,13 +172,14 @@ enum JPEG {
     }
 }
 
-/// A Desktop's card, as Noodle Computer's `ComputerPreviewSnapshot` makes it on the Mac: a picture only once the
-/// screen shows something, waiting up to eight seconds for one, as just after the desktop started.
+/// A card of a computer's screen, a Desktop's, Windows' or macOS's, as Noodle Computer's `ComputerPreviewSnapshot`
+/// makes it on the Mac: a picture only once the screen shows something, waiting up to eight seconds for one, as just
+/// after the computer started.
 enum PreviewPicture {
-    static func capture(_ surface: DesktopSurfaceConnection) async -> Data? {
+    static func capture(_ frame: () async throws -> DesktopSurfaceConnection.Frame?) async -> Data? {
         let deadline = ContinuousClock.now + .seconds(8)
         while !Task.isCancelled, ContinuousClock.now < deadline {
-            if let frame = try? await surface.frame(), isUseful(frame.pixels, width: frame.width, height: frame.height),
+            if let frame = try? await frame(), isUseful(frame.pixels, width: frame.width, height: frame.height),
                let picture = card(frame.pixels, width: frame.width, height: frame.height) {
                 return picture
             }

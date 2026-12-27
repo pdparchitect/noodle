@@ -29,6 +29,17 @@ final class QEMUScreenTests: XCTestCase {
                        [[.abs("x", 32767), .abs("y", 0), .button("left", down: false)]])
     }
 
+    /// The secondary button, a right click on a mouse or a two-finger click on a trackpad, is the tablet's right one,
+    /// which opens a context menu in Windows and macOS.
+    func testTheSecondaryButtonIsTheTabletsRightOne() {
+        XCTAssertEqual(QEMUScreen.events(for: .secondary(.down, x: 400, y: 300), width: 800, height: 600),
+                       [[.abs("x", 16383), .abs("y", 16383), .button("right", down: true)]])
+        XCTAssertEqual(QEMUScreen.events(for: .secondary(.drag, x: 0, y: 600), width: 800, height: 600),
+                       [[.abs("x", 0), .abs("y", 32767)]])
+        XCTAssertEqual(QEMUScreen.events(for: .secondary(.up, x: 800, y: 0), width: 800, height: 600),
+                       [[.abs("x", 32767), .abs("y", 0), .button("right", down: false)]])
+    }
+
     func testScrollingTurnsTheWheelAStepPerFortyPoints() {
         let press = { (button: String) -> [QEMUScreen.Event] in [.button(button, down: true), .button(button, down: false)] }
         XCTAssertEqual(QEMUScreen.events(for: .scroll(x: 0, y: 0, dx: 0, dy: 80), width: 800, height: 600),

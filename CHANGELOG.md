@@ -44,6 +44,7 @@ All notable changes to Noodle are documented here, following
 ### Fixed
 
 - On Mac, deleting a custom space while viewing This Mac keeps This Mac selected.
+- Right-clicking, or clicking with two fingers, in a computer's live view right-clicks in the computer, on Windows and macOS computers in Noodle Server and on a Mac shared as a computer.
 - A comment in a conversation shows the message it quotes and your own words as messages show them, with bold and links, instead of with their Markdown, such as `**`. Comments already sent show this way too.
 - A picture from a bot on a Hub that showed only a grey placeholder shows in its message as soon as you open it, without scrolling away and back.
 - An Apple Intelligence bot told of a new message that finishes without checking Messenger is asked once to check, so your message is less likely to go unanswered.

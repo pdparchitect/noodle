@@ -8,7 +8,7 @@ public enum PageKeys {
   public static func script(for input: SurfaceInput) -> String? {
     var steps: [[String: Any]] = []
     switch input {
-    case .pointer, .scroll: return nil
+    case .pointer, .secondary, .scroll: return nil
     case .hold(let key, let pressed): steps = [step(pressed ? "keydown" : "keyup", key)]
     case .key(let key):
       var down = step("keydown", key.rawValue)

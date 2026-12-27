@@ -166,6 +166,29 @@ import XCTest
         viewer.close()
     }
 
+    /// A Windows or macOS computer's card shows its screen, as on the Mac, unless a terminal is asked for.
+    func testAWindowsCardShowsItsScreen() async throws {
+        let host = StandInAgentHost()
+        let computers = try LinuxComputers(data: data, windows: host)
+        let made = try await create(computers)
+        try await waitUntil { host.isInstalling }
+        host.finish()
+        try await waitUntil { try await computers.handle(ComputerRequest(.list), peer: self.peer).computers?.first?.state == "Running" }
+
+        var preview = ComputerRequest(.preview, computerID: made.id)
+        preview.agentID = UUID()
+        let card = try await computers.handle(preview, peer: peer)
+        XCTAssertEqual(card.view, "web")
+        XCTAssertEqual(card.computerID, made.id)
+        XCTAssertEqual(Array(card.previewImage?.prefix(2) ?? Data()), [0xFF, 0xD8], "A JPEG")
+
+        preview.view = "terminal"
+        do {
+            _ = try await computers.handle(preview, peer: peer)
+            XCTFail("A terminal card without a terminal")
+        } catch {}
+    }
+
     /// An agent older than the one ncomputerd brings is replaced, as Noodle Computer replaces it on the Mac, once a
     /// run, so one that does not build is not tried again and again.
     func testAnOlderAgentIsUpdatedOnce() async throws {

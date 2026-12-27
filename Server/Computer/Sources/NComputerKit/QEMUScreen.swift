@@ -135,6 +135,12 @@ import SurfaceWire
             case .down: return [at(x, y) + [.button("left", down: true)]]
             case .up: return [at(x, y) + [.button("left", down: false)]]
             }
+        case .secondary(let phase, let x, let y):
+            switch phase {
+            case .move, .drag: return [at(x, y)]
+            case .down: return [at(x, y) + [.button("right", down: true)]]
+            case .up: return [at(x, y) + [.button("right", down: false)]]
+            }
         case .scroll(let x, let y, let dx, let dy):
             // A wheel step for about every 40 points, as a Desktop's surface takes them.
             func steps(_ delta: Double) -> Int { delta == 0 ? 0 : Int(abs(delta)) / 40 + 1 }

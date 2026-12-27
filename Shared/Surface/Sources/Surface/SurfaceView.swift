@@ -190,6 +190,16 @@ final class SurfaceNSView: NSView {
     override func mouseUp(with event: NSEvent) { pointer(.up, event) }
     override func mouseMoved(with event: NSEvent) { pointer(.move, event) }
 
+    private func secondary(_ phase: SurfaceInput.Phase, _ event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard let target = SurfaceGeometry.surfacePoint(point, in: bounds.size, surface: feed.size) else { return }
+        send(.secondary(phase, x: target.x, y: target.y))
+    }
+
+    override func rightMouseDown(with event: NSEvent) { window?.makeFirstResponder(self); secondary(.down, event) }
+    override func rightMouseDragged(with event: NSEvent) { secondary(.drag, event) }
+    override func rightMouseUp(with event: NSEvent) { secondary(.up, event) }
+
     override func scrollWheel(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         guard let target = SurfaceGeometry.surfacePoint(point, in: bounds.size, surface: feed.size) else { return }

@@ -84,6 +84,7 @@ public final class DesktopSurface: @unchecked Sendable {
         // The desktop takes whole key presses, so a held key is pressed once and its release dropped.
         if case .hold(_, pressed: false) = input { return }
         let request = Self.request(for: input)
+        guard !request.isEmpty else { return }
         try await perform { try Self.write(request, to: $0) }
     }
 
@@ -161,6 +162,9 @@ public final class DesktopSurface: @unchecked Sendable {
         case .pointer(let phase, let x, let y, _):
             let code: [SurfaceInput.Phase: UInt8] = [.move: 0, .down: 1, .drag: 2, .up: 3]
             return Data([2, code[phase] ?? 0]) + words([x, y])
+        // TODO: The image's desktop-surface helper takes only the main button; give it the secondary one.
+        case .secondary:
+            return Data()
         case .scroll(let x, let y, let dx, let dy):
             return Data([3]) + words([x, y, dx, dy])
         case .key(let key):

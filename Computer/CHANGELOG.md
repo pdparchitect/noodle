@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Right-clicking in this Mac's live view, when it is shared as a computer, right-clicks on the Mac.
+
 ## [0.39.1] - 2026-12-26
 
 ### Fixed

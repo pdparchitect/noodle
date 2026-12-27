@@ -64,7 +64,7 @@ public enum TerminalSurface {
         case .hold(let key, let pressed):
             guard pressed else { return nil }
             return bytes(for: SurfaceInput.Key(rawValue: key).map(SurfaceInput.key) ?? .text(key))
-        case .pointer, .scroll: return nil
+        case .pointer, .secondary, .scroll: return nil
         }
     }
 }

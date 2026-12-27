@@ -119,11 +119,12 @@ import SurfaceWire
     }
 }
 
-/// A machine's screen in a test: a still picture, and what a person did to it.
+/// A machine's screen in a test: a still picture of stripes, and what a person did to it.
 @MainActor final class StandInScreen: MachineScreen {
     private(set) var applied: [SurfaceInput] = []
     func capture() async throws -> DesktopSurfaceConnection.Frame? {
-        DesktopSurfaceConnection.Frame(width: 160, height: 120, pixels: [UInt8](repeating: 0x80, count: 160 * 120 * 4), changed: true)
+        let stripes = (0..<(160 * 120)).flatMap { $0 % 8 < 4 ? [UInt8](repeating: 230, count: 4) : [0, 0, 0, 0] }
+        return DesktopSurfaceConnection.Frame(width: 160, height: 120, pixels: stripes, changed: true)
     }
     func apply(_ input: SurfaceInput) async throws { applied.append(input) }
 }
