@@ -373,6 +373,20 @@ import SurfaceWire
                 : try await run.download(path, to: staging)
             return response
         }
+        // A person browsing the computer's files, as the Mac's Noodle Computer answers it through Files' service.
+        if request.operation == .fileList || request.operation == .fileChange {
+            guard let asked = request.path else { throw ComputerBridgeError("Specify a folder.") }
+            let home = asked.hasPrefix("~") || request.destination?.hasPrefix("~") == true ? try await run.home() : ""
+            func resolved(_ path: String) -> String { path == "~" || path.hasPrefix("~/") ? home + path.dropFirst() : path }
+            var response = ComputerResponse()
+            if request.operation == .fileList {
+                response.files = RemoteFile.ordered(try await run.list(resolved(asked)))
+                response.path = resolved(asked)
+            } else {
+                try await run.change(request.change ?? "", path: resolved(asked), destination: request.destination.map(resolved), version: request.fileVersion)
+            }
+            return response
+        }
         switch request.operation {
         case .terminalOpen:
             await terminals.sweep(at: now(), watched: { [weak self] in self?.isWatched($0) ?? false })
@@ -892,6 +906,10 @@ public enum ImageUpdate: Sendable, CustomStringConvertible {
     func download(_ path: String, to staging: URL) async throws -> Int64
     /// Its user's home folder, a full path as transfers take it (`/C/Users/agent` on Windows).
     func home() async throws -> String
+    /// A folder's entries, for a person browsing it, as Files lists it on the Mac.
+    func list(_ path: String) async throws -> [RemoteFile]
+    /// Makes a folder, renames or moves, removes, or copies a file at its listed version, by `fileChange`'s names.
+    func change(_ operation: String, path: String, destination: String?, version: String?) async throws
     func close()
     /// A Desktop's screen, once it shows.
     var surface: DesktopSurfaceConnection? { get }
@@ -929,6 +947,19 @@ final class SSHRun: ComputerRun {
         let sftp = try await SFTPClient.open(on: connection)
         defer { sftp.close() }
         return try await SFTPTransfer.download(try GuestPaths.sftp(path, windows: false), to: staging, over: sftp)
+    }
+
+    func list(_ path: String) async throws -> [RemoteFile] {
+        let sftp = try await SFTPClient.open(on: connection)
+        defer { sftp.close() }
+        return try await SFTPFiles.list(try GuestPaths.sftp(path, windows: false), over: sftp)
+    }
+
+    func change(_ operation: String, path: String, destination: String?, version: String?) async throws {
+        let sftp = try await SFTPClient.open(on: connection)
+        defer { sftp.close() }
+        try await SFTPFiles.change(operation, path: try GuestPaths.sftp(path, windows: false),
+                                   destination: try destination.map { try GuestPaths.sftp($0, windows: false) }, version: version, over: sftp)
     }
 
     func close() { connection.close() }
@@ -1003,6 +1034,16 @@ final class AgentRun: ComputerRun {
         }
         guard written == item.size else { throw ComputerBridgeError("The file changed while it downloaded.") }
         return written
+    }
+
+    func list(_ path: String) async throws -> [RemoteFile] {
+        try await agent.list(try guestPath(path)).map {
+            RemoteFile(name: $0.name, kind: $0.kind, size: $0.size, modified: $0.modified, version: $0.version)
+        }
+    }
+
+    func change(_ operation: String, path: String, destination: String?, version: String?) async throws {
+        try await agent.change(operation, path: try guestPath(path), destination: try destination.map(guestPath), version: version)
     }
 
     func close() { agent.disconnected("The computer stopped.") }

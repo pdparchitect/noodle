@@ -48,6 +48,45 @@ import ComputerServiceTesting
         try await waitUntil { shell.exited }
     }
 
+    /// A person browsing an SSH computer's files, on either host: folders first, then names as Finder sorts them;
+    /// a folder made, a file renamed, copied only at the version it was listed at, and removed, never recursively.
+    func testAnSSHComputersFilesAreListedAndChanged() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("b-folder"), withIntermediateDirectories: true)
+        try Data("hello".utf8).write(to: root.appendingPathComponent("a.txt"))
+        try Data("x".utf8).write(to: root.appendingPathComponent("file10"))
+        try Data("x".utf8).write(to: root.appendingPathComponent("file9"))
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        server = try await EchoSSHServer.start(files: root)
+        let connection = try await SSHConnection.connect(to: SSHDestination(host: "127.0.0.1", port: server.port, user: "me"), secret: nil)
+        defer { connection.close() }
+        let sftp = try await SFTPClient.open(on: connection)
+        defer { sftp.close() }
+
+        let listed = try await SFTPFiles.list("/", over: sftp)
+        XCTAssertEqual(listed.map(\.name), ["b-folder", "a.txt", "file9", "file10"])
+        let file = try XCTUnwrap(listed.first { $0.name == "a.txt" })
+        XCTAssertEqual(file.kind, "file"); XCTAssertEqual(file.size, 5); XCTAssertGreaterThan(file.modified, 0)
+        XCTAssertEqual(listed.first?.kind, "directory")
+
+        try await SFTPFiles.change("mkdir", path: "/new", over: sftp)
+        try await SFTPFiles.change("rename", path: "/file9", destination: "/new/nine", over: sftp)
+        try await SFTPFiles.change("copy", path: "/a.txt", destination: "/new/a copy.txt", version: file.version, over: sftp)
+        XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("new/a copy.txt"), encoding: .utf8), "hello")
+        do {
+            try await SFTPFiles.change("copy", path: "/a.txt", destination: "/again.txt", version: "0:0", over: sftp)
+            XCTFail("Copied a file that changed since it was listed")
+        } catch { XCTAssertEqual(error.localizedDescription, "The file changed; refresh and try again.") }
+        do {
+            try await SFTPFiles.change("remove", path: "/new", over: sftp)
+            XCTFail("Removed a folder with files in it")
+        } catch {}
+        try await SFTPFiles.change("remove", path: "/a.txt", over: sftp)
+        let inNew = try await SFTPFiles.list("/new", over: sftp), atRoot = try await SFTPFiles.list("/", over: sftp)
+        XCTAssertEqual(inNew.map(\.name), ["a copy.txt", "nine"])
+        XCTAssertEqual(atRoot.map(\.name), ["b-folder", "new", "file10"])
+    }
+
     private func waitUntil(_ condition: @escaping () async throws -> Bool) async throws {
         for _ in 0..<200 {
             if try await condition() { return }

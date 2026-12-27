@@ -32,6 +32,9 @@ ncomputerd draws terminals' live views with the Spleen 8x16 font, built into
 It links to libjpeg-turbo (https://libjpeg-turbo.org, IJG and BSD 3-Clause) for
 previews.
 
+The file helper it runs in Desktop and Shell computers, `linux-guest/noodle-files`, is built with Go and carries Go's
+standard library (BSD 3-Clause, https://go.dev), whose licence is in `licenses/go.txt`.
+
 Noodle Server Computer's download carries the libraries ncomputerd and its clients link that a Linux machine may
 lack, in `lib/`, with each one's licence in `licenses/`. It also carries what computers run on, in `runtime/`, with
 each licence in `runtime/licenses/`: QEMU (GPL version 2, https://www.qemu.org), swtpm and libtpms (BSD 3-Clause,

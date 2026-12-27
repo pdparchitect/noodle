@@ -1,4 +1,5 @@
 import ComputerCore
+import ComputerService
 import Containerization
 import Foundation
 import Darwin
@@ -170,22 +171,10 @@ public actor GuestFiles: ComputerFileService {
                 throw ComputerError("The file helper is missing. Rebuild \(ComputerAppIdentity.name).")
             }
             let input = try FileInput(url: url, limit: Int64(size))
-            // A prior root-owned helper survives image updates in the writable
-            // layer. Separate accounts must not replace each other's /tmp files.
-            let output = try await run(arguments: ["/bin/sh", "-c", #"""
-                set -eu
-                umask 077
-                set -C
-                path="/tmp/.noodle-files-runtime-$(id -u)"
-                staging="$path.$1"
-                trap 'rm -f -- "$staging"' EXIT
-                cat > "$staging"
-                chmod 700 "$staging"
-                mv -f -- "$staging" "$path"
-                printf '%s\n' "$path"
-                """#, "noodle-files", UUID().uuidString.lowercased()], input: input, limit: 4096, timeout: 15)
+            let output = try await run(arguments: ["/bin/sh", "-c", GuestFilesHelper.installScript, "noodle-files", UUID().uuidString.lowercased()],
+                                       input: input, limit: 4096, timeout: 15)
             let path = String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            guard path.range(of: #"^/tmp/\.noodle-files-runtime-[0-9]+$"#, options: .regularExpression) != nil else {
+            guard GuestFilesHelper.isInstalled(at: path) else {
                 throw ComputerError("The guest did not return a valid file helper path.")
             }
             return path

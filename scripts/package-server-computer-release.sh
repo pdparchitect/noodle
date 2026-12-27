@@ -54,6 +54,11 @@ for library in $(paths "${programs[@]/#/$computer/}"); do
     cp -L "/usr/share/doc/$package/copyright" "$computer/licenses/$package.txt"
 done
 install -m 644 "$root/Computer/Resources/Windows/guest/"* "$computer/windows-guest/"
+# Noodle Computer's file helper, which people's Files runs in a Desktop or Shell computer, built as the Mac's is.
+mkdir -p "$computer/linux-guest"
+CGO_ENABLED=0 GOOS=linux GOARCH="$([[ "$arch" == arm64 ]] && echo arm64 || echo amd64)" \
+    go build -trimpath -ldflags='-s -w' -o "$computer/linux-guest/noodle-files" "$root/Computer/GuestFiles/main.go"
+cp "$(go env GOROOT)/LICENSE" "$computer/licenses/go.txt"
 if [[ "$arch" == arm64 ]]; then
     agent="${NOODLE_MACOS_AGENT:?Set NOODLE_MACOS_AGENT to the agent for macOS, built on a Mac.}"
     # A 64-bit Mach-O program for arm64: its magic, then CPU_TYPE_ARM64, little-endian.

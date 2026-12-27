@@ -493,6 +493,13 @@ import XCTest
             host.files[path] = data
             return Int64(data.count)
         }
+        func list(_ path: String) async throws -> [RemoteFile] {
+            host.files.keys.filter { ($0 as NSString).deletingLastPathComponent == path }
+                .map { RemoteFile(name: ($0 as NSString).lastPathComponent, kind: "file", size: Int64(host.files[$0]!.count), modified: 0, version: "") }
+        }
+        func change(_ operation: String, path: String, destination: String?, version: String?) async throws {
+            if operation == "remove" { host.files[path] = nil }
+        }
         func download(_ path: String, to staging: URL) async throws -> Int64 {
             let data = try XCTUnwrap(host.files[path])
             try data.write(to: staging)

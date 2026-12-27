@@ -265,6 +265,29 @@ public enum ComputerExternalPeer {
             response.byteCount = moved.bytes
             return response
         }
+        // A person browsing the computer's files, through the service its window's Files uses, with paths as transfers
+        // take them. ncomputerd answers the same through its runs.
+        if request.operation == .fileList || request.operation == .fileChange {
+            guard let files = runtime.makeFilesModel(computerID: session.id)?.service, let requested = request.path else {
+                throw ComputerBridgeError("This computer has no files to browse.")
+            }
+            let home: () async throws -> String = { try await files.homeDirectory() }
+            let path = try GuestFile.normalize(try await GuestFile.resolve(requested, home: home))
+            var response = ComputerResponse()
+            if request.operation == .fileList {
+                response.files = RemoteFile.ordered(try await files.list(path).map {
+                    RemoteFile(name: $0.name, kind: $0.kind, size: $0.size, modified: $0.modified, version: $0.version)
+                })
+                response.path = path
+                return response
+            }
+            var destination: String?
+            if let requested = request.destination { destination = try GuestFile.normalize(try await GuestFile.resolve(requested, home: home)) }
+            let change = request.change ?? ""
+            let extra: [String] = change == "copy" ? [request.fileVersion ?? "", destination ?? ""] : change == "rename" ? [destination ?? ""] : []
+            try await files.change(change, path: path, extra: extra)
+            return response
+        }
         // ncomputerd's macOS computers open terminals and move files through Noodle's agent in them, as Windows does;
         // the Mac's own macOS computers have no agent yet, so its kind answers for them without one until they do.
         if request.operation == .terminalOpen {
@@ -319,7 +342,7 @@ public enum ComputerExternalPeer {
     /// What `handle` does with one computer, past its edits.
     static let handledPerComputer: Set<ComputerOperation> = [.delete, .stop, .revoke, .start, .surfaceStream, .fileUpload, .fileDownload,
                                                              .terminalOpen, .terminalList, .preview, .terminalRead, .terminalWrite,
-                                                             .terminalResize, .terminalClose]
+                                                             .terminalResize, .terminalClose, .fileList, .fileChange]
 
     /// Opens a client's shell. `person` for the person's own terminal, which is never closed for being idle.
     private func openTerminal(on session: ComputerSession, runtime: any ComputerRuntime, owner: String, person: Bool) async throws -> UUID {

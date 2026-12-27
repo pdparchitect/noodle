@@ -208,6 +208,22 @@ public final class WindowsAgent: @unchecked Sendable {
         try JSONDecoder().decode(WindowsAgentItem.self, from: try await call(18, Data(path.utf8)))
     }
 
+    /// Makes a folder, removes an item (a folder with what is in it, as Windows' and macOS's agents do), renames or
+    /// moves one, never over another, or copies a file at the version it was listed at. Paths are the agent's own.
+    public func change(_ operation: String, path: String, destination: String? = nil, version: String? = nil) async throws {
+        switch operation {
+        case "mkdir": _ = try await call(17, Data(path.utf8))
+        case "remove": _ = try await call(16, Data(path.utf8))
+        case "rename":
+            guard let destination else { throw ComputerError("Missing destination.") }
+            _ = try await call(19, json: ["path": path, "destination": destination])
+        case "copy":
+            guard let destination, let version else { throw ComputerError("Missing file version or destination.") }
+            _ = try await call(22, json: ["path": path, "version": version, "destination": destination])
+        default: throw ComputerError("Unsupported file operation.")
+        }
+    }
+
     /// The items in a folder; with no path, the drives.
     public func list(_ path: String?) async throws -> [WindowsAgentItem] {
         try JSONDecoder().decode([WindowsAgentItem].self, from: try await call(10, Data((path ?? "").utf8)))

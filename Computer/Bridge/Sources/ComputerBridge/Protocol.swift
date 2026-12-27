@@ -60,6 +60,11 @@ public enum ComputerOperation: String, Codable, Sendable {
     case terminalList
     /// The provider's administrator moving a Linux computer to its image's current version, keeping people's files.
     case updateImage
+    /// A person browsing a computer's files, as Noodle Computer's Files does on the Mac: a folder's entries, and a
+    /// change to one: making a folder, renaming or moving, removing, or copying a file.
+    case fileList, fileChange
+    /// What `fileChange` does, by the names the computers' file helpers and agents take.
+    public static let fileChanges: Set<String> = ["mkdir", "rename", "remove", "copy"]
     public var isFileTransfer: Bool { self == .fileUpload || self == .fileDownload }
     /// What bots call, in the order they are listed.
     public static let agentCases: [Self] = [.list, .start, .stop, .terminalOpen, .terminalRead, .terminalWrite, .terminalResize, .terminalClose,
@@ -157,6 +162,11 @@ public struct ComputerRequest: Codable, Sendable {
     public var computer: ComputerDraft?
     /// For setOwner; nil clears it.
     public var owner: ComputerOwner?
+    /// For fileChange: which change, and where a renamed or copied file goes. A copy names the version of the file it
+    /// was asked for, from its listing, so a file changed since is not copied.
+    public var change: String?
+    public var destination: String?
+    public var fileVersion: String?
     public init(_ operation: ComputerOperation, computerID: UUID? = nil, agentID: UUID? = nil,
                 terminalID: UUID? = nil, data: Data? = nil, offset: Int64? = nil, columns: Int? = nil, rows: Int? = nil) {
         self.operation = operation; self.computerID = computerID; self.agentID = agentID
@@ -204,14 +214,26 @@ public struct ComputerRequest: Codable, Sendable {
         } else if computer != nil {
             throw ComputerBridgeError("Computer details require a create or update operation.")
         }
-        if operation.isFileTransfer {
-            // A full path, Windows' `C:\…` too, or one in the computer's home, `~` or `~/…`, which the provider finds.
-            guard let path, path == "~" || path.hasPrefix("~/") || Self.isAbsoluteGuestPath(path), !path.utf8.contains(0), path.utf8.count <= 4096,
-                  terminalID == nil, data == nil else {
+        // A full path, Windows' `C:\…` too, or one in the computer's home, `~` or `~/…`, which the provider finds.
+        func isGuestPath(_ path: String?) -> Bool {
+            guard let path else { return false }
+            return (path == "~" || path.hasPrefix("~/") || Self.isAbsoluteGuestPath(path)) && !path.utf8.contains(0) && path.utf8.count <= 4096
+        }
+        if operation.isFileTransfer || operation == .fileList || operation == .fileChange {
+            guard isGuestPath(path), terminalID == nil, data == nil else {
                 throw ComputerBridgeError("Specify an absolute guest file path; file transfers do not use a terminal or inline data.")
             }
         } else if path != nil || transferID != nil {
             throw ComputerBridgeError("File fields require a file-transfer operation.")
+        }
+        if operation == .fileChange {
+            guard let change, ComputerOperation.fileChanges.contains(change) else { throw ComputerBridgeError("Choose a file change: mkdir, rename, remove or copy.") }
+            if change == "rename" || change == "copy" {
+                guard isGuestPath(destination) else { throw ComputerBridgeError("Specify where the file goes, as an absolute guest path.") }
+            }
+            if change == "copy", (fileVersion ?? "").isEmpty { throw ComputerBridgeError("Specify the version of the file to copy.") }
+        } else if change != nil || destination != nil || fileVersion != nil {
+            throw ComputerBridgeError("File changes require a fileChange operation.")
         }
     }
 }
@@ -238,6 +260,8 @@ public struct ComputerResponse: Codable, Sendable {
     public var terminals: [RemoteTerminal]?
     /// What the provider did, for a person to read, as after updating a computer's image.
     public var message: String?
+    /// For fileList: the folder's entries; `path` is the folder, with `~` found.
+    public var files: [RemoteFile]?
     public init(computers: [RemoteComputer]? = nil, terminalID: UUID? = nil, data: Data? = nil,
                 offset: Int64? = nil, truncated: Bool? = nil, exited: Bool? = nil, error: String? = nil) {
         self.computers = computers; self.terminalID = terminalID; self.data = data; self.offset = offset
@@ -264,6 +288,25 @@ public struct ComputerIdleNotice: Codable, Equatable, Sendable {
     }
 }
 
+/// An entry in a computer's folder, as its file helper or agent describes it: a kind of `file`, `directory` or
+/// `symlink`, its modification time in seconds since 1970, and a version that changes whenever its contents do.
+public struct RemoteFile: Codable, Equatable, Sendable {
+    public var name: String
+    public var kind: String
+    public var size: Int64
+    public var modified: Int64
+    public var version: String
+    public init(name: String, kind: String, size: Int64, modified: Int64, version: String) {
+        self.name = name; self.kind = kind; self.size = size; self.modified = modified; self.version = version
+    }
+    /// Folders first, then by name as Finder sorts them, as every computer lists them.
+    public static func ordered(_ files: [Self]) -> [Self] {
+        files.sorted { a, b in
+            (a.kind == "directory") != (b.kind == "directory") ? a.kind == "directory" : a.name.localizedStandardCompare(b.name) == .orderedAscending
+        }
+    }
+}
+
 /// One of the caller's terminals on a computer.
 public struct RemoteTerminal: Codable, Equatable, Sendable {
     public var id: UUID
@@ -286,8 +329,10 @@ public struct ComputerCapabilities: Codable, Equatable, Sendable {
     public var maximumProtocol = 1
     private static let requiredFeatures: Set<String> = ["agent-terminals-v1", "presentation-v2", "guest-display-v1"]
     public var features: Set<String> = requiredFeatures.union(["file-transfer-v1", "document-preview-v1", "computer-management-v1",
-                                                               "terminal-list-v1", SurfaceSocket.feature])
+                                                               "terminal-list-v1", fileBrowser, SurfaceSocket.feature])
     public init() {}
+    /// A provider that lists and changes a computer's files for a person, with fileList and fileChange.
+    public static let fileBrowser = "file-browser-v1"
     /// A provider that takes a transfer's file handed over on its connection, as ncomputerd does for a client that
     /// runs as another account.
     public static let transferHandover = "file-transfer-handover-v1"

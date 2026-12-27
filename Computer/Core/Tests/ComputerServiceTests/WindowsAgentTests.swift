@@ -98,6 +98,34 @@ final class WindowsAgentTests: XCTestCase {
         withExtendedLifetime(guest) {}
     }
 
+    /// A folder made, an item removed, renamed or copied at its version, as Files asks the agent on both hosts.
+    func testFilesAreChangedInTheAgentsMessages() async throws {
+        let agent = WindowsAgent()
+        let asked = LockedFrames()
+        let guest = StandInGuest(agent.guest!) { frame, guest in
+            guard [16, 17, 19, 22].contains(frame.type) else { return }
+            asked.append(frame)
+            guest.send(110, channel: frame.channel, payload: Data("true".utf8))
+        }
+        guest.hello()
+        _ = try await agent.waitForHello()
+        try await agent.change("mkdir", path: "C:\\new")
+        try await agent.change("remove", path: "C:\\old")
+        try await agent.change("rename", path: "C:\\a.txt", destination: "C:\\new\\b.txt")
+        try await agent.change("copy", path: "C:\\b.txt", destination: "C:\\c.txt", version: "13:1")
+        do {
+            try await agent.change("chmod", path: "C:\\a.txt")
+            XCTFail("An unknown change was sent")
+        } catch {}
+        let frames = asked.frames
+        XCTAssertEqual(frames.map(\.type), [17, 16, 19, 22])
+        XCTAssertEqual(String(decoding: frames[0].payload, as: UTF8.self), "C:\\new")
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: frames[2].payload) as? [String: String], ["path": "C:\\a.txt", "destination": "C:\\new\\b.txt"])
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: frames[3].payload) as? [String: String],
+                       ["path": "C:\\b.txt", "destination": "C:\\c.txt", "version": "13:1"])
+        withExtendedLifetime(guest) {}
+    }
+
     func testWhatIsWaitingFailsWhenWindowsRestarts() async throws {
         let agent = WindowsAgent()
         let guest = StandInGuest(agent.guest!) { _, _ in }
@@ -203,4 +231,11 @@ private final class LockedFile: @unchecked Sendable {
     private var bytes = Data()
     func append(_ data: Data) { lock.withLock { bytes.append(data) } }
     var data: Data { lock.withLock { bytes } }
+}
+
+private final class LockedFrames: @unchecked Sendable {
+    private let lock = NSLock()
+    private var kept: [WindowsAgentFrame] = []
+    func append(_ frame: WindowsAgentFrame) { lock.withLock { kept.append(frame) } }
+    var frames: [WindowsAgentFrame] { lock.withLock { kept } }
 }

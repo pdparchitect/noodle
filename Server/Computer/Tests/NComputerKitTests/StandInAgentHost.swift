@@ -19,6 +19,7 @@ import SurfaceWire
     private(set) var started = 0, stopped = 0
     private let storage = Files()
     var files: [String: Data] { storage.all }
+    func put(_ path: String, _ data: Data) { storage.put(path, data) }
 
     func unavailable() -> String? { problem }
 
@@ -95,6 +96,15 @@ import SurfaceWire
                 let request = (try? JSONSerialization.jsonObject(with: frame.payload)) as? [String: String]
                 guest.send(112, channel: frame.channel, payload: storage.all[request?["path"] ?? ""] ?? Data())
                 guest.send(113, channel: frame.channel)
+            case 10:
+                let folder = String(decoding: frame.payload, as: UTF8.self)
+                let items = storage.all.filter { $0.key.split(separator: "\\").dropLast().joined(separator: "\\") == folder }
+                    .map { #"{"name":"\#($0.key.split(separator: "\\").last ?? "")","kind":"file","size":\#($0.value.count),"modified":1,"version":"\#($0.value.count):1"}"# }
+                guest.send(110, channel: frame.channel, payload: Data("[\(items.joined(separator: ","))]".utf8))
+            case 19:
+                let request = (try? JSONSerialization.jsonObject(with: frame.payload)) as? [String: String]
+                storage.move(request?["path"] ?? "", to: request?["destination"] ?? "")
+                guest.send(110, channel: frame.channel, payload: Data("true".utf8))
             default: break
             }
         }
@@ -113,6 +123,8 @@ import SurfaceWire
         func begin(_ channel: UInt32, _ path: String) { lock.withLock { writing[channel] = (path, Data()) } }
         func append(_ channel: UInt32, _ data: Data) { lock.withLock { writing[channel]?.data.append(data) } }
         func end(_ channel: UInt32) { lock.withLock { if let file = writing.removeValue(forKey: channel) { kept[file.path] = file.data } } }
+        func put(_ path: String, _ data: Data) { lock.withLock { kept[path] = data } }
+        func move(_ path: String, to destination: String) { lock.withLock { kept[destination] = kept.removeValue(forKey: path) } }
         private var run: [String] = []
         var commands: [String] { lock.withLock { run } }
         func ran(_ command: String) { lock.withLock { run.append(command) } }

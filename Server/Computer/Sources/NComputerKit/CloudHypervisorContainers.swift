@@ -567,6 +567,51 @@ enum ContainerDesktop {
         return file.written
     }
 
+    /// Noodle Computer's file helper, copied into the computer once a run, as the Mac does: where it was put.
+    private var helper: Task<String, Error>?
+    private func helperPath() async throws -> String {
+        if let helper { return try await helper.value }
+        let task = Task { () throws -> String in
+            guard let url = LinuxGuestFiles.helper(beside: ContainerTools.program) else {
+                throw ComputerBridgeError("ncomputerd's file helper is missing from linux-guest beside it: reinstall Noodle Server Computer.")
+            }
+            let output = ComputerOutput()
+            let result = try await run(GuestFilesHelper.installScript, [UUID().uuidString.lowercased()], input: StagedFile(url: url),
+                                       output: output, timeout: 15)
+            let path = output.text().trimmingCharacters(in: .whitespacesAndNewlines)
+            guard result.code == 0, GuestFilesHelper.isInstalled(at: path) else {
+                throw ComputerBridgeError(result.errors.isEmpty ? "The computer did not take Noodle's file helper." : result.errors)
+            }
+            return path
+        }
+        helper = task
+        do { return try await task.value } catch { helper = nil; throw error }
+    }
+
+    /// Runs the file helper with `arguments`; what it printed, which it fails beyond 16 MB rather than cut short.
+    private func runHelper(_ arguments: [String]) async throws -> Data {
+        let helper = try await helperPath()
+        let output = HelperOutput()
+        let result = try await run(#"helper="$1"; shift; exec "$helper" "$@""#, [helper] + arguments, output: output, timeout: 60)
+        guard result.code == 0 else { throw ComputerBridgeError(result.errors.isEmpty ? "The computer's files could not be read." : result.errors) }
+        guard let data = output.data else { throw ComputerBridgeError("The folder is too large to list.") }
+        return data
+    }
+
+    func list(_ path: String) async throws -> [RemoteFile] {
+        let data = try await runHelper(["list", try GuestPaths.sftp(path, windows: false)])
+        guard let files = try? JSONDecoder().decode([RemoteFile].self, from: data) else {
+            throw ComputerBridgeError("The computer's file helper answered in a way ncomputerd cannot read.")
+        }
+        return files
+    }
+
+    func change(_ operation: String, path: String, destination: String?, version: String?) async throws {
+        _ = try await runHelper(GuestFilesHelper.arguments(for: operation, path: try GuestPaths.sftp(path, windows: false),
+                                                           destination: try destination.map { try GuestPaths.sftp($0, windows: false) },
+                                                           version: version))
+    }
+
     /// Whether `script` succeeds in the computer.
     func succeeds(_ script: String) async -> Bool { (try? await run(script, [], timeout: 30))?.code == 0 }
 
@@ -604,6 +649,30 @@ enum ContainerDesktop {
         }
         onStop?(task)
     }
+}
+
+/// Noodle Computer's file helper for Desktop and Shell computers, `linux-guest/noodle-files` beside ncomputerd, as its
+/// release brings it, built from Computer/GuestFiles as the Mac's Noodle Computer builds it.
+enum LinuxGuestFiles {
+    static func helper(beside program: URL) -> URL? {
+        let folder = program.deletingLastPathComponent()
+        return [folder.appendingPathComponent("linux-guest/noodle-files"), folder.appendingPathComponent("../share/ncomputerd/linux-guest/noodle-files")]
+            .first { FileManager.default.isReadableFile(atPath: $0.path) }
+    }
+}
+
+/// What the file helper prints, kept whole up to 16 MB; nil once it said more.
+private final class HelperOutput: Writer, @unchecked Sendable {
+    private let lock = NSLock()
+    private var kept: Data? = Data()
+    var data: Data? { lock.withLock { kept } }
+    func write(_ data: Data) throws {
+        lock.withLock {
+            kept?.append(data)
+            if (kept?.count ?? 0) > 16 << 20 { kept = nil }
+        }
+    }
+    func close() throws {}
 }
 
 /// A client's staged file, read a piece at a time into the computer.

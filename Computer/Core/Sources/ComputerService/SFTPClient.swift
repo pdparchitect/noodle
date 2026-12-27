@@ -1,3 +1,4 @@
+import ComputerBridge
 import ComputerCore
 import Foundation
 import NIOCore
@@ -312,4 +313,117 @@ extension Data {
     mutating func append(uint64 value: UInt64) { Swift.withUnsafeBytes(of: value.bigEndian) { append(contentsOf: $0) } }
     mutating func append(string value: Data) { append(uint32: UInt32(value.count)); append(value) }
     mutating func append(string value: String) { append(string: Data(value.utf8)) }
+}
+
+/// A computer's files over SFTP, as an SSH computer offers them: what Files lists and changes, the same on both hosts.
+public enum SFTPFiles {
+    public static let listLimit = 5000
+
+    /// A folder's entries, in folder order. Names Files cannot show or address,
+    /// such as ones that are not UTF-8, are left out.
+    public static func list(_ path: String, over sftp: SFTPClient) async throws -> [RemoteFile] {
+        let entries = try await sftp.list(path, limit: listLimit)
+        return RemoteFile.ordered(entries.compactMap { entry in
+            guard let name = String(data: entry.name, encoding: .utf8), isAddressable(name) else { return nil }
+            let attributes = entry.attributes
+            return RemoteFile(name: name, kind: attributes.kind, size: Int64(clamping: attributes.size ?? 0),
+                              modified: Int64(attributes.modified ?? 0), version: attributes.version)
+        })
+    }
+
+    static func isAddressable(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.utf8.contains(0) && name.utf8.count <= 255
+    }
+
+    /// Makes a folder, renames or moves, removes (a folder only when empty; a link itself), or copies a file at the
+    /// version it was listed at. Paths are absolute and already resolved.
+    public static func change(_ operation: String, path: String, destination: String? = nil, version: String? = nil,
+                              over sftp: SFTPClient) async throws {
+        switch operation {
+        case "mkdir": try await sftp.mkdir(path)
+        case "rename":
+            guard let destination else { throw ComputerError("Missing destination.") }
+            try await sftp.rename(path, to: destination)
+        case "remove":
+            guard path != "/" else { throw ComputerError("Cannot remove the root folder.") }
+            if try await sftp.lstat(path).kind == "directory" { try await sftp.rmdir(path) } else { try await sftp.remove(path) }
+        case "copy":
+            guard let destination, let version else { throw ComputerError("Missing file version or destination.") }
+            let source = try await sftp.openFile(path, .read)
+            defer { Task { try? await sftp.closeHandle(source) } }
+            let attributes = try await sftp.fstat(source)
+            guard attributes.kind == "file", attributes.version == version else { throw ComputerError("The file changed; refresh and try again.") }
+            let size = attributes.size ?? 0
+            try await publish(to: destination, over: sftp) { handle in
+                var offset: UInt64 = 0
+                while offset < size {
+                    try Task.checkCancellation()
+                    guard let data = try await sftp.read(source, offset: offset, length: SFTPClient.chunk), !data.isEmpty else { break }
+                    try await sftp.write(handle, offset: offset, data: data)
+                    offset += UInt64(data.count)
+                }
+                guard offset == size else { throw ComputerError("The file changed during the copy.") }
+            }
+        default: throw ComputerError("Unsupported file operation.")
+        }
+    }
+
+    /// Written beside the destination under a hidden name, then renamed into place, so a cancelled transfer never
+    /// leaves a partial file and an existing item is never replaced.
+    public static func publish(to path: String, over sftp: SFTPClient, write: (Data) async throws -> Void) async throws {
+        let folder = (path as NSString).deletingLastPathComponent
+        let staging = (folder.isEmpty || folder == "/" ? "" : folder) + "/.noodle-\(UUID().uuidString.lowercased())"
+        let handle = try await sftp.openFile(staging, [.write, .create, .exclusive], permissions: 0o644)
+        do {
+            try await write(handle)
+            try await sftp.closeHandle(handle)
+            try await sftp.rename(staging, to: path)
+        } catch {
+            try? await sftp.closeHandle(handle)
+            try? await sftp.remove(staging)
+            if let failure = error as? SFTPClient.Failure, failure.code == 4, (try? await sftp.lstat(path)) != nil {
+                throw ComputerError("An item with that name already exists.")
+            }
+            throw error
+        }
+    }
+}
+
+/// Noodle Computer's file helper, `noodle-files` (Computer/GuestFiles), which both hosts copy into a Desktop or Shell
+/// computer and run there for Files: listing a folder and changing what is in it.
+public enum GuestFilesHelper {
+    /// Run as `sh -c installScript noodle-files UNIQUE` with the helper on its input: puts it where the computer's
+    /// user runs it and prints where. A prior root-owned helper survives image updates in the writable layer, and
+    /// separate accounts must not replace each other's files in /tmp.
+    public static let installScript = #"""
+        set -eu
+        umask 077
+        set -C
+        path="/tmp/.noodle-files-runtime-$(id -u)"
+        staging="$path.$1"
+        trap 'rm -f -- "$staging"' EXIT
+        cat > "$staging"
+        chmod 700 "$staging"
+        mv -f -- "$staging" "$path"
+        printf '%s\n' "$path"
+        """#
+
+    /// Whether `path`, as the install script printed it, is where it puts the helper.
+    public static func isInstalled(at path: String) -> Bool {
+        path.range(of: #"^/tmp/\.noodle-files-runtime-[0-9]+$"#, options: .regularExpression) != nil
+    }
+
+    /// The helper's arguments for a change, by the names `fileChange` takes; a copy names the file's version first.
+    public static func arguments(for operation: String, path: String, destination: String?, version: String?) throws -> [String] {
+        switch operation {
+        case "mkdir", "remove": return [operation, path]
+        case "rename":
+            guard let destination else { throw ComputerError("Missing destination.") }
+            return [operation, path, destination]
+        case "copy":
+            guard let destination, let version else { throw ComputerError("Missing file version or destination.") }
+            return [operation, path, version, destination]
+        default: throw ComputerError("Unsupported file operation.")
+        }
+    }
 }

@@ -859,15 +859,13 @@ final class WindowsFileService: ComputerFileService, @unchecked Sendable {
         let target = try path(guest)
         try Task.checkCancellation()
         switch operation {
-        case "mkdir": try await agent.call(17, Data(target.utf8))
-        case "remove": try await agent.call(16, Data(target.utf8))
         case "rename":
             guard extra.count == 1 else { throw ComputerError("Missing destination.") }
-            try await agent.call(19, json: ["path": target, "destination": try path(extra[0])])
+            try await agent.change(operation, path: target, destination: try path(extra[0]))
         case "copy":
             guard extra.count == 2 else { throw ComputerError("Missing file version or destination.") }
-            try await agent.call(22, json: ["path": target, "version": extra[0], "destination": try path(extra[1])])
-        default: throw ComputerError("Unsupported file operation.")
+            try await agent.change(operation, path: target, destination: try path(extra[1]), version: extra[0])
+        default: try await agent.change(operation, path: target)
         }
     }
 

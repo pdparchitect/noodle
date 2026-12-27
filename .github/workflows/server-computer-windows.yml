@@ -34,7 +34,7 @@ jobs:
               libturbojpeg0-dev libarchive-dev libbz2-dev liblzma-dev libssl-dev curl xz-utils bzip2 python3 python3-venv \
               ninja-build flex bison pkg-config autoconf automake libtool patchelf libglib2.0-dev libpixman-1-dev \
               libslirp-dev libfdt-dev zlib1g-dev libjson-glib-dev libtasn1-6-dev uuid-dev acpica-tools gawk \
-              libcurl4t64 libxml2 e2fsprogs xorriso wimtools libarchive-tools > /dev/null
+              libcurl4t64 libxml2 e2fsprogs xorriso wimtools libarchive-tools golang-go > /dev/null
             git config --global --add safe.directory "$PWD"
             bash scripts/package-server-computer-release.sh
 

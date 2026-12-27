@@ -71,6 +71,39 @@ final class ProtocolTests: XCTestCase {
         let decoded = try JSONDecoder().decode(ComputerResponse.self, from: JSONEncoder().encode(response))
         XCTAssertEqual(decoded.path, response.path); XCTAssertEqual(decoded.byteCount, response.byteCount)
     }
+    /// A person browsing a computer's files: a folder's entries, and making a folder, renaming or moving, removing and
+    /// copying, as Noodle Computer's Files does on the Mac. A provider announces it; an older one goes on working.
+    func testFilesAreListedAndChangedThroughTheConnection() throws {
+        var legacy = ComputerCapabilities()
+        legacy.features.remove(ComputerCapabilities.fileBrowser)
+        XCTAssertNoThrow(try ComputerCapabilities.requireCompatible(legacy))
+        XCTAssertTrue(ComputerCapabilities().features.contains(ComputerCapabilities.fileBrowser))
+
+        var list = ComputerRequest(.fileList, computerID: UUID())
+        XCTAssertThrowsError(try list.validate(), "A folder is needed")
+        for path in ["~", "/", "C:\\Users", "/home/me"] { list.path = path; XCTAssertNoThrow(try list.validate(), path) }
+        list.path = "relative"; XCTAssertThrowsError(try list.validate())
+        list.path = "/"; list.terminalID = UUID(); XCTAssertThrowsError(try list.validate())
+
+        var change = ComputerRequest(.fileChange, computerID: UUID())
+        change.path = "/home/me/a"
+        XCTAssertThrowsError(try change.validate(), "Which change is needed")
+        for (kind, destination, version, valid) in [("mkdir", nil, nil, true), ("remove", nil, nil, true), ("rename", "/home/me/b", nil, true),
+                                                    ("rename", nil, nil, false), ("rename", "b", nil, false), ("copy", "~/b", "7", true),
+                                                    ("copy", "/home/me/b", nil, false), ("chmod", nil, nil, false)] as [(String, String?, String?, Bool)] {
+            change.change = kind; change.destination = destination; change.fileVersion = version
+            if valid { XCTAssertNoThrow(try change.validate(), kind) } else { XCTAssertThrowsError(try change.validate(), kind) }
+        }
+        var transfer = ComputerRequest(.fileUpload, computerID: UUID()); transfer.path = "/a"; transfer.change = "mkdir"
+        XCTAssertThrowsError(try transfer.validate(), "Changes belong to fileChange")
+
+        var response = ComputerResponse(); response.path = "/home/me"
+        response.files = [RemoteFile(name: "notes.txt", kind: "file", size: 12, modified: 1_700_000_000, version: "v1"),
+                          RemoteFile(name: "src", kind: "directory", size: 0, modified: 0, version: "")]
+        let decoded = try JSONDecoder().decode(ComputerResponse.self, from: JSONEncoder().encode(response))
+        XCTAssertEqual(decoded.files, response.files); XCTAssertEqual(decoded.path, "/home/me")
+        XCTAssertFalse(ComputerOperation.agentCases.contains(.fileList), "Bots keep their own tools")
+    }
     // Bots write a Windows computer's paths as Windows does; a path relative to a drive's current folder is still refused.
     func testTransfersTakeWindowsDrivePaths() {
         for operation in [ComputerOperation.fileUpload, .fileDownload] {

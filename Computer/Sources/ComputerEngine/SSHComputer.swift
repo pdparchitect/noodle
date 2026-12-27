@@ -166,7 +166,6 @@ struct SSHKindBehavior: ComputerKindBehavior {
 
 /// The server's files over SFTP, for the same browser, preview, import, export and drag workflows the other computers use.
 actor SSHFileService: ComputerFileService {
-    static let listLimit = 5000
     private let connection: SSHConnection
     private var client: SFTPClient?
 
@@ -186,15 +185,9 @@ actor SSHFileService: ComputerFileService {
     }
 
     func list(_ path: String) async throws -> [GuestFile] {
-        let entries = try await sftp().list(path, limit: Self.listLimit)
-        let files = entries.compactMap { entry -> GuestFile? in
-            // Names Files cannot show or address, such as ones that are not UTF-8, are left out.
-            guard let name = String(data: entry.name, encoding: .utf8), (try? GuestFile.validateName(name)) != nil else { return nil }
-            let attributes = entry.attributes
-            return GuestFile(name: name, kind: attributes.kind, size: Int64(clamping: attributes.size ?? 0),
-                             modified: Int64(attributes.modified ?? 0), version: attributes.version)
+        try await SFTPFiles.list(path, over: sftp()).map {
+            GuestFile(name: $0.name, kind: $0.kind, size: $0.size, modified: $0.modified, version: $0.version)
         }
-        return files.sorted { a, b in a.directory != b.directory ? a.directory : a.name.localizedStandardCompare(b.name) == .orderedAscending }
     }
 
     private func file(at path: String) async throws -> GuestFile {
@@ -230,34 +223,14 @@ actor SSHFileService: ComputerFileService {
         return file.size
     }
 
-    /// Written beside the destination under a hidden name, then renamed into place, so a
-    /// cancelled transfer never leaves a partial file and an existing item is never replaced.
-    private func publish(to path: String, write: (SFTPClient, Data) async throws -> Void) async throws {
-        let sftp = try await sftp()
-        let folder = (path as NSString).deletingLastPathComponent
-        let staging = try GuestFile.path(folder.isEmpty ? "/" : folder, ".noodle-\(UUID().uuidString.lowercased())")
-        let handle = try await sftp.openFile(staging, [.write, .create, .exclusive], permissions: 0o644)
-        do {
-            try await write(sftp, handle)
-            try await sftp.closeHandle(handle)
-            try await sftp.rename(staging, to: path)
-        } catch {
-            try? await sftp.closeHandle(handle)
-            try? await sftp.remove(staging)
-            if let failure = error as? SFTPClient.Failure, failure.code == 4, (try? await sftp.lstat(path)) != nil {
-                throw ComputerError("An item with that name already exists.")
-            }
-            throw error
-        }
-    }
-
     func upload(_ source: URL, to path: String, progress: @escaping @Sendable (Int64) async -> Void) async throws {
         let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard values.isRegularFile == true, values.isSymbolicLink != true, let size = values.fileSize, size <= FileImportPlan.fileLimit else {
             throw ComputerError("Choose a regular file up to 8 GB.")
         }
         let input = try FileInput(url: source, limit: Int64(size), progress: progress)
-        try await publish(to: path) { sftp, handle in
+        let sftp = try await sftp()
+        try await SFTPFiles.publish(to: path, over: sftp) { handle in
             let written = try await withTaskCancellationHandler {
                 try await sftp.upload(handle, from: input.stream())
             } onCancel: { input.cancel() }
@@ -268,35 +241,15 @@ actor SSHFileService: ComputerFileService {
     func createImportDirectory(_ path: String) async throws { try await sftp().mkdir(path) }
 
     func change(_ operation: String, path: String, extra: [String]) async throws {
-        let sftp = try await sftp()
         switch operation {
-        case "mkdir": try await sftp.mkdir(path)
         case "rename":
             guard let destination = extra.first else { throw ComputerError("Missing destination.") }
-            try await sftp.rename(path, to: GuestFile.normalize(destination))
-        case "remove":
-            guard path != "/" else { throw ComputerError("Cannot remove the root folder.") }
-            // Never recursive, as on the other computers; a link itself is removed.
-            if try await sftp.lstat(path).kind == "directory" { try await sftp.rmdir(path) } else { try await sftp.remove(path) }
+            try await SFTPFiles.change(operation, path: path, destination: GuestFile.normalize(destination), over: sftp())
         case "copy":
             guard extra.count == 2 else { throw ComputerError("Missing file version or destination.") }
-            let destination = try GuestFile.normalize(extra[1])
-            let source = try await sftp.openFile(path, .read)
-            defer { Task { try? await sftp.closeHandle(source) } }
-            let attributes = try await sftp.fstat(source)
-            guard attributes.kind == "file", attributes.version == extra[0] else { throw ComputerError("The file changed; refresh and try again.") }
-            let size = attributes.size ?? 0
-            try await publish(to: destination) { sftp, handle in
-                var offset: UInt64 = 0
-                while offset < size {
-                    try Task.checkCancellation()
-                    guard let data = try await sftp.read(source, offset: offset, length: SFTPClient.chunk), !data.isEmpty else { break }
-                    try await sftp.write(handle, offset: offset, data: data)
-                    offset += UInt64(data.count)
-                }
-                guard offset == size else { throw ComputerError("The file changed during the copy.") }
-            }
-        default: throw ComputerError("Unsupported file operation.")
+            try await SFTPFiles.change(operation, path: path, destination: GuestFile.normalize(extra[1]), version: extra[0], over: sftp())
+        default:
+            try await SFTPFiles.change(operation, path: path, over: sftp())
         }
     }
 }

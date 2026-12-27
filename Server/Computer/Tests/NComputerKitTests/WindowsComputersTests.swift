@@ -166,6 +166,29 @@ import XCTest
         viewer.close()
     }
 
+    /// A person browsing a Windows computer's files, as Files does on the Mac: its home, found as transfers find it,
+    /// listed in Windows' paths as the Mac shows them, and a file renamed there.
+    func testAPersonBrowsesAndChangesAWindowsComputersFiles() async throws {
+        let host = StandInAgentHost()
+        let computers = try LinuxComputers(data: data, windows: host)
+        let made = try await create(computers)
+        try await waitUntil { host.isInstalling }
+        host.finish()
+        try await waitUntil { try await computers.handle(ComputerRequest(.list), peer: self.peer).computers?.first?.state == "Running" }
+        host.put("C:\\Users\\agent\\notes.txt", Data("hi".utf8))
+
+        var list = ComputerRequest(.fileList, computerID: made.id)
+        list.path = "~"
+        let listed = try await computers.handle(list, peer: peer)
+        XCTAssertEqual(listed.path, "/C/Users/agent")
+        XCTAssertEqual(listed.files, [RemoteFile(name: "notes.txt", kind: "file", size: 2, modified: 1, version: "2:1")])
+
+        var rename = ComputerRequest(.fileChange, computerID: made.id)
+        rename.path = "~/notes.txt"; rename.change = "rename"; rename.destination = "/C/Users/agent/renamed.txt"
+        _ = try await computers.handle(rename, peer: peer)
+        XCTAssertEqual(Array(host.files.keys), ["C:\\Users\\agent\\renamed.txt"])
+    }
+
     /// A Windows or macOS computer's card shows its screen, as on the Mac, unless a terminal is asked for.
     func testAWindowsCardShowsItsScreen() async throws {
         let host = StandInAgentHost()

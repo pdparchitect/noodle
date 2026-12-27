@@ -102,6 +102,12 @@ jobs:
           name: server-macos-agent
           path: .build/macos-agent
 
+      - name: Set up Go for the guest file helper
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.x'
+          cache: false
+
       - name: Build and pack Noodle Server Computer
         env:
           NOODLE_MACOS_AGENT: ${{ github.workspace }}/.build/macos-agent/noodle-agent
