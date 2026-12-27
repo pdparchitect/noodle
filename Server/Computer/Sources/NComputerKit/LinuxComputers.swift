@@ -355,8 +355,9 @@ import SurfaceWire
         guard let run = runs[id] else {
             throw ComputerBridgeError("Computer is stopped. Start it first, as with computer start --computer \(id.uuidString).")
         }
-        // A person using the computer live has it to themselves until they close the view.
-        if isWatched(id), [.terminalOpen, .terminalWrite, .terminalResize, .fileUpload, .fileDownload].contains(request.operation) {
+        // A person using the computer live has it to themselves until they close the view: bots wait, while the person
+        // may still move and browse their files.
+        if request.agentID != nil, isWatched(id), [.terminalOpen, .terminalWrite, .terminalResize, .fileUpload, .fileDownload].contains(request.operation) {
             throw ComputerBridgeError("A person is using this computer right now. Try again when they're done.")
         }
         if request.operation.isFileTransfer {

@@ -247,8 +247,9 @@ public enum ComputerExternalPeer {
             try await surface(request, session: session, runtime: runtime, owner: owner, socket: socket)
             return .init()
         }
-        // A person using the computer live has it to themselves until they close the view.
-        if service.agentsWaitWhileWatched, isWatched(session.id),
+        // A person using the computer live has it to themselves until they close the view: bots wait, while the person
+        // may still move and browse their files.
+        if request.agentID != nil, service.agentsWaitWhileWatched, isWatched(session.id),
            [.terminalOpen, .terminalWrite, .terminalResize, .fileUpload, .fileDownload].contains(request.operation) {
             throw ComputerBridgeError("A person is using this computer right now. Try again when they're done.")
         }

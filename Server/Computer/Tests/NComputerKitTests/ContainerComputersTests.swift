@@ -302,6 +302,20 @@ import XCTest
             XCTFail("A bot stopped it while a person watched")
         } catch { XCTAssertEqual(error.localizedDescription, "A person is using this computer right now. Try again when they're done.") }
 
+        // The bot's files wait, while the person watching moves their own, as from a device's Files.
+        var upload = start
+        upload.operation = .fileUpload
+        upload.path = "/home/agent/notes.txt"
+        upload.transferID = UUID()
+        try Data("for later".utf8).write(to: try ComputerTransferFiles.staging(root: computers.transfers, id: upload.transferID!, create: true))
+        do {
+            _ = try await computers.handle(upload, peer: peer)
+            XCTFail("A bot moved files while a person watched")
+        } catch { XCTAssertEqual(error.localizedDescription, "A person is using this computer right now. Try again when they're done.") }
+        upload.agentID = nil
+        let moved = try await computers.handle(upload, peer: peer).byteCount
+        XCTAssertEqual(moved, 9)
+
         clock = clock.addingTimeInterval(7 * 60 * 60)
         await computers.sweep()
         let nudges = try await computers.handle(ComputerRequest(.idle), peer: peer).idle ?? []

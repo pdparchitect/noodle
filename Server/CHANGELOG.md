@@ -17,6 +17,7 @@
 
 ### Fixed
 
+- While you watch a computer live, you can still move files to and from it; only bots wait until you're done.
 - Linux computers no longer stop taking terminals, file transfers and other commands after a handful in one run, until they are restarted.
 - A Windows or macOS computer's card in a conversation shows a picture of its screen, as on the Mac, instead of its bot's terminal, and a bot no longer needs a terminal open to share one.
 - Right-clicking in a Windows or macOS computer's live view right-clicks in the computer, opening its context menus.
