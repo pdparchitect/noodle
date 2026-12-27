@@ -37,6 +37,7 @@ All notable changes to Noodle are documented here, following
 ### Fixed
 
 - A comment in a conversation shows the message it quotes and your own words as messages show them, with bold and links, instead of with their Markdown, such as `**`. Comments already sent show this way too.
+- A picture from a bot on a Hub that showed only a grey placeholder shows in its message as soon as you open it, without scrolling away and back.
 - On Windows, the sidebar no longer empties and shows the welcome page for a moment when this PC’s bots’ files are being changed, such as while Decline All declines several calls: it keeps what it showed and reads them again shortly after.
 
 ## [0.113.0] - 2026-12-26
