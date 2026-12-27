@@ -379,12 +379,18 @@ import ProductIdentity
                 return .response(LinkProtocol.encode(LinkResponse.failure(error.localizedDescription)))
             }
         }
-        if case .openComputerTerminal(let open) = request {
+        // The user's own computers, with no card: a shell of theirs in one, or its screen.
+        let own: (computer: UUID, view: @MainActor (any HubComputing, HubUser) async throws -> any HubLiveView)? = switch request {
+        case .openComputerTerminal(let open): (open.computerID, { try await $0.terminal(open, for: $1) })
+        case .openComputerSurface(let computer): (computer, { try await $0.liveView(computer: computer, for: $1) })
+        default: nil
+        }
+        if let own {
             do {
                 let user = try user(key)
                 guard devicesManageTools else { throw LinkError("Manage tools, computers and browsers on the Mac.") }
                 if access.isPersonal { try readNoodlesTools() }
-                guard try access.isPersonal || hubComputers().keeps(open.computerID, for: user) else {
+                guard try access.isPersonal || hubComputers().keeps(own.computer, for: user) else {
                     throw LinkError("That computer is not yours or no longer exists.")
                 }
                 let computers = try hubComputers()
@@ -393,7 +399,7 @@ import ProductIdentity
                 return .stream { stream in
                     Task { @MainActor in
                         stream.send(LinkProtocol.encode(LinkEvent.surfaceOpened(sessionID: UUID())))
-                        do { try await computers.terminal(open, for: user).relay(to: stream) }
+                        do { try await own.view(computers, user).relay(to: stream) }
                         catch {
                             stream.send(LinkProtocol.encode(LinkEvent.surfaceFailed(reason: error.localizedDescription)))
                             stream.close()
@@ -1021,7 +1027,7 @@ import ProductIdentity
         case .uploadComputerFile(let piece):
             try await hubComputers().upload(piece, for: try user(key))
             return .done
-        case .openSurface:
+        case .openSurface, .openComputerSurface:
             throw LinkError("Surfaces open a stream.")
         case .openComputerTerminal:
             throw LinkError("Terminals open a stream.")
@@ -1333,7 +1339,7 @@ import ProductIdentity
                           notifiesMentions: bots != nil, groupNotifications: user.flatMap { bots?.groupNotifications(for: $0) },
                           suspendsBots: bots != nil, stopsBots: bots != nil, hostsGroupMembers: !access.isPersonal && bots != nil,
                           showsActivity: bots != nil, browsesComputerFiles: computers != nil,
-                          opensComputerTerminals: computers != nil)
+                          opensComputerTerminals: computers != nil, opensComputerSurfaces: computers != nil)
     }
 
     /// Desktop settings and explicit server bindings use the same lease implementation.

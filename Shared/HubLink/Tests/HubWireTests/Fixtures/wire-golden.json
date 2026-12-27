@@ -113,6 +113,7 @@
         ],
         "colour" : 3,
         "description" : "Linux box",
+        "hasDesktop" : true,
         "icon" : "iVBORw==",
         "iconDigest" : "abababababababababababababababababababababababababababababababab",
         "id" : "00000000-0000-0000-0000-0000000000A0",
@@ -1517,6 +1518,16 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.openComputerSurface" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "openComputerSurface" : {
+        "id" : "00000000-0000-0000-0000-0000000000A0"
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.openComputerTerminal" : {
     "fetchesPictures" : true,
     "request" : {
@@ -2675,6 +2686,7 @@
         ],
         "colour" : 3,
         "description" : "Linux box",
+        "hasDesktop" : true,
         "icon" : "iVBORw==",
         "iconDigest" : "abababababababababababababababababababababababababababababababab",
         "id" : "00000000-0000-0000-0000-0000000000A0",
@@ -2710,6 +2722,7 @@
           ],
           "colour" : 3,
           "description" : "Linux box",
+          "hasDesktop" : true,
           "icon" : "iVBORw==",
           "iconDigest" : "abababababababababababababababababababababababababababababababab",
           "id" : "00000000-0000-0000-0000-0000000000A0",
@@ -3562,6 +3575,7 @@
         "keepsAnnotations" : true,
         "mutesGroups" : true,
         "notifiesMentions" : true,
+        "opensComputerSurfaces" : true,
         "opensComputerTerminals" : true,
         "planName" : "Family",
         "protocolVersion" : 1,
@@ -3594,6 +3608,7 @@
         "keepsAnnotations" : false,
         "mutesGroups" : false,
         "notifiesMentions" : false,
+        "opensComputerSurfaces" : false,
         "opensComputerTerminals" : false,
         "planName" : "",
         "protocolVersion" : 1,

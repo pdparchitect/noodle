@@ -40,6 +40,8 @@ public struct HubIdleNotice: Equatable, Sendable {
     /// Whether the computer is one of the user's.
     func keeps(_ computer: UUID, for user: HubUser) -> Bool
     func liveView(computer: UUID, terminal: UUID?, bot: UUID, for user: HubUser) async throws -> any HubLiveView
+    /// One of the user's computers live, for the user themselves rather than a bot.
+    func liveView(computer: UUID, for user: HubUser) async throws -> any HubLiveView
     func files(_ folder: LinkComputerFiles, for user: HubUser) async throws -> LinkComputerFolder
     func change(_ change: LinkComputerFileChange, for user: HubUser) async throws
     func download(_ fetch: LinkComputerFileFetch, for user: HubUser) async throws -> (data: Data, total: Int)

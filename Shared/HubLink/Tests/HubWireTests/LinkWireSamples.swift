@@ -203,7 +203,7 @@ enum LinkWireSamples {
 
     static var fullComputer: LinkComputer {
         var computer = LinkComputer(id: id(0xA0), name: "Box", description: "Linux box", kind: "linux", state: "running",
-                                    symbol: "desktopcomputer", colour: 3, icon: picture, botIDs: [id(0x01)])
+                                    symbol: "desktopcomputer", colour: 3, icon: picture, botIDs: [id(0x01)], hasDesktop: true)
         computer.iconDigest = digest
         return computer
     }
@@ -242,7 +242,7 @@ enum LinkWireSamples {
         protocolVersion: 1, canPairDevices: true, isAdmin: true, canShareBots: true, userID: id(0xC0), avatar: avatar,
         imageModel: "flux", keepsAnnotations: true, signsInToBrowsers: true, ringsThroughPush: true, callPushExpiresAt: date(86_400),
         explainsPauses: true, mutesGroups: true, notifiesMentions: true, groupNotifications: .mentions, suspendsBots: true,
-        stopsBots: true, hostsGroupMembers: true, showsActivity: true, browsesComputerFiles: true, opensComputerTerminals: true)
+        stopsBots: true, hostsGroupMembers: true, showsActivity: true, browsesComputerFiles: true, opensComputerTerminals: true, opensComputerSurfaces: true)
     static let activity = LinkActivity(lines: [
         HubActivityLine(id: id(0xF5), date: date(30), title: "Running command", detail: "swift test\nBuilding…"),
         HubActivityLine(id: id(0xF6), date: date(31), title: "Reading files", detail: ""),
@@ -358,6 +358,7 @@ enum LinkWireSamples {
                 computerID: id(0xA0), path: "/home/agent/a.txt", offset: 4))),
             S.request("uploadComputerFile", .uploadComputerFile(LinkComputerFilePiece(
                 computerID: id(0xA0), path: "/home/agent/b.txt", size: 8, offset: 4, data: Data([1, 2, 3, 4])))),
+            S.request("openComputerSurface", .openComputerSurface(id: id(0xA0))),
             S.request("openComputerTerminal", .openComputerTerminal(LinkComputerTerminal(computerID: id(0xA0), columns: 120, rows: 30))),
             S.request("browsers", .browsers),
             S.request("createBrowser", .createBrowser(LinkBrowserDraft(name: "Work", description: "For work", symbol: "briefcase",

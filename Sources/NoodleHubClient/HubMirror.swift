@@ -865,6 +865,9 @@ import Observation
     /// The files of one of this user's computers on the Hub, to browse from here.
     public func files(of computer: UUID) -> HubComputerFiles { HubComputerFiles(computer: computer, on: pairing) }
 
+    /// One of this user's computers on the Hub live, with no card in a conversation.
+    public func openSurface(computer: UUID) async throws -> LinkChannel { try await pairing.channel(.openComputerSurface(id: computer)) }
+
     /// A shell of this user's own in one of their computers on the Hub.
     public func terminal(on computer: UUID) -> HubComputerTerminal { HubComputerTerminal(computer: computer, on: pairing) }
 
