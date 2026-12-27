@@ -88,6 +88,26 @@ final class HubHarnessChoiceTests: XCTestCase {
         XCTAssertEqual(again.pinnedConversations.map(\.id), [f.directB.id])
     }
 
+    func testDeletingAnotherSpaceKeepsThisMacSelected() throws {
+        let f = try StoreFixture()
+        defer { f.cleanUp() }
+        UserDefaults.standard.removeObject(forKey: NoodleStore.spaceKey)
+        addTeardownBlock { UserDefaults.standard.removeObject(forKey: NoodleStore.spaceKey) }
+        let folder = f.repository.rootURL.appendingPathComponent("Hubs/\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let hub: [String: Any] = ["name": "Mac mini", "key": LinkIdentity().publicKey.x963.base64EncodedString(),
+                                  "endpoints": [], "userName": "Ada"]
+        try JSONSerialization.data(withJSONObject: hub).write(to: folder.appendingPathComponent("hub.json"))
+        let store = NoodleStore(repository: f.repository, runtime: f.runtime.runtime, connectsServices: false)
+        let space = try XCTUnwrap(store.addSpace(named: "Work"))
+        store.showThisMac()
+        XCTAssertTrue(store.showsThisMac)
+        store.deleteSpace(space.id)
+        XCTAssertTrue(store.showsThisMac)
+        XCTAssertEqual(UserDefaults.standard.string(forKey: NoodleStore.spaceKey), "this-mac")
+        XCTAssertTrue(store.customSpaces.isEmpty)
+    }
+
     /// The joined Hubs' spaces follow All in the order the person drags them into, kept for the next launch.
     func testHubSpacesKeepThePersonsOrder() throws {
         let f = try StoreFixture()

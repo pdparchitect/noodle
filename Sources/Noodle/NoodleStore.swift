@@ -681,7 +681,7 @@ final class NoodleStore {
     /// Only the space goes; its bots and groups stay where they are.
     func deleteSpace(_ id: UUID) {
         changeSpaces { try spaceList.delete(id) }
-        if shownCustomSpace == nil, spaceMirror == nil { setSpace(nil) }
+        if isShowingAll { setSpace(nil) }
     }
 
     func isMember(_ conversationID: UUID, of spaceID: UUID) -> Bool {
