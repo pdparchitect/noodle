@@ -11,7 +11,7 @@ import WindowsFoundation
         .appendingPathComponent("NoodleThumbnails", isDirectory: true)
     /// This launch's own, so those of earlier ones can go while it runs.
     private static let folder = base.appendingPathComponent(Foundation.UUID().uuidString, isDirectory: true)
-    /// Attachments never change, so each is asked for once while Noodle runs.
+    /// Share work and cache the result, including an icon. A failed request can be tried again.
     private static var made: [Foundation.UUID: Task<URL?, Never>] = [:]
 
     /// Deletes the thumbnails earlier launches made, which may be of files gone since.
@@ -31,6 +31,7 @@ import WindowsFoundation
         if let task = made[id] { return await task.value }
         let task = Task { @MainActor () -> URL? in
             do { return try await make(file, id: id) } catch {
+                made[id] = nil
                 NoodleApp.log.info("No thumbnail for \(file.pathExtension, privacy: .public): \(String(describing: error), privacy: .public)")
                 return nil
             }

@@ -1,12 +1,14 @@
 import Foundation
 import NoodlePatch
 import Testing
+import UWP
+import WindowsFoundation
 @testable import NoodleWindowsApp
 
 /// The cards under a message: the page it links to, a file's thumbnail, and which files open in Noodle's own viewer.
 @MainActor struct FileAndLinkCardTests {
     private func folder() throws -> URL {
-        let folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("cards-\(UUID().uuidString)", isDirectory: true)
+        let folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("cards-\(Foundation.UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return folder
     }
@@ -100,18 +102,42 @@ import Testing
             .appendingPathComponent("Web/Wallpaper/Windows/img0.jpg")
         if FileManager.default.fileExists(atPath: wallpaper.path) {
             let picture = folder.appendingPathComponent("a.jpg")
+            let id = Foundation.UUID()
+            // The file is unavailable at first. The same attachment must recover once it arrives.
+            #expect(await FileThumbnail.picture(of: picture, id: id) == nil)
             try FileManager.default.copyItem(at: wallpaper, to: picture)
-            let made = try #require(await FileThumbnail.picture(of: picture, id: UUID()))
-            #expect(try Data(contentsOf: made).starts(with: [0x89, 0x50, 0x4E, 0x47]))
+            let expectsImage = try await Self.windowsHasImage(for: picture)
+            let result = await FileThumbnail.picture(of: picture, id: id)
+            if expectsImage {
+                let made = try #require(result)
+                #expect(try Data(contentsOf: made).starts(with: [0x89, 0x50, 0x4E, 0x47]))
+            } else {
+                #expect(result == nil)
+            }
+        } else {
+            print("Windows thumbnail check: img0.jpg is absent")
         }
         let unknown = folder.appendingPathComponent("a.noodleunknown")
         try Data("nothing".utf8).write(to: unknown)
-        #expect(await FileThumbnail.picture(of: unknown, id: UUID()) == nil)
+        #expect(await FileThumbnail.picture(of: unknown, id: Foundation.UUID()) == nil)
+    }
+
+    private nonisolated static func windowsHasImage(for picture: URL) async throws -> Bool {
+        let path = picture.withUnsafeFileSystemRepresentation { $0.map { String(cString: $0) } } ?? picture.path
+        let input = try #require(try await StorageFile.getFileFromPathAsync(path).get())
+        guard let thumbnail = try await input.getThumbnailAsync(.singleItem, 560).get() else {
+            print("Windows returned no thumbnail for the wallpaper copy")
+            return false
+        }
+        defer { try? thumbnail.close() }
+        let image = thumbnail.type == .image
+        print("Windows wallpaper thumbnail: \(image ? "image" : "icon") (\(thumbnail.type))")
+        return image
     }
 
     @Test func patchesAreReviewedAndOtherFilesAreNot() {
         func file(_ name: String, _ type: String = "application/octet-stream") -> ShownAttachment {
-            ShownAttachment(id: UUID(), message: UUID(), filename: name, mediaType: type, byteCount: 1, url: nil, title: nil)
+            ShownAttachment(id: Foundation.UUID(), message: Foundation.UUID(), filename: name, mediaType: type, byteCount: 1, url: nil, title: nil)
         }
         #expect(FileViewer.isPatch(file("change.patch")))
         #expect(FileViewer.isPatch(file("change", "text/x-diff")))
