@@ -12,7 +12,7 @@ let package = Package(
         .package(path: "../Bridge"),
         // Apple's 0.43.0 with one fix so it builds on Linux, until Noodle Computer moves to a release that has it.
         // Its vminit and the overlay’s paths are those of 0.43.0. Switching back is #397.
-        .package(url: "https://github.com/pdparchitect/containerization.git", revision: "ce3d6ba7212c3238b130691e8c4cfdda42104351"),
+        .package(url: "https://github.com/pdparchitect/containerization.git", revision: "a60687f2425d7c193b3a5e92561733a6f8d2bbca"),
     ],
     targets: [
         .target(name: "ComputerContainers", dependencies: [

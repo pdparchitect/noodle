@@ -241,7 +241,7 @@ let project = Project(
         .local(path: "../Shared/ExternalTools"),
         .local(path: "../Shared/Product"),
         .remote(url: "https://github.com/sparkle-project/Sparkle", requirement: .exact("2.9.4")),
-        .remote(url: "https://github.com/pdparchitect/containerization.git", requirement: .revision("ce3d6ba7212c3238b130691e8c4cfdda42104351")),
+        .remote(url: "https://github.com/pdparchitect/containerization.git", requirement: .revision("a60687f2425d7c193b3a5e92561733a6f8d2bbca")),
         .remote(url: "https://github.com/migueldeicaza/SwiftTerm.git", requirement: .exact("1.20.0")),
         .remote(url: "https://github.com/apple/swift-nio.git", requirement: .upToNextMajor(from: "2.86.0")),
         .remote(url: "https://github.com/apple/swift-nio-ssh.git", requirement: .exact("0.15.0")),

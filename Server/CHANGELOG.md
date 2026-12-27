@@ -17,6 +17,7 @@
 
 ### Fixed
 
+- Linux computers no longer stop taking terminals, file transfers and other commands after a handful in one run, until they are restarted.
 - A Windows or macOS computer's card in a conversation shows a picture of its screen, as on the Mac, instead of its bot's terminal, and a bot no longer needs a terminal open to share one.
 - Right-clicking in a Windows or macOS computer's live view right-clicks in the computer, opening its context menus.
 - Pictures in conversations with your bots show in the Mac app without being downloaded first, as from a Hub on a Mac: Noodle Server now makes their small previews, of PNG, JPEG and GIF pictures, turned upright. Before, they stayed grey placeholders until opened. Setting a bot’s picture from one also works now.
