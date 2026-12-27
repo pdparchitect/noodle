@@ -1024,10 +1024,13 @@ import WinUI
                 }
             }
         }
-        if !message.attachments.isEmpty {
+        let page = message.isNotice ? nil : LinkCard.url(in: message.body, attached: message.attachments.compactMap(\.url))
+        if !message.attachments.isEmpty || page != nil {
             let list: StackPanel = Xaml.find(row, "Attachments")
+            if let page { list.children.append(LinkCard.element(page)) }
             for attachment in message.attachments {
-                let element = AttachmentView.element(attachment) { [source] in try await source.file(of: attachment, in: id) }
+                let element = AttachmentView.element(attachment, in: id, file: { [source] in try await source.file(of: attachment, in: id) },
+                                                     thumbnail: { [source] in await source.thumbnail(of: attachment, in: id) })
                 if let menu = attachmentMenu(attachment, on: message, in: id, element: element) { element.contextFlyout = menu }
                 list.children.append(element)
             }

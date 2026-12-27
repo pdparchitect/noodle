@@ -11,6 +11,21 @@ public struct AgentHeartbeatConfiguration: Equatable, Sendable {
         self.disabledAgentIDs = disabledAgentIDs
     }
 
+    /// The intervals Settings offers, with the one chosen.
+    public var intervalOptions: [Int] {
+        Set([5, 10, 15, 30, 45, 60, 120, 240, 480, 720, 1_440, intervalMinutes]).sorted()
+    }
+
+    public static func intervalName(_ minutes: Int) -> String {
+        switch minutes {
+        case 60: "1 hour"
+        case 1_440: "1 day"
+        case let value where value.isMultiple(of: 60): "\(value / 60) hours"
+        case 1: "1 minute"
+        default: "\(minutes) minutes"
+        }
+    }
+
     public var interval: TimeInterval { TimeInterval(intervalMinutes) * 60 }
 
     public func isEnabled(for agentID: UUID) -> Bool {

@@ -1,5 +1,15 @@
 import Foundation
 
+/// Which files are Markdown, for every platform; reading one as a document needs Apple's Foundation.
+public enum MarkdownFile {
+    /// Told apart by name or media type, as files arrive with all sorts of both.
+    public static func isMarkdown(name: String, mediaType: String) -> Bool {
+        ["md", "markdown", "mdown", "mkd", "mkdn"].contains((name as NSString).pathExtension.lowercased()) ||
+            ["text/markdown", "text/x-markdown"].contains(mediaType.lowercased())
+    }
+}
+
+#if canImport(Darwin)
 /// A Markdown file read as a document: its headings, paragraphs, lists, quotes, code and tables, in order.
 public struct MarkdownDocument: Sendable {
     public enum Block: Sendable, Equatable {
@@ -38,11 +48,7 @@ public struct MarkdownDocument: Sendable {
         blocks = Self.blocks(of: (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text))
     }
 
-    /// Told apart by name or media type, as files arrive with all sorts of both.
-    public static func isMarkdown(name: String, mediaType: String) -> Bool {
-        ["md", "markdown", "mdown", "mkd", "mkdn"].contains((name as NSString).pathExtension.lowercased()) ||
-            ["text/markdown", "text/x-markdown"].contains(mediaType.lowercased())
-    }
+    public static func isMarkdown(name: String, mediaType: String) -> Bool { MarkdownFile.isMarkdown(name: name, mediaType: mediaType) }
 
     private static func blocks(of parsed: AttributedString) -> [Block] {
         var blocks: [Block] = []
@@ -175,3 +181,4 @@ private extension MarkdownDocument.Table.Alignment {
         }
     }
 }
+#endif

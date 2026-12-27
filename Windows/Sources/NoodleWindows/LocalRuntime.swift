@@ -29,6 +29,9 @@ import WinSDK
     let coordinator: AgentRuntimeCoordinator
     /// The calls this PC's bots hold for the person, and their decisions on them, as on a Mac.
     let approvals = AgentApprovalDesk()
+    /// What this PC's bots used, for Usage, and the budgets the person gave them.
+    let usage: UsageHistory
+    let budgets: BotBudgets
     /// Sign-ins this PC started, until the shared flow for each ends, worked or not.
     private var signInWaits: [Foundation.UUID: SignInWait] = [:]
     /// Connections whose sign-in flow just returned, which `onSignInEnded`, coming right after, ends the waits of.
@@ -43,6 +46,8 @@ import WinSDK
     let harnessSetup: HarnessSetupController
     let harnessLogins: [HarnessProvider: LocalHarnessLogin]
     let harnessInstaller: LocalHarnessInstaller
+    /// The person's other logins of a harness, which bots can run on instead of its default one.
+    let harnessProfiles: HarnessProfilesController
     /// Keeps the copies Noodle installed current while the app runs.
     private var harnessUpdates: Task<Void, Never>?
     /// How long an update of the person's own installation waits for its bots to finish their turns.
@@ -94,6 +99,14 @@ import WinSDK
         })
         runtime.harnessProfiles = profiles
         coordinator = runtime
+        let usage = UsageHistory(url: root.appendingPathComponent("usage.sqlite")), budgets = BotBudgets(usage: usage)
+        self.usage = usage
+        self.budgets = budgets
+        runtime.onUsage = { sample in
+            usage.record(sample)
+            budgets.check()
+        }
+        runtime.recordedUsage = { usage.recorded(session: $0) }
         let access = HubAccess(url: root.appendingPathComponent("access.json"), personal: true)
         guard let owner = access.users.first else { throw CocoaError(.fileReadCorruptFile) }
         // Tool sign-ins are encrypted on this PC with a key DPAPI keeps for the person. Without the key the store stays
@@ -121,6 +134,7 @@ import WinSDK
                        notifications: root.appendingPathComponent("notifications.json"))
         // This PC holds its suspended bots itself, as Noodle on a Mac does: they take no new turn until unsuspended.
         hub.appliesSuspensions = true
+        hub.budgets = budgets
         // Bots nobody chose an icon for get one of Noodle's faces, once, as on the Mac.
         hub.chooseFaces = { BotFaces.faces(for: $0, avoiding: $1) }
         desktopHub = DesktopHub(repository: repository, access: access, bots: hub, connections: connections)
@@ -134,6 +148,12 @@ import WinSDK
         harnessLogins = Dictionary(uniqueKeysWithValues: Self.harnesses.map { harness in
             (harness.provider, LocalHarnessLogin(harness, profiles: profiles))
         })
+        let harnessProfiles = HarnessProfilesController(store: profiles, signOut: { try profiles.signOut($0, deleteSecret: { _, _ in }) },
+                                                        accountProvider: { profile in
+            Self.harnesses.first { $0.provider == profile.provider }.map { LocalHarnessLogin($0, profiles: profiles, named: profile.id) }
+        })
+        harnessProfiles.subscriptionUsage = runtime.subscriptionUsage
+        self.harnessProfiles = harnessProfiles
         harnessSetup = HarnessSetupController(
             providers: harnessLogins, defaults: defaults,
             // The Mac's version check, with the harness asked here rather than by an Agent Host, off the main thread
@@ -154,7 +174,7 @@ import WinSDK
             return self.own
         }
         holdBots = { [weak self] provider in try await self?.holdBots(on: provider) ?? {} }
-        runtime.connectSignIns(setup: harnessSetup, repository: repository) {
+        runtime.connectSignIns(setup: harnessSetup, profiles: harnessProfiles, repository: repository) {
             (try? repository.loadAgents()) ?? []
         }
         runtime.onSignInRequired = { [weak self] id in self?.signInRequired(id) }
@@ -265,6 +285,11 @@ import WinSDK
         harnessSetup.install(provider, runtime: coordinator)
         // One that did not start leaves no vendor install waiting for the next install, such as an automatic update.
         if harnessSetup.activity[provider] == nil { harnessInstaller.byVendor.remove(provider) }
+    }
+
+    /// Harnesses whose card asks for attention, or whose bots failed and can be kicked: Settings' badge on Harness.
+    var harnessesNeedingAttention: Int {
+        harnessSetup.harnessesNeedingAttention(among: (try? repository.loadAgents()) ?? [], runtime: coordinator)
     }
 
     /// The bots of this PC that run on the harness.
@@ -404,11 +429,16 @@ import WinSDK
         hub.stop()
     }
 
-    func creationHint(for rawValue: String) -> String? {
+    /// Deletes a login profile, its bots back on their harness's default login.
+    func deleteProfile(_ profile: HarnessProfile) throws {
+        try harnessProfiles.delete(profile, movingBotsAmong: repository.loadAgents(), runtime: coordinator, repository: repository)
+    }
+
+    func creationHint(for rawValue: String, profile: Foundation.UUID? = nil) -> String? {
         guard let provider = HarnessProvider(rawValue: rawValue) else {
             return "Install a harness in Settings to create a bot on this PC."
         }
-        switch harnessSetup.authentication[provider] {
+        switch profile.map({ harnessProfiles.authentication[$0] }) ?? harnessSetup.authentication[provider] {
         case .authenticated: return nil
         case .unauthenticated: return "This bot will start paused. Sign in to \(provider.displayName) in Settings to let it reply."
         default: return "If you’re signed out of \(provider.displayName), this bot will start paused until you sign in."
@@ -432,6 +462,9 @@ import WinSDK
     func pause(of conversation: BotConversation, among agents: [AgentRecord], namingSuspended: Bool = true) -> ShownChat.Pause? {
         guard let pause = ConversationPause.of(conversation, participants: conversation.shownParticipants(among: agents),
                                                runtime: coordinator, waitsForKick: { _ in true }, canUnsuspend: { _ in true },
+                                               heldElsewhere: { [budgets] agent in
+                                                   budgets.holds[agent.id].map { ("Spending budget reached", BotBudgets.status(until: $0)) }
+                                               },
                                                namingSuspended: namingSuspended) else { return nil }
         var needsSignIn = false
         var unsuspend: Foundation.UUID?
@@ -449,7 +482,9 @@ import WinSDK
     func retryAfterSignIn() throws {
         let agents = try repository.loadAgents()
         for provider in installedHarnesses {
-            coordinator.retryAfterSignIn(provider: provider, profile: nil, agents: agents, repository: repository)
+            for profile in [nil] + harnessProfiles.profiles(for: provider).map({ Optional($0.id) }) {
+                coordinator.retryAfterSignIn(provider: provider, profile: profile, agents: agents, repository: repository)
+            }
         }
     }
 }
@@ -512,7 +547,13 @@ extension LocalRuntime: ConversationEditing {
         if let draft, let provider = HarnessProvider(rawValue: draft.provider), !providers.contains(provider) {
             providers.append(provider)
         }
-        return providers.map { LinkHarness(provider: $0.rawValue, providerName: $0.displayName, profileName: nil) }
+        // Each harness's default login, then its profiles, by name.
+        return providers.flatMap { provider in
+            [LinkHarness(provider: provider.rawValue, providerName: provider.displayName, profileName: nil)]
+                + harnessProfiles.profiles(for: provider).map {
+                    LinkHarness(provider: provider.rawValue, providerName: provider.displayName, profile: $0.id, profileName: $0.displayName)
+                }
+        }
     }
 
     func create(_ draft: LinkBotDraft) async throws -> LinkBot {
@@ -592,7 +633,9 @@ extension LocalRuntime {
 
     /// Takes bots and groups exported on another machine here, each under its own ID, and starts the bots.
     func importExport(from bundle: URL) throws -> NoodleExport.Contents {
-        try hub.adminImport(bundle, for: owner).contents
+        let contents = try hub.adminImport(bundle, for: owner).contents
+        hub.loadBudgets()
+        return contents
     }
 }
 
@@ -619,6 +662,16 @@ extension LocalRuntime: ProfileActions {
 
     func confirmKick(_ confirmation: LinkKickConfirmation, for bot: LinkBot) async throws {
         try hub.confirmKick(bot.id, confirmation: confirmation.id, for: owner)
+    }
+
+    /// Sets how many tokens the bot may use per period, or any number when nil. It counts those already used in the period.
+    func setBudget(_ limit: TokenLimit?, for id: Foundation.UUID) throws { try budgets.setLimit(limit, for: agent(id), repository: repository) }
+    /// Forgets the tokens used so far, so the bot may use its whole budget again from now.
+    func resetBudget(for id: Foundation.UUID) throws { try budgets.reset(agent(id), repository: repository) }
+
+    private func agent(_ id: Foundation.UUID) throws -> AgentRecord {
+        guard let agent = try repository.loadAgents().first(where: { $0.id == id }) else { throw LinkError("There is no such bot.") }
+        return agent
     }
 
     func startNewSession(_ bot: LinkBot) async throws { try hub.startNewSession(bot.id, for: owner) }

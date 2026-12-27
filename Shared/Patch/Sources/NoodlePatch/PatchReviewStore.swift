@@ -4,11 +4,14 @@ import Foundation
 /// device, and never sent to a bot.
 public final class PatchReviewStore {
     private let fileURL: URL
+    private let write: (Data, URL) throws -> Void
     /// Paths, by attachment, by conversation.
     private var viewed: [UUID: [UUID: Set<String>]]
 
-    public init(fileURL: URL) {
+    /// `write` replaces the file whole; Windows has its own way, as a program that briefly holds the file would fail this one.
+    public init(fileURL: URL, write: @escaping (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }) {
         self.fileURL = fileURL
+        self.write = write
         if let data = try? Data(contentsOf: fileURL),
            let decoded = try? JSONDecoder().decode([UUID: [UUID: Set<String>]].self, from: data) {
             viewed = decoded
@@ -35,7 +38,7 @@ public final class PatchReviewStore {
     private func persist(_ updated: [UUID: [UUID: Set<String>]]) throws {
         guard updated != viewed else { return }
         try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(updated).write(to: fileURL, options: .atomic)
+        try write(JSONEncoder().encode(updated), fileURL)
         viewed = updated
     }
 }

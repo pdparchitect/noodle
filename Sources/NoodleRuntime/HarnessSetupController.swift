@@ -119,6 +119,16 @@ public final class HarnessSetupController {
         return snapshot.version?.compatibilityIssue != nil || snapshot.version?.updateAvailable == true
     }
 
+    /// Harnesses whose row asks for attention, or whose bots failed and can be kicked: Settings' badge on Harness.
+    public func harnessesNeedingAttention(among agents: [AgentRecord], runtime: AgentRuntimeCoordinator) -> Int {
+        HarnessProvider.allCases.filter { id in
+            runtime.harnesses.isOn(id) && (needsAttention(id) || agents.contains {
+                let snapshot = runtime.snapshot(for: $0.id)
+                return $0.harnessIdentifier == id.rawValue && snapshot.canKick && snapshot.phase == .failed
+            })
+        }.count
+    }
+
     /// Rediscovers installations, then checks sign-in and versions.
     public func refreshAll(_ runtime: AgentRuntimeCoordinator, forceLatest: Bool = false) async {
         guard !refreshingAll else { return }

@@ -38,6 +38,8 @@ import NoodleRuntime
     func setReaction(_ emoji: String, present: Bool, on message: UUID, in id: String) async throws
     /// A local copy of the attachment, fetched first if need be.
     func file(of attachment: ShownAttachment, in id: String) async throws -> URL
+    /// A picture of a file that is not one itself, such as a document's first page, without fetching the file; nil without one.
+    func thumbnail(of attachment: ShownAttachment, in id: String) async -> URL?
     /// Archived bots and groups, listed apart.
     var archived: [ChatRow] { get }
     /// Whether bots and groups can be pinned and archived here.
@@ -65,7 +67,10 @@ struct MessageResult {
 
 extension ChatSource {
     func readingPosition(_ id: String) -> (TranscriptPositionStore, UUID)? { nil }
-
+    func thumbnail(of attachment: ShownAttachment, in id: String) async -> URL? {
+        guard let file = try? await file(of: attachment, in: id) else { return nil }
+        return await FileThumbnail.picture(of: file, id: attachment.id)
+    }
 
     /// A search can finish after a bot was archived or its Hub was left.
     func pruneMatches(_ matches: inout [MessageResult]) {
@@ -472,6 +477,7 @@ struct ShownReaction: Equatable {
     func file(of attachment: ShownAttachment, in id: String) async throws -> URL {
         try await owner(id).file(of: attachment, in: id)
     }
+    func thumbnail(of attachment: ShownAttachment, in id: String) async -> URL? { await owner(id).thumbnail(of: attachment, in: id) }
     func setPinned(_ pinned: Bool, _ id: String) async throws { try await owner(id).setPinned(pinned, id) }
     func setArchived(_ archived: Bool, _ id: String) async throws { try await owner(id).setArchived(archived, id) }
 }

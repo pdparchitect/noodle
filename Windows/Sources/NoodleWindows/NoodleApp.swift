@@ -92,6 +92,7 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
             try runtime.start()
             let hubs = HubSource()
             hubs.start()
+            FileThumbnail.clearEarlier()
             let local = MainWindow(source: StoreSource(folder: root, runtime: runtime), hubs: hubs)
             local.onClosed = { [weak self] in self?.window = nil }
             window = local

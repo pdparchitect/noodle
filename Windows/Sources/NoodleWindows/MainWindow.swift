@@ -43,11 +43,15 @@ import WinUI
     private var settings: SettingsPage?
     private var usage: UsagePage?
     /// The page beside the sidebar instead of the conversation, such as Settings, while one is.
-    private var page: UIElement?
+    private var page: UIElement? {
+        // Usage follows the bots' turns only while it shows.
+        didSet { if let usage, oldValue === usage.root, page !== usage.root { usage.hide() } }
+    }
     private let root: Grid
     /// A conversation to open once the Hub lists it, such as a bot just made.
     private var pending: String?
-    private var welcome: LocalHarnessPage?
+    private var welcome: WelcomePage?
+    private var firstBotPrompt: Grid?
     /// Set as Quit closes the window, which otherwise only hides in the notification area while the bots keep working.
     private var quitting = false
     /// Kept, as a handler of one of its events lives only as long as its Swift wrapper.
@@ -98,7 +102,7 @@ import WinUI
             if self.windows[reply.chat]?.isInFront == true { return }
             self.notifier.post(reply)
             // One sound at a time: a voice message playing is not cut off.
-            if SettingsPage.playsReplySound && !VoicePlayback.isPlaying { Sound.reply() }
+            if !VoicePlayback.isPlaying { Sound.reply() }
         }
         notifier.opened = { [weak self] chat in self?.open(chat) }
         if let approvals = local.runtime?.approvals {
@@ -124,7 +128,7 @@ import WinUI
             settings.opened = { [weak self] in self?.open($0) }
             navigation.isSettingsVisible = true
             self.settings = settings
-            usage = UsagePage(hubs: hubs)
+            usage = UsagePage(runtime: runtime, hubs: hubs)
             let tasks = TasksPage(runtime: runtime, hubs: hubs)
             tasks.opened = { [weak self] id, messageID in
                 guard let self, self.page === self.tasks?.root, self.source.chat(id) != nil else { return }
@@ -215,6 +219,10 @@ import WinUI
             conversation.showProfile = { [card, localCard] id, target, from in
                 (DesktopSource.isLocal(id) ? localCard : card).show(id, at: target, from: from)
             }
+            localCard.usage = { [weak self] bot in
+                self?.open(nil)
+                self?.showUsage(bot: bot)
+            }
             for profile in [card, localCard] {
                 profile.openChat = { [weak self] in self?.open($0) }
                 profile.reply = { [weak self] in self?.conversation.reply(to: $0) }
@@ -290,6 +298,7 @@ import WinUI
                 guard self.notifier.isShown else {
                     self.quitting = true
                     for opened in self.windows.values { opened.close() }
+                    FileViewer.closeAll()
                     return
                 }
                 args?.cancel = true
@@ -318,6 +327,7 @@ import WinUI
     func quit() {
         quitting = true
         for opened in windows.values { opened.close() }
+        FileViewer.closeAll()
         try? window.close()
     }
 
@@ -351,23 +361,45 @@ import WinUI
         _ = SetWindowPlacement(handle, &placement)
     }
 
-    /// This PC's first page while it has no bots: its harnesses, then New Bot. Gone once it has one.
-    private func showWelcome(_ show: Bool) {
-        guard let runtime = local.runtime else { return }
-        if show {
+    /// The welcome, or after Not Now a button that brings it back, while there are no bots and no Hub; gone once there are,
+    /// unless it still has something to show.
+    private func refreshWelcome(isEmpty: Bool) {
+        guard local.runtime != nil else { return }
+        if isEmpty {
             guard page == nil else { return }
-            let shown = welcome ?? LocalHarnessPage(runtime: runtime) { [weak self] in
-                Task { @MainActor in await self?.settings?.join() }
-            }
-            welcome = shown
-            showPage(shown.root)
-        } else if let shown = welcome {
-            welcome = nil
-            if page === shown.root {
-                page = nil
-                navigation.content = conversation.root
-            }
+            guard UserDefaults.standard.bool(forKey: FirstBotSetup.dismissedKey) else { return showWelcome(stays: false) }
+            let prompt = firstBotPrompt ?? WelcomePage.firstBotPrompt { [weak self] in self?.showWelcome(stays: false) }
+            firstBotPrompt = prompt
+            showPage(prompt)
+        } else if let page, page === firstBotPrompt || (page === welcome?.root && welcome?.stays == false) {
+            leaveWelcome()
         }
+    }
+
+    private func showWelcome(stays: Bool) {
+        guard let runtime = local.runtime else { return }
+        let shown = WelcomePage(runtime: runtime, stays: stays, hubs: { [weak self] in self?.hubs?.hubs.chats.count ?? 0 },
+                                joinHub: { [weak self] in await self?.settings?.join() }, finish: { [weak self] group in
+            guard let self else { return }
+            UserDefaults.standard.set(true, forKey: FirstBotSetup.dismissedKey)
+            UserDefaults.standard.synchronize()
+            self.leaveWelcome()
+            if let group { return self.open(group.uuidString) }
+            if let previous = self.previousChat, self.source.chat(previous) != nil { return self.open(previous) }
+            self.refresh()
+        })
+        welcome = shown
+        showPage(shown.root)
+    }
+
+    /// Back to the conversations, unless another page took its place.
+    private func leaveWelcome() {
+        let wasShown = page.map { $0 === welcome?.root || $0 === firstBotPrompt } ?? false
+        welcome = nil
+        firstBotPrompt = nil
+        guard wasShown else { return }
+        page = nil
+        navigation.content = conversation.root
     }
 
     // MARK: Menu, shortcuts and pages
@@ -490,7 +522,7 @@ import WinUI
         if tasks != nil {
             items.append(.command("Tasks", glyph: "\u{E9D5}", shortcut: .showTasks) { [weak self] in self?.showTasks() })
         }
-        if hubs?.hasHubs == true {
+        if usage != nil {
             items.append(.command("Usage", glyph: "\u{E9D2}", shortcut: .showUsage) { [weak self] in self?.showUsage() })
         }
         for away in awayItems where away.isEnabled {
@@ -586,7 +618,7 @@ import WinUI
         }
         if work != nil {
             menu.items.append(MenuFlyoutSeparator())
-            if hubs?.hasHubs == true { add("Usage") { [weak self] in self?.showUsage() } }
+            if usage != nil { add("Usage") { [weak self] in self?.showUsage() } }
             for item in awayItems { add(item.title, enabled: item.isEnabled, item.action) }
         }
         if let runtime = local.runtime, let work {
@@ -599,6 +631,10 @@ import WinUI
         menu.items.append(MenuFlyoutSeparator())
         let help = MenuFlyoutSubItem()
         help.text = "Help"
+        if local.runtime != nil {
+            add("Welcome", in: help) { [weak self] in self?.showWelcome(stays: true) }
+            help.items.append(MenuFlyoutSeparator())
+        }
         for item in Help.items(over: root) {
             if let item { add(item.title, in: help, item.action) } else { help.items.append(MenuFlyoutSeparator()) }
         }
@@ -639,9 +675,10 @@ import WinUI
         showPage(settings.root, selecting: true)
     }
 
-    private func showUsage() {
-        guard hubs?.hasHubs == true, let usage else { return }
-        usage.show()
+    /// Usage, of one bot of this PC when its profile or menu asked.
+    private func showUsage(bot: Foundation.UUID? = nil) {
+        guard let usage else { return }
+        usage.show(bot: bot)
         showPage(usage.root)
     }
 
@@ -829,9 +866,9 @@ import WinUI
             let empty = source.emptyState
             conversation.showProblem(empty.title, detail: empty.detail)
         }
-        let wasWelcome = welcome != nil && page === welcome?.root
-        showWelcome(sections.isEmpty && archived.isEmpty && !isSearching && hubs?.hasHubs != true)
-        if wasWelcome && welcome == nil { fillPane() }
+        let hadPage = page != nil
+        refreshWelcome(isEmpty: sections.isEmpty && archived.isEmpty && !isSearching && hubs?.hasHubs != true)
+        if hadPage && page == nil { fillPane() }
     }
 
     // MARK: Search
@@ -1046,6 +1083,7 @@ import WinUI
             let card = ProfileCard(hubs: hubs, root: opened.pane.root, work: work, pickPicture: pickPicture)
             let localCard = ProfileCard(runtime: runtime, root: opened.pane.root, work: work, pickPicture: pickPicture)
             localCard.export = self.localCard?.export
+            localCard.usage = self.localCard?.usage
             opened.pane.showProfile = { id, target, from in (DesktopSource.isLocal(id) ? localCard : card).show(id, at: target, from: from) }
             for profile in [card, localCard] {
                 profile.openChat = { [weak self] in self?.open($0) }

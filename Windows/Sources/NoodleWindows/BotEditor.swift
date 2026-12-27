@@ -85,6 +85,8 @@ import WinUI
     /// The conversation's background, set once the bot is saved, as the Mac's sheet does.
     private let background: BackgroundRow
     private let root: UIElement
+    /// A bot of this PC's spending budget.
+    private var budget: BudgetSection?
     /// The tools, computers and browsers ticked in their tabs, as the Mac's editor chooses them, and as they were.
     private var chosen: [HubChats.Tool: Set<Foundation.UUID>] = [:], assigned: [HubChats.Tool: Set<Foundation.UUID>] = [:]
     /// The boxes the person ticked or cleared in this place, kept when its tools arrive or change.
@@ -124,7 +126,7 @@ import WinUI
         if let bot {
             draft = bot.draft
         } else {
-            let style = BotNameStyle(rawValue: UserDefaults.standard.string(forKey: BotNameStyle.defaultsKey) ?? "") ?? .real
+            let style = Self.nameStyle
             let others = places.flatMap { $0.chats.bots }
             let made = Self.newBot(named: BotNameGenerator.random(style: style, avoiding: others.map(\.draft.name)), others: others)
             draft = made.draft
@@ -177,6 +179,12 @@ import WinUI
             another.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.anotherName() } }
         }
         (Xaml.find(dialog, "BackgroundSlot") as Grid).children.append(background.button)
+        if let bot, let runtime = places[0].chats as? LocalRuntime {
+            let budget = BudgetSection(runtime: runtime, bot: bot.id, name: bot.draft.name)
+            budget.changed = { [weak self] in self?.textChanged() }
+            (Xaml.find(dialog, "General") as StackPanel).children.append(budget.root)
+            self.budget = budget
+        }
         background.changed = { [weak self] in
             guard let self else { return }
             self.background.report(to: self.problem)
@@ -229,6 +237,7 @@ import WinUI
                 if let bot {
                     try await chats().update(bot, to: draft)
                     try await assignTools(to: bot)
+                    try budget?.save()
                     await background.apply(to: .bot(bot), on: chats(), over: root)
                     return chats().bots.first { $0.id == bot.id }.map { ($0, places[place]) }
                 }
@@ -325,9 +334,14 @@ import WinUI
         }
     }
 
+    /// How new bots are named, as Settings › General chooses it.
+    static var nameStyle: BotNameStyle {
+        BotNameStyle(rawValue: UserDefaults.standard.string(forKey: BotNameStyle.defaultsKey) ?? "") ?? .real
+    }
+
     /// Another of the names the Mac gives new bots, as its Try Another Name does.
     private func anotherName() {
-        let style = BotNameStyle(rawValue: UserDefaults.standard.string(forKey: BotNameStyle.defaultsKey) ?? "") ?? .real
+        let style = Self.nameStyle
         name.text = BotNameGenerator.random(style: style, excluding: name.text, avoiding: places.flatMap { $0.chats.bots.map(\.draft.name) })
         // Another name, another face, unless a picture was chosen.
         followName(fresh: true)
@@ -345,7 +359,7 @@ import WinUI
 
     private func updateSignInHint(announce: Bool = false) {
         let hint: TextBlock = Xaml.find(dialog, "SignInHint")
-        let message = bot == nil ? (places[place].chats as? LocalRuntime)?.creationHint(for: draft.provider) : nil
+        let message = bot == nil ? (places[place].chats as? LocalRuntime)?.creationHint(for: draft.provider, profile: draft.profile) : nil
         let changed = hint.text != (message ?? "")
         try? AutomationProperties.setHelpText(harness, message ?? "")
         hint.text = message ?? ""
@@ -357,7 +371,7 @@ import WinUI
 
     private func textChanged() {
         dialog.isPrimaryButtonEnabled = !name.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !draft.provider.isEmpty
-            && !background.isPreparing
+            && !background.isPreparing && budget?.isValid != false
     }
 
     // MARK: Harness, model and effort
