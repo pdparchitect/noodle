@@ -67,7 +67,8 @@ import UIKit
             seen.opened = [columns, rows]
             return .init(frames: frames, send: { if case .keys(let data)? = TerminalInput($0) { seen.typed.append(data) } }, close: {})
         }
-        let view = ComputerTerminalSession(shell).view
+        // Held as the open computer holds it: the emulator does not keep what passes on its typing.
+        let session = ComputerTerminalSession(shell), view = session.view
         view.layoutIfNeeded()
         #expect(seen.opened.isEmpty, "Nothing opens before there is room")
 
@@ -78,7 +79,7 @@ import UIKit
         #expect(shell.state == .open)
         #expect(seen.opened == [view.getTerminal().cols, view.getTerminal().rows])
         #expect(seen.opened.allSatisfy { $0 > 10 })
-        view.insertText("ls")
+        withExtendedLifetime(session) { view.insertText("ls") }
         #expect(seen.typed == Data("ls".utf8))
     }
 }
