@@ -1,0 +1,175 @@
+import Foundation
+@testable import HubLink
+import XCTest
+
+/// Browsing and changing a computer's files through a Hub, against a stand-in for it.
+@MainActor final class HubComputerFilesTests: XCTestCase {
+    @MainActor private final class Computer {
+        let id = UUID()
+        var folders: [String: [LinkComputerFile]] = ["/home/agent": [], "/": []]
+        var contents: [String: Data] = [:]
+        var asked: [LinkComputerFileChange] = []
+        var refusal: String?
+        var beforeAnswer: ((LinkRequest) async -> Void)?
+
+        func file(_ name: String, _ kind: String = "file", size: Int64 = 1) -> LinkComputerFile {
+            LinkComputerFile(name: name, kind: kind, size: size, modified: Date(timeIntervalSince1970: 1), version: "\(size):1")
+        }
+
+        func answer(_ request: LinkRequest) async throws -> LinkResponse {
+            await beforeAnswer?(request)
+            switch request {
+            case .computerFiles(let folder):
+                XCTAssertEqual(folder.computerID, id)
+                let path = folder.path == "~" ? "/home/agent" : folder.path
+                guard let files = folders[path] else { throw LinkError("No such folder.") }
+                return .computerFiles(LinkComputerFolder(path: path, files: files))
+            case .changeComputerFile(let change):
+                if let refusal { throw LinkError(refusal) }
+                asked.append(change)
+                return .done
+            case .downloadComputerFile(let fetch):
+                guard let data = contents[fetch.path] else { throw LinkError("No such file.") }
+                return .chunk(data: data.dropFirst(fetch.offset).prefix(3), total: data.count)
+            case .uploadComputerFile(let piece):
+                XCTAssertEqual(Int64(contents[piece.path]?.count ?? 0), piece.offset)
+                contents[piece.path, default: Data()].append(piece.data)
+                return .done
+            default: throw LinkError("Unexpected request.")
+            }
+        }
+    }
+
+    private func browser(_ computer: Computer) -> HubComputerFiles {
+        HubComputerFiles(computer: computer.id) { try await computer.answer($0) }
+    }
+
+    func testFoldersOpenFromHomeAndUpToTheTop() async {
+        let computer = Computer()
+        let notes = computer.file("notes", "directory")
+        computer.folders = ["/home/agent": [notes, computer.file("a.txt")], "/home/agent/notes": [], "/home": [], "/": []]
+        let files = browser(computer)
+        XCTAssertFalse(files.isLoaded)
+        await files.open()
+        XCTAssertEqual(files.path, "/home/agent")
+        XCTAssertEqual(files.files.map(\.name), ["notes", "a.txt"])
+        await files.open(files.files[1])
+        XCTAssertEqual(files.path, "/home/agent", "A file is not a folder to open")
+        await files.open(notes)
+        XCTAssertEqual(files.path, "/home/agent/notes")
+        for expected in ["/home/agent", "/home", "/", "/"] {
+            await files.openParent()
+            XCTAssertEqual(files.path, expected)
+        }
+        XCTAssertTrue(files.isAtTop)
+        XCTAssertEqual(files.path(of: "etc"), "/etc")
+        await files.open("/gone")
+        XCTAssertEqual(files.problem, "No such folder.")
+        XCTAssertEqual(files.path, "/", "The folder shown stays when another can't be")
+        XCTAssertFalse(files.isLoading)
+    }
+
+    /// A slow answer for a folder left again must not replace the one opened since.
+    func testTheLastFolderAskedForShows() async {
+        let computer = Computer()
+        computer.folders = ["/slow": [computer.file("old")], "/fast": [computer.file("new")]]
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        computer.beforeAnswer = { request in
+            if case .computerFiles(let folder) = request, folder.path == "/slow" { for await _ in gate { break } }
+        }
+        let files = browser(computer)
+        let slow = Task { await files.open("/slow") }
+        while !files.isLoading { await Task.yield() }
+        await files.open("/fast")
+        open.yield()
+        _ = await slow.value
+        XCTAssertEqual(files.path, "/fast")
+        XCTAssertEqual(files.files.map(\.name), ["new"])
+        XCTAssertFalse(files.isLoading)
+    }
+
+    func testChangesNameTheirPathsAndARefusalIsKeptAfterListingAgain() async {
+        let computer = Computer()
+        let report = computer.file("report.txt", size: 13)
+        computer.folders["/home/agent"] = [computer.file("old", "directory"), report, computer.file("report copy.txt"), computer.file(".env")]
+        let files = browser(computer)
+        await files.open()
+        await files.makeFolder(named: " new ")
+        await files.rename(report, to: "final.txt")
+        await files.rename(report, to: "report.txt")
+        await files.duplicate(report)
+        await files.delete([files.files[0]])
+        XCTAssertEqual(computer.asked, [
+            LinkComputerFileChange(computerID: computer.id, path: "/home/agent/new", change: "mkdir"),
+            LinkComputerFileChange(computerID: computer.id, path: "/home/agent/report.txt", change: "rename", destination: "/home/agent/final.txt"),
+            LinkComputerFileChange(computerID: computer.id, path: "/home/agent/report.txt", change: "copy",
+                                   destination: "/home/agent/report copy 2.txt", version: "13:1"),
+            LinkComputerFileChange(computerID: computer.id, path: "/home/agent/old", change: "remove"),
+        ])
+        XCTAssertEqual(files.copyName(of: ".env"), ".env copy")
+        computer.refusal = "The folder isn’t empty."
+        let deleted = await files.delete([files.files[0]])
+        XCTAssertFalse(deleted)
+        XCTAssertEqual(files.problem, "The folder isn’t empty.")
+        XCTAssertEqual(files.files.count, 4)
+    }
+
+    func testNamesAreOnePartOfAPathAndNotTaken() async {
+        let computer = Computer()
+        let taken = computer.file("a.txt")
+        computer.folders["/home/agent"] = [taken]
+        let files = browser(computer)
+        await files.open()
+        for bad in ["", "  ", ".", "..", "a/b", "a\\b", "a.txt", String(repeating: "x", count: 256)] { XCTAssertFalse(files.canName(bad), bad) }
+        XCTAssertTrue(files.canName("b.txt"))
+        XCTAssertTrue(files.canName("a.txt", renaming: taken))
+    }
+
+    func testFilesMoveInPiecesBothWays() async throws {
+        let computer = Computer()
+        computer.folders["/home/agent"] = [computer.file("a.txt", size: 8), computer.file("gone.txt")]
+        computer.contents["/home/agent/a.txt"] = Data("12345678".utf8)
+        let files = browser(computer)
+        await files.open()
+        let fetched = await files.download(files.files[0])
+        let copy = try XCTUnwrap(fetched)
+        XCTAssertEqual(copy.lastPathComponent, "a.txt")
+        XCTAssertEqual(try Data(contentsOf: copy), Data("12345678".utf8))
+        try FileManager.default.removeItem(at: copy.deletingLastPathComponent())
+        XCTAssertNil(files.transfer)
+
+        let missing = await files.download(files.files[1])
+        XCTAssertNil(missing)
+        XCTAssertEqual(files.problem, "No such file.")
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("upload-\(UUID())", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (name, data) in [("b.txt", Data("hello".utf8)), ("empty.txt", Data())] {
+            let file = folder.appendingPathComponent(name)
+            try data.write(to: file)
+            let sent = await files.upload(file)
+            XCTAssertTrue(sent, files.problem ?? "")
+            XCTAssertEqual(computer.contents["/home/agent/\(name)"], data)
+        }
+        let sentFolder = await files.upload(folder)
+        XCTAssertFalse(sentFolder)
+        XCTAssertNotNil(files.problem)
+    }
+
+    /// A cancelled download is no problem to show, and leaves nothing behind.
+    func testACancelledDownloadEndsQuietly() async {
+        let computer = Computer()
+        computer.folders["/home/agent"] = [computer.file("a.txt", size: 8)]
+        computer.contents["/home/agent/a.txt"] = Data("12345678".utf8)
+        let files = browser(computer)
+        await files.open()
+        computer.beforeAnswer = { [weak files] request in
+            if case .downloadComputerFile(let fetch) = request, fetch.offset == 3 { await files?.cancelTransfer() }
+        }
+        let copy = await files.download(files.files[0])
+        XCTAssertNil(copy)
+        XCTAssertNil(files.problem)
+        XCTAssertNil(files.transfer)
+    }
+}
