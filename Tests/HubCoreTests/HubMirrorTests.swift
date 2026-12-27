@@ -6,6 +6,7 @@ import HubLink
 import HubMac
 import NoodleCore
 import NoodleHubClient
+import Observation
 import XCTest
 
 /// Noodle's copy of the bots it keeps on a Hub, against a real Hub over QUIC on this Mac.
@@ -678,7 +679,10 @@ import XCTest
         XCTAssertEqual(mirror.keptPreview(of: arrived), preview)
         XCTAssertFalse(FileManager.default.fileExists(atPath: f.local.attachmentFileURL(arrived).path))
 
+        let told = expectation(description: "A bubble showing the file is told that it came down")
+        withObservationTracking { _ = mirror.isOnHubOnly(arrived) } onChange: { told.fulfill() }
         let opened = try await mirror.file(for: arrived)
+        await fulfillment(of: [told], timeout: 1)
         XCTAssertEqual(try Data(contentsOf: opened), photo)
         XCTAssertFalse(mirror.isOnHubOnly(arrived))
     }

@@ -103,6 +103,8 @@ import Observation
     public private(set) var browsers: [LinkBrowser] = []
     /// Counts the Hub saying its users changed, which it tells admins only, so their list can follow.
     public private(set) var usersChanges = 0
+    /// Counts files come down from the Hub, so a view that asked `isOnHubOnly` asks again: the disk tells nobody.
+    private var downloads = 0
     /// What each bot is doing on the Hub, by its stand-in here.
     private var phases: [UUID: AgentRuntimePhase] = [:]
     /// Why each bot on the Hub does not answer for now, by its stand-in here, as the Hub last listed it.
@@ -1658,13 +1660,15 @@ import Observation
         let remote = LinkAttachment(id: attachment.id, filename: attachment.originalFilename, mediaType: attachment.mediaType,
                                     byteCount: Int(attachment.byteCount))
         let kept = try await pairing.cachedFile(remote, from: thread.remote, savingTo: url)
+        downloads += 1
         dropOldFiles(keeping: attachment.id, in: attachment.conversationID)
         return kept
     }
 
     /// Whether an attachment here waits on the Hub to be opened, its contents not downloaded yet.
     public func isOnHubOnly(_ attachment: ConversationAttachment) -> Bool {
-        Self.comesWhenOpened(attachment) && thread(local: attachment.conversationID) != nil
+        _ = downloads
+        return Self.comesWhenOpened(attachment) && thread(local: attachment.conversationID) != nil
             && !FileManager.default.fileExists(atPath: repository.attachmentFileURL(attachment).path)
     }
 

@@ -95,6 +95,11 @@ struct AttachmentInlinePreview: View {
     @State private var isNotAPatch = false
     @FocusState private var isFocused: Bool
 
+    /// What the picture is loaded for: the row on screen or not, and the file here or only on its Hub.
+    private struct Loading: Equatable {
+        let isShown: Bool, isHere: Bool
+    }
+
     init(
         attachment: ConversationAttachment,
         fileURL: URL,
@@ -176,7 +181,7 @@ struct AttachmentInlinePreview: View {
         .accessibilityLabel("Attachment \(attachment.originalFilename)")
         .accessibilityHint(openHint)
         .accessibilityAddTraits(.isButton)
-        .task(id: shouldLoad) {
+        .task(id: Loading(isShown: shouldLoad, isHere: hubPreview == nil)) {
             // A transcript keeps every row it built, so a row scrolled away gives its picture back
             // after a while; the cache or the Caches folder returns it when the row shows again.
             if !shouldLoad {
