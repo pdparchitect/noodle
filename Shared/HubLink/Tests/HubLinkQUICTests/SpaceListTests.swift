@@ -10,6 +10,17 @@ import XCTest
         try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
     }
 
+    func testFailedSaveLeavesThePreviousSpacesInPlace() async throws {
+        let original = try SpaceList(file: file).add(named: "Work")
+        let list = SpaceList(file: file) { _, destination in
+            XCTAssertEqual(destination, self.file)
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        XCTAssertThrowsError(try list.rename(original.id, to: "Other"))
+        XCTAssertEqual(list.spaces, [original])
+        XCTAssertEqual(SpaceList(file: file).spaces, [original])
+    }
+
     func testSpacesKeepTheirMembersAndPinsInOrder() async throws {
         let list = SpaceList(file: file)
         XCTAssertTrue(list.spaces.isEmpty)
