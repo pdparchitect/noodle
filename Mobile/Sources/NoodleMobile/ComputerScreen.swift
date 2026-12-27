@@ -103,6 +103,8 @@ struct ComputerScreen: View {
         }
         // The first part stays the first shown when what the Hub offers changes.
         .onAppear { chosen = shown }
+        // A card can open before this phone has listed its computers, which say what else to offer.
+        .task { if computer == nil { try? await chats.loadComputers() } }
         .onDisappear { open.end() }
     }
 
