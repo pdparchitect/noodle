@@ -59,5 +59,20 @@ public enum LinkSurface {
             stream.close()
         }
     }
+
+    /// Relays a person's own shell between the computer and their device: what it prints down whole and in order,
+    /// unlike video, and what they type up. Output waits while the device's link is behind, so the computer's side
+    /// holds it back rather than this queueing it all.
+    public static func relayTerminal(_ companion: SurfaceSocket, to stream: any LinkServerStream) {
+        stream.onFrame { companion.send($0) }
+        stream.onClose { companion.close() }
+        Task {
+            for await frame in companion.frames {
+                while stream.pendingBytes > 1 << 20, !stream.isClosed { try? await Task.sleep(for: .milliseconds(20)) }
+                stream.send(frame)
+            }
+            stream.close()
+        }
+    }
     #endif
 }

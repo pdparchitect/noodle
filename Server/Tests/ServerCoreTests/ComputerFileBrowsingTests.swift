@@ -98,5 +98,63 @@ import XCTest
         let bobs = try? await computers.files(LinkComputerFiles(computerID: box, path: "~"), for: bob)
         XCTAssertNil(bobs, "Ada's computer is not Bob's to browse")
     }
+
+    /// The device's end of a stream, as the Hub relays to it.
+    private final class DeviceStream: LinkServerStream, @unchecked Sendable {
+        let peer = LinkIdentity().publicKey
+        private let lock = NSLock()
+        private var handler: (@Sendable (Data) -> Void)?
+        private var closedHandlers: [@Sendable () -> Void] = []
+        private(set) var received = Data()
+        private(set) var isClosed = false
+        var pendingBytes: Int { 0 }
+        func onFrame(_ handler: @escaping @Sendable (Data) -> Void) { lock.withLock { self.handler = handler } }
+        func onClose(_ handler: @escaping @Sendable () -> Void) { lock.withLock { closedHandlers.append(handler) } }
+        func send(_ payload: Data) { lock.withLock { received.append(payload) } }
+        func close() { let handlers = lock.withLock { isClosed = true; return closedHandlers }; handlers.forEach { $0() } }
+        func type(_ input: TerminalInput) { lock.withLock { handler }?(input.encoded) }
+        var text: String { lock.withLock { String(decoding: received, as: UTF8.self) } }
+    }
+
+    func testAPersonOpensTheirComputersTerminalFromADevice() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("terminal-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let access = HubAccess(url: root.appendingPathComponent("access.json"))
+        let ada = try access.addUser(named: "Ada"), bob = try access.addUser(named: "Bob")
+        let provider = Provider(staging: root)
+        let asked = NSLock()
+        nonisolated(unsafe) var requests: [ComputerRequest] = []
+        nonisolated(unsafe) var shells: [SurfaceSocket] = []
+        let computers = HubComputers(root: root, access: access, tools: ToolProviderRegistry(), assignments: ToolAssignmentStore(),
+                                     stagingRoot: { root }, call: { try provider.answer($0) },
+                                     openSurface: { request in
+            // The computer's side: a shell that echoes what is typed.
+            var fds: [Int32] = [0, 0]
+            guard socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0, &fds) == 0 else { throw ComputerBridgeError("No socket.") }
+            let shell = SurfaceSocket(fd: fds[1])
+            asked.withLock { requests.append(request); shells.append(shell) }
+            Task { for await frame in shell.frames { if case .keys(let data)? = TerminalInput(frame) { shell.send(data) } } }
+            return SurfaceSocket(fd: fds[0])
+        })
+        let box = try await computers.lend("Build box", to: ada).id
+
+        let device = DeviceStream()
+        try await computers.terminal(LinkComputerTerminal(computerID: box, columns: 100, rows: 30), for: ada).relay(to: device)
+        let request = try XCTUnwrap(asked.withLock { requests.first })
+        XCTAssertEqual(request.operation, .terminalStream)
+        XCTAssertEqual(request.computerID, box)
+        XCTAssertEqual([request.columns, request.rows], [100, 30])
+        XCTAssertNil(request.agentID, "The person's own, not a bot's")
+        device.type(.keys(Data("ls\n".utf8)))
+        for _ in 0..<200 where device.text != "ls\n" { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(device.text, "ls\n")
+
+        asked.withLock { shells.first }?.close()
+        for _ in 0..<200 where !device.isClosed { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(device.isClosed, "The shell's end ends the device's stream")
+        let bobs = try? await computers.terminal(LinkComputerTerminal(computerID: box, columns: 80, rows: 24), for: bob)
+        XCTAssertNil(bobs, "Ada's computer is not Bob's to open")
+    }
 }
 #endif

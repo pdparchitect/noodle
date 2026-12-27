@@ -236,6 +236,23 @@ import NoodleCore
         }
     }
 
+    /// The user's own shell in one of their computers, on a connection of its own to the computer.
+    public func terminal(_ open: LinkComputerTerminal, for user: HubUser) async throws -> any HubLiveView {
+        try owned(open.computerID, by: user)
+        var request = ComputerRequest(.terminalStream, computerID: open.computerID)
+        request.columns = open.columns
+        request.rows = open.rows
+        do { return TerminalLiveView(socket: try await surface(request)) }
+        catch {
+            var capabilities = ComputerRequest(.list)
+            capabilities.capabilitiesOnly = true
+            if let listed = try? await call(capabilities), !(listed.capabilities?.features ?? []).contains(ComputerCapabilities.terminalStream) {
+                throw LinkError("Update \(ComputerBuildIdentity.current.appName) to open its terminal.")
+            }
+            throw error
+        }
+    }
+
     /// Asks the computer, and says which app to update when it is too old to answer.
     private func browse(_ request: ComputerRequest) async throws -> ComputerResponse {
         do { return try await call(request).checked() }
@@ -457,6 +474,12 @@ import NoodleCore
         assignments.replace("computer", with: registry.toolAssignments(readable: true))
         onAssignmentsChange?()
     }
+}
+
+/// A person's own shell, relayed whole and in order where a live view's video may skip.
+private struct TerminalLiveView: HubLiveView {
+    let socket: SurfaceSocket
+    func relay(to stream: any LinkServerStream) { LinkSurface.relayTerminal(socket, to: stream) }
 }
 
 /// A file on its way between a person's device and one of their computers, staged where bots' transfers are.

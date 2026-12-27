@@ -344,6 +344,13 @@ import SurfaceWire
             let run = try await start(computer)
             try await surface(of: computer, run: run, owner: owner, request: request).attach(socket)
             return .init()
+        case .terminalStream:
+            guard let socket else { throw ComputerBridgeError("A terminal needs a connection of its own.") }
+            let run = try await start(computer)
+            let shell = try await run.openShell()
+            if let columns = request.columns, let rows = request.rows { try? await shell.resize(columns: columns, rows: rows) }
+            Task { await TerminalStream.relay(shell, over: socket) }
+            return .init()
         default:
             break
         }

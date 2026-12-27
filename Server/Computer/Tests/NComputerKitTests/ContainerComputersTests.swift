@@ -388,6 +388,29 @@ import XCTest
         XCTAssertEqual(edited?.description, "For builds")
     }
 
+    /// A person opens their own shell in a computer from a device, over a stream of its own: a stopped computer starts,
+    /// what they type comes back from the shell, and leaving closes it.
+    func testAPersonOpensTheirOwnShellOverAStream() async throws {
+        let computers = try LinuxComputers(data: data, containers: StandInContainers())
+        let made = try await create(computers)
+        var fds: [Int32] = [0, 0]
+        XCTAssertEqual(socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0, &fds), 0)
+        let companion = SurfaceSocket(fd: fds[0], held: true), viewer = SurfaceSocket(fd: fds[1])
+        var open = ComputerRequest(.terminalStream, computerID: made.id)
+        open.columns = 100; open.rows = 30
+        let answer = await computers.surface(open, peer: peer, socket: companion)
+        XCTAssertNil(answer.error)
+        companion.start(with: try JSONEncoder().encode(answer))
+        var frames = viewer.frames.makeAsyncIterator()
+        _ = await frames.next()  // The answer.
+        viewer.send(TerminalInput.keys(Data("ls\n".utf8)).encoded)
+        let echoed = await frames.next()
+        XCTAssertEqual(echoed, Data("ls\n".utf8))
+        let running = try await computers.handle(ComputerRequest(.list), peer: peer).computers?.first?.state
+        XCTAssertEqual(running, "Running")
+        viewer.close()
+    }
+
     /// A computer with no desktop is shown live as the bot's terminal, drawn as the Mac draws it, and what the person
     /// types goes to it.
     func testAShellIsShownLiveAsTheBotsTerminal() async throws {

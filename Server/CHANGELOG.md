@@ -7,7 +7,7 @@
 - Bots’ statuses reach the Mac and iPhone with when they were set, so each device can show how old one is.
 - Noodle Server Computer, a download of its own for Linux released with Noodle Server, runs computers for the people on your server and their bots: Windows computers on Arm and x86_64 machines, Linux computers on Arm, and on any machine the computers you add, such as one you reach over SSH. It comes with the libraries and the Linux computers’ kernel it needs and with what its computers run on: QEMU, swtpm and the firmware Windows starts on, and on Arm Cloud Hypervisor, so the machine needs only a few packages of its own. Each release also carries the source of what it bundles.
 - Windows computers start at 1280×800 instead of 800×600 on the firmware Noodle Server Computer brings.
-- Your devices can browse your computers' files through Noodle Server, once their apps offer it: list a folder, make a folder, rename, remove and copy what is in one, and move files to and from the computer. This works for every kind of computer.
+- Your devices can browse your computers' files through Noodle Server, once their apps offer it: list a folder, make a folder, rename, remove and copy what is in one, and move files to and from the computer. They can open your own terminal in a computer too, which starts it if it is stopped. This works for every kind of computer.
 - macOS computers, on an Apple silicon Mac running Linux, for people and their bots as Windows computers are. The first one downloads macOS from Apple, about 26 GB, and sets it up by itself with nobody at the screen; each after it is ready in about a minute. Bots work in macOS with zsh, and two can run at once, as Apple’s licence allows. The arm64 download brings what they run on.
 
 ### Changed

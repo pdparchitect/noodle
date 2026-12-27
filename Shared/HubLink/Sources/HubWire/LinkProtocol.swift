@@ -236,6 +236,10 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     case downloadComputerFile(LinkComputerFileFetch)
     /// A piece of a file for one of this user's computers; the last one puts it there, replacing nothing. Answers done.
     case uploadComputerFile(LinkComputerFilePiece)
+    /// Opens the user's own shell in one of their computers, starting it if it is stopped, on a stream of its own:
+    /// `surfaceOpened` first, then what the shell prints, a piece a frame, until it ends; or `surfaceFailed` and the end.
+    /// The device sends what is typed and the terminal's size up it as `TerminalInput`. `opensComputerTerminals` knows it.
+    case openComputerTerminal(LinkComputerTerminal)
     /// This user's browsers on the Hub.
     case browsers
     /// Makes a browser for this user. Answers with it; it reaches no bot until assigned.
@@ -1181,6 +1185,19 @@ public struct LinkComputerFileChange: Codable, Equatable, Sendable {
     }
 }
 
+/// One of the user's computers to open a shell in, at the size the device's terminal shows: 1–500 columns, 1–200 rows.
+public struct LinkComputerTerminal: Codable, Equatable, Sendable {
+    public var computerID: UUID
+    public var columns: Int
+    public var rows: Int
+
+    public init(computerID: UUID, columns: Int, rows: Int) {
+        self.computerID = computerID
+        self.columns = columns
+        self.rows = rows
+    }
+}
+
 /// Which piece of a file in one of the user's computers to send.
 public struct LinkComputerFileFetch: Codable, Equatable, Sendable {
     public var computerID: UUID
@@ -1403,6 +1420,8 @@ public struct LinkStatus: Codable, Equatable, Sendable {
     public var showsActivity: Bool
     /// Whether the Hub takes `computerFiles` and the requests after it, so a device may offer to browse a computer's files.
     public var browsesComputerFiles: Bool
+    /// Whether the Hub takes `openComputerTerminal`, so a device may offer a computer's terminal.
+    public var opensComputerTerminals: Bool
 
     public init(hubName: String, userName: String, planName: String, harnesses: [LinkHarness], endpoints: [LinkEndpoint],
                 protocolVersion: Int = LinkProtocol.version, canPairDevices: Bool = false, isAdmin: Bool = false,
@@ -1411,7 +1430,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
                 callPushExpiresAt: Date? = nil, explainsPauses: Bool = false, mutesGroups: Bool = false,
                 notifiesMentions: Bool = false, groupNotifications: LinkNotifications? = nil, suspendsBots: Bool = false,
                 stopsBots: Bool = false, hostsGroupMembers: Bool = false, showsActivity: Bool = false,
-                browsesComputerFiles: Bool = false) {
+                browsesComputerFiles: Bool = false, opensComputerTerminals: Bool = false) {
         self.hubName = hubName
         self.userName = userName
         self.planName = planName
@@ -1437,12 +1456,14 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         self.hostsGroupMembers = hostsGroupMembers
         self.showsActivity = showsActivity
         self.browsesComputerFiles = browsesComputerFiles
+        self.opensComputerTerminals = opensComputerTerminals
     }
 
     private enum CodingKeys: String, CodingKey {
         case hubName, userName, planName, harnesses, endpoints, protocolVersion, canPairDevices, isAdmin, canShareBots, userID, avatar, imageModel,
              keepsAnnotations, signsInToBrowsers, ringsThroughPush, callPushExpiresAt, explainsPauses, mutesGroups,
-             notifiesMentions, groupNotifications, suspendsBots, stopsBots, hostsGroupMembers, showsActivity, browsesComputerFiles
+             notifiesMentions, groupNotifications, suspendsBots, stopsBots, hostsGroupMembers, showsActivity, browsesComputerFiles,
+             opensComputerTerminals
     }
 
     public init(from decoder: Decoder) throws {
@@ -1472,6 +1493,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         hostsGroupMembers = try c.decode(.hostsGroupMembers, or: false)
         showsActivity = try c.decode(.showsActivity, or: false)
         browsesComputerFiles = try c.decode(.browsesComputerFiles, or: false)
+        opensComputerTerminals = try c.decode(.opensComputerTerminals, or: false)
     }
 }
 

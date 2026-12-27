@@ -379,6 +379,30 @@ import ProductIdentity
                 return .response(LinkProtocol.encode(LinkResponse.failure(error.localizedDescription)))
             }
         }
+        if case .openComputerTerminal(let open) = request {
+            do {
+                let user = try user(key)
+                if access.isPersonal { try readNoodlesTools() }
+                guard try access.isPersonal || hubComputers().keeps(open.computerID, for: user) else {
+                    throw LinkError("That computer is not yours or no longer exists.")
+                }
+                let computers = try hubComputers()
+                // Starting the computer can outlast a request, so the channel opens first and anything that then
+                // goes wrong comes down it.
+                return .stream { stream in
+                    Task { @MainActor in
+                        stream.send(LinkProtocol.encode(LinkEvent.surfaceOpened(sessionID: UUID())))
+                        do { try await computers.terminal(open, for: user).relay(to: stream) }
+                        catch {
+                            stream.send(LinkProtocol.encode(LinkEvent.surfaceFailed(reason: error.localizedDescription)))
+                            stream.close()
+                        }
+                    }
+                }
+            } catch {
+                return .response(LinkProtocol.encode(LinkResponse.failure(error.localizedDescription)))
+            }
+        }
         if case .openSurface(let conversationID, let attachmentID) = request {
             do {
                 let user = try user(key)
@@ -998,6 +1022,8 @@ import ProductIdentity
             return .done
         case .openSurface:
             throw LinkError("Surfaces open a stream.")
+        case .openComputerTerminal:
+            throw LinkError("Terminals open a stream.")
         case .signInForm(let conversationID, let attachmentID):
             let user = try user(key)
             let browser = try await watchedBrowser(attachmentID, in: conversationID, by: user)
@@ -1305,7 +1331,8 @@ import ProductIdentity
                           callPushExpiresAt: device.callPush?.expiresAt, explainsPauses: bots != nil, mutesGroups: bots != nil,
                           notifiesMentions: bots != nil, groupNotifications: user.flatMap { bots?.groupNotifications(for: $0) },
                           suspendsBots: bots != nil, stopsBots: bots != nil, hostsGroupMembers: !access.isPersonal && bots != nil,
-                          showsActivity: bots != nil, browsesComputerFiles: computers != nil)
+                          showsActivity: bots != nil, browsesComputerFiles: computers != nil,
+                          opensComputerTerminals: computers != nil)
     }
 
     /// Desktop settings and explicit server bindings use the same lease implementation.

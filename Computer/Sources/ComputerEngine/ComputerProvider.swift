@@ -228,7 +228,7 @@ public enum ComputerExternalPeer {
             return .init()
         }
         // A person opening a stopped computer wakes it, as a bot starting it does.
-        if request.operation == .start || (request.operation == .surfaceStream && service.liveView) {
+        if request.operation == .start || request.operation == .terminalStream || (request.operation == .surfaceStream && service.liveView) {
             if session.phase.canStart { await store.start(session) }
         }
         if request.operation == .start {
@@ -245,6 +245,14 @@ public enum ComputerExternalPeer {
             guard service.liveView else { throw ComputerBridgeError("Unsupported computer operation.") }
             guard let socket else { throw ComputerBridgeError("A live view needs a connection of its own.") }
             try await surface(request, session: session, runtime: runtime, owner: owner, socket: socket)
+            return .init()
+        }
+        // A person's own shell from Noodle Hub, as ncomputerd opens one.
+        if request.operation == .terminalStream {
+            guard let socket else { throw ComputerBridgeError("A terminal needs a connection of its own.") }
+            let shell = try await runtime.openShell()
+            if let columns = request.columns, let rows = request.rows { try? await shell.resize(columns: columns, rows: rows) }
+            Task { await TerminalStream.relay(shell, over: socket) }
             return .init()
         }
         // A person using the computer live has it to themselves until they close the view: bots wait, while the person
@@ -342,7 +350,7 @@ public enum ComputerExternalPeer {
 
     /// What `handle` does with one computer, past its edits.
     static let handledPerComputer: Set<ComputerOperation> = [.delete, .stop, .revoke, .start, .surfaceStream, .fileUpload, .fileDownload,
-                                                             .terminalOpen, .terminalList, .preview, .terminalRead, .terminalWrite,
+                                                             .terminalOpen, .terminalList, .preview, .terminalRead, .terminalWrite, .terminalStream,
                                                              .terminalResize, .terminalClose, .fileList, .fileChange]
 
     /// Opens a client's shell. `person` for the person's own terminal, which is never closed for being idle.

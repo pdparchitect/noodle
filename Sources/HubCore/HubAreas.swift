@@ -44,6 +44,8 @@ public struct HubIdleNotice: Equatable, Sendable {
     func change(_ change: LinkComputerFileChange, for user: HubUser) async throws
     func download(_ fetch: LinkComputerFileFetch, for user: HubUser) async throws -> (data: Data, total: Int)
     func upload(_ piece: LinkComputerFilePiece, for user: HubUser) async throws
+    /// The user's own shell in one of their computers, relayed as `openComputerTerminal` describes.
+    func terminal(_ open: LinkComputerTerminal, for user: HubUser) async throws -> any HubLiveView
     func idleNotices() async -> [HubIdleNotice]
     func revoke(computer: UUID, agent: UUID)
     func forget(bot: UUID)

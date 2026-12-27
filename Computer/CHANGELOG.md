@@ -4,7 +4,7 @@
 
 ### Added
 
-- Noodle Hub can browse the files of the computers it keeps for people, so their devices can list, change and move files in them, as Files does here.
+- Noodle Hub can browse the files of the computers it keeps for people, so their devices can list, change and move files in them, as Files does here, and open a person's own terminal in them.
 
 ### Fixed
 

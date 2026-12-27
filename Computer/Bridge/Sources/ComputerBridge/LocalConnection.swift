@@ -317,9 +317,9 @@ public final class ComputerConnectionServer: @unchecked Sendable {
                     return
                 }
                 permits.signal()
-                if request.operation == .surfaceStream {
+                if request.operation == .surfaceStream || request.operation == .terminalStream {
                     if let file { _ = close(file) }
-                    // The answer goes first; then the socket belongs to the live view.
+                    // The answer goes first; then the socket belongs to the live view or the terminal.
                     let socket = SurfaceSocket(fd: peer, held: true)
                     Task {
                         let response = await surface?(request, identity, socket)

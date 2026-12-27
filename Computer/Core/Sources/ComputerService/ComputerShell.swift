@@ -30,3 +30,40 @@ extension ReplayedShell {
     public func recent(_ bytes: Int) async throws -> ComputerResponse { replay.read(from: max(0, replay.end - Int64(bytes))) }
     public func runsCommand() async -> Bool? { nil }
 }
+
+/// A person's own shell in a computer over a stream of its own, as `terminalStream` opens one on either host: what
+/// the shell prints goes down the socket in order and whole, a piece once the last has left, and what the person
+/// types or resizes comes up it. Ends, closing the shell, when the person leaves or the shell exits or fails.
+public enum TerminalStream {
+    @MainActor public static func relay(_ shell: any ComputerShell, over socket: SurfaceSocket,
+                                        pause: Duration = .milliseconds(30)) async {
+        let input = Task { @MainActor in
+            for await frame in socket.frames {
+                switch TerminalInput(frame) {
+                case .keys(let data)?: try? await shell.write(data)
+                case .resize(let columns, let rows)? where (1...500).contains(columns) && (1...200).contains(rows):
+                    try? await shell.resize(columns: columns, rows: rows)
+                default: break
+                }
+            }
+        }
+        var offset: Int64 = 0
+        while !socket.isClosed {
+            // A reader behind gets the shell's output once it catches up, rather than all of it queued here.
+            if socket.pending == 0 {
+                guard let read = try? await shell.read(from: offset) else { break }
+                let data = read.data ?? Data()
+                if !data.isEmpty { socket.send(data) }
+                offset = read.offset ?? offset
+                if data.isEmpty, read.exited == true || shell.exited { break }
+                if !data.isEmpty { continue }
+            }
+            try? await Task.sleep(for: pause)
+        }
+        input.cancel()
+        // What the shell printed last leaves before the stream ends.
+        while socket.pending > 0, !socket.isClosed { try? await Task.sleep(for: .milliseconds(10)) }
+        socket.close()
+        await shell.close()
+    }
+}

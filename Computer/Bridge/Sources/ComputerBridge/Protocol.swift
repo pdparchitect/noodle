@@ -50,6 +50,9 @@ public enum ComputerOperation: String, Codable, Sendable {
     /// A person watching and using a computer from Noodle or Noodle Hub: the connection stays
     /// open, video coming down it and what they do going up.
     case surfaceStream
+    /// A person's own shell in a computer, from Noodle Hub: the connection stays open, what the shell prints coming
+    /// down it and what they type, as `TerminalInput`, going up. `columns` and `rows` size it from the start.
+    case terminalStream
     /// Noodle Hub saying whom a computer is kept for, or nobody.
     case setOwner
     /// An app outside Noodle asking the person to lend it one of their computers.
@@ -201,6 +204,9 @@ public struct ComputerRequest: Codable, Sendable {
         if operation == .terminalResize && (!(1...500).contains(columns ?? 0) || !(1...200).contains(rows ?? 0)) {
             throw ComputerBridgeError("Invalid terminal dimensions.")
         }
+        if operation == .terminalStream, columns != nil || rows != nil, !(1...500).contains(columns ?? 0) || !(1...200).contains(rows ?? 0) {
+            throw ComputerBridgeError("Invalid terminal dimensions.")
+        }
         if [.create, .update].contains(operation) {
             guard let computer else { throw ComputerBridgeError("Specify the computer's name.") }
             let name = computer.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -329,10 +335,12 @@ public struct ComputerCapabilities: Codable, Equatable, Sendable {
     public var maximumProtocol = 1
     private static let requiredFeatures: Set<String> = ["agent-terminals-v1", "presentation-v2", "guest-display-v1"]
     public var features: Set<String> = requiredFeatures.union(["file-transfer-v1", "document-preview-v1", "computer-management-v1",
-                                                               "terminal-list-v1", fileBrowser, SurfaceSocket.feature])
+                                                               "terminal-list-v1", fileBrowser, terminalStream, SurfaceSocket.feature])
     public init() {}
     /// A provider that lists and changes a computer's files for a person, with fileList and fileChange.
     public static let fileBrowser = "file-browser-v1"
+    /// A provider that opens a person's own shell in a computer with `terminalStream`.
+    public static let terminalStream = "terminal-stream-v1"
     /// A provider that takes a transfer's file handed over on its connection, as ncomputerd does for a client that
     /// runs as another account.
     public static let transferHandover = "file-transfer-handover-v1"

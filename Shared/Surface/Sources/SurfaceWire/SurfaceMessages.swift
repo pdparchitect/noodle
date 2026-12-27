@@ -79,3 +79,28 @@ public struct SurfaceStatus: Codable, Equatable, Sendable {
 
     public var encoded: Data { (try? JSONEncoder().encode(self)) ?? Data() }
 }
+
+/// What a person sends up a computer's terminal stream, a frame each: what they type, or the terminal's new size.
+/// What the terminal prints comes down the stream as it is, a piece a frame.
+public enum TerminalInput: Equatable, Sendable {
+    case keys(Data)
+    case resize(columns: Int, rows: Int)
+
+    public var encoded: Data {
+        switch self {
+        case .keys(let data): return Data([0]) + data
+        case .resize(let columns, let rows):
+            return Data([1, UInt8(columns >> 8 & 0xff), UInt8(columns & 0xff), UInt8(rows >> 8 & 0xff), UInt8(rows & 0xff)])
+        }
+    }
+
+    public init?(_ frame: Data) {
+        let bytes = [UInt8](frame)
+        switch bytes.first {
+        case 0?: self = .keys(Data(bytes.dropFirst()))
+        case 1? where bytes.count == 5:
+            self = .resize(columns: Int(bytes[1]) << 8 | Int(bytes[2]), rows: Int(bytes[3]) << 8 | Int(bytes[4]))
+        default: return nil
+        }
+    }
+}
