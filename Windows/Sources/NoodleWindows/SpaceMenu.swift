@@ -10,7 +10,7 @@ import WinUI
     private let root: Grid
     private let picker = MenuFlyout()
     private let pickerKey = "sidebarSpacePicker"
-    private var showsPicker: Bool { desktop.defaults.object(forKey: pickerKey) as? Bool ?? true }
+    private var showsPicker: Bool { desktop.defaults.bool(forKey: pickerKey) }
 
     init(desktop: DesktopSource, list: SpaceList, root: Grid) {
         self.desktop = desktop
