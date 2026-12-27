@@ -46,6 +46,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- On Windows, bots use the new Muse Code program as soon as an update finishes, before they resume work.
 - On Mac, deleting a custom space while viewing This Mac keeps This Mac selected.
 - Right-clicking, or clicking with two fingers, in a computer's live view right-clicks in the computer, on Windows and macOS computers in Noodle Server and on a Mac shared as a computer.
 - A comment in a conversation shows the message it quotes and your own words as messages show them, with bold and links, instead of with their Markdown, such as `**`. Comments already sent show this way too.
