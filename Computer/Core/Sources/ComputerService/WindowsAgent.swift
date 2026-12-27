@@ -208,12 +208,17 @@ public final class WindowsAgent: @unchecked Sendable {
         try JSONDecoder().decode(WindowsAgentItem.self, from: try await call(18, Data(path.utf8)))
     }
 
-    /// Makes a folder, removes an item (a folder with what is in it, as Windows' and macOS's agents do), renames or
-    /// moves one, never over another, or copies a file at the version it was listed at. Paths are the agent's own.
+    /// Makes a folder, removes an item (a folder only when it is empty, as on the other computers), renames or moves one, never
+    /// over another, or copies a file at the version it was listed at. Paths are the agent's own.
     public func change(_ operation: String, path: String, destination: String? = nil, version: String? = nil) async throws {
         switch operation {
         case "mkdir": _ = try await call(17, Data(path.utf8))
-        case "remove": _ = try await call(16, Data(path.utf8))
+        case "remove":
+            // Asked to, the agents take a folder with what is in it, and those already in people's computers go on doing so.
+            if try await item(at: path).kind == "directory", !(try await list(path)).isEmpty {
+                throw ComputerError("The folder isn’t empty. Delete what is in it first.")
+            }
+            _ = try await call(16, Data(path.utf8))
         case "rename":
             guard let destination else { throw ComputerError("Missing destination.") }
             _ = try await call(19, json: ["path": path, "destination": destination])

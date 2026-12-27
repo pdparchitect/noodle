@@ -98,14 +98,26 @@ final class WindowsAgentTests: XCTestCase {
         withExtendedLifetime(guest) {}
     }
 
-    /// A folder made, an item removed, renamed or copied at its version, as Files asks the agent on both hosts.
+    private nonisolated static func item(_ name: String, kind: String) -> String {
+        let fields: [String: Any] = ["name": name, "kind": kind, "size": 0, "modified": 1, "version": "0:1"]
+        return String(decoding: (try? JSONSerialization.data(withJSONObject: fields)) ?? Data(), as: UTF8.self)
+    }
+
+    /// A folder made, an item removed, renamed or copied at its version, as Files asks the agent on both hosts. A
+    /// folder with something in it is not removed.
     func testFilesAreChangedInTheAgentsMessages() async throws {
         let agent = WindowsAgent()
         let asked = LockedFrames()
         let guest = StandInGuest(agent.guest!) { frame, guest in
-            guard [16, 17, 19, 22].contains(frame.type) else { return }
-            asked.append(frame)
-            guest.send(110, channel: frame.channel, payload: Data("true".utf8))
+            let path = String(decoding: frame.payload, as: UTF8.self)
+            let answer: String
+            switch frame.type {
+            case 16, 17, 19, 22: asked.append(frame); answer = "true"
+            case 18: answer = Self.item(path, kind: path.hasSuffix(".txt") ? "file" : "directory")
+            case 10: answer = path == "C:\\full" ? "[\(Self.item("kept.txt", kind: "file"))]" : "[]"
+            default: return
+            }
+            guest.send(110, channel: frame.channel, payload: Data(answer.utf8))
         }
         guest.hello()
         _ = try await agent.waitForHello()
@@ -117,8 +129,13 @@ final class WindowsAgentTests: XCTestCase {
             try await agent.change("chmod", path: "C:\\a.txt")
             XCTFail("An unknown change was sent")
         } catch {}
+        do {
+            try await agent.change("remove", path: "C:\\full")
+            XCTFail("A folder went with what was in it")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("empty"), error.localizedDescription) }
+        try await agent.change("remove", path: "C:\\a.txt")
         let frames = asked.frames
-        XCTAssertEqual(frames.map(\.type), [17, 16, 19, 22])
+        XCTAssertEqual(frames.map(\.type), [17, 16, 19, 22, 16])
         XCTAssertEqual(String(decoding: frames[0].payload, as: UTF8.self), "C:\\new")
         XCTAssertEqual(try JSONSerialization.jsonObject(with: frames[2].payload) as? [String: String], ["path": "C:\\a.txt", "destination": "C:\\new\\b.txt"])
         XCTAssertEqual(try JSONSerialization.jsonObject(with: frames[3].payload) as? [String: String],

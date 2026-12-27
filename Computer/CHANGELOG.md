@@ -9,6 +9,7 @@
 ### Fixed
 
 - Right-clicking in this Mac's live view, when it is shared as a computer, right-clicks on the Mac.
+- In a Windows computer's Files, deleting a folder that isn't empty is refused, as its question says. Before, the folder went with everything in it.
 
 ## [0.39.1] - 2026-12-26
 
