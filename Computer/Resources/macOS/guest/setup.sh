@@ -36,6 +36,10 @@ sudo -u $user defaults -currentHost delete com.apple.loginwindow MiniBuddyLaunch
 # TODO: Keyboard Setup Assistant opens at the first sign-in, as the virtual keyboard is not one macOS knows; setup
 # closes it in the base, a step of its own. Find the preference that marks the keyboard known.
 
+# TODO: Terminal and Finder's windows from setting up the base open again in every computer made from it, as macOS
+# restores the session it shut down in. Turn that off here, or close them before the base shuts down, without the agent
+# asking to control those apps, which macOS would ask someone to allow.
+
 sudo -u $user launchctl bootstrap gui/$(id -u $user) /Library/LaunchAgents/org.noodle.agent.plist 2>/dev/null || true
 rm -f $here/password
 echo "Done. Noodle's agent runs."

@@ -59,8 +59,8 @@ public struct ComputerClient: Sendable {
 
     #else
     public static let instructions = """
-        Noodle Computer runs Linux computers, Windows computers and servers reached over SSH on this machine. \
-        You use them as the account you run as. Start with list. template and create make a computer; update and delete \
+        Noodle Computer runs Linux computers, Windows computers, macOS computers and servers reached over SSH on this \
+        machine. You use them as the account you run as. Start with list. template and create make a computer; update and delete \
         change and remove one. Pass computer as a name or ID; it may be left out when there is only one. start a stopped \
         computer, open a terminal, then write commands and read their output from the returned offset; close each terminal you \
         are done with, and stop the computer when it is no longer needed. terminal lists the ones you have open. upload and \
@@ -69,8 +69,9 @@ public struct ComputerClient: Sendable {
 
         Linux terminals run as the agent account and start in /workspace; use sudo for administrative work. \
         Windows terminals are PowerShell; its transfer paths start with the drive letter, so /C/Users/agent/a.txt is \
-        C:\\Users\\agent\\a.txt; and right after it starts, calls answer that Windows is still starting until Noodle \
-        Computer's helper inside it connects, so try again in a minute. An SSH computer's terminals are the server's own shell.
+        C:\\Users\\agent\\a.txt. macOS terminals are zsh, as the agent account, starting in /Users/agent. Right after \
+        Windows or macOS starts, calls answer that it is still starting until Noodle Computer's helper inside it connects, so \
+        try again in a minute. An SSH computer's terminals are the server's own shell.
         """
     #endif
 

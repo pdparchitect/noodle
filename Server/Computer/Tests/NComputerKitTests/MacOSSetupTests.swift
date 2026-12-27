@@ -40,7 +40,7 @@ import XCTest
         let region = MacOSSetup.Region(x: 0, y: 0, width: 64, height: 48)
         let steps = [
             MacOSSetup.Step("First", region, MacOSSetup.fingerprint(of: first, in: region), [.click(10, 20), .type("Agent")]),
-            MacOSSetup.Step("Second", region, MacOSSetup.fingerprint(of: second, in: region), [.password, .keys(["meta_l", "q"]), .command]),
+            MacOSSetup.Step("Second", region, MacOSSetup.fingerprint(of: second, in: region), [.password, .keys(["meta_l", "q"]), .command], once: true),
         ]
         let screen = StandInSetupScreen(frames: [plain(0), plain(0), first])
         screen.after = { events in if screen.clicks == 1 { screen.frames = [second] } }
@@ -52,6 +52,61 @@ import XCTest
         XCTAssertEqual(screen.typed, "AgentPw1ls")
         XCTAssertEqual(screen.chords, [["meta_l", "q"]])
         XCTAssertGreaterThanOrEqual(screen.captures, 4, "It looked until the first screen came")
+    }
+
+    /// A click that did not take, as on a screen not yet ready for it, is made again while its screen stays and no
+    /// later one shows; a step that types is done once, as typing again would double what it typed.
+    func testAStepWhoseScreenStaysIsDoneAgainUnlessItTypes() async throws {
+        let first = gradient(), next = plain(10), region = MacOSSetup.Region(x: 0, y: 0, width: 64, height: 48)
+        let steps = [MacOSSetup.Step("Clicking", region, MacOSSetup.fingerprint(of: first, in: region), [.click(10, 20)]),
+                     MacOSSetup.Step("Next", region, MacOSSetup.fingerprint(of: next, in: region), [.click(1, 1)])]
+        let screen = StandInSetupScreen(frames: [first])
+        screen.after = { _ in if screen.clicks == 2 { screen.frames = [next] } else if screen.clicks == 3 { screen.frames = [self.plain(250)] } }
+        try await MacOSSetup(steps: steps, timeScale: 0).run(on: screen, password: "", command: "") { _ in }
+        XCTAssertEqual(screen.clicks, 3, "Clicked again once the screen stayed, then went on to the next")
+
+        let typing = [MacOSSetup.Step("Typing", region, MacOSSetup.fingerprint(of: first, in: region), [.type("ab")], once: true),
+                      MacOSSetup.Step("Next", region, MacOSSetup.fingerprint(of: next, in: region), [], within: .seconds(0))]
+        let still = StandInSetupScreen(frames: [first])
+        do {
+            try await MacOSSetup(steps: typing, timeScale: 0).run(on: still, password: "", command: "") { _ in }
+            XCTFail("Went on past a screen that never came")
+        } catch {}
+        XCTAssertEqual(still.typed, "ab")
+    }
+
+    /// A screen macOS does not show, or that one click too many went past, is left out when one of the next shows;
+    /// a step that must be done is never left out.
+    func testAScreenThatIsNotShownIsLeftOutUnlessItMustBeDone() async throws {
+        let a = gradient(), b = plain(80), c = plain(160), region = MacOSSetup.Region(x: 0, y: 0, width: 64, height: 48)
+        func step(_ name: String, _ frame: DesktopSurfaceConnection.Frame, required: Bool = false) -> MacOSSetup.Step {
+            MacOSSetup.Step(name, region, MacOSSetup.fingerprint(of: frame, in: region), [.click(1, 1)], within: .seconds(0), required: required)
+        }
+        let screen = StandInSetupScreen(frames: [a])
+        screen.after = { _ in screen.frames = [c] }
+        var said: [String] = []
+        try await MacOSSetup(steps: [step("A", a), step("B", b), step("C", c)], timeScale: 0).run(on: screen, password: "", command: "") { said.append($0) }
+        XCTAssertEqual(said, ["Setting up macOS: A", "Setting up macOS: C"])
+
+        let must = StandInSetupScreen(frames: [a])
+        must.after = { _ in must.frames = [c] }
+        do {
+            try await MacOSSetup(steps: [step("A", a), step("B", b, required: true), step("C", c)], timeScale: 0).run(on: must, password: "", command: "") { _ in }
+            XCTFail("Left out a step that must be done")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Setup Assistant did not show B; macOS could not be set up.")
+        }
+    }
+
+    /// The recorded steps that type are each done once.
+    func testTheRecordedStepsThatTypeAreDoneOnce() {
+        for step in MacOSSetup.steps where step.actions.contains(where: {
+            switch $0 { case .type, .password, .command: true; default: false }
+        }) {
+            XCTAssertTrue(step.once, step.name)
+        }
+        let required = MacOSSetup.steps.filter(\.required).map(\.name)
+        XCTAssertEqual(required, ["Create a Mac Account", "Terms and Conditions", "Keyboard Setup Assistant", "the desktop", "Terminal", "Local Network access"])
     }
 
     /// A screen that never comes stops setting up, naming the step, rather than clicking at whatever shows.

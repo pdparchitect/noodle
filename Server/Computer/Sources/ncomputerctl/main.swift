@@ -18,10 +18,10 @@ COMMANDS:
                                  --password    Signs in with a password, asked for here.
                                  Neither, for a server that lets the account in as it is.
   list                           Lists the computers, with who each is kept for and whether a newer image is out.
-  set <name>                     Changes what a stopped Linux or Windows computer runs with, from its next start:
+  set <name>                     Changes what a stopped Linux, Windows or macOS computer runs with, from its next start:
                                  --cpus N      Processors.
                                  --memory N    Memory, in GB.
-                                 --disk N      Disk, in GB: a Windows disk grows, never shrinks.
+                                 --disk N      Disk, in GB: a Windows disk grows, never shrinks; a macOS disk stays as it was made.
                                  --network on|off
   update <name>                  Moves a Linux computer to its image's newest version, keeping people's files. It
                                  stops meanwhile and runs again after, if it ran.

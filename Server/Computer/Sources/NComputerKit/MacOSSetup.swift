@@ -43,13 +43,20 @@ struct MacOSSetup {
         let fingerprint: [UInt8]
         let actions: [Action]
         let within: Duration
+        /// Done once even if its screen stays, as a step that types: done again, it would type twice.
+        let once: Bool
+        /// Never left out: setup waits for its screen even when a later one shows.
+        let required: Bool
 
-        init(_ name: String, _ region: Region, _ fingerprint: [UInt8], _ actions: [Action], within: Duration = .seconds(120)) {
+        init(_ name: String, _ region: Region, _ fingerprint: [UInt8], _ actions: [Action], within: Duration = .seconds(120),
+             once: Bool = false, required: Bool = false) {
             self.name = name; self.region = region; self.fingerprint = fingerprint; self.actions = actions; self.within = within
+            self.once = once; self.required = required
         }
 
-        init(_ name: String, _ region: Region, _ base64: String, _ actions: [Action], within: Duration = .seconds(120)) {
-            self.init(name, region, [UInt8](Data(base64Encoded: base64) ?? Data()), actions, within: within)
+        init(_ name: String, _ region: Region, _ base64: String, _ actions: [Action], within: Duration = .seconds(120),
+             once: Bool = false, required: Bool = false) {
+            self.init(name, region, [UInt8](Data(base64Encoded: base64) ?? Data()), actions, within: within, once: once, required: required)
         }
     }
 
@@ -100,23 +107,77 @@ struct MacOSSetup {
 
     // MARK: Going through it
 
-    /// Goes through every step on `screen`, saying each as it starts.
+    /// How many times a step is done while its screen stays, and how long its screen may stay after each before it is
+    /// done again: longer than macOS takes over any of them, as making the account.
+    static let attempts = 3
+    static let staying: Duration = .seconds(40)
+    /// How many of the steps after the one awaited are looked for too.
+    static let ahead = 2
+
+    /// Goes through the steps on `screen`, saying each as it starts. It acts on whichever of the next steps' screens
+    /// shows, so a screen macOS leaves out, or that a click too many went past, is left out too, unless its step is
+    /// required; and it does a step again when its screen stays, as when a click came before the screen was ready.
     @MainActor func run(on screen: some SetupScreen, password: String, command: String,
                         progress: @MainActor (String) -> Void) async throws {
         var size = (width: 1920, height: 1080)
-        for step in steps {
-            let deadline = ContinuousClock.now + step.within
-            while true {
-                if let frame = try await screen.capture() {
-                    size = (frame.width, frame.height)
-                    if Self.distance(Self.fingerprint(of: frame, in: step.region), step.fingerprint) <= Self.tolerance { break }
+        func look() async throws -> DesktopSurfaceConnection.Frame? {
+            let frame = try await screen.capture()
+            if let frame { size = (frame.width, frame.height) }
+            return frame
+        }
+        func shows(_ step: Step, on frame: DesktopSurfaceConnection.Frame?) -> Bool {
+            guard let frame else { return false }
+            return Self.distance(Self.fingerprint(of: frame, in: step.region), step.fingerprint) <= Self.tolerance
+        }
+        /// The step done last, while its screen stays, with how many times it was done and since when it stays.
+        var done: (index: Int, attempts: Int, since: ContinuousClock.Instant)?
+        /// Does the step done last again when its screen stayed long enough; forgets it once its screen goes.
+        func again(on frame: DesktopSurfaceConnection.Frame?) async throws {
+            guard let last = done else { return }
+            let step = steps[last.index]
+            guard shows(step, on: frame) else { done = nil; return }
+            guard !step.once, last.attempts < Self.attempts, ContinuousClock.now - last.since >= Self.staying * timeScale else { return }
+            print("ncomputerd: macOS's setup does \(step.name) again, as its screen stayed")
+            try await act(step, on: screen, size: size, password: password, command: command)
+            done = (last.index, last.attempts + 1, .now)
+        }
+
+        var index = 0
+        while index < steps.count {
+            // The next steps looked for: this one and a few after it, up to the first that must be done.
+            var looked = [index]
+            while looked.count <= Self.ahead, !steps[looked.last!].required, looked.last! + 1 < steps.count { looked.append(looked.last! + 1) }
+            let deadline = ContinuousClock.now + steps[index].within
+            var found: Int?
+            while found == nil {
+                let frame = try await look()
+                if let shown = looked.first(where: { shows(steps[$0], on: frame) }) {
+                    // Settled: shown on two looks a second apart, not caught as it slides in.
+                    try await pause(1)
+                    if shows(steps[shown], on: try await look()) { found = shown; break }
                 }
+                try await again(on: frame)
                 guard ContinuousClock.now < deadline else {
-                    throw ComputerError("Setup Assistant did not show \(step.name); macOS could not be set up.")
+                    throw ComputerError("Setup Assistant did not show \(steps[index].name); macOS could not be set up.")
                 }
                 try await pause(1)
             }
-            progress("Setting up macOS: \(step.name)")
+            guard let found else { break }
+            progress("Setting up macOS: \(steps[found].name)")
+            try await act(steps[found], on: screen, size: size, password: password, command: command)
+            done = (found, 1, .now)
+            index = found + 1
+        }
+        // The last step too is done again while its screen stays, for as long as it may be.
+        let until = ContinuousClock.now + Self.staying * timeScale * Double(Self.attempts)
+        while done != nil {
+            try await again(on: try await look())
+            guard ContinuousClock.now < until, done != nil else { break }
+            try await pause(1)
+        }
+    }
+
+    @MainActor private func act(_ step: Step, on screen: some SetupScreen, size: (width: Int, height: Int), password: String, command: String) async throws {
             for action in step.actions {
                 switch action {
                 case .click(let x, let y):
@@ -135,7 +196,6 @@ struct MacOSSetup {
                 }
                 try await pause(0.5)
             }
-        }
     }
 
     /// Types `text` a key at a time, on the US keyboard macOS was set up with.
@@ -176,7 +236,7 @@ extension MacOSSetup {
              [.click(1324, 810)], within: .seconds(120)),
         Step("Select Your Country or Region", Region(x: 730, y: 300, width: 460, height: 150),
              "//Xa29/////////////////////////////////////pvvHa39H//////////////////////////////////8rwy9Le0f//////////////////////////////////397g09jJ////////////////////////////////////4M+5zff/////////////////////////////////////////////////////////////////////////////0MK8wNW80s3BwMfVu8jEscHq//////////////////////////////////j////0/////////////////////w==",
-             [.type("United States"), .wait(2), .click(1276, 802)], within: .seconds(120)),
+             [.type("United States"), .wait(2), .click(1276, 802)], within: .seconds(120), once: true),
         Step("Transfer Your Data to This Mac", Region(x: 730, y: 300, width: 460, height: 150),
              "///U///////////////////////////////////////Ti6qKj+z//////////////////////////////////6Vot45in9P/////////////////////////////////oVdeWFeOt//////////////////////////////////mmH19f3O2///////////////////////////////////4vrq6vvX/////////////////////////////////8vv/+P/6+f/z//38+PT5+fn////////////////////kyre+uN7Dwc7CvsbfxrXOt9v//////////////////w==",
              [.click(744, 712), .wait(1), .click(1276, 802)], within: .seconds(120)),
@@ -191,13 +251,13 @@ extension MacOSSetup {
              [.click(1276, 802)], within: .seconds(120)),
         Step("Create a Mac Account", Region(x: 730, y: 295, width: 500, height: 70),
              "///////////////////////////////////////////a2Nje7s3e3+fg493//////////////////////////8eolJ25lpW6mZmcuP//////////////////////////7/v///////v////+/P////f7///7/vz/+/7++f/////mzuPS19jY3ODozs3W0c/k2tfi1cre4dbg3eHa6f////jr7efn6uvq6e7s5+/u7vDx6+/n5vDw3vLx7+/z////7uL1///////////////////////////////////////q2/T//////////////////////////////////////w==",
-             [.click(956, 498), .wait(1), .type("Agent"), .wait(1), .click(844, 600), .wait(1), .password, .wait(1), .click(1072, 600), .wait(1), .password, .wait(1), .click(1276, 802)], within: .seconds(120)),
+             [.click(956, 498), .wait(1), .type("Agent"), .wait(1), .click(844, 600), .wait(1), .password, .wait(1), .click(1072, 600), .wait(1), .password, .wait(1), .click(1276, 802)], within: .seconds(120), once: true, required: true),
         Step("Sign In to Your Apple Account", Region(x: 730, y: 415, width: 460, height: 60),
              "///////////////////////////////////////////j8f/1+fnn///t//Ds////9////////////////////7SGeZKPooV2wFRtXKGFfmpb9v//////////////////zaezzsTQ1LLdp5yz3LCtsLv3///////////////////t9//6+f//+un2+vTz//T/6vn////3+/n/9P/4/////+nG3tXV49LS5MbP5snUx87hxcXwvtzNzNPYyMjz////8un49vPx7/Py8Ovz8PLu7PLt8vPu8vDz8/bh8P3////38PHv9P///////////////////////////////////w==",
              [.click(668, 802), .wait(3), .click(668, 856), .wait(4), .click(1018, 642)], within: .seconds(180)),
         Step("Terms and Conditions", Region(x: 730, y: 295, width: 500, height: 70),
              "///////////////////////////////////////////d293t2tnV2tDR2uv//////////////////////////+ean7qFobKLkKWcsf///////////////////////////P///v77/P/6///7+//////+//z////29v/6///////l1dbS1Ore2eDg4NLP6dvX4Mrl097Y0tbc2dTK0P////Xl6e7t9Onx8Ozo7+Xx5u7l5vHx8evl7e/p7Ojt////8+fm5OPn7u3k7Ozw5eXl7ezm7Orr5vXm6//////////m3+Pe2+Lj5uTi5ebb1eTs7eTc6+bm697o/////////w==",
-             [.click(1276, 802), .wait(4), .click(1018, 614)], within: .seconds(120)),
+             [.click(1276, 802), .wait(4), .click(1018, 614)], within: .seconds(120), required: true),
         Step("Age Range", Region(x: 730, y: 300, width: 460, height: 150),
              "////////7dn////////////////////////////////+7f/z3v/Nrfj///////////////////////////////Pi98K433FvwP//////////////////////////////8Nn1ycPpmYbg///////////////////////////////73f/dzv+1lP////////////////////////////////76//r5//bz////////////////////////////////+P/89P/////////////////////////////////////XtMW1vrbh/////////////////////////////////w==",
              [.click(958, 714)], within: .seconds(120)),
@@ -212,7 +272,7 @@ extension MacOSSetup {
              [.click(1276, 802)], within: .seconds(120)),
         Step("Analytics", Region(x: 730, y: 300, width: 460, height: 150),
              "///0/P/////////////////////////////////////474a6tv///////////////////////////////////8B7eJx7q+L/////////////////////////////////um5rk25vzf/////////////////////////////////cu7nEurvf////////////////////////////////////////////////////////////////////////////+P/7/Pr////////////////////////////////////Xu721wtr//////////////////////////////////w==",
-             [.click(742, 522), .wait(1), .click(1276, 802)], within: .seconds(120)),
+             [.click(742, 522), .wait(1), .click(1276, 802)], within: .seconds(120), once: true),
         Step("Screen Time", Region(x: 730, y: 295, width: 500, height: 70),
              "///////////////////////////////////////////b4+Ld2dHn/////////////////////////////////7mjlpDampb/////////////////////////////////9v7////5/////v/3+/v6/v/8//7///////77///////iw+LezM7oy9rV3s7bz9XS3tjb4tjj2tHR4M3Y//////Dr7O/r6u/n6PDv7evm4+3q6efq7O/q7e3y6uf/////8+fp5OXq6+Hf6u7s6fDp5enn4Ory7e/r6uT////////m3+Ti5ebp3d7p6djX5ePm3d/c3+Hd5dzu4f7//////w==",
              [.click(1132, 802)], within: .seconds(120)),
@@ -230,15 +290,15 @@ extension MacOSSetup {
              [.click(958, 962)], within: .seconds(180)),
         Step("Keyboard Setup Assistant", Region(x: 730, y: 420, width: 500, height: 70),
              "//////////////////////////////////////////////////////////////////////////////////////z++v//9/3///36+f//////////////////////////qaqlnp+wqo21mpuToK3////////////////////////UuMi+xNDMt77FvsK10////////////////////////+zx8N3l4u3w7/Pu7e/w9Oru5u3r8fDs8ert9v//////8NbdztTW4c7Y2c3Z2uLe0tTiyt3V49Lrz+PZ//////////X///X6+/r/9/b6/////////////////////////w==",
-             [.click(958, 400), .wait(1), .keys(["meta_l", "q"])], within: .seconds(180)),
+             [.click(958, 400), .wait(1), .keys(["meta_l", "q"])], within: .seconds(180), required: true),
         Step("the desktop", Region(x: 0, y: 0, width: 400, height: 30),
              "f39/gICAf3+Af39/f39/f39+fn5+fX19fXx8fHx8fHyAgICAgIB/f4B/fn9/f39/fn5+fn59fX19fHx8fHx8fICAnYCBiYaAgJSDf42PgIORfn5+jH1+kH2FfHyAh3x9gabUgLSwv5yAl6SAkaiRgaemhY+liH27o7KZfZavmH2CqNaCqMzeqoGdw4GUu5CBsNeQjcSRf8i0u8V+jdGpfoSi2YOQpbKQgo+cgpukjIGQo4yBpIiAl5mjkX+FpaZ+hoWGhYWFhISEhYWEhISDg4ODg4OCgYGBgYGBgYCAgICIh4eHh4eHhoaGhoaGhoaGhYWFhYWEhISDg4ODgoKCgg==",
-             [.keys(["esc"]), .wait(1), .click(1500, 700), .wait(1), .keys(["meta_l", "shift", "u"]), .wait(3), .type("Terminal"), .wait(1), .keys(["meta_l", "o"]), .wait(6)], within: .seconds(120)),
+             [.keys(["esc"]), .wait(1), .click(1500, 700), .wait(1), .keys(["meta_l", "shift", "u"]), .wait(3), .type("Terminal"), .wait(1), .keys(["meta_l", "o"]), .wait(6)], within: .seconds(120), once: true, required: true),
         Step("Terminal", Region(x: 0, y: 0, width: 400, height: 30),
              "f39/f39/f39/f35+f39/f39+fX19fX19fHx8fHx7e3yAgIB/f39/f39+fn5+fn5+fX19fX18fHx8fHx8fHt7fICAnX+Bf36Hhn6MhI19kIt9gYp9fYKQfIZ7e4WGe3p7gabUgLettq+zfqCrqX6Rt4SNoKOGirGntY57p7GPenuCqNaAnMvJytB+pMKzfpXGhoPD2n+Nyq6/oHum1pl7e4Oi2YGOoKOkpn6Zn5Z+n5+IfY+cfIWYlpuOe46ni3p7hYSEgoGAf39/fn5+fn5+fn5+fX18fHx8fHx7e3t7e3uHhoWDgoB/fn5+fn5+fn59fX19fXx8fHx8e3t7e3p6eg==",
-             [.command, .keys(["ret"]), .wait(4), .password, .keys(["ret"]), .wait(10)], within: .seconds(120)),
+             [.command, .keys(["ret"]), .wait(4), .password, .keys(["ret"]), .wait(10)], within: .seconds(120), once: true, required: true),
         Step("Local Network access", Region(x: 830, y: 190, width: 260, height: 190),
              "U4WUlZeZn6u+1eLo6+7v7+/v7+7u7u7u7ezq6enq6eKQlZWRlaerpZqt4ujr7e7t7Orp6enq7O3u7u7u7u3t65WVlXyHoqaZvYzg6Ovs6uPWy8XDxcvW4+rt7u7t7OjllZWVk42NkpazsuHo6+vo3c3Bu7m7wMvd6Ozu7uzq5N+VlZR9foOEo6u6xMfDyta/tbe1x8G4ycvM0u7u7evo5pWVk3uBfYmZp7/Fxs3MyMvFyr3IxMHCzurs7e7t6ujolZWTfnuCjIybr77Kv9HE0MO+usvHz7/KyMPJzu7t6+qVlZN0foeHjq64tcvCzNXJvb68vrS51uLo4OXo7erk3w==",
-             [.click(1020, 408), .wait(3)], within: .seconds(180)),
+             [.click(1020, 408), .wait(3)], within: .seconds(180), required: true),
     ]
 }
