@@ -149,10 +149,4 @@ import WinSDK
         }
         return Data(bytes)
     }
-
-    func paste(_ text: String) -> Data {
-        let content = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: "\r")
-        guard bracketedPaste else { return Data(content.utf8) }
-        return Data(EscapeSequences.bracketedPasteStart + Array(content.utf8) + EscapeSequences.bracketedPasteEnd)
-    }
 }

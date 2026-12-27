@@ -222,7 +222,10 @@ import WinUI
     }
 
     private func paste() {
-        if shell.state == .open, let text = Clipboard.text() { send(screen.paste(text)) }
+        guard shell.state == .open, let text = Clipboard.text() else { return }
+        screen.follow()
+        shell.paste(text, bracketed: screen.bracketedPaste)
+        refresh()
     }
 
     private func send(_ bytes: Data) {
