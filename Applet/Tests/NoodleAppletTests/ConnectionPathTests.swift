@@ -13,7 +13,7 @@ final class ConnectionPathTests: XCTestCase {
         let url = folder.appendingPathComponent("a.sock")
         let server = try AppletConnectionServer(socket: url, team: "1234567890") { _, _ in AppletResponse() }
         XCTAssertThrowsError(try AppletConnectionServer(socket: url, team: "1234567890") { _, _ in AppletResponse() }) {
-            XCTAssertEqual($0.localizedDescription, "A applet provider is already running.")
+            XCTAssertEqual($0.localizedDescription, "An applet provider is already running.")
         }
         withExtendedLifetime(server) {}
     }
