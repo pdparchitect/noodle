@@ -85,16 +85,18 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
     "games", "productivity", "utilities", "developer", "data",
     "creativity", "media", "writing", "learning", "lifestyle",
   ]
-  public static let knownPermissions = ["microphone", "camera", "speech-recognition", "screen-capture", "local-network"]
+  public static let knownPermissions = ["microphone", "camera", "speech-recognition", "screen-capture", "local-network", "bluetooth"]
   /// Each permission as a question names it.
   public static let permissionNames = [
     "microphone": "the microphone", "camera": "the camera", "speech-recognition": "speech recognition",
     "screen-capture": "screen recording", "local-network": "devices on your local network",
+    "bluetooth": "Bluetooth",
   ]
   /// Each permission as a list of them shows it.
   public static let permissionTitles = [
     "microphone": "Microphone", "camera": "Camera", "speech-recognition": "Speech Recognition",
     "screen-capture": "Screen Recording", "local-network": "Local Network",
+    "bluetooth": "Bluetooth",
   ]
   /// Content rules that keep a page's own loads off the device it runs on and the network it is
   /// on, for one not allowed local-network. They match the address as written, after WebKit
@@ -213,7 +215,7 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
     return hint
   }
   /// Whether the Hub may stream it to another device. Everything a noodlet can ask for, the
-  /// camera, microphone and screen, belongs to the device showing it; streamed from the Hub it
+  /// camera, microphone, screen and Bluetooth, belongs to the device showing it; streamed from the Hub it
   /// would get the Hub's, so one that asks runs on the device.
   public var streams: Bool { (permissions ?? []).isEmpty }
   /// Where it runs when opened from another device: where the person last chose, else where its

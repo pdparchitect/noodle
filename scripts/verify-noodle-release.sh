@@ -16,9 +16,9 @@ app_entitlements="$(codesign -d --entitlements :- "$app" 2>/dev/null | tr -d '[:
 entitlement_count="$(print -r -- "$app_entitlements" | grep -o '<key>' | wc -l | tr -d '[:space:]')"
 # The reviewed policy. A public release also carries Support/Noodle-Release.entitlements' iCloud
 # container, and the two keys its provisioning profile adds, and must embed that profile.
-expected_count=13
+expected_count=14
 if [[ -f "$app/Contents/embedded.provisionprofile" ]]; then
-    expected_count=18
+    expected_count=19
     team="$(codesign -dv --verbose=4 "$app" 2>&1 | awk -F= '/^TeamIdentifier=/ { print $2 }')"
     if ! print -r -- "$app_entitlements" | grep -q '<key>com.apple.developer.icloud-container-environment</key><string>Production</string>' \
         || ! print -r -- "$app_entitlements" | grep -q '<key>com.apple.developer.icloud-container-identifiers</key><array><string>iCloud.com.pdparchitect.noodle</string></array>' \
@@ -38,6 +38,7 @@ if [[ "$entitlement_count" != "$expected_count" ]] \
     || ! print -r -- "$app_entitlements" | grep -q '<key>com.apple.security.network.client</key><true/>' \
     || ! print -r -- "$app_entitlements" | grep -q '<key>com.apple.security.network.server</key><true/>' \
     || ! print -r -- "$app_entitlements" | grep -q '<key>com.apple.security.device.audio-input</key><true/>' \
+    || ! print -r -- "$app_entitlements" | grep -q '<key>com.apple.security.device.bluetooth</key><true/>' \
     || ! print -r -- "$app_entitlements" | grep -q '<key>com.apple.security.device.camera</key><true/>' \
     || ! print -r -- "$app_entitlements" | grep -q '<key>com.apple.security.personal-information.calendars</key><true/>' \
     || ! print -r -- "$app_entitlements" | grep -q '<key>com.apple.security.personal-information.reminders</key><true/>' \

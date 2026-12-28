@@ -113,10 +113,15 @@ import NoodletFormat
          "(() => { const noodleToken = \(quotedToken);\n\(Self.pageScript("Sound"))\n})();"]
     }
 
+    /// The web's own Bluetooth API, for a page whose app answers its `bluetooth` operations.
+    public func bluetoothScript() -> String {
+        "(() => { const noodleToken = \(quotedToken);\n\(Self.pageScript("Bluetooth"))\n})();"
+    }
+
     private var quotedToken: String { token.map { "'\($0)'" } ?? "null" }
     private var declaredToken: String { ", noodleToken = \(quotedToken)" }
 
-    /// One of the scripts every page is given: Bridge, Animation or Sound.
+    /// One of the scripts pages are given: Bridge, Animation, Sound or Bluetooth.
     public static func pageScript(_ name: String) -> String {
         guard let url = Bundle.module.url(forResource: name, withExtension: "js") else { return "" }
         return (try? String(contentsOf: url, encoding: .utf8)) ?? ""

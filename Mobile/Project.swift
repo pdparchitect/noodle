@@ -53,6 +53,7 @@ let project = Project(
                 "ITSAppUsesNonExemptEncryption": false,
                 // Invitation links and QR codes are noodle://join-hub links, the same as on the Mac.
                 "CFBundleURLTypes": [["CFBundleURLName": "$(MOBILE_APP_BUNDLE_ID)", "CFBundleURLSchemes": ["noodle"]]],
+                "NSBluetoothAlwaysUsageDescription": "Noodlets you open connect to the Bluetooth devices you choose when they ask.",
                 "NSCameraUsageDescription": "Noodle takes photos you send or use as your picture, scans the QR code of a Noodle Hub invitation, and noodlets you open use the camera when they ask.",
                 // Without it the share sheet leaves out Save Image.
                 "NSPhotoLibraryAddUsageDescription": "Noodle saves pictures and videos from conversations to your photos when you choose Save.",

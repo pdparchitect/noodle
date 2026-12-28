@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- A noodlet kept on a Noodle Hub that runs on your Mac can connect to Bluetooth Low Energy devices near it, such as heart rate monitors, sensors and lights. You allow it once per noodlet and choose the device from a list each time.
+
 ### Changed
 
 - Noodle on iPhone and iPad opens noodlets packed in the format Noodle Applet and Noodle Server now use. Update Noodle Applet on your Mac along with it.

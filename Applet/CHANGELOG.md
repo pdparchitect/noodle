@@ -5,6 +5,7 @@
 ### Added
 
 - Noodlets such as players and games can have a mini window that floats over other apps and stays fully interactive: choose Window > Mini Player, or use the noodlet’s own button.
+- Noodlets can connect to Bluetooth Low Energy devices, such as heart rate monitors, sensors, lights and ESP32 boards. You allow it once per noodlet and choose the device from a list each time.
 
 ### Changed
 

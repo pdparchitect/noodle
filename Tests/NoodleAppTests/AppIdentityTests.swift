@@ -30,6 +30,15 @@ final class AppIdentityTests: XCTestCase {
         XCTAssertTrue(info.contains("<key>NSCameraUsageDescription</key>"))
     }
 
+    /// A Hub's noodlet that uses Bluetooth runs on this Mac, in Noodle, with this Mac's radio.
+    func testSandboxPolicyGrantsBluetoothForNoodletsRunHere() throws {
+        XCTAssertEqual(try Self.sandboxPolicy()["com.apple.security.device.bluetooth"] as? Bool, true)
+        let info = try String(contentsOf: Self.repository.appendingPathComponent("Support/Info.plist"), encoding: .utf8)
+        XCTAssertTrue(info.contains("<key>NSBluetoothAlwaysUsageDescription</key>"))
+        let script = try String(contentsOf: Self.repository.appendingPathComponent("scripts/verify-noodle-release.sh"), encoding: .utf8)
+        XCTAssertTrue(script.contains("<key>com.apple.security.device.bluetooth</key><true/>"))
+    }
+
     /// Choose Conversation with Context reads the focused field in another app. Accessibility, once the
     /// person allows it, is still out of the sandbox's reach without this one service, so every read fails.
     func testSandboxPolicyReachesAccessibilityForTheFocusedField() throws {

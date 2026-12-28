@@ -3,6 +3,7 @@
 
 import AppletBridge
 import AppletCore
+import CoreBluetooth
 import NoodletRuntime
 import WebKit
 import XCTest
@@ -36,6 +37,19 @@ import XCTest
         defaults.set(["local-network"], forKey: "permissions.\(package.key)")
         XCTAssertEqual(AppletPermissions.status(package, defaults: defaults), ["local-network": "granted"])
         XCTAssertEqual(AppletPermissions.titles["local-network"], "Local Network")
+    }
+
+    /// A sandboxed app without the entitlement never finds a device, and one without the usage
+    /// text is ended by macOS the moment a noodlet turns to Bluetooth.
+    @MainActor func testANoodletMayAskForBluetooth() throws {
+        XCTAssertTrue(NoodletManifest.knownPermissions.contains("bluetooth"))
+        let support = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Support")
+        let text = { (name: String) in try String(contentsOf: support.appendingPathComponent(name), encoding: .utf8) }
+        XCTAssertTrue(try text("Applet.entitlements").contains("<key>com.apple.security.device.bluetooth</key>\n\t<true/>"))
+        XCTAssertTrue(try text("Info.plist").contains("<key>NSBluetoothAlwaysUsageDescription</key>"))
+        XCTAssertNil(AppletPermissions.bluetooth(.notDetermined))
+        XCTAssertEqual(AppletPermissions.bluetooth(.allowedAlways), true)
+        XCTAssertEqual(AppletPermissions.bluetooth(.denied), false)
     }
 
     func testManifestAcceptsKnownCategoriesOnly() throws {

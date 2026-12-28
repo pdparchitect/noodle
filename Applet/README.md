@@ -71,10 +71,14 @@ Bots use Applet through their applet tool in Noodle or Noodle Hub.
 ## Permissions and privacy
 
 Any noodlet can reach the internet. One that needs the microphone, camera, speech
-recognition, screen capture or devices on your local network, such as a TV or a
+recognition, screen capture, Bluetooth or devices on your local network, such as a TV or a
 router, asks you once before it starts, and then macOS asks for Noodle Applet as a whole.
 If you decline, the noodlet does not open. A new screen recording grant takes
 effect after Applet restarts.
+
+A noodlet with Bluetooth can connect to Bluetooth Low Energy devices, such as heart rate
+monitors, sensors and lights. It shows a list of what is nearby, and reaches only the
+device you choose, until you close the noodlet.
 
 In Settings:
 

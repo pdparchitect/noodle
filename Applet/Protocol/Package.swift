@@ -37,7 +37,7 @@ let package = Package(
         /// What a noodlet's page is given and allowed in any web engine: its package's site, its bridge and
         /// scripts, where it may navigate and what it may fetch.
         .target(name: "NoodletWeb", dependencies: ["NoodletFormat", .product(name: "SurfaceWire", package: "Surface")],
-                resources: [.copy("Bridge.js"), .copy("Animation.js"), .copy("Sound.js")]),
+                resources: [.copy("Bridge.js"), .copy("Animation.js"), .copy("Sound.js"), .copy("Bluetooth.js")]),
         /// What runs noodlets on any host, Noodle Applet on a Mac or nappletd on a server: their packages, links,
         /// logs, data and secrets, and who may use them.
         .target(name: "AppletService", dependencies: ["AppletBridge", "NoodletFormat", "NoodletWeb",

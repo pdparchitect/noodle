@@ -10,7 +10,7 @@ let info = try plist(CommandLine.arguments[1]), entitlements = try plist(Command
 let version = try String(contentsOfFile: CommandLine.arguments[3], encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
 let required: Set<String> = ["com.apple.security.app-sandbox", "com.apple.security.files.bookmarks.app-scope",
     "com.apple.security.network.client", "com.apple.security.device.audio-input",
-    "com.apple.security.device.camera",
+    "com.apple.security.device.camera", "com.apple.security.device.bluetooth",
     "com.apple.security.files.user-selected.read-write",
     "com.apple.security.application-groups", "com.apple.security.temporary-exception.mach-lookup.global-name",
     "com.apple.security.temporary-exception.files.home-relative-path.read-only",
@@ -40,7 +40,7 @@ precondition(entitlements["com.apple.security.temporary-exception.mach-lookup.gl
 precondition(info["CFBundleShortVersionString"] as? String == version && info["CFBundleVersion"] as? String == version)
 precondition(info["LSMinimumSystemVersion"] as? String == "15.0")
 // Noodlets that declare these permissions prompt as Applet.
-for key in ["NSMicrophoneUsageDescription", "NSCameraUsageDescription", "NSSpeechRecognitionUsageDescription"] {
+for key in ["NSMicrophoneUsageDescription", "NSCameraUsageDescription", "NSBluetoothAlwaysUsageDescription", "NSSpeechRecognitionUsageDescription"] {
     precondition(info[key] is String, "Missing usage description: \(key)")
 }
 let links = info["CFBundleURLTypes"] as! [[String: Any]]
@@ -53,7 +53,7 @@ precondition((exports[0]["UTTypeTagSpecification"] as! [String: Any])["public.fi
 precondition(info["UTImportedTypeDeclarations"] == nil)
 precondition(info["SUAllowsAutomaticUpdates"] as? Bool == true)
 precondition(info["SUAutomaticallyUpdate"] as? Bool == false)
-print("Applet version, ten-key sandbox policy and opt-in automatic-install update policy verified")
+print("Applet version, eleven-key sandbox policy and opt-in automatic-install update policy verified")
 let previewInfo = try plist(CommandLine.arguments[4]), previewEntitlements = try plist(CommandLine.arguments[5])
 precondition(previewInfo["CFBundleIdentifier"] as? String == bundle + ".preview")
 precondition(previewInfo["CFBundleVersion"] as? String == version)

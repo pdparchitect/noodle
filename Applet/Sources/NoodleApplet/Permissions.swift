@@ -4,6 +4,7 @@
 import AVFoundation
 import AppKit
 import AppletCore
+import CoreBluetooth
 import NoodletRuntime
 import Speech
 
@@ -28,6 +29,7 @@ import Speech
           case .notDetermined: nil
           default: false
           }
+        case "bluetooth": bluetooth(CBManager.authorization)
         // macOS asks about the local network itself when a page first reaches it.
         case "local-network": true
         // macOS does not say whether screen recording was refused or never asked.
@@ -36,6 +38,13 @@ import Speech
       if system == false { return (permission, "denied") }
       return (permission, system == true && agreed.contains(permission) ? "granted" : "not-requested")
     })
+  }
+  static func bluetooth(_ status: CBManagerAuthorization) -> Bool? {
+    switch status {
+    case .allowedAlways: true
+    case .notDetermined: nil
+    default: false
+    }
   }
   private static func allowed(_ status: AVAuthorizationStatus) -> Bool? {
     switch status {
@@ -91,6 +100,10 @@ import Speech
     }
     if wanted.contains("camera"), await !AVCaptureDevice.requestAccess(for: .video) {
       return "Camera access is off for Noodle Applet in System Settings > Privacy & Security."
+    }
+    // macOS asks about Bluetooth itself when the page first turns to it.
+    if wanted.contains("bluetooth"), bluetooth(CBManager.authorization) == false {
+      return "Bluetooth access is off for Noodle Applet in System Settings > Privacy & Security."
     }
     // macOS applies a new screen recording grant only after the app restarts.
     if wanted.contains("screen-capture"), !CGPreflightScreenCaptureAccess(), !CGRequestScreenCaptureAccess() {

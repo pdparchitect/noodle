@@ -49,6 +49,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Noodlets you allow can connect to the Bluetooth devices you choose.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Take your picture for a Noodle Hub, or scan the QR code of a Noodle Hub invitation when you choose Scan with Camera.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>

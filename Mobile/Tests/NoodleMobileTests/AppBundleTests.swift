@@ -121,7 +121,7 @@ import UserNotifications
     /// iOS refuses the camera and the Hub's local address to an app that does not say why it needs them,
     /// and leaves Save Image out of the share sheet without the photo library one.
     @Test func permissionsSayWhyTheyAreNeeded() {
-        for key in ["NSCameraUsageDescription", "NSLocalNetworkUsageDescription", "NSMicrophoneUsageDescription", "NSPhotoLibraryAddUsageDescription"] {
+        for key in ["NSBluetoothAlwaysUsageDescription", "NSCameraUsageDescription", "NSLocalNetworkUsageDescription", "NSMicrophoneUsageDescription", "NSPhotoLibraryAddUsageDescription"] {
             #expect((Bundle.main.object(forInfoDictionaryKey: key) as? String)?.isEmpty == false, "\(key)")
         }
     }

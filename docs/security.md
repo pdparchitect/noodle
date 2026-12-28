@@ -199,11 +199,12 @@ a TV or a router, only when it asks and you agree. Removing a bot from a convers
 requests to shared noodlets, though one already running may still finish.
 
 A noodlet from a Noodle Hub can run on your phone or Mac instead of on the Hub;
-one that uses the camera, microphone, screen or local network always does, so it
+one that uses the camera, microphone, screen, local network or Bluetooth always does, so it
 gets yours and never the Hub's. Only you, and the people you share a bot with,
 can open its noodlets. On your
 device it sees only its own files. It asks once on each device before it uses the
-camera, microphone or your local network, and you can take that back in Settings.
+camera, microphone, Bluetooth or your local network, and you can take that back in Settings. With
+Bluetooth it reaches only the device you choose from a list, until you close it.
 Its saved data and secrets are kept on the Hub,
 but the noodlet reads them while it runs, so they reach your device. Its files
 come from the Hub, so whoever runs the Hub can change what runs on your device.

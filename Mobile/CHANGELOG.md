@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- Noodlets can connect to Bluetooth Low Energy devices near your phone, such as heart rate monitors, sensors and lights. You allow it once per noodlet and choose the device from a list each time.
+
+### What to Test
+
+- Ask a bot for a noodlet that shows a Bluetooth device’s battery or heart rate, and open it. Noodle asks once, then iOS asks. Tap its connect button, choose the device: its values show. Switch the device off: the noodlet says it went. Tap connect and Cancel: nothing connects.
+
 ## [0.68.1] - 2026-12-28
 
 ### Fixed

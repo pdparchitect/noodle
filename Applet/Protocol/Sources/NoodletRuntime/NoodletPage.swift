@@ -69,6 +69,10 @@ public typealias NoodletColor = UIColor
     var beat = Duration.seconds(1)
     private var watching: Task<Void, Never>?
     private let drawnHandler = NoodletDrawnHandler()
+    /// Set for a noodlet that declares bluetooth, which its app asked the person about before the page loaded.
+    private var bluetooth: NoodletBluetooth?
+    /// Answers the page's Bluetooth in the radio's place, in tests.
+    var bluetoothAnswer: (([String: Any]) async throws -> Any)?
 
     /// `configure` adds the app's own scripts ahead of the bridge. `localNetwork` is whether the
     /// person allowed the noodlet this device and the network it is on, as it declared.
@@ -77,7 +81,8 @@ public typealias NoodletColor = UIColor
                 log: @escaping (String, String) -> Void, configure: (WKWebViewConfiguration) -> Void = { _ in }) {
         self.root = root.standardizedFileURL
         served = root.standardizedFileURL.resolvingSymlinksInPath()
-        bridge = NoodletBridge(store: store, features: features, localNetwork: localNetwork, offline: offline, log: log)
+        let usesBluetooth = !offline && manifest.permissions?.contains("bluetooth") == true
+        bridge = NoodletBridge(store: store, features: features + (usesBluetooth ? ["bluetooth"] : []), localNetwork: localNetwork, offline: offline, log: log)
         package = NoodletPackageScheme(root: served, offline: offline, responses: bridge.responses)
         self.offline = offline
         self.manifest = manifest
@@ -140,7 +145,16 @@ public typealias NoodletColor = UIColor
             source: NoodletDownloads.linkNames, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
         configuration.userContentController.addUserScript(WKUserScript(
             source: bridge.script(root: root), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        if usesBluetooth {
+            configuration.userContentController.addUserScript(WKUserScript(
+                source: bridge.bluetoothScript(), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            bluetooth = NoodletBluetooth(title: manifest.title, web: web) { [weak self] in self?.bluetoothEvent($0) }
+        }
         bridge.host = { [weak self] operation, body in
+            if operation == "bluetooth", let bluetooth = self?.bluetooth {
+                if let answer = self?.bluetoothAnswer { return try await answer(body) }
+                return try await bluetooth.answer(body)
+            }
             guard let host = self?.host else { throw Self.unknownOperation }
             return try await host.perform(operation, body: body)
         }
@@ -191,6 +205,7 @@ public typealias NoodletColor = UIColor
         guard !stopped else { return }
         stopped = true
         bridge.stop()
+        bluetooth?.stop()
         let pending = cancellations.values
         cancellations.removeAll()
         for cancel in pending { cancel() }
@@ -442,6 +457,12 @@ public typealias NoodletColor = UIColor
         completionHandler(true)
     }
     #endif
+
+    /// Passes the page a value a device sent, or word that it went.
+    func bluetoothEvent(_ event: [String: Any]) {
+        guard !stopped else { return }
+        web.callAsyncJavaScript("window.__noodletBluetooth?.(event)", arguments: ["event": event], in: nil, in: .page)
+    }
 
     /// The bridge dispatch, split from the WebKit callback so it can be exercised without a
     /// WKScriptMessage, which has no public initializer. Returns the (value, error) pair the page receives.

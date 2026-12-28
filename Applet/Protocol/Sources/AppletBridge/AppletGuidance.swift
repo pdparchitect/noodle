@@ -228,13 +228,13 @@ public enum AppletGuidance {
         prefer it). "runs" is "device" when it needs the device's own files or quick touch,
         and "hub" when it does heavy work; leave it out
         when either works. The person can still choose. A noodlet that declares any
-        permission (camera, microphone, speech recognition, screen capture, local network) always runs on
+        permission (camera, microphone, speech recognition, screen capture, local network, Bluetooth) always runs on
         the device it is opened on, where those belong; the Hub never streams it. Wherever it runs, storage, data and secrets are the same, kept where the
         noodlet lives. On a phone or another Mac each storage, data and secrets call goes to
         the Hub and back, so it takes a little longer than on the Hub; batch frequent saves
         where that is natural. `noodle.features` lists what the page can use where it runs: storage,
-        data, secrets, network, local-network (once allowed), files and window. Check it before
-        relying on files or window.
+        data, secrets, network, local-network and bluetooth (once allowed), files and window. Check it before
+        relying on files, window or bluetooth.
 
         Games played with keys declare them in an optional manifest controls object, so
         people watching on a phone get a controller instead of a keyboard:
@@ -319,15 +319,29 @@ public enum AppletGuidance {
         Finder Quick Look renders the noodlet with temporary preview data. Open the noodlet
         for full interaction.
 
-        To use the microphone, camera, speech recognition, screen recording or the local
-        network, declare
-        "permissions":["microphone","camera","speech-recognition","screen-capture","local-network"]
+        To use the microphone, camera, speech recognition, screen recording, the local
+        network or Bluetooth, declare
+        "permissions":["microphone","camera","speech-recognition","screen-capture","local-network","bluetooth"]
         (only those needed) in noodlet.json. The user is asked once per noodlet on the
         device that runs it, before it starts, then macOS asks for Noodle Applet.
         A refusal fails open with permission-denied; tell the user what to allow.
         Use getUserMedia, getDisplayMedia and MediaRecorder. A new screen recording grant
         applies after Applet restarts. getDisplayMedia needs a visible, focused window and
         shows macOS's picker.
+
+        With bluetooth, the page has the standard Web Bluetooth API on a Mac, iPhone and iPad:
+        navigator.bluetooth.requestDevice({filters, optionalServices}) from a click, then
+        gatt.connect(), getPrimaryService, getCharacteristic, readValue, writeValueWithResponse,
+        writeValueWithoutResponse, startNotifications with characteristicvaluechanged, and
+        gattserverdisconnected. Only Bluetooth Low Energy devices, never classic Bluetooth such
+        as speakers. The person picks the device each time the noodlet opens, and the page
+        reaches only the services named in filters or optionalServices, so name every one it
+        uses. Descriptors, masks, filtering by service data and reconnecting without asking are not available.
+        Keyboards, mice and security keys are refused. The connection ends with the noodlet, and may
+        end when a phone leaves the app: handle gattserverdisconnected with a way to reconnect.
+        Out of sight requestDevice fails with SecurityError, so a bot cannot try a real
+        device: check the rest with simulated values, and ask the user to try the device.
+        WebUSB, Web Serial and WebHID are not available.
 
         Use headless mode for automated checks with separate test data. It still needs
         a logged-in Mac. Use background for normal data. Only the user brings a noodlet
