@@ -1,5 +1,6 @@
-// Adapted from ChatBotKit Studio's StorageMaintenance.swift.
-// Copyright 2026 CBK.AI LTD. Licensed under Apache-2.0.
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import ComputerContainers
 import ComputerCore
 import Containerization

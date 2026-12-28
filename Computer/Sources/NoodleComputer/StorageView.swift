@@ -1,5 +1,6 @@
-// Adapted from ChatBotKit Studio's StorageView.
-// Copyright 2026 CBK.AI LTD. Licensed under Apache-2.0.
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import Combine
 import ComputerEngine
 import NoodleSettingsUI
