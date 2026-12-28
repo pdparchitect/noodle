@@ -3,6 +3,7 @@ import HubLink
 import ImageIO
 @preconcurrency import LinkPresentation
 import NoodlePatch
+import ProductIdentity
 import NoodleWallpaperCore
 import NoodletRuntime
 import PhotosUI
@@ -613,16 +614,8 @@ enum LinkPreview {
 
     /// http or https to a named host, never this network: previews fetch the page from the phone.
     static func isPublicWeb(_ url: URL) -> Bool {
-        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
-              let host = url.host()?.lowercased(), host.contains("."), !host.contains(":"),
-              !host.hasSuffix(".local"), !host.hasSuffix(".localhost") else { return false }
-        let parts = host.split(separator: ".").compactMap { Int($0) }
-        guard parts.count == 4 else { return true }
-        switch (parts[0], parts[1]) {
-        case (10, _), (127, _), (169, 254), (192, 168), (0, _): return false
-        case (172, let second): return !(16...31).contains(second)
-        default: return true
-        }
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let host = url.host() else { return false }
+        return PublicHost.isPublic(host)
     }
 }
 
