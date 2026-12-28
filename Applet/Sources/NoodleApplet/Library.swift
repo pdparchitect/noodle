@@ -437,6 +437,12 @@ struct HubPerson: Hashable, Identifiable, Decodable {
     apply(Dictionary(entries.filter { $0.id != package.key }.map { ($0.id, $0) }, uniquingKeysWith: { $1 }))
     await forgetData(of: package, secrets: secrets)
   }
+  /// The noodlet's picture: the one Applet took, else the one it came with. Neither may exist.
+  func thumbnail(of entry: LibraryEntry) -> URL {
+    let cached = root.appendingPathComponent("Thumbnails/\(entry.id).png")
+    return FileManager.default.fileExists(atPath: cached.path) ? cached
+      : ((try? NoodletPath.child("preview.png", in: entry.package.url)) ?? cached)
+  }
   /// Pinned noodlets for the menu bar, in pin order.
   var menuPinned: [LibraryEntry] {
     pinned.filter { !hidden.contains($0) }.compactMap { key in entries.first { $0.id == key } }

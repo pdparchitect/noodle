@@ -131,12 +131,20 @@ private struct AppletMenu: View {
       }
     }
   }
+  /// The one SwiftUI makes, for Shortcuts, which NSApp.delegate is not.
+  private(set) static weak var current: AppletDelegate?
   private var needsLibrary = false
   let library = AppletLibrary()
   lazy var background = AppletBackgroundStore(root: library.root)
   lazy var runtime = AppletRuntime(library: library)
+  private lazy var spotlight = AppletSpotlight(library: library)
   private var openedExternalItem = false
   private let launchLog = ProductLog(.applet, .lifecycle)
+
+  override init() {
+    super.init()
+    Self.current = self
+  }
 
   func applicationDidBecomeActive(_ notification: Notification) {
     // Quiet agent launches must not display update prompts.
@@ -189,6 +197,7 @@ private struct AppletMenu: View {
       }
     } else {
       runtime.startServer()
+      spotlight.start()
       Task { [library, runtime] in
         await library.removeOrphanedData { Set(runtime.sessions.values.map(\.package.key)) }
       }
@@ -233,6 +242,45 @@ private struct AppletMenu: View {
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
   func applicationWillTerminate(_ notification: Notification) { runtime.shutdown() }
+  func openNoodlet(_ id: UUID) throws {
+    openedExternalItem = true
+    runtime.open(try library.package(for: id))
+  }
+  /// One chosen in Spotlight.
+  func application(_ application: NSApplication, continue activity: NSUserActivity,
+                   restorationHandler: @escaping ([NSUserActivityRestoring]) -> Void) -> Bool {
+    guard let id = AppletSpotlight.noodlet(in: activity) else { return false }
+    do { try openNoodlet(id) } catch {
+      runtime.error = error.localizedDescription
+      NSAlert(error: error).runModal()
+    }
+    return true
+  }
+
+  func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+    Self.dockMenu(for: library, target: self, action: #selector(openFromDock))
+  }
+  /// The menu bar's noodlets, on the Dock icon.
+  static func dockMenu(for library: AppletLibrary, target: AnyObject?, action: Selector?) -> NSMenu? {
+    let groups = [library.menuPinned, library.menuRecent].filter { !$0.isEmpty }
+    guard !groups.isEmpty else { return nil }
+    let menu = NSMenu()
+    for (index, group) in groups.enumerated() {
+      if index > 0 { menu.addItem(.separator()) }
+      for entry in group {
+        let item = NSMenuItem(title: entry.title, action: action, keyEquivalent: "")
+        item.target = target
+        item.representedObject = entry.id
+        menu.addItem(item)
+      }
+    }
+    return menu
+  }
+  @objc private func openFromDock(_ item: NSMenuItem) {
+    guard let entry = library.entries.first(where: { $0.id == item.representedObject as? String }) else { return }
+    runtime.open(entry.package)
+  }
+
   func application(_ application: NSApplication, open urls: [URL]) {
     openedExternalItem = true
     for url in urls {
@@ -251,8 +299,7 @@ private struct AppletMenu: View {
       }
       do {
         if NoodletLink.id(in: url) != nil {
-          let id = try NoodletLink.requireID(in: url)
-          runtime.open(try library.package(for: id))
+          try openNoodlet(NoodletLink.requireID(in: url))
         } else if url.isFileURL {
           try library.grant(url)
           runtime.open(try NoodletPackage(url: url))

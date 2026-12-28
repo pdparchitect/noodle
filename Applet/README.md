@@ -34,6 +34,14 @@ version with its saved data.
 
 Applet can also sit in the menu bar. Turn this on in the General settings.
 
+## Open noodlets from anywhere
+
+Press **⌘Space** and type a noodlet's name to open it from Spotlight. Right-click Applet
+in the Dock for your pinned and recent noodlets. In Shortcuts, use the **Open Noodlet**
+action to give a noodlet a keyboard shortcut or open it with Siri.
+
+Noodlets you hide are left out, and so are those made by Noodle Hub's bots.
+
 ## Play on a TV
 
 A noodlet can play full screen on another display, such as an Apple TV or a
