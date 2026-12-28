@@ -343,18 +343,18 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
     let json = String(decoding: bytes, as: UTF8.self)
     return try await evaluate("return await window.__noodletControl(\(json));")
   }
-  func snapshot() async throws -> NSImage { try await page.snapshot() }
-  /// Whether WebKit draws the page's latest changes for a recording's frame on request. One that
-  /// does not, such as while the Mac's display sleeps, is recorded from what it last drew.
+  /// Whether WebKit draws the page's latest changes on request. One that does not, such as while
+  /// the Mac's display sleeps, is pictured as it last drew.
   private var drawsOnRequest = true
-  /// A recording's frame, `width` pixels wide, with everything the page has changed drawn.
-  func frame(width: CGFloat) async throws -> NSImage {
+  /// The page with everything it has changed drawn, WebGL too, which WebKit draws apart from the
+  /// rest: a recording's frame, `width` pixels wide, or a screenshot at the page's own size.
+  func frame(width: CGFloat? = nil) async throws -> NSImage {
     if drawsOnRequest {
       do {
         return try await page.snapshot(width: width, afterScreenUpdates: true, patience: .seconds(2))
       } catch {
         drawsOnRequest = false
-        log.append("recording", "Recording what the \(AppletFormat.noun) last drew: \(error.localizedDescription)")
+        log.append("rendering", "Picturing what the \(AppletFormat.noun) last drew: \(error.localizedDescription)")
       }
     }
     return try await page.snapshot(width: width)

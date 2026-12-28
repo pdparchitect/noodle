@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A screenshot or preview of a noodlet waits for its latest changes to be drawn, as a recording does, so it no longer now and then leaves out what the noodlet draws with WebGL.
+
 ## [0.34.12] - 2026-12-27
 
 ### Fixed
