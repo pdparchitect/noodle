@@ -28,7 +28,8 @@ SUITES = {
     "computer": (["Computer", "Computer/Core", "Computer/Containers", "Computer/LocalMac"], []),
     "applet": (["Applet"], []),
     "applet-rendering": (["Applet"], ["scripts/install-tuist.sh"]),
-    "bridge": (["Computer/Bridge"], []),
+    # Its runner is the one a Noodle Server release compiles the agent for macOS computers on.
+    "bridge": (["Computer/Bridge"], ["Computer/Resources/macOS/guest/NoodleAgent.swift"]),
     "browser": (["Browser"], []),
     # The Hub builds on the root package, so whatever can affect the root package builds it too.
     "hub": (["Hub"], []),

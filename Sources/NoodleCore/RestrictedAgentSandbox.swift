@@ -142,6 +142,15 @@ public enum RestrictedAgentSandbox {
         """ + ownServer
     }
 
+    /// Keeps a bot from the arguments and environment of the person's other programs, where keys are often passed, and
+    /// from where they run. It still sees its own. macOS gives them out when either permission allows it, so both are
+    /// denied, after `sysctl-read`, which `system.sb` allows too.
+    static let ownProcessesOnly = """
+    (deny sysctl-read (sysctl-name-prefix "kern.procargs"))
+    (deny process-info*)
+    (allow process-info* (target same-sandbox))
+    """
+
     private static func baseProfile(_ policy: HarnessSandboxPolicy) -> String {
         // The developer tools /usr/bin's python3, git and make run, which hold no one's data.
         let reads = ["/System", "/usr", "/bin", "/sbin", "/dev", "/Library/Apple",
@@ -165,6 +174,7 @@ public enum RestrictedAgentSandbox {
         (allow process-exec process-fork)
         (allow signal (target same-sandbox))
         (allow sysctl-read)
+        \(ownProcessesOnly)
         (allow file-read-metadata)
         (allow file-read* file-map-executable
           \(reads.map { "(subpath \(quoted(sandboxPath($0))))" }.joined(separator: "\n  ")))

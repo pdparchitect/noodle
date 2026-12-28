@@ -13,6 +13,12 @@ case "$(uname -m)" in
     x86_64) arch=x86_64 ;;
     *) echo "Noodle Server Computer is built for arm64 and x86_64 only." >&2; exit 1 ;;
 esac
+# CI's container is pinned, so its packages are as old as it is. The libraries carried here are taken from them: they get
+# Ubuntu's fixes since, and their exact sources, packed below, are those Ubuntu still lists.
+if [[ "${CI:-}" == true && "$(id -u)" == 0 ]]; then
+    apt-get update
+    DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends
+fi
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 out="$root/dist/server-$version"

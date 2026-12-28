@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -67,6 +68,14 @@ func regular(name, version string, limit int64) (*os.File, error) {
 	return f, nil
 }
 
+// renameat2's number, which syscall names only on Arm: its list for Intel closed before Linux had the call.
+func renameat2() uintptr {
+	if runtime.GOARCH == "amd64" {
+		return 316
+	}
+	return 276
+}
+
 // Atomic no-replace publication, including directories. No check-then-rename race.
 func rename(old, new string) error {
 	a, err := syscall.BytePtrFromString(old)
@@ -77,7 +86,7 @@ func rename(old, new string) error {
 	if err != nil {
 		return err
 	}
-	_, _, errno := syscall.Syscall6(syscall.SYS_RENAMEAT2, ^uintptr(99), uintptr(unsafe.Pointer(a)), ^uintptr(99), uintptr(unsafe.Pointer(b)), 1, 0)
+	_, _, errno := syscall.Syscall6(renameat2(), ^uintptr(99), uintptr(unsafe.Pointer(a)), ^uintptr(99), uintptr(unsafe.Pointer(b)), 1, 0)
 	if errno != 0 {
 		return errno
 	}
