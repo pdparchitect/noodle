@@ -50,13 +50,23 @@ public struct WindowPlace: Codable, Equatable {
   /// How far down a page drags its window without asking for it in CSS: where the title bar would
   /// be. The page does it, as only it knows its buttons there; a view above it would take their clicks.
   public static func dragStrip(_ options: NoodletWindowOptions) -> Int {
-    options.titlebar == .hidden || (options.type == .preview && options.titlebar != .none) ? dragStripHeight : 0
+    if options.titlebar == .tall { return 52 }
+    return options.titlebar == .hidden || (options.type == .preview && options.titlebar != .none) ? dragStripHeight : 0
   }
   public static let dragStripHeight = 30
-  /// Tells the page how far down it drags its window.
+  /// Tells the page how far down it drags its window, and in CSS the room its window's own buttons
+  /// take at the top leading corner. The mini window has none of them.
+  static func dragStripScript(_ options: NoodletWindowOptions, mini: Bool = false) -> String {
+    let height = mini ? 0 : dragStrip(options), inset = height == 0 ? 0 : options.titlebar == .tall ? 98 : 78
+    return """
+      window.__noodletDragStrip = \(mini ? dragStripHeight : height);
+      document.documentElement.style.setProperty('--\(AppletFormat.scriptName)-titlebar-height', '\(height)px');
+      document.documentElement.style.setProperty('--\(AppletFormat.scriptName)-titlebar-inset', '\(inset)px');
+      """
+  }
   public static func addDragStrip(_ options: NoodletWindowOptions, to configuration: WKWebViewConfiguration) {
     configuration.userContentController.addUserScript(WKUserScript(
-      source: "window.__noodletDragStrip = \(dragStrip(options));", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+      source: dragStripScript(options), injectionTime: .atDocumentStart, forMainFrameOnly: true))
   }
   public static func apply(
     _ options: NoodletWindowOptions, to window: NSWindow, content: NSView,
@@ -73,6 +83,11 @@ public struct WindowPlace: Codable, Equatable {
       window.titlebarAppearsTransparent = true
       window.styleMask.insert(.fullSizeContentView)
       window.isMovableByWindowBackground = true
+    }
+    if options.titlebar == .tall {
+      window.toolbar = TallBar(in: window)
+      window.toolbarStyle = .unified
+      window.titlebarSeparatorStyle = .none
     }
     // Hidden, not removed, so the window keeps its actions and their shortcuts.
     if ownTitlebar {
@@ -116,6 +131,24 @@ public struct WindowPlace: Codable, Equatable {
       window.setContentSize(options.size(width: Int(current.width), height: Int(current.height)))
     }
   }
+}
+
+/// An empty toolbar, for which macOS lowers the window's buttons to the middle of a taller bar. Full
+/// screen has no buttons to lower and would show it as an empty bar over the page. It comes back only
+/// once full screen has closed; any sooner, macOS hides it again.
+@MainActor private final class TallBar: NSToolbar {
+  private var observers: [NSObjectProtocol] = []
+  init(in window: NSWindow) {
+    super.init(identifier: "tall")
+    allowsUserCustomization = false
+    allowsDisplayModeCustomization = false
+    observers = [(NSWindow.willEnterFullScreenNotification, false), (NSWindow.didExitFullScreenNotification, true)].map { name, shown in
+      NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.isVisible = shown }
+      }
+    }
+  }
+  isolated deinit { observers.forEach(NotificationCenter.default.removeObserver) }
 }
 
 extension WindowPresentation {

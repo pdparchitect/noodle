@@ -6,18 +6,22 @@ import Foundation
 public struct NoodletWindowOptions: Codable, Sendable, Equatable {
   public enum Kind: String, Codable, Sendable { case standard, floating, preview }
   public enum Background: String, Codable, Sendable { case opaque, translucent, transparent }
-  /// true, false, or "none" for a noodlet that draws its own title bar and window buttons.
+  /// true, false, "tall" for no title bar but its buttons as low as beside a toolbar, or "none" for
+  /// a noodlet that draws its own title bar and window buttons.
   public enum Titlebar: Codable, Sendable {
-    case visible, hidden, none
+    case visible, hidden, tall, none
     public init(from decoder: Decoder) throws {
       let value = try decoder.singleValueContainer()
       if let visible = try? value.decode(Bool.self) {
         self = visible ? .visible : .hidden
-      } else if try value.decode(String.self) == "none" {
-        self = .none
       } else {
-        throw DecodingError.dataCorruptedError(
-          in: value, debugDescription: "titlebar must be true, false or \"none\".")
+        switch try value.decode(String.self) {
+        case "tall": self = .tall
+        case "none": self = .none
+        default:
+          throw DecodingError.dataCorruptedError(
+            in: value, debugDescription: "titlebar must be true, false, \"tall\" or \"none\".")
+        }
       }
     }
     public func encode(to encoder: Encoder) throws {
@@ -25,6 +29,7 @@ public struct NoodletWindowOptions: Codable, Sendable, Equatable {
       switch self {
       case .visible: try value.encode(true)
       case .hidden: try value.encode(false)
+      case .tall: try value.encode("tall")
       case .none: try value.encode("none")
       }
     }
@@ -75,6 +80,9 @@ public struct NoodletWindowOptions: Codable, Sendable, Equatable {
     close = try c.decodeIfPresent(Close.self, forKey: .close) ?? .quit
   }
   public func validate() throws {
+    if titlebar == .tall, type == .preview {
+      throw AppletError(#""titlebar": "tall" needs a standard or floating window."#)
+    }
     if let cornerRadius {
       guard titlebar == .none, type != .preview else {
         throw AppletError(#"cornerRadius needs "titlebar": "none" and a standard or floating window."#)

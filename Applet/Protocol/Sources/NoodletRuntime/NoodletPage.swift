@@ -229,10 +229,10 @@ public typealias NoodletColor = UIColor
     /// Tells the page its window became mini or its own again, which lays itself out for the size,
     /// and lets the whole top of a mini window drag it.
     public func tellMini(_ mini: Bool) {
-        let strip = mini ? WindowPresentation.dragStripHeight : WindowPresentation.dragStrip(manifest.window ?? NoodletWindowOptions())
+        let strip = WindowPresentation.dragStripScript(manifest.window ?? NoodletWindowOptions(), mini: mini)
         Task {
             _ = try? await evaluate("""
-                window.__noodletDragStrip = \(strip);
+                \(strip)
                 document.documentElement.toggleAttribute('data-mini', \(mini));
                 window.dispatchEvent(new CustomEvent('minichange', {detail: {mini: \(mini)}}));
                 """)

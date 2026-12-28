@@ -44,6 +44,10 @@ final class WindowControlsTests: XCTestCase {
     /// With the title bar hidden, the page's own buttons under it take their clicks, and the rest
     /// of that strip drags the window. A film player's Close button took clicks only on its lower half.
     @MainActor func testUnderAHiddenTitlebarButtonsTakeClicksAndTheRestDragsTheWindow() async throws {
+        try await checkClicks(titlebar: "false", y: 15, bar: "30px 78px")
+        try await checkClicks(titlebar: #""tall""#, y: 42, bar: "52px 98px")
+    }
+    @MainActor private func checkClicks(titlebar: String, y: CGFloat, bar: String) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -55,7 +59,7 @@ final class WindowControlsTests: XCTestCase {
             <script>window.clicks=[];window.downs=0;addEventListener('pointerdown',()=>downs++)</script>
             """
         let package = try NoodletPackage.install([
-            "noodlet.json": Data(#"{"version":1,"title":"Bar","runtime":"html","entry":"index.html","window":{"titlebar":false}}"#.utf8),
+            "noodlet.json": Data(#"{"version":1,"title":"Bar","runtime":"html","entry":"index.html","window":{"titlebar":\#(titlebar)}}"#.utf8),
             "index.html": Data(html.utf8),
         ], to: root.appendingPathComponent("Bar.noodlet"))
         let log = root.appendingPathComponent("log.txt")
@@ -63,6 +67,8 @@ final class WindowControlsTests: XCTestCase {
             size: CGSize(width: 480, height: 300), storeID: UUID(), rememberFrame: false)
         defer { runner.stop() }
         try await runner.start()
+        let told = try await runner.evaluate("const s=getComputedStyle(document.documentElement);return ['height','inset'].map(n=>s.getPropertyValue('--noodle-titlebar-'+n)).join(' ')")
+        XCTAssertEqual(told, "\"\(bar)\"")
         let content = try XCTUnwrap(runner.window.contentView)
         content.layoutSubtreeIfNeeded()
         // Out of sight the window refuses to move, and the page logs that it asked.
@@ -85,7 +91,7 @@ final class WindowControlsTests: XCTestCase {
                 try await Task.sleep(for: .milliseconds(20))
             }
         }
-        for x in [130.0, 210, 290] { try await press(x: x, y: 15) }
+        for x in [130.0, 210, 290] { try await press(x: x, y: y) }
         for _ in 0..<100 where try await runner.evaluate("return clicks.length") != "3" {
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -96,7 +102,7 @@ final class WindowControlsTests: XCTestCase {
         // Below the strip an empty press is the page's alone.
         try await press(x: 400, y: 100)
         XCTAssertEqual(drags(), 0)
-        try await press(x: 400, y: 15)
+        try await press(x: 400, y: y)
         for _ in 0..<100 where drags() == 0 { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(drags(), 1)
     }
@@ -127,6 +133,29 @@ final class WindowControlsTests: XCTestCase {
         let window = try window(titlebar: "false")
         XCTAssertEqual(buttons(window).count, 3)
         XCTAssertFalse(buttons(window).contains(where: \.isHidden))
+    }
+
+    /// The page is told the bar its window's buttons really are in the middle of, and the room they take.
+    @MainActor func testATallTitlebarLowersTheNativeButtonsToTheMiddleOfItsBar() throws {
+        let (plain, tall) = (try window(titlebar: "false"), try window(titlebar: #""tall""#))
+        for (window, height, inset) in [(plain, 30.0, 78.0), (tall, 52, 98)] {
+            window.layoutIfNeeded()
+            let places = buttons(window).map { $0.convert($0.bounds, to: nil) }
+            XCTAssertEqual(places.count, 3)
+            XCTAssertFalse(buttons(window).contains(where: \.isHidden))
+            for place in places { XCTAssertEqual(window.frame.height - place.midY, height / 2, accuracy: 2) }
+            let (first, last) = (try XCTUnwrap(places.first), try XCTUnwrap(places.last))
+            XCTAssertEqual(last.maxX + first.minX, inset, accuracy: 2, "as much room after the buttons as before them")
+            XCTAssertEqual(window.contentView?.frame.size, window.frame.size, "the page runs up behind the buttons")
+        }
+        // An empty toolbar would cover the page in full screen.
+        NotificationCenter.default.post(name: NSWindow.willEnterFullScreenNotification, object: tall)
+        XCTAssertEqual(tall.toolbar?.isVisible, false)
+        // Shown while full screen is still closing, macOS hides it again and leaves the buttons high.
+        NotificationCenter.default.post(name: NSWindow.willExitFullScreenNotification, object: tall)
+        XCTAssertEqual(tall.toolbar?.isVisible, false)
+        NotificationCenter.default.post(name: NSWindow.didExitFullScreenNotification, object: tall)
+        XCTAssertEqual(tall.toolbar?.isVisible, true)
     }
 
     @MainActor func testWindowActionsOnlyActOnScreen() throws {

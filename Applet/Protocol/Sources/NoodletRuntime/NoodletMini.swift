@@ -44,6 +44,7 @@ import SwiftUI
     let state: NoodletWindowState
     let titleVisibility: NSWindow.TitleVisibility
     let transparent: Bool
+    let toolbar: NSToolbar?
     let buttons: [(NSButton, Bool)]
     let autosave: String
   }
@@ -67,7 +68,7 @@ import SwiftUI
       .compactMap { window.standardWindowButton($0) }.map { ($0, $0.isHidden) }
     saved = Saved(
       state: NoodletWindowState(window), titleVisibility: window.titleVisibility,
-      transparent: window.titlebarAppearsTransparent, buttons: buttons, autosave: window.frameAutosaveName)
+      transparent: window.titlebarAppearsTransparent, toolbar: window.toolbar, buttons: buttons, autosave: window.frameAutosaveName)
     // The mini window's moves are not where the noodlet next opens.
     window.setFrameAutosaveName("")
     keepingFocus {
@@ -75,6 +76,7 @@ import SwiftUI
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.styleMask.insert(.fullSizeContentView)
+        window.toolbar = nil
         for (button, _) in buttons { button.isHidden = true }
       }
       window.level = .floating
@@ -106,6 +108,7 @@ import SwiftUI
     keepingFocus {
       window.titleVisibility = saved.titleVisibility
       window.titlebarAppearsTransparent = saved.transparent
+      window.toolbar = saved.toolbar
       saved.state.restore(window, animate: animates)
       for (button, hidden) in saved.buttons { button.isHidden = hidden }
     }

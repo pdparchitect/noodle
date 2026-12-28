@@ -33,9 +33,11 @@ final class WindowTests: XCTestCase {
         XCTAssertEqual(try decode(#"{"titlebar":true}"#).titlebar, .visible)
         XCTAssertEqual(try decode(#"{"titlebar":false}"#).titlebar, .hidden)
         XCTAssertEqual(try decode(#"{"titlebar":"none"}"#).titlebar, .none)
+        XCTAssertEqual(try decode(#"{"titlebar":"tall"}"#).titlebar, .tall)
+        XCTAssertThrowsError(try decode(#"{"titlebar":"tall","type":"preview"}"#).validate())
         XCTAssertThrowsError(try decode(#"{"titlebar":"unknown"}"#))
         // Options written back out as JSON keep each value in its manifest form.
-        for text in [#"{"titlebar":true}"#, #"{"titlebar":false}"#, #"{"titlebar":"none"}"#] {
+        for text in [#"{"titlebar":true}"#, #"{"titlebar":false}"#, #"{"titlebar":"tall"}"#, #"{"titlebar":"none"}"#] {
             let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(decode(text))) as! [String: Any]
             let original = try JSONSerialization.jsonObject(with: Data(text.utf8)) as! [String: Any]
             XCTAssertEqual(json["titlebar"] as? NSObject, original["titlebar"] as? NSObject, text)

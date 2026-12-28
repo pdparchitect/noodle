@@ -288,7 +288,13 @@ public enum AppletGuidance {
         background is opaque (default), translucent (native material), or transparent.
         For transparent/translucent windows, set html and body background:transparent.
         titlebar false hides the title and extends content under it; the native window
-        buttons remain. titlebar "none" also hides those buttons so the noodlet draws its
+        buttons remain. "tall" does the same with the buttons lower, centred in a bar 52 points
+        high as in an app with a toolbar: choose it when the page has its own row of tabs, search
+        or buttons at the top, and centre that row in the bar. For both, the page gets
+        --noodle-titlebar-height and --noodle-titlebar-inset in CSS, the bar's height and the room
+        the buttons need on the left, 0px in the mini window and not set off the Mac:
+        height:var(--noodle-titlebar-height,44px); padding-left:max(16px,var(--noodle-titlebar-inset,0px)).
+        titlebar "none" also hides those buttons so the noodlet draws its
         own with `noodle.window.close()` / `minimize()` / `zoom()` / `toggleFullScreen()`.
         Each returns false while the window is out of sight.
         macOS rounds windows with a title bar only. With titlebar "none", cornerRadius
@@ -302,7 +308,7 @@ public enum AppletGuidance {
         HTML drag regions use `--noodle-app-region: drag` in CSS; use no-drag for
         exclusions. Buttons, links, inputs and editable content remain interactive.
         Window drags require a real user pointer event; synthetic input cannot
-        reposition desktop windows. With titlebar false, the top 30 points also drag the window
+        reposition desktop windows. With titlebar false, the top 30 points, or 52 when "tall", also drag the window
         wherever the page has no control: a button, link, input, no-drag region or anything
         with cursor: pointer there takes its clicks. An iframe there does not drag.
 

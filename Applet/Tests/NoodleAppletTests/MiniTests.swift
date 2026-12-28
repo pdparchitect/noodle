@@ -34,13 +34,13 @@ final class MiniTests: XCTestCase {
     @MainActor private func contentSize(_ window: NSWindow) -> CGSize { window.contentRect(forFrameRect: window.frame).size }
 
     @MainActor func testMiniFloatsAtItsSizeAndExpandingPutsEverythingBack() throws {
-        for shape in ["", #","titlebar":false"#, #","titlebar":"none""#, #","titlebar":"none","cornerRadius":12"#,
+        for shape in ["", #","titlebar":false"#, #","titlebar":"tall""#, #","titlebar":"none""#, #","titlebar":"none","cornerRadius":12"#,
                       #","resizable":false,"minWidth":600,"minHeight":400"#] {
             let runner = try makeRunner(window: #"{"mini":{"width":320,"height":240}\#(shape)}"#)
             let window = runner.window
             window.makeFirstResponder(runner.web)
             let before = (window.frame, window.styleMask, window.level, window.collectionBehavior, window.contentMinSize,
-                          window.titleVisibility, window.titlebarAppearsTransparent)
+                          window.titleVisibility, window.titlebarAppearsTransparent, window.toolbar)
             let hidden = window.standardWindowButton(.closeButton)?.isHidden
             XCTAssertTrue(runner.mini.available, shape)
 
@@ -48,6 +48,7 @@ final class MiniTests: XCTestCase {
             XCTAssertTrue(runner.mini.isMini, shape)
             XCTAssertEqual(contentSize(window), CGSize(width: 320, height: 240), shape)
             XCTAssertEqual(window.level, .floating, shape)
+            XCTAssertNil(window.toolbar, shape)
             XCTAssertTrue(window.collectionBehavior.isSuperset(of: [.canJoinAllSpaces, .fullScreenAuxiliary]), shape)
             XCTAssertNotEqual(window.standardWindowButton(.closeButton)?.isHidden, false, shape)
             XCTAssertTrue(window.firstResponder === runner.web, "the keyboard left the page\(shape)")
@@ -62,6 +63,7 @@ final class MiniTests: XCTestCase {
             XCTAssertEqual(window.contentMinSize, before.4, shape)
             XCTAssertEqual(window.titleVisibility, before.5, shape)
             XCTAssertEqual(window.titlebarAppearsTransparent, before.6, shape)
+            XCTAssertTrue(window.toolbar === before.7, shape)
             XCTAssertEqual(window.standardWindowButton(.closeButton)?.isHidden, hidden, shape)
             XCTAssertTrue(window.firstResponder === runner.web, shape)
             XCTAssertFalse(runner.mini.expand(), "already expanded\(shape)")
