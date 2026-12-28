@@ -7,6 +7,7 @@ import HubCore
 import HubLink
 import HubMac
 import NoodleCore
+import NoodleHubClient
 import XCTest
 
 /// A paired device making and assigning computers on the Hub, over real QUIC on this Mac.
@@ -82,6 +83,23 @@ import XCTest
         _ = try await f.device.request(.deleteComputer(id: computer.id))
         guard case .computers(let left) = try await f.device.request(.computers) else { return XCTFail("not listed") }
         XCTAssertEqual(left, [])
+    }
+
+    /// The Mac's list of what a chat shared leaves out a computer once it is deleted, and only then.
+    func testAMacStopsOfferingADeletedComputer() async throws {
+        let f = try await fixture()
+        let kept = try await f.hub.computers.create(LinkComputerDraft(template: "ubuntu", name: "Kept"), for: f.ada)
+        let deleted = try await f.hub.computers.create(LinkComputerDraft(template: "ubuntu", name: "Deleted"), for: f.ada)
+        let directory = f.device.directory.deletingLastPathComponent()
+        let local = WorkspaceRepository(rootURL: directory.appendingPathComponent("Noodle"))
+        try local.prepare()
+        let mirror = HubMirror(pairing: f.device, repository: local, directory: directory.appendingPathComponent("Mirror"))
+        func offered() -> [Bool] { [kept, deleted].map { mirror.offers(.computer($0.id, terminal: nil, view: "web")) } }
+        XCTAssertEqual(offered(), [true, true], "Before the Hub listed any")
+        try await mirror.refreshComputers()
+        XCTAssertEqual(offered(), [true, true])
+        try await mirror.deleteComputer(deleted.id)
+        XCTAssertEqual(offered(), [true, false])
     }
 
     /// A device, however old, is offered only the kinds of computer the user's plan includes, and is refused the others.

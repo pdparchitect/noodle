@@ -7,8 +7,11 @@ import NoodleCore
 typealias CompanionStore = NoodleStore
 
 extension NoodleStore {
+    /// What was shared in a conversation and can still be opened: a Hub's computer or browser leaves when it is deleted.
     func companions(in conversation: BotConversation) -> [ConversationAttachment] {
-        ConversationAttachment.companions(newestFirst: messages(for: conversation).reversed().flatMap { attachments(for: $0) })
+        let shared = ConversationAttachment.companions(newestFirst: messages(for: conversation).reversed().flatMap { attachments(for: $0) })
+        guard let mirror = hubMirrors.first(where: { $0.owns(conversation: conversation.id) }) else { return shared }
+        return shared.filter { attachment in attachment.companion.map { mirror.offers($0) } ?? true }
     }
 
     /// Whether `attachment` is a noodlet on a Noodle Hub, which can run on this Mac or there.

@@ -841,6 +841,27 @@ private actor RecordedSubscriptions: PushSubscriptions {
         #expect(await hub.hostedPictureFetches == 1)
     }
 
+    /// The Shared list leaves out a computer or browser that is gone from the Hub, and nothing before the Hub listed any.
+    @Test func sharedLeavesOutWhatWasDeletedFromTheHub() async throws {
+        let hub = FakeHub()
+        let computer = LinkComputer(id: UUID(), name: "Workbench", kind: "Linux", state: "Stopped", symbol: "terminal")
+        let browser = LinkBrowser(id: UUID(), name: "Work", description: "Sign-ins")
+        let links = ["noodlecomputer://\(computer.id)?view=web", "noodlecomputer://\(UUID())", "noodlebrowser://\(browser.id)",
+                     "noodlebrowser://\(UUID())", "noodlet://\(UUID())"].map {
+            LinkAttachment(id: UUID(), filename: "Link.webloc", mediaType: "application/x-webloc", byteCount: 1, url: URL(string: $0))
+        }
+        let message = LinkMessage(id: UUID(), conversationID: UUID(), author: .bot(UUID()), body: "", createdAt: Date(), delivered: true, attachments: links)
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        try await chats.loadComputers()
+        try await chats.loadBrowsers()
+        #expect(chats.shared(in: [message]).map(\.id) == links.map(\.id))
+        await hub.keep(computer, browser)
+        try await chats.loadComputers()
+        try await chats.loadBrowsers()
+        #expect(chats.shared(in: [message]).map(\.id) == [0, 2, 4].map { links[$0].id })
+    }
+
     /// Computers and browsers on the Hub are renamed and described from the phone, an empty description
     /// clears one, and deleting one first says which bots lose it.
     @Test func computersAndBrowsersAreEditedFromThePhone() async throws {
