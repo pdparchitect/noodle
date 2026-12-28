@@ -3,19 +3,50 @@
 
 #if canImport(CZlib)
 import CZlib
+#if canImport(Compression)
+import Compression
+#endif
 import Foundation
 
 /// A noodlet's files as one compressed file, as a Hub sends it to a device: a header, then each
-/// file's name and bytes in turn, all compressed as one raw DEFLATE stream, which every device's own
-/// zlib reads.
+/// file's name and bytes in turn, all compressed as one stream.
 public enum NoodletArchive {
+    /// How the stream is compressed. A device opens every format its system has, whichever the Hub sent.
+    enum Format: CaseIterable {
+        /// Raw DEFLATE, which every system's own zlib reads. All that Linux has.
+        case deflate
+        #if canImport(Compression)
+        /// Apple's LZFSE.
+        case lzfse
+        #endif
+
+        /// What this system sends. Apple's keep to LZFSE: apps up to Noodle 0.114 and Noodle for iPhone 0.68 open nothing
+        /// else, and a person's iPhone and Mac are seldom updated on the same day.
+        static var sent: Format {
+            #if canImport(Compression)
+            .lzfse
+            #else
+            .deflate
+            #endif
+        }
+
+        /// The format of an archive, from its first bytes. LZFSE begins with "bvx"; DEFLATE never does here, as what an
+        /// archive holds always begins with the same letters.
+        static func of(_ start: Data) -> Format {
+            #if canImport(Compression)
+            if start.starts(with: Data("bvx".utf8)) { return .lzfse }
+            #endif
+            return .deflate
+        }
+    }
+
     static let magic = Data("NOODLET1".utf8)
     private static let piece = 1_048_576
 
     /// Archives `names`, relative to `root`, into a new file at `destination`. `root` is resolved
     /// already, as `NoodletPath.open` takes it.
     public static func write(_ names: [String], from root: URL, to destination: URL) throws {
-        try write(to: destination) { add in
+        try write(to: destination, as: .sent) { add in
             for name in names {
                 let handle = try NoodletPath.open(name, in: root)
                 defer { try? handle.close() }
@@ -27,8 +58,8 @@ public enum NoodletArchive {
     }
 
     /// Archives files given in memory, for tests.
-    static func write(entries: [(String, Data)], to destination: URL) throws {
-        try write(to: destination) { add in
+    static func write(entries: [(String, Data)], to destination: URL, as format: Format = .sent) throws {
+        try write(to: destination, as: format) { add in
             for (name, data) in entries {
                 var sent = false
                 try add(name, UInt64(data.count)) { defer { sent = true }; return sent ? Data() : data }
@@ -38,11 +69,11 @@ public enum NoodletArchive {
 
     private typealias Add = (String, UInt64, () throws -> Data) throws -> Void
 
-    private static func write(to destination: URL, _ files: (Add) throws -> Void) throws {
+    private static func write(to destination: URL, as format: Format, _ files: (Add) throws -> Void) throws {
         FileManager.default.createFile(atPath: destination.path, contents: nil)
         let output = try FileHandle(forWritingTo: destination)
         defer { try? output.close() }
-        let filter = try Deflater(output: { try output.write(contentsOf: $0) })
+        let filter = try compressor(format) { try output.write(contentsOf: $0) }
         try filter.write(magic)
         try files { name, size, read in
             let bytes = Data(name.utf8)
@@ -70,11 +101,13 @@ public enum NoodletArchive {
         defer { try? fm.removeItem(at: stage) }
         let input = try FileHandle(forReadingFrom: archive)
         defer { try? input.close() }
-        let filter = try Inflater(more: { count in try input.read(upToCount: count) })
+        let format = Format.of(try input.read(upToCount: 3) ?? Data())
+        try input.seek(toOffset: 0)
+        let unpacked = try decompressor(format) { count in try input.read(upToCount: count) }
         func read(_ count: Int) throws -> Data {
             var data = Data()
             while data.count < count {
-                let more = try filter.read(count - data.count)
+                let more = try unpacked(count - data.count)
                 guard !more.isEmpty else {
                     throw AppletError("The noodlet arrived incomplete.")
                 }
@@ -105,6 +138,33 @@ public enum NoodletArchive {
             _ = try fm.replaceItemAt(destination, withItemAt: stage)
         } else {
             try fm.moveItem(at: stage, to: destination)
+        }
+    }
+
+    private static func compressor(_ format: Format, to output: @escaping (Data) throws -> Void) throws
+        -> (write: (Data) throws -> Void, finish: () throws -> Void) {
+        switch format {
+        case .deflate:
+            let filter = try Deflater(output: output)
+            return (filter.write, filter.finish)
+        #if canImport(Compression)
+        case .lzfse:
+            let filter = try OutputFilter(.compress, using: .lzfse) { if let data = $0 { try output(data) } }
+            return ({ try filter.write($0) }, { try filter.finalize() })
+        #endif
+        }
+    }
+
+    /// Reads up to as many bytes as it is asked for; none once the stream ends.
+    private static func decompressor(_ format: Format, from input: @escaping (Int) throws -> Data?) throws -> (Int) throws -> Data {
+        switch format {
+        case .deflate:
+            return try Inflater(more: input).read
+        #if canImport(Compression)
+        case .lzfse:
+            let filter = try InputFilter(.decompress, using: .lzfse) { (count: Int) in try input(count) }
+            return { try filter.readData(ofLength: $0) ?? Data() }
+        #endif
         }
     }
 

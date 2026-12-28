@@ -4,6 +4,7 @@
 
 ### Added
 
+- Open noodlets made by bots on a Noodle Server on Linux.
 - Noodlets can connect to Bluetooth Low Energy devices near your phone, such as heart rate monitors, sensors and lights. You allow it once per noodlet and choose the device from a list each time.
 
 ### What to Test
