@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Noodle Server Computer no longer stops, disconnecting everyone from their computers, when a Windows or macOS computer stops while a file is being copied to it. The copy fails instead.
+
 ## [0.18.0] - 2026-12-28
 
 ### Added

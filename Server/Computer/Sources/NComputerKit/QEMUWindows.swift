@@ -552,17 +552,11 @@ enum QEMUMonitor {
                 while read(fd, &byte, 1) == 1, byte != 10 { data.append(byte) }
                 return data
             }
-            func say(_ object: [String: Any]) throws {
-                var data = try JSONSerialization.data(withJSONObject: object)
-                data.append(10)
-                _ = data.withUnsafeBytes { write(fd, $0.baseAddress, data.count) }
-            }
+            // The machine may stop at any moment, closing its end: that fails here.
             _ = line()
-            try say(["execute": "qmp_capabilities"])
+            try ComputerConnection.write(Data(#"{"execute":"qmp_capabilities"}"#.utf8) + [10], to: fd)
             _ = line()
-            var command = message
-            command.append(10)
-            _ = command.withUnsafeBytes { write(fd, $0.baseAddress, command.count) }
+            try ComputerConnection.write(message + [10], to: fd)
             // Events may come first; the answer is the line with a return or an error.
             for _ in 0..<20 {
                 let reply = line()

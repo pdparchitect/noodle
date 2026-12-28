@@ -167,8 +167,14 @@ public enum ComputerConnection {
         #else
         let first = 0
         #endif
-        try packet.withUnsafeBytes { buffer in
-            var offset = first
+        try write(packet.dropFirst(first), to: fd)
+    }
+
+    /// Writes all of `data` to a socket. One whose other end has gone fails here, rather than ending the program: on
+    /// Linux always, on Darwin once the socket has `SO_NOSIGPIPE`.
+    public static func write(_ data: Data, to fd: Int32) throws {
+        try data.withUnsafeBytes { buffer in
+            var offset = 0
             while offset < buffer.count {
                 let written = systemWrite(fd, buffer.baseAddress!.advanced(by: offset), buffer.count - offset)
                 if written < 0 && errno == EINTR { continue }
