@@ -3,6 +3,7 @@
 
 import Foundation
 @_exported import NoodletFormat
+@_exported import NoodletWeb
 import ObjectiveC
 import WebKit
 
@@ -31,9 +32,9 @@ public typealias NoodletColor = UIColor
 @MainActor public final class NoodletPage: NSObject, WKNavigationDelegate, WKUIDelegate,
     WKScriptMessageHandlerWithReply
 {
-    public static let unknownOperation = AppletError("Unknown bridge operation.")
+    public static let unknownOperation = NoodletBridge.unknownOperation
     /// What every page may use; an app adds its own, such as "files" or "window".
-    public static let commonFeatures = ["storage", "data", "secrets", "network"]
+    public static let commonFeatures = NoodletBridge.commonFeatures
 
     public let root: URL
     /// `root` with its links resolved, as the package is served from it.
@@ -42,15 +43,14 @@ public typealias NoodletColor = UIColor
     public let manifest: NoodletManifest
     public let web: WKWebView
     /// What `noodle.features` lists for the page to check before it relies on something.
-    public let features: [String]
+    public var features: [String] { bridge.features }
     public weak var host: NoodletPageHost?
     /// How a declared camera or microphone is offered: WebKit's own question, or granted where the
     /// person agreed before the page loaded.
     public var declaredCapture = WKPermissionDecision.prompt
     public var failed: ((String) -> Void)?
-    private let store: any NoodletStore
+    private let bridge: NoodletBridge
     private let log: (String, String) -> Void
-    private let network: WebNetwork
     private let localNetwork: Bool
     private let offline: Bool
     private var loadContinuation: CheckedContinuation<Void, Error>?
@@ -77,14 +77,12 @@ public typealias NoodletColor = UIColor
                 log: @escaping (String, String) -> Void, configure: (WKWebViewConfiguration) -> Void = { _ in }) {
         self.root = root.standardizedFileURL
         served = root.standardizedFileURL.resolvingSymlinksInPath()
-        package = NoodletPackageScheme(root: served, offline: offline)
+        bridge = NoodletBridge(store: store, features: features, localNetwork: localNetwork, offline: offline, log: log)
+        package = NoodletPackageScheme(root: served, offline: offline, responses: bridge.responses)
         self.offline = offline
         self.manifest = manifest
-        self.store = store
-        network = WebNetwork(localNetwork: localNetwork)
         self.localNetwork = localNetwork
         self.log = log
-        self.features = offline ? ["storage", "data"] + features : Self.commonFeatures + (localNetwork ? ["local-network"] : []) + features
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = dataStore
         configuration.setURLSchemeHandler(package, forURLScheme: NoodletPackageScheme.scheme)
@@ -126,13 +124,13 @@ public typealias NoodletColor = UIColor
             web.scrollView.contentInsetAdjustmentBehavior = .never
         }
         #endif
-        if let presentation = Self.presentation(of: manifest) {
+        if let presentation = NoodletBridge.presentation(of: manifest) {
             configuration.userContentController.addUserScript(WKUserScript(
                 source: presentation, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
         // The package's scripts get SharedArrayBuffer as they are served; scripts in its pages get it here.
         configuration.userContentController.addUserScript(WKUserScript(
-            source: NoodletPackageScheme.sharedArrayBuffer, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+            source: NoodletPackageSite.sharedArrayBuffer, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "noodle")
         drawnHandler.page = self
         configuration.userContentController.add(drawnHandler, contentWorld: .defaultClient, name: NoodletDrawnHandler.name)
@@ -140,48 +138,12 @@ public typealias NoodletColor = UIColor
             source: NoodletDrawnHandler.script, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
         configuration.userContentController.addUserScript(WKUserScript(
             source: NoodletDownloads.linkNames, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
-        let scriptName = root.pathExtension == "noodlet" ? "noodle" : AppletFormat.scriptName
-        let listed = (try? JSONSerialization.data(withJSONObject: self.features)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
         configuration.userContentController.addUserScript(WKUserScript(
-            source: "(() => { const features = \(listed), scriptName = '\(scriptName)';\n\(Self.bridge)\n})();",
-            injectionTime: .atDocumentStart, forMainFrameOnly: true))
-    }
-
-    /// What the page is given to present itself as its manifest says: its background colour, and
-    /// for an app the styles and viewport that keep it to its view. They carry no weight in the
-    /// page's own styles, so it can take back what it wants, such as selectable text in a field.
-    static func presentation(of manifest: NoodletManifest) -> String? {
-        var style = ""
-        if let colour = manifest.backgroundColor, NoodletManifest.isHexColour(colour) {
-            style += ":where(:root){background-color:\(colour)}"
+            source: bridge.script(root: root), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        bridge.host = { [weak self] operation, body in
+            guard let host = self?.host else { throw Self.unknownOperation }
+            return try await host.perform(operation, body: body)
         }
-        var viewport: String?
-        if manifest.display?.fitsView == true {
-            style += ":where(html,body){overscroll-behavior:none;-webkit-user-select:none;user-select:none;"
-                + "-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation}"
-            // Laid out for a desktop window, it keeps that window's width, scaled to fit the view.
-            if (manifest.layout ?? .desktop) == .desktop {
-                let width = Int((manifest.window ?? NoodletWindowOptions()).size(width: nil, height: nil).width)
-                viewport = "width=\(width), user-scalable=no, viewport-fit=cover"
-            } else {
-                viewport = "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
-            }
-        }
-        guard !style.isEmpty || viewport != nil else { return nil }
-        var script = "const style = document.createElement('style'); style.textContent = \(Self.quoted(style));"
-            + " document.documentElement.prepend(style);"
-        if let viewport {
-            // After the page's own, which it replaces: the last one counts.
-            script += " const fit = () => { const meta = document.createElement('meta'); meta.name = 'viewport';"
-                + " meta.content = \(Self.quoted(viewport)); document.head.append(meta); };"
-                + " if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fit); else fit();"
-        }
-        return "(() => { \(script) })();"
-    }
-
-    private static func quoted(_ text: String) -> String {
-        String(decoding: (try? JSONSerialization.data(withJSONObject: [text])) ?? Data("[\"\"]".utf8), as: UTF8.self)
-            .dropFirst().dropLast().description
     }
 
     /// A manifest's hex colour for the view behind the page.
@@ -194,11 +156,6 @@ public typealias NoodletColor = UIColor
         return NoodletColor(red: channel(16), green: channel(8), blue: channel(0), alpha: 1)
     }
 
-    static let bridge: String = {
-        guard let url = Bundle.module.url(forResource: "Bridge", withExtension: "js") else { return "" }
-        return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
-    }()
-
     /// Loads the entry page, returning once it has.
     public func load() async throws {
         if responsiveness.began == nil {
@@ -207,15 +164,8 @@ public typealias NoodletColor = UIColor
         }
         if offline {
             // Also block subresources in frames, including documents that have no package headers.
-            let rules = #"""
-            [
-              {"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},
-              {"trigger":{"url-filter":"^wss?://"},"action":{"type":"block"}},
-              {"trigger":{"url-filter":"^ftp://"},"action":{"type":"block"}}
-            ]
-            """#
             guard let list = try await WKContentRuleListStore.default().compileContentRuleList(
-                forIdentifier: "noodlet-offline-v1", encodedContentRuleList: rules)
+                forIdentifier: "noodlet-offline-v1", encodedContentRuleList: NoodletBridge.offlineRules)
             else { throw AppletError("Could not load the offline policy.") }
             web.configuration.userContentController.add(list)
         } else if !localNetwork {
@@ -225,7 +175,7 @@ public typealias NoodletColor = UIColor
         }
         // A missing entry fails here, rather than loading as a page that says so.
         _ = try NoodletPath.open(manifest.entry, in: served)
-        let entry = try NoodletPackageScheme.url(manifest.entry)
+        let entry = try NoodletPackageSite.url(manifest.entry)
         try await withCheckedThrowingContinuation { continuation in
             loadContinuation = continuation
             loadTimer = Task { [weak self] in
@@ -240,8 +190,7 @@ public typealias NoodletColor = UIColor
     public func stop() {
         guard !stopped else { return }
         stopped = true
-        network.stop()
-        package.discardResponses()
+        bridge.stop()
         let pending = cancellations.values
         cancellations.removeAll()
         for cancel in pending { cancel() }
@@ -347,7 +296,7 @@ public typealias NoodletColor = UIColor
     public func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url else { return decisionHandler(.cancel) }
-        if offline && !NoodletPackageScheme.contains(url) && !["about", "blob", "data"].contains(url.scheme ?? "") {
+        if offline && !NoodletPackageSite.contains(url) && !["about", "blob", "data"].contains(url.scheme ?? "") {
             return decisionHandler(.cancel)
         }
         // Keep the privileged page on its package origin. Remote content belongs in a browser, or
@@ -359,7 +308,7 @@ public typealias NoodletColor = UIColor
                                         sourceScheme: Self.sourceScheme(navigationAction),
                                         inFrame: target.map { !$0.isMainFrame } ?? false, embeds: manifest.embeds) {
         case .allow: decisionHandler(.allow)
-        case .download where NoodletPackageScheme.contains(url):
+        case .download where NoodletPackageSite.contains(url):
             decisionHandler(.cancel)
             let frame: WKFrameInfo? = navigationAction.sourceFrame
             Task { [weak self] in
@@ -456,7 +405,7 @@ public typealias NoodletColor = UIColor
     /// itself asks, never a frame of a site it embeds. `origin` and `frame` are the protocols of the
     /// origin WebKit names and of the asking frame's own.
     nonisolated static func mayCapture(_ needed: Set<String>, permissions: [String]?, origin: String, frame: String) -> Bool {
-        NoodletPackageScheme.isOrigin(origin) && NoodletPackageScheme.isOrigin(frame) && needed.isSubset(of: Set(permissions ?? []))
+        NoodletBridge.mayCapture(needed, permissions: permissions, origin: origin, frame: frame)
     }
 
     #if os(macOS)
@@ -497,37 +446,12 @@ public typealias NoodletColor = UIColor
     /// The bridge dispatch, split from the WebKit callback so it can be exercised without a
     /// WKScriptMessage, which has no public initializer. Returns the (value, error) pair the page receives.
     public func handleBridge(operation: String, body: [String: Any]) async -> (Any?, String?) {
-        do {
-            if offline && (operation == "fetch" || operation == "secret") {
-                throw AppletError("Unavailable in offline applets.")
-            }
-            switch operation {
-            case "fetch":
-                // The body waits in a file, for the page to read from the package's own site.
-                var reply = try await network.fetch(body)
-                if let file = reply.removeValue(forKey: "file") as? URL {
-                    if stopped { try? FileManager.default.removeItem(at: file) } else { reply["body"] = package.serve(file).absoluteString }
-                }
-                return (reply, nil)
-            case "cancelFetch":
-                if let id = body["id"] as? String { network.cancel(id) }
-                return (true, nil)
-            case "log":
-                log(body["level"] as? String ?? "console", body["text"] as? String ?? "")
-                return (true, nil)
-            default:
-                var message = body
-                message["operation"] = operation
-                if let call = NoodletStoreCall(page: message) { return (try await store.perform(call).object, nil) }
-                guard let host else { throw Self.unknownOperation }
-                return (try await host.perform(operation, body: body), nil)
-            }
-        } catch { return (nil, error.localizedDescription) }
+        await bridge.handle(operation: operation, body: body)
     }
 
     /// Whether a bridge message really came from the noodlet's own main page.
     public nonisolated static func isTrustedBridgeSource(isMainFrame: Bool, url: URL?) -> Bool {
-        isMainFrame && url.map(NoodletPackageScheme.contains) == true
+        NoodletBridge.isTrustedSource(isMainFrame: isMainFrame, url: url)
     }
 
     public func userContentController(_ userContentController: WKUserContentController,

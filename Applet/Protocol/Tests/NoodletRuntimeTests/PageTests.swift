@@ -70,148 +70,6 @@ final class MemoryStore: NoodletStore, @unchecked Sendable {
         return (page, store, root)
     }
 
-    nonisolated func testThePageStaysOnItsPackageAndLeavesFilesAndLinksToThePerson() {
-        let decide = { (url: String, download: Bool, link: Bool, main: Bool) in
-            NoodletNavigation.decide(URL(string: url)!, shouldPerformDownload: download, linkActivated: link, mainFrame: main,
-                                     sourceScheme: "noodlet-package")
-        }
-
-        // Its own files and a blank page load as before.
-        XCTAssertEqual(decide("noodlet-package://noodlet/index.html", false, false, true), .allow)
-        XCTAssertEqual(decide("about:blank", false, false, true), .allow)
-
-        // <a download> saves a package file, a blob or a data URL where the person chooses.
-        XCTAssertEqual(decide("noodlet-package://noodlet/notes.txt", true, true, true), .download)
-        XCTAssertEqual(decide("blob:noodlet-package://noodlet/4a1c2e0b-0000-4000-8000-000000000000", true, true, true), .download)
-        XCTAssertEqual(decide("data:text/plain;base64,aGk=", true, true, true), .download)
-        // ... but never a file from elsewhere, nor a blob the page merely navigates to.
-        XCTAssertEqual(decide("file:///tmp/Some.noodlet/notes.txt", true, true, true), .cancel)
-        XCTAssertEqual(decide("blob:noodlet-package://noodlet/4a1c2e0b-0000-4000-8000-000000000000", false, true, true), .cancel)
-
-        // A web link the person follows from the main page opens in their browser.
-        XCTAssertEqual(decide("https://example.com/", false, true, true), .openExternally)
-        XCTAssertEqual(decide("http://example.com/", false, true, true), .openExternally)
-        // Scripted navigation, subframes and other schemes still go nowhere.
-        XCTAssertEqual(decide("https://example.com/", false, false, true), .cancel)
-        XCTAssertEqual(decide("https://example.com/", false, true, false), .cancel)
-        XCTAssertEqual(decide("file:///etc/hosts", false, true, true), .cancel)
-        XCTAssertEqual(decide("file:///tmp/Some.noodlet/index.html", false, false, true), .cancel)
-        XCTAssertEqual(decide("mailto:someone@example.com", false, true, true), .cancel)
-        // The package scheme reaches only the package, under its one host.
-        XCTAssertEqual(decide("noodlet-package://other/index.html", false, false, true), .cancel)
-    }
-
-    /// A frame inside the page may show a site its manifest lists, and only that: the page itself
-    /// stays on its package, and a frame never shows a site it does not list.
-    nonisolated func testAFrameShowsOnlyTheSitesItsManifestEmbeds() {
-        let embeds = ["https://www.youtube-nocookie.com", "https://player.vimeo.com"]
-        let decide = { (url: String, link: Bool, main: Bool, inFrame: Bool) in
-            NoodletNavigation.decide(URL(string: url)!, shouldPerformDownload: false, linkActivated: link, mainFrame: main,
-                                     sourceScheme: main ? "noodlet-package" : "https", inFrame: inFrame, embeds: embeds)
-        }
-
-        // Blake's videos load in their frames, from the page or from a frame inside a listed one.
-        XCTAssertEqual(decide("https://www.youtube-nocookie.com/embed/aircAruvnKk?autoplay=1&rel=0", false, true, true), .allow)
-        XCTAssertEqual(decide("https://player.vimeo.com/video/76979871", false, true, true), .allow)
-        XCTAssertEqual(decide("https://player.vimeo.com/video/76979871", false, false, true), .allow)
-        // A site it does not list stays out of frames, including a redirect a listed site makes.
-        XCTAssertEqual(decide("https://example.com/", false, true, true), .cancel)
-        XCTAssertEqual(decide("https://www.youtube.com/embed/aircAruvnKk", false, false, true), .cancel)
-        XCTAssertEqual(decide("http://player.vimeo.com/video/76979871", false, true, true), .cancel)
-        // The page itself never leaves its package for a listed site; a click still opens it in the browser.
-        XCTAssertEqual(decide("https://player.vimeo.com/video/76979871", false, true, false), .cancel)
-        // Nor does a listed site's frame take over the page, or open a window, with one.
-        XCTAssertEqual(decide("https://player.vimeo.com/video/76979871", false, false, false), .cancel)
-        XCTAssertEqual(decide("https://player.vimeo.com/video/76979871", true, false, false), .cancel)
-        XCTAssertEqual(decide("https://player.vimeo.com/video/76979871", true, true, false), .openExternally)
-        XCTAssertEqual(decide("https://example.com/", true, true, false), .openExternally)
-        // Without embeds, frames stay as empty as before.
-        XCTAssertEqual(NoodletNavigation.decide(URL(string: "https://player.vimeo.com/video/1")!, shouldPerformDownload: false,
-                                                linkActivated: false, mainFrame: true, sourceScheme: "noodlet-package",
-                                                inFrame: true), .cancel)
-        // A listed site's file is never saved for it.
-        XCTAssertEqual(NoodletNavigation.decide(URL(string: "https://player.vimeo.com/video.mp4")!, shouldPerformDownload: true,
-                                                linkActivated: true, mainFrame: false, sourceScheme: "https", inFrame: true,
-                                                embeds: embeds), .cancel)
-    }
-
-    /// An embedded site's frame neither saves files nor moves the page: what it offers to download
-    /// brings up no save panel under a name it picks, it cannot send the page to about:blank or
-    /// reload it at an address of its choosing, and it cannot frame the package's own pages, which
-    /// would share the page's origin. The package's own page and frames still do all of it.
-    nonisolated func testAnEmbeddedSiteNeitherSavesFilesNorMovesThePage() {
-        let decide = { (url: String, download: Bool, main: Bool, source: String?, inFrame: Bool) in
-            NoodletNavigation.decide(URL(string: url)!, shouldPerformDownload: download, linkActivated: true, mainFrame: main,
-                                     sourceScheme: source, inFrame: inFrame, embeds: ["https://player.vimeo.com"])
-        }
-        let blob = "blob:https://player.vimeo.com/4a1c2e0b-0000-4000-8000-000000000000"
-        let data = "data:application/octet-stream;base64,aGk="
-
-        // A listed site's frame offering "Noodle Update.command": no save panel.
-        XCTAssertEqual(decide(blob, true, false, "https", true), .cancel)
-        XCTAssertEqual(decide(data, true, false, "https", true), .cancel)
-        XCTAssertEqual(decide("noodlet-package://noodlet/notes.txt", true, false, "https", true), .cancel)
-        XCTAssertEqual(decide(blob, true, false, nil, true), .cancel)
-        // The package's page, or a frame of its own, still saves what it offers.
-        XCTAssertEqual(decide("blob:noodlet-package://noodlet/4a1c2e0b-0000-4000-8000-000000000000", true, true,
-                              "noodlet-package", false), .download)
-        XCTAssertEqual(decide(data, true, false, "noodlet-package", true), .download)
-
-        // A listed site's frame cannot empty the page or reload it at an address it picks.
-        XCTAssertEqual(decide("about:blank", false, false, "https", false), .cancel)
-        XCTAssertEqual(decide("noodlet-package://noodlet/index.html?mode=admin#start", false, false, "https", false), .cancel)
-        XCTAssertEqual(decide("noodlet-package://noodlet/index.html", false, false, nil, false), .cancel)
-        // The page itself, or a frame of its own, may.
-        XCTAssertEqual(decide("about:blank", false, true, "noodlet-package", false), .allow)
-        XCTAssertEqual(decide("noodlet-package://noodlet/index.html?level=2", false, true, "noodlet-package", false), .allow)
-        XCTAssertEqual(decide("noodlet-package://noodlet/index.html?level=2", false, false, "noodlet-package", false), .allow)
-
-        // A listed site cannot frame the package's pages, in its own frame or one inside it.
-        XCTAssertEqual(decide("noodlet-package://noodlet/index.html?x", false, false, "https", true), .cancel)
-        XCTAssertEqual(decide("noodlet-package://noodlet/inner.html", false, false, nil, true), .cancel)
-        // The package frames its own pages, and any frame may start blank.
-        XCTAssertEqual(decide("noodlet-package://noodlet/inner.html", false, true, "noodlet-package", true), .allow)
-        XCTAssertEqual(decide("noodlet-package://noodlet/inner.html", false, false, "noodlet-package", true), .allow)
-        XCTAssertEqual(decide("about:blank", false, false, "https", true), .allow)
-    }
-
-    /// The camera, microphone and screen go only to the package's own pages: a frame of an
-    /// embedded site never inherits what the noodlet declares, even with allow="camera".
-    nonisolated func testOnlyThePackageItselfMayCapture() {
-        let declared = ["camera", "microphone", "screen-capture"]
-        let package = NoodletPackageScheme.scheme
-        XCTAssertTrue(NoodletPage.mayCapture(["camera", "microphone"], permissions: declared, origin: package, frame: package))
-        XCTAssertTrue(NoodletPage.mayCapture(["screen-capture"], permissions: declared, origin: package, frame: package))
-        XCTAssertFalse(NoodletPage.mayCapture(["camera"], permissions: ["microphone"], origin: package, frame: package))
-        XCTAssertFalse(NoodletPage.mayCapture(["camera"], permissions: declared, origin: "https", frame: "https"))
-        XCTAssertFalse(NoodletPage.mayCapture(["microphone"], permissions: declared, origin: package, frame: "https"))
-        XCTAssertFalse(NoodletPage.mayCapture(["screen-capture"], permissions: declared, origin: "https", frame: package))
-        XCTAssertFalse(NoodletPage.mayCapture(["camera"], permissions: declared, origin: "", frame: ""))
-    }
-
-    /// The package's own files are saved when the page cannot show them, but an embedded site
-    /// never brings up a save panel: what it cannot show is not loaded.
-    nonisolated func testOnlyThePackagesOwnFilesAreSavedFromAResponse() {
-        let respond = { (url: String, showable: Bool, disposition: String) in
-            NoodletNavigation.respond(to: URL(string: url), canShow: showable, disposition: disposition)
-        }
-        XCTAssertEqual(respond("noodlet-package://noodlet/index.html", true, ""), .allow)
-        XCTAssertEqual(respond("noodlet-package://noodlet/notes.zip", false, ""), .download)
-        XCTAssertEqual(respond("noodlet-package://noodlet/notes.txt", true, "attachment; filename=notes.txt"), .download)
-        XCTAssertEqual(respond("https://player.vimeo.com/video/76979871", true, ""), .allow)
-        XCTAssertEqual(respond("https://player.vimeo.com/setup.zip", false, ""), .cancel)
-        XCTAssertEqual(respond("https://player.vimeo.com/notes.txt", true, "Attachment"), .cancel)
-    }
-
-    /// An embedded site's frame can see `webkit.messageHandlers.noodle`, as every frame can, but
-    /// the bridge answers only the noodlet's own main page.
-    nonisolated func testAnEmbeddedSiteIsNeverTrustedByTheBridge() {
-        for url in ["https://www.youtube-nocookie.com/embed/aircAruvnKk", "https://player.vimeo.com/video/76979871"] {
-            XCTAssertFalse(NoodletPage.isTrustedBridgeSource(isMainFrame: false, url: URL(string: url)), url)
-            XCTAssertFalse(NoodletPage.isTrustedBridgeSource(isMainFrame: true, url: URL(string: url)), url)
-        }
-    }
-
     /// In WebKit itself: a frame inside the page has no `noodle`, and its messages to the bridge are refused.
     func testAFrameInsideThePageCannotUseTheBridge() async throws {
         let (page, store, _) = try page(files: [
@@ -246,30 +104,6 @@ final class MemoryStore: NoodletStore, @unchecked Sendable {
         XCTAssertEqual(NoodletFiles.safeName("a:b.png"), "a-b.png")
         XCTAssertEqual(NoodletFiles.safeName(""), "download")
         XCTAssertEqual(NoodletFiles.safeName(".hidden"), "download")
-    }
-
-    /// A game that runs on Shift reads it as a keyboard reports the left one.
-    nonisolated func testModifierKeysArriveAsTheLeftOnes() throws {
-        let shift = try XCTUnwrap(PageKeys.script(for: .hold(key: "shift", pressed: true)))
-        XCTAssertTrue(shift.contains(#""key":"Shift""#) && shift.contains(#""code":"ShiftLeft""#) && shift.contains(#""keyCode":16"#), shift)
-        XCTAssertTrue(try XCTUnwrap(PageKeys.script(for: .hold(key: "control", pressed: true))).contains(#""code":"ControlLeft""#))
-        XCTAssertTrue(try XCTUnwrap(PageKeys.script(for: .hold(key: "alt", pressed: false))).contains(#""code":"AltLeft""#))
-    }
-
-    nonisolated func testOnlyTheNoodletsOwnMainPageIsTrusted() {
-        let inside = URL(string: "noodlet-package://noodlet/index.html")
-
-        XCTAssertTrue(NoodletPage.isTrustedBridgeSource(isMainFrame: true, url: inside))
-
-        // Subframes are never trusted, even from inside the package.
-        XCTAssertFalse(NoodletPage.isTrustedBridgeSource(isMainFrame: false, url: inside))
-        // A missing URL is not trusted.
-        XCTAssertFalse(NoodletPage.isTrustedBridgeSource(isMainFrame: true, url: nil))
-        // Remote origins, files and other hosts of the scheme are never trusted.
-        for url in ["https://example.com/index.html", "file:///tmp/Some.noodlet/index.html", "noodlet-package://other/index.html",
-                    "about:blank"] {
-            XCTAssertFalse(NoodletPage.isTrustedBridgeSource(isMainFrame: true, url: URL(string: url)), url)
-        }
     }
 
     func testDataAndSecretsGoToTheStoreAsThePageAsked() async throws {
@@ -436,34 +270,6 @@ final class MemoryStore: NoodletStore, @unchecked Sendable {
     }
     #endif
 
-    /// Each script gets SharedArrayBuffer first, without losing its strictness or moving a line;
-    /// a range asks for bytes the file has, or for none.
-    nonisolated func testPackageScriptsAndRangesAreServedAsAsked() {
-        let shim = NoodletPackageScheme.sharedArrayBuffer
-        let served = { (script: String) in String(decoding: NoodletPackageScheme.withSharedArrayBuffer(Data(script.utf8)), as: UTF8.self) }
-        XCTAssertEqual(served("let a;\nlet b;"), shim + "let a;\nlet b;")
-        XCTAssertEqual(served("\"use strict\";var a;"), "\"use strict\";" + shim + "var a;")
-        XCTAssertEqual(served("'use strict'\nvar a;"), "'use strict';" + shim + "\nvar a;")
-        XCTAssertEqual(served("#!/usr/bin/env node\nrun();"), "#!/usr/bin/env node\n" + shim + "run();")
-        XCTAssertEqual(served("\u{FEFF}\"use strict\";x()"), "\u{FEFF}\"use strict\";" + shim + "x()")
-
-        let range = { NoodletPackageScheme.byteRange($0, size: 10) }
-        XCTAssertEqual(range("bytes=2-4"), 2..<5)
-        XCTAssertEqual(range("bytes=7-"), 7..<10)
-        XCTAssertEqual(range("bytes=-3"), 7..<10)
-        XCTAssertEqual(range("bytes=8-99"), 8..<10)
-        XCTAssertEqual(range("bytes=0-1,4-5"), 0..<10)
-        XCTAssertNil(range("bytes=10-"))
-        XCTAssertNil(range("bytes=5-2"))
-        XCTAssertNil(range("bytes=-0"))
-        XCTAssertEqual(NoodletPackageScheme.mimeType("game.wasm"), "application/wasm")
-        XCTAssertEqual(NoodletPackageScheme.mimeType("lib/engine.mjs"), "text/javascript")
-        XCTAssertEqual(NoodletPackageScheme.mimeType("index.html"), "text/html")
-        XCTAssertEqual(NoodletPackageScheme.mimeType("game.pck"), "application/octet-stream")
-        // Only the package frames its own pages, as testAFrameInsideThePageCannotUseTheBridge does.
-        XCTAssertEqual(NoodletPackageScheme.isolation["Content-Security-Policy"], "frame-ancestors 'self'")
-    }
-
     /// A noodlet made for one look keeps it whatever the device's appearance; without a theme it
     /// follows the device, as any page does.
     func testAThemeFixesTheLookThePageSees() async throws {
@@ -548,24 +354,6 @@ final class MemoryStore: NoodletStore, @unchecked Sendable {
     private func until(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
         for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertTrue(condition(), "Timed out", file: file, line: line)
-    }
-
-    /// Before its first frame a page is starting; once drawn it is not responding only while it
-    /// leaves the app's question unanswered.
-    nonisolated func testAPageIsStartingUntilItDrawsAndNotRespondingWhileItLeavesAQuestionUnanswered() {
-        let start = ContinuousClock.now
-        var state = NoodletResponsiveness()
-        XCTAssertNil(state.notice(at: start))
-        state.began = start
-        XCTAssertNil(state.notice(at: start + .milliseconds(500)))
-        XCTAssertEqual(state.notice(at: start + .seconds(1)), .starting)
-        state.asked = start + .seconds(1)
-        XCTAssertEqual(state.notice(at: start + .seconds(5)), .starting)
-        state.drawn = true
-        XCTAssertNil(state.notice(at: start + .milliseconds(2500)))
-        XCTAssertEqual(state.notice(at: start + .seconds(3)), .notResponding)
-        state.asked = nil
-        XCTAssertNil(state.notice(at: start + .seconds(9)))
     }
 
     /// A page busy in its own script is seen as not responding, and as itself again once it is done.

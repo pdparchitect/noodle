@@ -23,6 +23,7 @@ let package = Package(
         .library(name: "AppletBridge", targets: ["AppletBridge"]),
         .library(name: "NoodletFormat", targets: ["NoodletFormat"]),
         .library(name: "AppletService", targets: ["AppletService"]),
+        .library(name: "NoodletWeb", targets: ["NoodletWeb"]),
     ],
     dependencies: [.package(path: "../../Shared/Surface")] + cryptoPackage,
     targets: [
@@ -33,11 +34,16 @@ let package = Package(
                                                       .product(name: "SurfaceWire", package: "Surface")]),
         /// How Noodle, Noodle Hub, Noodle Server and the noodlet command talk to whatever runs noodlets.
         .target(name: "AppletBridge", dependencies: ["NoodletFormat"] + surfaceWire),
+        /// What a noodlet's page is given and allowed in any web engine: its package's site, its bridge and
+        /// scripts, where it may navigate and what it may fetch.
+        .target(name: "NoodletWeb", dependencies: ["NoodletFormat", .product(name: "SurfaceWire", package: "Surface")],
+                resources: [.copy("Bridge.js")]),
         /// What runs noodlets on any host, Noodle Applet on a Mac or nappletd on a server: their packages, links,
         /// logs, data and secrets, and who may use them.
         .target(name: "AppletService", dependencies: ["AppletBridge", "NoodletFormat"] + crypto),
         .testTarget(name: "NoodletFormatTests", dependencies: ["NoodletFormat"]),
         .testTarget(name: "AppletServiceTests", dependencies: ["AppletService"]),
+        .testTarget(name: "NoodletWebTests", dependencies: ["NoodletWeb"]),
     ],
     swiftLanguageModes: [.v5])
 
@@ -46,7 +52,7 @@ let package = Package(
 // only Apple platforms build it.
 package.products.append(.library(name: "NoodletRuntime", targets: ["NoodletRuntime"]))
 package.targets += [
-    .target(name: "NoodletRuntime", dependencies: ["NoodletFormat", surface], resources: [.copy("Bridge.js")]),
+    .target(name: "NoodletRuntime", dependencies: ["NoodletFormat", "NoodletWeb", surface]),
     .testTarget(name: "NoodletRuntimeTests", dependencies: ["NoodletRuntime"]),
 ]
 #endif

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
-import Surface
+import SurfaceWire
 
 /// Keys and typing from a remote viewer, played into an HTML noodlet's page as the key events a
 /// keyboard gives. As Mac key events they went through the Mac's text input, which serves the

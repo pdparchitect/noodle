@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import XCTest
-@testable import NoodletRuntime
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+@testable import NoodletWeb
 
 final class WebNetworkTests: XCTestCase {
     @MainActor func testNativeRequestBoundaryAndExplicitCredentials() async throws {

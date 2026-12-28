@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import XCTest
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
-@testable import NoodletRuntime
+@testable import NoodletWeb
 
 /// Pins the request boundary a noodlet's `fetch` goes through. These are pure
 /// validation checks; none of them opens a connection.

@@ -4,6 +4,7 @@
 import Network
 import XCTest
 @testable import NoodletRuntime
+@testable import NoodletWeb
 
 /// The public web is open to every noodlet. This device and the network it is on are open only
 /// to one that declares local-network and that the person allowed.

@@ -1,8 +1,15 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import NoodletFormat
 
 /// Per-noodlet HTTP requests, independent of browser CORS and browser credentials. The public web
@@ -14,7 +21,7 @@ import NoodletFormat
   public nonisolated static let responseLimit = 1 << 30
   private var requests: [String: Task<[String: Any], Error>] = [:]
   private let localNetwork: Bool
-  static let localRefusal = "This noodlet reaches only the public web. To reach this device or its network, declare the local-network permission."
+  public static let localRefusal = "This noodlet reaches only the public web. To reach this device or its network, declare the local-network permission."
 
   /// `localNetwork` is whether the person allowed the noodlet the local network; without it,
   /// requests and the redirects they follow keep to public addresses.
@@ -96,7 +103,11 @@ import NoodletFormat
   /// through; this keeps out plain local addresses and names for them.
   nonisolated static func isPublic(host: String) -> Bool? {
     var hints = addrinfo()
+    #if canImport(Darwin)
     hints.ai_socktype = SOCK_STREAM
+    #else
+    hints.ai_socktype = Int32(SOCK_STREAM.rawValue)
+    #endif
     var list: UnsafeMutablePointer<addrinfo>?
     let name = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
     guard getaddrinfo(name, nil, &hints, &list) == 0, let list else { return nil }
@@ -142,10 +153,11 @@ import NoodletFormat
     configuration.urlCredentialStorage = nil
     configuration.urlCache = nil
     configuration.timeoutIntervalForResource = 600
-    let session = URLSession(configuration: configuration)
-    defer { session.invalidateAndCancel() }
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("NoodletResponse-\(UUID().uuidString)")
     let download = ResponseFile(file, redirect: RedirectPolicy(mode: redirect, localNetwork: localNetwork))
+    // The session's own delegate, as Linux's Foundation has no delegate for each task.
+    let session = URLSession(configuration: configuration, delegate: download, delegateQueue: nil)
+    defer { session.invalidateAndCancel() }
     let response: HTTPURLResponse
     do {
       response = try await download.run(request, in: session)
@@ -183,7 +195,6 @@ final class ResponseFile: NSObject, URLSessionDataDelegate, @unchecked Sendable 
 
   func run(_ request: URLRequest, in session: URLSession) async throws -> HTTPURLResponse {
     let task = session.dataTask(with: request)
-    task.delegate = self
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
         lock.withLock { done = continuation }
