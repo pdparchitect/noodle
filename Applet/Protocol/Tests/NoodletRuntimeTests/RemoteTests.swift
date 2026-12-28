@@ -178,7 +178,9 @@ final class RemoteTests: XCTestCase {
     /// for again from where it stopped, keeping what had arrived.
     func testTheCacheTakesUpADownloadWhereItStopped() async throws {
         let archive = try folder().appendingPathComponent("a")
-        try NoodletArchive.write(entries: [("noodlet.json", Data("{}".utf8)), ("index.html", Data(repeating: 7, count: 3000))], to: archive)
+        // Bytes that do not compress, so the archive takes more than one piece.
+        let page = Data((0..<3000).map { _ in UInt8.random(in: 0...255) })
+        try NoodletArchive.write(entries: [("noodlet.json", Data("{}".utf8)), ("index.html", page)], to: archive)
         let bytes = try Data(contentsOf: archive)
         let offsets = Offsets()
         let failed = Arrivals()
@@ -191,7 +193,7 @@ final class RemoteTests: XCTestCase {
             return (bytes.subdata(in: offset..<min(bytes.count, offset + 100)), bytes.count)
         }
         let package = try await NoodletCache(root: try folder()).package(UUID(), revision: "abc1", fetch: fetch)
-        XCTAssertEqual(try Data(contentsOf: package.appendingPathComponent("index.html")).count, 3000)
+        XCTAssertEqual(try Data(contentsOf: package.appendingPathComponent("index.html")), page)
         let asked = await offsets.all
         XCTAssertEqual(Array(asked.prefix(3)), [0, 100, 100])
     }
