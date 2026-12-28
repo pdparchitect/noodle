@@ -109,7 +109,9 @@ import XCTest
             XCTAssertTrue(step.once, step.name)
         }
         let required = MacOSSetup.steps.filter(\.required).map(\.name)
-        XCTAssertEqual(required, ["Create a Mac Account", "Terms and Conditions", "Keyboard Setup Assistant", "the desktop", "Terminal", "Local Network access"])
+        XCTAssertEqual(required, ["Create a Mac Account", "Terms and Conditions", "Keyboard Setup Assistant", "the desktop", "Terminal", "Local Network access",
+                                  "Terminal, with setup done", "Privacy & Security", "Full Disk Access", "Choose Folders", "Bypass System Protections",
+                                  "Modify Settings", "Full Disk Access for Noodle's agent"])
     }
 
     /// A screen that never comes stops setting up, naming the step, rather than clicking at whatever shows.
@@ -127,23 +129,42 @@ import XCTest
     }
 
     /// Setup leaves none of its windows open: the base shuts down with them, and Finder opens its own again in every
-    /// computer made from it. Once the agent is let on the local network, Terminal is quitted and Finder's windows closed.
+    /// computer made from it. Once the agent has Full Disk Access, System Settings and Terminal are quitted, and
+    /// Finder's windows closed with Finder in front, which a click on the desktop puts it.
     func testSetupClosesTheWindowsItOpened() throws {
         let last = try XCTUnwrap(MacOSSetup.steps.last)
-        XCTAssertEqual(last.name, "Local Network access")
+        XCTAssertEqual(last.name, "Full Disk Access for Noodle's agent")
         let keys = last.actions.compactMap { if case .keys(let keys) = $0 { keys } else { nil } }
-        XCTAssertEqual(keys, [["meta_l", "q"], ["meta_l", "alt", "w"]])
-        XCTAssertEqual(last.actions.first, .click(1020, 408), "the agent is allowed first, while Terminal is in front")
+        XCTAssertEqual(keys, [["meta_l", "q"], ["meta_l", "q"], ["meta_l", "alt", "w"]])
+        let closing = try XCTUnwrap(last.actions.firstIndex(of: .keys(["meta_l", "alt", "w"])))
+        XCTAssertTrue(last.actions[..<closing].contains(.click(1500, 700)), "Finder is put in front before its windows are closed")
+        // Finder keeps which windows it has open a while after they close: a base shut down sooner opens them in every copy.
+        XCTAssertEqual(last.actions.last, .wait(30))
+    }
+
+    /// Noodle's agent gets Full Disk Access in the base, so nothing it or a bot's shell reads, in Desktop, Documents,
+    /// Downloads or other apps' data, waits on a person answering macOS. Once the agent is let on the local network,
+    /// Terminal opens Full Disk Access's settings, where the agent is added and macOS's warnings are accepted.
+    func testSetupGivesTheAgentFullDiskAccess() throws {
+        let network = try XCTUnwrap(MacOSSetup.steps.first { $0.name == "Local Network access" })
+        XCTAssertEqual(network.actions.first, .click(1020, 408), "the agent is allowed first, while Terminal is in front")
+        XCTAssertFalse(network.once, "a click on Allow that did not take is done again")
+        let terminal = try XCTUnwrap(MacOSSetup.steps.first { $0.name == "Terminal, with setup done" })
+        XCTAssertTrue(terminal.actions.contains(.type("open \"x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles\"")))
+        let adding = try XCTUnwrap(MacOSSetup.steps.first { $0.name == "Full Disk Access" })
+        XCTAssertTrue(adding.actions.contains(.type("/usr/local/libexec/noodle/noodle-agent")), "the path setup.sh puts the agent at")
+        XCTAssertTrue(MacOSSetup.steps.first { $0.name == "Modify Settings" }?.actions.contains(.password) == true)
     }
 
     /// The recorded steps for the macOS ncomputerd installs: Setup Assistant's screens in order, ending with the
-    /// setup script run in Terminal and the agent let on the local network.
+    /// setup script run in Terminal, the agent let on the local network and given Full Disk Access.
     func testTheRecordedStepsCoverSetupAssistantAndTheAgent() {
         let names = MacOSSetup.steps.map(\.name)
         XCTAssertEqual(names.first, "Hello")
         XCTAssertTrue(names.contains("Create a Mac Account"))
         XCTAssertTrue(names.contains("Terms and Conditions"))
-        XCTAssertEqual(names.suffix(3), ["the desktop", "Terminal", "Local Network access"])
+        XCTAssertEqual(names.suffix(10), ["the desktop", "Terminal", "Local Network access", "Terminal, with setup done", "Privacy & Security", "Full Disk Access",
+                                         "Choose Folders", "Bypass System Protections", "Modify Settings", "Full Disk Access for Noodle's agent"])
         for step in MacOSSetup.steps {
             XCTAssertEqual(step.fingerprint.count, 32 * 8, step.name)
             XCTAssertLessThanOrEqual(step.region.x + step.region.width, 1920, step.name)

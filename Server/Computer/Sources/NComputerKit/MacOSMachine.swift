@@ -26,7 +26,7 @@ enum MacOSRelease {
 /// TODO: Remove a base no computer is made over any more, once a newer one is current.
 struct MacOSBase: Equatable, Sendable {
     /// Raised when what a base holds changes, as its setup or agent.
-    static let version = 2
+    static let version = 3
     /// Its disk's size, which every computer made from it keeps.
     static let diskGiB = 96
 

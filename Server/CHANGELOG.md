@@ -6,6 +6,11 @@
 
 - Restricted bots on a Mac can no longer read the arguments and environment of your other running programs, where keys are sometimes passed.
 
+### Fixed
+
+- New macOS computers no longer stop at macOS asking whether Noodle's agent may open files in Desktop, Documents or Downloads, which left bots and the Files browser waiting for someone to answer at the computer's screen: the agent now has Full Disk Access in every macOS computer made from the next one Noodle Server Computer sets up. A macOS computer made before then still asks once for each of those folders.
+- New macOS computers start with nothing open, instead of the Finder window left from setting up macOS.
+
 ## [0.17.0] - 2026-12-27
 
 ### Added

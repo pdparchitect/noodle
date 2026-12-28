@@ -14,7 +14,8 @@ import Foundation
 
 /// macOS's Setup Assistant, gone through with nobody at the screen, as a person would: each step waits until its screen
 /// shows, known by a fingerprint of part of it, then clicks and types. It then opens Terminal and runs the setup
-/// script, which puts Noodle's agent in place, and lets the agent on the local network when macOS asks.
+/// script, which puts Noodle's agent in place, lets the agent on the local network when macOS asks, and gives it Full Disk
+/// Access.
 ///
 /// The steps are recorded by hand for one macOS build, the one MacOSRelease pins, on its 1920x1080 screen; a screen
 /// that does not come stops setup, naming the step, rather than clicking at whatever shows.
@@ -228,8 +229,9 @@ extension QEMUScreen: SetupScreen {
 extension MacOSSetup {
     /// Setup Assistant for macOS 27.3.1 (26C91), as MacOSRelease.current installs it: the account `agent`, no Apple
     /// Account, Location Services, analytics, Screen Time or FileVault; then Terminal from Finder's Utilities, since
-    /// Spotlight finds nothing while it indexes a new Mac, the setup script, and the agent allowed on the local network,
-    /// which macOS asks once the agent first reaches ncomputerd. The copies of the base never see any of it.
+    /// Spotlight finds nothing while it indexes a new Mac, the setup script, the agent allowed on the local network,
+    /// which macOS asks once the agent first reaches ncomputerd, and given Full Disk Access in System Settings. The
+    /// copies of the base never see any of it.
     static let steps: [Step] = [
         Step("Hello", Region(x: 1300, y: 150, width: 400, height: 350),
              "bWxra2ppaWhoZURSU1RLRlxdXFpZV1ZVVFJRUE9OTUxycXBwb25ubW1lRT5HRUNIX2BgXF1cW1lYV1ZVU1JRUHd2dnV0c3NybW1BRUxKQ0FiY2RfYl5fXl1cW1pZWFdTfXx7e3p5eXVxdUBNZ2JKP2lpamJiYWRiS1ZfVlFMRjyCgoGAgIB+d3t7PzlHRDA/b25vaWReWl8yOzo2MTIqK4iJh4eGhXuBgHtAWnx2SkNcT0o6MykncDYqJjc8PDw3bm9ujoyDhoFvYDM+Oy4oJzdBS1VdZm91ODU2LzIzKydgX1hpXU5KTFJdNjhaWzxBhoWDgX9/fnc9NiAtPkg9Gw==",
@@ -302,9 +304,44 @@ extension MacOSSetup {
              [.command, .keys(["ret"]), .wait(4), .password, .keys(["ret"]), .wait(10)], within: .seconds(120), once: true, required: true),
         Step("Local Network access", Region(x: 830, y: 190, width: 260, height: 190),
              "U4WUlZeZn6u+1eLo6+7v7+/v7+7u7u7u7ezq6enq6eKQlZWRlaerpZqt4ujr7e7t7Orp6enq7O3u7u7u7u3t65WVlXyHoqaZvYzg6Ovs6uPWy8XDxcvW4+rt7u7t7OjllZWVk42NkpazsuHo6+vo3c3Bu7m7wMvd6Ozu7uzq5N+VlZR9foOEo6u6xMfDyta/tbe1x8G4ycvM0u7u7evo5pWVk3uBfYmZp7/Fxs3MyMvFyr3IxMHCzurs7e7t6ujolZWTfnuCjIybr77Kv9HE0MO+usvHz7/KyMPJzu7t6+qVlZN0foeHjq64tcvCzNXJvb68vrS51uLo4OXo7erk3w==",
-             // Allowed while Terminal is in front; then nothing setup opened is left for the base to shut down with:
-             // Terminal, done, is quitted, and Finder's windows, which Finder opens again by itself, closed.
-             [.click(1020, 408), .wait(3), .keys(["meta_l", "q"]), .wait(3), .keys(["meta_l", "alt", "w"]), .wait(2)],
-             within: .seconds(180), required: true),
+             [.click(1020, 408), .wait(3)], within: .seconds(180), required: true),
+        // Terminal in front with the setup script done, which then opens Full Disk Access's settings: that link shows
+        // Privacy & Security with Full Disk Access in view, not the pane itself. The click on Terminal's window takes the
+        // typing there even if macOS's question about the local network were still showing.
+        Step("Terminal, with setup done", Region(x: 40, y: 30, width: 840, height: 26),
+             "xP/////////////////////////////////////////k/////////////////////////////////////////+/+/vz/////////////////////////////////////1Onf7f//+/79/f/////////////////////////////C3M3PyOfQ5L3H/////////////////////////////8jf08a0y8fOtMv/////////////////////////////1+ng08Du2/LQ2v/////////////////////////////z9/X87P///////////////////////////////////w==",
+             [.click(400, 300), .wait(1), .type("open \"x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles\""),
+              .keys(["ret"]), .wait(8)], once: true, required: true),
+        // Noodle's agent gets Full Disk Access, so that nothing it or a bot's shell reads, in Desktop, Documents, Downloads
+        // or other apps' data, waits for a person to answer macOS: nobody is at a server's screen.
+        Step("Privacy & Security", Region(x: 840, y: 205, width: 480, height: 235),
+             "6+/t7vPf4ODh4+Di3ur6+vr6+vr6+vr6+vr6+vr6+vz18PPz8vTz9PT1+Pj4+fn5+fn5+fn5+fn5+fn5+Pj4+++96ODi5OPl4+Pp9/f39/f39/f39/f39/f39/f38fT5+/j5+fn5+fn5+fn5+fn5+fn5+fn5+fn5+fn5+fn5+fvvwujg4+Db6ff39/f39/f39/f39/f39/f39/f39+/0+fTh8O3s7PHx8fT39/f39/f39/f39/f39/f39/f38/b58t3u4ufj6ubn8Pb29vb29vb29vb29vb29vb29vbx9fnvxOnb3ePk4ePn9/f39/f39/f39/f39/f39/f39+/0+Q==",
+             [.click(932, 380), .wait(3)], required: true),
+        // The panel that picks the agent opens where it likes, so it is gone through by keyboard alone: Go to Folder,
+        // the path setup.sh puts the agent at, then Add.
+        Step("Full Disk Access", Region(x: 840, y: 205, width: 480, height: 265),
+             "5/Xz8/vp6+Tm7urp8P7+/v7+/v7+/v7+/v7+/v7+/v77+vr7/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/vHA0Ovd4d7j3N3w7fDu7u/v7vDu7u7t7e3x7e3v7vX8+Pf36ODo4+bj5efo5unl6eTp4+Xp5env7e3w7/Hv8vz49/fp6OLp6ufo5OPp6ubn6Obi5+jt8Ozw8O/t7/P3/Pv5+ff19fT29/b19fX19vX29vb29/n5+fn5+fn5+fn9+Pf39/ft7O7q7ezs7u/v7O/t6+/s6+ru7u329/f39/zw8PDy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy8vLy+w==",
+             [.click(852, 454), .wait(3), .keys(["meta_l", "shift", "g"]), .wait(2), .type("/usr/local/libexec/noodle/noodle-agent"), .wait(1),
+              .keys(["ret"]), .wait(3), .keys(["ret"]), .wait(3)], once: true, required: true),
+        Step("Choose Folders", Region(x: 690, y: 350, width: 540, height: 325),
+             "9f7////////////////sx8bo/////////////////vb//////////////////4sbGYb//////////////////////+vh4+3g4ebn6PHi3+Lh3eXv6eTl5u7j5OTl///////99vf1+Pf49/b35tbc0+Lb2+H29vf29/n39fb8////////9/Xy9/b19/X09vX09fb49Pf29ff39vX4/////////vf5+PX29vX18+/t8PDu8O7v8fX39vX2+ff3/v////z7+/v7+/v7+/v7/f////////37+/v44eHh4eHh6f/s79zg4t/f4uPj4uXy9vb29vb28uLi5Oa5vsG9wMDF7g==",
+             [.click(800, 638), .wait(3)], required: true),
+        // Each of what the agent may then do is agreed to, before Full Disk Access is turned on. Clicked again, an agreement
+        // would be undone.
+        Step("Bypass System Protections", Region(x: 720, y: 285, width: 480, height: 160),
+             "///////////////////vwMDv/////////////////////////////////////pKEg5L+///////////////////////////////////+xGVlxP7////////////////////////////////////+9/f+//////////////////////////bK2NPK1+LE29fcx+PLx9rg0drR1fz//////////////+TO2NO/1MPRx9nB0MW6383Dzsjn+////////////////dTa7NPY3uXV9uTY2dbkzNLk7v////////////////ry8Ovt9O/s8Orr7PDq8evs6+7z7vr//////w==",
+             [.click(1174, 494), .wait(1.5), .click(1174, 700), .wait(1.5), .click(1174, 784), .wait(1.5), .click(796, 876), .wait(3)],
+             once: true, required: true),
+        Step("Modify Settings", Region(x: 840, y: 330, width: 240, height: 200),
+             "6err7t7i7uvr6+rp6OXi4eHi5efp6urr6+vr6+vr6+rp5+TAQk2yx7Hp6enp6Ojo6Ojo6enp6enp6urq6enp6eXm5OHe2sfL0OXl5eXm5ubl5eXl5eTl5ebm5eXl5eXl5+ifp7Gzwsm+tLSxqrPLtKq2rrjMrLjQ1tbQ0Ofn6Ojp6r+5w8PDuMC608PHu9O5wMDF1MLAyr/GyNLD6urq6ufopq+utLykrL2ys8OsqKOusa28xcvBwsHg6Onp6urq5ufN3NLT3szX1dfU0NPR0dPX0Nng29fc3dvc0ujp6enp6s7R19rW0dXL09fJ4srV09DN0d3q6urq6urq6urq6Q==",
+             [.password, .keys(["ret"]), .wait(4)], once: true, required: true),
+        // Then nothing setup opened is left for the base to shut down with: System Settings and Terminal are quitted, and
+        // Finder's windows, which Finder opens again by itself, closed with Finder in front, as a click on the desktop puts it.
+        // Finder keeps which windows it has open a while after they close: a base shut down within seconds opened its
+        // windows in every copy, one shut down 30 seconds later none.
+        Step("Full Disk Access for Noodle's agent", Region(x: 840, y: 390, width: 480, height: 80),
+             "/Pr6+vr6+vr6+vr6+vr6+vr6+vr6+vr6+vr6+vr5+v7woOj39/f39/f39/f39/f39/f39/f39/f39/f39vT0/Nkcvr65ubO16Pf39/f39/f39/f39/f39/f39/eQyu3763Li9vb27Pb29/f39/f39/f39/f39/f39/f398LC5Pvz8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fDw+ebp6fDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PD58vDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8Pz//////////////////////////////////////////w==",
+             [.keys(["meta_l", "q"]), .wait(3), .keys(["meta_l", "q"]), .wait(3), .click(1500, 700), .wait(1), .keys(["meta_l", "alt", "w"]), .wait(30)],
+             required: true),
     ]
 }
