@@ -151,6 +151,37 @@ import XCTest
         return false
     }
 
+    /// A bot's own command reaches Noodle Applet through the Hub, asked for as that bot, for as long as it has the tool.
+    func testABotUsesNoodletsThroughTheHub() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodle-hub-applet-tool-\(UUID())")
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let applet = FakeApplet(), (runtime, _) = try fakeRuntime()
+        let hub = Hub(root: root, messenger: nil, applet: { applet.call($0) }, runtime: runtime)
+        try hub.repository.prepare()
+        let bot = try hub.repository.createAgent(named: "Kai").agent
+        try hub.bots.start()
+        defer { hub.bots.stop() }
+        // As when Noodle Applet is installed on the Hub's Mac.
+        hub.applets.onGrantsChange?([bot.id: [AppletToolGrant.id]])
+        let workspace = hub.repository.directory(for: bot)
+        let list: @Sendable () async throws -> Data = {
+            try await Task.detached {
+                try ToolBridgeClient.request(.call, provider: "applet", tool: "list", arguments: Data("{}".utf8),
+                                             workspace: workspace, currentDirectory: workspace)
+            }.value
+        }
+        let answer = try JSONSerialization.jsonObject(with: try await list()) as? [String: Any]
+        XCTAssertNotEqual(answer?["isError"] as? Bool, true, "\(answer ?? [:])")
+        let owners = applet.asked.filter { $0.0 == .list && $0.1 != nil }.map { $0.1?.lowercased() }
+        XCTAssertEqual(owners, [bot.id.uuidString.lowercased()])
+
+        hub.applets.onGrantsChange?([:])
+        do {
+            _ = try await list()
+            XCTFail("A bot without the tool reached Noodle Applet")
+        } catch {}
+    }
+
     func testANoodletItsBotSharedOpensLiveAndTakesInput() async throws {
         let f = try await fixture()
         let bot = try f.hub.bots.create(LinkBotDraft(name: "Alfred", provider: "claude-code"), for: f.ada)
