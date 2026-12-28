@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-28
+
 ### Added
 
 - Bots on a Linux server can build, run and test noodlets, as on a Mac's Hub, in Noodle Server Applet, a service of its own beside Noodle Server. Add `applets:` to `noodled.yaml` once it runs. Pages run in WebKit with JavaScript, WebAssembly, WebGL, sound and media. Watch a bot's noodlet live from your devices, with live views encoded as computers' are, and bots record noodlets as MP4 videos with their sound, as on a Mac. Videos and sound in H.264 or AAC don't play inside noodlets on a server; WebM, Ogg, MP3 and FLAC do. Noodlets that ask for permissions, such as the camera, don't run on a server.

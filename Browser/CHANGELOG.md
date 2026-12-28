@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.23.4] - 2026-12-28
+
 ### Changed
 
 - Watching a browser live from another device is sharper when its page is large or the Mac has a Retina display. On a slow connection the picture goes back to the smaller size while it moves, and sharpens again once it stops.

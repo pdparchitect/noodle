@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.18.3] - 2026-12-28
+
+### Changed
+
+- Updated the computer connection and live view code Rook shares with Noodle. Nothing changes in how you use it.
+
 ## [0.18.2] - 2026-12-28
 
 ### Fixed
