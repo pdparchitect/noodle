@@ -4,6 +4,7 @@
 import AVFoundation
 import AppKit
 import AppletBridge
+import AppletCore
 import CoreImage
 
 @MainActor final class AppletRecording {
@@ -158,12 +159,7 @@ import CoreImage
         }
     }
     /// Sound a runner hands over: base64 of interleaved 16-bit stereo, at most 2 MiB a piece.
-    nonisolated static func samples(_ encoded: Any?) -> [Int16]? {
-        guard let encoded = encoded as? String, encoded.utf8.count <= 2 * 1_048_576,
-            let data = Data(base64Encoded: encoded), data.count % 4 == 0
-        else { return nil }
-        return data.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
-    }
+    nonisolated static func samples(_ encoded: Any?) -> [Int16]? { NoodletSound.samples(encoded) }
     /// Places interleaved stereo samples where they were heard, `seconds` after the recording
     /// started. Runners time their sound themselves, so a noodlet that starts playing late, or
     /// pauses, keeps its place however the samples arrive.

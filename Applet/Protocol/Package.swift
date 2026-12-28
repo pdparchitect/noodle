@@ -40,7 +40,8 @@ let package = Package(
                 resources: [.copy("Bridge.js")]),
         /// What runs noodlets on any host, Noodle Applet on a Mac or nappletd on a server: their packages, links,
         /// logs, data and secrets, and who may use them.
-        .target(name: "AppletService", dependencies: ["AppletBridge", "NoodletFormat"] + crypto),
+        .target(name: "AppletService", dependencies: ["AppletBridge", "NoodletFormat", "NoodletWeb",
+                                                     .target(name: "CZlib", condition: .when(platforms: [.macOS, .iOS, .linux]))] + crypto),
         .testTarget(name: "NoodletFormatTests", dependencies: ["NoodletFormat"]),
         .testTarget(name: "AppletServiceTests", dependencies: ["AppletService"]),
         .testTarget(name: "NoodletWebTests", dependencies: ["NoodletWeb"]),

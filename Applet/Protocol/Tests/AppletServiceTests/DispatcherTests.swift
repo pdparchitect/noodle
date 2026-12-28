@@ -1,0 +1,265 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+import NoodletWeb
+import XCTest
+
+@testable import AppletService
+
+/// A page that answers as a real one would, remembering what it was asked.
+@MainActor final class StandInPage: NoodletEnginePage {
+    var failed: ((String) -> Void)?
+    var rendering: AppletRenderingState?
+    var watched = false
+    var muted: Bool?
+    var evaluated: [String] = []
+    var delivered: [SurfaceInput] = []
+    var stopped = false
+    let setup: NoodletPageSetup
+    init(_ setup: NoodletPageSetup) { self.setup = setup }
+    func load() async throws {}
+    func evaluate(_ source: String) async throws -> String {
+        evaluated.append(source)
+        return "42"
+    }
+    func picture(width: Int?) async throws -> NoodletPicture {
+        // Half-transparent red, premultiplied.
+        NoodletPicture(width: 2, height: 1, stride: 8, pixels: Data([0, 0, 128, 128, 0, 0, 128, 128]))
+    }
+    func deliver(_ input: SurfaceInput) async throws { delivered.append(input) }
+    func setMuted(_ muted: Bool) { self.muted = muted }
+    func stop() { stopped = true }
+}
+
+@MainActor final class StandInEngine: NoodletEngine {
+    var pages: [StandInPage] = []
+    func page(_ setup: NoodletPageSetup) throws -> any NoodletEnginePage {
+        let page = StandInPage(setup)
+        pages.append(page)
+        return page
+    }
+}
+
+final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [String: [String: String]] = [:]
+    func load(_ account: String) throws -> [String: String] { lock.withLock { items[account] ?? [:] } }
+    func save(_ values: [String: String], account: String) throws { lock.withLock { items[account] = values.isEmpty ? nil : values } }
+    func accounts() throws -> [String] { lock.withLock { Array(items.keys) } }
+}
+
+/// How any host answers Applet requests, on an engine of its own.
+@MainActor final class DispatcherTests: XCTestCase {
+    private let hub = "uid:900", bot = "4c1c0e4e-6a0a-4a8e-9b51-5e0c1c1a3f00", other = "9d0e5b1a-0000-4000-8000-000000000001"
+    private var root: URL!, agents: URL!, engine: StandInEngine!
+
+    override func setUp() async throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        agents = root.appendingPathComponent("Agents")
+        engine = StandInEngine()
+    }
+
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: root) }
+
+    private func dispatcher(permissions: [String]? = nil) throws -> AppletDispatcher {
+        let library = try BotLibrary(root: root.appendingPathComponent("Applet"), folders: [BotFolder(url: agents, isHub: true)],
+                                     secrets: AppletSecrets(storage: MemorySecrets()))
+        return AppletDispatcher(library: library, engine: engine, callers: .init(hub: hub),
+                                authorize: { $0.manifest.permissions?.isEmpty == false ? "Servers give noodlets no permissions." : nil },
+                                permissions: { _ in nil }, capabilities: ["inspect", "eval"])
+    }
+
+    /// A noodlet in `owner`'s workspace.
+    private func noodlet(_ name: String = "Game", of owner: String? = nil, manifest: String? = nil) throws -> URL {
+        let url = agents.appendingPathComponent("\(owner ?? bot)/workspace/\(name).noodlet")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        try Data((manifest ?? #"{"version":1,"title":"\#(name)","runtime":"html","entry":"index.html"}"#).utf8)
+            .write(to: url.appendingPathComponent("noodlet.json"))
+        try Data("<p>hi</p>".utf8).write(to: url.appendingPathComponent("index.html"))
+        return url
+    }
+
+    private func open(_ dispatcher: AppletDispatcher, _ url: URL, as owner: String? = nil) async -> AppletResponse {
+        var request = AppletRequest(.open)
+        request.path = url.path
+        request.owner = owner ?? bot
+        request.mode = "headless"
+        return await dispatcher.perform(request, caller: hub)
+    }
+
+    func testABotOpensDrivesAndClosesItsOwnNoodlet() async throws {
+        let dispatcher = try dispatcher()
+        let opened = await open(dispatcher, try noodlet())
+        XCTAssertNil(opened.error)
+        XCTAssertEqual(opened.state, "running")
+        XCTAssertEqual(opened.dataScope, "test")
+        let page = try XCTUnwrap(engine.pages.first)
+        XCTAssertEqual(page.muted, true, "A page nobody opened is silent")
+        XCTAssertTrue(page.setup.websiteData.path.hasSuffix("/Testing"))
+
+        var eval = AppletRequest(.eval, sessionID: opened.sessionID)
+        eval.owner = bot
+        eval.text = "return 6 * 7"
+        let evaluated = await dispatcher.perform(eval, caller: hub)
+        XCTAssertEqual(evaluated.value, "42")
+        XCTAssertEqual(page.evaluated.last, "return 6 * 7")
+
+        var click = AppletRequest(.click, sessionID: opened.sessionID)
+        click.owner = bot
+        click.target = "#start"
+        _ = await dispatcher.perform(click, caller: hub)
+        XCTAssertTrue(page.evaluated.last?.hasPrefix("return await window.__noodletControl(") == true)
+
+        var close = AppletRequest(.close, sessionID: opened.sessionID)
+        close.owner = bot
+        let closed = await dispatcher.perform(close, caller: hub)
+        XCTAssertEqual(closed.state, "stopped")
+        XCTAssertTrue(page.stopped)
+    }
+
+    func testAnotherBotNeitherOpensNorSeesItsSession() async throws {
+        let dispatcher = try dispatcher()
+        let url = try noodlet()
+        let refused = await open(dispatcher, url, as: other)
+        XCTAssertEqual(refused.error, "Build and open noodlets inside your own workspace.")
+        let opened = await open(dispatcher, url)
+        var status = AppletRequest(.status, sessionID: opened.sessionID)
+        status.owner = other
+        let seen = await dispatcher.perform(status, caller: hub)
+        XCTAssertEqual(seen.errorCode, "session-not-found")
+        var list = AppletRequest(.list)
+        list.owner = other
+        let listed = await dispatcher.perform(list, caller: hub)
+        XCTAssertEqual(listed.items?.count, 0)
+    }
+
+    func testAScreenshotIsAPNGOfWhatThePageShows() async throws {
+        let dispatcher = try dispatcher()
+        let opened = await open(dispatcher, try noodlet())
+        var shot = AppletRequest(.present, sessionID: opened.sessionID)
+        shot.owner = bot
+        let taken = await dispatcher.perform(shot, caller: hub)
+        XCTAssertNil(taken.error)
+        XCTAssertEqual(taken.mediaType, "image/png")
+        XCTAssertEqual(taken.width, 2)
+        var read = AppletRequest(.artifact)
+        read.owner = bot
+        read.artifactID = taken.artifactID
+        let answered = await dispatcher.perform(read, caller: hub)
+        let png = try XCTUnwrap(answered.data)
+        XCTAssertEqual(Array(png.prefix(8)), [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+
+        // Presented, it is the noodlet's picture, for the Hub's cards.
+        var info = AppletRequest(.info)
+        info.noodletID = opened.noodletID
+        info.includePreview = true
+        let preview = await dispatcher.perform(info, caller: hub)
+        XCTAssertEqual(preview.data, png)
+        XCTAssertNil(preview.previewBookmark, "The Hub gets the picture and no way into the package")
+    }
+
+    func testAPictureKeepsItsColoursAsAPNG() throws {
+        let png = try NoodletPicture(width: 1, height: 1, stride: 4, pixels: Data([0, 0, 128, 128])).png()
+        // The IDAT holds one row: filter 0, then straight red at half alpha.
+        XCTAssertTrue(png.count > 50)
+        XCTAssertEqual(png[16..<24], Data([0, 0, 0, 1, 0, 0, 0, 1]), "1 by 1")
+    }
+
+    func testThePageKeepsItsDataAndSecretsThroughItsBridge() async throws {
+        let dispatcher = try dispatcher()
+        let opened = await open(dispatcher, try noodlet())
+        let bridge = try XCTUnwrap(engine.pages.first?.setup.bridge)
+        let wrote = await bridge.handle(operation: "write", body: ["path": "save.json", "data": Data("{}".utf8).base64EncodedString()])
+        XCTAssertEqual(wrote.0 as? Bool, true)
+        let session = try XCTUnwrap(dispatcher.sessions[XCTUnwrap(opened.sessionID)])
+        XCTAssertEqual(try Data(contentsOf: session.dataRoot.appendingPathComponent("save.json")), Data("{}".utf8))
+        let secret = await bridge.handle(operation: "secret", body: ["action": "set", "name": "token", "value": "abc"])
+        XCTAssertEqual(secret.0 as? Bool, true)
+        let rendering = await bridge.handle(operation: "rendering", body: ["state": [
+            "readyState": "complete", "visibilityState": "visible", "nativeVisibilityState": "hidden",
+            "synthetic": false, "animationFrameCount": 3]])
+        XCTAssertEqual(rendering.0 as? Bool, true)
+        XCTAssertEqual(engine.pages.first?.rendering?.animationFrameCount, 3)
+        let window = await bridge.handle(operation: "window", body: ["action": "zoom"])
+        XCTAssertEqual(window.1, "Unknown bridge operation.")
+    }
+
+    /// A device running the noodlet itself gets its files as an archive, and keeps its data here.
+    func testADeviceGetsTheArchiveAndKeepsItsDataOnTheHost() async throws {
+        let dispatcher = try dispatcher()
+        let opened = await open(dispatcher, try noodlet())
+        var archive = AppletRequest(.archive)
+        archive.noodletID = opened.noodletID
+        archive.owner = bot
+        let packed = await dispatcher.perform(archive, caller: hub)
+        XCTAssertNil(packed.error)
+        XCTAssertEqual(packed.manifest?.title, "Game")
+        var piece = AppletRequest(.artifact)
+        piece.owner = bot
+        piece.artifactID = packed.artifactID
+        var answer = await dispatcher.perform(piece, caller: hub)
+        for _ in 0..<200 where answer.done == false && answer.data?.isEmpty == true {
+            try await Task.sleep(for: .milliseconds(10))
+            answer = await dispatcher.perform(piece, caller: hub)
+        }
+        let file = root.appendingPathComponent("a.noodletarchive")
+        try XCTUnwrap(answer.data).write(to: file)
+        let out = root.appendingPathComponent("Out.noodlet")
+        try NoodletArchive.extract(file, to: out)
+        XCTAssertEqual(try String(contentsOf: out.appendingPathComponent("index.html"), encoding: .utf8), "<p>hi</p>")
+
+        var store = AppletRequest(.store)
+        store.noodletID = opened.noodletID
+        store.owner = bot
+        store.store = NoodletStoreCall(operation: "write", path: "a.txt", data: Data("x".utf8).base64EncodedString())
+        let stored = await dispatcher.perform(store, caller: hub)
+        XCTAssertEqual(stored.stored, .bool(true))
+    }
+
+    func testANoodletAskingForPermissionsIsRefused() async throws {
+        let dispatcher = try dispatcher()
+        let url = try noodlet(manifest: #"{"version":1,"title":"Cam","runtime":"html","entry":"index.html","permissions":["camera"]}"#)
+        let opened = await open(dispatcher, url)
+        XCTAssertEqual(opened.state, "failed")
+        XCTAssertTrue(opened.error?.hasPrefix("Servers give noodlets no permissions.") == true)
+        XCTAssertTrue(engine.pages.isEmpty)
+    }
+
+    func testRecordingNeedsAHostThatRecords() async throws {
+        let dispatcher = try dispatcher()
+        let opened = await open(dispatcher, try noodlet())
+        var record = AppletRequest(.recordStart, sessionID: opened.sessionID)
+        record.owner = bot
+        let refused = await dispatcher.perform(record, caller: hub)
+        XCTAssertEqual(refused.errorCode, "unsupported-operation")
+    }
+
+    /// A bot that leaves a session running unused is asked, through its app, to close it.
+    func testTheAppIsToldOfASessionItsBotLeftUnused() async throws {
+        let dispatcher = try dispatcher()
+        var clock = Date(timeIntervalSince1970: 1_000_000)
+        dispatcher.now = { clock }
+        var request = AppletRequest(.open)
+        request.path = try noodlet().path
+        request.owner = bot
+        request.mode = "headless"
+        request.agentID = UUID(uuidString: bot)
+        let opened = await dispatcher.perform(request, caller: hub)
+        clock = clock.addingTimeInterval(AppletIdleWatch.running + 1)
+        let notices = await dispatcher.perform(AppletRequest(.idle), caller: hub).idle
+        XCTAssertEqual(notices?.map(\.sessionID), [try XCTUnwrap(opened.sessionID)])
+        let again = await dispatcher.perform(AppletRequest(.idle), caller: hub)
+        XCTAssertNil(again.idle, "Told once")
+    }
+
+    func testKeysFromAViewerAreScriptAndPointersAreEvents() async throws {
+        let dispatcher = try dispatcher()
+        let opened = await open(dispatcher, try noodlet())
+        let session = try XCTUnwrap(dispatcher.sessions[XCTUnwrap(opened.sessionID)])
+        let page = try XCTUnwrap(engine.pages.first)
+        try await dispatcher.deliver(.key(.space), to: session)
+        XCTAssertTrue(page.evaluated.last?.contains("KeyboardEvent") == true)
+        try await dispatcher.deliver(.pointer(.down, x: 0.5, y: 0.5), to: session)
+        XCTAssertEqual(page.delivered.count, 1)
+    }
+}

@@ -1,0 +1,162 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+import Foundation
+import NoodletWeb
+
+/// One run of a noodlet: its page in the host's engine, its log, and whose it is.
+@MainActor public final class NoodletSession {
+    public let id = UUID(), package: NoodletPackage, owner: String, log: AppletLog, dataRoot: URL
+    var lock: InstanceLock?
+    public internal(set) var state = "starting"
+    public internal(set) var mode: String
+    /// Read from every file off the main thread, so a big noodlet comes up at once.
+    let revision: Task<String, Never>
+    public internal(set) var failure: String?
+    let createdAt = Date()
+    public let testClock: Bool
+    public var isActive: Bool { ["starting", "running"].contains(state) }
+    /// A test session's data is fixed when it starts.
+    var isTest: Bool { dataRoot.lastPathComponent == "Testing" }
+    public let size: CGSize
+    public internal(set) var page: (any NoodletEnginePage)?
+    var recording: (any NoodletRecording)? { didSet { updateWatched() } }
+    /// The live view, and while one is watched bots cannot drive this session.
+    var liveView: (any NoodletLiveView)? { didSet { updateWatched() } }
+    /// Where the page's sound goes while a recording listens, and when it was heard.
+    var soundSink: (([Int16], Double) -> Void)?
+    /// Set when Noodle opened it from a conversation, which its annotations go to.
+    public var annotation: AppletAnnotation?
+
+    init(package: NoodletPackage, owner: String, mode: String, size: CGSize, root: URL,
+         testClock: Bool = false, revision: @escaping @Sendable (NoodletPackage) -> String = { $0.revision }) throws {
+        self.package = package
+        self.owner = owner
+        self.mode = mode
+        self.testClock = testClock
+        self.size = size
+        self.revision = Task.detached { revision(package) }
+        dataRoot = try Self.dataRoot(of: package, test: mode == "headless", root: root)
+        log = AppletLog(url: root.appendingPathComponent("Logs/\(id.uuidString).jsonl"))
+        lock = try InstanceLock(location: package.url, directory: root.appendingPathComponent("Locks"))
+    }
+
+    /// Where a noodlet keeps its data: its test runs apart from everything else.
+    public static func dataRoot(of package: NoodletPackage, test: Bool, root: URL) throws -> URL {
+        let url = root.appendingPathComponent("Data/\(package.key)/\(test ? "Testing" : "User")")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    /// Where the engine keeps the page's web storage, apart for test runs as its data is.
+    static func websiteData(of package: NoodletPackage, test: Bool, root: URL) -> URL {
+        root.appendingPathComponent("Website/\(package.key)/\(test ? "Testing" : "User")")
+    }
+
+    private func updateWatched() {
+        page?.watched = recording != nil || liveView?.isWatched == true
+    }
+
+    func watchingChanged() { updateWatched() }
+
+    /// What the noodlet shows, with its latest changes drawn, `width` pixels wide or at its own size.
+    func picture(width: Int? = nil) async throws -> NoodletPicture {
+        guard state == "running" else {
+            throw AppletError("Session \(id) (\(mode)) is \(state).", code: "session-not-running")
+        }
+        guard let page else { throw AppletError("The \(AppletFormat.noun) has no running view.") }
+        return try await page.picture(width: width)
+    }
+
+    func evaluate(_ source: String) async throws -> String {
+        guard let page else { throw AppletError("No runner is attached.") }
+        return try await page.evaluate(source)
+    }
+
+    /// How a recording films this noodlet frame by frame on a clock of its own. A test clock
+    /// belongs to step, so a noodlet on one is recorded as it runs.
+    func film() -> NoodletFilm? {
+        guard !testClock else {
+            log.append("recording", "Recording in real time: the \(AppletFormat.noun) runs on a test clock.")
+            return nil
+        }
+        return NoodletFilm(
+            begin: { [weak self] framesPerSecond in
+                guard let self, self.page != nil else { return false }
+                do {
+                    _ = try await self.evaluate("return await window.__noodletAnimation.film.begin(\(framesPerSecond))")
+                    self.log.append("recording", "Filming frame by frame on the \(AppletFormat.noun)'s own clock.")
+                    return true
+                } catch {
+                    self.log.append("recording", "Recording in real time: \(error.localizedDescription)")
+                    return false
+                }
+            },
+            advance: { [weak self] in
+                guard let self else { throw AppletError("Session ended.") }
+                _ = try await self.evaluate("return await window.__noodletAnimation.film.frame()")
+            },
+            end: { [weak self] in
+                guard let self else { return }
+                do { _ = try await self.evaluate("return window.__noodletAnimation.film.end()") } catch {
+                    self.log.append("recording", "The \(AppletFormat.noun) may not have its own clock back: \(error.localizedDescription)")
+                }
+            })
+    }
+
+    /// Hands the noodlet's sound to the recording. A noodlet that cannot be heard still records a
+    /// video; the log says why it has no sound. Its mute stays: the engine still renders what a muted
+    /// page plays, so a recording hears it while nobody else does.
+    func listen(_ recording: any NoodletRecording) async {
+        soundSink = { [weak recording] samples, at in recording?.appendAudio(samples, at: at) }
+        do { _ = try await evaluate("return window.__noodletSound?.start() ?? false") } catch {
+            log.append("recording", "Recording without sound: \(error.localizedDescription)")
+        }
+    }
+
+    /// Returns once the page has handed over everything it played.
+    func stopListening() async {
+        defer { soundSink = nil }
+        do { _ = try await evaluate("return await window.__noodletSound?.stop() ?? false") } catch {
+            log.append("recording", "The end of the sound may be missing: \(error.localizedDescription)")
+        }
+    }
+
+    func stop() {
+        recording?.cancel()
+        recording = nil
+        page?.stop()
+        page = nil
+        liveView?.stop()
+        liveView = nil
+        lock = nil
+        state = "stopped"
+        log.append("lifecycle", "Stopped.")
+    }
+}
+
+/// How a recording takes over a page's clock: `begin` with the film's frames a second, whether it
+/// could; `advance` by one frame; `end` gives the page its own clock back.
+public struct NoodletFilm {
+    public var begin: @MainActor (Int32) async -> Bool
+    public var advance: @MainActor () async throws -> Void
+    public var end: @MainActor () async -> Void
+}
+
+/// A recording of a session as a host writes it, as an MP4 with the page's sound.
+@MainActor public protocol NoodletRecording: AnyObject {
+    var url: URL { get }
+    /// Starts filming, taking each frame with `picture`, for at most `duration` seconds.
+    func start(picture: @escaping @MainActor () async throws -> NoodletPicture, duration: Double)
+    /// Interleaved stereo samples the page played, and when it played them.
+    func appendAudio(_ samples: [Int16], at: Double)
+    func finish() async throws
+    func cancel()
+}
+
+/// A live view of a session a host shows to people watching it from their devices.
+@MainActor public protocol NoodletLiveView: AnyObject {
+    var isWatched: Bool { get }
+    func attach(_ socket: SurfaceSocket)
+    func stop()
+}

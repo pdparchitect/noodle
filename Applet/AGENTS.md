@@ -20,3 +20,31 @@ any other goes under `#if NOODLE_DEV_HOOKS`.
 
 README.md is for people using Applet; do not document code in it. Follow the
 `no-code-docs` skill.
+
+## Hosts
+
+Noodlets run on two hosts: Noodle Applet on a Mac, and `nappletd` on a server, which lives in
+`Server/Applet`. What both need is shared in `Protocol`, which builds on Linux too: `NoodletFormat`
+(manifest, paths, archive), `NoodletWeb` (what a page is given and allowed in any web engine: its package's
+site, its bridge and scripts, navigation, network) and `AppletService` (packages, links, logs, locks, data,
+secrets, idle sessions, the bots' ownership rule and the dispatcher). Each host adds only its engine (Apple's
+WebKit in `NoodletRuntime`, WPE WebKit in nappletd), where it keeps noodlets and secrets, how its socket checks
+its caller, and its live view and recorder.
+
+The sharing is staged, because the Mac's app changes only when someone can check it there.
+
+1. Done. The self-contained pieces moved into `AppletService` and `NoodletWeb`, with their tests, and the Mac
+   uses them: `NoodletPackage`, `NoodletRegistry`, `AppletLog`, `InstanceLock`, `AppletDataStore`,
+   `AppletSecrets`, `AppletIdleWatch`, `BotFolder`'s ownership rule, the page's site, bridge, scripts,
+   navigation rules and network.
+2. Now. `AppletDispatcher` answers every request on a host's engine and library; nappletd uses it. The Mac's
+   `AppletRuntime` still answers with its own copy of that logic.
+3. Later, once a Mac can be checked by hand. Make the Mac's `WebRunner` a `NoodletEnginePage`, its
+   `AppletLibrary` a `NoodletLibrary`, its recorder a `NoodletRecording` and its streamer a `NoodletLiveView`,
+   and fold `AppletRuntime` onto `AppletDispatcher`, adding what only the Mac needs (windows, embedded apps,
+   annotations) as hooks of the dispatcher.
+
+Until stage 3 there are two dispatchers. A change to how a request is answered, such as a new operation, an
+ownership rule or a session rule, goes into both in the same change. Where that isn't possible yet, say so in a
+comment beside each. When stage 3 lands, delete this plan and the two-dispatcher rule, along with the sentence
+pointing here from the root `AGENTS.md`, and keep only what still holds.

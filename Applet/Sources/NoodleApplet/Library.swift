@@ -38,13 +38,7 @@ struct LibraryEntry: Identifiable, Equatable {
   }
 }
 
-/// Where Noodle or Noodle Hub keeps its bots, each bot's own work in `<bot id>/workspace`.
-/// Applet uses the noodlets bots make there where they are.
-struct BotFolder: Equatable {
-  let url: URL
-  /// Noodle Hub's bots, whose noodlets are listed under Hub, apart from this Mac's own.
-  let isHub: Bool
-
+extension BotFolder {
   /// Noodle's and Noodle Hub's, in their own containers, for this environment.
   static var system: [BotFolder] {
     // Applet is sandboxed too, so its own home is its container, not the user's.
@@ -234,15 +228,7 @@ struct HubPerson: Hashable, Identifiable, Decodable {
   /// Whether `url` is in the workspace of one of Noodle Hub's bots.
   func isHub(_ url: URL) -> Bool { bot(holding: url)?.folder.isHub == true }
   private func bot(holding url: URL) -> (folder: BotFolder, owner: String)? {
-    let parts = Self.canonical(url).pathComponents
-    for folder in botFolders {
-      let base = Self.canonical(folder.url).pathComponents
-      guard parts.count > base.count + 2, Array(parts.prefix(base.count)) == base,
-        parts[base.count + 1] == "workspace"
-      else { continue }
-      return (folder, parts[base.count])
-    }
-    return nil
+    BotFolder.bot(holding: url, in: botFolders)
   }
   nonisolated private static func canonical(_ url: URL) -> URL {
     url.resolvingSymlinksInPath().standardizedFileURL
