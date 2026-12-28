@@ -13,7 +13,7 @@ import SwiftUI
     static let displaysSettings = URL(string: "x-apple.systempreferences:com.apple.Displays-Settings.extension")!
     let window: NSWindow
     var changed: (() -> Void)?
-    private var saved: WindowState?
+    private var saved: NoodletWindowState?
     private var stage: NoodletStage?
     private var observer: NSObjectProtocol?
 
@@ -38,7 +38,7 @@ import SwiftUI
     }
 
     func lift(onto screen: NSScreen) {
-        saved = WindowState(window)
+        saved = NoodletWindowState(window)
         if !window.styleMask.contains(.resizable) || window.contentMinSize == window.contentMaxSize, let content = window.contentView {
             let size = window.contentRect(forFrameRect: window.frame).size
             keepingFocus {

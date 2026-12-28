@@ -6,7 +6,7 @@ import AppletCore
 import SwiftUI
 
 /// What a manifest made of a window, kept while the window is something else for a time.
-@MainActor struct WindowState {
+@MainActor struct NoodletWindowState {
   let frame: CGRect
   private let styleMask: NSWindow.StyleMask
   private let minSize: CGSize
@@ -40,7 +40,7 @@ import SwiftUI
   private let frameName: String?
   var changed: ((Bool) -> Void)?
   private struct Saved {
-    let state: WindowState
+    let state: NoodletWindowState
     let titleVisibility: NSWindow.TitleVisibility
     let transparent: Bool
     let buttons: [(NSButton, Bool)]
@@ -65,7 +65,7 @@ import SwiftUI
     let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
       .compactMap { window.standardWindowButton($0) }.map { ($0, $0.isHidden) }
     saved = Saved(
-      state: WindowState(window), titleVisibility: window.titleVisibility,
+      state: NoodletWindowState(window), titleVisibility: window.titleVisibility,
       transparent: window.titlebarAppearsTransparent, buttons: buttons, autosave: window.frameAutosaveName)
     // The mini window's moves are not where the noodlet next opens.
     window.setFrameAutosaveName("")
