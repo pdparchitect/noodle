@@ -45,7 +45,7 @@ jobs:
             libfreetype-dev libfontconfig-dev libwoff-dev libavif-dev libjxl-dev liblcms2-dev libhyphen-dev \
             libdrm-dev libgbm-dev libegl-dev libgles-dev libudev-dev libseccomp-dev libmanette-0.2-dev libsystemd-dev \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev libgstreamer-gl1.0-0 \
-            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad glib-networking \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-gl glib-networking \
             bubblewrap xdg-dbus-proxy
 
       - uses: actions/checkout@v6

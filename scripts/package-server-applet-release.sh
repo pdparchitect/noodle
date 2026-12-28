@@ -43,7 +43,10 @@ build=(swift build -c release --package-path "$root/Server/Applet" --scratch-pat
 PKG_CONFIG_PATH="$pkgconfig" "${build[@]}"
 applet="$stage/nappletd"
 mkdir -p "$applet"
-install -m 755 "$(PKG_CONFIG_PATH="$pkgconfig" "${build[@]}" --show-bin-path)/nappletd" "$applet/nappletd"
+applet_bin="$(PKG_CONFIG_PATH="$pkgconfig" "${build[@]}" --show-bin-path)"
+install -m 755 "$applet_bin/nappletd" "$applet/nappletd"
+# What it reads beside itself, as SwiftPM leaves each module's resources: the scripts every page is given.
+cp -R "$applet_bin"/*.bundle "$applet/"
 # The WebKit, without what only building against it needs.
 cp -R "$webkit" "$applet/webkit"
 rm -rf "$applet/webkit/include" "$applet/webkit/lib/pkgconfig" "$applet/webkit/share"

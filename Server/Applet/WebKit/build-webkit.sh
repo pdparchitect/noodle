@@ -49,7 +49,7 @@ plugins=/usr/lib/$triplet/gstreamer-1.0
 mkdir -p "$out/lib/gstreamer-1.0" "$out/libexec" "$out/lib/gio/modules"
 for plugin in coreelements app audioconvert audioresample audiomixer playback typefindfunctions videoconvertscale volume \
     ogg opus vorbis theora rawparse pbtypes subparse isomp4 matroska vpx wavparse audioparsers autodetect flac mpg123 \
-    id3demux apetag debugutilsbad videoparsersbad dav1d opengl; do
+    id3demux apetag debugutilsbad videoparsersbad opengl; do
     install -m 644 "$plugins/libgst$plugin.so" "$out/lib/gstreamer-1.0/"
 done
 install -m 755 "/usr/lib/$triplet/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner" "$out/libexec/"
@@ -63,7 +63,8 @@ programs=("$out"/lib/libWPEWebKit-2.0.so.* "$out"/lib/wpe-webkit-2.0/WPE*Process
     "$out"/lib/gstreamer-1.0/*.so "$out"/lib/gio/modules/*.so "$out/libexec/gst-plugin-scanner")
 BUNDLE_SEARCH=$out/lib BUNDLE_OWN=$out BUNDLE_SYSTEM='^lib(EGL|GL|GLX|GLESv2|GLdispatch|OpenGL|gbm|drm|glapi|vulkan)[._]' \
     bundle_libraries "$out/lib" "$out/licenses" "$work/source-packages.txt" "${programs[@]}"
-for package in gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad libgstreamer1.0-0 glib-networking; do
+for package in gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-gl libgstreamer1.0-0 \
+    glib-networking; do
     cp -L "/usr/share/doc/$package/copyright" "$out/licenses/$package.txt"
     dpkg-query -W -f='${source:Package}=${source:Version}\n' "$package" >> "$work/source-packages.txt"
 done

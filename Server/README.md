@@ -616,7 +616,8 @@ It brings the web engine noodlets run in. These steps are for Ubuntu 24.04; else
 same packages. Install the few things it uses from the system:
 
 ```
-sudo apt install curl libcurl4t64 bzip2 bubblewrap libegl1 libgbm1 fonts-dejavu-core
+sudo apt install curl libcurl4t64 bzip2 bubblewrap libegl1 libgl1 libgles2 libegl-mesa0 \
+  libgl1-mesa-dri libgbm1 fonts-dejavu-core fontconfig-config
 ```
 
 Give it an account of its own and put it in place. It works only from `/usr/local/lib/nappletd`:
