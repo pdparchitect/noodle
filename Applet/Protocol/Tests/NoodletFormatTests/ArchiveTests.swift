@@ -33,6 +33,28 @@ final class ArchiveTests: XCTestCase {
         XCTAssertThrowsError(try NoodletArchive.extract(archive, to: out))
     }
 
+    /// A Mac's Hub sends what apps already on people's devices open; a device opens that and a Linux server's alike.
+    func testADeviceOpensEveryFormatAndAMacSendsTheOneOlderAppsOpen() throws {
+        let work = try folder(), archive = work.appendingPathComponent("a"), out = work.appendingPathComponent("Out.noodlet")
+        let page = Data("<h1>Hello</h1>".utf8) + Data((0..<200_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        for format in NoodletArchive.Format.allCases {
+            for (index, page) in [page, Data()].enumerated() {
+                try NoodletArchive.write(entries: [("index.html", page)], to: archive, as: format)
+                XCTAssertEqual(NoodletArchive.Format.of(try Data(contentsOf: archive)), format)
+                try NoodletArchive.extract(archive, to: out)
+                XCTAssertEqual(try Data(contentsOf: out.appendingPathComponent("index.html")), page, "\(format) \(index)")
+            }
+            // Cut short, neither opens.
+            try NoodletArchive.write(entries: [("index.html", page)], to: archive, as: format)
+            try Data(contentsOf: archive).dropLast(100).write(to: archive)
+            XCTAssertThrowsError(try NoodletArchive.extract(archive, to: out), "\(format)")
+        }
+        try NoodletArchive.write(entries: [("index.html", page)], to: archive)
+        #if canImport(Compression)
+        XCTAssertEqual(try Data(contentsOf: archive).prefix(3), Data("bvx".utf8), "LZFSE, which older apps open")
+        #endif
+    }
+
     /// A noodlet travels to a device as one compressed file and comes out as the same files.
     func testFilesComeBackAsTheyWent() throws {
         let source = try folder()

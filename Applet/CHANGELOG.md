@@ -15,10 +15,6 @@
 - A noodlet with its own row of tabs or buttons at the top can have the window’s close, minimise and zoom buttons lowered to line up with it, as in apps with a toolbar. Bots choose this per noodlet.
 - Every noodlet has an icon, in the library, the menu bar, the Dock menu, Shortcuts and Spotlight: its symbol on a colour, or its first letter. Bots can choose the colour or include an icon of their own.
 
-### Changed
-
-- Noodlets your devices download are packed in a format Noodle Server can make too. Update Noodle on your iPhone and iPad along with Noodle Applet.
-
 ### Fixed
 
 - Stopping a noodlet that is stuck ends it. It used to keep running unseen, using a processor core and its memory until you quit Applet.
