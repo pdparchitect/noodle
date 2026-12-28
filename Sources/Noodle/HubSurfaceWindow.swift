@@ -109,12 +109,8 @@ struct HubSurfaceTarget: Hashable {
             runs[target] = run
             let content = NSHostingView(rootView: HubNoodletView(run: run).environment(store).preferredColorScheme(.dark))
             content.sizingOptions = []
-            let place = NSHostingView(rootView: HubNoodletSwitch(run: run))
-            place.appearance = NSAppearance(named: .darkAqua)
-            // It sits in the transparent title bar, whose safe area would push it below the header line.
-            place.safeAreaRegions = []
             panel.contentView = AnnotationPreviewFrame(content: content, filename: target.title, kindLabel: "Noodlet",
-                closeHint: "Close Noodlet (⌘W)", closeLabel: "Close Noodlet", accessory: place)
+                closeHint: "Close Noodlet (⌘W)", closeLabel: "Close Noodlet", accessory: HubNoodletSwitch(run: run))
         } else {
             let signIn = target.browser
                 ? HubBrowserSignIn(target: target, mirror: store.hubMirror(forConversation: target.conversationID)) : nil
@@ -306,27 +302,31 @@ struct HubSurfaceWindow: View {
     private(set) var failure: String?
     /// Where the person asked for it from its card's menu, until it is readied.
     private var requested: NoodletManifest.Placement?
-    @ObservationIgnored private let places = NoodletPlaces()
+    @ObservationIgnored private let places: NoodletPlaces
 
-    init(target: HubSurfaceTarget, requested: NoodletManifest.Placement? = nil) {
+    init(target: HubSurfaceTarget, requested: NoodletManifest.Placement? = nil, places: NoodletPlaces = NoodletPlaces()) {
         self.target = target
         self.requested = requested
+        self.places = places
     }
 
     func ready(from mirror: HubMirror?) async {
         guard let mirror else { return failure = "Join that Noodle Hub again to open this." }
         do {
-            let session = try await mirror.openNoodlet(attachment: target.attachmentID, in: target.conversationID)
-            let noodlet = await session.noodlet
-            let manifest = try JSONDecoder().decode(NoodletManifest.self, from: noodlet.manifest)
-            readied = (session, noodlet, manifest)
-            if let requested { places.choose(requested, for: noodlet.noodletID) }
-            place = manifest.placement(chosen: places.chosen(noodlet.noodletID))
+            try await use(mirror.openNoodlet(attachment: target.attachmentID, in: target.conversationID))
         } catch let error as LinkError where error.message == LinkProtocol.unknownRequest {
             place = .hub
         } catch {
             failure = error.localizedDescription
         }
+    }
+
+    func use(_ session: LinkNoodletSession) async throws {
+        let noodlet = await session.noodlet
+        let manifest = try JSONDecoder().decode(NoodletManifest.self, from: noodlet.manifest)
+        readied = (session, noodlet, manifest)
+        if let requested { places.choose(requested, for: noodlet.noodletID) }
+        place = manifest.placement(chosen: places.chosen(noodlet.noodletID))
     }
 
     /// The other place it can run, if any.
@@ -343,17 +343,30 @@ struct HubSurfaceWindow: View {
     }
 }
 
-/// Switches a panel's noodlet between this Mac and the Hub.
-struct HubNoodletSwitch: View {
-    let run: HubNoodletRun
+/// This Mac | Hub, in a noodlet's header, when it can run on either.
+final class HubNoodletSwitch: PreviewHeaderSwitch {
+    private let run: HubNoodletRun
 
-    var body: some View {
-        if let other = run.otherPlace {
-            // Grey, as everything in a preview's header is.
-            Button(other == .hub ? "Run on Hub" : "Run on This Mac") { run.choose(other) }
-                .buttonStyle(.plain).foregroundStyle(.secondary).font(.system(size: 11, weight: .medium))
+    init(run: HubNoodletRun) {
+        self.run = run
+        super.init(labels: ["This Mac", "Hub"], selected: -1)
+        setAccessibilityLabel("Run on")
+        follow()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    /// Shows where it runs, also when that is chosen from its card's menu.
+    private func follow() {
+        withObservationTracking {
+            isHidden = run.otherPlace == nil
+            selectedSegment = run.place == .hub ? 1 : 0
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.follow() }
         }
     }
+
+    override func choose(_ segment: Int) { run.choose(segment == 1 ? .hub : .device) }
 }
 
 struct HubNoodletView: View {
