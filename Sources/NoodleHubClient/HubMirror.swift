@@ -101,7 +101,8 @@ import Observation
     public private(set) var computers: [LinkComputer] = []
     /// This Mac's user's browsers on the Hub, as last listed.
     public private(set) var browsers: [LinkBrowser] = []
-    private var keptComputers = HubKept(), keptBrowsers = HubKept()
+    private var keptComputers = HubKept()
+    private var keptBrowsers = HubKept()
     /// Counts the Hub saying its users changed, which it tells admins only, so their list can follow.
     public private(set) var usersChanges = 0
     /// Counts files come down from the Hub, so a view that asked `isOnHubOnly` asks again: the disk tells nobody.

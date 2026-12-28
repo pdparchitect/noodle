@@ -232,7 +232,8 @@ private extension Spaces {
     var connections: [LinkConnection] = []
     var computers: [LinkComputer] = []
     var browsers: [LinkBrowser] = []
-    var keptComputers = HubKept(), keptBrowsers = HubKept()
+    var keptComputers = HubKept()
+    var keptBrowsers = HubKept()
     /// Counts the Hub saying its users changed, which it tells admins only, so their Users screen can follow.
     private(set) var usersChanges = 0
     /// Conversations where a chat effect may wait on the Hub: it said so, or this phone was away when it might have.
