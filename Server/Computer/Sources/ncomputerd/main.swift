@@ -5,6 +5,7 @@ import ComputerBridge
 import Foundation
 import Glibc
 import NComputerKit
+import SurfaceEncoding
 
 let usage = """
 USAGE: ncomputerd [--config <file>] [--client <account> ...]
@@ -87,7 +88,7 @@ do {
         return try LinuxComputers(data: options.data, windows: QEMUWindows(data: options.data, screens: screens),
                                   macOS: QEMUMacOS(data: options.data, screens: screens),
                                   containers: CloudHypervisorContainers(data: options.data, runtime: machines, networking: networking),
-                                  openH264: OpenH264(data: options.data, allowed: options.openH264))
+                                  openH264: OpenH264(data: options.data, allowed: options.openH264, service: "ncomputerd"))
     }
 } catch {
     fail("cannot keep computers in \(options.data.path): \(error.localizedDescription)")

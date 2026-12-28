@@ -47,7 +47,7 @@ class HeaderTests(unittest.TestCase):
 
     def test_other_peoples_code_and_other_kinds_of_file_are_left_out(self):
         for path in ('Sources/StableDiffusion/New.swift', 'Sources/CPictures/stb/stb_image_write.h',
-                     'Server/Computer/Sources/CSurfaceEncoding/openh264/wels/codec_ver.h', 'README.md', 'scripts/a.py'):
+                     'Shared/SurfaceEncoding/Sources/CSurfaceEncoding/openh264/wels/codec_ver.h', 'README.md', 'scripts/a.py'):
             self.assertFalse(headers.covers(path), path)
         for path in ('Sources/CPictures/CPictures.c', 'Windows/Sources/CLiveVideo/LiveVideo.cpp', 'Applet/A.js'):
             self.assertTrue(headers.covers(path), path)

@@ -1,18 +1,17 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-import ComputerBridge
-import ComputerContainers
 import Foundation
 import SurfaceWire
 
-/// A computer's live views, as Noodle Computer's `SurfaceStreamer` serves them on the Mac: while anyone watches, it
+/// A surface's live views, a computer's or a noodlet's, as Noodle Computer's `SurfaceStreamer` serves them on the Mac:
+/// while anyone watches, it
 /// takes the picture on a steady beat, encodes each new one once and pushes it to every viewer. A viewer that joins
 /// or asks gets a key frame; one that falls behind misses frames and picks up again at the next key frame. What
 /// viewers do comes back on their sockets and reaches the computer in order. Once the picture settles it is looked
 /// at only a few times a second, until it changes or a viewer does something. The picture says whether it changed,
 /// so an unchanged one is not encoded at all.
-@MainActor final class DesktopStreamer {
+@MainActor public final class SurfaceStreamer {
     private struct Viewer {
         let socket: SurfaceSocket
         /// Skipping frames until a key frame, as a new viewer and one that fell behind do.
@@ -23,16 +22,16 @@ import SurfaceWire
 
     /// Frames a viewer may have queued before it counts as behind.
     static let behind = 3
-    nonisolated static let fps = 30
-    /// What a desktop's picture takes, until a viewer's link says less.
-    nonisolated static let bitRate = 6_000_000
+    public nonisolated static let fps = 30
+    /// What a picture takes, until a viewer's link says less.
+    public nonisolated static let bitRate = 6_000_000
     /// How often a settled picture is looked at, and how long full pace lasts after a viewer acts.
     private static let settledInterval = Duration.milliseconds(100)
     private static let busyAfterAction = Duration.seconds(1)
 
-    private let capture: @MainActor () async throws -> DesktopSurfaceConnection.Frame?
+    private let capture: @MainActor () async throws -> SurfaceFrame?
     /// A picture's size in points, which viewers give their input in.
-    private let points: (DesktopSurfaceConnection.Frame) -> (Double, Double)
+    private let points: (SurfaceFrame) -> (Double, Double)
     private let apply: @MainActor (SurfaceInput) async throws -> Void
     private var viewers: [ObjectIdentifier: Viewer] = [:]
     private var loop: Task<Void, Never>?
@@ -42,24 +41,20 @@ import SurfaceWire
     private let began = ContinuousClock.now
     private let encoding = EncoderQueue()
 
-    init(capture: @escaping @MainActor () async throws -> DesktopSurfaceConnection.Frame?,
-         points: @escaping (DesktopSurfaceConnection.Frame) -> (Double, Double) = { (Double($0.width), Double($0.height)) },
-         apply: @escaping @MainActor (SurfaceInput) async throws -> Void) {
+    /// `capture` takes the picture, `apply` does what a viewer did.
+    public init(capture: @escaping @MainActor () async throws -> SurfaceFrame?,
+                points: @escaping (SurfaceFrame) -> (Double, Double) = { (Double($0.width), Double($0.height)) },
+                apply: @escaping @MainActor (SurfaceInput) async throws -> Void) {
         self.capture = capture
         self.points = points
         self.apply = apply
     }
 
-    /// A Desktop's, from its surface.
-    convenience init(surface: DesktopSurfaceConnection) {
-        self.init(capture: { try await surface.frame() }, apply: { try await surface.send($0) })
-    }
-
-    /// Someone is watching, which keeps bots off the desktop until they leave.
-    var isWatched: Bool { !viewers.isEmpty }
+    /// Someone is watching, which keeps bots off the surface until they leave.
+    public var isWatched: Bool { !viewers.isEmpty }
 
     /// Starts pushing video to `socket` and taking its viewer's controls, until either side closes it.
-    func attach(_ socket: SurfaceSocket) {
+    public func attach(_ socket: SurfaceSocket) {
         let id = ObjectIdentifier(socket)
         viewers[id] = Viewer(socket: socket)
         wantsKeyFrame = true
@@ -74,7 +69,7 @@ import SurfaceWire
         }
     }
 
-    func stop() {
+    public func stop() {
         loop?.cancel()
         loop = nil
         viewers.values.forEach { $0.socket.close() }
@@ -121,7 +116,7 @@ import SurfaceWire
         }
     }
 
-    /// Reads the desktop and sends what changed; whether anything did.
+    /// Reads the picture and sends what changed; whether anything did.
     private func step() async -> Bool {
         guard let frame = (try? await capture()) ?? nil else { return false }
         let keyFrame = wantsKeyFrame
@@ -155,20 +150,20 @@ import SurfaceWire
 }
 
 /// openh264 on a queue of its own, so encoding a picture never holds the main thread, and made again when the
-/// desktop's size changes. Nothing touches the encoder except on that queue.
+/// picture's size changes. Nothing touches the encoder except on that queue.
 private final class EncoderQueue: @unchecked Sendable {
     private var encoder: H264Encoder?
-    private var bitRate = DesktopStreamer.bitRate
-    private let queue = DispatchQueue(label: "ncomputerd.surface-encoder", qos: .userInteractive)
+    private var bitRate = SurfaceStreamer.bitRate
+    private let queue = DispatchQueue(label: "surface-encoder", qos: .userInteractive)
 
-    func encode(_ frame: DesktopSurfaceConnection.Frame, keyFrame: Bool, at time: Double, rate: Int) async -> H264Frame? {
+    func encode(_ frame: SurfaceFrame, keyFrame: Bool, at time: Double, rate: Int) async -> H264Frame? {
         await withCheckedContinuation { done in
             queue.async { [self] in
                 // H.264 takes even sizes: an odd last row or column is left out.
                 let width = frame.width & ~1, height = frame.height & ~1
                 var fresh = false
                 if encoder?.width != width || encoder?.height != height {
-                    encoder = try? H264Encoder(width: width, height: height, fps: DesktopStreamer.fps, bitRate: rate)
+                    encoder = try? H264Encoder(width: width, height: height, fps: SurfaceStreamer.fps, bitRate: rate)
                     bitRate = rate
                     fresh = true
                 }

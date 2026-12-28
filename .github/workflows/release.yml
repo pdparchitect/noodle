@@ -448,8 +448,8 @@ jobs:
   test-server-linux:
     needs: [versions]
     if: contains(fromJSON(needs.versions.outputs.suites), 'server-linux')
-    # Noodle Server on Linux and what it builds on: the wire, NoodleCore and NoodleToolConnections, and the computer packages
-    # ncomputerd shares with Noodle Computer, with the tests that run there.
+    # Noodle Server on Linux and what it builds on: the wire, NoodleCore and NoodleToolConnections, the computer packages
+    # ncomputerd shares with Noodle Computer, live views' encoding and Applet's protocol, with the tests that run there.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # The toolchain image Noodle Push builds with.
@@ -477,14 +477,18 @@ jobs:
         run: swift test --package-path Computer/Core --scratch-path .build/linux-computer-core --force-resolved-versions
       - name: Test Linux computers' images and disks, which ncomputerd shares with Noodle Computer, on Linux
         run: swift test --package-path Computer/Containers --scratch-path .build/linux-computer-containers --force-resolved-versions
-      - name: Fetch Cisco's OpenH264 as ncomputerd does, with the checksum it pins, for its encoding test
+      - name: Fetch Cisco's OpenH264 as the services do, with the checksum they pin, for the encoding tests
         run: |
           case "$(uname -m)" in aarch64) build=linux-arm64 ;; x86_64) build=linux64 ;; esac
-          url="$(grep -o "https://ciscobinary.openh264.org/libopenh264-[0-9.]*-$build\.[0-9]*\.so\.bz2" Server/Computer/Sources/NComputerKit/SurfaceEncoding.swift)"
-          sum="$(grep -A1 -F "$url" Server/Computer/Sources/NComputerKit/SurfaceEncoding.swift | grep -o '[0-9a-f]\{64\}')"
+          url="$(grep -o "https://ciscobinary.openh264.org/libopenh264-[0-9.]*-$build\.[0-9]*\.so\.bz2" Shared/SurfaceEncoding/Sources/SurfaceEncoding/Encoding.swift)"
+          sum="$(grep -A1 -F "$url" Shared/SurfaceEncoding/Sources/SurfaceEncoding/Encoding.swift | grep -o '[0-9a-f]\{64\}')"
           curl -fsSL "$url" | bzip2 -dc > "$RUNNER_TEMP/libopenh264.so"
           echo "$sum  $RUNNER_TEMP/libopenh264.so" | sha256sum -c
-          echo "NCOMPUTERD_OPENH264=$RUNNER_TEMP/libopenh264.so" >> "$GITHUB_ENV"
+          echo "OPENH264=$RUNNER_TEMP/libopenh264.so" >> "$GITHUB_ENV"
+      - name: Test live views' encoding on Linux, which ncomputerd and nappletd share
+        run: swift test --package-path Shared/SurfaceEncoding --scratch-path .build/linux-surface-encoding --force-resolved-versions
+      - name: Test Applet's connection and the noodlet service nappletd and noodled share, on Linux
+        run: swift test --package-path Applet/Protocol --scratch-path .build/linux-applet-protocol --force-resolved-versions
       - name: Test ncomputerd, Noodle Server Computer on Linux
         run: swift test --package-path Server/Computer --scratch-path .build/linux-computer-linux --force-resolved-versions
       - name: Test Noodle Server

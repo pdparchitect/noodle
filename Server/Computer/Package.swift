@@ -22,6 +22,7 @@ let package = Package(
         .package(path: "../../Shared/TrustedFiles"),
         // What the command lines print for scripts with --json, as every Noodle command line does.
         .package(path: "../../Shared/CommandOutput"),
+        .package(path: "../../Shared/SurfaceEncoding"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.86.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0" ..< "5.0.0"),
         .package(url: "https://github.com/jpsim/Yams.git", from: "5.1.0"),
@@ -31,15 +32,12 @@ let package = Package(
     targets: [
         /// What Swift cannot call itself, as prctl.
         .target(name: "CNComputer"),
-        /// H.264 for live views and JPEG for previews. H.264 is Cisco's openh264, loaded at run time once ncomputerd
-        /// has downloaded it (OpenH264), with its headers kept here; JPEG is libjpeg-turbo, as the system installs it:
-        /// libjpeg-turbo or libturbojpeg0-dev.
-        .target(name: "CSurfaceEncoding", cSettings: [.headerSearchPath("openh264")],
-                linkerSettings: [.linkedLibrary("dl"), .linkedLibrary("turbojpeg")]),
         .target(name: "NComputerKit", dependencies: [
             .product(name: "Yams", package: "Yams"),
             .product(name: "TrustedFiles", package: "TrustedFiles"),
-            "CNComputer", "CSurfaceEncoding",
+            "CNComputer",
+            // H.264 for live views and JPEG for previews, as nappletd encodes noodlets.
+            .product(name: "SurfaceEncoding", package: "SurfaceEncoding"),
             .product(name: "ComputerCore", package: "Core"),
             .product(name: "ComputerService", package: "Core"),
             .product(name: "ComputerBridge", package: "Bridge"),
@@ -51,7 +49,9 @@ let package = Package(
             .product(name: "Crypto", package: "swift-crypto"),
             .product(name: "NIOCore", package: "swift-nio"),
         ]),
-        .executableTarget(name: "ncomputerd", dependencies: ["NComputerKit", .product(name: "ComputerBridge", package: "Bridge")]),
+        .executableTarget(name: "ncomputerd", dependencies: [
+            "NComputerKit", .product(name: "ComputerBridge", package: "Bridge"), .product(name: "SurfaceEncoding", package: "SurfaceEncoding"),
+        ]),
         .executableTarget(name: "ncomputer", dependencies: [
             "NComputerKit", .product(name: "ComputerBridge", package: "Bridge"), .product(name: "ComputerTool", package: "Bridge"),
             .product(name: "NoodleExternalTools", package: "ExternalTools"),

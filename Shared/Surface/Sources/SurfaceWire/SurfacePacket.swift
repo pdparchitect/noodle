@@ -101,3 +101,16 @@ private extension Data {
     mutating func append(_ value: UInt64) { Swift.withUnsafeBytes(of: value.bigEndian) { append(contentsOf: $0) } }
     mutating func append(_ value: UInt8) { append(contentsOf: [value]) }
 }
+
+/// One picture of a surface before it is encoded: `width` by `height` pixels, four bytes each in blue, green, red order
+/// and one unused, `width * 4` bytes a row, and whether anything changed since the last.
+public struct SurfaceFrame: Sendable {
+    public var width: Int
+    public var height: Int
+    public var pixels: [UInt8]
+    public var changed: Bool
+
+    public init(width: Int, height: Int, pixels: [UInt8], changed: Bool) {
+        self.width = width; self.height = height; self.pixels = pixels; self.changed = changed
+    }
+}

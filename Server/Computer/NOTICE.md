@@ -1,7 +1,7 @@
 # Third-party notices
 
 ncomputerd draws terminals' live views with the Spleen 8x16 font, built into
-`Sources/CSurfaceEncoding/Font.c` from `spleen-8x16.bdf` of Spleen 2.3.0
+`Shared/SurfaceEncoding/Sources/CSurfaceEncoding/Font.c` from `spleen-8x16.bdf` of Spleen 2.3.0
 (https://github.com/fcambus/spleen), under this licence:
 
     Copyright (c) 2018-2026, Frederic Cambus
@@ -49,7 +49,7 @@ source package, is published with every release beside the download, as
 `Runtime/build-runtime.sh` and `Firmware/build-firmware.sh`.
 
 ncomputerd encodes live views with OpenH264 Video Codec provided by Cisco Systems, Inc. It is built with
-openh264 2.7.0's headers (`Sources/CSurfaceEncoding/openh264`, from https://github.com/cisco/openh264), under
+openh264 2.7.0's headers (`Shared/SurfaceEncoding/Sources/CSurfaceEncoding/openh264`, from https://github.com/cisco/openh264), under
 this licence:
 
     Copyright (c) 2013, Cisco Systems

@@ -1,7 +1,7 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-import CSurfaceEncoding
+import SurfaceEncoding
 import ComputerContainers
 import ComputerCore
 import Foundation

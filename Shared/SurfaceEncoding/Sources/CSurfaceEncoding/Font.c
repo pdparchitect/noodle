@@ -1,4 +1,4 @@
-// Generated from Spleen 8x16 2.3.0 (BSD 2-Clause, Copyright (c) 2018-2026, Frederic Cambus): see NOTICE.md beside it.
+// Generated from Spleen 8x16 2.3.0 (BSD 2-Clause, Copyright (c) 2018-2026, Frederic Cambus): see the package's NOTICE.md.
 // Each glyph is a code point and its 16 rows, top first, the leftmost pixel in the highest bit.
 #include <stdint.h>
 

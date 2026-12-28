@@ -40,9 +40,10 @@ SUITES = {
     "terminal-windows": (["Terminal", "Shared/HubLink"], ["scripts/test-terminal-windows.ps1", "scripts/install-swift-windows.ps1",
                                                    "scripts/fetch-msquic-windows.ps1", "scripts/windows-common.ps1"]),
     # Noodle Server, on macOS and on Linux with the Hub engine and the wire it builds on there, and on Linux the
-    # computer packages ncomputerd shares with Noodle Computer.
+    # computer packages ncomputerd shares with Noodle Computer, live views' encoding and Applet's protocol.
     "server": (["Server"], []),
-    "server-linux": (["", "Shared/HubLink", "Shared/Surface", "Server", "Computer/Bridge", "Computer/Core", "Computer/Containers", "Server/Computer"], []),
+    "server-linux": (["", "Shared/HubLink", "Shared/Surface", "Shared/SurfaceEncoding", "Applet/Protocol", "Server", "Computer/Bridge",
+                      "Computer/Core", "Computer/Containers", "Server/Computer"], []),
     # Noodle Server on Windows, with the POSIX calls it makes there and the Hub link over msquic.
     "server-windows": (["", "Shared/HubLink", "Shared/Surface", "Shared/WindowsPOSIX", "Server"],
                        ["scripts/test-server-windows.ps1", "scripts/install-swift-windows.ps1", "scripts/fetch-msquic-windows.ps1",

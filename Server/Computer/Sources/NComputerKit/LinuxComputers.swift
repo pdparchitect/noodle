@@ -8,6 +8,7 @@ import ComputerService
 import Foundation
 import Glibc
 import NIOCore
+import SurfaceEncoding
 import SurfaceWire
 
 /// The computers ncomputerd keeps and serves: the administrator adds them with ncomputerctl, and clients (noodled for its
@@ -28,7 +29,7 @@ import SurfaceWire
     /// The computers running now, each with the connection its shells and transfers share.
     private var runs: [UUID: any ComputerRun] = [:]
     /// Live views of running computers: a Desktop's screen, or a terminal, by what they show, each with its computer.
-    private var streamers: [String: (computer: UUID, streamer: DesktopStreamer)] = [:]
+    private var streamers: [String: (computer: UUID, streamer: SurfaceStreamer)] = [:]
     /// Computers installing now, with what they are doing.
     private var installing: [UUID: String] = [:]
     /// Computers whose installation failed, with why.
@@ -722,7 +723,7 @@ import SurfaceWire
 
     /// What a person watching a running computer sees: its screen if it has one, else the terminal its card shows,
     /// another of the bot's, or a new one, as on the Mac. A terminal does not outlive a restart.
-    private func surface(of computer: Computer, run: any ComputerRun, owner: String, request: ComputerRequest) async throws -> DesktopStreamer {
+    private func surface(of computer: Computer, run: any ComputerRun, owner: String, request: ComputerRequest) async throws -> SurfaceStreamer {
         guard let openH264 else { throw ComputerBridgeError("This program shows no live views.") }
         try await openH264.ready()
         let id = computer.id
@@ -732,12 +733,12 @@ import SurfaceWire
                 throw ComputerBridgeError("\(computer.kind == .macOS ? "macOS's" : "Windows'") screen cannot be shown. Try again in a minute.")
             }
             return streamer("screen:\(id)", computer: id) {
-                DesktopStreamer(capture: { try await screen.capture() }, apply: { try await screen.apply($0) })
+                SurfaceStreamer(capture: { try await screen.capture() }, apply: { try await screen.apply($0) })
             }
         }
         if computer.hasDesktop {
             guard let surface = run.surface else { throw ComputerBridgeError("The desktop is still starting. Try again in a minute.") }
-            return streamer("desktop:\(id)", computer: id) { DesktopStreamer(surface: surface) }
+            return streamer("desktop:\(id)", computer: id) { SurfaceStreamer(surface: surface) }
         }
         let open = terminals.open(of: owner, on: id)
         let shown: UUID
@@ -755,7 +756,7 @@ import SurfaceWire
         let (_, terminal) = try terminals.owned(shown, by: owner, on: id, run: run)
         return streamer("terminal:\(shown)", computer: id) {
             let last = LastOutput()
-            return DesktopStreamer(capture: { [weak terminal] in
+            return SurfaceStreamer(capture: { [weak terminal] in
                 guard let shell = terminal?.shell else { return nil }
                 let output = (try? await shell.recent(16_000))?.data ?? Data()
                 var frame = TerminalPicture.draw(output)
@@ -788,7 +789,7 @@ import SurfaceWire
     /// Whether a person is watching computer `id` live, which keeps bots off it.
     private func isWatched(_ id: UUID) -> Bool { streamers.values.contains { $0.computer == id && $0.streamer.isWatched } }
 
-    private func streamer(_ key: String, computer: UUID, make: () -> DesktopStreamer) -> DesktopStreamer {
+    private func streamer(_ key: String, computer: UUID, make: () -> SurfaceStreamer) -> SurfaceStreamer {
         if let existing = streamers[key] { return existing.streamer }
         let streamer = make()
         streamers[key] = (computer, streamer)

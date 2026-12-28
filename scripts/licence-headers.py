@@ -19,7 +19,7 @@ LICENCES = {
     "": "FSL-1.1-ALv2",
 }
 THIRD_PARTY = (
-    "Server/Computer/Sources/CSurfaceEncoding/openh264",
+    "Shared/SurfaceEncoding/Sources/CSurfaceEncoding/openh264",
     "Shared/HubLink/Sources/CNoodleQUIC/msquic",
     "Sources/CPictures/stb",
     "Sources/CPictures/wuffs",

@@ -13,18 +13,8 @@ public final class DesktopSurfaceConnection: @unchecked Sendable {
     public static let port: UInt32 = 5100
     static let clipboardLimit = 1 << 20
 
-    /// A desktop's picture: BGRX, `width * 4` bytes a row.
-    public struct Frame: Sendable {
-        public var width: Int
-        public var height: Int
-        public var pixels: [UInt8]
-        /// Whether anything changed since the last frame.
-        public var changed: Bool
-
-        public init(width: Int, height: Int, pixels: [UInt8], changed: Bool) {
-            self.width = width; self.height = height; self.pixels = pixels; self.changed = changed
-        }
-    }
+    /// A desktop's picture, as every live view takes one.
+    public typealias Frame = SurfaceFrame
 
     private let dial: @Sendable () async throws -> FileHandle
     private let queue = DispatchQueue(label: "ncomputerd.desktop-surface")
