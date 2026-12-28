@@ -23,6 +23,18 @@ public struct NoodletPageSetup {
     public var testClock: Bool
     public var scripts: [String]
     public var log: AppletLog
+
+    public init(package: NoodletPackage, bridge: NoodletBridge, size: CGSize, websiteData: URL, foreground: Bool,
+                testClock: Bool, scripts: [String], log: AppletLog) {
+        self.package = package
+        self.bridge = bridge
+        self.size = size
+        self.websiteData = websiteData
+        self.foreground = foreground
+        self.testClock = testClock
+        self.scripts = scripts
+        self.log = log
+    }
 }
 
 /// A noodlet's page in a host's web engine.
@@ -60,6 +72,30 @@ public struct NoodletPicture: Sendable {
         self.height = height
         self.stride = stride
         self.pixels = pixels
+    }
+
+    /// The picture `width` pixels wide, its height in proportion, for an engine that pictures a page only at its own
+    /// size. Each pixel averages what it covers of the picture, or repeats the one it falls on when larger.
+    public func scaled(width target: Int) -> NoodletPicture {
+        let targetHeight = max(1, (height * target + width / 2) / width)
+        var output = [UInt8](repeating: 0, count: target * targetHeight * 4)
+        pixels.withUnsafeBytes { (source: UnsafeRawBufferPointer) in
+            for y in 0..<targetHeight {
+                let top = y * height / targetHeight, bottom = max(top + 1, (y + 1) * height / targetHeight)
+                for x in 0..<target {
+                    let left = x * width / target, right = max(left + 1, (x + 1) * width / target)
+                    var sums = [0, 0, 0, 0]
+                    for row in top..<bottom {
+                        for column in left..<right {
+                            for channel in 0..<4 { sums[channel] += Int(source[row * stride + column * 4 + channel]) }
+                        }
+                    }
+                    let count = (bottom - top) * (right - left)
+                    for channel in 0..<4 { output[(y * target + x) * 4 + channel] = UInt8((sums[channel] + count / 2) / count) }
+                }
+            }
+        }
+        return NoodletPicture(width: target, height: targetHeight, stride: target * 4, pixels: Data(output))
     }
 }
 

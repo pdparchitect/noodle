@@ -165,6 +165,17 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
         XCTAssertEqual(png[16..<24], Data([0, 0, 0, 1, 0, 0, 0, 1]), "1 by 1")
     }
 
+    /// An engine that pictures a page only at its own size gives a narrower one by averaging what each pixel covers.
+    func testAPictureScalesToTheWidthAsked() {
+        // Two columns of 2×2 blocks: white left, black right; a white left half after halving.
+        var pixels = Data()
+        for _ in 0..<2 { pixels.append(contentsOf: [255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 255, 0, 0, 0, 255, 9, 9, 9, 9]) }
+        let picture = NoodletPicture(width: 4, height: 2, stride: 20, pixels: pixels).scaled(width: 2)
+        XCTAssertEqual([picture.width, picture.height, picture.stride], [2, 1, 8])
+        XCTAssertEqual([UInt8](picture.pixels), [255, 255, 255, 255, 0, 0, 0, 255])
+        XCTAssertEqual(NoodletPicture(width: 4, height: 2, stride: 20, pixels: pixels).scaled(width: 8).height, 4)
+    }
+
     func testThePageKeepsItsDataAndSecretsThroughItsBridge() async throws {
         let dispatcher = try dispatcher()
         let opened = await open(dispatcher, try noodlet())
