@@ -190,6 +190,16 @@ struct ChatSection: Equatable {
     /// Show All or Show Fewer under the rows, for a section that lists only some.
     var more: String? = nil
     var elsewhere: String? = nil
+
+    /// A read receipt changes the badge without replacing the row or reloading its picture.
+    func canUpdateBadges(from old: ChatSection) -> Bool {
+        guard title == old.title, more == old.more, elsewhere == old.elsewhere, rows.count == old.rows.count else { return false }
+        return zip(rows, old.rows).allSatisfy { row, previous in
+            var updated = previous
+            updated.isUnread = row.isUnread
+            return updated == row
+        }
+    }
 }
 
 /// One of a bot's open tasks, with its sidebar row, which opens it on the Tasks page.
@@ -214,7 +224,7 @@ struct ChatRow: Equatable, Identifiable {
     let title: String
     let lastActivity: Date
     let picture: Picture
-    let isUnread: Bool
+    var isUnread: Bool
     let isWorking: Bool
     var isPinned: Bool
     let isArchived: Bool

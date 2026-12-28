@@ -25,6 +25,7 @@ import WinUI
     private var sections: [ChatSection] = []
     private var archived: [ChatRow] = []
     private var selection: String?
+    private var sidebarItems: [String: NavigationViewItem] = [:]
     private var archivedItem: NavigationViewItem?
     private let notifier = Notifier()
     private var badgeCount = 0
@@ -792,7 +793,13 @@ import WinUI
         }
         selection = nil
         select(chat)
-        fillPane()
+        // The command palette and notifications open an existing row. Keep its loaded picture.
+        if let item = sidebarItems[chat], selection == chat {
+            if archived.contains(where: { $0.id == chat }) { archivedItem?.isExpanded = true }
+            navigation.selectedItem = item
+        } else {
+            fillPane()
+        }
     }
 
     /// What the person chose for a file in a message, through the Hub, or on this PC for saving and showing it.
@@ -920,9 +927,20 @@ import WinUI
             self.sections = []
         }
         if sections != self.sections || archived != self.archived {
+            let badgesOnly = archived == self.archived && sections.count == self.sections.count
+                && zip(sections, self.sections).allSatisfy { $0.canUpdateBadges(from: $1) }
             self.sections = sections
             self.archived = archived
-            fillPane()
+            if badgesOnly {
+                for section in sections {
+                    for row in section.rows {
+                        guard let item = sidebarItems[row.id], (item.infoBadge != nil) != row.isUnread else { continue }
+                        item.infoBadge = row.isUnread ? InfoBadge() : nil
+                    }
+                }
+            } else {
+                fillPane()
+            }
         }
         if let tasks, page === tasks.root { tasks.refresh() }
         ComputerWindow.closeExcept(hubs?.hubs.chats ?? [])
@@ -1023,6 +1041,7 @@ import WinUI
         let items = navigation.menuItems!
         let archivedWasOpen = archivedItem?.isExpanded == true
         items.clear()
+        sidebarItems.removeAll()
         contextMenus.removeAll()
         var first: (String, NavigationViewItem)?, selected: NavigationViewItem?
         for section in sections {
@@ -1082,6 +1101,7 @@ import WinUI
 
     private func item(for chat: ChatRow) -> NavigationViewItem {
         let item = ConversationItem(conversationID: chat.id)
+        sidebarItems[chat.id] = item
         // The picture, the name, and on its right when anything was last said there.
         let row = Xaml.load(Self.row) as! Grid
         let match = chat.id.hasPrefix("match/") && !chat.tip.isEmpty

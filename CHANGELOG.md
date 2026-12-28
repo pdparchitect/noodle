@@ -12,6 +12,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- On Windows, opening a chat from the command palette no longer briefly replaces sidebar pictures with initials.
 - On Windows, the attachment and send buttons line up with the message box and have equal spacing.
 
 ## [0.115.1] - 2026-12-29

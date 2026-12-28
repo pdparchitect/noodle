@@ -13,6 +13,19 @@ struct DesktopSourceTests {
     private let id = UUID().uuidString
     private var remoteID: String { "hub/" + id }
 
+    @Test func onlyReadReceiptsKeepSidebarRowsInPlace() {
+        let a = row("a", 2), b = row("b", 1)
+        var unread = a
+        unread.isUnread = true
+        let original = ChatSection(title: "Bots", rows: [a, b])
+        #expect(ChatSection(title: "Bots", rows: [unread, b]).canUpdateBadges(from: original))
+        #expect(!ChatSection(title: "Bots", rows: [b, a]).canUpdateBadges(from: original))
+        #expect(!ChatSection(title: "Bots", rows: [a]).canUpdateBadges(from: original))
+        #expect(!ChatSection(title: "Bots", rows: [a, b], more: "Show All").canUpdateBadges(from: original))
+        unread.detail = "New reply"
+        #expect(!ChatSection(title: "Bots", rows: [unread, b]).canUpdateBadges(from: original))
+    }
+
     @Test func clipboardFileKeepsItsNameAndCannotChangeTheOriginal() throws {
         let manager = FileManager.default
         let source = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
