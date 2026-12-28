@@ -76,8 +76,16 @@ fi
 install -m 644 "$root/Server/Computer/ncomputerd.service" "$root/Server/Computer/ncomputerd.yaml" \
     "$root/Server/Computer/NOTICE.md" "$root/Server/README.md" "$computer/"
 # What computers run on: QEMU, swtpm, the firmware, and on Arm Cloud Hypervisor and what macOS runs on. Linux computers boot Noodle Computer's
-# own kernel, pinned in ncomputerd; there is one for arm64 only.
-"$root/Server/Computer/Runtime/build-runtime.sh" "$computer/runtime" "$root/.build/server-computer-runtime"
+# own kernel, pinned in ncomputerd; there is one for arm64 only. NOODLE_SERVER_COMPUTER_RUNTIME names the runtime CI
+# built once and published (scripts/prebuilt.py fetch): runtime/, and the sources/ its build gathered. Without it, it
+# is built here.
+if [[ -n "${NOODLE_SERVER_COMPUTER_RUNTIME:-}" ]]; then
+    runtime_sources="$NOODLE_SERVER_COMPUTER_RUNTIME/sources"
+    cp -R "$NOODLE_SERVER_COMPUTER_RUNTIME/runtime" "$computer/runtime"
+else
+    runtime_sources="$root/.build/server-computer-runtime/sources"
+    "$root/Server/Computer/Runtime/build-runtime.sh" "$computer/runtime" "$root/.build/server-computer-runtime"
+fi
 if [[ "$arch" == arm64 ]]; then
     kernel="$root/Computer/Resources/Runtime/vmlinux-arm64"
     pinned="$(grep -o 'pinnedKernel = "[0-9a-f]*"' "$root/Server/Computer/Sources/NComputerKit/CloudHypervisorContainers.swift" | grep -o '[0-9a-f]\{64\}')"
@@ -91,17 +99,13 @@ tar -C "$stage" --owner=0 --group=0 --numeric-owner -czf "$out/$computer_archive
 (cd "$out" && sha256sum "$computer_archive" > "$computer_archive.sha256")
 echo "Packed $out/$computer_archive"
 
-# The source of everything it carries that others wrote, beside it, as QEMU's GPL and the LGPL of libraries such as
-# glib ask: the QEMU release its runtime is built from, reims-vgpu's for macOS, and each library's Ubuntu source package. What the runtime
-# builds from a pinned tag, and Cloud Hypervisor's own release, are named in Server/Computer/Runtime.
+# The source of everything it carries that others wrote, beside it, as the LGPL of libraries such as glib asks: what
+# the runtime's build gathered (Server/Computer/Runtime), and each Ubuntu source package of the libraries ncomputerd links.
 sources="$stage/ncomputerd-sources"
 mkdir -p "$sources"
-cp "$root"/.build/server-computer-runtime/qemu-*.tar.xz "$sources/"
-# reims-vgpu's QEMU, for macOS, from its pinned commit with the patch it is built with.
-[[ "$arch" != arm64 ]] || cp "$root"/.build/server-computer-runtime/reims-vgpu-*.{tar.xz,patch} "$sources/"
-for library in "$computer"/lib/* "$computer"/runtime/lib/* "$computer"/runtime/macos/lib/*; do
+cp "$runtime_sources"/* "$sources/"
+for library in "$computer"/lib/*; do
     [[ -e "$library" ]] || continue
-    # What no package owns, as libtpms the runtime builds, has its source named in Server/Computer/Runtime.
     package="$(dpkg-query -S "*/$(basename "$library")" 2>/dev/null | sed -n '1s/:.*//p' || true)"
     [[ -n "$package" ]] || continue
     dpkg-query -W -f='${source:Package}=${source:Version}\n' "$package"

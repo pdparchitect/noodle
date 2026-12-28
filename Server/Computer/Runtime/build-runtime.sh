@@ -9,7 +9,10 @@
 # git, curl, xz-utils, python3-venv, ninja-build, flex, bison, pkg-config, autoconf, automake, libtool, patchelf,
 # libglib2.0-dev, libpixman-1-dev, libslirp-dev, libfdt-dev, zlib1g-dev, libjson-glib-dev, libtasn1-6-dev, libssl-dev, bzip2, and on Arm
 # what the firmware needs, and for macOS rustup and what reims' scripts/install-ctl.sh installs on Ubuntu.
-# On Debian or Ubuntu, each library's licence comes from its package.
+# On Debian or Ubuntu, each library's licence comes from its package. WORK_FOLDER/sources gets the source of what it
+# carries that others wrote, which the release packs beside it; on Debian or Ubuntu with deb-src, each library's too.
+# CI builds this once for what it is built from (scripts/prebuilt.py) and releases fetch it. Bumping this revision
+# rebuilds it unchanged, on the libraries Ubuntu has fixed since. Revision 1.
 set -euo pipefail
 qemu=11.1.4
 qemu_sha256=2ec793f6eb71425797906837e05f7539df2ba580810d5bcfcbb06f2dc9b07458
@@ -45,6 +48,7 @@ fetch() {
 }
 
 cd "$work"
+: > "$work/source-packages.txt"
 libtpms_src=$(fetch https://github.com/stefanberger/libtpms.git "$libtpms" "$libtpms_commit")
 (cd "$libtpms_src" && log ./autogen.sh --prefix="$prefix" --with-openssl --with-tpm2 && log make -j"$jobs" && log make install)
 # Only `swtpm socket` is run: none of what swtpm_setup and the CUSE device need.
@@ -100,6 +104,7 @@ bundle() {
         if command -v dpkg-query >/dev/null; then
             package=$(dpkg-query -S "$(readlink -f "$library")" | sed -n '1s/:.*//p')
             cp -L "/usr/share/doc/$package/copyright" "$output/licenses/$package.txt"
+            dpkg-query -W -f='${source:Package}=${source:Version}\n' "$package" >> "$work/source-packages.txt"
         fi
     done
     for program in "$@"; do patchelf --force-rpath --set-rpath "\$ORIGIN/$(realpath --relative-to="$(dirname "$program")" "$libraries")" "$program"; done
@@ -158,6 +163,16 @@ if [ "$target" = aarch64 ]; then
         git -C vendor/qemu archive --prefix="reims-vgpu-$reims_commit/vendor/qemu/" -o "$work/reims-qemu.tar" HEAD &&
         tar -Af "$work/reims-vgpu-$reims_commit.tar" "$work/reims-qemu.tar" && rm "$work/reims-qemu.tar" &&
         cp "$here/reims-vgpu.patch" "$work/reims-vgpu-$reims_commit.patch" && xz -f "$work/reims-vgpu-$reims_commit.tar")
+fi
+
+# As QEMU's GPL and the LGPL of libraries such as glib ask: the QEMU release, reims-vgpu's with our patch, and each
+# bundled library's source package, taken now, while Ubuntu still lists the version bundled. What it builds from a
+# pinned tag, and Cloud Hypervisor's own release, are named above.
+rm -rf "$work/sources" && mkdir -p "$work/sources"
+cp "qemu-$qemu.tar.xz" "$work/sources/"
+[ "$target" != aarch64 ] || cp "$work/reims-vgpu-$reims_commit.tar.xz" "$work/reims-vgpu-$reims_commit.patch" "$work/sources/"
+if command -v apt-get >/dev/null; then
+    sort -u "$work/source-packages.txt" | (cd "$work/sources" && xargs -r apt-get source --download-only -qq)
 fi
 
 "$output/bin/$system" --version | head -1

@@ -59,8 +59,7 @@ jobs:
       matrix:
         runner: [ubuntu-24.04-arm, ubuntu-24.04]
     runs-on: ${{ matrix.runner }}
-    # Noodle Server Computer's runtime is built from source, and on Arm reims-vgpu's QEMU for macOS with it.
-    timeout-minutes: 180
+    timeout-minutes: 60
     # The toolchain image Noodle Push builds with.
     container: swift:6.4.1-noble@sha256:19cbe56bdaec1918f7cf5fdeba42b9bd55bdd8a6149c9990d0e0e3a89a127d63
     steps:
@@ -79,22 +78,13 @@ jobs:
       - name: Build and pack
         run: bash scripts/package-server-release.sh
 
-      # What it builds QEMU, swtpm and, on Arm, the firmware from (Server/Computer/Runtime).
-      - name: Install what Noodle Server Computer's runtime is built with
-        run: apt-get install -y --no-install-recommends curl xz-utils bzip2 python3 python3-venv ninja-build flex bison pkg-config autoconf automake libtool patchelf libglib2.0-dev libpixman-1-dev libslirp-dev libfdt-dev zlib1g-dev libjson-glib-dev libtasn1-6-dev uuid-dev acpica-tools gawk
-
-      # What reims-vgpu, for macOS computers, is built with: the packages its scripts/install-ctl.sh lists for Ubuntu,
-      # and rustup for the Rust toolchain it pins.
-      - name: Install what macOS's runtime is built with
-        if: matrix.runner == 'ubuntu-24.04-arm'
+      # Built once for what it is built from, by "Build Noodle Server Computer's runtime", with the source of all it carries.
+      - name: Fetch Noodle Server Computer's runtime
         run: |
-          apt-get install -y --no-install-recommends unzip python3-venv ninja-build flex bison bzip2 cmake binutils clang \
-            zlib1g-dev libfdt-dev libpipewire-0.3-dev libpulse-dev libasound2-dev libusb-1.0-0-dev libspice-server-dev \
-            libgnutls28-dev libzstd-dev libvulkan1 libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev \
-            libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libwayland-bin libdecor-0-dev libegl-dev libgl-dev libdrm-dev \
-            libgbm-dev libdbus-1-dev libudev-dev
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          apt-get install -y --no-install-recommends python3
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          python3 scripts/prebuilt.py fetch server-computer-runtime "$([ "$(uname -m)" = aarch64 ] && echo arm64 || echo x86_64)" \
+            .build/server-computer-runtime-prebuilt
 
       - uses: actions/download-artifact@v7
         if: matrix.runner == 'ubuntu-24.04-arm'
@@ -111,6 +101,7 @@ jobs:
       - name: Build and pack Noodle Server Computer
         env:
           NOODLE_MACOS_AGENT: ${{ github.workspace }}/.build/macos-agent/noodle-agent
+          NOODLE_SERVER_COMPUTER_RUNTIME: ${{ github.workspace }}/.build/server-computer-runtime-prebuilt
         run: bash scripts/package-server-computer-release.sh
 
       - uses: actions/upload-artifact@v6

@@ -1,20 +1,25 @@
 name: Build Noodle Server Computer's runtime
-
-# What ncomputerd runs computers on, as the Server release builds it into Noodle Server Computer: QEMU and swtpm at
+# What ncomputerd runs computers on, as the Server release packs it into Noodle Server Computer: QEMU and swtpm at
 # pinned releases, and the firmware Windows starts on, on Arm edk2's ArmVirtQemu with our framebuffer patch beside Cloud
-# Hypervisor (Server/Computer/Runtime, Server/Computer/Firmware), and on Arm reims-vgpu's QEMU for macOS. Built here
-# whenever what builds it changes.
+# Hypervisor (Server/Computer/Runtime, Server/Computer/Firmware), and on Arm reims-vgpu's QEMU for macOS, with the source
+# of all it carries. It takes hours, so it is built once for what it is built from and published to GHCR, where the
+# Server release fetches it (scripts/prebuilt.py): on main whenever what builds it changes, or when run by hand after
+# a revision bump in build-runtime.sh. A pull request that changes it builds it without publishing.
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'Server/Computer/Runtime/**'
+      - 'Server/Computer/Firmware/**'
+      - '.github/workflows/server-computer-runtime.yml'
   pull_request:
     paths:
       - 'Server/Computer/Runtime/**'
       - 'Server/Computer/Firmware/**'
       - '.github/workflows/server-computer-runtime.yml'
   workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
   build:
     strategy:
@@ -22,28 +27,115 @@ jobs:
         runner: [ubuntu-24.04-arm, ubuntu-24.04]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
+    # The image the Server release packs on, so what it bundles is what it has always bundled.
+    container: swift:6.4.1-noble@sha256:19cbe56bdaec1918f7cf5fdeba42b9bd55bdd8a6149c9990d0e0e3a89a127d63
+    steps:
+      # deb-src for the source packages of the libraries it carries. Upgraded first, as the Server release does, so
+      # they carry Ubuntu's fixes until the next build. With what the Server release's packing has installed too, which
+      # reims' QEMU finds and builds with, as it always has.
+      - name: Install the build tools
+        run: |
+          sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends
+          apt-get install -y --no-install-recommends build-essential git curl ca-certificates xz-utils bzip2 python3 python3-venv \
+            ninja-build flex bison pkg-config autoconf automake libtool patchelf libglib2.0-dev libpixman-1-dev libslirp-dev \
+            libfdt-dev zlib1g-dev libjson-glib-dev libtasn1-6-dev libssl-dev uuid-dev acpica-tools gawk \
+            libsqlite3-dev cmake perl libturbojpeg0-dev libarchive-dev libbz2-dev liblzma-dev
+
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Look for it published
+        id: published
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          arch=$([ "$(uname -m)" = aarch64 ] && echo arm64 || echo x86_64)
+          echo "arch=$arch" >> "$GITHUB_ENV"
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] && python3 scripts/prebuilt.py exists server-computer-runtime "$arch"; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "$(python3 scripts/prebuilt.py image server-computer-runtime "$arch") is already published."
+          fi
+
+      # What reims-vgpu, for macOS computers, is built with: the packages its scripts/install-ctl.sh lists for Ubuntu,
+      # and rustup for the Rust toolchain it pins.
+      - name: Install what macOS's runtime is built with
+        if: matrix.runner == 'ubuntu-24.04-arm' && steps.published.outputs.found != 'true'
+        run: |
+          apt-get install -y --no-install-recommends unzip cmake binutils clang libpipewire-0.3-dev libpulse-dev libasound2-dev \
+            libusb-1.0-0-dev libspice-server-dev libgnutls28-dev libzstd-dev libvulkan1 libx11-dev libxext-dev libxrandr-dev \
+            libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libwayland-bin \
+            libdecor-0-dev libegl-dev libgl-dev libdrm-dev libgbm-dev libdbus-1-dev libudev-dev
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      # As one tar, which keeps the programs runnable: an artifact's own archive loses their permissions.
+      - name: Build the runtime
+        if: steps.published.outputs.found != 'true'
+        run: |
+          Server/Computer/Runtime/build-runtime.sh "$RUNNER_TEMP/prebuilt/runtime" "$RUNNER_TEMP/work"
+          mv "$RUNNER_TEMP/work/sources" "$RUNNER_TEMP/prebuilt/sources"
+          tar -C "$RUNNER_TEMP/prebuilt" -cf "$RUNNER_TEMP/server-computer-runtime-$arch.tar" .
+
+      - uses: actions/upload-artifact@v6
+        if: steps.published.outputs.found != 'true'
+        with:
+          name: server-computer-runtime-${{ env.arch }}
+          path: ${{ runner.temp }}/server-computer-runtime-${{ env.arch }}.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  # As an image of one layer from scratch, tagged with what it is built from.
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request'
+    strategy:
+      matrix:
+        arch: [arm64, x86_64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Install the build tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential git curl xz-utils bzip2 python3 python3-venv ninja-build flex bison pkg-config autoconf automake libtool patchelf libglib2.0-dev libpixman-1-dev libslirp-dev libfdt-dev zlib1g-dev libjson-glib-dev libtasn1-6-dev libssl-dev uuid-dev acpica-tools gawk
-      # What reims-vgpu, for macOS computers, is built with, as the Server release installs it.
-      - name: Install what macOS's runtime is built with
-        if: matrix.runner == 'ubuntu-24.04-arm'
+
+      - name: Look for it published
+        id: published
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
-          sudo apt-get install -y --no-install-recommends unzip python3-venv ninja-build flex bison bzip2 cmake binutils clang \
-            zlib1g-dev libfdt-dev libpipewire-0.3-dev libpulse-dev libasound2-dev libusb-1.0-0-dev libspice-server-dev \
-            libgnutls28-dev libzstd-dev libvulkan1 libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev \
-            libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libwayland-bin libdecor-0-dev libegl-dev libgl-dev libdrm-dev \
-            libgbm-dev libdbus-1-dev libudev-dev
-          command -v rustup || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - name: Build the runtime
-        run: Server/Computer/Runtime/build-runtime.sh "$RUNNER_TEMP/runtime" "$RUNNER_TEMP/work"
-      - uses: actions/upload-artifact@v6
+          echo "image=$(python3 scripts/prebuilt.py image server-computer-runtime "$ARCH")" >> "$GITHUB_OUTPUT"
+          if python3 scripts/prebuilt.py exists server-computer-runtime "$ARCH"; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
+
+      - uses: actions/download-artifact@v7
+        if: steps.published.outputs.found != 'true'
         with:
-          name: ncomputerd-runtime-${{ runner.arch }}
-          path: ${{ runner.temp }}/runtime/
-          if-no-files-found: error
-          retention-days: 7
+          name: server-computer-runtime-${{ matrix.arch }}
+          path: ${{ runner.temp }}
+
+      - uses: docker/login-action@v4
+        if: steps.published.outputs.found != 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # A new GHCR package starts private, and releases fetch it without signing in: make it public once.
+      - name: Publish
+        if: steps.published.outputs.found != 'true'
+        env:
+          ARCH: ${{ matrix.arch }}
+          IMAGE: ${{ steps.published.outputs.image }}
+        run: |
+          mkdir "$RUNNER_TEMP/prebuilt"
+          tar -C "$RUNNER_TEMP/prebuilt" -xf "$RUNNER_TEMP/server-computer-runtime-$ARCH.tar"
+          printf 'FROM scratch\nCOPY . /\n' | docker build --provenance=false --sbom=false \
+            --platform "linux/$([ "$ARCH" = arm64 ] && echo arm64 || echo amd64)" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" -t "$IMAGE" -f - "$RUNNER_TEMP/prebuilt"
+          docker push "$IMAGE"
+          python3 scripts/prebuilt.py exists server-computer-runtime "$ARCH" ||
+            { echo "::error::$IMAGE is pushed but cannot be fetched without signing in: make its GHCR package public."; exit 1; }
