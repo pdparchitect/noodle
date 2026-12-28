@@ -115,6 +115,19 @@ public struct AppletRequest: Codable, Sendable {
             throw AppletError("Only the user can bring \(AppletFormat.indefinite) to the foreground, by opening it themselves.", code: "foreground-by-user")
         }
     }
+    /// A bot's request, as the applet tool sends it, checked as every Hub checks one before passing it on: never an
+    /// operation only the app itself sends, always for a bot, and kept out of sight.
+    public func checkedForBot() throws {
+        guard !operation.isAppOnly, owner != nil else { throw AppletError("Unknown command.") }
+        try keepOutOfSight()
+    }
+    /// What asks for the preview of the noodlet `link` names, which only a bot's `present` sets.
+    public static func preview(of link: URL) throws -> Self {
+        var request = Self(.info)
+        request.noodletID = try NoodletLink.requireID(in: link)
+        request.includePreview = true
+        return request
+    }
     /// A request as the companion reads it. One from a newer app it cannot read says which app
     /// to update, rather than that the data could not be read.
     public static func read(_ data: Data) throws -> Self {
@@ -241,6 +254,8 @@ public struct AppletResponse: Codable, Sendable {
         if let error { throw AppletError(error, code: errorCode) }
         return self
     }
+    /// The noodlet's preview, in an answer to `AppletRequest.preview(of:)`.
+    public var preview: Data? { mediaType == "image/png" ? data : nil }
 }
 
 /// A session a bot opened and then left running unused, with the note the bot is given.

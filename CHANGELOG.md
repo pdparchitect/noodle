@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Changed
+
+- Noodle on iPhone and iPad opens noodlets packed in the format Noodle Applet and Noodle Server now use. Update Noodle Applet on your Mac along with it.
+
 ## [0.114.1] - 2026-12-28
 
 ### Fixed

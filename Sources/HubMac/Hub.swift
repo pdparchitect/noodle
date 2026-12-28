@@ -94,14 +94,10 @@ import NoodleVoicePeer
         bots.makePreview = { await AttachmentPictures.make(of: $0, mediaType: $1, pixels: $2) }
         // The Hub's bots get the applet tool from its own controller. This Mac as a Hub shares
         // Noodle's, whose broker serves Noodle's bots, so the wiring is here and not in HubBots.
-        applets.onGrantsChange = { [weak bots] granted in
-            assignments.replace(AppletToolGrant.kind, with: granted)
-            bots?.synchronizeToolSkills()
-        }
-        try? tools.register(AppletToolProvider { [applets] in try await applets.tool($0) })
-        applets.onIdle = { [runtime = self.runtime, repository = self.repository] notices in
-            for notice in notices { runtime.wake(notice.agentID, note: notice.note, repository: repository) }
-        }
+        let appletTool = HubAppletTool(tools: tools, assignments: assignments, bots: bots, runtime: self.runtime,
+                                       repository: self.repository) { [applets] in try await applets.tool($0) }
+        applets.onGrantsChange = { appletTool.grant($0) }
+        applets.onIdle = { appletTool.wake($0) }
         // The models are the Hub's, for every person's bots; each bot is granted the tool on its own.
         imageGeneration = ImageGenerationController(repository: repository)
         imageGeneration.onAssignmentsChange = { [weak bots] granted in

@@ -92,12 +92,8 @@ import ProductIdentity
     /// Whether a noodlet has a preview, which only a bot's `present` sets. Says yes when
     /// Noodle Applet cannot answer, so bots are not sent after a preview that may exist.
     public func hasPreview(_ url: URL) async -> Bool {
-        guard let id = try? NoodletLink.requireID(in: url) else { return true }
-        var request = AppletRequest(.info)
-        request.noodletID = id
-        request.includePreview = true
-        guard let response = try? await call(request).checked() else { return true }
-        return response.mediaType == "image/png" && response.data != nil
+        guard let request = try? AppletRequest.preview(of: url), let response = try? await call(request).checked() else { return true }
+        return response.preview != nil
     }
     @discardableResult
     public func openNoodlet(_ url: URL, annotation: AppletAnnotation? = nil,
@@ -118,8 +114,7 @@ import ProductIdentity
     /// A bot's request from the applet tool, which names the bot as its owner. Errors come back
     /// in the response, with whatever session they concern.
     public func tool(_ request: AppletRequest) async throws -> AppletResponse {
-        guard !request.operation.isAppOnly, request.owner != nil else { throw AppletError("Unknown command.") }
-        try request.keepOutOfSight()
+        try request.checkedForBot()
         return try await call(request)
     }
     /// A live view of a noodlet session for a person, never for a bot: video down the socket,

@@ -80,7 +80,7 @@ public enum NoodletPath {
     }
 
     /// The path an open folder is at now, as the system names it.
-    private static func path(of descriptor: Int32) -> String? {
+    public static func path(of descriptor: Int32) -> String? {
         #if canImport(Darwin)
         var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         return fcntl(descriptor, F_GETPATH, &path) == 0 ? String(cString: path) : nil

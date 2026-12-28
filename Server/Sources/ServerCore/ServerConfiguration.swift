@@ -65,6 +65,18 @@ public struct ServerConfiguration: Equatable, Sendable {
         }
     }
 
+    /// Where Noodle Applet on this machine, nappletd, runs bots' noodlets: the socket it answers, and the account it
+    /// runs as, which alone the server trusts to answer there.
+    public struct Applets: Equatable, Sendable {
+        public var socket: URL
+        public var account: String
+
+        public init(socket: URL = URL(fileURLWithPath: "/run/nappletd/nappletd.sock"), account: String = "nappletd") {
+            self.socket = socket
+            self.account = account
+        }
+    }
+
     #if os(macOS)
     /// On a Mac the server keeps its file and its data with the account that runs it.
     public static let folder = FileManager.default.homeDirectoryForCurrentUser
@@ -136,6 +148,7 @@ public struct ServerConfiguration: Equatable, Sendable {
     public var limits: ResourceLimits?
     /// Where the server's bots get computers; nil when it lends none.
     public var computers: Computers?
+    public var applets: Applets?
     /// Whether any limit is set, so the server keeps its bots in groups the kernel holds to them.
     public var limitsBots: Bool { limits != nil || plans.contains { $0.limits != nil } }
 
@@ -158,7 +171,7 @@ public struct ServerConfiguration: Equatable, Sendable {
         if root.mapping?.contains(where: { ["port", "address"].contains($0.key.string ?? "") }) == true {
             throw ServerConfigurationError("Move top-level port and address settings into network.bindings and network.addresses; network is now explicit.")
         }
-        let settings = try Self.settings(root, at: "", known: ["name", "data", "socket", "network", "heartbeat", "limits", "computers", "harnesses", "plans"])
+        let settings = try Self.settings(root, at: "", known: ["name", "data", "socket", "network", "heartbeat", "limits", "computers", "applets", "harnesses", "plans"])
         name = try settings["name"].map { try Self.text($0, at: "name") } ?? Self.hostName
         data = try settings["data"].map { URL(fileURLWithPath: try Self.text($0, at: "data")) } ?? Self.defaultData
         socket = try settings["socket"].map { URL(fileURLWithPath: try Self.text($0, at: "socket")) } ?? Self.defaultSocket(data: data)
@@ -171,6 +184,13 @@ public struct ServerConfiguration: Equatable, Sendable {
             if let socket = settings["socket"] { computers.socket = URL(fileURLWithPath: try Self.text(socket, at: "computers.socket")) }
             if let account = settings["account"] { computers.account = try Self.text(account, at: "computers.account") }
             return computers
+        }
+        applets = try settings["applets"].map { node in
+            let settings = try Self.settings(node, at: "applets", known: ["socket", "account"])
+            var applets = Applets()
+            if let socket = settings["socket"] { applets.socket = URL(fileURLWithPath: try Self.text(socket, at: "applets.socket")) }
+            if let account = settings["account"] { applets.account = try Self.text(account, at: "applets.account") }
+            return applets
         }
 
         var harnesses: [HarnessProvider: String] = [:], profiles: [HarnessProvider: [String]] = [:]
@@ -223,6 +243,7 @@ public struct ServerConfiguration: Equatable, Sendable {
         catch { problems.append("network: \(error.localizedDescription)") }
         #if !os(Linux)
         if computers != nil { problems.append("computers: only Noodle Server on Linux lends computers, from ncomputerd.") }
+        if applets != nil { problems.append("applets: only Noodle Server on Linux runs bots' noodlets, in nappletd.") }
         #endif
         // A socket's path, with the zero ending it, fits in 108 bytes.
         if socket.path.utf8.count > 107 {

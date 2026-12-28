@@ -6,6 +6,10 @@
 
 - Noodlets such as players and games can have a mini window that floats over other apps and stays fully interactive: choose Window > Mini Player, or use the noodlet’s own button.
 
+### Changed
+
+- Noodlets your devices download are packed in a format Noodle Server can make too. Update Noodle on your iPhone and iPad along with Noodle Applet.
+
 ### Fixed
 
 - A noodlet’s video opens in picture in picture. macOS kept Applet from the service that draws the floating window, so the film stuck in its own window instead.

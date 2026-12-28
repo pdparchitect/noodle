@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import AppletBridge
-import Darwin
 import Foundation
 import NoodleCore
 
@@ -150,9 +149,8 @@ public struct AppletToolProvider: ToolProvider {
             guard request.noodletID != nil else { throw AppletError("Invalid \(AppletFormat.noun) ID or URL.") }
         }
         if let folder = files.first(where: { $0.parameter == "path" }) {
-            var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-            guard fcntl(folder.handle.fileDescriptor, F_GETPATH, &buffer) == 0 else { throw AppletError("Cannot read the package folder.") }
-            request.path = String(cString: buffer)
+            guard let path = NoodletPath.path(of: folder.handle.fileDescriptor) else { throw AppletError("Cannot read the package folder.") }
+            request.path = path
         }
         if let value = options["link"] as? String {
             // The broker checked that the link was sent in the conversation; Noodle Applet keeps

@@ -182,8 +182,8 @@ let package = Package(
                                                 // Names people, bots and computers are found by, one rule everywhere.
                                                 .product(name: "ComputerBridge", package: "Bridge")]),
         /// What a Hub lends through companions on the same machine: computers, from Noodle Computer on a Mac or
-        /// ncomputerd on Linux.
-        .target(name: "HubCompanions", dependencies: ["HubCore", "NoodleCore", "NoodleComputerTools",
+        /// ncomputerd on Linux, and the applet tool, from Noodle Applet or nappletd.
+        .target(name: "HubCompanions", dependencies: ["HubCore", "NoodleCore", "NoodleComputerTools", "NoodleAppletTools",
                                                      .product(name: "ComputerBridge", package: "Bridge"),
                                                      .product(name: "HubLink", package: "HubLink")]),
         /// HubCore on a Mac: with Noodle Computer, Browser and Applet, image generation, calls and CloudKit.
@@ -288,8 +288,8 @@ if ProcessInfo.processInfo.environment["NOODLE_APPLE_HARNESS_ONLY"] == "1" {
 var linux: Set<String> = ["CSQLite", "CWindowsTrust", "CPictures", "NoodleCore", "NoodleToolConnections", "NoodleAgentBridge", "NoodleRuntime", "NoodleHarnessExecution", "CLinuxSandbox", "CWindowsSandbox", "HubCore", "NoodleCorePortableTests", "NoodleToolConnectionsPortableTests", "HubCorePortableTests"]
 var linuxProducts: Set<String> = ["NoodleCore", "NoodleToolConnections", "NoodleAgentBridge", "NoodleRuntime", "NoodleHarnessExecution", "HubCore"]
 #if os(Linux)
-// On Linux a Hub lends computers too, from ncomputerd.
-linux.formUnion(["NoodleComputerTools", "HubCompanions"])
+// On Linux a Hub lends computers too, from ncomputerd, and runs bots' noodlets, in nappletd.
+linux.formUnion(["NoodleComputerTools", "NoodleAppletTools", "HubCompanions"])
 linuxProducts.insert("HubCompanions")
 #endif
 package.targets.removeAll { !linux.contains($0.name) }

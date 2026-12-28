@@ -347,6 +347,22 @@ final class ServerConfigurationTests: XCTestCase {
         }
     }
 
+    /// Bots' noodlets run in Noodle Applet on the same machine, nappletd, once the file asks for it.
+    func testNoodletsRunInNoodleAppletOnceTheFileAsks() throws {
+        XCTAssertNil(try ServerConfiguration(yaml: "name: Box\n").applets)
+        let defaults = try XCTUnwrap(try ServerConfiguration(yaml: "applets: {}\n").applets)
+        XCTAssertEqual(defaults.socket, URL(fileURLWithPath: "/run/nappletd/nappletd.sock"))
+        XCTAssertEqual(defaults.account, "nappletd")
+        XCTAssertEqual(try ServerConfiguration(yaml: """
+        applets:
+          socket: /run/other/a.sock
+          account: applets
+        """).applets, ServerConfiguration.Applets(socket: URL(fileURLWithPath: "/run/other/a.sock"), account: "applets"))
+        XCTAssertThrowsError(try ServerConfiguration(yaml: "applets:\n  data: /srv/noodlets\n")) {
+            XCTAssertEqual($0.localizedDescription, "applets.data: noodled has no such setting.")
+        }
+    }
+
     /// The example that ships beside noodled reads, and has no problem but the harnesses it names.
     func testTheShippedExampleIsSound() throws {
         let example = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()

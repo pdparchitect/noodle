@@ -13,8 +13,8 @@ import NoodleToolConnections
 import NoodleRuntime
 
 /// A Hub's core as Noodle Server runs it: people, plans, bots and their tools, served over `listen`,
-/// with none of what a Mac's Hub adds (browsers, noodlets, calls, pictures) but, on Linux, computers from ncomputerd
-/// when the file asks for them.
+/// with none of what a Mac's Hub adds (browsers, calls, pictures) but, on Linux, computers from ncomputerd and bots'
+/// noodlets in nappletd when the file asks for them.
 @MainActor public final class ServerHub {
     public let access: HubAccess
     public let bots: HubBots
@@ -110,13 +110,24 @@ import NoodleRuntime
             computers = ServerComputers.make(lent, root: root, access: access, tools: tools, assignments: assignments)
         }
         self.computers = computers
+        let applets = configuration.applets.map(ServerApplets.init)
         #else
         let computers: (any HubComputing)? = nil
+        let applets: (any HubNoodletRunning)? = nil
         #endif
         bots = HubBots(repository: repository, runtime: self.runtime, access: access, connections: connections,
-                       computers: computers, browsers: nil, applets: nil,
+                       computers: computers, browsers: nil, applets: applets,
                        uploads: root.appendingPathComponent("Uploads", isDirectory: true), readMarks: root.appendingPathComponent("read.json"),
                        pins: root.appendingPathComponent("pins.json"), notifications: root.appendingPathComponent("notifications.json"))
+        #if os(Linux)
+        if let applets {
+            // The applet tool, granted and answered as on a Mac's Hub.
+            let appletTool = HubAppletTool(tools: tools, assignments: assignments, bots: bots, runtime: self.runtime,
+                                           repository: repository) { [applets] in try await applets.tool($0) }
+            applets.onGrantsChange = { appletTool.grant($0) }
+            applets.onIdle = { appletTool.wake($0) }
+        }
+        #endif
         bots.tokenLimits = tokenLimits
         bots.appliesSuspensions = true
         tokenLimits.onChange = { [weak bots] in bots?.applyTokenLimits() }
