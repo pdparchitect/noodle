@@ -240,4 +240,6 @@ public struct ComputerLiveScreen {
     let key: String
     let capture: @MainActor () async throws -> (image: CGImage, size: CGSize)?
     let apply: @MainActor (SurfaceInput) async throws -> Void
+    /// Told how many pixels a stream's viewers show the screen in, or nil once they do not, for a screen captured to fit.
+    var shown: @MainActor (_ stream: AnyObject, _ pixels: CGSize?) -> Void = { _, _ in }
 }

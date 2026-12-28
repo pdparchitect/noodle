@@ -244,6 +244,21 @@ import XCTest
         runtime.close()
         try await helper.value
     }
+    /// Someone watching from another device gets the desktop captured as large as they show it, as a window here does.
+    func testALiveViewsSizeSetsTheCaptureSize() async throws {
+        let input = Pipe(), output = Pipe(), log = RequestLog()
+        let helper = openPeer(input, output, log: log) { Self.reply($0, displayID: 99) }
+        let runtime = LocalMacComputer(displayIDs: { [2] }, presentsWindows: false)
+        try await runtime.connect(input: output.fileHandleForReading, output: input.fileHandleForWriting, protectedDisplays: [2])
+        let screen = try XCTUnwrap(runtime.liveScreen(in: ComputerSession(Computer(name: "Mac", kind: .localMac))))
+        let stream = NSObject()
+        screen.shown(stream, CGSize(width: 3440, height: 1440))
+        try await waitUntil { log.streams.last?.width == 3440 }
+        screen.shown(stream, nil)
+        try await waitUntil { log.streams.last.map { $0.width == nil && $0.enabled == true } == true }
+        runtime.close()
+        try await helper.value
+    }
     func testLockingTheMacPausesCaptureAndKeepsTheConnection() async throws {
         let desktop = try LocalMacTestDesktop(), log = RequestLog()
         let helper = Task.detached {

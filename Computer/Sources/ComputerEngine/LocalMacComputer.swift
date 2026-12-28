@@ -651,7 +651,7 @@ extension LocalMacComputer: ComputerRuntime {
         }, apply: { [weak self] input in
             guard let self, let size = image?.size else { return }
             LocalMacLiveView.events(for: input, size: size).forEach(send)
-        })
+        }, shown: { [weak self] stream, pixels in self?.showDesktop(in: stream, pixels: pixels) })
     }
 }
 

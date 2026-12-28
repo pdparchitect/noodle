@@ -169,6 +169,82 @@ final class SurfaceTests: XCTestCase {
         XCTAssertFalse(streamer.isWatched, "the view stayed watched after its viewer left")
     }
 
+    /// The width each picture is sent at, over `seconds` at 30 a second, as `rate` says how fast the link goes. A frame
+    /// that is not sent says nothing.
+    private func widths(_ encoder: SurfaceEncoder, moving: Bool, from start: Double, seconds: Double,
+                        fitting: CGSize? = nil, rate: (Double) -> Double) throws -> [Int] {
+        let pictures = [image(width: 1920, height: 1200, gray: 0.4), image(width: 1920, height: 1200, gray: 0.6)]
+        return try (0..<Int(seconds * 30)).compactMap { step in
+            let time = Double(step) / 30
+            encoder.bitRate = rate(time)
+            let frame = try encoder.encode(pictures[moving ? step % 2 : 0], size: CGSize(width: 1920, height: 1200), fitting: fitting,
+                                           at: start + time)
+            guard let frame, frame.keyFrame else { return nil }
+            let packet = SurfacePacket(sequence: 1, keyFrame: true, width: 1920, height: 1200, parameterSets: frame.parameterSets, sample: frame.sample)
+            return SurfaceSamples.format(packet).map { Int(CMVideoFormatDescriptionGetDimensions($0).width) }
+        }
+    }
+
+    /// A moving picture goes at its own size once the link has carried it for a second, and back to the smaller size
+    /// once the link has been too slow for a second. A dip shorter than that, as measuring the link makes, changes nothing.
+    func testAMovingPictureGoesAtItsOwnSizeWhileTheLinkCarriesIt() throws {
+        let encoder = SurfaceEncoder(maxPixelSize: 1600, fps: 30, fullSize: true)
+        XCTAssertEqual(try widths(encoder, moving: true, from: 0, seconds: 0.9) { _ in 6_000_000 }, [1600], "it grew before the link had shown its speed")
+        XCTAssertEqual(try widths(encoder, moving: true, from: 0.9, seconds: 1) { _ in 6_000_000 }, [1920])
+        XCTAssertEqual(try widths(encoder, moving: true, from: 1.9, seconds: 2) { $0 < 0.5 ? 1_000_000 : 6_000_000 }, [], "a short dip changed the size")
+        XCTAssertEqual(try widths(encoder, moving: true, from: 3.9, seconds: 2) { _ in 1_000_000 }, [1600])
+    }
+
+    /// A still picture costs a slow link one frame, so it is shown sharp there too, and what changes now and then, as a
+    /// blinking caret does, does not send it back and forth. A very slow link keeps the smaller size.
+    func testAStillPictureIsSharpOnASlowLink() throws {
+        let encoder = SurfaceEncoder(maxPixelSize: 1600, fps: 30, fullSize: true)
+        XCTAssertEqual(try widths(encoder, moving: false, from: 0, seconds: 1) { _ in 1_000_000 }, [1600, 1920])
+        let pictures = [image(width: 1920, height: 1200, gray: 0.4), image(width: 1920, height: 1200, gray: 0.6)]
+        for step in 0..<120 {
+            let frame = try encoder.encode(pictures[step / 15 % 2], size: CGSize(width: 1920, height: 1200), at: 1 + Double(step) / 30)
+            XCTAssertNotEqual(frame?.keyFrame, true, "a blink started the video again at \(step)")
+        }
+        XCTAssertEqual(try widths(SurfaceEncoder(maxPixelSize: 1600, fps: 30, fullSize: true), moving: false, from: 0, seconds: 1) { _ in 300_000 }, [1600])
+    }
+
+    /// Sharpening a still picture sends the frames that make the new size sharp, not only its first.
+    func testAStillPictureIsRefinedAtItsNewSize() throws {
+        let encoder = SurfaceEncoder(maxPixelSize: 1600, fps: 30, fullSize: true)
+        encoder.bitRate = 2_000_000
+        let picture = noise(width: 1920, height: 1200, seed: 0.5)
+        var after: Int?
+        for step in 0..<40 {
+            let frame = try encoder.encode(picture, size: CGSize(width: 1920, height: 1200), at: Double(step) / 30)
+            if step > 0, frame?.keyFrame == true { after = 0 } else if frame != nil { after? += 1 }
+        }
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(after, "it never grew"), 3)
+    }
+
+    /// Never larger than the viewer shows, and only where it was asked for.
+    func testAPictureNeverOutgrowsItsViewer() throws {
+        let fitted = SurfaceEncoder(maxPixelSize: 1600, fps: 30, fullSize: true)
+        XCTAssertEqual(try widths(fitted, moving: true, from: 0, seconds: 2, fitting: CGSize(width: 1024, height: 1024)) { _ in 20_000_000 }, [1024])
+        let game = SurfaceEncoder(maxPixelSize: 1600, fps: 30)
+        XCTAssertEqual(try widths(game, moving: true, from: 0, seconds: 2) { _ in 20_000_000 }, [1600])
+    }
+
+    /// The surface hears how large its viewers show it, so it can be captured that large, and that nobody does any more.
+    @MainActor func testTheSurfaceHearsHowLargeItIsShown() async throws {
+        let picture = image(width: 800, height: 500, gray: 0.5)
+        let streamer = SurfaceStreamer(fps: 60, maxPixelSize: 800, capture: { (picture, CGSize(width: 800, height: 500)) }, apply: { _ in })
+        defer { streamer.stop() }
+        var heard: [CGSize?] = []
+        streamer.fitChanged = { heard.append($0) }
+        let (companion, hub) = try pair()
+        streamer.attach(companion)
+        hub.send(SurfaceControl.view(width: 3000, height: 1300).encoded)
+        for _ in 0..<100 where heard.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        hub.close()
+        for _ in 0..<100 where heard.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(heard, [CGSize(width: 3000, height: 1300), nil])
+    }
+
     /// Viewers hear why the surface shows nothing new as they arrive and whenever that changes, and
     /// nothing else reads the status as one.
     @MainActor func testViewersHearWhyTheSurfaceShowsNothingNew() async throws {

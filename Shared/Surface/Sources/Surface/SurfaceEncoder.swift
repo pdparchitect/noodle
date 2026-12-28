@@ -52,10 +52,17 @@ public final class SurfaceEncoder {
     public var isSettled: Bool { unchanged > Self.settle }
     private let maxPixelSize: Int
     private let fps: Int32
+    private let fullSize: Bool
+    /// The picture goes at its own size now, and since when the link has called for the other.
+    private var isFullSize = false
+    private var turning: Double?
 
-    public init(maxPixelSize: Int = 1600, fps: Int32 = 30) {
+    /// `fullSize` sends pictures larger than `maxPixelSize` at their own size while the link has room for it, as text
+    /// needs. It takes the encoder longer, so what must move smoothly, as a game does, goes without.
+    public init(maxPixelSize: Int = 1600, fps: Int32 = 30, fullSize: Bool = false) {
         self.maxPixelSize = maxPixelSize
         self.fps = fps
+        self.fullSize = fullSize
     }
 
     deinit {
@@ -79,17 +86,24 @@ public final class SurfaceEncoder {
     /// Without it, frames count as coming at the encoder's frame rate.
     public func encode(_ image: CGImage, size: CGSize, keyFrame: Bool = false,
                        fitting: CGSize? = nil, at time: Double? = nil, recover: Bool = false) throws -> Frame? {
-        var scale = min(1, Double(maxPixelSize) / Double(max(image.width, image.height)))
+        guard let source = Self.pixelBuffer(image) else { return nil }
+        unchanged = last.map { Self.same(source, $0) } == true ? unchanged + 1 : 0
+        last = source
+        var scale = 1.0
         if let fitting, fitting.width > 0, fitting.height > 0 {
             let box = (width: (fitting.width / 128).rounded(.up) * 128, height: (fitting.height / 128).rounded(.up) * 128)
             scale = min(scale, box.width / Double(image.width), box.height / Double(image.height))
         }
+        chooseSize(pixels: Double(image.width * image.height) * scale * scale, at: time ?? Double(frame) / Double(fps))
+        if !isFullSize { scale = min(scale, Double(maxPixelSize) / Double(max(image.width, image.height))) }
         // H.264 wants even dimensions.
         let width = max(2, Int(Double(image.width) * scale) & ~1), height = max(2, Int(Double(image.height) * scale) & ~1)
-        if session == nil || pixels != (width, height) { try start(width: width, height: height) }
-        guard let session, let source = Self.pixelBuffer(image) else { return nil }
-        unchanged = last.map { Self.same(source, $0) } == true ? unchanged + 1 : 0
-        last = source
+        if session == nil || pixels != (width, height) {
+            try start(width: width, height: height)
+            // A still picture at a new size is sharpened again before video goes quiet.
+            unchanged = 0
+        }
+        guard let session else { return nil }
         if isSettled, !keyFrame, !recover, frame > 0 { return nil }
         guard let buffer = scaled(source) else { return nil }
         var result: (Data, [Data], Bool, Int?)?
@@ -125,6 +139,25 @@ public final class SurfaceEncoder {
         let tagged = token.map { generation << 32 | $0 }
         if let tagged { issued.insert(tagged) }
         return Frame(sample: sample, parameterSets: sets, keyFrame: isKey, recovery: recovering && !isKey, token: tagged)
+    }
+
+    /// Whether a picture of `pixels` goes at its own size. Moving, it does once the link has had room for a second, and
+    /// stops once it has not for a second: each change costs a key frame, and the link's rate dips for up to half a second
+    /// whenever it is measured. A still picture costs little more than one frame, so a much slower link does for it,
+    /// and stillness between a caret's blinks keeps it. A bit a second for each pixel leaves moving text sharp.
+    private func chooseSize(pixels: Double, at time: Double) {
+        guard fullSize, let bitRate else { return }
+        let room = bitRate / pixels
+        if isSettled {
+            turning = nil
+            if room >= 0.25 { isFullSize = true }
+        } else if isFullSize ? room < 0.5 : room >= 1 {
+            let since = turning ?? time
+            turning = since
+            if time - since >= 1 { (isFullSize, turning) = (!isFullSize, nil) }
+        } else {
+            turning = nil
+        }
     }
 
     private func start(width: Int, height: Int) throws {

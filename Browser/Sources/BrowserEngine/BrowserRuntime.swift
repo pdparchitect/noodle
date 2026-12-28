@@ -488,7 +488,7 @@ import WebKit
             if let tabID = request.tabID, profile.tabs.contains(where: { $0.id == tabID }) { try selectTab(browserID: id, tabID: tabID) }
             let streamer = surfaces[id] ?? {
                 let view = BrowserLiveView(browserID: id, runtime: self)
-                let streamer = SurfaceStreamer(capture: { try await view.picture() }, apply: { try view.apply($0) })
+                let streamer = SurfaceStreamer(fullSize: true, capture: { try await view.picture() }, apply: { try view.apply($0) })
                 streamer.watchingChanged = { [weak self] watched in
                     // Bots are kept off until the passwords people filled are emptied, before the browser counts as unwatched.
                     if !watched { self?.clearSignIns(id) }

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Watching a computer live from another device is sharper. A Desktop is sent at its full size, and this Mac's own desktop as large as you show it, where text was always shrunk first. On a slow connection the picture goes back to the smaller size while it moves, and sharpens again once it stops.
+
 ## [0.40.0] - 2026-12-27
 
 ### Added

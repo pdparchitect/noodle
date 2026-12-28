@@ -31,7 +31,14 @@ import Foundation
     private let apply: @MainActor (SurfaceInput) async throws -> Void
     private let encoder: EncoderQueue
     private let fps: Int
-    private var viewers: [ObjectIdentifier: Viewer] = [:]
+    private var viewers: [ObjectIdentifier: Viewer] = [:] {
+        didSet {
+            guard fit != toldFit else { return }
+            toldFit = fit
+            fitChanged?(fit)
+        }
+    }
+    private var toldFit: CGSize?
     private var sequence: UInt64 = 0
     private var loop: Task<Void, Never>?
     private var wantsKeyFrame = false
@@ -51,12 +58,13 @@ import Foundation
     private static let settledInterval = Duration.milliseconds(100)
     private static let busyAfterAction = Duration.seconds(1)
 
-    public init(fps: Int = 60, maxPixelSize: Int = 1600,
+    /// `fullSize` is for text, as `SurfaceEncoder` has it.
+    public init(fps: Int = 60, maxPixelSize: Int = 1600, fullSize: Bool = false,
                 capture: @escaping @MainActor () async throws -> (image: CGImage, size: CGSize)?,
                 apply: @escaping @MainActor (SurfaceInput) async throws -> Void) {
         self.capture = capture
         self.apply = apply
-        encoder = EncoderQueue(SurfaceEncoder(maxPixelSize: maxPixelSize, fps: Int32(fps)))
+        encoder = EncoderQueue(SurfaceEncoder(maxPixelSize: maxPixelSize, fps: Int32(fps), fullSize: fullSize))
         self.fps = fps
     }
 
@@ -74,6 +82,9 @@ import Foundation
 
     /// Told when the first viewer arrives and when the last one leaves.
     public var watchingChanged: (@MainActor (Bool) -> Void)?
+
+    /// Told how many pixels the largest viewer shows the surface in, when that changes, and nil once none says.
+    public var fitChanged: (@MainActor (CGSize?) -> Void)?
 
     /// Starts pushing video to `socket` and taking its viewer's controls, until either side closes it.
     public func attach(_ socket: SurfaceSocket) {

@@ -387,7 +387,9 @@ public enum ComputerExternalPeer {
     private func surface(_ request: ComputerRequest, session: ComputerSession, runtime: any ComputerRuntime, owner: String,
                          socket: SurfaceSocket) async throws {
         if let screen = runtime.liveScreen(in: session) {
-            streamer(screen.key, session: session, runtime: runtime, capture: screen.capture, apply: screen.apply).attach(socket)
+            let stream = streamer(screen.key, session: session, runtime: runtime, capture: screen.capture, apply: screen.apply)
+            stream.fitChanged = { [weak stream] pixels in if let stream { screen.shown(stream, pixels) } }
+            stream.attach(socket)
             return
         }
         // The terminal the card showed, else another of the bot's, else a new one: a terminal does
@@ -412,7 +414,7 @@ public enum ComputerExternalPeer {
                           capture: @escaping @MainActor () async throws -> (image: CGImage, size: CGSize)?,
                           apply: @escaping @MainActor (SurfaceInput) async throws -> Void) -> SurfaceStreamer {
         if let existing = surfaces[key] { return existing.streamer }
-        let streamer = SurfaceStreamer(capture: capture, apply: apply)
+        let streamer = SurfaceStreamer(fullSize: true, capture: capture, apply: apply)
         // A live view goes with the run it showed, at once and however that ended, as ncomputerd ends its own: one kept
         // would hold bots off, and show the stopped run's screen when the computer started again.
         let end = session.$phase.combineLatest(session.$runtime).sink { [weak self] phase, current in
