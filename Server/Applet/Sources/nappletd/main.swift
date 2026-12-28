@@ -58,7 +58,13 @@ for name in named.isEmpty ? configuration.clients : named {
 let data = configuration.data
 let host: NAppletHost
 let openH264 = configuration.openH264
-do { host = try MainActor.assumeIsolated { try NAppletHost(data: data, openH264: OpenH264(data: data, allowed: openH264, service: "nappletd")) } }
+// The WebKit Noodle Server Applet carries, beside nappletd wherever a link to it is.
+let webkit = URL(fileURLWithPath: "/proc/self/exe").resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent("webkit")
+do {
+    host = try MainActor.assumeIsolated {
+        try NAppletHost(data: data, webkit: webkit, openH264: OpenH264(data: data, allowed: openH264, service: "nappletd"))
+    }
+}
 catch { fail("cannot keep noodlets in \(data.path): \(error.localizedDescription)") }
 
 try? FileManager.default.createDirectory(at: configuration.socket.deletingLastPathComponent(), withIntermediateDirectories: true)

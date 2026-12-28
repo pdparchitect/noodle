@@ -27,8 +27,13 @@ OWNER = "pdparchitect"
 # the workflow among them, is a new build; bump a revision line in its script to rebuild it on Ubuntu's fixes since.
 BUILDS = {
     "server-computer-runtime": {
-        "paths": ["Server/Computer/Runtime", "Server/Computer/Firmware", ".github/workflows/server-computer-runtime.yml"],
+        "paths": ["Server/Computer/Runtime", "Server/Computer/Firmware", "scripts/bundle-libraries.sh",
+                  ".github/workflows/server-computer-runtime.yml"],
         "workflow": "Build Noodle Server Computer's runtime",
+    },
+    "server-applet-webkit": {
+        "paths": ["Server/Applet/WebKit", "scripts/bundle-libraries.sh", ".github/workflows/server-applet-webkit.yml"],
+        "workflow": "Build Noodle Server Applet's WebKit",
     },
 }
 ARCHES = {"arm64", "x86_64"}

@@ -175,4 +175,21 @@ extension WPEEngine {
         XCTAssertTrue(answer.value?.contains("main page") == true, answer.value ?? answer.error ?? "")
         _ = await ask(dispatcher, .close, session: opened.sessionID)
     }
+
+    /// Noodle Server Applet's WebKit, beside nappletd, plays media only through the GStreamer plugins and fetches only
+    /// through the TLS module it carries, never a mix of those and the system's.
+    func testABundledWebKitUsesOnlyWhatItCarries() throws {
+        let webkit = root.appendingPathComponent("webkit"), data = root.appendingPathComponent("data")
+        XCTAssertEqual(WPEEngine.environment(webkit: webkit, data: data), [:], "Without one, the system's WebKit is used as it is")
+        try FileManager.default.createDirectory(at: webkit.appendingPathComponent("lib/gstreamer-1.0"), withIntermediateDirectories: true)
+        let expected: [String: String] = [
+            "GST_PLUGIN_SYSTEM_PATH_1_0": webkit.path + "/lib/gstreamer-1.0",
+            "GST_PLUGIN_PATH_1_0": "",
+            "GST_PLUGIN_SCANNER": webkit.path + "/libexec/gst-plugin-scanner",
+            "GST_REGISTRY_1_0": data.path + "/gstreamer-registry.bin",
+            "GIO_MODULE_DIR": webkit.path + "/lib/gio/modules",
+        ]
+        XCTAssertEqual(WPEEngine.environment(webkit: webkit, data: data), expected)
+    }
 }
+

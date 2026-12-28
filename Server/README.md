@@ -1,6 +1,6 @@
 # Noodle Server
 
-[![macOS 26 arm64](https://img.shields.io/badge/macOS_26-arm64-0A84FF?logo=apple&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-macos-arm64.zip) [![Linux arm64](https://img.shields.io/badge/Linux-arm64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-linux-arm64.tar.gz) [![Linux x86_64](https://img.shields.io/badge/Linux-x86__64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-linux-x86_64.tar.gz) [![Computer for Linux arm64](https://img.shields.io/badge/Computer_for_Linux-arm64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Computer-linux-arm64.tar.gz) [![Computer for Linux x86_64](https://img.shields.io/badge/Computer_for_Linux-x86__64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Computer-linux-x86_64.tar.gz) [![Windows (Alpha) arm64](https://img.shields.io/badge/Windows_%28Alpha%29-arm64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-windows-arm64.zip) [![Windows (Alpha) x86_64](https://img.shields.io/badge/Windows_%28Alpha%29-x86__64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-windows-x86_64.zip)
+[![macOS 26 arm64](https://img.shields.io/badge/macOS_26-arm64-0A84FF?logo=apple&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-macos-arm64.zip) [![Linux arm64](https://img.shields.io/badge/Linux-arm64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-linux-arm64.tar.gz) [![Linux x86_64](https://img.shields.io/badge/Linux-x86__64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-linux-x86_64.tar.gz) [![Computer for Linux arm64](https://img.shields.io/badge/Computer_for_Linux-arm64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Computer-linux-arm64.tar.gz) [![Computer for Linux x86_64](https://img.shields.io/badge/Computer_for_Linux-x86__64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Computer-linux-x86_64.tar.gz) [![Applet for Linux arm64](https://img.shields.io/badge/Applet_for_Linux-arm64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Applet-linux-arm64.tar.gz) [![Applet for Linux x86_64](https://img.shields.io/badge/Applet_for_Linux-x86__64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Applet-linux-x86_64.tar.gz) [![Windows (Alpha) arm64](https://img.shields.io/badge/Windows_%28Alpha%29-arm64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-windows-arm64.zip) [![Windows (Alpha) x86_64](https://img.shields.io/badge/Windows_%28Alpha%29-x86__64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-windows-x86_64.zip)
 
 Noodle Server is [Noodle Hub](../Hub/README.md) without its window, for Linux, the Mac and
 Windows. It is the same Hub that runs in a Mac's menu bar, but you set it up in one file and run it
@@ -11,8 +11,9 @@ own, and sees nothing of the server, of you or of anyone else's bots.
 
 The people you invite chat with their bots from Noodle on a Mac, Noodle Mobile and Noodle
 Terminal, the same way as with Noodle Hub in the menu bar. They can connect tools for their
-bots; on Linux, [Noodle Server Computer](#computers) adds computers for them and their bots. Browsers, noodlets,
-image generation and calls stay with Noodle Hub on a Mac. Devices away from home are not told
+bots; on Linux, [Noodle Server Computer](#computers) adds computers for them and their bots, and
+[Noodle Server Applet](#noodlets) runs the noodlets their bots make. Browsers, image generation and calls stay with
+Noodle Hub on a Mac. Devices away from home are not told
 about new replies yet.
 
 A large Linux machine can host [several independent Hubs](#multiple-hubs-on-one-linux-machine)
@@ -601,6 +602,54 @@ sudo -u noodled noodlectl computer return "Build box"
 
 Once lent, the computer is Ada's as if Ada had made it: it shows in Noodle and Ada can give it to
 their bots. A computer someone already has is not lent to anyone else until you take it back.
+
+## Noodlets
+
+Noodle Server Applet is a download of its own, for Linux on
+[arm64](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Applet-linux-arm64.tar.gz)
+or [x86_64](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Applet-linux-x86_64.tar.gz),
+released with Noodle Server. It runs the noodlets bots make, small apps and games, so bots can
+build, run and test them as with Noodle Hub on a Mac, and people can watch one live from Noodle.
+Noodlets that ask for permissions, such as the camera or the microphone, don't run on a server.
+
+It brings the web engine noodlets run in. These steps are for Ubuntu 24.04; elsewhere, install the
+same packages. Install the few things it uses from the system:
+
+```
+sudo apt install curl libcurl4t64 bzip2 bubblewrap libegl1 libgbm1 fonts-dejavu-core
+```
+
+Give it an account of its own and put it in place. It works only from `/usr/local/lib/nappletd`:
+
+```
+tar xzf Noodle-Server-Applet-linux-*.tar.gz
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin nappletd
+sudo rm -rf /usr/local/lib/nappletd && sudo cp -r nappletd /usr/local/lib/
+sudo ln -sf /usr/local/lib/nappletd/nappletd /usr/local/bin/
+sudo install -D -m 644 nappletd/nappletd.yaml /etc/nappletd/nappletd.yaml
+sudo install -m 644 nappletd/nappletd.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now nappletd
+```
+
+To update, run the same commands from the new download, except the one that installs the
+configuration, then restart it with `sudo systemctl restart nappletd`. Noodlets that were open
+close, and bots can open them again.
+
+Then tell Noodle Server where it is, in `/etc/noodled/noodled.yaml`, and restart Noodle Server:
+
+```
+applets:
+  socket: /run/nappletd/nappletd.sock
+```
+
+When someone watches a noodlet live, nappletd shows it with OpenH264 Video Codec provided by Cisco
+Systems, Inc., which it downloads from Cisco the first time, as Noodle Server Computer does. To keep
+it from downloading or using the codec, set this in `/etc/nappletd/nappletd.yaml`; noodlets then
+show no live view, and bots use them as before:
+
+```
+openh264: false
+```
 
 ## On a Mac
 

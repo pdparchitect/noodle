@@ -11,11 +11,13 @@ on:
     paths:
       - 'Server/Computer/Runtime/**'
       - 'Server/Computer/Firmware/**'
+      - 'scripts/bundle-libraries.sh'
       - '.github/workflows/server-computer-runtime.yml'
   pull_request:
     paths:
       - 'Server/Computer/Runtime/**'
       - 'Server/Computer/Firmware/**'
+      - 'scripts/bundle-libraries.sh'
       - '.github/workflows/server-computer-runtime.yml'
   workflow_dispatch:
 permissions:

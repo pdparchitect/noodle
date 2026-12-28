@@ -19,7 +19,8 @@ import SurfaceWire
     /// What live views are encoded with; nil shows none.
     private let openH264: OpenH264?
 
-    public init(data: URL, engine: (any NoodletEngine)? = nil, openH264: OpenH264? = nil) throws {
+    /// `webkit` is the WebKit beside nappletd, if it carries one.
+    public init(data: URL, engine: (any NoodletEngine)? = nil, webkit: URL? = nil, openH264: OpenH264? = nil) throws {
         let bots = data.appendingPathComponent("Bots", isDirectory: true)
         try FileManager.default.createDirectory(at: bots, withIntermediateDirectories: true)
         let library = try BotLibrary(root: data.appendingPathComponent("Library", isDirectory: true), folders: [BotFolder(url: bots, isHub: true)],
@@ -27,7 +28,7 @@ import SurfaceWire
         received = ReceivedNoodlets(folder: bots)
         self.openH264 = openH264
         dispatcher = AppletDispatcher(
-            library: library, engine: engine ?? WPEEngine(data: data.appendingPathComponent("Engine", isDirectory: true)),
+            library: library, engine: engine ?? WPEEngine(data: data.appendingPathComponent("Engine", isDirectory: true), webkit: webkit),
             callers: .init(hub: Self.hub),
             // Nobody at a server can grant a camera, a microphone or this machine's network.
             authorize: { package in

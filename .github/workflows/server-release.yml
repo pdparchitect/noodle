@@ -59,7 +59,7 @@ jobs:
       matrix:
         runner: [ubuntu-24.04-arm, ubuntu-24.04]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     # The toolchain image Noodle Push builds with.
     container: swift:6.4.1-noble@sha256:19cbe56bdaec1918f7cf5fdeba42b9bd55bdd8a6149c9990d0e0e3a89a127d63
     steps:
@@ -103,6 +103,21 @@ jobs:
           NOODLE_MACOS_AGENT: ${{ github.workspace }}/.build/macos-agent/noodle-agent
           NOODLE_SERVER_COMPUTER_RUNTIME: ${{ github.workspace }}/.build/server-computer-runtime-prebuilt
         run: bash scripts/package-server-computer-release.sh
+
+      # Built once for what it is built from, by "Build Noodle Server Applet's WebKit", with the source of all it carries.
+      - name: Fetch Noodle Server Applet's WebKit
+        run: |
+          python3 scripts/prebuilt.py fetch server-applet-webkit "$([ "$(uname -m)" = aarch64 ] && echo arm64 || echo x86_64)" \
+            .build/server-applet-webkit-prebuilt
+
+      # What nappletd builds against besides WebKit, as WebKit's pkg-config files ask, and patchelf to point it at
+      # what it carries.
+      - name: Build and pack Noodle Server Applet
+        env:
+          NOODLE_SERVER_APPLET_WEBKIT: ${{ github.workspace }}/.build/server-applet-webkit-prebuilt
+        run: |
+          apt-get install -y --no-install-recommends pkg-config patchelf libglib2.0-dev libsoup-3.0-dev
+          bash scripts/package-server-applet-release.sh
 
       - uses: actions/upload-artifact@v6
         with:

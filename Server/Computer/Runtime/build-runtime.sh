@@ -87,30 +87,9 @@ else
     cp "qemu-$qemu/pc-bios/edk2-licenses.txt" "$output/licenses/edk2.txt"
 fi
 
-# The libraries PROGRAMS link into LIBRARIES, but for the C library and the compiler's runtime, which every Linux
-# machine has. Each program and library looks in LIBRARIES first.
-bundle() {
-    local libraries=$1 library name package; shift
-    mkdir -p "$libraries"
-    for library in $(LD_LIBRARY_PATH=$prefix/lib:$prefix/lib/swtpm ldd "$@" |
-                     awk '$2 == "=>" && $3 ~ /^\// { print $3 }' | sort -u); do
-        name=$(basename "$library")
-        case "$name" in
-            libc.so.* | libm.so.* | libdl.so.* | libpthread.so.* | librt.so.* | libresolv.so.* | libutil.so.* | ld-linux* | \
-                libstdc++.so.* | libgcc_s.so.*) continue ;;
-        esac
-        install -m 644 "$(readlink -f "$library")" "$libraries/$name"
-        case "$library" in "$prefix"/*) continue ;; esac
-        if command -v dpkg-query >/dev/null; then
-            package=$(dpkg-query -S "$(readlink -f "$library")" | sed -n '1s/:.*//p')
-            cp -L "/usr/share/doc/$package/copyright" "$output/licenses/$package.txt"
-            dpkg-query -W -f='${source:Package}=${source:Version}\n' "$package" >> "$work/source-packages.txt"
-        fi
-    done
-    for program in "$@"; do patchelf --force-rpath --set-rpath "\$ORIGIN/$(realpath --relative-to="$(dirname "$program")" "$libraries")" "$program"; done
-    for library in "$libraries"/*; do [ -e "$library" ] && patchelf --force-rpath --set-rpath '$ORIGIN' "$library"; done
-    strip "$@" "$libraries"/* 2>/dev/null || true
-}
+# The libraries PROGRAMS link into LIBRARIES, as every download of Noodle Server bundles them.
+. "$here/../../../scripts/bundle-libraries.sh"
+bundle() { BUNDLE_SEARCH=$prefix/lib:$prefix/lib/swtpm BUNDLE_OWN=$prefix bundle_libraries "$1" "$output/licenses" "$work/source-packages.txt" "${@:2}"; }
 bundle "$output/lib" "$output"/bin/{"$system",qemu-img,swtpm}
 
 cp "qemu-$qemu/COPYING" "$output/licenses/qemu.txt"

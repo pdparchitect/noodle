@@ -12,11 +12,28 @@ import NoodletWeb
     /// Where WebKit keeps the content rules it compiles.
     private let filters: URL
 
-    public init(data: URL) {
+    /// `webkit` is the WebKit Noodle Server Applet carries, used with what it carries when it is there.
+    public init(data: URL, webkit: URL? = nil) {
         filters = data.appendingPathComponent("ContentRules", isDirectory: true)
         // A server has nobody to hear a page; sound still reaches a recording, which taps it in the page.
         setenv("GST_PLUGIN_FEATURE_RANK", "fakeaudiosink:MAX", 0)
+        // Before WebKit starts, so its helper processes inherit them.
+        if let webkit { for (name, value) in Self.environment(webkit: webkit, data: data) { setenv(name, value, 1) } }
         na_start(NoodletPackageSite.scheme)
+    }
+
+    /// What has a carried WebKit play media only through the GStreamer plugins it carries and fetch only through its TLS
+    /// module, never mixing in the system's; nothing when there is none, and the system's WebKit is used as it is.
+    static func environment(webkit: URL, data: URL) -> [String: String] {
+        let plugins = webkit.appendingPathComponent("lib/gstreamer-1.0")
+        guard FileManager.default.fileExists(atPath: plugins.path) else { return [:] }
+        return [
+            "GST_PLUGIN_SYSTEM_PATH_1_0": plugins.path,
+            "GST_PLUGIN_PATH_1_0": "",
+            "GST_PLUGIN_SCANNER": webkit.appendingPathComponent("libexec/gst-plugin-scanner").path,
+            "GST_REGISTRY_1_0": data.appendingPathComponent("gstreamer-registry.bin").path,
+            "GIO_MODULE_DIR": webkit.appendingPathComponent("lib/gio/modules").path,
+        ]
     }
 
     public func page(_ setup: NoodletPageSetup) throws -> any NoodletEnginePage {
