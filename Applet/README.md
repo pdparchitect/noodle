@@ -51,6 +51,9 @@ its own app in the Applications folder of your home folder, with its own name, i
 in the Dock. The app follows the noodlet when your bot changes it, and saves to the same data.
 It needs Noodle Applet installed.
 
+Right-click the app in the Dock for the noodlet's own commands, such as Play or Next in a
+player, without bringing its window to the front. Your bot chooses which ones appear there.
+
 macOS asks for each app's own permissions, such as the camera, and may ask again after
 an update to Noodle Applet.
 

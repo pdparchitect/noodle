@@ -347,6 +347,9 @@ public enum AppletGuidance {
         work; do not also handle that shortcut in keydown. To keep the menu true to what the
         page shows, call `noodle.menu.set('play', {title:'Pause', checked:true, enabled:false})`
         with only what changed. checked shows a tick, which only this call changes.
+        Add "dock":true to an item to show it too when the person right-clicks the noodlet's own
+        app in the Dock, which works with its window closed. Mark only the few that are useful
+        there, such as Play and Next.
         Phones, Noodle and a noodlet streamed from a Hub have no menus, and set returns false
         there, so every action must be in the page too.
 

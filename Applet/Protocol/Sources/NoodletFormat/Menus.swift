@@ -38,6 +38,8 @@ public struct NoodletMenu: Codable, Sendable, Equatable {
     /// Whether it has a tick; none is an item that never has one.
     public var checked: Bool?
     public var enabled: Bool?
+    /// Whether the Dock menu of the noodlet's own app shows it too.
+    public var dock: Bool?
   }
 
   public struct Shortcut: Hashable, Sendable {

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Right-click a noodlet’s own app in the Dock for commands of its own, such as Play or Next in a player, even while its window is closed. Ask your bot to add them.
+
 ## [0.35.0] - 2026-12-28
 
 ### Added

@@ -10,6 +10,57 @@ import XCTest
 
 /// A noodlet's own menus: the page hears which item was chosen, and changes how its items look.
 final class MenuTests: XCTestCase {
+    /// The Dock menu of a noodlet's own app has only the items marked for it, as the page last changed them, and works
+    /// while the window is out of sight.
+    @MainActor func testTheDockShowsTheItemsMarkedForIt() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let manifest = #"{"version":1,"title":"Player","runtime":"html","entry":"index.html","menus":[{"title":"Playback","items":[{"id":"play","title":"Play","key":"cmd+p","dock":true},"-",{"id":"speed","title":"Speed"},{"id":"mute","title":"Mute","checked":false,"dock":true}]},{"title":"Queue","items":[{"id":"next","title":"Next","dock":true}]}]}"#
+        let html = "<title>Player</title><script>window.chosen=[];addEventListener('menu',e=>chosen.push(e.detail.id))</script>"
+        let package = try NoodletPackage.install([
+            "noodlet.json": Data(manifest.utf8), "index.html": Data(html.utf8),
+        ], to: root.appendingPathComponent("Player.noodlet"))
+        let runner = WebRunner(
+            package: package, dataRoot: root, log: AppletLog(url: root.appendingPathComponent("log.txt")),
+            size: CGSize(width: 300, height: 200), storeID: UUID(), rememberFrame: false)
+        defer {
+            runner.stop()
+            try? FileManager.default.removeItem(at: root)
+        }
+        try await runner.start()
+        _ = try await runner.evaluate("await noodle.menu.set('play', {title:'Pause'}); await noodle.menu.set('mute', {checked:true}); return await noodle.menu.set('next', {enabled:false})")
+
+        let menu = try XCTUnwrap(runner.page.dockMenu())
+        XCTAssertEqual(menu.items.map(\.title), ["Pause", "Mute", "Next"])
+        XCTAssertEqual(menu.items.map(\.state), [.off, .on, .off])
+        XCTAssertEqual(menu.items.map(\.isEnabled), [true, true, false])
+        XCTAssertFalse(runner.window.isVisible)
+        menu.performActionForItem(at: 0)
+        var chosen: String? = "[]"
+        for _ in 0..<100 where chosen == "[]" {
+            chosen = try await runner.evaluate("return window.chosen") as? String
+            if chosen == "[]" { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        XCTAssertEqual(chosen, #"["play"]"#)
+    }
+
+    @MainActor func testWithoutMarkedItemsTheDockHasNone() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let manifest = #"{"version":1,"title":"Player","runtime":"html","entry":"index.html","menus":[{"title":"Playback","items":[{"id":"play","title":"Play"}]}]}"#
+        let package = try NoodletPackage.install([
+            "noodlet.json": Data(manifest.utf8), "index.html": Data("<title>Player</title>".utf8),
+        ], to: root.appendingPathComponent("Player.noodlet"))
+        let runner = WebRunner(
+            package: package, dataRoot: root, log: AppletLog(url: root.appendingPathComponent("log.txt")),
+            size: CGSize(width: 300, height: 200), storeID: UUID(), rememberFrame: false)
+        defer {
+            runner.stop()
+            try? FileManager.default.removeItem(at: root)
+        }
+        XCTAssertNil(runner.page.dockMenu())
+    }
+
     @MainActor func testThePageHearsWhatIsChosenAndChangesItsItems() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
