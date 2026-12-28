@@ -140,6 +140,8 @@ files, and the microphone (⌘⇧D) turns what you say into text to read over be
 
 Source available under the [PolyForm Noncommercial License 1.0.0](LICENSE.md): free to
 read, use and change for noncommercial purposes. This is not an open-source license.
+Porting or translating the code to another language, by hand or with AI, doesn't remove the
+license. For commercial use, contact [contact@websecurify.com](mailto:contact@websecurify.com).
 Rook is built on [Noodle](https://github.com/pdparchitect/noodle), which is source available
 under the Functional Source License.
 

@@ -163,6 +163,13 @@ need a commercial licence to manage Noodle with profiles, which for now we grant
 favourable terms. The rest of Noodle
 is under the Functional Source License. See [ENTERPRISE.md](ENTERPRISE.md) and the [deployment guide](Enterprise/Deployment.md).
 
+## Licence
+
+Noodle is source available under the [Functional Source License](LICENSE), and each version becomes
+Apache 2.0 after two years. You can read, use and change the code, but not use it in a commercial
+product or service that competes with Noodle. Porting or translating the code to another language, by
+hand or with AI, doesn't remove the licence. Some parts have their own licences; see [NOTICE](NOTICE).
+
 ## Project
 
 [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [@pdp on X](https://x.com/pdp) · [All posts about Noodle (devlog)](https://x.com/search?q=from%3Apdp%20noodle&f=live)
