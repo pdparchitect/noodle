@@ -98,6 +98,41 @@ final class MemoryStore: NoodletStore, @unchecked Sendable {
         XCTAssertEqual(store.calls, [])
     }
 
+    #if os(macOS)
+    /// A page stuck in its script cannot take part in closing, so its process has to be ended for it.
+    func testStoppingAPageStuckInItsScriptEndsItsProcess() async throws {
+        let (page, _, _) = try page(files: ["index.html": "<title>Page</title>"])
+        try await page.load()
+        let process = try XCTUnwrap(page.web.value(forKey: "_webProcessIdentifier") as? pid_t)
+        XCTAssertEqual(kill(process, 0), 0)
+        defer { kill(process, SIGKILL) }
+        page.web.evaluateJavaScript("Promise.resolve().then(() => { while (true) {} })") { _, _ in }
+        page.stop()
+        for _ in 0..<100 where kill(process, 0) == 0 { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNotEqual(kill(process, 0), 0, "The stuck page's process outlived it")
+    }
+
+    /// Deleting a noodlet removes its website data right after stopping it, which WebKit refuses while a view uses it.
+    func testAStoppedPageLetsGoOfItsWebsiteData() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".noodlet")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        try Data("<title>Page</title>".utf8).write(to: root.appendingPathComponent("index.html"))
+        let id = UUID()
+        weak var web: WKWebView?
+        do {
+            let page = NoodletPage(root: root, manifest: NoodletManifest(title: "Page"), store: MemoryStore(),
+                                   dataStore: WKWebsiteDataStore(forIdentifier: id), log: { _, _ in })
+            web = page.web
+            try await page.load()
+            page.stop()
+        }
+        for _ in 0..<100 where web != nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNil(web, "The stopped page's view is still held")
+        try await WKWebsiteDataStore.remove(forIdentifier: id)
+    }
+    #endif
+
     nonisolated func testDownloadNamesStayPlainFileNames() {
         XCTAssertEqual(NoodletFiles.safeName("kitten.mp4"), "kitten.mp4")
         XCTAssertEqual(NoodletFiles.safeName("../../etc/passwd"), "passwd")

@@ -14,6 +14,10 @@ All notable changes to Noodle are documented here, following
 
 - Noodle on iPhone and iPad opens noodlets packed in the format Noodle Applet and Noodle Server now use. Update Noodle Applet on your Mac along with it.
 
+### Fixed
+
+- Closing a noodlet that runs on your Mac ends it even when it is stuck. It used to keep running unseen, using a processor core and its memory until you quit Noodle.
+
 ## [0.114.1] - 2026-12-28
 
 ### Fixed

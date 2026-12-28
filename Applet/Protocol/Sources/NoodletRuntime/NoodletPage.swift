@@ -263,6 +263,9 @@ public typealias NoodletColor = UIColor
         watching?.cancel()
         watching = nil
         downloads.cancelAll()
+        #if os(macOS)
+        endIfStuck()
+        #endif
         web.stopLoading()
         web.loadHTMLString("", baseURL: nil)
         web.configuration.userContentController.removeScriptMessageHandler(forName: "noodle", contentWorld: .page)
@@ -270,6 +273,22 @@ public typealias NoodletColor = UIColor
         web.navigationDelegate = nil
         web.uiDelegate = nil
     }
+
+    #if os(macOS)
+    /// A page's process goes with its view only once its script lets it. One stuck in its script
+    /// would run on at full speed with nothing left to stop it, so it is ended when it does not answer.
+    private func endIfStuck() {
+        let end = NSSelectorFromString("_killWebContentProcessAndResetState")
+        guard web.responds(to: end) else { return }
+        let deadline = Task { [web, log] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            log("lifecycle", "Ended the page, which was not responding.")
+            web.perform(end)
+        }
+        web.evaluateJavaScript("0", in: nil, in: .defaultClient) { _ in deadline.cancel() }
+    }
+    #endif
 
     private func finishLoad(_ error: Error? = nil) {
         loadTimer?.cancel()
