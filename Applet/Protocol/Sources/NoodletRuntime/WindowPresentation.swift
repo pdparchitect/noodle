@@ -207,12 +207,16 @@ extension WindowPresentation {
   return view != nil
 }
 
+/// What WebKit sends for a shortcut the page did not use, which AppKit then offers the menus. Kept
+/// from it, ⌘Q, ⌘W and every other shortcut did nothing while a noodlet had the keyboard.
+private let menuShortcut = Selector(("noop:"))
+
 @MainActor private class PageWindow: NSWindow {
   override func noResponder(for eventSelector: Selector) {
     if eventSelector != #selector(NSResponder.keyDown(with:)) || !pageHasKeys(in: self) { super.noResponder(for: eventSelector) }
   }
   override func doCommand(by selector: Selector) {
-    if !pageHasKeys(in: self) { super.doCommand(by: selector) }
+    if selector == menuShortcut || !pageHasKeys(in: self) { super.doCommand(by: selector) }
   }
 }
 
@@ -221,7 +225,7 @@ extension WindowPresentation {
     if eventSelector != #selector(NSResponder.keyDown(with:)) || !pageHasKeys(in: self) { super.noResponder(for: eventSelector) }
   }
   override func doCommand(by selector: Selector) {
-    if !pageHasKeys(in: self) { super.doCommand(by: selector) }
+    if selector == menuShortcut || !pageHasKeys(in: self) { super.doCommand(by: selector) }
   }
 }
 

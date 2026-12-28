@@ -26,6 +26,10 @@ import WebKit
 private struct NoodletAppCommands: Commands {
   @ObservedObject var run: NoodletAppRun
   var body: some Commands {
+    // SwiftUI brings a Close only with windows of its own.
+    CommandGroup(replacing: .newItem) {
+      Button("Close") { NSApp.keyWindow?.performClose(nil) }.keyboardShortcut("w")
+    }
     CommandGroup(after: .windowSize) {
       if let mini = run.mini, mini.available { NoodletMiniToggle(mini) }
     }

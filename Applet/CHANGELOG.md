@@ -19,6 +19,7 @@
 
 ### Fixed
 
+- Keyboard shortcuts such as ⌘Q, ⌘W and ⌘M work while a noodlet’s window is in front. The noodlet kept them from the menus.
 - A noodlet’s video opens in picture in picture. macOS kept Applet from the service that draws the floating window, so the film stuck in its own window instead.
 - Buttons at the top of a noodlet with a hidden title bar take clicks over their whole height, not only below the strip that drags the window.
 - A screenshot or preview of a noodlet waits for its latest changes to be drawn, as a recording does, so it no longer now and then leaves out what the noodlet draws with WebGL.

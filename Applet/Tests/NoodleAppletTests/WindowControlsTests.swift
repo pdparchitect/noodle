@@ -210,6 +210,10 @@ extension WindowControlsTests {
             XCTAssertTrue(window.makeFirstResponder(page), extra)
             window.doCommand(by: cancel)
             XCTAssertEqual(unhandledCommands, 0, "a command the page had beeped\(extra)")
+            // How a ⌘ shortcut the page did not use goes on to the menus, such as ⌘Q.
+            window.doCommand(by: Selector(("noop:")))
+            XCTAssertEqual(unhandledCommands, 1, "the menus never saw a shortcut\(extra)")
+            unhandledCommands = 0
 
             XCTAssertTrue(window.makeFirstResponder(field), extra)
             window.doCommand(by: cancel)
