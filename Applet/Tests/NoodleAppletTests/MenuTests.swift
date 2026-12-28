@@ -1,0 +1,52 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+import AppletCore
+import NoodletFormat
+import XCTest
+
+@testable import NoodleApplet
+@testable import NoodletRuntime
+
+/// A noodlet's own menus: the page hears which item was chosen, and changes how its items look.
+final class MenuTests: XCTestCase {
+    @MainActor func testThePageHearsWhatIsChosenAndChangesItsItems() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let manifest = #"{"version":1,"title":"Player","runtime":"html","entry":"index.html","menus":[{"title":"Playback","items":[{"id":"play","title":"Play","key":"cmd+p"},"-",{"id":"mute","title":"Mute","checked":false}]}]}"#
+        let html = "<title>Player</title><script>window.chosen=[];addEventListener('menu',e=>chosen.push(e.detail.id+':'+(navigator.userActivation?.isActive??'unknown')))</script>"
+        let package = try NoodletPackage.install([
+            "noodlet.json": Data(manifest.utf8), "index.html": Data(html.utf8),
+        ], to: root.appendingPathComponent("Player.noodlet"))
+        let runner = WebRunner(
+            package: package, dataRoot: root, log: AppletLog(url: root.appendingPathComponent("log.txt")),
+            size: CGSize(width: 300, height: 200), storeID: UUID(), rememberFrame: false)
+        defer {
+            runner.stop()
+            try? FileManager.default.removeItem(at: root)
+        }
+        try await runner.start()
+        let page = runner.page
+        XCTAssertEqual(page.menus, package.manifest.menus)
+        var changes = 0
+        runner.castChanged = { changes += 1 }
+
+        page.choose("play")
+        var chosen: String? = "[]"
+        for _ in 0..<100 where chosen == "[]" {
+            chosen = try await runner.evaluate("return window.chosen") as? String
+            if chosen == "[]" { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        // As a click would, so a player may start its sound or its picture in picture.
+        XCTAssertEqual(chosen, #"["play:true"]"#)
+
+        _ = try await runner.evaluate("await noodle.menu.set('play', {title:'Pause', enabled:false}); return await noodle.menu.set('mute', {checked:true})")
+        let changed = #"[{"title":"Playback","items":[{"id":"play","title":"Pause","key":"cmd+p","enabled":false},"-",{"id":"mute","title":"Mute","checked":true}]}]"#
+        XCTAssertEqual(page.menus, try JSONDecoder().decode([NoodletMenu].self, from: Data(changed.utf8)))
+        XCTAssertEqual(changes, 2, "the menu bar was not told")
+        for (call, message) in [("set('gone', {})", "No menu item has the id gone."), ("set('play', {title:''})", "Menu item play needs a title of 1–60 characters on one line.")] {
+            let error = try await runner.evaluate("try { await noodle.menu.\(call); return '' } catch (e) { return String(e.message ?? e) }") as? String
+            XCTAssertEqual(error, "\"\(message)\"")
+        }
+    }
+}

@@ -331,6 +331,19 @@ public enum AppletGuidance {
         so keep time with Date, not by counting frames or timers. Save work as it changes.
         This applies in Applet's windows and in a noodlet's own app, on a Mac.
 
+        A noodlet used like an app, such as a player or an editor, can add up to 5 menus to the
+        Mac's menu bar, shown while it is in front, in Applet and in its own app:
+        "menus":[{"title":"Playback","items":[{"id":"play","title":"Play","key":"cmd+p"},"-",{"id":"mute","title":"Mute","checked":false}]}]
+        in noodlet.json. "-" is a line. key is optional: cmd, with shift, option or control, and
+        a character, left, right, up, down, space, return or delete. Shortcuts every Mac app has,
+        such as cmd+q and cmd+c, are refused, and so are the menus File, Edit, View, Window and Help.
+        The page gets a "menu" event on window with detail.id when one is chosen and does the
+        work; do not also handle that shortcut in keydown. To keep the menu true to what the
+        page shows, call `noodle.menu.set('play', {title:'Pause', checked:true, enabled:false})`
+        with only what changed. checked shows a tick, which only this call changes.
+        Phones, Noodle and a noodlet streamed from a Hub have no menus, and set returns false
+        there, so every action must be in the page too.
+
         Finder Quick Look renders the noodlet with temporary preview data. Open the noodlet
         for full interaction.
 

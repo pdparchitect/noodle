@@ -11,6 +11,7 @@
 - Right-click Applet in the Dock for your pinned and recent noodlets.
 - A noodlet can keep running when you close its window, such as a music player or a timer. Open it again to bring the window back, or stop it from the library. Bots choose this per noodlet.
 - Give a noodlet an app of its own: right-click it and choose Add to Applications. It opens from Spotlight, the Dock and the Applications folder with its own name and icon, and shares its data with Applet. Remove from Applications takes the app away and keeps the noodlet.
+- Noodlets can have menus of their own in the Mac’s menu bar, with keyboard shortcuts, such as Playback in a player. They show while the noodlet is in front, in Applet and in its own app. Ask your bot to add them.
 - Every noodlet has an icon, in the library, the menu bar, the Dock menu, Shortcuts and Spotlight: its symbol on a colour, or its first letter. Bots can choose the colour or include an icon of their own.
 
 ### Changed

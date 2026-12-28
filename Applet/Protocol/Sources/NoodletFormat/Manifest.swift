@@ -53,6 +53,8 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
   /// Web sites the page may show in its frames, each an https origin such as
   /// https://player.vimeo.com. The page itself always stays on its package.
   public var embeds: [String]?
+  /// Menus it adds to the Mac's menu bar while it is in front.
+  public var menus: [NoodletMenu]?
   public enum Layout: String, Codable, Sendable, CaseIterable {
     /// A window with a pointer, which a phone shows at desktop width.
     case desktop
@@ -126,7 +128,7 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
   }
   enum CodingKeys: String, CodingKey {
     case version, title, runtime, entry, summary, symbol, color, window, permissions, category, controls, layout, runs, theme
-    case display, orientation, backgroundColor, embeds
+    case display, orientation, backgroundColor, embeds, menus
   }
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -155,6 +157,7 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
       throw AppletError("Unknown backgroundColor \(colour.prefix(40)). Use a hex colour such as #1d1d1f.")
     }
     embeds = try c.decodeIfPresent([String].self, forKey: .embeds)
+    menus = try c.decodeIfPresent([NoodletMenu].self, forKey: .menus)
   }
   /// The sites it embeds as a person reads them: their hosts, with a port other than 443.
   public var embeddedSites: [String] {
@@ -236,6 +239,7 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
       throw AppletError("Unknown permission \(permission.prefix(40)). Use \(Self.knownPermissions.joined(separator: ", ")).")
     }
     for entry in embeds ?? [] { try Self.checkEmbed(entry) }
+    try NoodletMenu.validate(menus ?? [])
     if let category, !Self.knownCategories.contains(category) {
       throw AppletError("Unknown category \(category.prefix(40)). Use \(Self.knownCategories.joined(separator: ", ")).")
     }

@@ -30,6 +30,7 @@ private struct NoodletAppCommands: Commands {
     CommandGroup(replacing: .newItem) {
       Button("Close") { NSApp.keyWindow?.performClose(nil) }.keyboardShortcut("w")
     }
+    NoodletMenuCommands(run.page)
     CommandGroup(after: .windowSize) {
       if let mini = run.mini, mini.available { NoodletMiniToggle(mini) }
     }
@@ -81,7 +82,7 @@ private struct AppletStore: NoodletStore {
 @MainActor final class NoodletAppRun: NSObject, ObservableObject, NoodletPageHost, NSWindowDelegate {
   static let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Noodlet"
   var failed: ((String) -> Void)?
-  private var page: NoodletPage?
+  private(set) var page: NoodletPage?
   private var window: NSWindow?
   private(set) var mini: NoodletMini?
   private var actions: NoodletWindowActions?
@@ -106,7 +107,7 @@ private struct AppletStore: NoodletStore {
       return (read.data ?? Data(), read.byteCount ?? 0)
     }
     let (page, _) = try await NoodletDeviceHost.page(
-      id, from: root, store: AppletStore(noodlet: id, provider: provider), dataStore: .default(), features: ["files", "window"],
+      id, from: root, store: AppletStore(noodlet: id, provider: provider), dataStore: .default(), features: ["files", "window", "menu"],
       log: { Self.log.notice("\($0, privacy: .public): \($1, privacy: .private)") },
       configure: { configuration, manifest in
         configuration.preferences.inactiveSchedulingPolicy = .none
@@ -114,6 +115,7 @@ private struct AppletStore: NoodletStore {
       },
       ask: NoodletDeviceHost.ask)
     page.host = self
+    page.menusChanged = { [weak self] in self?.objectWillChange.send() }
     page.failed = { [weak self] in self?.failed?($0) }
     self.page = page
     show(page, id: id)

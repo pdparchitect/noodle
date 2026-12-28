@@ -49,6 +49,11 @@ public typealias NoodletColor = UIColor
     /// person agreed before the page loaded.
     public var declaredCapture = WKPermissionDecision.prompt
     public var failed: ((String) -> Void)?
+    #if os(macOS)
+    /// The manifest's menus as the page has since changed them, for an app that offers "menu".
+    public private(set) var menus: [NoodletMenu] { didSet { if menus != oldValue { menusChanged?() } } }
+    public var menusChanged: (() -> Void)?
+    #endif
     private let bridge: NoodletBridge
     private let log: (String, String) -> Void
     private let localNetwork: Bool
@@ -86,6 +91,9 @@ public typealias NoodletColor = UIColor
         package = NoodletPackageScheme(root: served, offline: offline, responses: bridge.responses)
         self.offline = offline
         self.manifest = manifest
+        #if os(macOS)
+        menus = manifest.menus ?? []
+        #endif
         self.localNetwork = localNetwork
         self.log = log
         let configuration = WKWebViewConfiguration()
@@ -155,6 +163,13 @@ public typealias NoodletColor = UIColor
                 if let answer = self?.bluetoothAnswer { return try await answer(body) }
                 return try await bluetooth.answer(body)
             }
+            #if os(macOS)
+            if operation == "menu", let self, self.features.contains("menu") {
+                try self.menus.set(body["id"] as? String ?? "", title: body["title"] as? String,
+                                   checked: body["checked"] as? Bool, enabled: body["enabled"] as? Bool)
+                return true
+            }
+            #endif
             guard let host = self?.host else { throw Self.unknownOperation }
             return try await host.perform(operation, body: body)
         }
@@ -228,6 +243,12 @@ public typealias NoodletColor = UIColor
     public func tellHidden(_ hidden: Bool) {
         Task { _ = try? await evaluate("window.dispatchEvent(new CustomEvent('hiddenchange', {detail: {hidden: \(hidden)}}))") }
     }
+    /// Tells the page the person chose one of its menu items, by an id its manifest was checked for.
+    public func choose(_ item: String) {
+        Task { _ = try? await evaluate("window.dispatchEvent(new CustomEvent('menu', {detail: {id: '\(item)'}}))") }
+    }
+    /// A page that reloads starts again from its manifest's menus.
+    public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { menus = manifest.menus ?? [] }
     #endif
 
     public func stop() {

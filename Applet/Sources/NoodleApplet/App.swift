@@ -598,6 +598,7 @@ private struct LibraryView: View {
         if let target = runtime.castTarget(for: package.key) { NoodletCastMenu(target: target) }
       }
     }
+    NoodletMenuCommands(runtime.frontRunner?.page)
     CommandGroup(after: .windowSize) { NoodletMiniToggle(runtime.frontRunner?.mini, enabled: runtime.frontRunner?.isCasting != true) }
   }
 }

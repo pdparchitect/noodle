@@ -12,6 +12,38 @@ final class ManifestTests: XCTestCase {
         return manifest
     }
 
+    func testMenusAreCheckedBeforeTheyReachTheMenuBar() throws {
+        XCTAssertNil(try manifest("").menus)
+        let menus = #","menus":[{"title":"Playback","items":[{"id":"play","title":"Play","key":"cmd+P"},"-",{"id":"mute","title":"Mute","checked":false}]}]"#
+        let good = try manifest(menus)
+        let items = try XCTUnwrap(good.menus?.first).items
+        guard items.count == 3, case .item(let play) = items[0], case .item(let mute) = items[2] else { return XCTFail("\(items)") }
+        XCTAssertEqual([play.id, play.title, play.key], ["play", "Play", "cmd+P"])
+        XCTAssertNil(play.checked)
+        XCTAssertEqual(items[1], .separator)
+        XCTAssertEqual(mute.checked, false)
+        XCTAssertEqual(try JSONDecoder().decode(NoodletManifest.self, from: JSONEncoder().encode(good)), good)
+        func refused(_ menus: String, _ message: String, line: UInt = #line) {
+            XCTAssertThrowsError(try manifest(#","menus":\#(menus)"#), line: line) { XCTAssertEqual($0.localizedDescription, message, line: line) }
+        }
+        func item(_ fields: String) -> String { #"[{"title":"Go","items":[{"id":"a","title":"A"\#(fields)}]}]"# }
+        refused(#"[{"title":"Edit","items":[{"id":"a","title":"A"}]}]"#, "The Mac already has a menu called Edit. Give yours another title.")
+        refused(#"[{"title":"Go","items":["-"]}]"#, "Menu Go needs 1–30 items.")
+        refused(#"[{"title":"Go","items":["A"]}]"#, #"Unknown menu item A. Use an object with id and title, or "-" for a line."#)
+        refused(#"[{"title":"Go","items":[{"id":"a'","title":"A"}]}]"#, "Menu item id a' must be 1–60 letters, digits, -, _ or .")
+        refused(#"[{"title":"Go","items":[{"id":"a","title":"A"},{"id":"a","title":"B"}]}]"#, "Two menu items have the id a.")
+        refused(#"[{"title":"Go","items":[{"id":"a","title":"A","key":"cmd+shift+p"},{"id":"b","title":"B","key":"shift+cmd+P"}]}]"#,
+                "Menu items a and b share the key shift+cmd+P.")
+        for key in ["p", "shift+p", "cmd+", "cmd+cmd+p", "cmd+f13", "cmd+é", "meta+p"] {
+            refused(item(#","key":"\#(key)""#), "Menu item a has an unknown key \(key). Use cmd, with shift, option or control, and one key, such as cmd+shift+p.")
+        }
+        for key in ["cmd+q", "CMD+W", "option+cmd+h", "cmd+,", "cmd+o"] {
+            refused(item(#","key":"\#(key)""#), "Menu item a cannot use \(key), which the Mac or Applet uses. Choose another.")
+        }
+        for key in ["cmd+left", "cmd+shift+s", "cmd+control+option+/", "cmd+return"] { XCTAssertNoThrow(try manifest(#","menus":"# + item(#","key":"\#(key)""#)), key) }
+        refused("[" + (0..<6).map { #"{"title":"M\#($0)","items":[{"id":"i\#($0)","title":"A"}]}"# }.joined(separator: ",") + "]", "Use at most 5 menus.")
+    }
+
     /// What the page is laid out for, and where it works best from another device, are hints a bot
     /// gives; a noodlet without them is laid out for a desktop window and runs anywhere.
     func testLayoutAndPlacementAreKnownHints() throws {

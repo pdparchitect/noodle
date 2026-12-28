@@ -56,7 +56,7 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
       store: AppletDataStore(
         dataRoot: dataRoot, account: AppletSecrets.account(package, dataRoot: dataRoot), secrets: secrets),
       dataStore: WKWebsiteDataStore(forIdentifier: storeID), frame: CGRect(origin: .zero, size: size),
-      features: offline ? ["window"] : ["files", "window"],
+      features: (offline ? ["window"] : ["files", "window"]) + (AppletFormat.embeddedScheme == nil ? ["menu"] : []),
       // The person agreed to what the manifest declares before this page loaded.
       localNetwork: package.manifest.permissions?.contains("local-network") == true, offline: offline,
       log: { [log] in log.append($0, $1) }
@@ -79,6 +79,7 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
     actions = NoodletWindowActions(window, mini: mini)
     super.init()
     page.host = self
+    page.menusChanged = { [weak self] in self?.castChanged?() }
     mini.changed = { [weak self] mini in
       self?.castChanged?()
       self?.page.tellMini(mini)
