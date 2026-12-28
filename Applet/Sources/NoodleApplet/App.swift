@@ -8,6 +8,7 @@ import NoodleLaunchChecks
 import NoodleSettingsUI
 import NoodleWallpaper
 import ProductIdentity
+import NoodletRuntime
 import SwiftUI
 
 /// Claims the app's single running copy before SwiftUI makes its delegate, which opens its data.
@@ -597,7 +598,7 @@ private struct LibraryView: View {
         if let target = runtime.castTarget(for: package.key) { NoodletCastMenu(target: target) }
       }
     }
-    CommandGroup(after: .windowSize) { NoodletMiniToggle(runner: runtime.frontRunner) }
+    CommandGroup(after: .windowSize) { NoodletMiniToggle(runtime.frontRunner?.mini, enabled: runtime.frontRunner?.isCasting != true) }
   }
 }
 

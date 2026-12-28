@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import AppKit
+import NoodletRuntime
 import SwiftUI
 
 /// Plays a noodlet's window full screen on another display, such as a TV added through AirPlay.

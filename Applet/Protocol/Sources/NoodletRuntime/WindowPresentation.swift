@@ -154,11 +154,13 @@ extension WindowPresentation {
 /// What a page asks of the window it is in: to drag it, and to act as its buttons.
 @MainActor public final class NoodletWindowActions {
   private let window: NSWindow
+  private let mini: NoodletMini
   private var press: NSEvent?
   private var monitor: Any?
 
-  public init(_ window: NSWindow) {
+  public init(_ window: NSWindow, mini: NoodletMini) {
     self.window = window
+    self.mini = mini
     monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
       if event.window === self?.window { self?.press = event }
       return event
@@ -181,7 +183,16 @@ extension WindowPresentation {
       self.press = nil
       window.performDrag(with: press)
       return true
-    case "window": return try WindowPresentation.perform(body["action"] as? String ?? "", on: window)
+    case "window":
+      let action = body["action"] as? String ?? ""
+      if ["mini", "expand"].contains(action) {
+        guard mini.available else { throw AppletError("Declare window.mini in noodlet.json first.") }
+        guard window.isVisible, window.alphaValue > 0 else { return false }
+        return action == "mini" ? mini.shrink() : mini.expand()
+      }
+      // Full screen and zoom are the noodlet's own window's, not its mini one's.
+      if ["zoom", "toggleFullScreen"].contains(action) { mini.expand() }
+      return try WindowPresentation.perform(action, on: window)
     default: throw NoodletPage.unknownOperation
     }
   }

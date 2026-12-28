@@ -1,19 +1,20 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+#if os(macOS)
 import AppKit
-import AppletCore
+import NoodletFormat
 import SwiftUI
 
 /// What a manifest made of a window, kept while the window is something else for a time.
-@MainActor struct NoodletWindowState {
-  let frame: CGRect
+@MainActor public struct NoodletWindowState {
+  public let frame: CGRect
   private let styleMask: NSWindow.StyleMask
   private let minSize: CGSize
   private let maxSize: CGSize
   private let level: NSWindow.Level
   private let behavior: NSWindow.CollectionBehavior
-  init(_ window: NSWindow) {
+  public init(_ window: NSWindow) {
     frame = window.frame
     styleMask = window.styleMask
     minSize = window.contentMinSize
@@ -21,7 +22,7 @@ import SwiftUI
     level = window.level
     behavior = window.collectionBehavior
   }
-  func restore(_ window: NSWindow, animate: Bool = false) {
+  public func restore(_ window: NSWindow, animate: Bool = false) {
     window.styleMask = styleMask
     window.contentMinSize = minSize
     window.contentMaxSize = maxSize
@@ -33,12 +34,12 @@ import SwiftUI
 
 /// Turns a noodlet's window into a small one that floats over other apps, in every space, and
 /// back. It stays the same window with the same page, so a game or a song carries on.
-@MainActor final class NoodletMini {
+@MainActor public final class NoodletMini {
   private let window: NSWindow
   private let size: CGSize?
   /// Where the mini window's place is kept, nil for a run that remembers nothing.
   private let frameName: String?
-  var changed: ((Bool) -> Void)?
+  public var changed: ((Bool) -> Void)?
   private struct Saved {
     let state: NoodletWindowState
     let titleVisibility: NSWindow.TitleVisibility
@@ -49,18 +50,18 @@ import SwiftUI
   private var saved: Saved?
   private var controls: NoodletMiniControls?
 
-  init(_ window: NSWindow, options: NoodletWindowOptions, key: String, remember: Bool) {
+  public init(_ window: NSWindow, options: NoodletWindowOptions, key: String, remember: Bool) {
     self.window = window
     size = options.mini.map { CGSize(width: $0.width, height: $0.height) }
     frameName = remember ? "Noodlet.\(key).mini" : nil
   }
 
-  var available: Bool { size != nil }
-  var isMini: Bool { saved != nil }
+  public var available: Bool { size != nil }
+  public var isMini: Bool { saved != nil }
   /// Where the window goes back to, while it is mini.
-  var normalFrame: CGRect? { saved?.state.frame }
+  public var normalFrame: CGRect? { saved?.state.frame }
 
-  @discardableResult func shrink() -> Bool {
+  @discardableResult public func shrink() -> Bool {
     guard let size, saved == nil, !window.styleMask.contains(.fullScreen) else { return false }
     let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
       .compactMap { window.standardWindowButton($0) }.map { ($0, $0.isHidden) }
@@ -94,7 +95,9 @@ import SwiftUI
     return true
   }
 
-  @discardableResult func expand() -> Bool {
+  public func toggle() { if !expand() { shrink() } }
+
+  @discardableResult public func expand() -> Bool {
     guard let saved else { return false }
     rememberPlace()
     self.saved = nil
@@ -111,7 +114,7 @@ import SwiftUI
     return true
   }
 
-  func rememberPlace() {
+  public func rememberPlace() {
     if isMini, let frameName { window.saveFrame(usingName: frameName) }
   }
 
@@ -204,13 +207,19 @@ private struct MiniButtons: View {
 }
 
 /// Switches the noodlet in front between its mini window and its own.
-@MainActor struct NoodletMiniToggle: View {
+@MainActor public struct NoodletMiniToggle: View {
   /// The menu bar keeps its items after the noodlet closes, so they must not keep it running.
-  weak var runner: WebRunner?
-  var body: some View {
+  private weak var mini: NoodletMini?
+  private let enabled: Bool
+  public init(_ mini: NoodletMini?, enabled: Bool = true) {
+    self.mini = mini
+    self.enabled = enabled
+  }
+  public var body: some View {
     Toggle("Mini Player", isOn: Binding(
-      get: { runner?.mini.isMini == true }, set: { [weak runner] _ in runner?.toggleMini() }))
+      get: { mini?.isMini == true }, set: { [weak mini] _ in mini?.toggle() }))
       .keyboardShortcut("m", modifiers: [.command, .control])
-      .disabled(runner?.mini.available != true || runner?.isCasting == true)
+      .disabled(mini?.available != true || !enabled)
   }
 }
+#endif

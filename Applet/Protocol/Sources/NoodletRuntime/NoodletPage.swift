@@ -211,6 +211,18 @@ public typealias NoodletColor = UIColor
         // SPI; underPageBackgroundColor alone only changes overscroll regions.
         return web.responds(to: NSSelectorFromString("_setDrawsBackground:"))
     }
+    /// Tells the page its window became mini or its own again, which lays itself out for the size,
+    /// and lets the whole top of a mini window drag it.
+    public func tellMini(_ mini: Bool) {
+        let strip = mini ? WindowPresentation.dragStripHeight : WindowPresentation.dragStrip(manifest.window ?? NoodletWindowOptions())
+        Task {
+            _ = try? await evaluate("""
+                window.__noodletDragStrip = \(strip);
+                document.documentElement.toggleAttribute('data-mini', \(mini));
+                window.dispatchEvent(new CustomEvent('minichange', {detail: {mini: \(mini)}}));
+                """)
+        }
+    }
     /// Tells the page its person closed the window while it runs on, or opened it again. Unlike
     /// the page's own visibility, a window that is only covered or on another space does not count.
     public func tellHidden(_ hidden: Bool) {

@@ -6,6 +6,7 @@ import AppletCore
 import XCTest
 
 @testable import NoodleApplet
+@testable import NoodletRuntime
 
 /// A noodlet that declares a mini size turns its own window into a small floating one and back,
 /// without reloading, and comes back exactly as its manifest made it.

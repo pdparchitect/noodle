@@ -18,12 +18,22 @@ import WebKit
     Settings { EmptyView() }.commands {
       CommandGroup(replacing: .appSettings) {}
       CommandGroup(replacing: .help) {}
+      NoodletAppCommands(run: delegate.run)
+    }
+  }
+}
+
+private struct NoodletAppCommands: Commands {
+  @ObservedObject var run: NoodletAppRun
+  var body: some Commands {
+    CommandGroup(after: .windowSize) {
+      if let mini = run.mini, mini.available { NoodletMiniToggle(mini) }
     }
   }
 }
 
 @MainActor final class NoodletAppDelegate: NSObject, NSApplicationDelegate {
-  private let run = NoodletAppRun()
+  let run = NoodletAppRun()
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     Task {
@@ -64,11 +74,12 @@ private struct AppletStore: NoodletStore {
 }
 
 /// The noodlet's page in the window its manifest asks for.
-@MainActor final class NoodletAppRun: NSObject, NoodletPageHost, NSWindowDelegate {
+@MainActor final class NoodletAppRun: NSObject, ObservableObject, NoodletPageHost, NSWindowDelegate {
   static let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Noodlet"
   var failed: ((String) -> Void)?
   private var page: NoodletPage?
   private var window: NSWindow?
+  private(set) var mini: NoodletMini?
   private var actions: NoodletWindowActions?
   private let gamepad = HardwareGamepad()
   private let provider = AppletProvider(missing: "Install \(AppletBuildIdentity.current.appName) to open \(NoodletAppRun.name).")
@@ -110,10 +121,16 @@ private struct AppletStore: NoodletStore {
     let window = WindowPresentation.make(options, size: size)
     self.window = window
     window.delegate = self
-    actions = NoodletWindowActions(window)
+    let key = id.uuidString.lowercased(), mini = NoodletMini(window, options: options, key: key, remember: true)
+    mini.changed = { [weak self, weak page] mini in
+      self?.objectWillChange.send()
+      page?.tellMini(mini)
+    }
+    self.mini = mini
+    actions = NoodletWindowActions(window, mini: mini)
     window.title = page.manifest.title
     if options.background != .opaque { _ = page.seeThrough() }
-    WindowPresentation.apply(options, to: window, content: page.web, size: size, key: id.uuidString.lowercased(), remember: true)
+    WindowPresentation.apply(options, to: window, content: page.web, size: size, key: key, remember: true)
     if let controls = page.manifest.controls {
       gamepad.attach(controls, in: window) { [weak page] change in
         guard let page, let script = PageKeys.script(for: .hold(key: change.key, pressed: change.pressed)) else { return }
@@ -121,6 +138,7 @@ private struct AppletStore: NoodletStore {
       }
     }
     window.makeKeyAndOrderFront(nil)
+    objectWillChange.send()
   }
 
   /// Whether the noodlet runs on once its window is closed.
@@ -131,7 +149,7 @@ private struct AppletStore: NoodletStore {
     guard hides else { return true }
     putAway = true
     page?.tellHidden(true)
-    WindowPresentation.putAway(sender)
+    WindowPresentation.putAway(sender) { [weak self] in _ = self?.mini?.expand() }
     return false
   }
 
@@ -149,6 +167,7 @@ private struct AppletStore: NoodletStore {
   }
 
   func stop() {
+    mini?.rememberPlace()
     actions?.stop()
     gamepad.detach()
     page?.stop()
