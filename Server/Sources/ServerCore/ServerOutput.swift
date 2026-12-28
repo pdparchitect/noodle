@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import Foundation
 
 /// What noodled prints, which the journal or a log file shows as it happens.

@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import Foundation
 
 /// A bot as Noodle's desktop widgets show it. The widget extension sees this and nothing else.

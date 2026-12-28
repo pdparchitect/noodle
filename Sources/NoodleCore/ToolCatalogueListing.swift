@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import Foundation
 
 /// One entry of the app's tool catalogue as a bot may read it, so it can tell whether the app could do something, who it

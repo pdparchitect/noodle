@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import NoodleCore
 
 /// Why a conversation's bots don't answer for now, in every app: who waits for Kick or a sign-in, who is suspended,

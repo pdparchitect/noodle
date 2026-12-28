@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: PolyForm-Small-Business-1.0.0
+
 // Noodle Enterprise. Source-available under Enterprise/LICENSE, not the Functional Source License.
 // Writes the Jamf schema, sample profile, published-keys ledger and the guide's key table from
 // the key registry: swift run NoodleEnterpriseFiles

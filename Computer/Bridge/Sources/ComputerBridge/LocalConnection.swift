@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // A provider and its clients on one machine: the Mac's signed apps, or Linux accounts the kernel names.
 #if canImport(Darwin) || canImport(Glibc)
 #if canImport(Darwin)

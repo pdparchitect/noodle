@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import Foundation
 
 /// Bots' pictures drawn as pixels, where there is no Mac drawing to make them: each bot's colours in a

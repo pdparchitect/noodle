@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // A bot's harness sandboxed on Windows, for now less tightly than on Linux and a Mac: a restricted copy of the
 // server's own token, with Administrators only denying, no privileges left and low integrity. It writes only in its
 // workspace, labelled low, but reads what the server's account can, and bots are not kept from each other. It starts

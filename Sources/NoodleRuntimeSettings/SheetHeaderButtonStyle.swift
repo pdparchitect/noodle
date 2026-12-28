@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import SwiftUI
 
 /// The text buttons in a sheet's top bar, such as Cancel and Save: in the accent colour, grey while disabled, without a bezel.

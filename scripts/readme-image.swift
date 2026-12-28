@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // The pieces of a README screenshot, for scripts/readme-shots.sh.
 // `backdrop ART OUT [WIDTH HEIGHT]` draws an app's artwork filling the frame, blurred until only its light remains and
 // brightened, as the picture scripts/scenario.sh --background puts behind the window.

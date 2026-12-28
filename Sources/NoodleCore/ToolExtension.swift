@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // Tool extensions are ExtensionKit extensions, reached over NSXPC.
 #if os(macOS)
 import Foundation

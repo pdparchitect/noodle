@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 /// The profile line of each harness login in one list, so every row reads alike: once any login in the list is a
 /// named profile, each row shows its profile, a harness's own login as Default, the name Noodle's Harness settings
 /// give it; while none is, no row shows one.

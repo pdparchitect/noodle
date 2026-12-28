@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 import Foundation
 
 /// A command a containment tool sends one device through its MDM server, the same whichever server it is: the device is

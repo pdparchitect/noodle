@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 const clip = (s,n=300) => String(s || '').slice(0,n);
 const selector = e => {
   if(e.id) return '#'+CSS.escape(e.id);

@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // Strict handle checks for the Windows tests. As the test process starts, Windows is told to raise STATUS_INVALID_HANDLE
 // wherever the process uses a handle that is not open, and to trace its handles: with the trace on, a close of a handle
 // that is not open raises too, and a closed handle's number is not given out again at once. So a handle closed twice

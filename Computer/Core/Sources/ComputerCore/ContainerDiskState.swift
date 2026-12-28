@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import Foundation
 
 /// The atomic pointer to a complete base/overlay pair. Prepared updates do not

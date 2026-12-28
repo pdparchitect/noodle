@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // Restricted Codex runs in the macOS sandbox, which keeps it from the system's trust store.
 #if canImport(Security)
 import Foundation

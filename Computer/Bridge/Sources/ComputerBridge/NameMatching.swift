@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import Foundation
 
 /// Something named however it was typed: a computer, a person, a bot. One rule for Noodle Computer's tools on every system and for the Hub: a

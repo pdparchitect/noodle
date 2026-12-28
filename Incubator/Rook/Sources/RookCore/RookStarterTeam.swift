@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 /// The agents Rook's welcome makes once an account is ready, and the group they share, so there is a team to
 /// work a first Mission with from the start. The lead operator leads the group.
 public enum RookStarterTeam {

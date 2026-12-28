@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 /// What the line under a bot's or group's name in the conversation list says.
 public enum ConversationRowDetail: String, CaseIterable, Identifiable, Sendable {
     case latestMessage, description, status

@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import Foundation
 
 /// Screens diagnostic material before it is written to a log. Prefer logging known metadata over passing a payload here.

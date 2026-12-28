@@ -1,4 +1,7 @@
 // swift-tools-version: 6.0
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import PackageDescription
 
 // Noodle Push rings a phone through PushKit when a bot calls and the app is closed or away from its Hub.

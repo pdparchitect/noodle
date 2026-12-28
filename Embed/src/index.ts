@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // The noodle-embed Worker at embed.usenoodle.app: one static page that hosts YouTube's player for a
 // noodlet. A noodlet page loads from a custom URL scheme, so a YouTube iframe in it sends no http(s)
 // Referer and YouTube refuses to play (Error 153). A noodlet iframes this page instead, and the player

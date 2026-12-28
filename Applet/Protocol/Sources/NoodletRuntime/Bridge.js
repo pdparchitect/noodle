@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 (() => {
   const send = body => window.webkit.messageHandlers.noodle.postMessage(body);
   const failure = error => String(error) + (error?.stack ? '\n' + error.stack : '');

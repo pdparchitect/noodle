@@ -1,4 +1,7 @@
 // swift-tools-version: 6.2
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import PackageDescription
 
 // Development hooks are compiled into debug builds and into builds that ask for them; never into a release.

@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // POSIX file calls over Windows handles. A descriptor is the C runtime's, wrapping a Windows handle, so
 // read, write and close work on it as usual. Where POSIX names a folder descriptor (openat and the like),
 // the path is opened relative to that folder's handle by the kernel, so a link put in its place is never

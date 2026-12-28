@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 /// Per-computer setup state survives its driver restart, but never leaks into another VM.
 @MainActor final class WindowsGraphicsStartup {
     enum Action: Equatable { case ready, restart, busy }

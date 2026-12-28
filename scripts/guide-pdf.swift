@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // Builds one of an app's guides as a PDF from its docs folder, for scripts/build-guides.sh, which compiles it
 // together with NoodleDocument's MarkdownDocument.swift.
 //   guide-pdf DOCS GUIDE TITLE APP VERSION ICON SOURCE OUT

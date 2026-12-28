@@ -1,4 +1,7 @@
 // swift-tools-version: 6.2
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import PackageDescription
 
 let package = Package(name: "LocalMac", platforms: [.macOS("26.0")], products: [

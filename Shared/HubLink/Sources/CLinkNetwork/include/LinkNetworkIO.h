@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 #ifndef NOODLE_LINK_NETWORK_IO_H
 #define NOODLE_LINK_NETWORK_IO_H
 #include <stddef.h>

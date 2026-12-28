@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // The few POSIX threads and clock calls NoodleQUIC.c makes, over Windows's own. Windows's critical
 // sections are recursive, as the streams' locks must be.
 #ifndef NOODLE_QUIC_WINDOWS_H

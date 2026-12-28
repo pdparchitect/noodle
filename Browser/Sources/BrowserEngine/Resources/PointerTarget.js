@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // Runs in the isolated control world. Coordinates are in the top-level CSS viewport.
 const element = document.querySelector(target);
 if (!element) throw Error('Element not found');

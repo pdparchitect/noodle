@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // QUIC for the Hub's link on Linux and Windows, over msquic, which is loaded when first used. Only what the link
 // needs: a listener that admits devices by their certificate and hands their streams over, and a
 // client that connects to a Hub it pins by key. Every callback comes on one of msquic's threads.

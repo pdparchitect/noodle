@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import Foundation
 
 /// The person a bot on Noodle Hub belongs to, named in its agent.json so Noodle Applet can list

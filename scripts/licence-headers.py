@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 """Put the copyright and licence lines at the top of our source files.
 
-  scripts/licence-headers.py --since origin/main   the files added since then, committed or not
-  scripts/licence-headers.py --all                 every source file
-
---check changes nothing and fails when a header is missing. A file that already has a copyright or
+--check changes nothing and fails when a header is missing. Files not committed yet count too. A file that already has a copyright or
 SPDX line is left as it is, and other people's code in THIRD_PARTY is never given ours.
 """
 import argparse
@@ -57,28 +54,18 @@ def git(*arguments):
     return subprocess.run(["git", *arguments], check=True, stdout=subprocess.PIPE).stdout.decode()
 
 
-def files(since):
-    new = git("ls-files", "-z", "--others", "--exclude-standard")
-    if since:
-        base = git("merge-base", since, "HEAD").strip()
-        # A renamed file is not a new one.
-        known = git("diff", "-z", "--name-only", "--find-renames", "--diff-filter=A", base)
-    else:
-        known = git("ls-files", "-z")
-    paths = {path for path in (known + new).split("\0") if path and covers(path)}
-    return sorted(path for path in paths if Path(path).is_file() and not Path(path).is_symlink())
+def files():
+    paths = git("ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0")
+    return sorted(path for path in set(paths) if covers(path) and Path(path).is_file() and not Path(path).is_symlink())
 
 
 def main():
     parser = argparse.ArgumentParser(description="Put the copyright and licence lines at the top of our source files.")
-    which = parser.add_mutually_exclusive_group(required=True)
-    which.add_argument("--since", metavar="COMMIT", help="only files added since this commit")
-    which.add_argument("--all", action="store_true", help="every source file")
     parser.add_argument("--check", action="store_true", help="change nothing; fail when a header is missing")
     arguments = parser.parse_args()
     os.chdir(git("rev-parse", "--show-toplevel").strip())
     missing = []
-    for path in files(arguments.since):
+    for path in files():
         data = Path(path).read_bytes()
         changed = with_header(path, data)
         if changed == data:
@@ -88,7 +75,7 @@ def main():
             Path(path).write_bytes(changed)
         print(path)
     if arguments.check and missing:
-        print(f"{len(missing)} without a licence header. Add them with: python3 scripts/licence-headers.py --since origin/main")
+        print(f"{len(missing)} without a licence header. Add them with: python3 scripts/licence-headers.py")
         sys.exit(1)
     print("Every file has its licence header." if not missing else f"Added {len(missing)} licence headers.")
 

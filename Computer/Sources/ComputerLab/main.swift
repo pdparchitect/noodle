@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // Development only, never shipped: boots Linux pods through the engine's container runtime, wires their cards
 // to NAT or to each other with the engine's network links, and runs commands in them, to try out how computers
 // are networked. scripts/computer-lab.sh builds, signs and runs it.

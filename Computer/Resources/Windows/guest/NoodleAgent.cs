@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // Noodle's agent in a Windows computer. setup.ps1 compiles it with the .NET Framework's own compiler
 // at the first sign-in and starts it at every sign-in. It talks to Noodle Computer over the
 // virtio-serial port "org.noodle.agent"; there is no network listener.

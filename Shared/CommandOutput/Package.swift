@@ -1,4 +1,7 @@
 // swift-tools-version: 6.0
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import PackageDescription
 
 /// How every Noodle command line answers a script: `--json`, one document with its version, the error object with a

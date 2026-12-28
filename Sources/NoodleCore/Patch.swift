@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // Patches are read by a package Noodle Mobile shares; whatever imports NoodleCore reads them with it.
 @_exported import NoodlePatch
 

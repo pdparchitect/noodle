@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 /// Bookkeeping for asynchronous VZ maps. Device resets keep a live mapping, but
 /// stopping the VM invalidates it and every completion from that VM run.
 struct NeptuneArenaMapping {

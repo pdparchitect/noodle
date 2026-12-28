@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 #ifdef _WIN32
 #define _CRT_RAND_S
 #define WIN32_NO_STATUS

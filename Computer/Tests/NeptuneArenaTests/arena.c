@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // Run against the Neptune renderer without a guest or graphics device. A second
 // blob creation is a synchronous protocol barrier; no sleeps or polling are used.
 #include <assert.h>

@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 /// How a bot's profile lays out its actions, in every app that shows one: up to four a row, as evenly as they
 /// split, so the profile keeps its width and no label is squeezed.
 public enum ProfileActionRows {

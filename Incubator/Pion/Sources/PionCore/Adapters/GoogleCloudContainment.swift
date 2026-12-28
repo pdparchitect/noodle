@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 import CryptoKit
 import Foundation
 import NoodleCore

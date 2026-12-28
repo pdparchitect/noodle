@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // Runs in the isolated control world of one frame, only when a person watching live asks to sign in;
 // nothing here watches the page. "find" picks the visible sign-in fields of one form and keeps them
 // in this world, out of the page's reach, under a token; "fill" puts a person's values into the fields

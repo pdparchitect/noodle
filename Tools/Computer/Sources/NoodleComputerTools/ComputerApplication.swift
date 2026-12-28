@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // Finding and starting Noodle Computer is the Mac's; ncomputerd on Linux is a service that is already running.
 #if canImport(AppKit)
 import AppKit

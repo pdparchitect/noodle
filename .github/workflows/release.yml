@@ -33,15 +33,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
       - name: Validate workflow syntax and expressions
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= -pyflakes=
-      - name: Require licence headers on new source files
-        if: github.event_name != 'workflow_dispatch'
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: python3 scripts/licence-headers.py --check --since "$BASE"
+      - name: Require licence headers on source files
+        run: python3 scripts/licence-headers.py --check
 
   versions:
     runs-on: ubuntu-latest

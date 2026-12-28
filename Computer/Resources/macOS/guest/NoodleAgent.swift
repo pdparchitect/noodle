@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // Noodle's agent in a macOS computer: the Windows agent's protocol (Resources/Windows/guest/NoodleAgent.cs), frame
 // for frame, so the host's WindowsAgent serves both. setup.sh puts it in place when the base is made and
 // launchd starts it at every sign-in, in the user's session, so what bots run can open windows.

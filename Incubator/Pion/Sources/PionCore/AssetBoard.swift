@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 import Foundation
 
 /// One thing in the environment as Investigations' agents recorded it, gathered across every Investigation it came up

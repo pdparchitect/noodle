@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // Noodle's document-local compatibility layer for the WebMCP draft API.
 // Installed in the page world before website scripts. No native capabilities
 // are exposed here; the signed Browser broker remains the agent access boundary.

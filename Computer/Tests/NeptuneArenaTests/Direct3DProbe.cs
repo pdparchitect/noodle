@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // Manual guest probe, compiled with Windows' bundled .NET Framework C# compiler.
 // Requests HARDWARE and WARP explicitly, validates a rendered pixel and reports
 // synchronous render + readback latency. These numbers are not game/presentation FPS.

@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 public enum CodexLaunch {
     /// Explicitly override inherited config for each Noodle runtime and probe.
     public static func appServerArguments(appsEnabled: Bool = false) -> [String] {

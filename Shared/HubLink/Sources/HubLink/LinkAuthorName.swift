@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import Foundation
 
 /// Who wrote a message in a Hub's conversation, by name, as every device shows it: the person, one of the Hub's bots,

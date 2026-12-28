@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 import XCTest
 
 /// View › Audit Log hides kinds of entry from every log, and offers each kind in the open log or already hidden.

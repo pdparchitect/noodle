@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 import NoodleCore
 
 /// The harnesses Pion is for. Security work stays with Codex, Claude and Apple Intelligence on this Mac: they are

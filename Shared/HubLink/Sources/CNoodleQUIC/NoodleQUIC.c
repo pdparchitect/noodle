@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // msquic is Linux's and Windows's QUIC here; on Apple platforms the Hub uses Network.framework instead.
 #if defined(__linux__) || defined(_WIN32)
 #ifdef __linux__

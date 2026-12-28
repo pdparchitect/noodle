@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 /// A key or other input, decoded from what the terminal sends.
 public enum Key: Equatable, Sendable {
     case text(String)

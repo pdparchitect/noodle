@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 (() => {
   // A recording hears what the page plays, even while the page is muted on the Mac.
   // Everything a page sends to an audio destination passes through a bus that a

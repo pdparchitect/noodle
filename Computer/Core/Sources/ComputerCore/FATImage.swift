@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import Foundation
 
 /// Writes a folder as a disk image: an MBR with one FAT32 partition, which UEFI firmware boots from and Windows

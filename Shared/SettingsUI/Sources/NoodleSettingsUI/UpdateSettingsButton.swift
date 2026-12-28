@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import SwiftUI
 
 /// The update button on a Settings Update tab. Sparkle's user-initiated check

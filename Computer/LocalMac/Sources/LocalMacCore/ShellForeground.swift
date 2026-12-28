@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import Darwin
 
 /// Whether a shell is busy, for closing agents' shells left idle at their prompt.

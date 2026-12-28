@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import Foundation
 
 /// How Noodle, Noodle Mobile and Noodle Hub search, so every device finds the same things: bots and groups by

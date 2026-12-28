@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import SwiftUI
 
 /// The composer's send control, shared by Noodle, Pion and Rook: an outline arrow while there is nothing to send,

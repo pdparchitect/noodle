@@ -1,4 +1,7 @@
 // swift-tools-version: 6.0
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import PackageDescription
 
 // Linux computers' images and disks, and their clients' shells, the same in Noodle Computer on the Mac and ncomputerd

@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 import Foundation
 
 /// check-access as the tools reached with one key, token or key pair share it: each part the tool reads, tried once,

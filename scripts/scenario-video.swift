@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // Finishes a scenario recording. `sound` lays the keystrokes the app reported onto a
 // track of its own; `frame` grows the picture to an aspect ratio, the window at its own
 // size on the film's background colour. Used by scripts/scenario.sh.

@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // Wuffs (wuffs/, v0.4.0-alpha.13, google/wuffs at d78e1363, MIT) decodes and stb_image_write (stb/, v1.19,
 // nothings/stb at 21866938, MIT) encodes; both are compiled here, only with the parts used.
 

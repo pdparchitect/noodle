@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // Injected inside a closure with an explicit, host-selected `synthetic` boolean.
 // The page's clock. It is the browser's own until something takes it over: a test clock
 // (`synthetic`) moves animation frames and performance.now only when stepped, and a recording

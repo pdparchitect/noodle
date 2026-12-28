@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // Serves the desktop to Noodle Computer over vsock, so agents and remote viewers
 // can see and use it without a window on the Mac. One client at a time.
 //

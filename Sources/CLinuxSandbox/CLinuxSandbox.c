@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 #include "CLinuxSandbox.h"
 
 #if defined(__linux__) && (defined(__aarch64__) || defined(__x86_64__))

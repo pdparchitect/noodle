@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import AVFAudio
 
 /// The phone's audio while Noodle has nothing of its own for the person to hear.

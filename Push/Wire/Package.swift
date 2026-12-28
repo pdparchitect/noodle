@@ -1,4 +1,7 @@
 // swift-tools-version: 6.0
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import PackageDescription
 
 // What the phone, the Hub and Noodle Push must agree on byte for byte, in a package of its own so HubLink and

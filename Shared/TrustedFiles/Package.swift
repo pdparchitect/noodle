@@ -1,4 +1,7 @@
 // swift-tools-version: 6.0
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import PackageDescription
 
 /// Whether a file a service reads its settings from is its own: nobody but it and root can change the file or swap

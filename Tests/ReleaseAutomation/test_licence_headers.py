@@ -63,50 +63,33 @@ class CommandTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         self.git('init', '-q')
-        self.write('Old.swift')
-        self.write('Moved.swift', 'let moved = "long enough to be seen as the same file"\n')
-        self.commit()
-
-    def git(self, *arguments):
-        return subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false',
-                               *arguments], cwd=self.root, check=True, capture_output=True, text=True).stdout.strip()
-
-    def write(self, name, text='let a = 1\n'):
-        (self.root / name).write_text(text)
-
-    def commit(self):
+        self.write('Committed.swift')
+        self.write('README.md')
         self.git('add', '-A')
         self.git('commit', '-qm', 'Change')
+        self.write('Untracked.swift')
+
+    def git(self, *arguments):
+        subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false',
+                        *arguments], cwd=self.root, check=True, capture_output=True)
+
+    def write(self, name):
+        (self.root / name).write_text('let a = 1\n')
 
     def run_script(self, *arguments):
         return subprocess.run(['python3', str(SCRIPT), *arguments], cwd=self.root, capture_output=True, text=True)
 
-    def test_since_looks_only_at_new_files(self):
-        base = self.git('rev-parse', 'HEAD')
-        self.write('Old.swift', 'let a = 2\n')
-        self.git('mv', 'Moved.swift', 'Renamed.swift')
-        self.write('New.swift')
-        self.commit()
-        self.write('Untracked.swift')
-        failed = self.run_script('--check', '--since', base)
+    def test_check_names_the_files_and_changes_nothing(self):
+        failed = self.run_script('--check')
         self.assertEqual(failed.returncode, 1)
-        self.assertIn('New.swift', failed.stdout)
-        self.assertIn('Untracked.swift', failed.stdout)
-        self.assertNotIn('Old.swift', failed.stdout)
-        self.assertNotIn('Renamed.swift', failed.stdout)
-        self.assertEqual((self.root / 'New.swift').read_text(), 'let a = 1\n', '--check changed a file')
-        self.assertEqual(self.run_script('--since', base).returncode, 0)
-        self.assertEqual(self.run_script('--check', '--since', base).returncode, 0)
-        self.assertEqual((self.root / 'Old.swift').read_text(), 'let a = 2\n')
+        self.assertEqual(failed.stdout.splitlines()[:-1], ['Committed.swift', 'Untracked.swift'])
+        self.assertEqual((self.root / 'Committed.swift').read_text(), 'let a = 1\n')
 
-    def test_all_adds_every_header(self):
-        self.assertEqual(self.run_script('--check', '--all').returncode, 1)
-        self.assertEqual(self.run_script('--all').returncode, 0)
-        self.assertEqual(self.run_script('--check', '--all').returncode, 0)
-
-    def test_it_changes_nothing_without_being_told_which_files(self):
-        self.assertEqual(self.run_script().returncode, 2)
-        self.assertEqual((self.root / 'Old.swift').read_text(), 'let a = 1\n')
+    def test_it_adds_every_missing_header(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        self.assertEqual((self.root / 'Untracked.swift').read_bytes(), FSL + b'let a = 1\n')
+        self.assertEqual((self.root / 'README.md').read_text(), 'let a = 1\n')
+        self.assertEqual(self.run_script('--check').returncode, 0)
 
 
 if __name__ == '__main__':

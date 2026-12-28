@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // Noodle website — v5
 // Keeps the nav quiet at the top of the page: the logo and Download button
 // fade in only after the hero's own buttons have scrolled out of view.

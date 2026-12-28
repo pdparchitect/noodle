@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import Foundation
 
 /// One emoji among a message's reactions, with everyone who chose it, as the Mac's badges and Windows' chips show it.

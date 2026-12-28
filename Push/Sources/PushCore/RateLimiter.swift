@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import Foundation
 
 /// Token buckets per key, in memory. Push runs as one instance (`max_instances = 1`), so this holds for

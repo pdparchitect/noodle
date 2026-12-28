@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 import Foundation
 
 /// The primary object in Pion: a group conversation with an objective, a status and a case record.

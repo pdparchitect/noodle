@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import SwiftUI
 
 /// The tab view every settings window uses. Like Safari, a newly chosen tab is

@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 /// The agents Pion's welcome makes once an account is ready, and the group they share, so there is a team to
 /// work a first Investigation with from the start. The lead investigator leads the group.
 public enum PionStarterTeam {

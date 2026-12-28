@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import SwiftUI
 
 /// What a companion app's window lists: this Mac's own items, or those Noodle Hub keeps for its bots.

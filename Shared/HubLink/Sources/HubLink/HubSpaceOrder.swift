@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import Foundation
 
 /// The order the person put their joined Hubs' spaces in, after All, by Hub key. Kept on this device only: Hubs

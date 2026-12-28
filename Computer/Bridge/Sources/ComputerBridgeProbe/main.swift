@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // The proof is of the Mac's signed apps; elsewhere it only says so.
 #if os(macOS)
 import ComputerBridge

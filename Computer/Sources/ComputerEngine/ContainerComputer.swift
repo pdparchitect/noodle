@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // Runtime architecture follows ChatBotKit Studio (Apache-2.0): embedded
 // Containerization, vminit, journaled rootfs, and NAT with guest DHCP.
 import ComputerBridge

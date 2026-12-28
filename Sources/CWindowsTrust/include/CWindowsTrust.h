@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 // Windows's Authenticode check, which the Windows SDK's Swift module map leaves out.
 #ifndef C_WINDOWS_TRUST_H
 #define C_WINDOWS_TRUST_H

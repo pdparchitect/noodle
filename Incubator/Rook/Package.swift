@@ -1,4 +1,7 @@
 // swift-tools-version: 6.2
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 import PackageDescription
 
 // What Rook adds to Noodle, with nothing that draws. The app itself is Noodle's, built by Project.swift

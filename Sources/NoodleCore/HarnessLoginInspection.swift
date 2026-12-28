@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import Foundation
 
 /// A throwaway copy of a login for a harness to answer about, whose it is, whether it works, how much is used, on
