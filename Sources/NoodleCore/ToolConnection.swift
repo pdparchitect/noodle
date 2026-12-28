@@ -253,9 +253,10 @@ public struct ToolConnection: Codable, Identifiable, Equatable, Sendable {
                                     parameters: credentials.parameters, jsonBody: credentials.jsonBody == true)
     }
 
+    /// A company's own name, such as mcp.corp.internal, passes: a person chose it, and it still has to prove itself over HTTPS.
     public static func validatedEndpoint(_ url: URL) throws -> URL {
         guard url.scheme?.lowercased() == "https", url.fragment == nil,
-              let result = MessageLink.publicWebURL(from: url) else {
+              let result = MessageLink.publicWebURL(from: url, allowingNetworkNames: true) else {
             throw ToolConnectionError.message("Enter a public HTTPS server URL without credentials or a fragment.")
         }
         return result

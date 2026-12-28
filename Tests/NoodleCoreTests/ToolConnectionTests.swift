@@ -81,6 +81,12 @@ final class ToolConnectionTests: XCTestCase {
             XCTAssertLessThanOrEqual(description.count, 1024)
         }
     }
+    /// Saved connections are read through the same check, so refusing a company's own server would lose them all.
+    func testAServerOnlyTheNetworkKnowsKeepsItsConnection() throws {
+        for url in ["https://mcp.corp.internal/mcp", "https://grafana/mcp"] {
+            XCTAssertEqual(try ToolConnection(name: "Test", endpoint: URL(string: url)!).endpoint.absoluteString, url)
+        }
+    }
     func testRejectInvalidEndpointsAndAssignments() throws {
         for url in ["http://mcp.notion.com/mcp", "https://localhost/mcp", "https://10.0.0.1/mcp",
                     "https://user:password@example.com/mcp", "file:///tmp/server", "https://example.com/mcp#fragment"] {

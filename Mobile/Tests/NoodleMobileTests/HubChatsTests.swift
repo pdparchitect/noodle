@@ -2277,7 +2277,7 @@ private actor RecordedSubscriptions: PushSubscriptions {
     @Test func onlyPublicWebLinksGetAPreview() {
         #expect(LinkPreview.firstURL(in: "See https://example.com/page and https://apple.com")?.absoluteString == "https://example.com/page")
         #expect(LinkPreview.firstURL(in: "[docs](https://swift.org/documentation)")?.host() == "swift.org")
-        for text in ["http://localhost:8080", "http://192.168.1.4/admin", "mailto:a@b.com", "ftp://example.com", "no links"] {
+        for text in ["http://localhost:8080", "http://192.168.1.4/admin", "http://router/", "http://127.1/", "mailto:a@b.com", "ftp://example.com", "no links"] {
             #expect(LinkPreview.firstURL(in: text) == nil, "\(text)")
         }
     }

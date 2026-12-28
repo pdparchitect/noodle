@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Fixed
+
+- A link to a device on your own network, such as http://router/ or an address written as http://127.1/, no longer gets a preview, which opened the page without asking.
+
 ### Security
 
 - Restricted bots on a Mac can no longer read the arguments and environment of your other running programs, where keys are sometimes passed.

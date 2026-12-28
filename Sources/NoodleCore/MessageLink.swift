@@ -1,4 +1,5 @@
 import Foundation
+import ProductIdentity
 
 public enum MessageLink {
     #if canImport(Darwin)
@@ -52,9 +53,10 @@ public enum MessageLink {
     }
     #endif
 
-    public static func publicWebURL(from url: URL, preservingFragment: Bool = false) -> URL? {
-        guard let canonical = webURL(from: url, preservingFragment: preservingFragment),
-              let host = canonical.host, isPublicHost(host) else { return nil }
+    /// An http(s) page on the open web in canonical form. `allowingNetworkNames` is as in `PublicHost.isPublic`.
+    public static func publicWebURL(from url: URL, preservingFragment: Bool = false, allowingNetworkNames: Bool = false) -> URL? {
+        guard let canonical = webURL(from: url, preservingFragment: preservingFragment), let host = canonical.host,
+              PublicHost.isPublic(host, allowingNetworkNames: allowingNetworkNames) else { return nil }
         return canonical
     }
 
@@ -74,29 +76,5 @@ public enum MessageLink {
         canonical.host = rawHost
         if !preservingFragment { canonical.fragment = nil }
         return canonical.url
-    }
-
-    private static func isPublicHost(_ host: String) -> Bool {
-        let normalized = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        guard normalized != "localhost",
-              !normalized.hasSuffix(".localhost"),
-              !normalized.hasSuffix(".local"),
-              !normalized.contains(":") else { return false }
-
-        let octets = normalized.split(separator: ".").compactMap { UInt8($0) }
-        guard octets.count == 4 else { return true }
-
-        let a = octets[0]
-        let b = octets[1]
-        switch (a, b) {
-        case (0, _), (10, _), (127, _), (169, 254), (192, 0), (192, 168):
-            return false
-        case (100, 64...127), (172, 16...31), (198, 18...19):
-            return false
-        case (224...255, _):
-            return false
-        default:
-            return true
-        }
     }
 }

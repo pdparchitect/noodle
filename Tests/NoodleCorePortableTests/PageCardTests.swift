@@ -24,7 +24,7 @@ final class PageCardTests: XCTestCase {
     }
 
     func testAPictureOnThisComputerOrItsNetworkIsNeverFetched() {
-        for picture in ["http://localhost/a.png", "http://192.168.1.4/a.png", "file:///etc/passwd", "http://user:secret@example.com/a.png"] {
+        for picture in ["http://localhost/a.png", "http://192.168.1.4/a.png", "http://router/a.png", "http://2130706433/a.png", "file:///etc/passwd", "http://user:secret@example.com/a.png"] {
             XCTAssertNil(PageCard(html: #"<meta property="og:image" content="\#(picture)">"#, at: page).picture, picture)
         }
     }
