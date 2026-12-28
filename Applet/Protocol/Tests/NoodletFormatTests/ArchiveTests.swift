@@ -63,6 +63,31 @@ final class ArchiveTests: XCTestCase {
                                                       to: try folder().appendingPathComponent("b.noodletarchive")))
     }
 
+    /// The stream is plain raw DEFLATE, so every device's own zlib reads what any other wrote: this one
+    /// was written by Python's.
+    func testAnArchiveWrittenByAnotherZlibComesOut() throws {
+        let archive = try folder().appendingPathComponent("python.noodletarchive")
+        try XCTUnwrap(Data(base64Encoded: "8/P3d/FxDTFkYGDgycvPT8lJLdHLKs7PY4AA3mqlstSi4sz8PCUrw1qgAGdiUYl+ol5JRQlEAaNORmpOTr7CKEkMCQoxAA=="))
+            .write(to: archive)
+        let destination = try folder().appendingPathComponent("Out.noodlet")
+        try NoodletArchive.extract(archive, to: destination)
+        XCTAssertEqual(try String(contentsOf: destination.appendingPathComponent("noodlet.json"), encoding: .utf8), #"{"version":1}"#)
+        XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent("art/a.txt")), Data(String(repeating: "hello ", count: 50).utf8))
+    }
+
+    /// A stream cut short is refused, rather than unpacked as far as it goes.
+    func testATruncatedArchiveIsRefused() throws {
+        let source = try folder()
+        try Data(repeating: 7, count: 100_000).write(to: source.appendingPathComponent("index.html"))
+        let archive = try folder().appendingPathComponent("a.noodletarchive")
+        try NoodletArchive.write(["index.html"], from: source, to: archive)
+        let whole = try Data(contentsOf: archive)
+        try whole.prefix(whole.count / 2).write(to: archive)
+        let destination = try folder().appendingPathComponent("Out.noodlet")
+        XCTAssertThrowsError(try NoodletArchive.extract(archive, to: destination))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+    }
+
     func testSomethingElseIsNotReadAsAnArchive() throws {
         let file = try folder().appendingPathComponent("junk")
         try Data("not an archive".utf8).write(to: file)

@@ -13,16 +13,26 @@ let package = Package(
     products: [
         .library(name: "AppletBridge", targets: ["AppletBridge"]),
         .library(name: "NoodletFormat", targets: ["NoodletFormat"]),
-        .library(name: "NoodletRuntime", targets: ["NoodletRuntime"]),
     ],
     dependencies: [.package(path: "../../Shared/Surface")],
     targets: [
-        /// What a noodlet is, readable on any device: its manifest, paths and errors.
-        .target(name: "NoodletFormat", dependencies: [.product(name: "SurfaceWire", package: "Surface")]),
-        /// How Noodle, Noodle Hub and the noodlet command talk to Noodle Applet on a Mac.
+        /// The system's zlib, for the archive a noodlet travels in. Windows has none and runs no noodlets yet.
+        .systemLibrary(name: "CZlib", pkgConfig: "zlib"),
+        /// What a noodlet is, readable on any device: its manifest, paths, errors and, where zlib is, archive.
+        .target(name: "NoodletFormat", dependencies: [.target(name: "CZlib", condition: .when(platforms: [.macOS, .iOS, .linux])),
+                                                      .product(name: "SurfaceWire", package: "Surface")]),
+        /// How Noodle, Noodle Hub, Noodle Server and the noodlet command talk to whatever runs noodlets.
         .target(name: "AppletBridge", dependencies: ["NoodletFormat"] + surfaceWire),
-        /// A noodlet's page in a confined web view, which each app extends for where it runs.
-        .target(name: "NoodletRuntime", dependencies: ["NoodletFormat", surface], resources: [.copy("Bridge.js")]),
-        .testTarget(name: "NoodletRuntimeTests", dependencies: ["NoodletRuntime"]),
+        .testTarget(name: "NoodletFormatTests", dependencies: ["NoodletFormat"]),
     ],
     swiftLanguageModes: [.v5])
+
+#if canImport(Darwin)
+// A noodlet's page in a confined web view, which each app extends for where it runs: Apple's WebKit, so
+// only Apple platforms build it.
+package.products.append(.library(name: "NoodletRuntime", targets: ["NoodletRuntime"]))
+package.targets += [
+    .target(name: "NoodletRuntime", dependencies: ["NoodletFormat", surface], resources: [.copy("Bridge.js")]),
+    .testTarget(name: "NoodletRuntimeTests", dependencies: ["NoodletRuntime"]),
+]
+#endif

@@ -1,12 +1,13 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-#if canImport(Compression)
-import Compression
+#if canImport(CZlib)
+import CZlib
 import Foundation
 
 /// A noodlet's files as one compressed file, as a Hub sends it to a device: a header, then each
-/// file's name and bytes in turn, all compressed with LZFSE as one stream.
+/// file's name and bytes in turn, all compressed as one raw DEFLATE stream, which every device's own
+/// zlib reads.
 public enum NoodletArchive {
     static let magic = Data("NOODLET1".utf8)
     private static let piece = 1_048_576
@@ -41,9 +42,7 @@ public enum NoodletArchive {
         FileManager.default.createFile(atPath: destination.path, contents: nil)
         let output = try FileHandle(forWritingTo: destination)
         defer { try? output.close() }
-        let filter = try OutputFilter(.compress, using: .lzfse) { data in
-            if let data { try output.write(contentsOf: data) }
-        }
+        let filter = try Deflater(output: { try output.write(contentsOf: $0) })
         try filter.write(magic)
         try files { name, size, read in
             let bytes = Data(name.utf8)
@@ -57,7 +56,7 @@ public enum NoodletArchive {
             }
         }
         try filter.write(number(UInt32(0)))
-        try filter.finalize()
+        try filter.finish()
     }
 
     /// Unpacks an archive into a new folder at `destination`, replacing whatever is there once
@@ -71,11 +70,12 @@ public enum NoodletArchive {
         defer { try? fm.removeItem(at: stage) }
         let input = try FileHandle(forReadingFrom: archive)
         defer { try? input.close() }
-        let filter = try InputFilter(.decompress, using: .lzfse) { count in try input.read(upToCount: count) }
+        let filter = try Inflater(more: { count in try input.read(upToCount: count) })
         func read(_ count: Int) throws -> Data {
             var data = Data()
             while data.count < count {
-                guard let more = try filter.readData(ofLength: count - data.count), !more.isEmpty else {
+                let more = try filter.read(count - data.count)
+                guard !more.isEmpty else {
                     throw AppletError("The noodlet arrived incomplete.")
                 }
                 data.append(more)
@@ -110,6 +110,98 @@ public enum NoodletArchive {
 
     private static func number<N: FixedWidthInteger>(_ value: N) -> Data {
         withUnsafeBytes(of: value.bigEndian) { Data($0) }
+    }
+}
+
+/// Compresses what it is given as one raw DEFLATE stream (no zlib header), handing each piece out as it fills.
+private final class Deflater {
+    private var stream = z_stream()
+    private var buffer = [UInt8](repeating: 0, count: 65_536)
+    private let output: (Data) throws -> Void
+
+    init(output: @escaping (Data) throws -> Void) throws {
+        self.output = output
+        guard deflateInit2_(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY, zlibVersion(),
+                            Int32(MemoryLayout<z_stream>.size)) == Z_OK else {
+            throw AppletError("The \(AppletFormat.noun) could not be compressed.")
+        }
+    }
+
+    deinit { deflateEnd(&stream) }
+
+    func write(_ data: Data) throws { try run(data, flush: Z_NO_FLUSH) }
+    func finish() throws { try run(Data(), flush: Z_FINISH) }
+
+    private func run(_ data: Data, flush: Int32) throws {
+        var data = data
+        try data.withUnsafeMutableBytes { (input: UnsafeMutableRawBufferPointer) in
+            stream.next_in = input.baseAddress?.assumingMemoryBound(to: Bytef.self)
+            stream.avail_in = uInt(input.count)
+            while true {
+                let capacity = buffer.count
+                let status = buffer.withUnsafeMutableBufferPointer { out -> Int32 in
+                    stream.next_out = out.baseAddress
+                    stream.avail_out = uInt(capacity)
+                    return deflate(&stream, flush)
+                }
+                guard status == Z_OK || status == Z_STREAM_END || status == Z_BUF_ERROR else {
+                    throw AppletError("The \(AppletFormat.noun) could not be compressed.")
+                }
+                let produced = capacity - Int(stream.avail_out)
+                if produced > 0 { try output(Data(buffer[..<produced])) }
+                // Without finishing, done once everything given went in and the output had room to spare.
+                if flush == Z_FINISH ? status == Z_STREAM_END : stream.avail_out != 0 { break }
+            }
+        }
+    }
+}
+
+/// Reads a raw DEFLATE stream back, as much as is asked for at a time.
+private final class Inflater {
+    private var stream = z_stream()
+    private var input: [UInt8] = []
+    private var offset = 0
+    private var ended = false
+    private let more: (Int) throws -> Data?
+
+    init(more: @escaping (Int) throws -> Data?) throws {
+        self.more = more
+        guard inflateInit2_(&stream, -15, zlibVersion(), Int32(MemoryLayout<z_stream>.size)) == Z_OK else {
+            throw AppletError("The \(AppletFormat.noun) could not be read.")
+        }
+    }
+
+    deinit { inflateEnd(&stream) }
+
+    /// Up to `count` bytes; fewer only where the stream, or what it is read from, ends.
+    func read(_ count: Int) throws -> Data {
+        var output = [UInt8](repeating: 0, count: count)
+        var filled = 0
+        while filled < count, !ended {
+            if offset == input.count {
+                guard let data = try more(65_536), !data.isEmpty else { break }
+                input = [UInt8](data)
+                offset = 0
+            }
+            let start = offset, room = count - filled
+            let status = input.withUnsafeMutableBufferPointer { source in
+                output.withUnsafeMutableBufferPointer { destination -> Int32 in
+                    stream.next_in = source.baseAddress! + start
+                    stream.avail_in = uInt(source.count - start)
+                    stream.next_out = destination.baseAddress! + filled
+                    stream.avail_out = uInt(room)
+                    return inflate(&stream, Z_NO_FLUSH)
+                }
+            }
+            offset = input.count - Int(stream.avail_in)
+            filled += room - Int(stream.avail_out)
+            switch status {
+            case Z_STREAM_END: ended = true
+            case Z_OK, Z_BUF_ERROR: break
+            default: throw AppletError("The noodlet arrived damaged.")
+            }
+        }
+        return Data(output[..<filled])
     }
 }
 #endif

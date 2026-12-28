@@ -3,6 +3,8 @@
 
 #if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
 #endif
 import Foundation
 
@@ -42,19 +44,21 @@ public enum NoodletPath {
         return current
     }
 
-    #if canImport(Darwin)
     /// Opens `relative` inside `root` to read it. `root` is the folder as it was when someone
     /// checked whose it is, already resolved: one swapped for a link since, or moved under one,
     /// opens nothing, and no link below it is followed either. Only a regular file opens.
     public static func open(_ relative: String, in root: URL) throws -> FileHandle {
         try validate(relative)
         let refused = AppletError("\(relative.prefix(100)) is not a file inside the \(AppletFormat.noun).")
+        #if canImport(Darwin)
         var folder = Darwin.open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        #else
+        var folder = Glibc.open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        #endif
         guard folder >= 0 else { throw refused }
-        var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-        // Resolving a path drops the /private that /var and /tmp lead to; the system's own links.
+        // Resolving a path drops the /private that /var and /tmp lead to on a Mac; the system's own links.
         let expected = root.standardizedFileURL.path
-        guard fcntl(folder, F_GETPATH, &path) == 0, [expected, "/private" + expected].contains(String(cString: path)) else {
+        guard let opened = path(of: folder), [expected, "/private" + expected].contains(opened) else {
             close(folder)
             throw refused
         }
@@ -74,5 +78,16 @@ public enum NoodletPath {
         }
         return FileHandle(fileDescriptor: file, closeOnDealloc: true)
     }
-    #endif
+
+    /// The path an open folder is at now, as the system names it.
+    private static func path(of descriptor: Int32) -> String? {
+        #if canImport(Darwin)
+        var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        return fcntl(descriptor, F_GETPATH, &path) == 0 ? String(cString: path) : nil
+        #else
+        var path = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
+        let count = readlink("/proc/self/fd/\(descriptor)", &path, Int(PATH_MAX))
+        return count > 0 ? String(decoding: path[..<count].map { UInt8(bitPattern: $0) }, as: UTF8.self) : nil
+        #endif
+    }
 }
