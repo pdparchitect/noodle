@@ -10,8 +10,8 @@ import NoodletWeb
     func page(_ setup: NoodletPageSetup) throws -> any NoodletEnginePage
 }
 
-/// What a page is opened with. Its bridge answers what it asks through `noodle`; `scripts` run in it
-/// at the start of every document, after the bridge's own.
+/// What a page is opened with. Its bridge answers what it asks through `noodle`, given by its script
+/// (`bridge.script(root:)`); `scripts` run in its main page at the start of every document, before it.
 public struct NoodletPageSetup {
     public var package: NoodletPackage
     public var bridge: NoodletBridge

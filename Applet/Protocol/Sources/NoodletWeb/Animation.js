@@ -13,7 +13,7 @@ const nativeRAF = window.requestAnimationFrame.bind(window);
 const NativeDate = Date, nativeDateNow = Date.now.bind(Date);
 const nativeTimeout = window.setTimeout.bind(window), nativeClearTimeout = window.clearTimeout.bind(window);
 const nativeInterval = window.setInterval.bind(window), nativeClearInterval = window.clearInterval.bind(window);
-const send = body => window.webkit.messageHandlers.noodle.postMessage(body);
+const send = body => window.webkit.messageHandlers.noodle.postMessage(typeof noodleToken == 'string' ? {...body, token: noodleToken} : body);
 let time = 0, nextID = 0, frameCount = 0, lastTimestamp = null, lastReport = -Infinity;
 // How far the page's clock trails the browser's since a recording, which can fall behind real
 // time, gave it back: performance.now carries on from where the film left it, never backwards.

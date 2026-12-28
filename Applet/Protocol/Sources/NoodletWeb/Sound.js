@@ -7,7 +7,7 @@
   // recording can listen to; media elements join the recording's own context.
   const Context = window.AudioContext;
   if (!Context) return;
-  const send = body => window.webkit.messageHandlers.noodle.postMessage(body);
+  const send = body => window.webkit.messageHandlers.noodle.postMessage(typeof noodleToken == 'string' ? {...body, token: noodleToken} : body);
   const connect = AudioNode.prototype.connect, disconnect = AudioNode.prototype.disconnect;
   const buses = new WeakMap(), contexts = [], routed = new WeakSet(), played = [];
   const rate = 48000, frames = 4096;

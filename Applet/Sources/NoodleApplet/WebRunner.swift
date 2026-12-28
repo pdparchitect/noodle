@@ -51,9 +51,7 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
     self.foreground = foreground
     self.dataRoot = dataRoot
     self.log = log
-    let resources = AppletResources.bundle.url(forResource: "Resources", withExtension: nil)
-      ?? AppletResources.bundle.bundleURL.appendingPathComponent("Contents/Resources")
-    let animation = (try? String(contentsOf: resources.appendingPathComponent("Animation.js"), encoding: .utf8)) ?? ""
+    let animation = NoodletBridge.pageScript("Animation")
     page = NoodletPage(
       root: package.url, manifest: package.manifest,
       store: AppletDataStore(
@@ -124,7 +122,7 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
       log.append("rendering", "Native WebKit timing, except while recorded: a recording moves animation frames, performance.now, Date, timers and CSS animations on one frame at a time. Hidden pages may suspend animation frames or pause their own simulation; a capture does not establish visual readiness.")
     }
     web.configuration.userContentController.addUserScript(WKUserScript(
-      source: (try? String(contentsOf: resources.appendingPathComponent("Sound.js"), encoding: .utf8)) ?? "",
+      source: NoodletBridge.pageScript("Sound"),
       injectionTime: .atDocumentStart, forMainFrameOnly: true))
   }
   /// The page keeps its mute: WebKit still renders what a muted page plays, so a

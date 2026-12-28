@@ -17,6 +17,9 @@ import NoodletFormat
     /// Answers a page operation the bridge leaves to its app. Throw `unknownOperation` for one it does not have.
     public var host: ((String, [String: Any]) async throws -> Any)?
     public let responses: NoodletResponses
+    /// What every message from the page carries, where the engine cannot say which frame sent it: only
+    /// the scripts given to the noodlet's own main page know it. Nil where the engine names the frame.
+    public let token: String?
     public private(set) var stopped = false
     private let store: any NoodletStore
     private let network: WebNetwork
@@ -26,7 +29,8 @@ import NoodletFormat
     /// `localNetwork` is whether the person allowed the noodlet this device and the network it is on,
     /// as it declared; `features` are what the app adds to those every page has.
     public init(store: any NoodletStore, features: [String] = [], localNetwork: Bool = false, offline: Bool = false,
-                responses: NoodletResponses? = nil, log: @escaping (String, String) -> Void) {
+                responses: NoodletResponses? = nil, tokened: Bool = false, log: @escaping (String, String) -> Void) {
+        token = tokened ? UUID().uuidString + UUID().uuidString : nil
         self.store = store
         self.offline = offline
         self.responses = responses ?? NoodletResponses()
@@ -73,6 +77,15 @@ import NoodletFormat
         } catch { return (nil, error.localizedDescription) }
     }
 
+    /// A message from a page whose engine cannot say which frame sent it: answered only when it carries
+    /// the token the noodlet's own main page was given.
+    public func receive(_ message: [String: Any]) async -> (Any?, String?) {
+        var body = message
+        guard let token, body.removeValue(forKey: "token") as? String == token, let operation = body["operation"] as? String
+        else { return (nil, "The bridge is available only to the \(AppletFormat.noun)'s main page.") }
+        return await handle(operation: operation, body: body)
+    }
+
     /// Whether a bridge message really came from the noodlet's own main page.
     public nonisolated static func isTrustedSource(isMainFrame: Bool, url: URL?) -> Bool {
         isMainFrame && url.map(NoodletPackageSite.contains) == true
@@ -90,13 +103,24 @@ import NoodletFormat
     public func script(root: URL) -> String {
         let scriptName = root.pathExtension == "noodlet" ? "noodle" : AppletFormat.scriptName
         let listed = (try? JSONSerialization.data(withJSONObject: features)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
-        return "(() => { const features = \(listed), scriptName = '\(scriptName)';\n\(Self.source)\n})();"
+        return "(() => { const features = \(listed), scriptName = '\(scriptName)'\(declaredToken);\n\(Self.pageScript("Bridge"))\n})();"
     }
 
-    private static let source: String = {
-        guard let url = Bundle.module.url(forResource: "Bridge", withExtension: "js") else { return "" }
+    /// The page's film clock and sound tap, which recordings use, as every page starts with them:
+    /// `testClock` puts the clock under `step`.
+    public func recordingScripts(testClock: Bool) -> [String] {
+        ["(() => { const synthetic = \(testClock)\(declaredToken);\n\(Self.pageScript("Animation"))\n})();",
+         "(() => { const noodleToken = \(quotedToken);\n\(Self.pageScript("Sound"))\n})();"]
+    }
+
+    private var quotedToken: String { token.map { "'\($0)'" } ?? "null" }
+    private var declaredToken: String { ", noodleToken = \(quotedToken)" }
+
+    /// One of the scripts every page is given: Bridge, Animation or Sound.
+    public static func pageScript(_ name: String) -> String {
+        guard let url = Bundle.module.url(forResource: name, withExtension: "js") else { return "" }
         return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
-    }()
+    }
 
     /// What the page is given to present itself as its manifest says: its background colour, and
     /// for an app the styles and viewport that keep it to its view. They carry no weight in the

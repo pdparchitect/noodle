@@ -32,7 +32,6 @@ import NoodletWeb
     private let recorder: ((URL, CGSize, NoodletFilm?) throws -> any NoodletRecording)?
     private let liveView: ((NoodletSession, AppletDispatcher) -> any NoodletLiveView)?
     private let capabilities: [String]
-    private let scripts: (_ testClock: Bool) -> [String]
     private var artifacts: [UUID: (owner: String, url: URL)] = [:]
     private var idle = AppletIdleWatch()
     /// Archives still being written, by where they go, and the error of one that could not be.
@@ -50,13 +49,13 @@ import NoodletWeb
 
     /// `authorize` returns why a noodlet may not use the permissions it declares, and `permissions`
     /// says where each stands. `recorder` writes recordings and `liveView` shows sessions live, on a
-    /// host that can. `scripts` are what every page starts with, such as its film clock and sound tap.
+    /// host that can.
     public init(library: any NoodletLibrary, engine: any NoodletEngine, callers: Callers,
                 authorize: @escaping (NoodletPackage) async -> String?,
                 permissions: @escaping (NoodletPackage) -> [String: String]?,
                 recorder: ((URL, CGSize, NoodletFilm?) throws -> any NoodletRecording)? = nil,
                 liveView: ((NoodletSession, AppletDispatcher) -> any NoodletLiveView)? = nil,
-                capabilities: [String], scripts: @escaping (_ testClock: Bool) -> [String] = { _ in [] }) {
+                capabilities: [String]) {
         self.library = library
         self.engine = engine
         self.callers = callers
@@ -65,7 +64,6 @@ import NoodletWeb
         self.recorder = recorder
         self.liveView = liveView
         self.capabilities = capabilities
-        self.scripts = scripts
     }
 
     /// The Hub only reaches noodlets of its own bots, so one it opens was made by them.
@@ -513,7 +511,8 @@ import NoodletWeb
                 store: AppletDataStore(dataRoot: session.dataRoot, account: AppletSecrets.account(package, dataRoot: session.dataRoot),
                                        secrets: library.secrets),
                 localNetwork: package.manifest.permissions?.contains("local-network") == true,
-                log: { log.append($0, $1) })
+                // Answered only with the page's own token, as not every engine says which frame asked.
+                tokened: true, log: { log.append($0, $1) })
             bridge.host = { [weak session] operation, body in
                 guard let session else { throw AppletError("Session ended.") }
                 return try Self.answer(operation, body: body, for: session)
@@ -522,7 +521,8 @@ import NoodletWeb
             let page = try engine.page(NoodletPageSetup(
                 package: package, bridge: bridge, size: session.size,
                 websiteData: NoodletSession.websiteData(of: package, test: session.isTest, root: library.root),
-                foreground: foreground, testClock: session.testClock, scripts: scripts(session.testClock), log: log))
+                foreground: foreground, testClock: session.testClock,
+                scripts: bridge.recordingScripts(testClock: session.testClock), log: log))
             page.failed = { [weak self, weak session] message in
                 guard let session else { return }
                 session.stop()

@@ -77,8 +77,25 @@ final class MemoryStore: NoodletStore, @unchecked Sendable {
 
     func testTheBridgeScriptListsWhatThePageCanUse() throws {
         let script = bridge(features: ["files"]).0.script(root: URL(fileURLWithPath: "/tmp/Game.noodlet"))
-        XCTAssertTrue(script.contains(#"const features = ["storage","data","secrets","network","files"], scriptName = 'noodle';"#))
+        XCTAssertTrue(script.contains(#"const features = ["storage","data","secrets","network","files"], scriptName = 'noodle', noodleToken = null;"#))
         XCTAssertTrue(script.contains("window.webkit.messageHandlers.noodle.postMessage"), "Bridge.js is bundled")
+    }
+
+    /// Where the engine cannot say which frame sent a message, only one carrying the main page's token is answered.
+    func testAMessageWithoutTheMainPagesTokenIsRefused() async throws {
+        let store = MemoryStore()
+        let bridge = NoodletBridge(store: store, tokened: true, log: { _, _ in })
+        let token = try XCTUnwrap(bridge.token)
+        XCTAssertTrue(bridge.script(root: URL(fileURLWithPath: "/tmp/Game.noodlet")).contains("noodleToken = '\(token)'"))
+        XCTAssertTrue(bridge.recordingScripts(testClock: false).allSatisfy { $0.contains(token) })
+        let framed = await bridge.receive(["operation": "read", "path": "a.txt"])
+        XCTAssertEqual(framed.1, "The bridge is available only to the noodlet's main page.")
+        let forged = await bridge.receive(["operation": "read", "path": "a.txt", "token": "guess"])
+        XCTAssertNotNil(forged.1)
+        let main = await bridge.receive(["operation": "read", "path": "a.txt", "token": token])
+        XCTAssertNil(main.1)
+        XCTAssertEqual(store.calls, [NoodletStoreCall(operation: "read", path: "a.txt")])
+        XCTAssertNil(NoodletBridge(store: store, log: { _, _ in }).token)
     }
 
     /// A web request's response waits for the page once, and is gone when the page goes.

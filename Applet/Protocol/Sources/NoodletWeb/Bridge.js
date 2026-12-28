@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 (() => {
-  const send = body => window.webkit.messageHandlers.noodle.postMessage(body);
+  const send = body => window.webkit.messageHandlers.noodle.postMessage(typeof noodleToken == 'string' ? {...body, token: noodleToken} : body);
   const failure = error => String(error) + (error?.stack ? '\n' + error.stack : '');
   const text = value => { try { return value instanceof Error ? failure(value) : typeof value === 'string' ? value : JSON.stringify(value) ?? String(value); } catch { return String(value); } };
   for (const level of ['log', 'info', 'warn', 'error', 'debug']) {

@@ -273,8 +273,6 @@ let project = Project(
                 .folderReference(path: "../../Support/ToolIcons"),
                 "Support/AppSymbol.svg",
                 .folderReference(path: "../../Computer/Resources/Runtime"),
-                "../../Applet/Sources/NoodleApplet/Resources/Animation.js",
-                "../../Applet/Sources/NoodleApplet/Resources/Sound.js",
                 "Support/container-registry.json",
                 "Images/brand/desktop-wallpaper.png",
             ],
