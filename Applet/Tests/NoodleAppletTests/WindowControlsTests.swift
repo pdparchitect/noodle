@@ -40,14 +40,74 @@ final class WindowControlsTests: XCTestCase {
         }
     }
 
-    @MainActor func testHiddenNativeTitlebarStillHasADragStrip() throws {
-        let window = try window(titlebar: "false")
-        defer { window.close() }
-        let root = try XCTUnwrap(window.contentView)
-        root.layoutSubtreeIfNeeded()
-        let hit = try XCTUnwrap(root.hitTest(CGPoint(x: 150, y: root.bounds.height - 15)))
-        XCTAssertTrue(hit.mouseDownCanMoveWindow)
-        XCTAssertFalse(hit === root)
+    /// With the title bar hidden, the page's own buttons under it take their clicks, and the rest
+    /// of that strip drags the window. A film player's Close button took clicks only on its lower half.
+    @MainActor func testUnderAHiddenTitlebarButtonsTakeClicksAndTheRestDragsTheWindow() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let html = """
+            <!doctype html><style>body{margin:0}button,div{position:absolute;top:4px;width:60px;height:40px}</style>
+            <button style="left:100px" onclick="clicks.push('button')">Close</button>
+            <div style="left:180px;cursor:pointer" onclick="clicks.push('pointer')">Next</div>
+            <div style="left:260px;--noodle-app-region:no-drag" onclick="clicks.push('no-drag')">Pad</div>
+            <script>window.clicks=[];window.downs=0;addEventListener('pointerdown',()=>downs++)</script>
+            """
+        let package = try NoodletPackage.install([
+            "noodlet.json": Data(#"{"version":1,"title":"Bar","runtime":"html","entry":"index.html","window":{"titlebar":false}}"#.utf8),
+            "index.html": Data(html.utf8),
+        ], to: root.appendingPathComponent("Bar.noodlet"))
+        let log = root.appendingPathComponent("log.txt")
+        let runner = WebRunner(package: package, dataRoot: root, log: AppletLog(url: log),
+            size: CGSize(width: 480, height: 300), storeID: UUID(), rememberFrame: false)
+        defer { runner.stop() }
+        try await runner.start()
+        let content = try XCTUnwrap(runner.window.contentView)
+        content.layoutSubtreeIfNeeded()
+        // Out of sight the window refuses to move, and the page logs that it asked.
+        func drags() -> Int {
+            ((try? String(contentsOf: log, encoding: .utf8)) ?? "").components(separatedBy: "Window drag failed").count - 1
+        }
+        var pressed = 0
+        func press(x: CGFloat, y: CGFloat) async throws {
+            pressed += 1
+            let point = CGPoint(x: x, y: runner.window.contentRect(forFrameRect: runner.window.frame).height - y)
+            let hit = try XCTUnwrap(content.superview?.hitTest(point))
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: runner.window.windowNumber,
+                    context: nil, eventNumber: pressed, clickCount: 1, pressure: 1))
+                type == .leftMouseDown ? hit.mouseDown(with: event) : hit.mouseUp(with: event)
+            }
+            for _ in 0..<100 {
+                if try await runner.evaluate("return downs") == String(pressed) { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        for x in [130.0, 210, 290] { try await press(x: x, y: 15) }
+        for _ in 0..<100 where try await runner.evaluate("return clicks.length") != "3" {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let clicks = try await runner.evaluate("return clicks.join()")
+        XCTAssertTrue(clicks.contains("button,pointer,no-drag"), clicks)
+        XCTAssertEqual(drags(), 0)
+
+        // Below the strip an empty press is the page's alone.
+        try await press(x: 400, y: 100)
+        XCTAssertEqual(drags(), 0)
+        try await press(x: 400, y: 15)
+        for _ in 0..<100 where drags() == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(drags(), 1)
+    }
+
+    /// The system draws the floating window of a video in picture in picture, and the sandbox keeps
+    /// an app from it unless its entitlements name it; the film then stuck in its own window.
+    func testTheSandboxReachesPictureInPicture() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../Support/Applet.entitlements")
+        let policy = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(contentsOf: file), format: nil) as? [String: Any])
+        let services = policy["com.apple.security.temporary-exception.mach-lookup.global-name"] as? [String]
+        XCTAssertEqual(services?.contains("com.apple.PIPAgent"), true)
     }
 
     @MainActor private func buttons(_ window: NSWindow) -> [NSButton] {

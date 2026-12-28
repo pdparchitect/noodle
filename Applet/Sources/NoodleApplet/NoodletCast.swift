@@ -13,7 +13,7 @@ import SwiftUI
     static let displaysSettings = URL(string: "x-apple.systempreferences:com.apple.Displays-Settings.extension")!
     let window: NSWindow
     var changed: (() -> Void)?
-    private var saved: (styleMask: NSWindow.StyleMask, minSize: CGSize, maxSize: CGSize, level: NSWindow.Level, behavior: NSWindow.CollectionBehavior, frame: CGRect)?
+    private var saved: WindowState?
     private var stage: NoodletStage?
     private var observer: NSObjectProtocol?
 
@@ -38,7 +38,7 @@ import SwiftUI
     }
 
     func lift(onto screen: NSScreen) {
-        saved = (window.styleMask, window.contentMinSize, window.contentMaxSize, window.level, window.collectionBehavior, window.frame)
+        saved = WindowState(window)
         if !window.styleMask.contains(.resizable) || window.contentMinSize == window.contentMaxSize, let content = window.contentView {
             let size = window.contentRect(forFrameRect: window.frame).size
             keepingFocus {
@@ -67,12 +67,7 @@ import SwiftUI
             self.stage = nil
             keepingFocus { window.contentView = stage.release() }
         }
-        window.styleMask = saved.styleMask
-        window.contentMinSize = saved.minSize
-        window.contentMaxSize = saved.maxSize
-        window.level = saved.level
-        window.collectionBehavior = saved.behavior
-        window.setFrame(saved.frame, display: true)
+        saved.restore(window)
         changed?()
     }
 

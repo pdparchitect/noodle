@@ -20,6 +20,7 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
   var web: WKWebView { page.web }
   let window: NSWindow
   private let cast: NoodletCast
+  let mini: NoodletMini
   /// A game controller in hand plays the keys the noodlet declares while its window is in front.
   private let gamepad = HardwareGamepad()
   var failed: ((String) -> Void)? {
@@ -70,14 +71,19 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
       configuration.userContentController.addUserScript(WKUserScript(
         source: "(() => { const synthetic = \(testClock);\n\(animation)\n})();",
         injectionTime: .atDocumentStart, forMainFrameOnly: true))
+      configuration.userContentController.addUserScript(WKUserScript(
+        source: "window.__noodletDragStrip = \(WindowPresentation.dragStrip(package.manifest.window ?? NoodletWindowOptions()));",
+        injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
     // The person agreed to the manifest's permissions before this page loaded.
     page.declaredCapture = .grant
     let options = package.manifest.window ?? NoodletWindowOptions()
     window = WindowPresentation.make(options, size: size)
     cast = NoodletCast(window)
+    mini = NoodletMini(window, options: options, key: package.key, remember: rememberFrame)
     super.init()
     page.host = self
+    mini.changed = { [weak self] in self?.miniChanged($0) }
     if let controls = package.manifest.controls {
       gamepad.attach(controls, in: window) { [weak self] in self?.press($0) }
     }
@@ -140,7 +146,7 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
   var place: WindowPlace? {
     guard window.isVisible, window.alphaValue > 0 else { return nil }
     return WindowPlace(
-      frame: window.frame, focused: NSApp.isActive && window.isKeyWindow, window: window.windowNumber)
+      frame: mini.normalFrame ?? window.frame, focused: NSApp.isActive && window.isKeyWindow, window: window.windowNumber)
   }
   /// A page taking another's place comes up once it has loaded, over the one it replaces.
   func start(in place: WindowPlace? = nil) async throws {
@@ -283,6 +289,7 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
     keyMonitor = nil
     dragEvent = nil
     gamepad.detach()
+    mini.rememberPlace()
     // Whatever still holds the view, the page's sound and scripts end with the noodlet.
     setMuted(true)
     page.stop()
@@ -298,9 +305,25 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
   var isCasting: Bool { cast.isCasting }
   func play(on screen: NSScreen) {
     setMuted(false)
+    leaveMini()
     cast.play(on: screen)
   }
   func bringBack() { cast.bringBack() }
+  func toggleMini() { if !mini.expand(), !isCasting { mini.shrink() } }
+  /// Full screen and zoom are the noodlet's own window's, not its mini one's.
+  func leaveMini() { mini.expand() }
+  /// Tells the page, which lays itself out for the size, and lets the whole top of a mini window drag it.
+  private func miniChanged(_ on: Bool) {
+    let strip = on ? WindowPresentation.dragStripHeight : WindowPresentation.dragStrip(package.manifest.window ?? NoodletWindowOptions())
+    castChanged?()
+    Task {
+      _ = try? await page.evaluate("""
+        window.__noodletDragStrip = \(strip);
+        document.documentElement.toggleAttribute('data-mini', \(on));
+        window.dispatchEvent(new CustomEvent('minichange', {detail: {mini: \(on)}}));
+        """)
+    }
+  }
   func windowDidFailToEnterFullScreen(_ window: NSWindow) { cast.bringBack() }
   func handleBridge(operation: String, body: [String: Any]) async -> (Any?, String?) {
     await page.handleBridge(operation: operation, body: body)
@@ -321,7 +344,14 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
       window.performDrag(with: event)
       return true
     case "window":
-      return try WindowPresentation.perform(body["action"] as? String ?? "", on: window)
+      let action = body["action"] as? String ?? ""
+      if ["mini", "expand"].contains(action) {
+        guard mini.available else { throw AppletError("Declare window.mini in noodlet.json first.") }
+        guard window.isVisible, window.alphaValue > 0, !isCasting else { return false }
+        return action == "mini" ? mini.shrink() : mini.expand()
+      }
+      if ["zoom", "toggleFullScreen"].contains(action) { leaveMini() }
+      return try WindowPresentation.perform(action, on: window)
     case "sound":
       guard let sink = soundSink else { return false }
       guard let samples = AppletRecording.samples(body["pcm"]), let at = body["at"] as? Double

@@ -48,6 +48,13 @@ A noodlet whose window can be resized fills the TV. One made at a fixed size,
 such as a game, keeps its shape: it is scaled up as far as it fits and centred,
 with black around it.
 
+## Keep a noodlet in view
+
+Some noodlets, such as players and games, have a mini window that floats over your
+other apps. With the noodlet in front, choose **Window → Mini Player**. It carries on
+where it was, and you can still click it and type in it. Drag it by its top edge.
+Point at it to show **Close** and **Expand**, which brings back the full window.
+
 ## What bots can do
 
 Bots build noodlets, open and use them, take screenshots, and record short videos

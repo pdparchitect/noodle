@@ -533,6 +533,7 @@ private struct LibraryView: View {
         if let target = runtime.castTarget(for: package.key) { NoodletCastMenu(target: target) }
       }
     }
+    CommandGroup(after: .windowSize) { NoodletMiniToggle(runner: runtime.frontRunner) }
   }
 }
 

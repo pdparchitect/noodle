@@ -231,6 +231,10 @@ struct AppletIdleWatch {
       forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
     ) { [weak self] _ in MainActor.assumeIsolated { self?.objectWillChange.send() } }
   }
+  /// The running noodlet whose window is key, for the Window menu.
+  var frontRunner: WebRunner? {
+    frontPackage.flatMap { front in sessions.values.first { $0.package.key == front.key && $0.web?.window.isKeyWindow == true }?.web }
+  }
   func package(showing window: NSWindow?) -> NoodletPackage? {
     guard let window else { return nil }
     return sessions.values.first { $0.web?.window === window }?.package

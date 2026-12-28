@@ -29,6 +29,11 @@ public struct NoodletWindowOptions: Codable, Sendable, Equatable {
       }
     }
   }
+  /// The size of the small window the noodlet can switch to while it runs.
+  public struct Mini: Codable, Sendable, Equatable {
+    public var width: Int
+    public var height: Int
+  }
   public var type: Kind = .standard
   public var background: Background = .opaque
   public var resizable = true
@@ -42,10 +47,12 @@ public struct NoodletWindowOptions: Codable, Sendable, Equatable {
   public var minHeight: Int?
   public var maxWidth: Int?
   public var maxHeight: Int?
+  /// Set, the noodlet has a mini window.
+  public var mini: Mini?
   public init() {}
   enum CodingKeys: String, CodingKey {
     case type, background, resizable, rememberFrame, titlebar, cornerRadius, width, height, minWidth, minHeight,
-      maxWidth, maxHeight
+      maxWidth, maxHeight, mini
   }
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -61,6 +68,7 @@ public struct NoodletWindowOptions: Codable, Sendable, Equatable {
     minHeight = try c.decodeIfPresent(Int.self, forKey: .minHeight)
     maxWidth = try c.decodeIfPresent(Int.self, forKey: .maxWidth)
     maxHeight = try c.decodeIfPresent(Int.self, forKey: .maxHeight)
+    mini = try c.decodeIfPresent(Mini.self, forKey: .mini)
   }
   public func validate() throws {
     if let cornerRadius {
@@ -71,7 +79,7 @@ public struct NoodletWindowOptions: Codable, Sendable, Equatable {
         throw AppletError("cornerRadius must be between 0 and 100 points.")
       }
     }
-    for value in [width, height, minWidth, minHeight, maxWidth, maxHeight].compactMap({ $0 }) {
+    for value in [width, height, minWidth, minHeight, maxWidth, maxHeight, mini?.width, mini?.height].compactMap({ $0 }) {
       guard (120...4096).contains(value) else {
         throw AppletError("Window dimensions must be between 120 and 4096 points.")
       }

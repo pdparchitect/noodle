@@ -42,6 +42,12 @@ struct WindowPlace: Codable, Equatable {
     window.isReleasedWhenClosed = false
     return window
   }
+  /// How far down a page drags its window without asking for it in CSS: where the title bar would
+  /// be. The page does it, as only it knows its buttons there; a view above it would take their clicks.
+  static func dragStrip(_ options: NoodletWindowOptions) -> Int {
+    options.titlebar == .hidden || (options.type == .preview && options.titlebar != .none) ? dragStripHeight : 0
+  }
+  static let dragStripHeight = 30
   static func apply(
     _ options: NoodletWindowOptions, to window: NSWindow, content: NSView,
     size: CGSize, key: String, remember: Bool
@@ -85,19 +91,6 @@ struct WindowPlace: Codable, Equatable {
       root = WindowShapeView(root, radius: radius, filled: options.background == .opaque)
     }
     window.contentView = root
-    // A page drawing its own title bar handles dragging through CSS regions. A native
-    // strip above WebKit would swallow its controls before no-drag can be checked.
-    if !ownTitlebar && (options.titlebar != .visible || options.type == .preview), let container = window.contentView {
-      let drag = NoodletTitlebarDragView()
-      drag.translatesAutoresizingMaskIntoConstraints = false
-      container.addSubview(drag, positioned: .above, relativeTo: nil)
-      NSLayoutConstraint.activate([
-        drag.topAnchor.constraint(equalTo: container.topAnchor),
-        drag.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: options.type == .preview ? 28 : 78),
-        drag.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-        drag.heightAnchor.constraint(equalToConstant: 30)
-      ])
-    }
     window.contentMinSize = CGSize(
       width: CGFloat(options.minWidth ?? 120), height: CGFloat(options.minHeight ?? 120))
     window.contentMaxSize = CGSize(
@@ -214,9 +207,4 @@ extension WindowPresentation {
     image.resizingMode = .stretch
     return image
   }
-}
-
-@MainActor private final class NoodletTitlebarDragView: NSView {
-  override var mouseDownCanMoveWindow: Bool { true }
-  override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
 }

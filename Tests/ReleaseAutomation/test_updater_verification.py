@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class UpdaterVerificationTests(unittest.TestCase):
-    def verify(self, bundle, channel, actual_channel=None):
+    def verify(self, bundle, channel, actual_channel=None, services=()):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             app = root / 'Fixture.app'
@@ -45,7 +45,8 @@ if Path(sys.argv[0]).name == 'codesign':
             bundle = os.environ['FIXTURE_BUNDLE']
             print('<key>com.apple.security.app-sandbox</key><true/>'
                   '<key>com.apple.security.temporary-exception.mach-lookup.global-name</key>'
-                  f'<array><string>{bundle}-spks</string><string>{bundle}-spki</string></array>')
+                  f'<array><string>{bundle}-spks</string><string>{bundle}-spki</string>'
+                  f'{os.environ["FIXTURE_SERVICES"]}</array>')
     else:
         print('TeamIdentifier=ABCDEFGHIJ\\nflags=0x10000(runtime)', file=sys.stderr)
 elif '-L' in args:
@@ -60,6 +61,7 @@ else:
             return subprocess.run(['/bin/zsh', str(ROOT / 'scripts/verify-updater.sh'), str(app)],
                                   env=dict(os.environ, PATH=f'{tools}:/usr/bin:/bin',
                                            FIXTURE_APP=str(app), FIXTURE_BUNDLE=bundle,
+                                           FIXTURE_SERVICES=''.join(f'<string>{name}</string>' for name in services),
                                            NOODLE_REQUIRE_DEVELOPER_ID='1'),
                                   capture_output=True, text=True, timeout=15)
 
@@ -70,11 +72,23 @@ else:
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn('Updater signatures', result.stdout)
 
+    @staticmethod
+    def pictureInPicture(product):
+        return ['com.apple.PIPAgent'] if product in ['applet', 'pion'] else []
+
+    def test_only_apps_showing_noodlets_reach_picture_in_picture(self):
+        for bundle, product in [('com.pdparchitect.noodle.applet', 'applet'), ('com.pdparchitect.pion', 'pion')]:
+            with self.subTest(product=product):
+                self.assertNotEqual(self.verify(bundle, product).returncode, 0)
+        for bundle, product in [('com.pdparchitect.noodle', 'noodle'), ('com.pdparchitect.noodle.browser', 'browser')]:
+            with self.subTest(product=product):
+                self.assertNotEqual(self.verify(bundle, product, services=['com.apple.PIPAgent']).returncode, 0)
+
     def test_other_apps_keep_their_existing_feeds(self):
         for product in ['noodle', 'pion', 'computer', 'applet', 'browser', 'hub']:
             bundle = f'com.pdparchitect.{product}' if product in ['noodle', 'pion'] else f'com.pdparchitect.noodle.{product}'
             with self.subTest(product=product):
-                result = self.verify(bundle, product)
+                result = self.verify(bundle, product, services=self.pictureInPicture(product))
                 self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_rook_rejects_another_apps_feed(self):

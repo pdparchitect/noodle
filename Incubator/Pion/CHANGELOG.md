@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- Applets such as players and games can have a mini window that floats over other apps and stays fully interactive.
+
+### Fixed
+
+- An applet’s video opens in picture in picture instead of sticking in its own window.
+- Buttons at the top of an applet with a hidden title bar take clicks over their whole height.
+
 ## [0.27.2] - 2026-12-28
 
 ### Fixed

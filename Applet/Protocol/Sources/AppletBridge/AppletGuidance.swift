@@ -297,7 +297,25 @@ public enum AppletGuidance {
         HTML drag regions use `--noodle-app-region: drag` in CSS; use no-drag for
         exclusions. Buttons, links, inputs and editable content remain interactive.
         Window drags require a real user pointer event; synthetic input cannot
-        reposition desktop windows. Hidden title bars have a native drag strip.
+        reposition desktop windows. With titlebar false, the top 30 points also drag the window
+        wherever the page has no control: a button, link, input, no-drag region or anything
+        with cursor: pointer there takes its clicks. An iframe there does not drag.
+
+        A player, game or timer worth keeping in view while the person works in other apps can
+        have a mini window: add "mini":{"width":320,"height":240} to window (120–4096 points,
+        its first size). The person chooses Window > Mini Player, or the page calls
+        `noodle.window.mini()` and `noodle.window.expand()` from its own button. The same window
+        shrinks and floats over every app without reloading, still fully interactive. The page
+        gets a "minichange" event on window with detail.mini, and <html> has a data-mini
+        attribute meanwhile, so style the small layout with :root[data-mini]. Applet shows its
+        own Close and Expand over the top left corner under the pointer, and the top 30 points
+        drag, so keep controls out of the top 40. Both calls return false when nothing changed.
+        They work only in a window on a Mac: check noodle.features includes "window".
+        To float only a video or a picture, use the web's picture in picture instead, from a
+        click: `await video.requestPictureInPicture()`, once the video has loaded. A canvas goes
+        there through a muted video whose srcObject is canvas.captureStream(). It takes no
+        clicks or keys, so a game to be played needs a mini window. Do not resize, move or
+        hide the video until "enterpictureinpicture".
         Finder Quick Look renders the noodlet with temporary preview data. Open the noodlet
         for full interaction.
 

@@ -34,10 +34,16 @@ fi
 if [[ "${NOODLE_REQUIRE_DEVELOPER_ID:-0}" == "1" ]]; then
     [[ "$(/usr/libexec/PlistBuddy -c 'Print :NoodleUpdatesEnabled' "$info")" == true ]]
 fi
+# Applet and Pion run noodlets, whose videos may play in the system's picture in picture.
+services=''
+case "$bundle_identifier" in
+    com.pdparchitect.noodle.applet|com.pdparchitect.noodle.applet.local|com.pdparchitect.pion|com.pdparchitect.pion.local)
+        services='<string>com.apple.PIPAgent</string>' ;;
+esac
 signed="$(codesign -d --entitlements :- "$app" 2>/dev/null | tr -d '[:space:]')"
 # Consume full command output so pipefail cannot mistake grep's early exit for a verification failure.
 print -r -- "$signed" | grep -F '<key>com.apple.security.app-sandbox</key><true/>' >/dev/null
-print -r -- "$signed" | grep -F "<key>com.apple.security.temporary-exception.mach-lookup.global-name</key><array><string>$bundle_identifier-spks</string><string>$bundle_identifier-spki</string></array>" >/dev/null
+print -r -- "$signed" | grep -F "<key>com.apple.security.temporary-exception.mach-lookup.global-name</key><array><string>$bundle_identifier-spks</string><string>$bundle_identifier-spki</string>$services</array>" >/dev/null
 for component in \
     "$sparkle/Versions/B/XPCServices/Installer.xpc" \
     "$sparkle/Versions/B/Autoupdate" \

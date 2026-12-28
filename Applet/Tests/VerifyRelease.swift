@@ -36,7 +36,7 @@ let suffix = local ? ".local" : ""
 precondition(entitlements["com.apple.security.temporary-exception.files.home-relative-path.read-write"] as? [String] == [
     "com.pdparchitect.noodle" + suffix, "com.pdparchitect.noodle.hub" + suffix,
 ].map { "/Library/Containers/\($0)/Data/Library/Application Support/Noodle/Agents/" }, "Unexpected home-relative read-write exception")
-precondition(entitlements["com.apple.security.temporary-exception.mach-lookup.global-name"] as? [String] == ["\(bundle)-spks", "\(bundle)-spki"])
+precondition(entitlements["com.apple.security.temporary-exception.mach-lookup.global-name"] as? [String] == ["\(bundle)-spks", "\(bundle)-spki", "com.apple.PIPAgent"])
 precondition(info["CFBundleShortVersionString"] as? String == version && info["CFBundleVersion"] as? String == version)
 precondition(info["LSMinimumSystemVersion"] as? String == "15.0")
 // Noodlets that declare these permissions prompt as Applet.

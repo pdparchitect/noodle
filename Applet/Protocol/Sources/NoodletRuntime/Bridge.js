@@ -23,15 +23,17 @@
   document.addEventListener('pointerdown', event => {
     if (!event.isTrusted || event.button !== 0 || !(event.target instanceof Element)) return;
     if (event.target.closest('button,a,input,textarea,select,label,[role="button"],[contenteditable="true"]')) return;
+    // A Mac window with its title bar hidden still drags by the strip it would fill, except where
+    // the page shows something to click.
+    let drags = event.clientY < (window.__noodletDragStrip ?? 0) && getComputedStyle(event.target).cursor !== 'pointer';
     for (let element = event.target; element; element = element.parentElement) {
       const region = getComputedStyle(element).getPropertyValue('--' + scriptName + '-app-region').trim();
       if (region === 'no-drag') return;
-      if (region === 'drag') {
-        event.preventDefault();
-        send({operation:'dragWindow'}).catch(error=>console.warn('Window drag failed:', String(error)));
-        return;
-      }
+      if (region === 'drag') { drags = true; break; }
     }
+    if (!drags) return;
+    event.preventDefault();
+    send({operation:'dragWindow'}).catch(error=>console.warn('Window drag failed:', String(error)));
   }, {capture:true});
   const browserFetch = window.fetch.bind(window);
   const nativeFetch = async (input, init) => {
@@ -95,7 +97,7 @@
         .filter(name => name.endsWith('.json') && !name.includes('/')).map(name => decodeURIComponent(name.slice(0, -5)))
     }),
     secrets:Object.freeze({get:name=>send({operation:'secret',action:'get',name}),set:(name,value)=>send({operation:'secret',action:'set',name,value}),delete:name=>send({operation:'secret',action:'delete',name}),names:()=>send({operation:'secret',action:'names'})}),
-    window:Object.freeze(Object.fromEntries(['close','minimize','zoom','toggleFullScreen'].map(action=>[action,()=>send({operation:'window',action})])))
+    window:Object.freeze(Object.fromEntries(['close','minimize','zoom','toggleFullScreen','mini','expand'].map(action=>[action,()=>send({operation:'window',action})])))
   }), writable:false});
   const targetAttribute = 'data-' + location.hostname + '-id';
   window.__noodletControl = async r => {
