@@ -9,6 +9,7 @@
 - Find and open your noodlets from Spotlight by name. Hidden noodlets and those made by Noodle Hub’s bots are left out.
 - An Open Noodlet action for Shortcuts and Siri, so a noodlet can have its own keyboard shortcut.
 - Right-click Applet in the Dock for your pinned and recent noodlets.
+- Every noodlet has an icon, in the library, the menu bar, the Dock menu, Shortcuts and Spotlight: its symbol on a colour, or its first letter. Bots can choose the colour or include an icon of their own.
 
 ### Changed
 

@@ -17,6 +17,10 @@ struct NoodletCard: View {
   /// Only where a list of hidden noodlets can bring one back.
   var hides = true
 
+  private func icon(_ size: CGFloat) -> some View {
+    Image(nsImage: library.icon(of: entry) ?? NSImage()).resizable().frame(width: size, height: size).accessibilityHidden(true)
+  }
+
   var body: some View {
     let thumbnail = library.thumbnail(of: entry)
     let running = runtime.isRunning(entry.id)
@@ -33,8 +37,7 @@ struct NoodletCard: View {
           if let image = NSImage(contentsOf: thumbnail) {
             NoodletThumbnail(image: image)
           } else {
-            Image(systemName: entry.package.manifest.symbol ?? "globe").font(.system(size: 44, weight: .light)).foregroundStyle(
-              .white.opacity(0.8))
+            icon(72).shadow(color: .black.opacity(0.25), radius: 8, y: 3)
           }
           VStack {
             HStack {
@@ -49,6 +52,7 @@ struct NoodletCard: View {
       }.buttonStyle(.plain)
       VStack(alignment: .leading, spacing: 8) {
         HStack {
+          icon(22)
           Text(entry.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
             .help(entry.title)
           Spacer()

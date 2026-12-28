@@ -14,17 +14,17 @@ struct NoodletEntity: AppEntity {
   let id: String
   let name: String
   let summary: String?
-  let symbol: String
+  let icon: Data?
 
   var displayRepresentation: DisplayRepresentation {
-    DisplayRepresentation(title: "\(name)", subtitle: summary.map { "\($0)" }, image: .init(systemName: symbol))
+    DisplayRepresentation(title: "\(name)", subtitle: summary.map { "\($0)" }, image: icon.map { .init(data: $0) })
   }
 
   @MainActor init(_ entry: LibraryEntry, in library: AppletLibrary) throws {
     id = try library.linkID(for: entry.package).uuidString
     name = entry.title
     summary = entry.package.manifest.summary
-    symbol = entry.package.manifest.symbol ?? "globe"
+    icon = library.iconData(of: entry)
   }
 }
 

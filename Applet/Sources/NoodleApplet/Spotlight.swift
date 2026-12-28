@@ -1,16 +1,21 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+import AppKit
 import AppletCore
 import Combine
 import CoreSpotlight
-import ImageIO
 import ProductIdentity
 import UniformTypeIdentifiers
 
 extension AppletLibrary {
   /// What is offered outside Applet: this Mac's own noodlets that are not hidden, as in the menu bar.
   var discoverable: [LibraryEntry] { entries.filter { !hidden.contains($0.id) && !hub.contains($0.id) } }
+
+  func iconData(of entry: LibraryEntry) -> Data? {
+    icon(of: entry)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+      .flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
+  }
 }
 
 /// Keeps the Mac's search listing the library's noodlets, under the same IDs as their links.
@@ -61,7 +66,13 @@ extension AppletLibrary {
     guard !changed.isEmpty || !removed.isEmpty else { return }
     defaults.set(listed.union(current.keys).sorted(), forKey: "spotlight")
     do {
-      try await write(changed.map { item($0.key, $0.value) }, removed.sorted())
+      var items: [CSSearchableItem] = []
+      for (id, entry) in changed {
+        items.append(item(id, entry))
+        // Icons are drawn on the main thread; a large library must not hold it.
+        await Task.yield()
+      }
+      try await write(items, removed.sorted())
       written = current
       defaults.set(current.keys.sorted(), forKey: "spotlight")
     } catch { log.error("Spotlight was not updated: \(error.localizedDescription)") }
@@ -72,22 +83,11 @@ extension AppletLibrary {
     shown.title = entry.title
     shown.contentDescription = entry.package.manifest.summary
     shown.keywords = [AppletFormat.noun] + [entry.package.manifest.category].compactMap { $0 }
-    shown.thumbnailData = Self.picture(library.thumbnail(of: entry))
+    shown.thumbnailData = library.iconData(of: entry)
     let item = CSSearchableItem(uniqueIdentifier: id, domainIdentifier: "noodlets", attributeSet: shown)
     // Otherwise it goes after a month.
     item.expirationDate = .distantFuture
     return item
-  }
-
-  /// Previews are as large as the noodlet's window; Spotlight shows a small picture.
-  private static func picture(_ url: URL) -> Data? {
-    let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 512] as CFDictionary
-    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-      let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
-    let data = NSMutableData()
-    guard let output = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }
-    CGImageDestinationAddImage(output, image, nil)
-    return CGImageDestinationFinalize(output) ? data as Data : nil
   }
 
   private static func system(_ added: [CSSearchableItem], _ removed: [String]) async throws {

@@ -102,19 +102,21 @@ private struct AppletMenu: View {
   @ObservedObject var runtime: AppletRuntime
   let openLibrary: () -> Void
 
+  private func item(_ entry: LibraryEntry) -> some View {
+    Button { runtime.open(entry.package) } label: {
+      Label { Text(entry.title) } icon: { Image(nsImage: library.icon(of: entry) ?? NSImage()) }
+    }
+  }
+
   var body: some View {
     Button("Open Library", action: openLibrary)
     Divider()
     ForEach(library.menuPinned) { entry in
-      Button {
-        runtime.open(entry.package)
-      } label: {
-        Label(entry.title, systemImage: "pin.fill")
-      }
+      item(entry)
     }
     if !library.menuPinned.isEmpty { Divider() }
     ForEach(library.menuRecent) { entry in
-      Button(entry.title) { runtime.open(entry.package) }
+      item(entry)
     }
     Divider()
     CompanionMenuSettingsButton()
@@ -271,6 +273,7 @@ private struct AppletMenu: View {
         let item = NSMenuItem(title: entry.title, action: action, keyEquivalent: "")
         item.target = target
         item.representedObject = entry.id
+        item.image = library.icon(of: entry)
         menu.addItem(item)
       }
     }

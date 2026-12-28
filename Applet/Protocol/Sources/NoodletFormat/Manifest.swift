@@ -29,6 +29,8 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
   public var entry: String
   public var summary: String?
   public var symbol: String?
+  /// A hex colour its icon has behind its symbol; none takes one from its title.
+  public var color: String?
   public var window: NoodletWindowOptions?
   /// Protected resources the user is asked about before the noodlet starts.
   public var permissions: [String]?
@@ -123,7 +125,7 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
     self.symbol = symbol
   }
   enum CodingKeys: String, CodingKey {
-    case version, title, runtime, entry, summary, symbol, window, permissions, category, controls, layout, runs, theme
+    case version, title, runtime, entry, summary, symbol, color, window, permissions, category, controls, layout, runs, theme
     case display, orientation, backgroundColor, embeds
   }
   public init(from decoder: Decoder) throws {
@@ -134,6 +136,10 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
     entry = try c.decode(String.self, forKey: .entry)
     summary = try c.decodeIfPresent(String.self, forKey: .summary)
     symbol = try c.decodeIfPresent(String.self, forKey: .symbol)
+    color = try c.decodeIfPresent(String.self, forKey: .color)
+    if let color, !Self.isHexColour(color) {
+      throw AppletError("Unknown color \(color.prefix(40)). Use a hex colour such as #1d1d1f.")
+    }
     window = try c.decodeIfPresent(NoodletWindowOptions.self, forKey: .window)
     permissions = try c.decodeIfPresent([String].self, forKey: .permissions)
     category = try c.decodeIfPresent(String.self, forKey: .category)

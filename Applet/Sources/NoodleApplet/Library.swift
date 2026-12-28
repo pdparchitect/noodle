@@ -6,6 +6,7 @@ import AppletCore
 import AppletBridge
 import Foundation
 import NoodleSettingsUI
+import NoodletRuntime
 import UniformTypeIdentifiers
 
 struct LibraryEntry: Identifiable, Equatable {
@@ -18,7 +19,8 @@ struct LibraryEntry: Identifiable, Equatable {
     self.package = package
     id = package.key
     previews = [thumbnails.appendingPathComponent("\(id).png"),
-                package.url.appendingPathComponent("preview.png")].map(PreviewStamp.init)
+                package.url.appendingPathComponent("preview.png"),
+                package.url.appendingPathComponent("icon.png")].map(PreviewStamp.init)
   }
 
   static func == (lhs: Self, rhs: Self) -> Bool {
@@ -137,6 +139,7 @@ struct HubPerson: Hashable, Identifiable, Decodable {
   /// Noodlets bots used only without a window: known, so their data is kept, but not listed.
   private var unlisted: Set<String>
   private var links: NoodletRegistry?
+  private var icons: [String: (entry: LibraryEntry, image: NSImage)] = [:]
   /// Where noodlets keep their secrets, whichever device their page runs on.
   let secrets: AppletSecrets
 
@@ -442,6 +445,14 @@ struct HubPerson: Hashable, Identifiable, Decodable {
     let cached = root.appendingPathComponent("Thumbnails/\(entry.id).png")
     return FileManager.default.fileExists(atPath: cached.path) ? cached
       : ((try? NoodletPath.child("preview.png", in: entry.package.url)) ?? cached)
+  }
+  /// The noodlet's icon, drawn again only once the noodlet changes.
+  func icon(of entry: LibraryEntry) -> NSImage? {
+    if let known = icons[entry.id], known.entry == entry { return known.image }
+    guard let drawn = NoodletIcon.image(entry.package.manifest, package: entry.package.url) else { return nil }
+    let image = NSImage(cgImage: drawn, size: NSSize(width: 18, height: 18))
+    icons[entry.id] = (entry, image)
+    return image
   }
   /// Pinned noodlets for the menu bar, in pin order.
   var menuPinned: [LibraryEntry] {

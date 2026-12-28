@@ -154,7 +154,12 @@ public enum AppletGuidance {
         \(delivery)
 
         Manifest:
-        {"version":1,"title":"My creation","runtime":"html","entry":"index.html","summary":"What it does","symbol":"sparkles"}
+        {"version":1,"title":"My creation","runtime":"html","entry":"index.html","summary":"What it does","symbol":"sparkles","color":"#6c5ce7"}
+        The library, menus and Spotlight show the noodlet's icon: symbol, an SF Symbols name, in white
+        on color, a hex colour. Choose both to suit the noodlet, so it is easy to tell from others;
+        without them it gets its title's first letter and a colour of its own. For a drawn icon instead, put a square
+        icon.png of 512 by 512 pixels in the package: fill it to the edges, as its corners are rounded for you, and
+        keep it simple enough to read at 18 points.
         HTML can use CSS, JS, Canvas, WebGL and bundled assets. No build system is required.
         The package is served as a web site of its own: fetch, XHR, ES modules and
         WebAssembly.instantiateStreaming reach its files by relative URL, with Range requests.

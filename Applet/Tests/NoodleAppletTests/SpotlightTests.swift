@@ -92,9 +92,6 @@ import XCTest
         manifest.category = "games"
         var files = try htmlNoodlet("Chess")
         files["noodlet.json"] = try JSONEncoder().encode(manifest)
-        let picture = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1200, pixelsHigh: 800, bitsPerSample: 8, samplesPerPixel: 4,
-                                       hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
-        files["preview.png"] = try XCTUnwrap(picture?.representation(using: .png, properties: [:]))
         let package = try NoodletPackage(url: URL(fileURLWithPath: try botNoodlet(files, named: "Chess", owner: "bot", root: root)))
         library.remember(package)
         let index = Index()
@@ -104,7 +101,7 @@ import XCTest
         XCTAssertEqual(item.attributeSet.keywords, ["noodlet", "games"])
         XCTAssertEqual(item.expirationDate, .distantFuture)
         let shown = try XCTUnwrap(item.attributeSet.thumbnailData.flatMap(NSBitmapImageRep.init))
-        XCTAssertEqual(max(shown.pixelsWide, shown.pixelsHigh), 512)
+        XCTAssertEqual([shown.pixelsWide, shown.pixelsHigh], [256, 256], "not its icon")
 
         let activity = NSUserActivity(activityType: CSSearchableItemActionType)
         activity.userInfo = [CSSearchableItemActivityIdentifier: item.uniqueIdentifier]
@@ -131,6 +128,7 @@ import XCTest
         library.pin(try key("Chess", library))
         let menu = AppletDelegate.dockMenu(for: library, target: nil, action: nil)
         XCTAssertEqual(menu?.items.map(\.title), ["Chess", "", "Paint", "Notes"])
+        XCTAssertNotNil(menu?.items.first?.image)
         XCTAssertEqual(menu?.items.first?.representedObject as? String, try key("Chess", library))
         for entry in library.entries { library.hide(entry.id) }
         XCTAssertNil(AppletDelegate.dockMenu(for: library, target: nil, action: nil))
