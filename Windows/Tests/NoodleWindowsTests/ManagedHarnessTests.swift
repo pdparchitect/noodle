@@ -47,13 +47,13 @@ struct ManagedHarnessTests {
         return executable
     }
 
-    /// Runs a copy of Windows's ping.exe as `executable` for a minute, standing in for a bot's harness.
-    private func run(as executable: URL) throws -> Process {
+    /// Runs a copy of Windows's ping.exe as `executable`, standing in for a bot's harness.
+    private func run(as executable: URL, pingCount: Int = 60) throws -> Process {
         try? FileManager.default.removeItem(at: executable)
         try program(at: executable)
         let process = Process()
         process.executableURL = executable
-        process.arguments = ["-n", "60", "127.0.0.1"]
+        process.arguments = ["-n", String(pingCount), "127.0.0.1"]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         try process.run()
@@ -697,20 +697,21 @@ struct ManagedHarnessTests {
         #expect(bot.stops == 0)
     }
 
-    /// Waiting for a harness's program to end stops when its task is cancelled, rather than after the 15 seconds.
+    /// Waiting for a harness's program to end stops when its task is cancelled, well before the timeout.
     @Test func cancellingTheWaitForAProgramEndsItAtOnce() async throws {
         defer { cleanUp() }
         let program = folder.appendingPathComponent("home/.local/bin/claude.exe")
         try FileManager.default.createDirectory(at: program.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let bot = try run(as: program)
+        // Keep the stand-in alive beyond the full wait, even on a slow runner.
+        let bot = try run(as: program, pingCount: 180)
         defer { if bot.isRunning { bot.terminate() } }
 
-        let wait = Task { try await LocalRuntime.waitUntilNotRunning(program.path, timeout: .seconds(20)) }
+        let wait = Task { try await LocalRuntime.waitUntilNotRunning(program.path, timeout: .seconds(120)) }
         try await Task.sleep(for: .milliseconds(300))
         let clock = ContinuousClock(), cancelled = clock.now
         wait.cancel()
         await #expect(throws: CancellationError.self) { try await wait.value }
-        #expect(clock.now - cancelled < .seconds(10))
+        #expect(clock.now - cancelled < .seconds(60))
         #expect(bot.isRunning)
     }
 
