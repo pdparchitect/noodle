@@ -62,6 +62,13 @@ import XCTest
         return await runtime.handle(eval, identity: AppletBuildIdentity.current.noodleID).errorCode == "session-busy"
     }
 
+    /// A stopped page is held until it answers, so one stuck in its script can be ended.
+    private func waitUntilGone(_ page: () -> WKWebView?) async throws {
+        for _ in 0..<100 where autoreleasepool(invoking: { page() != nil }) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
     /// Closing with the window's close button lets go of the page a remote viewer clicked in.
     func testClosingANoodletUsedRemotelyReleasesItsPage() async throws {
         let (runtime, library) = try makeRuntime()
@@ -77,6 +84,7 @@ import XCTest
             session.web?.window.performClose(nil)
         }
         XCTAssertEqual(session.state, "stopped")
+        try await waitUntilGone { page }
         XCTAssertNil(page, "the closed noodlet's page stayed loaded")
     }
 
@@ -104,9 +112,8 @@ import XCTest
             page = session.web?.web
             session.web?.window.performClose(nil)
         }
-        // WebKit can hold the page until the main queue drains, as the app's run loop does.
-        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
         XCTAssertEqual(session.state, "stopped")
+        try await waitUntilGone { page }
         XCTAssertNil(page)
     }
 
