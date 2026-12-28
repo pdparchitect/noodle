@@ -7,11 +7,15 @@ import XCTest
 
 @testable import NAppletKit
 
+extension WPEEngine {
+    /// WebKit runs once in a process; each test's pages keep their own data folders.
+    static let forTests = WPEEngine(data: FileManager.default.temporaryDirectory.appendingPathComponent("nappletd-tests-\(getpid())"))
+}
+
 /// Noodlets' pages in WPE WebKit, answered by the dispatcher every host shares.
 @MainActor final class WPEEngineTests: XCTestCase {
     private let hub = "uid:900", bot = "4c1c0e4e-6a0a-4a8e-9b51-5e0c1c1a3f00"
     private var root: URL!
-    private static var engine: WPEEngine?
 
     override func setUp() async throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
@@ -23,10 +27,7 @@ import XCTest
         let data = root.appendingPathComponent("Applet")
         let library = try BotLibrary(root: data, folders: [BotFolder(url: root.appendingPathComponent("Bots"), isHub: true)],
                                      secrets: AppletSecrets(storage: FileSecretStorage(file: data.appendingPathComponent("secrets.json"))))
-        // WebKit runs once in a process; its pages keep their own data folders.
-        let engine = Self.engine ?? WPEEngine(data: root.appendingPathComponent("Engine"))
-        Self.engine = engine
-        return AppletDispatcher(library: library, engine: engine, callers: .init(hub: hub), authorize: { _ in nil },
+        return AppletDispatcher(library: library, engine: WPEEngine.forTests, callers: .init(hub: hub), authorize: { _ in nil },
                                 permissions: { _ in nil }, capabilities: ["inspect", "eval"])
     }
 
@@ -85,7 +86,7 @@ import XCTest
         let bridge = NoodletBridge(store: AppletDataStore(dataRoot: root.appendingPathComponent("Data"), account: "test",
                                                           secrets: AppletSecrets(storage: FileSecretStorage(file: root.appendingPathComponent("s.json")))),
                                    tokened: true, log: { _, _ in })
-        let page = try XCTUnwrap(Self.engine).page(NoodletPageSetup(
+        let page = try WPEEngine.forTests.page(NoodletPageSetup(
             package: package, bridge: bridge, size: CGSize(width: 320, height: 200), websiteData: root.appendingPathComponent("Website"),
             foreground: false, testClock: false, scripts: [], log: AppletLog(url: root.appendingPathComponent("log.txt"))))
         try await page.load()

@@ -1,0 +1,11 @@
+# Noodle Applet on Linux. As a system service nappletd reads /etc/nappletd/nappletd.yaml; as your own user service,
+# ~/.config/nappletd/nappletd.yaml. Every setting is optional; without one, nappletd keeps to the places below.
+
+# Where noodlets, their data and their secrets are kept.
+# data: /var/lib/nappletd
+
+# Where Noodle Server connects.
+# socket: /run/nappletd/nappletd.sock
+
+# The accounts that may run noodlets, besides nappletd's own.
+# clients: [noodled]

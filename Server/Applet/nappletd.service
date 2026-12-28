@@ -1,0 +1,25 @@
+[Unit]
+Description=Noodle Applet
+# A Hub on this machine runs its bots' noodlets once both run.
+Before=noodled.service
+
+[Service]
+User=nappletd
+Group=nappletd
+# Pages draw with the GPU, through its render node, where there is one.
+SupplementaryGroups=render
+ExecStart=/usr/local/bin/nappletd --client noodled
+Restart=on-failure
+RestartSec=5
+# Its socket, which noodled reaches; and its noodlets, their data and secrets, kept for nappletd alone.
+RuntimeDirectory=nappletd
+RuntimeDirectoryMode=0755
+StateDirectory=nappletd
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target
