@@ -23,13 +23,15 @@ public struct ServerConfiguration: Equatable, Sendable {
         public var limits: ResourceLimits?
         /// The computers each person on the plan may keep; nil for any, where the server lends computers.
         public var computers: ComputerAllowance?
+        /// Whether the plan's people may run noodlets on the server and watch them live; nil leaves it to `applets`.
+        public var runsOnHub: Bool?
         /// Where a bot continues, in order, when its own login runs out of usage: logins the plan lends, written as
         /// in `harnesses`. Empty, a bot waits for its own login's usage to come back.
         public var fallback: [Login]
 
         public init(name: String, harnesses: [HarnessProvider], profiles: [HarnessProvider: [String]] = [:],
                     models: [HarnessProvider: [String]], tokens: TokenLimit?, limits: ResourceLimits? = nil,
-                    computers: ComputerAllowance? = nil, fallback: [Login] = []) {
+                    computers: ComputerAllowance? = nil, runsOnHub: Bool? = nil, fallback: [Login] = []) {
             self.name = name
             self.fallback = fallback
             self.harnesses = harnesses
@@ -38,6 +40,7 @@ public struct ServerConfiguration: Equatable, Sendable {
             self.tokens = tokens
             self.limits = limits
             self.computers = computers
+            self.runsOnHub = runsOnHub
         }
     }
 
@@ -70,10 +73,14 @@ public struct ServerConfiguration: Equatable, Sendable {
     public struct Applets: Equatable, Sendable {
         public var socket: URL
         public var account: String
+        /// Whether people may choose Run on Hub for a noodlet, which runs it here and streams it to their device. A plan
+        /// can only narrow it, and bots run their own noodlets either way.
+        public var runsOnHub: Bool
 
-        public init(socket: URL = URL(fileURLWithPath: "/run/nappletd/nappletd.sock"), account: String = "nappletd") {
+        public init(socket: URL = URL(fileURLWithPath: "/run/nappletd/nappletd.sock"), account: String = "nappletd", runsOnHub: Bool = true) {
             self.socket = socket
             self.account = account
+            self.runsOnHub = runsOnHub
         }
     }
 
@@ -186,10 +193,11 @@ public struct ServerConfiguration: Equatable, Sendable {
             return computers
         }
         applets = try settings["applets"].map { node in
-            let settings = try Self.settings(node, at: "applets", known: ["socket", "account"])
+            let settings = try Self.settings(node, at: "applets", known: ["socket", "account", "run-on-hub"])
             var applets = Applets()
             if let socket = settings["socket"] { applets.socket = URL(fileURLWithPath: try Self.text(socket, at: "applets.socket")) }
             if let account = settings["account"] { applets.account = try Self.text(account, at: "applets.account") }
+            if let allowed = settings["run-on-hub"] { applets.runsOnHub = try Self.flag(allowed, at: "applets.run-on-hub") }
             return applets
         }
 
@@ -216,7 +224,7 @@ public struct ServerConfiguration: Equatable, Sendable {
 
         plans = try Self.named(settings["plans"], at: "plans", expected: "expected each plan by name, with its settings.").map { name, node in
             let path = "plans.\(name)"
-            let plan = try Self.settings(node, at: path, known: ["harnesses", "models", "tokens", "limits", "computers", "fallback"])
+            let plan = try Self.settings(node, at: path, known: ["harnesses", "models", "tokens", "limits", "computers", "applets", "fallback"])
             var models: [HarnessProvider: [String]] = [:]
             for (key, value) in try Self.named(plan["models"], at: "\(path).models", expected: "expected the models of each harness by its name.") {
                 models[try Self.harness(key, at: "\(path).models.\(key)")] = try Self.list(value, at: "\(path).models.\(key)")
@@ -230,6 +238,10 @@ public struct ServerConfiguration: Equatable, Sendable {
                         tokens: try plan["tokens"].map { try Self.tokens($0, at: "\(path).tokens") },
                         limits: try plan["limits"].map { try Self.limits($0, at: "\(path).limits") },
                         computers: try plan["computers"].map { try Self.computerAllowance($0, at: "\(path).computers") },
+                        runsOnHub: try plan["applets"].flatMap { node in
+                            try Self.settings(node, at: "\(path).applets", known: ["run-on-hub"])["run-on-hub"]
+                                .map { try Self.flag($0, at: "\(path).applets.run-on-hub") }
+                        },
                         fallback: try (plan["fallback"].map { try Self.list($0, at: "\(path).fallback") } ?? []).map { entry in
                             try Login(entry, at: "\(path).fallback")
                         })
@@ -267,6 +279,11 @@ public struct ServerConfiguration: Equatable, Sendable {
                 for name in plan.profiles[provider] ?? [] where !(profiles[provider] ?? []).contains(name) {
                     problems.append("plans.\(plan.name).harnesses: \(provider.rawValue)/\(name) is not one of the profiles in harnesses.\(provider.rawValue).")
                 }
+            }
+        }
+        if applets?.runsOnHub == false {
+            for plan in plans where plan.runsOnHub == true {
+                problems.append("plans.\(plan.name).applets.run-on-hub: the server refuses it for everyone in applets.run-on-hub, which a plan can only narrow.")
             }
         }
         for plan in plans {

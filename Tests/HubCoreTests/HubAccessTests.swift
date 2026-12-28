@@ -78,6 +78,7 @@ import XCTest
         access.setComputerLimit(2, in: family)
         access.setBrowserLimit(3, in: family)
         access.setTokenLimit(HubTokenLimit(tokens: 1_000_000, length: 7, unit: .days), in: family)
+        access.setStreamsNoodlets(false, in: family)
         let ada = try access.addUser(named: "Ada"), grace = try access.addUser(named: "Grace")
         access.move(ada, to: family)
         access.move(grace, to: family)
@@ -93,6 +94,7 @@ import XCTest
         XCTAssertEqual(copy.models, [codex: ["gpt-5-mini"]])
         XCTAssertEqual(copy.computerLimit, 2)
         XCTAssertEqual(copy.browserLimit, 3)
+        XCTAssertFalse(copy.streamsNoodlets)
         XCTAssertEqual(copy.tokenLimit, HubTokenLimit(tokens: 1_000_000, length: 7, unit: .days))
         XCTAssertEqual(access.plans.map(\.name), ["Default", "Family", "Family Copy"])
         XCTAssertEqual(HubAccess(url: url).plans, access.plans)
@@ -297,6 +299,24 @@ import XCTest
         XCTAssertEqual(plan.computerLimit, 2)
     }
 
+    /// A plan narrows what the Hub allows and never widens it; both are kept, and files from before allow it.
+    func testWhoRunsNoodletsOnTheHubIsKept() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("noodle-hub-access-\(UUID()).json")
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let access = HubAccess(url: url)
+        let ada = try access.addUser(named: "Ada")
+        XCTAssertTrue(access.streamsNoodlets(for: ada))
+        access.setStreamsNoodlets(false, in: access.plans[0])
+        XCTAssertFalse(access.streamsNoodlets(for: ada))
+        XCTAssertFalse(HubAccess(url: url).streamsNoodlets(for: ada))
+        access.setStreamsNoodlets(true, in: access.plans[0])
+        access.setStreamsNoodlets(false)
+        XCTAssertFalse(access.streamsNoodlets(for: ada), "The plan allows it and the Hub does not")
+        XCTAssertFalse(HubAccess(url: url).streamsNoodlets)
+        let old = #"{"id":"00000000-0000-0000-0000-00000000000A","name":"Family","harnesses":[]}"#
+        XCTAssertTrue(try JSONDecoder().decode(HubPlan.self, from: Data(old.utf8)).streamsNoodlets)
+    }
+
     func testThePersonalMacsOwnerHasNoLimits() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("noodle-hub-access-\(UUID()).json")
         addTeardownBlock { try? FileManager.default.removeItem(at: url) }
@@ -305,6 +325,8 @@ import XCTest
         access.setBrowserLimit(0, in: access.plans[0])
         access.setTokenLimit(HubTokenLimit(tokens: 1), in: access.plans[0])
         access.setComputerTypes(["shell"], in: access.plans[0])
+        access.setStreamsNoodlets(false, in: access.plans[0])
+        XCTAssertTrue(access.streamsNoodlets(for: access.users[0]))
         XCTAssertNil(access.computerLimit(for: access.users[0]))
         XCTAssertNil(access.browserLimit(for: access.users[0]))
         XCTAssertNil(access.tokenLimit(for: access.users[0]))

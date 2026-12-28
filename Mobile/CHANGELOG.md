@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Run on Hub is offered for a noodlet only when your Hub lets you run noodlets on it.
+
 ## [0.69.0] - 2026-12-28
 
 ### Added

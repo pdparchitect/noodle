@@ -347,6 +347,31 @@ final class ServerConfigurationTests: XCTestCase {
         }
     }
 
+    /// The server and each plan say whether people may run noodlets here, and a plan cannot allow what the server refuses.
+    func testWhoMayRunNoodletsOnTheServer() throws {
+        let defaults = try ServerConfiguration(yaml: "applets: {}\nplans:\n  Family: {}\n")
+        XCTAssertEqual(defaults.applets?.runsOnHub, true)
+        XCTAssertNil(defaults.plans.first?.runsOnHub)
+        let refused = try ServerConfiguration(yaml: """
+        applets:
+          run-on-hub: false
+        plans:
+          Family:
+            applets:
+              run-on-hub: true
+          Guests:
+            applets:
+              run-on-hub: false
+        """)
+        XCTAssertEqual(refused.applets?.runsOnHub, false)
+        XCTAssertEqual(refused.plans.map(\.runsOnHub), [true, false])
+        XCTAssertEqual(refused.problems().filter { $0.contains("run-on-hub") },
+                       ["plans.Family.applets.run-on-hub: the server refuses it for everyone in applets.run-on-hub, which a plan can only narrow."])
+        XCTAssertThrowsError(try ServerConfiguration(yaml: "applets:\n  run-on-hub: perhaps\n")) {
+            XCTAssertEqual($0.localizedDescription, "applets.run-on-hub: expected true or false.")
+        }
+    }
+
     /// Bots' noodlets run in Noodle Applet on the same machine, nappletd, once the file asks for it.
     func testNoodletsRunInNoodleAppletOnceTheFileAsks() throws {
         XCTAssertNil(try ServerConfiguration(yaml: "name: Box\n").applets)

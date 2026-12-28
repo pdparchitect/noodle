@@ -436,6 +436,9 @@ import ProductIdentity
                     let computers = try hubComputers()
                     open = { (try await computers.liveView(computer: computer, terminal: terminal, bot: bot, for: user), nil) }
                 case .noodlet(let noodlet):
+                    guard access.streamsNoodlets(for: user) else {
+                        throw LinkError("This Noodle Hub doesn’t run noodlets for you. Run it on your device instead.")
+                    }
                     // Asked for the bot that shared it, Applet checks it is the bot's as it starts it.
                     guard let applets = try hubBots().applets else { throw LinkError("This Noodle Hub does not run noodlets.") }
                     let owner = bot.uuidString.lowercased()
@@ -1342,7 +1345,8 @@ import ProductIdentity
                           notifiesMentions: bots != nil, groupNotifications: user.flatMap { bots?.groupNotifications(for: $0) },
                           suspendsBots: bots != nil, stopsBots: bots != nil, hostsGroupMembers: !access.isPersonal && bots != nil,
                           showsActivity: bots != nil, browsesComputerFiles: computers != nil,
-                          opensComputerTerminals: computers != nil, opensComputerSurfaces: computers != nil)
+                          opensComputerTerminals: computers != nil, opensComputerSurfaces: computers != nil,
+                          streamsNoodlets: user.map(access.streamsNoodlets) ?? true)
     }
 
     /// Desktop settings and explicit server bindings use the same lease implementation.

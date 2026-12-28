@@ -75,7 +75,7 @@ struct NoodletScreen: View {
                 NoodletDeviceScreen(chats: chats, session: readied.session, noodlet: readied.noodlet, manifest: readied.manifest,
                                     previous: readied.previous,
                                     title: attachment.card?.title ?? readied.manifest.title,
-                                    runOnHub: readied.manifest.streams ? { choose(.hub) } : nil)
+                                    runOnHub: readied.manifest.streams && chats.streamsNoodlets ? { choose(.hub) } : nil)
             }
         case nil:
             NavigationStack {
@@ -102,7 +102,7 @@ struct NoodletScreen: View {
             readied = (session, noodlet, manifest,
                        NoodletCache(root: chats.noodletCache).downloaded(noodlet.noodletID, except: noodlet.revision))
             if let requested { places.choose(requested, for: noodlet.noodletID) }
-            place = manifest.placement(chosen: places.chosen(noodlet.noodletID))
+            place = manifest.placement(chosen: places.chosen(noodlet.noodletID), hubRuns: chats.streamsNoodlets)
         } catch let error as LinkError where error.message == LinkProtocol.unknownRequest {
             place = .hub
         } catch {

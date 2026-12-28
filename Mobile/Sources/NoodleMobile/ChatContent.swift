@@ -185,7 +185,9 @@ struct AttachmentView: View {
         .contextMenu {
             if attachment.liveKind == .noodlet {
                 Button("Open on \(UIDevice.current.model)", systemImage: ThisDevice.symbol()) { watchLive(attachment, .device) }
-                Button("Open on Hub", systemImage: "play.display") { watchLive(attachment, .hub) }
+                if chats.streamsNoodlets {
+                    Button("Open on Hub", systemImage: "play.display") { watchLive(attachment, .hub) }
+                }
             }
         }
         .task(id: attachment.id) {

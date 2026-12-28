@@ -535,7 +535,7 @@ struct MessageBubble: View {
                 store.isHubNoodlet(item) ? { Task { try? await store.openCompanion(item, at: .device) } } : nil
             },
             openOnHub: attachment.flatMap { item in
-                store.isHubNoodlet(item) ? { Task { try? await store.openCompanion(item, at: .hub) } } : nil
+                store.runsOnHub(item) ? { Task { try? await store.openCompanion(item, at: .hub) } } : nil
             },
             copyTable: table.map { table in { MessageTableActions.copy(table) } },
             saveTable: table.map { table in { store.saveTable(table) } },

@@ -483,6 +483,44 @@ import XCTest
         } catch { XCTAssertEqual(error.localizedDescription, "That noodlet is not this bot's.") }
     }
 
+    /// Whoever runs the Hub decides who may run noodlets on it, for everyone and for each plan. Refused, a noodlet still
+    /// opens to run on the person's device, and the device is told so it need not offer the Hub.
+    func testTheHubsOwnerDecidesWhoRunsNoodletsOnIt() async throws {
+        let f = try await fixture()
+        let bot = try f.hub.bots.create(LinkBotDraft(name: "Alfred", provider: "claude-code"), for: f.ada)
+        let link = try post(made(in: folder(of: bot, f), f), in: bot, byBot: true, hub: f.hub)
+        let plan = try XCTUnwrap(f.hub.access.plans.first { $0.name == "Family" })
+        func offered() async throws -> Bool {
+            guard case .status(let status) = try await f.device.request(.status) else { throw LinkError("no status") }
+            return status.streamsNoodlets
+        }
+        func assertRefused(_ why: String) async throws {
+            let told = try await offered()
+            XCTAssertFalse(told, why)
+            let channel = try await f.device.channel(.openSurface(conversationID: bot.conversationID, attachmentID: link))
+            defer { channel.cancel() }
+            var refusal: String?
+            do {
+                for try await frame in channel.frames { if case .packets? = LinkSurface.message(frame) { break } }
+            } catch { refusal = error.localizedDescription }
+            XCTAssertEqual(refusal, "This Noodle Hub doesn’t run noodlets for you. Run it on your device instead.", why)
+            XCTAssertEqual(f.applet.opened, [], why)
+            guard case .noodlet = try await f.device.request(.noodlet(conversationID: bot.conversationID, attachmentID: link))
+            else { return XCTFail("\(why): it did not open to run on the device") }
+        }
+        let first = try await offered()
+        XCTAssertTrue(first, "Allowed until someone decides otherwise")
+        f.hub.access.setStreamsNoodlets(false, in: plan)
+        try await assertRefused("refused by the plan")
+        f.hub.access.setStreamsNoodlets(true, in: plan)
+        f.hub.access.setStreamsNoodlets(false)
+        try await assertRefused("refused for the whole Hub, whatever the plan says")
+        f.hub.access.setStreamsNoodlets(true)
+        let (channel, _) = try await f.device.firstSurfacePackets(.openSurface(conversationID: bot.conversationID, attachmentID: link))
+        channel.cancel()
+        XCTAssertEqual(f.applet.opened.count, 1)
+    }
+
     /// A noodlet that uses the camera, microphone or screen would get the Hub's if streamed, so
     /// the Hub never streams it, even to a device that cannot run it itself.
     func testANoodletThatSensesIsNeverStreamed() async throws {

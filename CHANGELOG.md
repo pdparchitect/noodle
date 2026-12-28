@@ -8,7 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Changed
 
-- A Hub noodlet's window shows where it runs with a This Mac | Hub switch in its header, in place of the Run on Hub or Run on This Mac text.
+- A Hub noodlet's window shows where it runs with a This Mac | Hub switch in its header, in place of the Run on Hub or Run on This Mac text. The Hub side is offered, as is Open on Hub in the card's menu, only when your Hub lets you run noodlets on it.
 
 ## [0.115.0] - 2026-12-28
 
