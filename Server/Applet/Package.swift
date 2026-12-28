@@ -14,6 +14,8 @@ let package = Package(
     dependencies: [
         .package(path: "../../Applet/Protocol"),
         .package(path: "../../Shared/TrustedFiles"),
+        // Live views, encoded as ncomputerd encodes computers'.
+        .package(path: "../../Shared/SurfaceEncoding"),
         .package(url: "https://github.com/jpsim/Yams.git", from: "5.1.0"),
     ],
     targets: [
@@ -26,10 +28,14 @@ let package = Package(
             .product(name: "AppletService", package: "Protocol"),
             .product(name: "NoodletWeb", package: "Protocol"),
             .product(name: "TrustedFiles", package: "TrustedFiles"),
+            .product(name: "SurfaceEncoding", package: "SurfaceEncoding"),
             .product(name: "Yams", package: "Yams"),
         ]),
-        .executableTarget(name: "nappletd", dependencies: ["NAppletKit"]),
-        .testTarget(name: "NAppletKitTests", dependencies: ["NAppletKit", .product(name: "NoodletWeb", package: "Protocol")]),
+        .executableTarget(name: "nappletd", dependencies: ["NAppletKit", .product(name: "SurfaceEncoding", package: "SurfaceEncoding")]),
+        .testTarget(name: "NAppletKitTests", dependencies: [
+            "NAppletKit", .product(name: "NoodletWeb", package: "Protocol"), .product(name: "SurfaceEncoding", package: "SurfaceEncoding"),
+            .product(name: "TrustedFiles", package: "TrustedFiles"),
+        ]),
     ],
     swiftLanguageModes: [.v5]
 )

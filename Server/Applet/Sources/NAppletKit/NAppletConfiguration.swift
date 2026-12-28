@@ -6,18 +6,22 @@ import Foundation
 import TrustedFiles
 import Yams
 
-/// What nappletd.yaml says: where nappletd keeps its noodlets and their data, where noodled reaches it, and which
-/// accounts may. What it leaves out is where the account keeps it, as `ServicePlaces` says for every Server service:
+/// What nappletd.yaml says: where nappletd keeps its noodlets and their data, where noodled reaches it, which
+/// accounts may, and whether it shows noodlets live. What it leaves out is where the account keeps it, as `ServicePlaces` says for every Server service:
 /// `/run/nappletd` and `/var/lib/nappletd` as its own account's system service, or someone's runtime and data folders.
 public struct NAppletConfiguration: Equatable, Sendable {
     public var data: URL
     public var socket: URL
     public var clients: [String]
+    /// Whether live views may download and use Cisco's OpenH264, which Cisco's licence has whoever runs it able to turn
+    /// off; without it there are no live views.
+    public var openH264: Bool
 
     public init(yaml: String, defaults: ServicePlaces) throws {
         data = defaults.data
         socket = defaults.socket
         clients = ["noodled"]
+        openH264 = true
         func fail(_ message: String) -> AppletError { AppletError("nappletd.yaml: \(message)") }
         let node: Node?
         do { node = try Yams.compose(yaml: yaml) } catch { throw fail("it is not YAML: \(error.localizedDescription)") }
@@ -38,6 +42,9 @@ public struct NAppletConfiguration: Equatable, Sendable {
                     throw fail("clients: expected a list of accounts, as [noodled].")
                 }
                 clients = names
+            case "openh264":
+                guard let on = value.bool else { throw fail("openh264: expected true or false.") }
+                openH264 = on
             case let other: throw fail("nappletd has no setting \(other).")
             }
         }

@@ -6,6 +6,7 @@ import AppletBridge
 import AppletService
 import Foundation
 import Glibc
+import HubCompanions
 import HubCore
 import NoodleCore
 
@@ -57,7 +58,10 @@ import NoodleCore
     }
 
     func liveView(_ request: AppletRequest) async throws -> any HubLiveView {
-        throw AppletError("Noodle Server cannot show \(AppletFormat.noun)s live yet.")
+        let provider = try provider()
+        return SurfaceLiveView(socket: try await AppletConnection.openSurface(request, socket: socket) {
+            try AppletConnection.authenticatePeer($0, users: [provider])
+        })
     }
 
     /// A bot's request from the applet tool, which names the bot as its owner. Errors come back in the response, with
@@ -77,17 +81,21 @@ import NoodleCore
     }
 
     private func call(_ request: AppletRequest) async throws -> AppletResponse {
-        // Looked up for each call, so nappletd can be installed after the server started.
-        guard let entry = getpwnam(account) else {
-            throw AppletError("Noodle Applet is not installed here: there is no account named \(account).", unavailable: true)
-        }
-        let provider = entry.pointee.pw_uid
+        let provider = try provider()
         var package: FileHandle?
         if let path = request.path { package = try await Task.detached { try Self.pack(path) }.value }
         defer { try? package?.close() }
         return try await AppletConnection.call(request, socket: socket, attaching: package) {
             try AppletConnection.authenticatePeer($0, users: [provider])
         }
+    }
+
+    /// nappletd's account, looked up for each call, so nappletd can be installed after the server started.
+    private func provider() throws -> uid_t {
+        guard let entry = getpwnam(account) else {
+            throw AppletError("Noodle Applet is not installed here: there is no account named \(account).", unavailable: true)
+        }
+        return entry.pointee.pw_uid
     }
 
     /// The noodlet at `path` in one archive, open to send and already gone from the folder it was written in.

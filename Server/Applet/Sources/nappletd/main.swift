@@ -5,6 +5,7 @@ import AppletService
 import Foundation
 import Glibc
 import NAppletKit
+import SurfaceEncoding
 import TrustedFiles
 
 let usage = """
@@ -14,7 +15,7 @@ Runs bots' noodlets for noodled, which reaches it over its socket, as Noodle App
 
 As its own account's system service it keeps to /run/nappletd and /var/lib/nappletd; as someone's user service, to
 their runtime folder and ~/.local/share/nappletd. Its file, nappletd.yaml, may say otherwise, with data, socket and
-clients; noodled reads the same file to find it.
+clients, and openh264: false keeps it from downloading Cisco's OpenH264, which live views are encoded with.
 
 OPTIONS:
   --config <file>     Its file (default: \(ServicePlaces.current("nappletd").configuration.path), if there is one).
@@ -56,7 +57,8 @@ for name in named.isEmpty ? configuration.clients : named {
 
 let data = configuration.data
 let host: NAppletHost
-do { host = try MainActor.assumeIsolated { try NAppletHost(data: data) } }
+let openH264 = configuration.openH264
+do { host = try MainActor.assumeIsolated { try NAppletHost(data: data, openH264: OpenH264(data: data, allowed: openH264, service: "nappletd")) } }
 catch { fail("cannot keep noodlets in \(data.path): \(error.localizedDescription)") }
 
 try? FileManager.default.createDirectory(at: configuration.socket.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -71,7 +73,8 @@ do {
             return NAppletHost.hub
         },
         handler: { request, caller in await host.respond(request, caller: caller, file: nil) },
-        handover: { request, caller, file in await host.respond(request, caller: caller, file: file) })
+        handover: { request, caller, file in await host.respond(request, caller: caller, file: file) },
+        surface: { request, caller, socket in await host.watch(request, caller: caller, socket: socket) })
 } catch { fail("cannot serve \(configuration.socket.path): \(error.localizedDescription)") }
 print("nappletd: running noodlets from \(data.path) at \(configuration.socket.path)")
 

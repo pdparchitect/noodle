@@ -109,6 +109,8 @@ final class SurfaceEncodingTests: XCTestCase {
         let streamer = SurfaceStreamer(capture: { SurfaceFrame(width: width, height: height, pixels: pixels, changed: true) },
                                        points: { (Double($0.width) / 2, Double($0.height) / 2) },
                                        apply: { applied.append($0) })
+        var watching: [Bool] = []
+        streamer.watchingChanged = { watching.append($0) }
         var fds: [Int32] = [0, 0]
         XCTAssertEqual(socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0, &fds), 0)
         let ours = SurfaceSocket(fd: fds[0]), theirs = SurfaceSocket(fd: fds[1])
@@ -127,8 +129,13 @@ final class SurfaceEncodingTests: XCTestCase {
         let deadline = ContinuousClock.now + .seconds(5)
         while applied.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(applied, [.pointer(.down, x: 10, y: 20)])
-        streamer.stop()
+        XCTAssertEqual(watching, [true])
+        theirs.close()
+        let gone = ContinuousClock.now + .seconds(5)
+        while streamer.isWatched, ContinuousClock.now < gone { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertFalse(streamer.isWatched)
+        XCTAssertEqual(watching, [true, false], "Told when the last viewer leaves")
+        streamer.stop()
     }
 
     /// Live views' codec, loaded from Cisco's own build as the services download it, named by OPENH264: CI fetches it

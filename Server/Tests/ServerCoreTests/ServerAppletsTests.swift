@@ -10,7 +10,7 @@ import XCTest
 
 /// noodled sends a bot's noodlet to nappletd with each request that names it, as nappletd cannot read its files.
 @MainActor final class ServerAppletsTests: XCTestCase {
-    private let bot = "4c1c0e4e-6a0a-4a8e-9b51-5e0c1c1a3f00"
+    let bot = "4c1c0e4e-6a0a-4a8e-9b51-5e0c1c1a3f00"
 
     func testABotsNoodletGoesWithItsRequestAndARestartSendsItsNewestFiles() async throws {
         let root = URL(fileURLWithPath: "/tmp").appendingPathComponent("s-\(UUID().uuidString.prefix(8))")
@@ -69,6 +69,33 @@ import XCTest
             _ = try await applets.tool(foreground)
             XCTFail("A bot's noodlet stays out of sight")
         } catch {}
+    }
+}
+
+extension ServerAppletsTests {
+    /// Someone watching a bot's noodlet is relayed nappletd's live view of it, asked by the server's own account.
+    func testALiveViewComesFromNappletd() async throws {
+        let root = URL(fileURLWithPath: "/tmp").appendingPathComponent("s-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let me = getuid(), session = UUID()
+        let asked = Heard()
+        let server = try AppletConnectionServer(
+            socket: root.appendingPathComponent("a.sock"),
+            authenticate: { _ = try AppletConnection.authenticatePeer($0, users: [me]); return "hub" },
+            handler: { _, _ in AppletResponse() },
+            surface: { request, _, socket in
+                asked.add("\(request.operation.rawValue) \(request.sessionID == session)")
+                socket.send(Data("video".utf8))
+                return AppletResponse()
+            })
+        defer { withExtendedLifetime(server) {} }
+        let applets = ServerApplets(ServerConfiguration.Applets(socket: root.appendingPathComponent("a.sock"),
+                                                                account: String(cString: getpwuid(me).pointee.pw_name)))
+        var watch = AppletRequest(.surfaceStream, sessionID: session)
+        watch.owner = bot
+        _ = try await applets.liveView(watch)
+        XCTAssertEqual(asked.lines, ["surface-stream true"])
     }
 }
 

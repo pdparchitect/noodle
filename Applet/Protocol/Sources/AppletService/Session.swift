@@ -57,10 +57,11 @@ import NoodletWeb
         page?.watched = recording != nil || liveView?.isWatched == true
     }
 
-    func watchingChanged() { updateWatched() }
+    /// A live view's viewers came or went.
+    public func watchingChanged() { updateWatched() }
 
     /// What the noodlet shows, with its latest changes drawn, `width` pixels wide or at its own size.
-    func picture(width: Int? = nil) async throws -> NoodletPicture {
+    public func picture(width: Int? = nil) async throws -> NoodletPicture {
         guard state == "running" else {
             throw AppletError("Session \(id) (\(mode)) is \(state).", code: "session-not-running")
         }

@@ -52,11 +52,15 @@ import SurfaceWire
 
     /// Someone is watching, which keeps bots off the surface until they leave.
     public var isWatched: Bool { !viewers.isEmpty }
+    /// Told when the first viewer joins and when the last leaves, as on the Mac.
+    public var watchingChanged: ((Bool) -> Void)?
 
     /// Starts pushing video to `socket` and taking its viewer's controls, until either side closes it.
     public func attach(_ socket: SurfaceSocket) {
         let id = ObjectIdentifier(socket)
+        let first = viewers.isEmpty
         viewers[id] = Viewer(socket: socket)
+        if first { watchingChanged?(true) }
         wantsKeyFrame = true
         wake()
         if loop == nil { start() }
@@ -73,11 +77,14 @@ import SurfaceWire
         loop?.cancel()
         loop = nil
         viewers.values.forEach { $0.socket.close() }
+        let watched = isWatched
         viewers = [:]
+        if watched { watchingChanged?(false) }
     }
 
     private func leave(_ id: ObjectIdentifier) {
         guard viewers.removeValue(forKey: id) != nil else { return }
+        if viewers.isEmpty { watchingChanged?(false) }
         encoding.setBitRate(rate)
     }
 

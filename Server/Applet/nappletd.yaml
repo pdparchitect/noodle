@@ -9,3 +9,7 @@
 
 # The accounts that may run noodlets, besides nappletd's own.
 # clients: [noodled]
+
+# Live views are encoded with OpenH264 Video Codec provided by Cisco Systems, Inc., which nappletd downloads from
+# Cisco the first time someone watches. false keeps it from downloading or using it, and turns live views off.
+# openh264: true
