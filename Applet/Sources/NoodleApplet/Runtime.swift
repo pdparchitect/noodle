@@ -48,11 +48,12 @@ import NoodletRuntime
     return url
   }
   func place() -> WindowPlace? { web?.place }
+  /// What the noodlet shows, with its latest changes drawn.
   func snapshot() async throws -> NSImage {
     guard state == "running" else {
       throw AppletError("Session \(id) (\(mode)) is \(state).", code: "session-not-running")
     }
-    if let web { return try await web.snapshot() }
+    if let web { return try await web.frame() }
     throw AppletError("The \(AppletFormat.noun) has no running view.")
   }
   /// A recording's frame, `width` pixels wide.
