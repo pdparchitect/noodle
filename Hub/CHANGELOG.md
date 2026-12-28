@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.74.0] - 2026-12-28
+
+### Added
+
+- Bots can give a noodlet an icon, a mini window, menus of its own in the Mac’s menu bar and Bluetooth devices, and can let it keep running when its window closes. The noodlet runs in Noodle Applet 0.35.0 or newer.
+
 ## [0.73.1] - 2026-12-28
 
 ### Security

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-28
+
 ### Added
 
 - Noodlets such as players and games can have a mini window that floats over other apps and stays fully interactive: choose Window > Mini Player, or use the noodlet’s own button.

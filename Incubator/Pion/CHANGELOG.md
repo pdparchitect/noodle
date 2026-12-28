@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-28
+
 ### Added
 
 - Applets such as players and games can have a mini window that floats over other apps and stays fully interactive.

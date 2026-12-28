@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.69.0] - 2026-12-28
+
 ### Added
 
 - Open noodlets made by bots on a Noodle Server on Linux.

@@ -6,6 +6,8 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.115.0] - 2026-12-28
+
 ### Added
 
 - Open noodlets made by bots on a Noodle Server on Linux.
