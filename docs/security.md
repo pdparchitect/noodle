@@ -123,7 +123,8 @@ typed answer are declined; Noodle never makes up an answer or consent.
   conversations.
 - **Other programs stay out of reach.** A bot cannot talk to other programs on
   your Mac through their local sockets, such as ssh-agent or Docker. A tool that
-  needs one fails; make the bot unrestricted instead.
+  needs one fails; make the bot unrestricted instead. Nor can it read the arguments
+  or environment they were started with, where keys are sometimes passed.
 - **Only genuine harnesses run.** Noodle checks a harness is genuine before
   starting it, and a restricted bot cannot ask for wider access.
 
@@ -275,7 +276,8 @@ Windows: everything above about a Hub applies to it too. It runs its bots in a s
 - **On Linux, a bot is kept further from the system.** It cannot use the parts of the system most
   ways out of a sandbox go through, and cannot run 32-bit programs.
 - **On Windows, the sandbox is lighter.** A bot writes only in its own folder, but can read whatever
-  the account running the server can.
+  the account running the server can. It cannot read the environment of the account's other programs,
+  but can read their arguments, so keep keys out of commands.
 - **Server bots can reach your network.** Like Hub bots, they can connect to the internet, to other
   devices on your network, and to services on the server that accept network connections.
 - **Limits are yours to set.** On Linux, `limits` in the server's file caps the memory and processes
