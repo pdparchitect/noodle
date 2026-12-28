@@ -3,12 +3,20 @@
 
 import Foundation
 
-/// Link identity is independent of a running session and never written into authored packages.
+/// Link identity is independent of a running session and never written into authored packages. A Mac
+/// follows a moved package by its bookmark; Linux has no bookmarks, so there a link follows its path alone.
 public final class NoodletRegistry {
     private struct Entry: Codable {
         var id: UUID
         var path: String
         var bookmark: Data
+    }
+    private static func bookmark(_ url: URL) throws -> Data {
+        #if canImport(Darwin)
+        try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        #else
+        Data()
+        #endif
     }
     private let file: URL
     private var entries: [Entry]
@@ -26,7 +34,7 @@ public final class NoodletRegistry {
         // bookmark lookups, even when nothing in the library had changed.
         if let entry = entries.first(where: { $0.path == url.path }) { return entry.id }
         let index = entries.firstIndex { resolved($0) == url }
-        let bookmark = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        let bookmark = try Self.bookmark(url)
         let entry = Entry(id: index.map { entries[$0].id } ?? UUID(), path: url.path, bookmark: bookmark)
         let previous = entries
         if let index { entries[index] = entry } else { entries.append(entry) }
@@ -41,7 +49,7 @@ public final class NoodletRegistry {
         let url = to.resolvingSymlinksInPath().standardizedFileURL
         let previous = entries
         entries[index] = Entry(id: entries[index].id, path: url.path,
-                               bookmark: try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil))
+                               bookmark: try Self.bookmark(url))
         do { try persist() } catch { entries = previous; throw error }
     }
 
@@ -58,7 +66,7 @@ public final class NoodletRegistry {
             return false
         } + entries.compactMap { entry -> Entry? in
             guard !FileManager.default.fileExists(atPath: entry.path), let url = resolved(entry),
-                  let bookmark = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+                  let bookmark = try? Self.bookmark(url)
             else { return nil }
             found.append(url)
             return Entry(id: entry.id, path: url.path, bookmark: bookmark)
@@ -82,9 +90,13 @@ public final class NoodletRegistry {
     }
 
     private func resolved(_ entry: Entry) -> URL? {
+        #if canImport(Darwin)
         var stale = false
         let bookmarked = try? URL(resolvingBookmarkData: entry.bookmark,
             options: [.withoutUI], bookmarkDataIsStale: &stale)
+        #else
+        let bookmarked: URL? = nil
+        #endif
         for candidate in [bookmarked, URL(fileURLWithPath: entry.path)].compactMap({ $0 }) {
             let url = candidate.resolvingSymlinksInPath().standardizedFileURL
             if !url.pathComponents.contains(".Trash"), !url.pathComponents.contains(".Trashes"),

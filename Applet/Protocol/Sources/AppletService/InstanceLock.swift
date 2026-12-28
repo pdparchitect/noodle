@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import AppletBridge
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 public final class InstanceLock {
@@ -13,15 +17,15 @@ public final class InstanceLock {
             NoodletPackage.digest(
                 Data(location.resolvingSymlinksInPath().standardizedFileURL.path.utf8)) + ".lock"
         ).path
-        fd = Darwin.open(path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        fd = open(path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw AppletError("Cannot create instance lock.") }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
-            Darwin.close(fd)
+            close(fd)
             throw AppletError("This \(AppletFormat.noun) is already running in another Applet process.")
         }
     }
     deinit {
         flock(fd, LOCK_UN)
-        Darwin.close(fd)
+        close(fd)
     }
 }

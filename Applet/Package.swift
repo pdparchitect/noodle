@@ -27,7 +27,8 @@ let package = Package(
     targets: [
         .target(
             name: "AppletCore", dependencies: [.product(name: "AppletBridge", package: "Protocol"),
-                                               .product(name: "NoodletFormat", package: "Protocol")]),
+                                               .product(name: "NoodletFormat", package: "Protocol"),
+                                               .product(name: "AppletService", package: "Protocol")]),
         .executableTarget(
             name: "NoodleApplet",
             dependencies: [

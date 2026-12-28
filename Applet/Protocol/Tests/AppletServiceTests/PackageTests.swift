@@ -4,7 +4,7 @@
 import AppletBridge
 import XCTest
 
-@testable import AppletCore
+@testable import AppletService
 
 final class PackageTests: XCTestCase {
     func temporary() throws -> URL {

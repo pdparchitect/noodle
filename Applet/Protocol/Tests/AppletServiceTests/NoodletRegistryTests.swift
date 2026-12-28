@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import AppletBridge
-import AppletCore
+import AppletService
 import XCTest
 
 final class NoodletRegistryTests: XCTestCase {
@@ -24,8 +24,13 @@ final class NoodletRegistryTests: XCTestCase {
         XCTAssertNotEqual(try reloaded.id(for: copy), id)
         let moved = root.appendingPathComponent("Moved.noodlet")
         try manager.moveItem(at: source, to: moved)
+        #if canImport(Darwin)
         XCTAssertEqual(reloaded.resolve(id)?.path, moved.resolvingSymlinksInPath().path)
         XCTAssertEqual(try reloaded.id(for: moved), id)
+        #else
+        // Without bookmarks a link follows its path alone, and a moved package is another.
+        XCTAssertNil(reloaded.resolve(id))
+        #endif
         try manager.removeItem(at: moved)
         XCTAssertNil(reloaded.resolve(id))
         XCTAssertNil(reloaded.resolve(UUID()))
@@ -54,10 +59,16 @@ final class NoodletRegistryTests: XCTestCase {
         try manager.removeItem(at: gone)
         try registry.forget(forgotten)
 
+        #if canImport(Darwin)
         XCTAssertEqual(Set(registry.packages().map(\.path)), [kept.path, moved.path])
         let reloaded = try NoodletRegistry(file: file)
         XCTAssertEqual(Set(reloaded.packages().map(\.path)), [kept.path, moved.path])
         XCTAssertEqual(try reloaded.id(for: moved), id, "Links already shared still open the moved package")
+        #else
+        // Without bookmarks a moved package is forgotten with what is gone.
+        XCTAssertEqual(registry.packages().map(\.path), [kept.path])
+        XCTAssertNotEqual(try registry.id(for: moved), id)
+        #endif
     }
 
     func testLinksAreStrictAndCannotCombineIDWithAnotherTarget() throws {

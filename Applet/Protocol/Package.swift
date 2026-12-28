@@ -8,13 +8,23 @@ let surface = Target.Dependency.product(name: "Surface", package: "Surface")
 // AppletBridge passes on live views only on Apple platforms; elsewhere only what crosses the wire.
 let surfaceWire: [Target.Dependency] = [.product(name: "SurfaceWire", package: "Surface"), .product(name: "Surface", package: "Surface", condition: .when(platforms: [.macOS, .iOS]))]
 
+// Apple platforms hash with CryptoKit; Linux with swift-crypto, declared there only so Apple builds fetch nothing more.
+#if os(Linux)
+let cryptoPackage: [Package.Dependency] = [.package(url: "https://github.com/apple/swift-crypto.git", "3.0.0" ..< "6.0.0")]
+let crypto: [Target.Dependency] = [.product(name: "Crypto", package: "swift-crypto")]
+#else
+let cryptoPackage: [Package.Dependency] = []
+let crypto: [Target.Dependency] = []
+#endif
+
 let package = Package(
     name: "AppletProtocol", platforms: [.macOS(.v15), .iOS("26.0")],
     products: [
         .library(name: "AppletBridge", targets: ["AppletBridge"]),
         .library(name: "NoodletFormat", targets: ["NoodletFormat"]),
+        .library(name: "AppletService", targets: ["AppletService"]),
     ],
-    dependencies: [.package(path: "../../Shared/Surface")],
+    dependencies: [.package(path: "../../Shared/Surface")] + cryptoPackage,
     targets: [
         /// The system's zlib, for the archive a noodlet travels in. Windows has none and runs no noodlets yet.
         .systemLibrary(name: "CZlib", pkgConfig: "zlib"),
@@ -23,7 +33,11 @@ let package = Package(
                                                       .product(name: "SurfaceWire", package: "Surface")]),
         /// How Noodle, Noodle Hub, Noodle Server and the noodlet command talk to whatever runs noodlets.
         .target(name: "AppletBridge", dependencies: ["NoodletFormat"] + surfaceWire),
+        /// What runs noodlets on any host, Noodle Applet on a Mac or nappletd on a server: their packages, links,
+        /// logs, data and secrets, and who may use them.
+        .target(name: "AppletService", dependencies: ["AppletBridge", "NoodletFormat"] + crypto),
         .testTarget(name: "NoodletFormatTests", dependencies: ["NoodletFormat"]),
+        .testTarget(name: "AppletServiceTests", dependencies: ["AppletService"]),
     ],
     swiftLanguageModes: [.v5])
 
