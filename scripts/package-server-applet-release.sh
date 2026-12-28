@@ -17,6 +17,8 @@ esac
 if [[ "${CI:-}" == true && "$(id -u)" == 0 ]]; then
     apt-get update
     DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends
+    # WebKit's headers include xkbcommon's, which its pkg-config files don't name.
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libxkbcommon-dev
 fi
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
