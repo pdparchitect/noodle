@@ -31,6 +31,30 @@ final class ConnectionTests: XCTestCase {
         XCTAssertEqual(response.text, "list from uid:\(me)")
     }
 
+    /// noodled cannot give nappletd a path to its files, so it sends the file itself with the request.
+    func testAFileSentWithARequestReachesTheProviderAndOnlyItsHandler() async throws {
+        let url = try socket()
+        let me = getuid()
+        let server = try AppletConnectionServer(socket: url, authenticate: { try AppletConnection.authenticatePeer($0, users: [me]) },
+                                                handler: { _, _ in AppletResponse(error: "No file came.") },
+                                                handover: { request, _, file in
+            var response = AppletResponse()
+            response.text = "\(request.operation.rawValue): " + String(decoding: (try? file.readToEnd()) ?? Data(), as: UTF8.self)
+            return response
+        })
+        defer { withExtendedLifetime(server) {} }
+        let sent = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data("the noodlet".utf8).write(to: sent)
+        defer { try? FileManager.default.removeItem(at: sent) }
+        let file = try FileHandle(forReadingFrom: sent)
+        let response = try await AppletConnection.call(AppletRequest(.validate), socket: url, attaching: file) {
+            try AppletConnection.authenticatePeer($0, users: [me])
+        }
+        XCTAssertEqual(response.text, "validate: the noodlet")
+        let plain = try await AppletConnection.call(AppletRequest(.list), socket: url) { try AppletConnection.authenticatePeer($0, users: [me]) }
+        XCTAssertEqual(plain.error, "No file came.")
+    }
+
     func testAnotherAccountIsRefusedAndRefusesAProviderItDoesNotKnow() async throws {
         let url = try socket()
         let me = getuid()

@@ -4,6 +4,7 @@
 #if os(Linux)
 import Foundation
 import Glibc
+import SurfaceWire
 
 /// A file transfer's staged file handed from a client to the provider on the request's own connection, for Linux,
 /// where the two may be separate accounts, each with a staging folder the other cannot open: noodled and ncomputerd
@@ -24,66 +25,18 @@ enum TransferHandover {
 
     /// Sends `packet` on `socket` with `file` attached to its first bytes.
     static func send(_ packet: Data, on socket: Int32, attaching file: Int32) throws -> Int {
-        let space = MemoryLayout<cmsghdr>.size + MemoryLayout<Int32>.stride * 2
-        var control = [UInt8](repeating: 0, count: space)
-        var sent = 0
-        try packet.withUnsafeBytes { bytes in
-            try control.withUnsafeMutableBytes { raw in
-                let header = raw.baseAddress!.assumingMemoryBound(to: cmsghdr.self)
-                header.pointee.cmsg_len = MemoryLayout<cmsghdr>.size + MemoryLayout<Int32>.size
-                header.pointee.cmsg_level = SOL_SOCKET
-                header.pointee.cmsg_type = Int32(SCM_RIGHTS)
-                raw.storeBytes(of: file, toByteOffset: MemoryLayout<cmsghdr>.size, as: Int32.self)
-                var vector = iovec(iov_base: UnsafeMutableRawPointer(mutating: bytes.baseAddress!), iov_len: bytes.count)
-                try withUnsafeMutablePointer(to: &vector) { vector in
-                    var message = msghdr()
-                    message.msg_iov = vector
-                    message.msg_iovlen = 1
-                    message.msg_control = raw.baseAddress
-                    message.msg_controllen = space
-                    var result = -1
-                    repeat { result = sendmsg(socket, &message, Int32(MSG_NOSIGNAL)) } while result < 0 && errno == EINTR
-                    guard result > 0 else { throw ComputerBridgeError("Computer disconnected or timed out. Check its state before retrying.") }
-                    sent = result
-                }
-            }
+        guard let sent = LocalPeer.send(packet, on: socket, attaching: file) else {
+            throw ComputerBridgeError("Computer disconnected or timed out. Check its state before retrying.")
         }
         return sent
     }
 
-    /// Reads up to `count` bytes from `socket`, and any file attached to them; files beyond the first are closed.
+    /// Reads up to `count` bytes from `socket`, and any file attached to them.
     static func receive(_ count: Int, from socket: Int32) throws -> (Data, Int32?) {
-        let space = MemoryLayout<cmsghdr>.size + MemoryLayout<Int32>.stride * 4
-        var control = [UInt8](repeating: 0, count: space)
-        var data = Data(count: count)
-        var file: Int32?
-        let received = try data.withUnsafeMutableBytes { bytes in
-            try control.withUnsafeMutableBytes { raw in
-                var vector = iovec(iov_base: bytes.baseAddress, iov_len: count)
-                return try withUnsafeMutablePointer(to: &vector) { vector in
-                    var message = msghdr()
-                    message.msg_iov = vector
-                    message.msg_iovlen = 1
-                    message.msg_control = raw.baseAddress
-                    message.msg_controllen = space
-                    var result = -1
-                    repeat { result = recvmsg(socket, &message, Int32(MSG_CMSG_CLOEXEC)) } while result < 0 && errno == EINTR
-                    guard result > 0 else { throw ComputerBridgeError("Computer disconnected or timed out. Check its state before retrying.") }
-                    if message.msg_controllen >= MemoryLayout<cmsghdr>.size {
-                        let header = raw.baseAddress!.assumingMemoryBound(to: cmsghdr.self).pointee
-                        if header.cmsg_level == SOL_SOCKET, header.cmsg_type == Int32(SCM_RIGHTS) {
-                            let files = (header.cmsg_len - MemoryLayout<cmsghdr>.size) / MemoryLayout<Int32>.size
-                            for index in 0..<files {
-                                let fd = raw.load(fromByteOffset: MemoryLayout<cmsghdr>.size + index * MemoryLayout<Int32>.size, as: Int32.self)
-                                if file == nil { file = fd } else { close(fd) }
-                            }
-                        }
-                    }
-                    return result
-                }
-            }
+        guard let received = LocalPeer.receive(count, from: socket) else {
+            throw ComputerBridgeError("Computer disconnected or timed out. Check its state before retrying.")
         }
-        return (data.prefix(received), file)
+        return received
     }
 
     /// Answers `request` with `answer` once a client's `file` is in the provider's own folder `transfers`, and copies a

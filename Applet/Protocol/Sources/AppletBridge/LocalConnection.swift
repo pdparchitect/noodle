@@ -171,16 +171,43 @@ extension AppletConnection {
         return data
     }
     static func receive(_ fd: Int32) throws -> Data {
-        let header = try read(fd, count: 4)
-        let count = header.reduce(0) { ($0 << 8) | Int($1) }
-        guard count > 0, count <= maxFrame else { throw AppletError("Invalid applet message size.") }
-        return try read(fd, count: count)
+        let (data, file) = try receiveHandingOver(fd)
+        if let file { close(file) }
+        return data
     }
-    static func send(_ data: Data, _ fd: Int32) throws {
+    /// A message, and the file a client attached to it on Linux.
+    static func receiveHandingOver(_ fd: Int32) throws -> (Data, Int32?) {
+        #if os(Linux)
+        guard var (header, file) = LocalPeer.receive(4, from: fd) else {
+            throw AppletError("Applet disconnected or timed out. Check its state before retrying.")
+        }
+        #else
+        var header = Data(), file: Int32? = nil
+        #endif
+        do {
+            if header.count < 4 { header += try read(fd, count: 4 - header.count) }
+            let count = header.reduce(0) { ($0 << 8) | Int($1) }
+            guard count > 0, count <= maxFrame else { throw AppletError("Invalid applet message size.") }
+            return (try read(fd, count: count), file)
+        } catch {
+            if let file { close(file) }
+            throw error
+        }
+    }
+    static func send(_ data: Data, _ fd: Int32, attaching file: Int32? = nil) throws {
         guard !data.isEmpty, data.count <= maxFrame else { throw AppletError("Applet response is too large.") }
         var count = UInt32(data.count).bigEndian
         var packet = withUnsafeBytes(of: &count) { Data($0) }
         packet.append(data)
+        #if os(Linux)
+        var first = 0
+        if let file {
+            guard let sent = LocalPeer.send(packet, on: fd, attaching: file) else { throw AppletError("Applet connection write failed.") }
+            first = sent
+        }
+        #else
+        let first = 0
+        #endif
         #if canImport(Darwin)
         let flags: Int32 = 0
         #else
@@ -188,7 +215,7 @@ extension AppletConnection {
         let flags = Int32(MSG_NOSIGNAL)
         #endif
         try packet.withUnsafeBytes { buffer in
-            var offset = 0
+            var offset = first
             while offset < buffer.count {
                 #if canImport(Darwin)
                 let written = Darwin.send(fd, buffer.baseAddress!.advanced(by: offset), buffer.count - offset, flags)
@@ -204,11 +231,16 @@ extension AppletConnection {
     /// How long a call waits without hearing from Applet.
     static func patience(for operation: AppletOperation) -> Int { operation.timeout }
 
-    /// Asks the provider at `url`, once `authenticate` accepts whoever answers there.
-    public static func call(_ request: AppletRequest, socket url: URL,
+    /// Asks the provider at `url`, once `authenticate` accepts whoever answers there. On Linux, `file` goes with the
+    /// request, for a provider that runs as another account and could not open it: a bot's noodlet, as noodled
+    /// sends it to nappletd.
+    public static func call(_ request: AppletRequest, socket url: URL, attaching file: FileHandle? = nil,
                             authenticate: @escaping @Sendable (Int32) throws -> String) async throws -> AppletResponse {
+        #if !os(Linux)
+        precondition(file == nil, "Only Linux hands a file over.")
+        #endif
         try request.validate()
-        return try await Task.detached(priority: .userInitiated) {
+        let response = try await Task.detached(priority: .userInitiated) {
             let fd = streamSocket()
             guard fd >= 0 else { throw AppletError("Cannot open applet connection.") }
             defer { close(fd) }
@@ -217,7 +249,7 @@ extension AppletConnection {
                 throw AppletError("Applet is unavailable.", unavailable: true)
             }
             _ = try authenticate(fd)
-            do { try send(JSONEncoder().encode(request), fd) } catch {
+            do { try send(JSONEncoder().encode(request), fd, attaching: file?.fileDescriptor) } catch {
                 if let reply = try? JSONDecoder().decode(AppletResponse.self, from: receive(fd)), let message = reply.error {
                     throw AppletError(message)
                 }
@@ -225,6 +257,8 @@ extension AppletConnection {
             }
             return try JSONDecoder().decode(AppletResponse.self, from: receive(fd))
         }.value
+        withExtendedLifetime(file) {}
+        return response
     }
 
     /// Opens a live view of a noodlet session: once the provider agrees, the connection carries its
@@ -258,8 +292,10 @@ public final class AppletConnectionServer: @unchecked Sendable {
     private let url: URL
     /// `authenticate` names the caller at the other end of a socket, or refuses it: the Mac checks its signed
     /// apps, Linux the account. `permissions` are the socket's own, wider where another account may connect.
+    /// A request that came with a file, as one can on Linux, goes to `handover` with it, and is refused without one.
     public init(socket url: URL, permissions: mode_t = 0o600, authenticate: @escaping @Sendable (Int32) throws -> String,
                 handler: @escaping @Sendable (AppletRequest, String) async -> AppletResponse,
+                handover: (@Sendable (AppletRequest, String, FileHandle) async -> AppletResponse)? = nil,
                 surface: (@Sendable (AppletRequest, String, SurfaceSocket) async -> AppletResponse)? = nil) throws {
         self.url = url
         var info = stat()
@@ -297,10 +333,23 @@ public final class AppletConnectionServer: @unchecked Sendable {
             _ = fcntl(peer, F_SETFL, fcntl(peer, F_GETFL) & ~O_NONBLOCK)
             AppletConnection.configure(peer)
             DispatchQueue.global(qos: .userInitiated).async {
+                var attached: FileHandle?
                 do {
                     let identity = try authenticate(peer)
-                    let request = try AppletRequest.read(AppletConnection.receive(peer))
+                    let (message, file) = try AppletConnection.receiveHandingOver(peer)
+                    attached = file.map { FileHandle(fileDescriptor: $0, closeOnDealloc: true) }
+                    let request = try AppletRequest.read(message)
                     try request.validate()
+                    if let attached {
+                        guard let handover else { throw AppletError("This applet provider takes no files.") }
+                        Task {
+                            let response = await handover(request, identity, attached)
+                            try? AppletConnection.send(JSONEncoder().encode(response), peer)
+                            close(peer)
+                            slots.signal()
+                        }
+                        return
+                    }
                     if request.operation == .surfaceStream {
                         // The answer goes first; then the socket belongs to the live view and
                         // stops counting against the connections served at once.
