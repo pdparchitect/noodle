@@ -101,6 +101,8 @@ import Observation
     public private(set) var computers: [LinkComputer] = []
     /// This Mac's user's browsers on the Hub, as last listed.
     public private(set) var browsers: [LinkBrowser] = []
+    private var keptComputers = HubKept()
+    private var keptBrowsers = HubKept()
     /// Counts the Hub saying its users changed, which it tells admins only, so their list can follow.
     public private(set) var usersChanges = 0
     /// Counts files come down from the Hub, so a view that asked `isOnHubOnly` asks again: the disk tells nobody.
@@ -926,6 +928,15 @@ import Observation
         return made
     }
 
+    /// Whether `link` may still open: not when its computer or browser is known to be gone from the Hub.
+    public func offers(_ link: CompanionLink) -> Bool {
+        switch link {
+        case .computer(let id, _, _): keptComputers.mayHave(id)
+        case .browser(let id, _): keptBrowsers.mayHave(id)
+        case .noodlet: true
+        }
+    }
+
     /// Lists this Mac's user's computers on the Hub again. Throws for a Hub that keeps none or cannot list them now.
     public func refreshComputers() async throws { try await syncComputers() }
 
@@ -966,6 +977,7 @@ import Observation
         }
         await pairing.fetchPictures(listed)
         browsers = pairing.keptPictures(listed)
+        keptBrowsers.listed(listed.map(\.id))
     }
 
     private func syncComputers() async throws {
@@ -974,6 +986,7 @@ import Observation
         }
         await pairing.fetchPictures(listed)
         computers = pairing.keptPictures(listed)
+        keptComputers.listed(listed.map(\.id))
     }
 
     private func syncConnections() async throws {

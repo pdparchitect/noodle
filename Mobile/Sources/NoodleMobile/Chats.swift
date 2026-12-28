@@ -232,6 +232,8 @@ private extension Spaces {
     var connections: [LinkConnection] = []
     var computers: [LinkComputer] = []
     var browsers: [LinkBrowser] = []
+    var keptComputers = HubKept()
+    var keptBrowsers = HubKept()
     /// Counts the Hub saying its users changed, which it tells admins only, so their Users screen can follow.
     private(set) var usersChanges = 0
     /// Conversations where a chat effect may wait on the Hub: it said so, or this phone was away when it might have.
@@ -3884,7 +3886,7 @@ struct ChatView: View {
                 }
             }
             // As the Mac's Shared button: the computers, browser tabs and noodlets shared here, newest first.
-            let shared = LinkAttachment.shared(newestFirst: messages.reversed().flatMap(\.attachments))
+            let shared = chats.shared(in: messages)
             if !shared.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showingShared = true } label: {
@@ -3903,7 +3905,7 @@ struct ChatView: View {
             }
         }) {
             SharedAttachments(chats: chats, thread: thread,
-                              attachments: LinkAttachment.shared(newestFirst: messages.reversed().flatMap(\.attachments))) {
+                              attachments: chats.shared(in: messages)) {
                 openingShared = $0
                 showingShared = false
             }
@@ -3982,7 +3984,7 @@ struct ChatView: View {
         .fullScreenCover(item: $watching) { attachment in
             if attachment.liveKind == .noodlet {
                 NoodletPlayer(chats: chats, thread: thread,
-                              choices: LinkAttachment.shared(newestFirst: messages.reversed().flatMap(\.attachments))
+                              choices: chats.shared(in: messages)
                                   .filter { $0.liveKind == .noodlet },
                               playing: attachment, requested: watchingAt)
             } else if let computer = attachment.computerID {

@@ -5,6 +5,7 @@
 ### Fixed
 
 - A link to a device on your own network, such as http://nas.lan/ or an address written as http://127.1/, no longer gets a preview, which opened the page without asking.
+- A chat’s shared computers and browsers no longer list one that was deleted from your Hub, which opened an empty window.
 
 ## [0.68.0] - 2026-12-27
 

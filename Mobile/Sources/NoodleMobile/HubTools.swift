@@ -20,11 +20,26 @@ extension HubChats {
     func loadComputers() async throws {
         guard case .computers(let listed) = try await pairing.request(.computers) else { throw LinkError("The Hub sent an unexpected answer.") }
         if computers != listed { computers = listed }
+        keptComputers.listed(listed.map(\.id))
     }
 
     func loadBrowsers() async throws {
         guard case .browsers(let listed) = try await pairing.request(.browsers) else { throw LinkError("The Hub sent an unexpected answer.") }
         if browsers != listed { browsers = listed }
+        keptBrowsers.listed(listed.map(\.id))
+    }
+
+    /// What was shared in a conversation and can still be opened, newest first: a computer or browser leaves when it is
+    /// deleted, as on the Mac.
+    func shared(in messages: [LinkMessage]) -> [LinkAttachment] {
+        LinkAttachment.shared(newestFirst: messages.reversed().flatMap(\.attachments)).filter { attachment in
+            guard let id = attachment.url?.host.flatMap({ UUID(uuidString: $0) }) else { return true }
+            return switch attachment.liveKind {
+            case .computer: keptComputers.mayHave(id)
+            case .browser: keptBrowsers.mayHave(id)
+            case .noodlet, nil: true
+            }
+        }
     }
 
     // MARK: Connections
