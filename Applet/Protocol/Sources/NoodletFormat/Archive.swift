@@ -178,15 +178,20 @@ private final class Inflater {
         var output = [UInt8](repeating: 0, count: count)
         var filled = 0
         while filled < count, !ended {
+            var last = false
             if offset == input.count {
-                guard let data = try more(65_536), !data.isEmpty else { break }
-                input = [UInt8](data)
-                offset = 0
+                if let data = try more(65_536), !data.isEmpty {
+                    input = [UInt8](data)
+                    offset = 0
+                } else {
+                    // The last bytes may still be inside the decompressor.
+                    last = true
+                }
             }
             let start = offset, room = count - filled
             let status = input.withUnsafeMutableBufferPointer { source in
                 output.withUnsafeMutableBufferPointer { destination -> Int32 in
-                    stream.next_in = source.baseAddress! + start
+                    stream.next_in = source.baseAddress.map { $0 + start }
                     stream.avail_in = uInt(source.count - start)
                     stream.next_out = destination.baseAddress! + filled
                     stream.avail_out = uInt(room)
@@ -200,6 +205,7 @@ private final class Inflater {
             case Z_OK, Z_BUF_ERROR: break
             default: throw AppletError("The noodlet arrived damaged.")
             }
+            if last, room == Int(stream.avail_out) { break }
         }
         return Data(output[..<filled])
     }

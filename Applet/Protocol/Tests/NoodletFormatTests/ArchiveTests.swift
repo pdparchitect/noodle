@@ -13,6 +13,26 @@ final class ArchiveTests: XCTestCase {
         return url.resolvingSymlinksInPath()
     }
 
+    /// The last bytes of some archives are still inside the decompressor once all of the file has been
+    /// read; that is not an archive cut short. Which ones depends on their contents, so try many.
+    func testEverySmallNoodletComesBackWhole() throws {
+        let work = try folder(), archive = work.appendingPathComponent("a"), out = work.appendingPathComponent("Out.noodlet")
+        var failed: [Int] = []
+        for number in 0..<300 {
+            let page = Data("<h1>\(String(number &* 2_654_435_761, radix: 36))</h1>".utf8)
+            try NoodletArchive.write(entries: [("noodlet.json", Data(#"{"title":"\#(number)"}"#.utf8)), ("index.html", page)], to: archive)
+            do {
+                try NoodletArchive.extract(archive, to: out)
+                XCTAssertEqual(try Data(contentsOf: out.appendingPathComponent("index.html")), page)
+            } catch { failed.append(number) }
+        }
+        XCTAssertEqual(failed, [], "refused as incomplete")
+        // One really cut short still is.
+        let whole = try Data(contentsOf: archive)
+        try whole.dropLast(8).write(to: archive)
+        XCTAssertThrowsError(try NoodletArchive.extract(archive, to: out))
+    }
+
     /// A noodlet travels to a device as one compressed file and comes out as the same files.
     func testFilesComeBackAsTheyWent() throws {
         let source = try folder()
