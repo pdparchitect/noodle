@@ -25,7 +25,6 @@ let package = Package(
         .package(path: "../Shared/TrustedFiles"),
         // Who is at the other end of the control socket, as the kernel says.
         .package(path: "../Shared/Surface"),
-        .package(path: "../Applet/Protocol"),
         // What noodlectl prints for scripts with --json, as every Noodle command line does.
         .package(path: "../Shared/CommandOutput"),
         .package(path: "../Shared/Product"),
@@ -41,8 +40,6 @@ let package = Package(
             .product(name: "HubCore", package: "Noodle"),
             .product(name: "HubCompanions", package: "Noodle", condition: .when(platforms: [.linux])),
             .product(name: "ComputerBridge", package: "Bridge", condition: .when(platforms: [.linux])),
-            // Bots' noodlets, packed for nappletd.
-            .product(name: "AppletService", package: "Protocol", condition: .when(platforms: [.linux])),
             .product(name: "NoodleCore", package: "Noodle"),
             .product(name: "NoodleToolConnections", package: "Noodle"),
             .product(name: "NoodleRuntime", package: "Noodle"),
@@ -68,7 +65,6 @@ let package = Package(
             .product(name: "NoodleToolConnections", package: "Noodle"),
             .product(name: "TrustedFiles", package: "TrustedFiles"),
             .product(name: "ComputerBridge", package: "Bridge", condition: .when(platforms: [.linux])),
-            .product(name: "AppletService", package: "Protocol", condition: .when(platforms: [.linux])),
             .product(name: "HubCore", package: "Noodle"),
             .product(name: "NoodleCore", package: "Noodle"),
             .product(name: "NoodleRuntime", package: "Noodle"),
@@ -81,3 +77,12 @@ let package = Package(
     ],
     swiftLanguageModes: [.v5]
 )
+
+#if os(Linux)
+// Bots' noodlets, packed for nappletd, which only Linux has. Left out of the package elsewhere: a platform condition
+// alone still had Windows compile noodlets' code, which doesn't build there.
+package.dependencies.append(.package(path: "../Applet/Protocol"))
+for target in package.targets where ["ServerCore", "ServerCoreTests"].contains(target.name) {
+    target.dependencies.append(.product(name: "AppletService", package: "Protocol"))
+}
+#endif
