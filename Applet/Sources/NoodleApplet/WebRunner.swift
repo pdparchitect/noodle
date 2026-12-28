@@ -12,7 +12,7 @@ import WebKit
 /// A noodlet's page in its own window on this Mac: the shared runtime's page, with what only
 /// Applet has around it — the window, muting, recording and casting.
 @MainActor
-final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
+final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate, NoodletCastTarget {
   let package: NoodletPackage
   let dataRoot: URL
   let log: AppletLog
@@ -74,9 +74,9 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
     page.declaredCapture = .grant
     let options = package.manifest.window ?? NoodletWindowOptions()
     window = WindowPresentation.make(options, size: size)
-    cast = NoodletCast(window)
     mini = NoodletMini(window, options: options, key: package.key, remember: rememberFrame)
-    actions = NoodletWindowActions(window, mini: mini)
+    cast = NoodletCast(window, mini: mini)
+    actions = NoodletWindowActions(window, mini: mini, casting: { [cast] in cast.isCasting })
     super.init()
     page.host = self
     page.menusChanged = { [weak self] in self?.castChanged?() }
@@ -310,7 +310,6 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
   var isCasting: Bool { cast.isCasting }
   func play(on screen: NSScreen) {
     setMuted(false)
-    leaveMini()
     cast.play(on: screen)
   }
   func bringBack() { cast.bringBack() }
@@ -326,10 +325,6 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
       let data = try JSONSerialization.data(withJSONObject: body["state"] ?? [:])
       rendering = try JSONDecoder().decode(AppletRenderingState.self, from: data)
       return true
-    case "window":
-      // Full screen on another display, it has no mini window.
-      if isCasting, mini.available, ["mini", "expand"].contains(body["action"] as? String) { return false }
-      return try actions.perform(operation, body: body)
     case "sound":
       guard let sink = soundSink else { return false }
       guard let samples = AppletRecording.samples(body["pcm"]), let at = body["at"] as? Double

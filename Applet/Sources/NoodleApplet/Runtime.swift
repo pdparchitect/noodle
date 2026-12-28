@@ -198,6 +198,10 @@ import NoodletRuntime
       forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
     ) { [weak self] _ in MainActor.assumeIsolated { self?.objectWillChange.send() } }
   }
+  /// The running window a noodlet can play on another display.
+  func castTarget(for key: String) -> NoodletCastTarget? {
+    sessions.values.lazy.filter { $0.package.key == key }.compactMap(\.web).first
+  }
   /// The running noodlet whose window is key, for the Window menu.
   var frontRunner: WebRunner? {
     frontPackage.flatMap { front in sessions.values.first { $0.package.key == front.key && $0.web?.window.isKeyWindow == true }?.web }

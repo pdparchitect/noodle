@@ -1,36 +1,40 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+#if os(macOS)
 import AppKit
-import NoodletRuntime
 import SwiftUI
 
 /// Plays a noodlet's window full screen on another display, such as a TV added through AirPlay.
 /// Full screen needs a normal, resizable window without size limits, so casting lifts what the
 /// manifest set, and leaving full screen puts it all back. A window the manifest fixed in size
 /// keeps that size on the new screen, on a stage that scales it to fit.
-@MainActor final class NoodletCast {
+@MainActor public final class NoodletCast: NoodletCastTarget {
     /// macOS only lets people add an AirPlay display themselves, from Displays settings.
     static let displaysSettings = URL(string: "x-apple.systempreferences:com.apple.Displays-Settings.extension")!
-    let window: NSWindow
-    var changed: (() -> Void)?
+    private let window: NSWindow
+    private let mini: NoodletMini?
+    public var changed: (() -> Void)?
     private var saved: NoodletWindowState?
+    private var autosave = ""
     private var stage: NoodletStage?
     private var observer: NSObjectProtocol?
 
-    init(_ window: NSWindow) {
+    /// `mini` is the window's mini one, if it can have one, which full screen never shows.
+    public init(_ window: NSWindow, mini: NoodletMini? = nil) {
         self.window = window
+        self.mini = mini
         observer = NotificationCenter.default.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.bringBack() }
         }
     }
     deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
 
-    var canCast: Bool { !(window is NSPanel) }
-    var isCasting: Bool { saved != nil }
+    public var canCast: Bool { !(window is NSPanel) }
+    public var isCasting: Bool { saved != nil }
 
     /// Full screen follows the display the window is on, so the window moves there first.
-    func play(on screen: NSScreen) {
+    public func play(on screen: NSScreen) {
         guard canCast, !isCasting, !window.styleMask.contains(.fullScreen) else { return }
         lift(onto: screen)
         window.makeKeyAndOrderFront(nil)
@@ -39,7 +43,11 @@ import SwiftUI
     }
 
     func lift(onto screen: NSScreen) {
+        mini?.expand()
         saved = NoodletWindowState(window)
+        // Where it is on the TV is not where the noodlet next opens.
+        autosave = window.frameAutosaveName
+        window.setFrameAutosaveName("")
         if !window.styleMask.contains(.resizable) || window.contentMinSize == window.contentMaxSize, let content = window.contentView {
             let size = window.contentRect(forFrameRect: window.frame).size
             keepingFocus {
@@ -60,7 +68,7 @@ import SwiftUI
     }
 
     /// Leaves full screen first; its notification brings the rest back.
-    func bringBack() {
+    public func bringBack() {
         guard let saved else { return }
         if window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil); return }
         self.saved = nil
@@ -69,6 +77,7 @@ import SwiftUI
             keepingFocus { window.contentView = stage.release() }
         }
         saved.restore(window)
+        window.setFrameAutosaveName(autosave)
         changed?()
     }
 
@@ -126,28 +135,20 @@ import SwiftUI
 }
 
 /// A running noodlet window that can play full screen on another display.
-@MainActor protocol NoodletCastTarget: AnyObject {
+@MainActor public protocol NoodletCastTarget: AnyObject {
   var canCast: Bool { get }
   var isCasting: Bool { get }
   func play(on screen: NSScreen)
   func bringBack()
 }
-extension WebRunner: NoodletCastTarget {}
-
-extension AppletRuntime {
-  /// The running window a noodlet can play on another display, whichever runtime draws it.
-  func castTarget(for key: String) -> NoodletCastTarget? {
-    sessions.values.lazy.filter { $0.package.key == key }
-      .compactMap(\.web).first
-  }
-}
 
 /// Plays a noodlet full screen on a display. A TV becomes one through AirPlay, which macOS
 /// only lets people add themselves, so the menu ends with the way to do that.
-@MainActor struct NoodletCastMenu: View {
+@MainActor public struct NoodletCastMenu: View {
   /// The menu bar keeps its items after the noodlet closes, so they must not keep it running.
-  weak var target: NoodletCastTarget?
-  var body: some View {
+  private weak var target: NoodletCastTarget?
+  public init(target: NoodletCastTarget) { self.target = target }
+  public var body: some View {
     if let target, target.isCasting {
       Button("Bring Back to This Mac") { self.target?.bringBack() }
     } else if let target, target.canCast {
@@ -162,3 +163,4 @@ extension AppletRuntime {
     }
   }
 }
+#endif

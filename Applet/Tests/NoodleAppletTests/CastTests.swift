@@ -6,6 +6,7 @@ import AppKit
 import XCTest
 
 @testable import NoodleApplet
+@testable import NoodletRuntime
 
 /// Playing a noodlet on a TV takes its window full screen on that display, which a fixed-size
 /// or floating window cannot do; bringing it back must leave the window as the manifest made it.
@@ -82,6 +83,54 @@ final class CastTests: XCTestCase {
         dynamic.window.setContentSize(CGSize(width: 800, height: 480))
         XCTAssertTrue(dynamic.window.contentView === dynamic.web)
         XCTAssertEqual(dynamic.web.frame.size, CGSize(width: 800, height: 480))
+    }
+
+    /// The rules every window that plays on a TV shares, Applet's and a noodlet's own app's: a mini window is expanded
+    /// first and stays away until the noodlet is back, and the TV's frame is not where the window next opens.
+    @MainActor func testAMiniWindowExpandsForTheTVAndItsPlaceThereIsNotKept() throws {
+        let name = "CastTests.\(UUID())"
+        let options = try JSONDecoder().decode(NoodletWindowOptions.self, from: Data(#"{"mini":{"width":320,"height":240}}"#.utf8))
+        let window = WindowPresentation.make(options, size: CGSize(width: 700, height: 500))
+        window.isReleasedWhenClosed = false
+        window.setFrameAutosaveName(name)
+        defer { NSWindow.removeFrame(usingName: name) }
+        let frame = window.frame
+        let mini = NoodletMini(window, options: options, key: name, remember: false), cast = NoodletCast(window, mini: mini)
+        let actions = NoodletWindowActions(window, mini: mini, casting: { cast.isCasting })
+        defer { actions.stop() }
+        XCTAssertTrue(mini.shrink())
+
+        cast.lift(onto: try XCTUnwrap(NSScreen.screens.last))
+        XCTAssertFalse(mini.isMini)
+        XCTAssertEqual(window.frameAutosaveName, "")
+        window.alphaValue = 0.01
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        XCTAssertEqual(try actions.perform("window", body: ["action": "mini"]) as? Bool, false)
+        XCTAssertFalse(mini.isMini)
+
+        cast.bringBack()
+        XCTAssertEqual(window.frame, frame)
+        XCTAssertEqual(window.frameAutosaveName, name)
+        XCTAssertEqual(try actions.perform("window", body: ["action": "mini"]) as? Bool, true)
+    }
+
+    /// Quit while it plays on the TV, a noodlet next opens where its window was on the Mac.
+    @MainActor func testTheTVsFrameIsNeverSaved() throws {
+        let name = "CastTests.\(UUID())"
+        let window = WindowPresentation.make(NoodletWindowOptions(), size: CGSize(width: 500, height: 400))
+        window.isReleasedWhenClosed = false
+        window.setFrame(CGRect(x: 40, y: 40, width: 500, height: 400), display: false)
+        window.setFrameAutosaveName(name)
+        window.saveFrame(usingName: name)
+        defer { NSWindow.removeFrame(usingName: name) }
+        let key = "NSWindow Frame \(name)", kept = try XCTUnwrap(UserDefaults.standard.string(forKey: key))
+        let cast = NoodletCast(window)
+        cast.lift(onto: try XCTUnwrap(NSScreen.screens.last))
+        XCTAssertNotEqual(window.frame.origin, CGPoint(x: 40, y: 40))
+        XCTAssertEqual(UserDefaults.standard.string(forKey: key), kept)
+        cast.bringBack()
+        XCTAssertEqual(UserDefaults.standard.string(forKey: key), kept)
     }
 
     /// A quick-look panel is not something to play on a TV.

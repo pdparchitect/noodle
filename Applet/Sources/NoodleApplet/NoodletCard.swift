@@ -3,6 +3,7 @@
 
 import AppKit
 import AppletCore
+import NoodletRuntime
 import SwiftUI
 
 /// A noodlet in a library grid: its preview, which opens it, its name and summary, Pin, and whether it runs. The

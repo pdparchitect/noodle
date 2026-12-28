@@ -157,7 +157,6 @@ let project = Project(
                 "../../Applet/Sources/NoodleApplet/Runtime.swift",
                 "../../Applet/Sources/NoodleApplet/WebRunner.swift",
                 "../../Applet/Sources/NoodleApplet/Recording.swift",
-                "../../Applet/Sources/NoodleApplet/NoodletCast.swift",
                 "../../Applet/Sources/NoodleApplet/NoodletCard.swift",
                 "../../Applet/Sources/NoodleApplet/Resources.swift",
                 "../../Applet/Sources/NoodleApplet/Permissions.swift",

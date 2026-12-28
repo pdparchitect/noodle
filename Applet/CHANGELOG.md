@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- A noodlet’s own app can play full screen on a TV or another display, as Applet’s windows can: choose File > Play On in it.
+
+### Fixed
+
+- A noodlet still playing on a TV when you quit opens next time where its window was on the Mac, not where it was on the TV.
+
 ## [0.35.0] - 2026-12-28
 
 ### Added

@@ -188,12 +188,15 @@ extension WindowPresentation {
 @MainActor public final class NoodletWindowActions {
   private let window: NSWindow
   private let mini: NoodletMini
+  private let casting: () -> Bool
   private var press: NSEvent?
   private var monitor: Any?
 
-  public init(_ window: NSWindow, mini: NoodletMini) {
+  /// `casting` says whether the window is full screen on another display, where it has no mini window.
+  public init(_ window: NSWindow, mini: NoodletMini, casting: @escaping () -> Bool) {
     self.window = window
     self.mini = mini
+    self.casting = casting
     monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
       if event.window === self?.window { self?.press = event }
       return event
@@ -220,7 +223,7 @@ extension WindowPresentation {
       let action = body["action"] as? String ?? ""
       if ["mini", "expand"].contains(action) {
         guard mini.available else { throw AppletError("Declare window.mini in noodlet.json first.") }
-        guard window.isVisible, window.alphaValue > 0 else { return false }
+        guard window.isVisible, window.alphaValue > 0, !casting() else { return false }
         return action == "mini" ? mini.shrink() : mini.expand()
       }
       // Full screen and zoom are the noodlet's own window's, not its mini one's.
