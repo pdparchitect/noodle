@@ -23,6 +23,8 @@ let package = Package(
         .package(path: "../Computer/Bridge"),
         // Whether noodled.yaml is noodled's own to trust.
         .package(path: "../Shared/TrustedFiles"),
+        // Who is at the other end of the control socket, as the kernel says.
+        .package(path: "../Shared/Surface"),
         // What noodlectl prints for scripts with --json, as every Noodle command line does.
         .package(path: "../Shared/CommandOutput"),
         .package(path: "../Shared/Product"),
@@ -46,6 +48,7 @@ let package = Package(
             .product(name: "HubLink", package: "HubLink"),
             .product(name: "Yams", package: "Yams"),
             .product(name: "TrustedFiles", package: "TrustedFiles"),
+            .product(name: "SurfaceWire", package: "Surface", condition: .when(platforms: [.linux, .macOS])),
             .product(name: "X509", package: "swift-certificates"),
             .product(name: "QRCodeGenerator", package: "swift-qrcode-generator"),
             .product(name: "Crypto", package: "swift-crypto", condition: withoutCryptoKit),

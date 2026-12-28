@@ -13,6 +13,9 @@ import Foundation
 import HubCore
 import HubWire
 import NoodleCore
+#if !os(Windows)
+import SurfaceWire
+#endif
 
 /// What the server's own account asks the running server for, such as an invitation, which lives only in
 /// its memory. The socket is where the file says, and only that account and root are answered, as the kernel says
@@ -82,18 +85,7 @@ import NoodleCore
     }
 
     /// The account at the other end of `client`, as the kernel says; nil when it cannot say.
-    private nonisolated static func peer(of client: Int32) -> uid_t? {
-        #if os(Linux)
-        var credentials = PeerCredentials()
-        var size = socklen_t(MemoryLayout<PeerCredentials>.size)
-        guard getsockopt(client, SOL_SOCKET, SO_PEERCRED, &credentials, &size) == 0 else { return nil }
-        return credentials.uid
-        #else
-        var user = uid_t(), group = gid_t()
-        guard getpeereid(client, &user, &group) == 0 else { return nil }
-        return user
-        #endif
-    }
+    private nonisolated static func peer(of client: Int32) -> uid_t? { LocalPeer.account(of: client) }
     #endif
 
     private func answer(_ request: Request) async -> Reply {
@@ -502,12 +494,3 @@ public struct ServerControlError: LocalizedError, Equatable {
     public init(_ message: String, notRunning: Bool = false) { self.message = message; self.notRunning = notRunning }
     public var errorDescription: String? { message }
 }
-
-#if os(Linux)
-/// Linux's `struct ucred`, which Glibc's module leaves out without `_GNU_SOURCE`.
-private struct PeerCredentials {
-    var pid: pid_t = 0
-    var uid: uid_t = 0
-    var gid: gid_t = 0
-}
-#endif

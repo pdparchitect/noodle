@@ -78,13 +78,9 @@ public enum ComputerConnection {
     /// The same check serves both ends: a provider admits its clients, and a client sends nothing to a
     /// socket another account answers.
     public static func authenticatePeer(_ fd: Int32, users: Set<uid_t>) throws -> String {
-        var credentials = PeerCredentials()
-        var size = socklen_t(MemoryLayout<PeerCredentials>.size)
-        guard getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &credentials, &size) == 0 else {
-            throw ComputerBridgeError("Cannot authenticate the computer connection.")
-        }
-        guard users.contains(credentials.uid) else { throw ComputerBridgeError("This account may not use the computer provider.") }
-        return "uid:\(credentials.uid)"
+        guard let account = LocalPeer.account(of: fd) else { throw ComputerBridgeError("Cannot authenticate the computer connection.") }
+        guard users.contains(account) else { throw ComputerBridgeError("This account may not use the computer provider.") }
+        return "uid:\(account)"
     }
     #endif
 
@@ -373,15 +369,6 @@ private final class PendingReply: @unchecked Sendable {
         watch.cancel()
     }
 }
-
-#if os(Linux)
-/// Linux's `struct ucred`, which Glibc's module leaves out without `_GNU_SOURCE`.
-private struct PeerCredentials {
-    var pid: pid_t = 0
-    var uid: uid_t = 0
-    var gid: gid_t = 0
-}
-#endif
 
 // The system's socket calls by names of their own: inside `ComputerConnection` its `read` and `send` hide them.
 private func streamSocket() -> Int32 {
