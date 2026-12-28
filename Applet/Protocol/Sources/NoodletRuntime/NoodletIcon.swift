@@ -24,6 +24,22 @@ public struct NoodletIcon: View {
         ImageRenderer(content: NoodletIcon(manifest, package: package, size: CGFloat(pixels))).cgImage
     }
 
+    #if os(macOS)
+    /// The icon as an app's icns file, with the margin every Mac icon leaves around itself.
+    @MainActor public static func file(_ manifest: NoodletManifest, package: URL?) -> Data? {
+        let data = NSMutableData(), sizes = [16, 32, 128, 256, 512, 1024]
+        guard let file = CGImageDestinationCreateWithData(data, "com.apple.icns" as CFString, sizes.count, nil) else { return nil }
+        for size in sizes {
+            let icon = NoodletIcon(manifest, package: package, size: CGFloat(size) * 824 / 1024).frame(width: CGFloat(size), height: CGFloat(size))
+            guard let image = ImageRenderer(content: icon).cgImage else { return nil }
+            // The format holds 1024 pixels only as 512 points at double scale.
+            let dpi = size == 1024 ? 144 : 72
+            CGImageDestinationAddImage(file, image, [kCGImagePropertyDPIWidth: dpi, kCGImagePropertyDPIHeight: dpi] as CFDictionary)
+        }
+        return CGImageDestinationFinalize(file) ? data as Data : nil
+    }
+    #endif
+
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
         ZStack {

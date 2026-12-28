@@ -38,6 +38,18 @@ final class BuildIdentityTests: XCTestCase {
         XCTAssertNotEqual(prod.contentType, local.contentType)
         XCTAssertNil(AppletBuildIdentity.identify(local.providerID + ".unknown"))
     }
+    func testANoodletsAppIsNamedForItsNoodletInItsEnvironment() {
+        let id = UUID()
+        for build in AppletBuildIdentity.allCases {
+            XCTAssertEqual(AppletBuildIdentity.identify(build.appID(for: id)), build)
+            XCTAssertEqual(build.noodlet(ofApp: build.appID(for: id)), id)
+            XCTAssertNil(build.noodlet(ofApp: build.providerID))
+            XCTAssertNil(build.noodlet(ofApp: build.providerID + ".noodlet.unknown"))
+            XCTAssertNil(AppletBuildIdentity.identify(build.providerID + ".noodlet.unknown"))
+        }
+        XCTAssertNil(AppletBuildIdentity.production.noodlet(ofApp: AppletBuildIdentity.development.appID(for: id)))
+        XCTAssertNil(AppletBuildIdentity.development.noodlet(ofApp: AppletBuildIdentity.production.appID(for: id)))
+    }
     func testLinksPreserveTheirEnvironmentAndRejectCrossEnvironmentOpens() throws {
         let id = UUID()
         for build in AppletBuildIdentity.allCases {

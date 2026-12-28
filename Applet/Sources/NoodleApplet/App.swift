@@ -24,7 +24,7 @@ struct NoodleAppletApp: App {
 
   var body: some Scene {
     Window(AppletBuildIdentity.current.appName, id: "library") {
-      LibraryView(library: delegate.library, runtime: delegate.runtime, background: delegate.background)
+      LibraryView(library: delegate.library, runtime: delegate.runtime, installedApps: delegate.installedApps, background: delegate.background)
         .companionSettingsAccess()
         .handlesExternalEvents(preferring: [], allowing: [])
         .frame(minWidth: 850, minHeight: 580)
@@ -140,6 +140,7 @@ private struct AppletMenu: View {
   lazy var background = AppletBackgroundStore(root: library.root)
   lazy var runtime = AppletRuntime(library: library)
   private lazy var spotlight = AppletSpotlight(library: library)
+  lazy var installedApps = InstalledApps(library: library)
   private var openedExternalItem = false
   private let launchLog = ProductLog(.applet, .lifecycle)
 
@@ -199,6 +200,7 @@ private struct AppletMenu: View {
       }
     } else {
       runtime.startServer()
+      installedApps.start()
       spotlight.start()
       Task { [library, runtime] in
         await library.removeOrphanedData { Set(runtime.sessions.values.map(\.package.key)) }
@@ -343,6 +345,7 @@ private enum LibraryFilter: Hashable {
 private struct LibraryView: View {
   @ObservedObject var library: AppletLibrary
   @ObservedObject var runtime: AppletRuntime
+  let installedApps: InstalledApps
   @ObservedObject var background: AppletBackgroundStore
   @State private var search = ""
   @Environment(\.colorScheme) private var colorScheme
@@ -431,7 +434,7 @@ private struct LibraryView: View {
         ) {
           ForEach(entries) { entry in
             NoodletCard(library: library, runtime: runtime, entry: entry,
-                        remove: { removing = $0 }, trash: { trashing = $0 })
+                        remove: { removing = $0 }, trash: { trashing = $0 }, install: install)
           }
         }.padding(20)
       }
@@ -517,6 +520,17 @@ private struct LibraryView: View {
       }
     } message: {
       Text("“\(removing?.title ?? "")” stays where it is. Its saved data, secrets and permissions will be deleted. Opening it again adds it back.")
+    }
+  }
+  private func install(_ entry: LibraryEntry, _ wanted: Bool) {
+    Task {
+      do {
+        if wanted {
+          NSWorkspace.shared.activateFileViewerSelecting([try await installedApps.add(entry)])
+        } else {
+          try await installedApps.remove(entry)
+        }
+      } catch { library.error = error.localizedDescription }
     }
   }
   /// SwiftUI places its own sidebar toggle last in the sidebar's toolbar section, so

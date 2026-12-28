@@ -3,6 +3,7 @@
 
 import AppKit
 import AppletCore
+import NoodletRuntime
 import ObjectiveC
 import WebKit
 import XCTest

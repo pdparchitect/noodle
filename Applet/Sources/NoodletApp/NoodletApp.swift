@@ -1,0 +1,156 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+import AppletBridge
+import NoodletRuntime
+import OSLog
+import Surface
+import SwiftUI
+import WebKit
+
+/// One noodlet as an app of its own. It holds none of the noodlet: Noodle Applet gives it the files
+/// each time it opens, and keeps the data and secrets.
+@main struct NoodletApp: App {
+  @NSApplicationDelegateAdaptor private var delegate: NoodletAppDelegate
+
+  var body: some Scene {
+    // The noodlet's window is AppKit's, made as Applet makes it; this only brings the menus.
+    Settings { EmptyView() }.commands {
+      CommandGroup(replacing: .appSettings) {}
+      CommandGroup(replacing: .help) {}
+    }
+  }
+}
+
+@MainActor final class NoodletAppDelegate: NSObject, NSApplicationDelegate {
+  private let run = NoodletAppRun()
+
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    Task {
+      do { try await run.start() } catch { fail(error.localizedDescription) }
+    }
+    run.failed = { [weak self] in self?.fail($0) }
+  }
+
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !run.hides }
+
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    if !flag { run.reopen() }
+    return true
+  }
+
+  func applicationWillTerminate(_ notification: Notification) { run.stop() }
+
+  private func fail(_ message: String) {
+    let alert = NSAlert()
+    alert.messageText = "\(NoodletAppRun.name) could not open"
+    alert.informativeText = message
+    alert.runModal()
+    NSApp.terminate(nil)
+  }
+}
+
+/// The noodlet's data and secrets, each call going to Noodle Applet.
+private struct AppletStore: NoodletStore {
+  let noodlet: UUID
+  let provider: AppletProvider
+  func perform(_ call: NoodletStoreCall) async throws -> NoodletValue {
+    var request = AppletRequest(.store)
+    request.noodletID = noodlet
+    request.store = call
+    guard let stored = try await provider.call(request).checked().stored else { throw AppletError("The noodlet’s data did not answer.") }
+    return stored
+  }
+}
+
+/// The noodlet's page in the window its manifest asks for.
+@MainActor final class NoodletAppRun: NSObject, NoodletPageHost, NSWindowDelegate {
+  static let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Noodlet"
+  var failed: ((String) -> Void)?
+  private var page: NoodletPage?
+  private var window: NSWindow?
+  private var actions: NoodletWindowActions?
+  private let gamepad = HardwareGamepad()
+  private let provider = AppletProvider(missing: "Install \(AppletBuildIdentity.current.appName) to open \(NoodletAppRun.name).")
+  private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "noodlet", category: "page")
+
+  func start() async throws {
+    guard let id = AppletBuildIdentity.current.noodlet(ofApp: Bundle.main.bundleIdentifier ?? "") else {
+      throw AppletError("This app was not made by Noodle Applet.")
+    }
+    let provider = provider
+    var request = AppletRequest(.archive)
+    request.noodletID = id
+    let archive = try await provider.call(request).checked()
+    guard let artifact = archive.artifactID, let revision = archive.revision else { throw AppletError("The noodlet arrived damaged.") }
+    let root = try await NoodletCache(root: URL.cachesDirectory.appendingPathComponent("Noodlet")).package(id, revision: revision, packingPause: .milliseconds(50)) { offset in
+      var piece = AppletRequest(.artifact)
+      piece.artifactID = artifact
+      piece.offset = offset
+      let read = try await provider.call(piece).checked()
+      return (read.data ?? Data(), read.byteCount ?? 0)
+    }
+    let (page, _) = try await NoodletDeviceHost.page(
+      id, from: root, store: AppletStore(noodlet: id, provider: provider), dataStore: .default(), features: ["files", "window"],
+      log: { Self.log.notice("\($0, privacy: .public): \($1, privacy: .private)") },
+      configure: { configuration, manifest in
+        configuration.preferences.inactiveSchedulingPolicy = .none
+        WindowPresentation.addDragStrip(manifest.window ?? NoodletWindowOptions(), to: configuration)
+      },
+      ask: NoodletDeviceHost.ask)
+    page.host = self
+    page.failed = { [weak self] in self?.failed?($0) }
+    self.page = page
+    show(page, id: id)
+    try await page.load()
+  }
+
+  private func show(_ page: NoodletPage, id: UUID) {
+    let options = page.manifest.window ?? NoodletWindowOptions(), size = options.size()
+    let window = WindowPresentation.make(options, size: size)
+    self.window = window
+    window.delegate = self
+    actions = NoodletWindowActions(window)
+    window.title = page.manifest.title
+    if options.background != .opaque { _ = page.seeThrough() }
+    WindowPresentation.apply(options, to: window, content: page.web, size: size, key: id.uuidString.lowercased(), remember: true)
+    if let controls = page.manifest.controls {
+      gamepad.attach(controls, in: window) { [weak page] change in
+        guard let page, let script = PageKeys.script(for: .hold(key: change.key, pressed: change.pressed)) else { return }
+        Task { _ = try? await page.evaluate(script) }
+      }
+    }
+    window.makeKeyAndOrderFront(nil)
+  }
+
+  /// Whether the noodlet runs on once its window is closed.
+  var hides: Bool { page?.manifest.window?.close == .hide }
+  private var putAway = false
+
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    guard hides else { return true }
+    putAway = true
+    page?.tellHidden(true)
+    WindowPresentation.putAway(sender)
+    return false
+  }
+
+  /// Brings back the window the person closed, as a click in the Dock does.
+  func reopen() {
+    guard putAway else { return }
+    putAway = false
+    page?.tellHidden(false)
+    window?.makeKeyAndOrderFront(nil)
+  }
+
+  func perform(_ operation: String, body: [String: Any]) async throws -> Any {
+    guard let actions else { throw NoodletPage.unknownOperation }
+    return try actions.perform(operation, body: body)
+  }
+
+  func stop() {
+    actions?.stop()
+    gamepad.detach()
+    page?.stop()
+  }
+}

@@ -53,6 +53,19 @@ import XCTest
         AppletSpotlight(library: library, defaults: defaults) { try index.write($0, $1) }
     }
 
+    /// Its app is found by the same name, so the noodlet would show twice.
+    func testANoodletWithItsOwnAppIsLeftToThatApp() async throws {
+        let library = try library(["Chess", "Notes"])
+        let index = Index(), spotlight = spotlight(library, index)
+        await spotlight.sync()
+        library.installed = [try key("Chess", library)]
+        await spotlight.sync()
+        XCTAssertEqual(index.titles, ["Notes"])
+        library.installed = []
+        await spotlight.sync()
+        XCTAssertEqual(index.titles, ["Chess", "Notes"])
+    }
+
     /// As in the menu bar, neither what the person hid nor what a Hub's bots made for others.
     func testSpotlightFindsThisMacsOwnNoodletsThatAreNotHidden() async throws {
         let library = try library(["Chess", "Notes", "Secret"], hub: ["Theirs"])

@@ -34,6 +34,8 @@ public struct NoodletWindowOptions: Codable, Sendable, Equatable {
     public var width: Int
     public var height: Int
   }
+  /// Whether closing the window ends the noodlet, or only puts the window away while it runs on.
+  public enum Close: String, Codable, Sendable { case quit, hide }
   public var type: Kind = .standard
   public var background: Background = .opaque
   public var resizable = true
@@ -49,10 +51,11 @@ public struct NoodletWindowOptions: Codable, Sendable, Equatable {
   public var maxHeight: Int?
   /// Set, the noodlet has a mini window.
   public var mini: Mini?
+  public var close: Close = .quit
   public init() {}
   enum CodingKeys: String, CodingKey {
     case type, background, resizable, rememberFrame, titlebar, cornerRadius, width, height, minWidth, minHeight,
-      maxWidth, maxHeight, mini
+      maxWidth, maxHeight, mini, close
   }
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -69,6 +72,7 @@ public struct NoodletWindowOptions: Codable, Sendable, Equatable {
     maxWidth = try c.decodeIfPresent(Int.self, forKey: .maxWidth)
     maxHeight = try c.decodeIfPresent(Int.self, forKey: .maxHeight)
     mini = try c.decodeIfPresent(Mini.self, forKey: .mini)
+    close = try c.decodeIfPresent(Close.self, forKey: .close) ?? .quit
   }
   public func validate() throws {
     if let cornerRadius {

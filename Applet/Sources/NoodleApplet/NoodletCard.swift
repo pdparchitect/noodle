@@ -14,6 +14,8 @@ struct NoodletCard: View {
   /// Each asks first; without them the card offers neither.
   var remove: ((LibraryEntry) -> Void)? = nil
   var trash: ((LibraryEntry) -> Void)? = nil
+  /// Gives the noodlet an app of its own, or takes it away.
+  var install: ((LibraryEntry, Bool) -> Void)? = nil
   /// Only where a list of hidden noodlets can bring one back.
   var hides = true
 
@@ -90,6 +92,10 @@ struct NoodletCard: View {
       }
       Button(library.pinned.contains(entry.id) ? "Unpin" : "Pin") { library.pin(entry.id) }
       if hides { Button(library.hidden.contains(entry.id) ? "Unhide" : "Hide") { library.hide(entry.id) } }
+      if let install {
+        let installed = library.installed.contains(entry.id)
+        Button(installed ? "Remove from Applications" : "Add to Applications") { install(entry, !installed) }
+      }
       Divider()
       if let remove, library.canRemove(entry.package) {
         Button("Remove from Library") { remove(entry) }.disabled(running)

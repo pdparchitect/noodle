@@ -21,6 +21,13 @@ final class WindowTests: XCTestCase {
         XCTAssertEqual(options.size(width:900).width, 480)
         XCTAssertEqual(try JSONDecoder().decode(NoodletWindowOptions.self, from: JSONEncoder().encode(options)).background, .translucent)
     }
+    func testClosingQuitsUnlessTheManifestSaysHide() throws {
+        XCTAssertEqual(try decode("{}").close, .quit)
+        let hide = try decode(#"{"close":"hide"}"#)
+        XCTAssertEqual(hide.close, .hide)
+        XCTAssertEqual(try JSONDecoder().decode(NoodletWindowOptions.self, from: JSONEncoder().encode(hide)).close, .hide)
+        XCTAssertThrowsError(try decode(#"{"close":"ask"}"#))
+    }
     func testTitlebarCanDropTheNativeButtons() throws {
         XCTAssertEqual(try decode("{}").titlebar, .visible)
         XCTAssertEqual(try decode(#"{"titlebar":true}"#).titlebar, .visible)

@@ -27,6 +27,11 @@ extension AppletConnection {
         }
         try identity.validateGroup(group, team: signingTeam(bundle: bundle))
         guard identity == AppletBuildIdentity.processIdentity else { throw AppletError("Applet environment mismatch.") }
+        // A noodlet's own app is signed on this Mac, by no team, so it is in no group: its sandbox
+        // lets it reach this one socket by its path instead.
+        if identity.noodlet(ofApp: bundle.bundleIdentifier ?? "") != nil, let home = getpwuid(getuid())?.pointee.pw_dir {
+            return URL(fileURLWithPath: String(cString: home)).appendingPathComponent("Library/Group Containers/\(group)/a.sock")
+        }
         guard let root = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else {
             throw AppletError("The Applet connection container is unavailable.")
         }
@@ -40,8 +45,9 @@ extension AppletConnection {
         }
         return team
     }
-    /// Authenticate the kernel's peer audit token, not a claimed PID or JSON identity.
-    static func authenticate(_ fd: Int32, team: String, identifiers: [String]) throws -> String {
+    /// Authenticate the kernel's peer audit token, not a claimed PID or JSON identity. `apps` are the
+    /// noodlets' own apps Applet made, by the fingerprint of their code.
+    static func authenticate(_ fd: Int32, team: String, identifiers: [String], apps: [String: UUID] = [:]) throws -> String {
         var token = audit_token_t()
         var size = socklen_t(MemoryLayout<audit_token_t>.size)
         guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &size) == 0 else {
@@ -66,11 +72,17 @@ extension AppletConnection {
                 })
             else { continue }
             var requirement: SecRequirement?
-            let text =
-                "anchor apple generic and identifier \"\(id)\" and certificate leaf[subject.OU] = \"\(team)\""
+            let text = AppletBuildIdentity.requirement(for: id, team: team)
             if SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess {
                 lastStatus = SecCodeCheckValidity(code, [], requirement)
                 if lastStatus == errSecSuccess { return id }
+            }
+        }
+        for (fingerprint, noodlet) in apps where !fingerprint.isEmpty && fingerprint.allSatisfy(\.isHexDigit) {
+            var requirement: SecRequirement?
+            if SecRequirementCreateWithString("cdhash H\"\(fingerprint)\"" as CFString, [], &requirement) == errSecSuccess, let requirement,
+               SecCodeCheckValidity(code, [], requirement) == errSecSuccess {
+                return AppletBuildIdentity.current.appID(for: noodlet)
             }
         }
         throw AppletError("The peer is not an authorized Noodle application (\(lastStatus)).")
@@ -89,9 +101,10 @@ extension AppletConnection {
 
 extension AppletConnectionServer {
     public convenience init(socket url: URL, team: String, clientIDs: [String] = AppletConnection.clientIDs,
+                            apps: @escaping @Sendable () -> [String: UUID] = { [:] },
                             handler: @escaping @Sendable (AppletRequest, String) async -> AppletResponse,
                             surface: (@Sendable (AppletRequest, String, SurfaceSocket) async -> AppletResponse)? = nil) throws {
-        try self.init(socket: url, authenticate: { try AppletConnection.authenticate($0, team: team, identifiers: clientIDs) },
+        try self.init(socket: url, authenticate: { try AppletConnection.authenticate($0, team: team, identifiers: clientIDs, apps: apps()) },
                       handler: handler, surface: surface)
     }
 }

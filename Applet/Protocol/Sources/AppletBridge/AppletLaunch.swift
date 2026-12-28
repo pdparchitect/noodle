@@ -27,4 +27,38 @@ public enum AppletLaunch {
             withApplicationAt: applicationURL, configuration: configuration)
     }
 }
+
+/// Noodle Applet as its clients on this Mac reach it: started when it is not running.
+@MainActor public final class AppletProvider {
+    private let missing: String
+    private var launching: Task<Void, Error>?
+    /// `missing` is what a person is told when Noodle Applet is not on this Mac.
+    public init(missing: String) { self.missing = missing }
+
+    public func call(_ request: AppletRequest) async throws -> AppletResponse {
+        let socket = try AppletConnection.socketURL()
+        let team = try AppletConnection.signingTeam()
+        do { return try await AppletConnection.call(request, socket: socket, team: team) } catch let error as AppletError where error.unavailable {
+            if let launching {
+                try await launching.value
+            } else {
+                let task = Task { @MainActor [missing] in
+                    guard let url = AppletApplication.locate() else { throw AppletError(missing) }
+                    _ = try await AppletLaunch.openInBackground(at: url)
+                }
+                launching = task
+                defer { launching = nil }
+                try await task.value
+            }
+            for _ in 0..<40 {
+                do {
+                    return try await AppletConnection.call(request, socket: socket, team: team)
+                } catch let error as AppletError where error.unavailable {
+                    try await Task.sleep(for: .milliseconds(250))
+                }
+            }
+            throw AppletError("Noodle Applet did not become ready.")
+        }
+    }
+}
 #endif

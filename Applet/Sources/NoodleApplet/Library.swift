@@ -120,6 +120,8 @@ struct HubPerson: Hashable, Identifiable, Decodable {
   @Published var hidden: [String]
   /// Made or opened by Noodle Hub's bots; listed only under Hub, apart from this Mac's own.
   @Published var hub: [String]
+  /// Those with an app of their own in Applications.
+  @Published var installed: Set<String> = []
   /// Whose bot made each of Noodle Hub's noodlets, where the Hub names them.
   @Published private(set) var hubOwners: [String: HubPerson] = [:]
   private let defaults: UserDefaults
@@ -385,6 +387,8 @@ struct HubPerson: Hashable, Identifiable, Decodable {
         userInfo: [NSLocalizedDescriptionKey: "\(AppletFormat.title) link registry is unavailable."]) }
     return try links.id(for: package.url)
   }
+  /// Whether the noodlet is still somewhere on this Mac; one that cannot be told is taken to be.
+  func knows(_ id: UUID) -> Bool { links.map { $0.resolve(id) != nil } ?? true }
   func package(for id: UUID) throws -> NoodletPackage {
     guard let url = links?.resolve(id) else { throw NSError(domain: "NoodletRegistry", code: 2,
         userInfo: [NSLocalizedDescriptionKey: "This \(AppletFormat.noun) is no longer available."]) }

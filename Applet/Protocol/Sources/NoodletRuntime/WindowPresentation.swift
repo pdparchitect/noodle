@@ -1,22 +1,27 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+#if os(macOS)
 import AppKit
+import NoodletFormat
 import WebKit
-import AppletBridge
-import AppletCore
 
 /// Where the window of a noodlet the user is watching sits, so its next version takes its place.
-struct WindowPlace: Codable, Equatable {
-  var frame: CGRect
+public struct WindowPlace: Codable, Equatable {
+  public var frame: CGRect
   /// Whether the user was working in the noodlet, the only time its next version takes the keyboard.
-  var focused: Bool
-  var window: Int
+  public var focused: Bool
+  public var window: Int
+  public init(frame: CGRect, focused: Bool, window: Int) {
+    self.frame = frame
+    self.focused = focused
+    self.window = window
+  }
 }
 
-@MainActor enum WindowPresentation {
+@MainActor public enum WindowPresentation {
   /// Straight over the window it replaces, so nothing jumps or flashes.
-  static func present(_ window: NSWindow, in place: WindowPlace) {
+  public static func present(_ window: NSWindow, in place: WindowPlace) {
     window.setFrame(place.frame, display: true)
     if place.focused {
       window.makeKeyAndOrderFront(nil)
@@ -25,7 +30,7 @@ struct WindowPlace: Codable, Equatable {
       window.order(.above, relativeTo: place.window)
     }
   }
-  static func make(_ options: NoodletWindowOptions, size: CGSize) -> NSWindow {
+  public static func make(_ options: NoodletWindowOptions, size: CGSize) -> NSWindow {
     let frame = CGRect(origin: .zero, size: size)
     if options.type == .preview {
       let panel = PagePanel(contentRect: frame, styleMask: [.titled, .closable, .resizable, .utilityWindow, .hudWindow, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -44,11 +49,16 @@ struct WindowPlace: Codable, Equatable {
   }
   /// How far down a page drags its window without asking for it in CSS: where the title bar would
   /// be. The page does it, as only it knows its buttons there; a view above it would take their clicks.
-  static func dragStrip(_ options: NoodletWindowOptions) -> Int {
+  public static func dragStrip(_ options: NoodletWindowOptions) -> Int {
     options.titlebar == .hidden || (options.type == .preview && options.titlebar != .none) ? dragStripHeight : 0
   }
-  static let dragStripHeight = 30
-  static func apply(
+  public static let dragStripHeight = 30
+  /// Tells the page how far down it drags its window.
+  public static func addDragStrip(_ options: NoodletWindowOptions, to configuration: WKWebViewConfiguration) {
+    configuration.userContentController.addUserScript(WKUserScript(
+      source: "window.__noodletDragStrip = \(dragStrip(options));", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+  }
+  public static func apply(
     _ options: NoodletWindowOptions, to window: NSWindow, content: NSView,
     size: CGSize, key: String, remember: Bool
   ) {
@@ -109,8 +119,24 @@ struct WindowPlace: Codable, Equatable {
 }
 
 extension WindowPresentation {
+  /// Takes the window off screen while its noodlet runs on. Full screen has to end first, or its empty space stays.
+  public static func putAway(_ window: NSWindow, then done: @escaping @MainActor () -> Void = {}) {
+    guard window.styleMask.contains(.fullScreen) else {
+      window.orderOut(nil)
+      return done()
+    }
+    var observer: NSObjectProtocol?
+    observer = NotificationCenter.default.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { _ in
+      MainActor.assumeIsolated {
+        observer.map(NotificationCenter.default.removeObserver)
+        window.orderOut(nil)
+        done()
+      }
+    }
+    window.toggleFullScreen(nil)
+  }
   /// What a noodlet's own window buttons do. False while the window is out of sight.
-  static func perform(_ action: String, on window: NSWindow) throws -> Bool {
+  public static func perform(_ action: String, on window: NSWindow) throws -> Bool {
     guard ["close", "minimize", "zoom", "toggleFullScreen"].contains(action) else {
       throw AppletError("Unknown window action.")
     }
@@ -122,6 +148,42 @@ extension WindowPresentation {
     default: window.toggleFullScreen(nil)
     }
     return true
+  }
+}
+
+/// What a page asks of the window it is in: to drag it, and to act as its buttons.
+@MainActor public final class NoodletWindowActions {
+  private let window: NSWindow
+  private var press: NSEvent?
+  private var monitor: Any?
+
+  public init(_ window: NSWindow) {
+    self.window = window
+    monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+      if event.window === self?.window { self?.press = event }
+      return event
+    }
+  }
+
+  public func stop() {
+    if let monitor { NSEvent.removeMonitor(monitor) }
+    monitor = nil
+    press = nil
+  }
+
+  public func perform(_ operation: String, body: [String: Any]) throws -> Any {
+    switch operation {
+    case "dragWindow":
+      guard window.isVisible, let press, press.window === window,
+        ProcessInfo.processInfo.systemUptime - press.timestamp < 1 else {
+        throw AppletError("Window dragging requires a current user mouse-down inside this \(AppletFormat.noun).")
+      }
+      self.press = nil
+      window.performDrag(with: press)
+      return true
+    case "window": return try WindowPresentation.perform(body["action"] as? String ?? "", on: window)
+    default: throw NoodletPage.unknownOperation
+    }
   }
 }
 
@@ -208,3 +270,4 @@ extension WindowPresentation {
     return image
   }
 }
+#endif

@@ -14,6 +14,8 @@ let package = Package(
     products: [
         .executable(name: "NoodleApplet", targets: ["NoodleApplet"]),
         .executable(name: "NoodletPreview", targets: ["NoodletPreview"]),
+        .executable(name: "NoodletApp", targets: ["NoodletApp"]),
+        .executable(name: "NoodletAppMaker", targets: ["NoodletAppMaker"]),
         .library(name: "AppletCore", targets: ["AppletCore"]),
     ],
     dependencies: [
@@ -41,6 +43,11 @@ let package = Package(
                 .product(name: "ProductIdentity", package: "Product"),
             ],
             resources: [.copy("Resources")], swiftSettings: appSettings),
+        // One noodlet as an app of its own, which a person makes in Applet.
+        .executableTarget(name: "NoodletApp", dependencies: [.product(name: "AppletBridge", package: "Protocol"),
+                                                             .product(name: "NoodletRuntime", package: "Protocol")]),
+        // Makes those apps, outside Applet's sandbox.
+        .executableTarget(name: "NoodletAppMaker", dependencies: ["AppletCore", .product(name: "AppletBridge", package: "Protocol")]),
         .executableTarget(name: "NoodletPreview", dependencies: ["AppletCore", .product(name: "AppletBridge", package: "Protocol")], swiftSettings: [.unsafeFlags(["-application-extension"])], linkerSettings: [.unsafeFlags(["-Xlinker", "-e", "-Xlinker", "_NSExtensionMain"])]),
         .testTarget(
             name: "AppletCoreTests",

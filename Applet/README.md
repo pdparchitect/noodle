@@ -44,6 +44,19 @@ action to give a noodlet a keyboard shortcut or open it with Siri.
 
 Noodlets you hide are left out, and so are those made by Noodle Hub's bots.
 
+### Make a noodlet an app
+
+Right-click a noodlet, such as a player or a game, and choose **Add to Applications**. It gets
+its own app in the Applications folder of your home folder, with its own name, icon and place
+in the Dock. The app follows the noodlet when your bot changes it, and saves to the same data.
+It needs Noodle Applet installed.
+
+macOS asks for each app's own permissions, such as the camera, and may ask again after
+an update to Noodle Applet.
+
+**Remove from Applications** moves the app to the Trash and keeps the noodlet and its data.
+Deleting the noodlet removes its app too.
+
 ## Play on a TV
 
 A noodlet can play full screen on another display, such as an Apple TV or a
@@ -64,6 +77,10 @@ Some noodlets, such as players and games, have a mini window that floats over yo
 other apps. With the noodlet in front, choose **Window → Mini Player**. It carries on
 where it was, and you can still click it and type in it. Drag it by its top edge.
 Point at it to show **Close** and **Expand**, which brings back the full window.
+
+Some, such as music players and timers, keep running when you close their window. Open
+the noodlet again to bring the window back, or click its icon in the Dock if it has its own app.
+To end it, right-click it in the library and choose **Stop**, or quit its app.
 
 ## What bots can do
 

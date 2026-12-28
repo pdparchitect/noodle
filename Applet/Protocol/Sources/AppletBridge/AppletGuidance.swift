@@ -321,6 +321,16 @@ public enum AppletGuidance {
         there through a muted video whose srcObject is canvas.captureStream(). It takes no
         clicks or keys, so a game to be played needs a mini window. Do not resize, move or
         hide the video until "enterpictureinpicture".
+        Closing the window ends the noodlet, right for games and small tools. For one still
+        useful without its window, such as music, a timer or a download, add "close":"hide" to
+        window: closing only puts the window away and the noodlet runs on, heard, until the
+        person opens it again, or stops it in Applet or quits its own app. The page gets a
+        "hiddenchange" event on window with detail.hidden. A video player pauses then, unless
+        its picture in picture is open; music carries on. Do not pause on visibilitychange,
+        which also fires when other windows cover this one. Animation frames stop while hidden,
+        so keep time with Date, not by counting frames or timers. Save work as it changes.
+        This applies in Applet's windows and in a noodlet's own app, on a Mac.
+
         Finder Quick Look renders the noodlet with temporary preview data. Open the noodlet
         for full interaction.
 

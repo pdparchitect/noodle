@@ -46,6 +46,16 @@ let trimSparkle: TargetScript = .post(script: """
        "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Sparkle-LICENSE.txt"
     """, name: "Trim Sparkle", basedOnDependencyAnalysis: false)
 
+/// The blank app a noodlet's own app is made from. It is built unsigned and signed here, where it ships.
+let embedNoodletApp: TargetScript = .post(script: """
+    set -euo pipefail
+    helpers="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
+    rm -rf "$helpers"
+    mkdir -p "$helpers"
+    ditto "$BUILT_PRODUCTS_DIR/NoodletApp.app" "$helpers/NoodletApp.app"
+    codesign --force --options runtime "$APPLET_CODESIGN_TIMESTAMP" --sign "$EXPANDED_CODE_SIGN_IDENTITY" "$helpers/NoodletApp.app"
+    """, name: "Embed Noodlet App", basedOnDependencyAnalysis: false)
+
 let project = Project(
     name: "NoodleApplet",
     packages: [
@@ -111,7 +121,7 @@ let project = Project(
                 "Support/AppSymbol.svg",
             ],
             entitlements: .file(path: "Support/Applet.entitlements"),
-            scripts: [renameExamples, trimSparkle],
+            scripts: [renameExamples, embedNoodletApp, trimSparkle],
             dependencies: [
                 .package(product: "AppletCore"),
                 .package(product: "AppletBridge"),
@@ -122,6 +132,8 @@ let project = Project(
                 .package(product: "Sparkle"),
                 .package(product: "ProductIdentity"),
                 .target(name: "NoodletPreview"),
+                .target(name: "NoodletAppMaker"),
+                .target(name: "NoodletApp"),
             ],
             settings: .settings(
                 base: signing.merging([
@@ -159,6 +171,38 @@ let project = Project(
                 "PRODUCT_BUNDLE_IDENTIFIER": "$(APPLET_APP_BUNDLE_ID).preview",
                 "PRODUCT_NAME": "NoodletPreview",
             ]) { $1 })
+        ),
+        // Makes noodlets' own apps. It accepts Applet alone, and Applet accepts it alone.
+        .target(
+            name: "NoodletAppMaker",
+            destinations: .macOS,
+            product: .xpc,
+            bundleId: "com.pdparchitect.noodle.applet.app-maker",
+            deploymentTargets: .macOS("15.0"),
+            infoPlist: .file(path: "Support/AppMaker-Info.plist"),
+            sources: ["Sources/NoodletAppMaker/**"],
+            dependencies: [.package(product: "AppletCore"), .package(product: "AppletBridge")],
+            settings: .settings(base: signing.merging([
+                "PRODUCT_BUNDLE_IDENTIFIER": "$(APPLET_APP_BUNDLE_ID).app-maker",
+                "PRODUCT_NAME": "NoodletAppMaker",
+            ]) { $1 })
+        ),
+        .target(
+            name: "NoodletApp",
+            destinations: .macOS,
+            product: .app,
+            bundleId: "com.pdparchitect.noodle.applet.noodlet",
+            deploymentTargets: .macOS("15.0"),
+            infoPlist: .file(path: "Support/NoodletApp-Info.plist"),
+            sources: ["Sources/NoodletApp/**"],
+            dependencies: [.package(product: "AppletBridge"), .package(product: "NoodletRuntime")],
+            settings: .settings(base: [
+                "PRODUCT_BUNDLE_IDENTIFIER": "$(APPLET_APP_BUNDLE_ID).noodlet",
+                "PRODUCT_NAME": "NoodletApp",
+                "CODE_SIGNING_ALLOWED": "NO",
+                // Signing covers only the executable; a separate debug dylib would not load.
+                "ENABLE_DEBUG_DYLIB": "NO",
+            ])
         ),
     ]
 )

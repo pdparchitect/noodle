@@ -16,7 +16,8 @@ import ProductIdentity
     @ObservationIgnored private var agents: [UUID] = []
     @ObservationIgnored private var installed = false
     @ObservationIgnored private var monitor: Task<Void, Never>?
-    @ObservationIgnored private var launching: Task<Void, Error>?
+    @ObservationIgnored private let provider = AppletProvider(
+        missing: "Install \(AppletBuildIdentity.current.appName) to run noodlets. See \(ProductIdentity.current.name) Settings → Companion Apps.")
     @ObservationIgnored private let isInstalled: @Sendable () -> Bool
     @ObservationIgnored private let connection:
         (@Sendable (AppletRequest) async throws -> AppletResponse)?
@@ -133,42 +134,7 @@ import ProductIdentity
     }
     private func call(_ request: AppletRequest) async throws -> AppletResponse {
         if let connection { return try await connection(request) }
-        let socket = try AppletConnection.socketURL()
-        let team = try AppletConnection.signingTeam()
-        do { return try await AppletConnection.call(request, socket: socket, team: team) } catch let
-            error as AppletError where error.unavailable
-        {
-            if let launching {
-                try await launching.value
-            } else {
-                let task = Task { @MainActor in
-                    guard
-                        let url = AppletApplication.locate()
-                    else {
-                        throw AppletError(
-                            "Install \(AppletBuildIdentity.current.appName) to run noodlets. See \(ProductIdentity.current.name) Settings → Companion Apps."
-                        )
-                    }
-                    try await AppletLaunch.openInBackground(at: url)
-                }
-                launching = task
-                do {
-                    try await task.value
-                    launching = nil
-                } catch {
-                    launching = nil
-                    throw error
-                }
-            }
-            for _ in 0..<40 {
-                do {
-                    return try await AppletConnection.call(request, socket: socket, team: team)
-                } catch let error as AppletError where error.unavailable {
-                    try await Task.sleep(for: .milliseconds(250))
-                }
-            }
-            throw AppletError("Noodle Applet did not become ready.")
-        }
+        return try await provider.call(request)
     }
     deinit { monitor?.cancel() }
 }

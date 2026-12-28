@@ -1,10 +1,11 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+import AppletBridge
 import Foundation
 
 /// Headless signed fixture. Uses only temporary sockets, never a real app group,
-/// user library, Launch Services, or UI. Compile alongside AppletBridge sources.
+/// user library, Launch Services, or UI. Built by scripts/test-connection-isolation.py.
 @main struct ConnectionIsolation {
     static func main() async {
         do {
@@ -17,7 +18,9 @@ import Foundation
             if args[1] == "server" {
                 // "hold" keeps every request busy for a while, as Applet's library scan does.
                 let hold = args.count > 4 && args[4] == "hold"
-                let server = try AppletConnectionServer(socket: socket, team: team) { _, identity in
+                // Any other argument is the fingerprint of a noodlet's own app this server made.
+                let apps = args.count > 4 && !hold ? [args[4]: UUID(uuidString: args[5])!] : [:]
+                let server = try AppletConnectionServer(socket: socket, team: team, apps: { apps }) { _, identity in
                     if hold { try? await Task.sleep(for: .milliseconds(300)) }
                     var response = AppletResponse(); response.text = identity; return response
                 }

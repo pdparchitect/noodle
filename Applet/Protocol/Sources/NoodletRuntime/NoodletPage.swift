@@ -201,6 +201,23 @@ public typealias NoodletColor = UIColor
         }
     }
 
+    #if os(macOS)
+    /// Lets what is behind the window show through the page, for a window that asks for it. False
+    /// when this WebKit cannot.
+    public func seeThrough() -> Bool {
+        web.underPageBackgroundColor = .clear
+        opaque = false
+        // macOS WebKit still exposes page-background drawing through this guarded
+        // SPI; underPageBackgroundColor alone only changes overscroll regions.
+        return web.responds(to: NSSelectorFromString("_setDrawsBackground:"))
+    }
+    /// Tells the page its person closed the window while it runs on, or opened it again. Unlike
+    /// the page's own visibility, a window that is only covered or on another space does not count.
+    public func tellHidden(_ hidden: Bool) {
+        Task { _ = try? await evaluate("window.dispatchEvent(new CustomEvent('hiddenchange', {detail: {hidden: \(hidden)}}))") }
+    }
+    #endif
+
     public func stop() {
         guard !stopped else { return }
         stopped = true

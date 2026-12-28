@@ -426,33 +426,24 @@ struct NoodletDeviceScreen: View {
             for try await root in roots { first = root; break }
             playPrevious = nil
             guard let root = first else { throw CancellationError() }
-            // The files it came with say how it runs; the Hub's copy of the manifest only chose where.
-            let manifest = try JSONDecoder().decode(NoodletManifest.self, from: Data(contentsOf: root.appendingPathComponent("noodlet.json")))
-            try manifest.validate()
-            // What it declares is asked once on this phone, and kept until taken back in Settings.
-            let grants = NoodletGrants()
-            if grants.needsAsking(manifest, id: noodlet.noodletID) {
-                guard await withCheckedContinuation({ asking = (manifest, $0) }) else { return failure = NoodletGrants.refusal(manifest) }
-                grants.allow(manifest, id: noodlet.noodletID)
-            }
             let store = RemoteNoodletStore(send: { try await session.call(id: $0, offset: $1, total: $2, data: $3) },
                                            renew: { try await session.renew(after: $0) })
-            let page = NoodletPage(root: root, manifest: manifest, store: store, dataStore: .nonPersistent(),
-                                   features: NoodletDeviceHost.features,
-                                   localNetwork: manifest.permissions?.contains("local-network") == true, log: { Self.log.notice("\($0, privacy: .public): \($1, privacy: .private)") }) {
-                Self.configure($0, for: manifest) { readsControllers = true }
-            }
-            page.declaredCapture = .grant
+            // What it declares is asked once on this phone, and kept until taken back in Settings.
+            let (page, host) = try await NoodletDeviceHost.page(
+                noodlet.noodletID, from: root, store: store,
+                log: { Self.log.notice("\($0, privacy: .public): \($1, privacy: .private)") },
+                configure: { configuration, manifest in Self.configure(configuration, for: manifest) { readsControllers = true } }
+            ) { manifest in await withCheckedContinuation { asking = (manifest, $0) } }
+            self.host = host
             #if DEBUG
             // Safari's Web Inspector on the Mac reaches a development build's noodlets, to profile them.
             page.web.isInspectable = true
             #endif
-            host = NoodletDeviceHost(page)
             page.failed = { failure = $0; self.page = nil }
             self.page = page
             NoodletSound.start()
             // A noodlet with no keys still gets the View button's menu; its other buttons stay its own.
-            hardware.attach(manifest.controls ?? Gamepad(), onKey: { if !readsControllers { press($0) } })
+            hardware.attach(page.manifest.controls ?? Gamepad(), onKey: { if !readsControllers { press($0) } })
             try await page.load()
             // WebKit gives the Gamepad API controllers only while its view is the first responder.
             page.web.becomeFirstResponder()

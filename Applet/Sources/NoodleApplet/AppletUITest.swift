@@ -4,6 +4,7 @@
 import AppKit
 import AppletBridge
 import AppletCore
+import NoodletRuntime
 
 @MainActor enum AppletUITest {
     /// Run in a signed bundle with --noodle-background --background-launch-ui-test.

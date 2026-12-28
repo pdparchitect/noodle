@@ -217,6 +217,7 @@ import NoodletRuntime
     do {
       server = try AppletConnectionServer(
         socket: AppletConnection.socketURL(), team: AppletConnection.signingTeam(),
+        apps: { [root = library.root] in NoodletApps.made(in: root) },
         handler: { [weak self] request, identity in
           await self?.handle(request, identity: identity)
             ?? AppletResponse(error: "Noodle Applet is shutting down.")
@@ -228,6 +229,19 @@ import NoodletRuntime
     } catch { self.error = error.localizedDescription }
   }
   func handle(_ input: AppletRequest, identity: String, surface socket: SurfaceSocket? = nil) async -> AppletResponse {
+    // Only a Mac has noodlets' own apps, so a server's dispatcher has no such caller.
+    if !embedded, let noodlet = AppletBuildIdentity.current.noodlet(ofApp: identity) {
+      // A noodlet's own app runs its page from its files, and keeps its data here; whatever else
+      // it asks for, or whichever noodlet it names, it gets only that.
+      guard [.archive, .artifact, .store].contains(input.operation) else {
+        return AppletResponse(error: "This app only reaches its own \(AppletFormat.noun).", errorCode: "app-only-its-noodlet")
+      }
+      var request = input
+      request.noodletID = input.operation == .artifact ? nil : noodlet
+      request.path = nil
+      request.owner = identity
+      return await perform(request, caller: identity)
+    }
     guard !embedded, AppletBuildIdentity.current.clientIDs.contains(identity) else {
       var response = AppletResponse(error: "The caller belongs to a different Applet environment.")
       response.errorCode = "environment-mismatch"
@@ -263,7 +277,7 @@ import NoodletRuntime
       if let id = request.noodletID {
         let package = try library.package(for: id)
         named = package
-        guard owner == "local" || belongs(package, owner: owner) else {
+        guard owner == "local" || belongs(package, owner: owner) || AppletBuildIdentity.current.noodlet(ofApp: owner) == id else {
           throw AppletError("This \(AppletFormat.noun) is unavailable to this caller.", code: "session-unavailable")
         }
         if let sessionID = request.sessionID {

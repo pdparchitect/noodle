@@ -39,7 +39,7 @@ extension AppletLibrary {
 
   /// Lists the noodlets now, and again whenever the library changes.
   func start() {
-    watching = Publishers.CombineLatest3(library.$entries, library.$hidden, library.$hub)
+    watching = Publishers.CombineLatest4(library.$entries, library.$hidden, library.$hub, library.$installed)
       .debounce(for: .seconds(1), scheduler: DispatchQueue.main)
       .sink { [weak self] _ in Task { await self?.sync() } }
   }
@@ -56,7 +56,9 @@ extension AppletLibrary {
   }
 
   private func update() async {
-    let current = Dictionary(library.discoverable.compactMap { entry in
+    // One with an app of its own is found as that app.
+    let listing = library.discoverable.filter { !library.installed.contains($0.id) }
+    let current = Dictionary(listing.compactMap { entry in
       (try? library.linkID(for: entry.package)).map { ($0.uuidString, entry) }
     }, uniquingKeysWith: { $1 })
     let changed = current.filter { written[$0.key] != $0.value }

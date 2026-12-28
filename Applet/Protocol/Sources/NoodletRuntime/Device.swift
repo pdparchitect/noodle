@@ -117,7 +117,38 @@ import WebKit
 /// What a device showing a noodlet kept elsewhere adds to its page: file dialogs, and nothing of
 /// a window it does not have.
 @MainActor public final class NoodletDeviceHost: NoodletPageHost {
-    public static let features = ["files"]
+    public nonisolated static let features = ["files"]
+
+    /// Readies the page of the noodlet `id`, kept elsewhere, from the files that came. What it
+    /// declares is asked once with `ask`, as Noodle Applet asks for its own; a refusal throws why.
+    /// The files say how it runs, whatever was said of them before they came.
+    public static func page(_ id: UUID, from root: URL, store: any NoodletStore, dataStore: WKWebsiteDataStore = .nonPersistent(),
+                            features: [String] = features, grants: NoodletGrants = NoodletGrants(), log: @escaping (String, String) -> Void,
+                            configure: (WKWebViewConfiguration, NoodletManifest) -> Void = { _, _ in },
+                            ask: (NoodletManifest) async -> Bool) async throws -> (page: NoodletPage, host: NoodletDeviceHost) {
+        let manifest = try JSONDecoder().decode(NoodletManifest.self, from: Data(contentsOf: root.appendingPathComponent("noodlet.json")))
+        try manifest.validate()
+        if grants.needsAsking(manifest, id: id) {
+            guard await ask(manifest) else { throw AppletError(NoodletGrants.refusal(manifest)) }
+            grants.allow(manifest, id: id)
+        }
+        let page = NoodletPage(root: root, manifest: manifest, store: store, dataStore: dataStore, features: features,
+                               localNetwork: manifest.permissions?.contains("local-network") == true, log: log) { configure($0, manifest) }
+        page.declaredCapture = .grant
+        return (page, NoodletDeviceHost(page))
+    }
+
+    #if os(macOS)
+    /// Asks the person at this Mac.
+    public static func ask(_ manifest: NoodletManifest) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = NoodletGrants.question(manifest)
+        alert.addButton(withTitle: "Allow")
+        alert.addButton(withTitle: "Don’t Allow")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+    #endif
+
     private weak var page: NoodletPage?
     /// What was typed so far, played into the page one after another.
     private var typing: Task<Void, Never>?

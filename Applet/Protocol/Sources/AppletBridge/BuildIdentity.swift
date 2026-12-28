@@ -17,6 +17,13 @@ public enum AppletBuildIdentity: String, CaseIterable, Sendable {
     /// a bot's request on for that bot, and acts for its own person when it names no bot.
     public var hubID: String { "com.pdparchitect.noodle.hub" + suffix }
     public var clientIDs: [String] { [noodleID, hubID] }
+    /// The app a person made of one noodlet, which is named for it.
+    public func appID(for noodlet: UUID) -> String { appPrefix + noodlet.uuidString.lowercased() }
+    /// The noodlet an app is named for. A name proves nothing: the connection knows the app by its fingerprint.
+    public func noodlet(ofApp identifier: String) -> UUID? {
+        identifier.hasPrefix(appPrefix) ? UUID(uuidString: String(identifier.dropFirst(appPrefix.count))) : nil
+    }
+    private var appPrefix: String { providerID + ".noodlet." }
     public var groupSuffix: String { "com.pdparchitect.noodle.applets" + suffix }
     public var appName: String {
         if AppletFormat.embeddedScheme != nil {
@@ -27,10 +34,16 @@ public enum AppletBuildIdentity: String, CaseIterable, Sendable {
     public var fileExtension: String { self == .development ? "noodlet-dev" : AppletFormat.packageExtension ?? "noodlet" }
     public var urlScheme: String { self == .development ? fileExtension : AppletFormat.embeddedScheme ?? fileExtension }
     public var contentType: String { "com.pdparchitect.noodle." + fileExtension }
+    /// Noodle Applet's helper that makes those apps.
+    public var appMakerID: String { providerID + ".app-maker" }
+    /// What the code signature of a program of this suite satisfies, and no other program's does.
+    public static func requirement(for identifier: String, team: String) -> String {
+        "anchor apple generic and identifier \"\(identifier)\" and certificate leaf[subject.OU] = \"\(team)\""
+    }
     private var suffix: String { self == .development ? ".local" : "" }
 
     public static func identify(_ identifier: String?) -> Self? {
-        allCases.first { [$0.providerID, $0.noodleID, $0.previewID, $0.hubID].contains(identifier ?? "") }
+        allCases.first { [$0.providerID, $0.noodleID, $0.previewID, $0.hubID, $0.appMakerID].contains(identifier ?? "") || $0.noodlet(ofApp: identifier ?? "") != nil }
     }
     public static func document(_ url: URL) -> Self? {
         guard url.isFileURL else { return nil }

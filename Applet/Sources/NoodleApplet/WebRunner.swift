@@ -29,11 +29,10 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
   }
   var closed: (() -> Void)?
   private var stopped = false
-  private var dragMonitor: Any?
+  private let actions: NoodletWindowActions
   private var keyMonitor: Any?
   /// Takes a key press in the window that asks Noodle to annotate it, if it is one.
   var annotate: ((NSEvent) -> Bool)?
-  private var dragEvent: NSEvent?
   private(set) var rendering: AppletRenderingState?
   /// A noodlet the user cannot see must not be heard either.
   private(set) var muted = false
@@ -69,14 +68,13 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
       configuration.userContentController.addUserScript(WKUserScript(
         source: "(() => { const synthetic = \(testClock);\n\(animation)\n})();",
         injectionTime: .atDocumentStart, forMainFrameOnly: true))
-      configuration.userContentController.addUserScript(WKUserScript(
-        source: "window.__noodletDragStrip = \(WindowPresentation.dragStrip(package.manifest.window ?? NoodletWindowOptions()));",
-        injectionTime: .atDocumentStart, forMainFrameOnly: true))
+      WindowPresentation.addDragStrip(package.manifest.window ?? NoodletWindowOptions(), to: configuration)
     }
     // The person agreed to the manifest's permissions before this page loaded.
     page.declaredCapture = .grant
     let options = package.manifest.window ?? NoodletWindowOptions()
     window = WindowPresentation.make(options, size: size)
+    actions = NoodletWindowActions(window)
     cast = NoodletCast(window)
     mini = NoodletMini(window, options: options, key: package.key, remember: rememberFrame)
     super.init()
@@ -88,14 +86,8 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
     window.title = package.manifest.title
     window.isReleasedWhenClosed = false
     window.delegate = self
-    if options.background != .opaque {
-      web.underPageBackgroundColor = .clear
-      page.opaque = false
-      // macOS WebKit still exposes page-background drawing through this guarded
-      // SPI; underPageBackgroundColor alone only changes overscroll regions.
-      if !web.responds(to: NSSelectorFromString("_setDrawsBackground:")) {
-        log.append("window", "This WebKit build does not support transparent page backgrounds.")
-      }
+    if options.background != .opaque, !page.seeThrough() {
+      log.append("window", "This WebKit build does not support transparent page backgrounds.")
     }
     WindowPresentation.apply(
       options, to: window, content: web, size: size, key: package.key, remember: rememberFrame)
@@ -105,10 +97,6 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
     NSLayoutConstraint.activate([
       notice.topAnchor.constraint(equalTo: web.topAnchor), notice.trailingAnchor.constraint(equalTo: web.trailingAnchor),
     ])
-    dragMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
-      if event.window === self?.window { self?.dragEvent = event }
-      return event
-    }
     keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
       guard let self, event.window === self.window, !event.isARepeat, self.annotate?(event) == true else { return event }
       return nil
@@ -160,6 +148,10 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
     if foreground, let place { WindowPresentation.present(window, in: place) }
   }
   func show() {
+    if putAway {
+      putAway = false
+      page.tellHidden(false)
+    }
     restoreSeen()
     setMuted(false)
     window.makeKeyAndOrderFront(nil)
@@ -281,11 +273,9 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
     stopped = true
     stirring?.cancel()
     stirring = nil
-    if let dragMonitor { NSEvent.removeMonitor(dragMonitor) }
-    dragMonitor = nil
+    actions.stop()
     if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
     keyMonitor = nil
-    dragEvent = nil
     gamepad.detach()
     mini.rememberPlace()
     // Whatever still holds the view, the page's sound and scripts end with the noodlet.
@@ -293,6 +283,19 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
     page.stop()
     window.close()
     window.contentView = nil
+  }
+  /// The person closed the window of a noodlet that runs on without it.
+  private var putAway = false
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    guard package.manifest.window?.close == .hide else { return true }
+    putAway = true
+    page.tellHidden(true)
+    WindowPresentation.putAway(window) { [weak self] in
+      guard let self, self.putAway, !self.stopped else { return }
+      self.leaveMini()
+      if self.watched || self.recorded { self.presentUnseen() }
+    }
+    return false
   }
   func windowWillClose(_ notification: Notification) { if !stopped { closed?() } }
   var castChanged: (() -> Void)? {
@@ -333,14 +336,6 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
       let data = try JSONSerialization.data(withJSONObject: body["state"] ?? [:])
       rendering = try JSONDecoder().decode(AppletRenderingState.self, from: data)
       return true
-    case "dragWindow":
-      guard window.isVisible, let event = dragEvent, event.window === window,
-        ProcessInfo.processInfo.systemUptime - event.timestamp < 1 else {
-        throw AppletError("Window dragging requires a current user mouse-down inside this \(AppletFormat.noun).")
-      }
-      dragEvent = nil
-      window.performDrag(with: event)
-      return true
     case "window":
       let action = body["action"] as? String ?? ""
       if ["mini", "expand"].contains(action) {
@@ -349,14 +344,14 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
         return action == "mini" ? mini.shrink() : mini.expand()
       }
       if ["zoom", "toggleFullScreen"].contains(action) { leaveMini() }
-      return try WindowPresentation.perform(action, on: window)
+      return try actions.perform(operation, body: body)
     case "sound":
       guard let sink = soundSink else { return false }
       guard let samples = AppletRecording.samples(body["pcm"]), let at = body["at"] as? Double
       else { throw AppletError("Sound must be base64 16-bit stereo within 2 MiB.") }
       sink(samples, at)
       return true
-    default: throw NoodletPage.unknownOperation
+    default: return try actions.perform(operation, body: body)
     }
   }
   func evaluate(_ source: String) async throws -> String { try await page.evaluate(source) }
