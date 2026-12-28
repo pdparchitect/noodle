@@ -116,7 +116,7 @@ jobs:
         env:
           NOODLE_SERVER_APPLET_WEBKIT: ${{ github.workspace }}/.build/server-applet-webkit-prebuilt
         run: |
-          apt-get install -y --no-install-recommends pkg-config patchelf libglib2.0-dev libsoup-3.0-dev
+          apt-get install -y --no-install-recommends pkg-config patchelf libglib2.0-dev libsoup-3.0-dev libopus-dev
           bash scripts/package-server-applet-release.sh
 
       - uses: actions/upload-artifact@v6

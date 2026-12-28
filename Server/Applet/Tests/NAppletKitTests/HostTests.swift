@@ -165,4 +165,63 @@ import XCTest
             XCTAssertEqual($0.localizedDescription, "nappletd.yaml: openh264: expected true or false.")
         }
     }
+
+    /// A bot records its noodlet, picture and sound, and reads the MP4 back over the socket, as noodled does.
+    func testABotRecordsItsNoodletWithItsSound() async throws {
+        guard let path = ProcessInfo.processInfo.environment["OPENH264"] else {
+            throw XCTSkip("Set OPENH264 to Cisco's libopenh264 \(OpenH264.version) to encode.")
+        }
+        let codec = OpenH264(data: root, allowed: true, download: nil, service: "nappletd")
+        try codec.load(URL(fileURLWithPath: path))
+        let host = try NAppletHost(data: root.appendingPathComponent("data"), engine: WPEEngine.forTests, openH264: codec)
+        defer { host.shutdown() }
+        let source = root.appendingPathComponent("noodled/Agents/\(bot)/workspace/Tone.noodlet")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        try Data(#"{"version":1,"title":"Tone","runtime":"html","entry":"index.html"}"#.utf8).write(to: source.appendingPathComponent("noodlet.json"))
+        try Data("""
+        <body style="margin:0"><canvas id=c width=320 height=200></canvas><script>
+        const context = new AudioContext(), tone = context.createOscillator();
+        tone.connect(context.destination); tone.start();
+        const draw = time => { const g = c.getContext('2d'); g.fillStyle = `hsl(${time / 5 % 360} 80% 50%)`; g.fillRect(0, 0, 320, 200); requestAnimationFrame(draw); };
+        requestAnimationFrame(draw);
+        </script></body>
+        """.utf8).write(to: source.appendingPathComponent("index.html"))
+        let archive = root.appendingPathComponent("Tone.archive")
+        try NoodletArchive.write(try NoodletPackage(url: source).names(), from: source.resolvingSymlinksInPath(), to: archive)
+        var open = AppletRequest(.open)
+        open.path = source.path
+        open.owner = bot
+        open.mode = "headless"
+        let opened = await host.respond(open, caller: NAppletHost.hub, file: try FileHandle(forReadingFrom: archive))
+        XCTAssertNil(opened.error)
+
+        var start = AppletRequest(.recordStart, sessionID: opened.sessionID)
+        start.owner = bot
+        start.duration = 1
+        let started = await host.respond(start, caller: NAppletHost.hub, file: nil)
+        XCTAssertNil(started.error)
+        try await Task.sleep(for: .milliseconds(1200))
+        var stop = AppletRequest(.recordStop, sessionID: opened.sessionID)
+        stop.owner = bot
+        let stopped = await host.respond(stop, caller: NAppletHost.hub, file: nil)
+        XCTAssertNil(stopped.error)
+        XCTAssertEqual(stopped.mediaType, "video/mp4")
+
+        var movie = Data(), offset = 0, done = false
+        while !done {
+            var read = AppletRequest(.artifact)
+            read.owner = bot
+            read.artifactID = stopped.artifactID
+            read.offset = offset
+            let part = await host.respond(read, caller: NAppletHost.hub, file: nil)
+            XCTAssertNil(part.error)
+            movie += part.data ?? Data()
+            offset = part.offset ?? offset
+            done = part.done ?? true
+        }
+        XCTAssertEqual(String(decoding: movie[4..<8], as: UTF8.self), "ftyp")
+        XCTAssertNotNil(movie.range(of: Data("avc1".utf8)), "With its picture")
+        XCTAssertNotNil(movie.range(of: Data("Opus".utf8)), "And the tone it played")
+    }
 }
+

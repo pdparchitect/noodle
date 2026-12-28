@@ -142,6 +142,13 @@ public struct NoodletFilm {
     public var begin: @MainActor (Int32) async -> Bool
     public var advance: @MainActor () async throws -> Void
     public var end: @MainActor () async -> Void
+
+    public init(begin: @escaping @MainActor (Int32) async -> Bool, advance: @escaping @MainActor () async throws -> Void,
+                end: @escaping @MainActor () async -> Void) {
+        self.begin = begin
+        self.advance = advance
+        self.end = end
+    }
 }
 
 /// A recording of a session as a host writes it, as an MP4 with the page's sound.

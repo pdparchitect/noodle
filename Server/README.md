@@ -642,10 +642,11 @@ applets:
   socket: /run/nappletd/nappletd.sock
 ```
 
-When someone watches a noodlet live, nappletd shows it with OpenH264 Video Codec provided by Cisco
-Systems, Inc., which it downloads from Cisco the first time, as Noodle Server Computer does. To keep
-it from downloading or using the codec, set this in `/etc/nappletd/nappletd.yaml`; noodlets then
-show no live view, and bots use them as before:
+When someone watches a noodlet live, or a bot records one, nappletd uses OpenH264 Video Codec
+provided by Cisco Systems, Inc., which it downloads from Cisco the first time, as Noodle Server
+Computer does. To keep it from downloading or using the codec, set this in
+`/etc/nappletd/nappletd.yaml`; noodlets then show no live view and can't be recorded, and bots use
+them otherwise as before:
 
 ```
 openh264: false

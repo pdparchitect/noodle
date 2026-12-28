@@ -59,4 +59,5 @@ Live views are encoded with OpenH264 Video Codec provided by Cisco Systems, Inc.
     ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
     POSSIBILITY OF SUCH DAMAGE.
 
-It links to libjpeg-turbo (https://libjpeg-turbo.org, IJG and BSD 3-Clause) for still pictures.
+It links to libjpeg-turbo (https://libjpeg-turbo.org, IJG and BSD 3-Clause) for still pictures, and to Opus
+(https://opus-codec.org, BSD 3-Clause) for the sound of recordings.

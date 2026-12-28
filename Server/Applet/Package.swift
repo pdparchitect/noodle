@@ -29,6 +29,7 @@ let package = Package(
             .product(name: "NoodletWeb", package: "Protocol"),
             .product(name: "TrustedFiles", package: "TrustedFiles"),
             .product(name: "SurfaceEncoding", package: "SurfaceEncoding"),
+            .product(name: "SurfaceRecording", package: "SurfaceEncoding"),
             .product(name: "Yams", package: "Yams"),
         ]),
         .executableTarget(name: "nappletd", dependencies: ["NAppletKit", .product(name: "SurfaceEncoding", package: "SurfaceEncoding")]),

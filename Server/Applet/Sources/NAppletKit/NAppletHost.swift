@@ -4,6 +4,7 @@
 import AppletService
 import Foundation
 import SurfaceEncoding
+import SurfaceRecording
 import SurfaceWire
 
 /// nappletd's own part: where it keeps its library, noodlets and secrets, and the noodlets noodled sends, around the
@@ -11,8 +12,9 @@ import SurfaceWire
 @MainActor public final class NAppletHost {
     /// Who every allowed caller is to the dispatcher: noodled, acting for the Hub's people.
     public nonisolated static let hub = "hub"
-    /// What a session offers here: the Mac's, less silent video and file dialogs, which need someone at the screen.
-    static let capabilities = ["inspect", "eval", "synthetic-input", "screenshot", "storage"]
+    /// What a session offers here: the Mac's, less file dialogs, which need someone at the screen. Recordings need
+    /// OpenH264, as live views do.
+    static let capabilities = ["inspect", "eval", "synthetic-input", "screenshot", "silent-video", "storage"]
 
     private let dispatcher: AppletDispatcher
     private let received: ReceivedNoodlets
@@ -37,6 +39,7 @@ import SurfaceWire
                     : nil
             },
             permissions: { package in package.manifest.permissions.map { Dictionary(uniqueKeysWithValues: $0.map { ($0, "denied") }) } },
+            recorder: openH264 == nil ? nil : { url, _, film in NoodletRecorder(url: url, film: film, writer: RecordingWriter(url: url)) },
             liveView: openH264 == nil ? nil : { Self.liveView(of: $0, in: $1) },
             capabilities: Self.capabilities)
     }
@@ -45,6 +48,12 @@ import SurfaceWire
     public func respond(_ request: AppletRequest, caller: String, file: FileHandle?) async -> AppletResponse {
         var request = request
         do { try received.take(&request, file: file) } catch { return AppletResponse(error: error.localizedDescription) }
+        // A recording is encoded with OpenH264, downloaded the first time.
+        if request.operation == .recordStart, let openH264 {
+            do { try await openH264.ready() } catch {
+                return AppletResponse(error: "\(AppletFormat.title)s cannot be recorded here. \(error.localizedDescription)")
+            }
+        }
         var response = await dispatcher.perform(request, caller: caller)
         received.answer(&response)
         return response
@@ -93,3 +102,47 @@ import SurfaceWire
 }
 
 extension SurfaceStreamer: @retroactive NoodletLiveView {}
+
+/// A recording's pictures and sound, encoded off the main thread as an MP4 with H.264 and Opus.
+@MainActor private final class RecordingWriter: NoodletVideoWriter {
+    private let url: URL
+    private var writer: MP4Writer?
+    private var busy = false
+    private let queue = DispatchQueue(label: "nappletd.recording", qos: .userInitiated)
+
+    init(url: URL) { self.url = url }
+
+    /// One that is not `patient` waits for the encoder for about a frame at most, as on the Mac, then drops the frame.
+    func append(_ picture: NoodletPicture, at frame: Int64, patient: Bool) async throws -> Bool {
+        var waited = 0
+        while busy, patient || waited < 10 {
+            try await Task.sleep(for: .milliseconds(3))
+            waited += 1
+        }
+        guard !busy else { return false }
+        busy = true
+        defer { busy = false }
+        let url = url, made = writer
+        writer = try await run {
+            // Sized by the first picture; later ones are cut or filled to it.
+            let writer = try made ?? MP4Writer(url: url, width: picture.width, height: picture.height,
+                                               framesPerSecond: NoodletRecorder.framesPerSecond,
+                                               bitRate: NoodletRecorder.bitRate(width: picture.width, height: picture.height))
+            try writer.append([UInt8](picture.pixels), stride: picture.stride, width: picture.width, height: picture.height, at: frame)
+            return writer
+        }
+        return true
+    }
+
+    func finish(sound: [Int16]) async throws {
+        guard let writer else { throw AppletError("No video frames were captured.") }
+        try await run { try writer.finish(sound: sound) }
+    }
+
+    func cancel() { writer?.cancel() }
+
+    private func run<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { done in queue.async { done.resume(with: Result(catching: work)) } }
+    }
+}
+

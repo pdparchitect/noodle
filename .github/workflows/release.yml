@@ -463,7 +463,7 @@ jobs:
           persist-credentials: false
       - name: Install build dependencies, Noodle QUIC for the server's link, bubblewrap for its bots, and for ncomputerd libjpeg-turbo for previews, bzip2 for Cisco's OpenH264 and what Containerization unpacks images with
         run: |
-          apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev curl ca-certificates cmake build-essential perl git bubblewrap bzip2 libturbojpeg0-dev libarchive-dev libbz2-dev liblzma-dev libssl-dev
+          apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev curl ca-certificates cmake build-essential perl git bubblewrap bzip2 libturbojpeg0-dev libopus-dev libarchive-dev libbz2-dev liblzma-dev libssl-dev
           cmake -P scripts/build-msquic.cmake
       - name: Test live views' wire on Linux
         run: swift test --package-path Shared/Surface --scratch-path .build/linux-surface --force-resolved-versions
