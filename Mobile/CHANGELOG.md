@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.68.1] - 2026-12-28
+
 ### Fixed
 
 - A link to a device on your own network, such as http://nas.lan/ or an address written as http://127.1/, no longer gets a preview, which opened the page without asking.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-28
+
 ### Security
 
 - Restricted bots on a Mac can no longer read the arguments and environment of your other running programs, where keys are sometimes passed.
