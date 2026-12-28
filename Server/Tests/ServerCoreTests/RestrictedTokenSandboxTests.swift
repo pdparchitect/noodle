@@ -31,7 +31,7 @@ import XCTest
 
     /// Runs `command` through cmd.exe in the bot's sandbox, with `readable` granted besides its own folders, and
     /// returns its status and output.
-    private func run(_ command: String, readable: [URL] = []) throws -> (status: Int32, output: String) {
+    private func run(_ command: String, readable: [URL] = [], within limit: TimeInterval = 20) throws -> (status: Int32, output: String) {
         let sandbox = RestrictedTokenSandbox()
         var policy = HarnessSandbox.policy(workspace: workspace, program: shell)
         policy.readable += readable.map(\.path)
@@ -42,7 +42,7 @@ import XCTest
         var output = Data(), status: Int32?, closed = 0
         _ = try launcher.run(plan, received: { data, _ in output.append(data) }, closed: { closed += 1 },
                              exited: { status = $0 })
-        let deadline = Date().addingTimeInterval(20)
+        let deadline = Date().addingTimeInterval(limit)
         while (status == nil || closed < 2) && Date() < deadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         }
@@ -125,6 +125,75 @@ import XCTest
         XCTAssertTrue(answer.contains(#""id":1"#) && answer.contains("result"),
                       "status \(status.map(String.init) ?? "running"); output: \(answer); errors: \(String(decoding: errors, as: UTF8.self))")
     }
+
+    /// Programs are often handed keys in their environment. A program the person runs is at a higher integrity than a bot,
+    /// so Windows keeps its memory, where the environment is, from the bot. The reader finds it outside the sandbox, so
+    /// what it does not find inside is kept from it. Arguments are not: Windows gives them to any program of the same
+    /// account, which docs/security.md says.
+    func testABotCannotReadTheEnvironmentOfThePersonsOtherPrograms() throws {
+        let marker = "marker-\(UUID().uuidString)", other = Process()
+        other.executableURL = shell
+        other.arguments = ["/d", "/c", "ping -n 90 127.0.0.1 > nul & rem \(marker)"]
+        other.environment = ProcessInfo.processInfo.environment.merging(["NOODLE_TEST_KEY": marker]) { $1 }
+        try other.run()
+        defer { other.terminate() }
+        try Data(Self.reader.utf8).write(to: workspace.appendingPathComponent("read.ps1"))
+        let arguments = "-NoProfile -ExecutionPolicy Bypass -File read.ps1 \(other.processIdentifier) \(marker)"
+
+        let outside = Process(), output = Pipe()
+        outside.executableURL = URL(fileURLWithPath: system).appendingPathComponent("System32/WindowsPowerShell/v1.0/powershell.exe")
+        outside.arguments = arguments.split(separator: " ").map(String.init)
+        outside.currentDirectoryURL = workspace
+        outside.standardOutput = output
+        try outside.run()
+        let found = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        outside.waitUntilExit()
+        XCTAssertTrue(found.contains("environment: read"), found)
+
+        let bot = try run("powershell.exe " + arguments, within: 90).output
+        XCTAssertTrue(bot.contains("environment: hidden (open, error 5)"), bot)
+    }
+
+    /// Says whether a 64-bit process's arguments and environment hold a text, never what else they hold.
+    private static let reader = #"""
+    param([int]$process, [string]$marker)
+    Add-Type -TypeDefinition @'
+    using System; using System.Runtime.InteropServices; using System.Text;
+    public static class Reader {
+      [DllImport("kernel32", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int id);
+      [DllImport("kernel32", SetLastError = true)] static extern bool ReadProcessMemory(IntPtr process, IntPtr at, byte[] to, IntPtr count, out IntPtr read);
+      [DllImport("ntdll")] static extern int NtQueryInformationProcess(IntPtr process, int kind, IntPtr to, int size, out int needed);
+      static byte[] Read(IntPtr process, long at, long count) {
+        var bytes = new byte[count]; IntPtr read;
+        if (!ReadProcessMemory(process, (IntPtr)at, bytes, (IntPtr)count, out read)) throw new Exception("memory, error " + Marshal.GetLastWin32Error());
+        return bytes;
+      }
+      static long Pointer(IntPtr process, long at) { return BitConverter.ToInt64(Read(process, at, 8), 0); }
+      static IntPtr Open(uint access, int id) {
+        var process = OpenProcess(access, false, id);
+        if (process == IntPtr.Zero) throw new Exception("open, error " + Marshal.GetLastWin32Error());
+        return process;
+      }
+      static IntPtr Query(IntPtr process, int kind) {
+        int needed; var to = Marshal.AllocHGlobal(65536); int status = NtQueryInformationProcess(process, kind, to, kind == 0 ? 48 : 65536, out needed);
+        if (status != 0) throw new Exception("query " + kind + ", status " + status.ToString("x"));
+        return to;
+      }
+      static string Say(Func<string> read, string marker) {
+        try { return read().Contains(marker) ? "read" : "hidden (not there)"; } catch (Exception error) { return "hidden (" + error.Message + ")"; }
+      }
+      public static string Arguments(int id, string marker) {
+        return Say(() => { var line = Query(Open(0x1000, id), 60); return Marshal.PtrToStringUni(Marshal.ReadIntPtr(line, 8), Marshal.ReadInt16(line) / 2); }, marker);
+      }
+      public static string Variables(int id, string marker) {
+        return Say(() => { var process = Open(0x0410, id); long parameters = Pointer(process, Marshal.ReadInt64(Query(process, 0), 8) + 0x20);
+          return Encoding.Unicode.GetString(Read(process, Pointer(process, parameters + 0x80), Pointer(process, parameters + 0x3F0))); }, marker);
+      }
+    }
+    '@
+    "environment: " + [Reader]::Variables($process, $marker)
+    "arguments: " + [Reader]::Arguments($process, $marker)
+    """#
 
     func testCommandLinesSplitBackIntoTheSameArguments() {
         XCTAssertEqual(RestrictedTokenSandbox.quote("plain"), "plain")
