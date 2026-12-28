@@ -1259,7 +1259,7 @@ import WinUI
           <FontIcon Glyph="&#xE70D;" FontSize="14"/>
         </Button>
       </Grid>
-      <Grid x:Name="ComposerBar" Grid.Row="2" Padding="24,8,24,20" ColumnSpacing="8" RowSpacing="8" Visibility="Collapsed">
+      <Grid x:Name="ComposerBar" Grid.Row="2" Padding="24,8,24,20" RowSpacing="8" Visibility="Collapsed">
         <Grid.RowDefinitions>
           <RowDefinition Height="Auto"/>
           <RowDefinition Height="Auto"/>
@@ -1277,19 +1277,19 @@ import WinUI
           <StackPanel x:Name="Mentions" Spacing="2" Visibility="Collapsed"/>
           <StackPanel x:Name="PendingFiles" Orientation="Horizontal" Spacing="6" Visibility="Collapsed"/>
         </StackPanel>
-        <Button x:Name="Attach" Grid.Row="1" VerticalAlignment="Bottom" ToolTipService.ToolTip="Attach Files…"
+        <Button x:Name="Attach" Grid.Row="1" Width="40" Height="32" Margin="0,0,8,0" VerticalAlignment="Bottom" ToolTipService.ToolTip="Attach Files…"
                 AutomationProperties.Name="Attach Files">
           <FontIcon Glyph="&#xE723;" FontSize="16"/>
         </Button>
         <Grid x:Name="ComposerCard" Grid.Row="1" Grid.Column="1" CornerRadius="4" Visibility="Collapsed"
               Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"/>
         <TextBox x:Name="Composer" Grid.Row="1" Grid.Column="1" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="160"/>
-        <Button x:Name="SendNow" Grid.Row="1" Grid.Column="2" VerticalAlignment="Bottom" Visibility="Collapsed" IsEnabled="False"
+        <Button x:Name="SendNow" Grid.Row="1" Width="40" Height="32" Margin="8,0,0,0" Grid.Column="2" VerticalAlignment="Bottom" Visibility="Collapsed" IsEnabled="False"
                 ToolTipService.ToolTip="Send Immediately: the bot stops what it is doing and reads this now"
                 AutomationProperties.Name="Send Immediately">
           <FontIcon Glyph="&#xE945;" FontSize="16"/>
         </Button>
-        <Button x:Name="Send" Grid.Row="1" Grid.Column="3" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Bottom"
+        <Button x:Name="Send" Grid.Row="1" Width="40" Height="32" Margin="8,0,0,0" Grid.Column="3" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Bottom"
                 IsEnabled="False" ToolTipService.ToolTip="Send (Enter)" AutomationProperties.Name="Send">
           <FontIcon Glyph="&#xE724;" FontSize="16"/>
         </Button>
