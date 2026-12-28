@@ -1,3 +1,6 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
 import Foundation
 
 /// Which of a person's computers, or browsers, their Hub still has, so a device stops offering a deleted one. A Hub that
