@@ -651,6 +651,43 @@ final class RestrictedAgentSandboxTests: XCTestCase {
         }
     }
 
+    /// Programs are often handed keys in their arguments or environment, which macOS gives out together.
+    func testABotCannotReadWhatThePersonsOtherProgramsWereStartedWith() throws {
+        let workspace = FileManager.default.temporaryDirectory.appendingPathComponent("sandbox-\(UUID())").resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let marker = "marker-\(UUID())", other = Process()
+        other.executableURL = URL(fileURLWithPath: "/bin/sh")
+        other.arguments = ["-c", "sleep 60; :", marker]
+        try other.run()
+        defer { other.terminate() }
+        // sysctl(KERN_PROCARGS2) of a process, or of the reader itself.
+        let script = #"""
+        my ($pid, $marker) = @ARGV; my $size = 1 << 18; my $data = "\0" x $size;
+        my $status = syscall(202, pack("iii", 1, 49, $pid eq "self" ? $$ : $pid), 3, $data, pack("Q", $size), 0, 0);
+        print $status == 0 && index($data, $marker) >= 0 ? "read" : "refused";
+        """#
+        func read(_ target: String, profile: String?) throws -> String {
+            let reader = Process(), output = Pipe()
+            let command = ["/usr/bin/perl", "-e", script, target, marker]
+            reader.executableURL = URL(fileURLWithPath: profile == nil ? command[0] : "/usr/bin/sandbox-exec")
+            reader.arguments = profile.map { ["-p", $0] + command } ?? Array(command.dropFirst())
+            reader.standardOutput = output
+            try reader.run()
+            let answer = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            reader.waitUntilExit()
+            return answer
+        }
+        let target = String(other.processIdentifier)
+        XCTAssertEqual(try read(target, profile: nil), "read", "Without a sandbox it is there to read")
+        let restricted = RestrictedAgentSandbox.profile(workspace: workspace, repository: workspace, codexHome: workspace,
+            executableDirectory: URL(fileURLWithPath: "/bin"), application: workspace, temporary: workspace)
+        for profile in [restricted, AppleAgentSandbox.profile(application: workspace, workspace: workspace)] {
+            XCTAssertEqual(try read(target, profile: profile), "refused")
+            XCTAssertEqual(try read("self", profile: profile), "read", "A bot still sees its own")
+        }
+    }
+
     func testProfileQuotesPathsWithoutOpeningTheParent() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("sandbox-\(UUID())").resolvingSymlinksInPath()
         defer { try? FileManager.default.removeItem(at: root) }

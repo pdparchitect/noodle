@@ -79,6 +79,7 @@ public enum AppleAgentSandbox {
         (allow process-exec process-fork)
         (allow signal (target same-sandbox))
         (allow sysctl-read file-read-metadata)
+        \(RestrictedAgentSandbox.ownProcessesOnly)
         (allow user-preference-read
           (preference-domain "kCFPreferencesAnyApplication")
           (preference-domain "com.apple.gms.availability"))
