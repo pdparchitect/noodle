@@ -44,6 +44,8 @@ public enum NoodletPath {
         return current
     }
 
+    #if !os(Windows)
+    // Through the open folder itself, as Unix does it. Windows runs no noodlets yet.
     /// Opens `relative` inside `root` to read it. `root` is the folder as it was when someone
     /// checked whose it is, already resolved: one swapped for a link since, or moved under one,
     /// opens nothing, and no link below it is followed either. Only a regular file opens.
@@ -90,4 +92,5 @@ public enum NoodletPath {
         return count > 0 ? String(decoding: path[..<count].map { UInt8(bitPattern: $0) }, as: UTF8.self) : nil
         #endif
     }
+    #endif
 }
