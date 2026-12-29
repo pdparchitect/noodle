@@ -136,6 +136,7 @@ import XCTest
         XCTAssertEqual(Set(github.files.keys), ["README.md"], "Nothing of it was sent")
         await publisher.findChanges()
         XCTAssertEqual(publisher.changed, [package.key], "Still to publish")
+        XCTAssertTrue(publisher.published.isEmpty, "A repo made for it is not a noodlet in it")
         // The next look goes on with the repo already made, and points at the key.
         guard case .ready(let review) = publisher.state else { return XCTFail("\(publisher.state)") }
         XCTAssertEqual(review.target?.name, "mossy-games/mossy-path")
@@ -352,16 +353,19 @@ import XCTest
     func testListsWhatHasChangesToPublish() async throws {
         await publisher.findChanges()
         XCTAssertTrue(publisher.changed.isEmpty, "Never published")
+        XCTAssertTrue(publisher.published.isEmpty, "Never published")
         _ = try await review()
         await publish()
         await publisher.findChanges()
         XCTAssertTrue(publisher.changed.isEmpty, "Just published")
+        XCTAssertEqual(publisher.published, [package.key])
         try write("<p>Second", "index.html")
         await publisher.findChanges()
         XCTAssertEqual(publisher.changed, [package.key])
         _ = try await review()
         await publish()
         XCTAssertTrue(publisher.changed.isEmpty, "Published again")
+        XCTAssertEqual(publisher.published, [package.key], "With or without changes")
         // The same change made on GitHub and here leaves nothing to publish once it is compared.
         try write("<p>Third!", "index.html")
         github.files["index.html"] = Data("<p>Third!".utf8)
@@ -375,6 +379,7 @@ import XCTest
         publisher.github.disconnect()
         await publisher.findChanges()
         XCTAssertTrue(publisher.changed.isEmpty, "No account to publish with")
+        XCTAssertTrue(publisher.published.isEmpty, "No account to publish with")
     }
 
     func testFindsKeysAndLeavesOrdinaryCodeAlone() {

@@ -332,6 +332,8 @@ private enum LibrarySection: String, CaseIterable, Identifiable {
   case hidden = "Hidden"
   /// Those with an app of their own in Applications.
   case apps = "Apps"
+  /// Published to the person's GitHub account.
+  case published = "Published"
   /// Published, with changes since.
   case changed = "Changed"
   var id: Self { self }
@@ -343,6 +345,7 @@ private enum LibrarySection: String, CaseIterable, Identifiable {
     case .running: "play.circle"
     case .hidden: "eye.slash"
     case .apps: "app"
+    case .published: "globe"
     case .changed: "square.and.arrow.up"
     }
   }
@@ -395,8 +398,21 @@ private struct LibraryView: View {
       library.installed.contains($0.id) && !library.hidden.contains($0.id) && library.hub.contains($0.id) == (space == .hub)
     }
   }
+  private var hasPublished: Bool { space != .hub && !publisher.published.isSubset(of: library.hidden) }
   /// How many published noodlets have changes to publish; a Hub's noodlets are never published here.
   private var changes: Int { space == .hub ? 0 : publisher.changed.subtracting(library.hidden).count }
+
+  /// Apps, Published and Changed are there only while they have something in them.
+  private var sections: [LibrarySection] {
+    LibrarySection.allCases.filter {
+      switch $0 {
+      case .apps: hasApps
+      case .published: hasPublished
+      case .changed: changes > 0
+      default: true
+      }
+    }
+  }
 
   private var entries: [LibraryEntry] {
     let matches = library.entries.filter {
@@ -407,6 +423,7 @@ private struct LibraryView: View {
         && (section != .pinned || library.pinned.contains($0.id))
         && (section != .running || runtime.isRunning($0.id))
         && (section != .apps || library.installed.contains($0.id))
+        && (section != .published || publisher.published.contains($0.id))
         && (section != .changed || publisher.changed.contains($0.id))
         && (section != .recent || library.recent.contains($0.id))
         && (category == nil || $0.package.manifest.category == category)
@@ -424,7 +441,7 @@ private struct LibraryView: View {
     NavigationSplitView(columnVisibility: $columnVisibility) {
       List(selection: $selection) {
         Section("Library") {
-          ForEach(LibrarySection.allCases.filter { ($0 != .apps || hasApps) && ($0 != .changed || changes > 0) }) { section in
+          ForEach(sections) { section in
             Label(section.rawValue, systemImage: section.symbol).badge(section == .changed ? changes : 0)
               .tag(LibraryFilter.section(section))
           }
@@ -498,8 +515,7 @@ private struct LibraryView: View {
         selection = .section(.all)
       }
     }
-    .onChange(of: hasApps) { if !hasApps, section == .apps { selection = .section(.all) } }
-    .onChange(of: changes) { if changes == 0, section == .changed { selection = .section(.all) } }
+    .onChange(of: sections) { if let section, !sections.contains(section) { selection = .section(.all) } }
     .task {
       while !Task.isCancelled {
         await publisher.findChanges()

@@ -116,6 +116,8 @@ struct PublishedFile: Sendable {
   @Published private(set) var problem: String?
   /// The published noodlets whose files have changed since, by their library keys.
   @Published private(set) var changed: Set<String> = []
+  /// Every noodlet published to the person's account, changed since or not, by library key.
+  @Published private(set) var published: Set<String> = []
   private var looked: [String: (files: [String], changed: Bool)] = [:]
   let github: GitHubAccount
   private(set) var work: Task<Void, Never>?
@@ -140,7 +142,7 @@ struct PublishedFile: Sendable {
     return NoodletPublishItems(title: "Publish Changes…", publish: { self.ask(entry) }, installPage: target.installPage, page: target.page())
   }
 
-  /// Looks for published noodlets with changes to publish. It asks GitHub nothing, and reads only what was touched
+  /// Looks for the published noodlets, and which have changes to publish. It asks GitHub nothing, and reads only what was touched
   /// since it last looked.
   func findChanges() async {
     var found: [String: (files: [String], changed: Bool)] = [:]
@@ -160,6 +162,9 @@ struct PublishedFile: Sendable {
     looked = found
     let changed = Set(found.filter(\.value.changed).keys)
     if self.changed != changed { self.changed = changed }
+    // A repo made by a try that failed has nothing of the noodlet in it yet.
+    let published = Set(library.entries.filter { found[$0.id] != nil && $0.package.manifest.source?.content != "" }.map(\.id))
+    if self.published != published { self.published = published }
   }
 
   func ask(_ entry: LibraryEntry) {

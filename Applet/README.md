@@ -72,8 +72,9 @@ Install button to share. To say more, ask your bot to write a README for the noo
 GitHub. Each publish updates only the parts marked as written by Noodle Applet, and the rest once the
 noodlet's own README changes; delete those marks on GitHub to keep the whole page as you wrote it.
 
-After you or your bot change the noodlet, choose **Publish Changes…** to send what is new. **Changed**
-in the sidebar lists every noodlet that has some. Your bots can't publish, and never see your GitHub sign-in.
+After you or your bot change the noodlet, choose **Publish Changes…** to send what is new. **Published**
+in the sidebar lists the noodlets you published, and **Changed** those that have something new to send.
+Your bots can't publish, and never see your GitHub sign-in.
 
 After you publish, Applet opens X in your browser with a post about the noodlet and its install link, for
 you to change and send, or close. Turn off **Draft a post on X** when you publish to skip it once, or turn
