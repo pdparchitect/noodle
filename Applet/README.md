@@ -33,7 +33,8 @@ it in Finder. If you delete it later, it leaves the library too. Press Space on 
 noodlet in Finder for a quick preview; open it in Applet for the full, interactive
 version with its saved data.
 
-Each noodlet has an icon: a symbol on a colour, or one drawn for it. Ask your bot to change it.
+Each noodlet has an icon: a symbol in a colour and a style, or one drawn for it. The styles are plain, pattern,
+toy and poster. Ask your bot to change it.
 
 Applet can also sit in the menu bar. Turn this on in the General settings.
 

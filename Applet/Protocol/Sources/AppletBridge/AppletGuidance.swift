@@ -162,10 +162,12 @@ public enum AppletGuidance {
         Leave `source` in noodlet.json as it is: it says which repo the noodlet belongs to.
 
         Manifest:
-        {"version":1,"title":"My creation","runtime":"html","entry":"index.html","summary":"What it does","symbol":"sparkles","color":"#6c5ce7"}
-        The library, menus and Spotlight show the noodlet's icon: symbol, an SF Symbols name, in white
-        on color, a hex colour. Choose both to suit the noodlet, so it is easy to tell from others;
-        without them it gets its title's first letter and a colour of its own. For a drawn icon instead, put a square
+        {"version":1,"title":"My creation","runtime":"html","entry":"index.html","summary":"What it does","symbol":"sparkles","color":"#6c5ce7","iconStyle":"poster"}
+        The library, menus and Spotlight show the noodlet's icon: symbol, an SF Symbols name,
+        drawn in color, a hex colour, and iconStyle: plain (the symbol on the colour), pattern (over shapes in
+        shades of the colour), toy (the symbol as a solid object; use a bold, filled symbol) or poster (the symbol
+        large and tilted over a bold shape). Choose all three to suit the noodlet, so it is easy to tell from others;
+        without them it gets its title's first letter, a colour of its own, and a pattern or poster. For a drawn icon instead, put a square
         icon.png of 512 by 512 pixels in the package: fill it to the edges, as its corners are rounded for you, and
         keep it simple enough to read at 18 points.
         HTML can use CSS, JS, Canvas, WebGL and bundled assets. No build system is required.

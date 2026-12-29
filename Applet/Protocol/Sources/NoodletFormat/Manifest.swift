@@ -50,6 +50,8 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
   public var symbol: String?
   /// A hex colour its icon has behind its symbol; none takes one from its title.
   public var color: String?
+  /// How its icon is drawn; none takes a style from its title. A package's own icon.png comes first.
+  public var iconStyle: IconStyle?
   public var window: NoodletWindowOptions?
   /// Protected resources the user is asked about before the noodlet starts.
   public var permissions: [String]?
@@ -83,6 +85,16 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
     case phone
     /// Any size.
     case adaptive
+  }
+  public enum IconStyle: String, Codable, Sendable, CaseIterable {
+    /// Its symbol on its colour.
+    case plain
+    /// Its symbol over shapes in shades of its colour.
+    case pattern
+    /// Its symbol as a solid object.
+    case toy
+    /// Its symbol large and tilted, over a bold shape.
+    case poster
   }
   public enum Theme: String, Codable, Sendable, CaseIterable {
     case system, light, dark
@@ -148,7 +160,7 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
     self.symbol = symbol
   }
   enum CodingKeys: String, CodingKey {
-    case version, title, runtime, entry, summary, symbol, color, window, permissions, category, controls, layout, runs, theme
+    case version, title, runtime, entry, summary, symbol, color, iconStyle, window, permissions, category, controls, layout, runs, theme
     case display, orientation, backgroundColor, embeds, menus, source
   }
   public init(from decoder: Decoder) throws {
@@ -163,6 +175,7 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
     if let color, !Self.isHexColour(color) {
       throw AppletError("Unknown color \(color.prefix(40)). Use a hex colour such as #1d1d1f.")
     }
+    iconStyle = try Self.hint(.iconStyle, in: c, known: "plain, pattern, toy or poster")
     window = try c.decodeIfPresent(NoodletWindowOptions.self, forKey: .window)
     // One named twice is asked for once.
     permissions = try c.decodeIfPresent([String].self, forKey: .permissions)?.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }

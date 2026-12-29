@@ -434,7 +434,7 @@ import XCTest
     func testThePageIsTheOneItsFormatStandsFor() async throws {
         _ = try await review()
         await publish()
-        XCTAssertEqual("\(NoodletReadme.format) \(NoodletPackage.digest(Data(readme.utf8)).prefix(12))", "1 dcbe149a015e")
+        XCTAssertEqual("\(NoodletReadme.format) \(NoodletPackage.digest(Data(readme.utf8)).prefix(12))", "1 63a66839b4c0")
     }
 
     func testSharesAPublishedNoodletAgain() async throws {

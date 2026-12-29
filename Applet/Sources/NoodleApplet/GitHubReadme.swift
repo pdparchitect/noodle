@@ -50,8 +50,7 @@ import SwiftUI
     basedOn = original.map { "Based on <a href=\"\(Self.html($0.page().absoluteString))\">\(Self.html($0.name))</a>" }
       ?? there?.firstMatch(of: #/Based on <a href="https://github\.com/[^"<>]+">[^<>]+</a>/#).map { String($0.0) }
     let image = picture.flatMap(NSImage.init(data:)), bar = manifest.window?.titlebar
-    let drawnFrom = ["1", manifest.title, manifest.symbol ?? "", manifest.color ?? "", bar.map { "\($0)" } ?? "",
-                     (try? Data(contentsOf: package.url.appendingPathComponent("icon.png"))).map(NoodletPackage.digest) ?? ""]
+    let drawnFrom = [NoodletIcon.fingerprint(manifest, package: package.url), bar.map { "\($0)" } ?? ""]
     now = Drawn(icon: String(NoodletPackage.digest(Data(drawnFrom.joined(separator: "\n").utf8)).prefix(12)),
                 picture: image == nil ? nil : picture.map { String(NoodletPackage.digest($0).prefix(12)) }, words: written)
     icon = NoodletIcon.image(manifest, package: package.url).map { NSImage(cgImage: $0, size: NSSize(width: 256, height: 256)) }
