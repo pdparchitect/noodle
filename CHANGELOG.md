@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- A notification when your Mac has less than 15 GB free, before macOS starts closing Noodle and other apps to make room. It comes once, and again only after the disk has recovered to 20 GB.
+
 ### Changed
 
 - Search looks and works the same everywhere: pickers, sheets, Settings and patch review use the system’s search field, and in the Tasks window it is a button until you use it. Escape clears a search before it closes a sheet.

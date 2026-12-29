@@ -6,12 +6,13 @@ import AppletBridge
 import AppletCore
 import XCTest
 
+@testable import AppletService
 @testable import NoodleApplet
 
 /// What closing a noodlet's window does: ends it, or with "close": "hide" puts the window away
 /// while the noodlet runs on.
 @MainActor final class CloseTests: XCTestCase {
-    private func open(_ window: String) async throws -> (runtime: AppletRuntime, package: NoodletPackage, session: AppletSession) {
+    private func open(_ window: String) async throws -> (runtime: AppletRuntime, package: NoodletPackage, session: NoodletSession) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suite = "CloseTests." + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
         addTeardownBlock { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
@@ -27,7 +28,7 @@ import XCTest
     }
 
     /// The page hears of it in its own time.
-    private func seen(_ session: AppletSession, _ expected: String) async throws {
+    private func seen(_ session: NoodletSession, _ expected: String) async throws {
         var seen = ""
         for _ in 0..<100 where seen != expected {
             seen = try await session.web?.evaluate("return seen.join()").trimmingCharacters(in: ["\""]) ?? ""

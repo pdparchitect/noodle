@@ -16,7 +16,11 @@ extension AgentNotifications {
     @MainActor static func configureForNoodle(delegate: any UNUserNotificationCenterDelegate) {
         picture = { AnyView(BotAvatar(agent: $0, size: 128)) }
         replySound = { MessageReceivedSound.notificationSound() }
-        onAuthorized = { NoodleStore.active?.updateDockBadge() }
+        onAuthorized = {
+            NoodleStore.active?.updateDockBadge()
+            // Before this a warning would go nowhere.
+            LowDiskWatch.start()
+        }
         picturesFolder = ["Noodle", "NotificationAvatars"]
         configure(delegate: delegate)
     }

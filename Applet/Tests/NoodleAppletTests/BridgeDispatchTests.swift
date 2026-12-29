@@ -9,7 +9,9 @@ import XCTest
 /// Pins the noodlet bridge contract as Applet answers it. The WebKit callback takes a
 /// WKScriptMessage, which has no public initializer, so the dispatch is exercised directly.
 final class BridgeDispatchTests: XCTestCase {
-    @MainActor private func makeRunner() throws -> (WebRunner, URL, URL) {
+    @MainActor private func makeRunner(
+        answer: ((String, [String: Any]) async throws -> Any)? = nil
+    ) throws -> (WebRunner, URL, URL) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let package = try NoodletPackage.install([
@@ -20,7 +22,7 @@ final class BridgeDispatchTests: XCTestCase {
         try FileManager.default.createDirectory(at: dataRoot, withIntermediateDirectories: true)
         let runner = WebRunner(
             package: package, dataRoot: dataRoot, log: AppletLog(url: root.appendingPathComponent("log.txt")), size: CGSize(width: 320, height: 240),
-            storeID: UUID(), rememberFrame: false, testClock: true)
+            storeID: UUID(), rememberFrame: false, testClock: true, answer: answer)
         return (runner, root, dataRoot)
     }
 
@@ -105,26 +107,18 @@ final class BridgeDispatchTests: XCTestCase {
         XCTAssertNil(cancelled.1)
     }
 
-    @MainActor func testRenderingStateIsDecodedAndStored() async throws {
-        let (runner, root, _) = try makeRunner()
+    /// How a page draws and the sound a recording hears are its session's to answer; its window's own are not.
+    @MainActor func testWhatThePageAsksOfItsSessionIsPassedOn() async throws {
+        var asked: [String] = []
+        let (runner, root, _) = try makeRunner { operation, _ in asked.append(operation); return true }
         defer { try? FileManager.default.removeItem(at: root) }
-        let state: [String: Any] = [
-            "readyState": "complete", "visibilityState": "visible",
-            "nativeVisibilityState": "visible", "synthetic": false, "animationFrameCount": 3,
-        ]
-        let (value, error) = await runner.handleBridge(
-            operation: "rendering", body: ["operation": "rendering", "state": state])
-        XCTAssertNil(error)
-        XCTAssertEqual(value as? Bool, true)
-        XCTAssertEqual(runner.rendering?.readyState, "complete")
-        XCTAssertEqual(runner.rendering?.animationFrameCount, 3)
-
-        // A malformed state is reported, and never overwrites the last good one.
-        let (bad, badError) = await runner.handleBridge(
-            operation: "rendering", body: ["operation": "rendering", "state": ["mode": "idle"]])
-        XCTAssertNil(bad)
-        XCTAssertNotNil(badError)
-        XCTAssertEqual(runner.rendering?.readyState, "complete")
+        for operation in ["rendering", "sound"] {
+            let (value, error) = await runner.handleBridge(operation: operation, body: ["operation": operation])
+            XCTAssertNil(error)
+            XCTAssertEqual(value as? Bool, true)
+        }
+        _ = await runner.handleBridge(operation: "window", body: ["operation": "window", "action": "minimize"])
+        XCTAssertEqual(asked, ["rendering", "sound"])
     }
 
     @MainActor func testTheOldFileDialogOperationsAreGone() async throws {

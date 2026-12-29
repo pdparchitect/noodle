@@ -5,6 +5,7 @@ import AppletBridge
 import AppletCore
 import XCTest
 
+@testable import AppletService
 @testable import NoodleApplet
 
 /// A noodlet out of sight is silent on the Mac, but its recording is not.
@@ -47,8 +48,8 @@ import XCTest
     /// Opens `page` in the background, records it for three seconds while `during` runs, and
     /// returns the recording's sound levels and whether the page stayed muted on the Mac.
     private func record(
-        _ page: String, during: (AppletSession) async throws -> Void,
-        before: (AppletSession) async throws -> Void = { _ in }
+        _ page: String, during: (NoodletSession) async throws -> Void,
+        before: (NoodletSession) async throws -> Void = { _ in }
     ) async throws -> (levels: (Double, Double) -> Double, muted: Bool) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suite = "RecordingSound." + UUID().uuidString

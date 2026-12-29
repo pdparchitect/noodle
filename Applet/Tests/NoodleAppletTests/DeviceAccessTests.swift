@@ -84,8 +84,8 @@ import XCTest
     func testTheHubHearsOfANoodletBeforeItsArchiveIsWritten() async throws {
         let (id, package) = try await noodlet(try htmlNoodlet("Pocket"))
         let gate = DispatchSemaphore(value: 0)
-        let pack = runtime.pack
-        runtime.pack = { package, url in
+        let pack = runtime.dispatcher.pack
+        runtime.dispatcher.pack = { package, url in
             gate.wait()
             try pack(package, url)
         }

@@ -20,9 +20,11 @@ import NoodletWeb
     var isTest: Bool { dataRoot.lastPathComponent == "Testing" }
     public let size: CGSize
     public internal(set) var page: (any NoodletEnginePage)?
-    var recording: (any NoodletRecording)? { didSet { updateWatched() } }
+    public internal(set) var recording: (any NoodletRecording)? { didSet { updateWatched() } }
+    /// The short video a host films of the noodlet since it was presented.
+    public var previewing: Task<Void, Never>? { didSet { updateWatched() } }
     /// The live view, and while one is watched bots cannot drive this session.
-    var liveView: (any NoodletLiveView)? { didSet { updateWatched() } }
+    public internal(set) var liveView: (any NoodletLiveView)? { didSet { updateWatched() } }
     /// Where the page's sound goes while a recording listens, and when it was heard.
     var soundSink: (([Int16], Double) -> Void)?
     /// Set when Noodle opened it from a conversation, which its annotations go to.
@@ -54,7 +56,7 @@ import NoodletWeb
     }
 
     private func updateWatched() {
-        page?.watched = recording != nil || liveView?.isWatched == true
+        page?.watched = recording != nil || previewing != nil || liveView?.isWatched == true
     }
 
     /// A live view's viewers came or went.
@@ -62,11 +64,16 @@ import NoodletWeb
 
     /// What the noodlet shows, with its latest changes drawn, `width` pixels wide or at its own size.
     public func picture(width: Int? = nil) async throws -> NoodletPicture {
+        try await runningPage().picture(width: width)
+    }
+
+    /// The page, once it is up.
+    public func runningPage() throws -> any NoodletEnginePage {
         guard state == "running" else {
             throw AppletError("Session \(id) (\(mode)) is \(state).", code: "session-not-running")
         }
         guard let page else { throw AppletError("The \(AppletFormat.noun) has no running view.") }
-        return try await page.picture(width: width)
+        return page
     }
 
     func evaluate(_ source: String) async throws -> String {
@@ -76,7 +83,8 @@ import NoodletWeb
 
     /// How a recording films this noodlet frame by frame on a clock of its own. A test clock
     /// belongs to step, so a noodlet on one is recorded as it runs.
-    func film() -> NoodletFilm? {
+    /// `slowed` times slower than it runs, with every frame still its own.
+    public func film(slowed: Int32 = 1) -> NoodletFilm? {
         guard !testClock else {
             log.append("recording", "Recording in real time: the \(AppletFormat.noun) runs on a test clock.")
             return nil
@@ -85,7 +93,7 @@ import NoodletWeb
             begin: { [weak self] framesPerSecond in
                 guard let self, self.page != nil else { return false }
                 do {
-                    _ = try await self.evaluate("return await window.__noodletAnimation.film.begin(\(framesPerSecond))")
+                    _ = try await self.evaluate("return await window.__noodletAnimation.film.begin(\(framesPerSecond * slowed))")
                     self.log.append("recording", "Filming frame by frame on the \(AppletFormat.noun)'s own clock.")
                     return true
                 } catch {
@@ -123,7 +131,14 @@ import NoodletWeb
         }
     }
 
+    /// Ends the video being filmed since the noodlet was presented, if any, which leaves it without one.
+    public func stopFilming() async {
+        previewing?.cancel()
+        await previewing?.value
+    }
+
     func stop() {
+        previewing?.cancel()
         recording?.cancel()
         recording = nil
         page?.stop()

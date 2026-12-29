@@ -4,6 +4,7 @@
 import AppletBridge
 import AppletCore
 import XCTest
+@testable import AppletService
 @testable import NoodleApplet
 
 @MainActor final class LinkRuntimeTests: XCTestCase {
@@ -124,10 +125,10 @@ import XCTest
         request.path = try botNoodlet(htmlNoodlet("Game"), named: "Game", owner: "author", root: root); request.owner = "author"
         let registered = try await runtime.handle(request, identity: identity).checked()
         let package = try NoodletPackage(url: URL(fileURLWithPath: XCTUnwrap(registered.path)))
-        func session(_ mode: String) throws -> AppletSession {
-            let value = try AppletSession(package: package, owner: "author", mode: mode,
+        func session(_ mode: String) throws -> NoodletSession {
+            let value = try NoodletSession(package: package, owner: "author", mode: mode,
                 size: CGSize(width: 320, height: 240), root: root)
-            runtime.sessions[value.id] = value
+            runtime.dispatcher.sessions[value.id] = value
             return value
         }
         let old = try session("background"); old.stop()
@@ -180,10 +181,10 @@ import XCTest
         validate.path = try botNoodlet(htmlNoodlet("Game"), named: "Game", owner: "author", root: root)
         let registered = try await runtime.handle(validate, identity: AppletBuildIdentity.current.noodleID).checked()
         let package = try NoodletPackage(url: URL(fileURLWithPath: XCTUnwrap(registered.path)))
-        let session = try AppletSession(package: package, owner: try XCTUnwrap(library.owner(of: package.url)), mode: "background",
+        let session = try NoodletSession(package: package, owner: try XCTUnwrap(library.owner(of: package.url)), mode: "background",
                                         size: CGSize(width: 320, height: 240), root: root)
         session.state = "running"
-        runtime.sessions[session.id] = session
+        runtime.dispatcher.sessions[session.id] = session
         var open = AppletRequest(.open)
         open.noodletID = registered.noodletID; open.mode = "background"; open.owner = "author"
         let joined = try await runtime.handle(open, identity: AppletBuildIdentity.current.hubID).checked()

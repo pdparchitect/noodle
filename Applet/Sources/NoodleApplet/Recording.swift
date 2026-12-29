@@ -2,23 +2,12 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import AVFoundation
-import AppKit
 import AppletBridge
 import AppletCore
 import CoreImage
-import NoodletWeb
 
-@MainActor final class AppletRecording {
-    /// How a recording films a page frame by frame on a clock of the page's own, so every frame
-    /// shows the page at exactly its own time however long capturing it takes.
-    struct Film {
-        /// Puts the page on the film's clock; false leaves it on its own, recorded as it runs.
-        var begin: @MainActor () async -> Bool
-        /// Moves the page's clock on by one frame.
-        var advance: @MainActor () async throws -> Void
-        /// Gives the page its own clock back.
-        var end: @MainActor () async -> Void
-    }
+/// Encodes a recording on this Mac: its pictures as H.264, as they are filmed, and its sound as AAC once filming ends.
+@MainActor final class AppletVideoWriter: NoodletVideoWriter {
     let url: URL
     /// The picture is written as it is captured; the sound joins it when the recording ends.
     private let videoURL: URL
@@ -26,57 +15,34 @@ import NoodletWeb
     private let input: AVAssetWriterInput
     private let adaptor: AVAssetWriterInputPixelBufferAdaptor
     private let drawer = FrameDrawer()
-    let size: CGSize
-    private let film: Film?
-    private var frames: Int64 = 0
-    private var task: Task<Void, Never>?
-    private var failure: Error?
     /// Keeps macOS from napping Applet while the recording runs, which would delay every frame.
     private var activity: NSObjectProtocol?
-    /// When capturing started, and for how long it was asked to run.
-    private var started: ContinuousClock.Instant?
-    private var duration = 0.0
-    /// What the noodlet played, interleaved stereo at audioRate, from the start of the recording.
-    private var sound: [Int16] = []
-    private var limit = 0
-    /// The time ran out before its script did.
-    private(set) var isCut = false
-    /// Frames are timed on a grid of this many slots per second, so playback is even. Filmed, every
-    /// slot has its frame. A noodlet recorded as it runs that cannot be captured this fast lands
-    /// on every second or third slot instead, which stays even and keeps the recording in real time.
-    nonisolated static let framesPerSecond: Int32 = 30
-    /// Runners hand over sound in this one format, so the recording needs no converter.
-    nonisolated static let audioRate = 48000.0
-    /// A film stopped once its time is up but still owing frames, because filming fell behind real
-    /// time, is given this much longer to finish them.
-    nonisolated static let catchUp = Duration.seconds(10)
-    init(url: URL, size: CGSize, film: Film? = nil) throws {
+    /// `filmed` is whether the page is filmed on a clock of its own, which waits for the encoder.
+    init(url: URL, size: CGSize, filmed: Bool) throws {
         self.url = url
-        self.film = film
         videoURL = url.deletingPathExtension().appendingPathExtension("video.mp4")
-        self.size = CGSize(width: Int(size.width) / 2 * 2, height: Int(size.height) / 2 * 2)
+        let width = Int(size.width) / 2 * 2, height = Int(size.height) / 2 * 2
         writer = try AVAssetWriter(outputURL: videoURL, fileType: .mp4)
         input = AVAssetWriterInput(
             mediaType: .video,
             outputSettings: [
-                AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: Int(self.size.width),
-                AVVideoHeightKey: Int(self.size.height),
+                AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
                 AVVideoCompressionPropertiesKey: [
-                    AVVideoAverageBitRateKey: Self.bitRate(for: self.size),
-                    AVVideoExpectedSourceFrameRateKey: Self.framesPerSecond,
-                    AVVideoMaxKeyFrameIntervalKey: Self.framesPerSecond * 2,
+                    AVVideoAverageBitRateKey: NoodletRecorder.bitRate(width: width, height: height),
+                    AVVideoExpectedSourceFrameRateKey: NoodletRecorder.framesPerSecond,
+                    AVVideoMaxKeyFrameIntervalKey: NoodletRecorder.framesPerSecond * 2,
                     AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
                 ],
             ])
         // A film waits for the encoder rather than losing frames to it.
-        input.expectsMediaDataInRealTime = film == nil
+        input.expectsMediaDataInRealTime = !filmed
         // The encoder's own format, in memory the graphics card draws into directly.
         adaptor = AVAssetWriterInputPixelBufferAdaptor(
             assetWriterInput: input,
             sourcePixelBufferAttributes: [
                 kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-                kCVPixelBufferWidthKey as String: Int(self.size.width),
-                kCVPixelBufferHeightKey as String: Int(self.size.height),
+                kCVPixelBufferWidthKey as String: width,
+                kCVPixelBufferHeightKey as String: height,
                 kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
                 kCVPixelBufferMetalCompatibilityKey as String: true,
             ])
@@ -86,170 +52,35 @@ import NoodletWeb
             throw writer.error ?? AppletError("Cannot start video encoder.")
         }
         writer.startSession(atSourceTime: .zero)
-    }
-    /// How long a noodlet is filmed when it is presented, the longest video it can have on its install page, and the
-    /// largest file that page plays.
-    nonisolated static let clipLength = 5.0, longestClip = 10.0, clipSize = 5 * 1_048_576
-    /// Budgeted per pixel and capped: enough for a game in motion to stay sharp, small enough to post.
-    nonisolated static func bitRate(for size: CGSize) -> Int {
-        let pixels = Double(size.width * size.height) * Double(framesPerSecond)
-        return Int(min(max(pixels * 0.4, 2_000_000), 12_000_000))
-    }
-    /// Films for `duration` seconds, or at most that when `take` says when to stop.
-    func start(snapshot: @escaping @MainActor () async throws -> NSImage, duration: Double, take: PageTake? = nil) {
-        isCut = take != nil
-        limit = Int(((duration + 1) * Self.audioRate).rounded()) * 2
-        self.duration = duration
-        started = ContinuousClock.now
         activity = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiated, .latencyCritical], reason: "Recording a noodlet")
-        task = Task { [weak self, film] in
-            if let film, await film.begin() {
-                await self?.film(film, snapshot: snapshot, duration: duration, take: take)
-                await film.end()
-            } else {
-                await self?.live(snapshot, duration: duration, take: take)
-            }
-            self?.endActivity()
-        }
-    }
-    /// Returns once capturing has ended: every frame is in, or the recording failed or was stopped.
-    func captured() async { await task?.value }
-    /// Waits for the recording to end by itself: with its script, or once its time is up. A film that fell behind real
-    /// time gets `catchUp` longer.
-    func played() async {
-        guard let task else { return }
-        let deadline = Task { [duration] in
-            if (try? await Task.sleep(for: .seconds(duration) + Self.catchUp)) != nil { task.cancel() }
-        }
-        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
-        deadline.cancel()
-    }
-    /// Every frame, one after another: the page's clock moves on exactly one frame, the page draws
-    /// it, and the picture goes in at that frame's time. A page that takes longer to draw than its
-    /// frames last is slowed down rather than skipped, so the video stays smooth; one that draws
-    /// faster waits, so it never runs ahead of real time and its sound stays with its picture.
-    private func film(
-        _ film: Film, snapshot: @MainActor () async throws -> NSImage, duration: Double, take: PageTake?
-    ) async {
-        let clock = ContinuousClock(), start = clock.now
-        let last = Int64((duration * Double(Self.framesPerSecond)).rounded())
-        var slot: Int64 = 0
-        while !Task.isCancelled, slot < last {
-            do {
-                if slot > 0 {
-                    let wait = Self.wait(before: slot, elapsed: Self.seconds(clock.now - start))
-                    if wait > 0 { try await Task.sleep(for: .seconds(wait)) }
-                    try await film.advance()
-                } else {
-                    try await take?.begin()
-                }
-                let image = try await snapshot()
-                try await append(image, at: CMTime(value: slot, timescale: Self.framesPerSecond), patient: true)
-                slot += 1
-                if try await take?.isOver() == true { isCut = false; break }
-            } catch is CancellationError { break } catch {
-                failure = error
-                break
-            }
-        }
-    }
-    /// How long to wait before filming `slot`, `elapsed` seconds into the recording, so the
-    /// page's clock never runs ahead of real time.
-    nonisolated static func wait(before slot: Int64, elapsed: Double) -> Double {
-        max(0, Double(slot) / Double(framesPerSecond) - elapsed)
-    }
-    /// Whatever the page shows as each slot comes round, for a page that cannot be filmed.
-    private func live(_ snapshot: @MainActor () async throws -> NSImage, duration: Double, take: PageTake?) async {
-        let rate = Double(Self.framesPerSecond)
-        let clock = ContinuousClock(), start = clock.now
-        let last = Int64((duration * rate).rounded())
-        var slot: Int64 = 0
-        while !Task.isCancelled, slot < last {
-            do {
-                if slot == 0 { try await take?.begin() }
-                let image = try await snapshot()
-                try await append(image, at: CMTime(value: slot, timescale: Self.framesPerSecond), patient: false)
-                if try await take?.isOver() == true { isCut = false; break }
-                let elapsed = Self.seconds(clock.now - start)
-                slot = Self.slot(after: slot, elapsed: elapsed)
-                let remaining = Double(slot) / rate - elapsed
-                if remaining > 0 { try await Task.sleep(for: .seconds(remaining)) }
-            } catch is CancellationError { break } catch {
-                failure = error
-                break
-            }
-        }
-    }
-    /// Sound a runner hands over: base64 of interleaved 16-bit stereo, at most 2 MiB a piece.
-    nonisolated static func samples(_ encoded: Any?) -> [Int16]? { NoodletSound.samples(encoded) }
-    /// Places interleaved stereo samples where they were heard, `seconds` after the recording
-    /// started. Runners time their sound themselves, so a noodlet that starts playing late, or
-    /// pauses, keeps its place however the samples arrive.
-    func appendAudio(_ samples: [Int16], at seconds: Double) {
-        guard seconds.isFinite, seconds >= 0, samples.count % 2 == 0 else { return }
-        let start = Int((seconds * Self.audioRate).rounded()) * 2
-        let end = min(start + samples.count, limit)
-        guard start < end else { return }
-        if sound.count < end { sound += repeatElement(0, count: end - sound.count) }
-        sound.replaceSubrange(start..<end, with: samples[..<(end - start)])
-    }
-    private static func seconds(_ duration: Duration) -> Double {
-        Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
-    }
-    /// The slot to capture next, given how long the recording has been running. Waiting a fixed
-    /// interval after each capture would add the cost of the snapshot to every frame and set the
-    /// rate by it. Taking the next slot that has not passed keeps the grid even and the recording
-    /// in real time however slow the capture is.
-    nonisolated static func slot(after slot: Int64, elapsed: Double) -> Int64 {
-        max(slot + 1, Int64(elapsed * Double(framesPerSecond)) + 1)
     }
     /// A film waits for the encoder however long it takes (`patient`). Recording as the page runs,
     /// the encoder usually needs only a moment to catch up, and waiting for it must not block the
     /// noodlet being captured. Waiting longer than a frame would cost more than the frame is
     /// worth, so an encoder that stays behind loses this slot and the next capture takes a later
     /// one, which keeps the grid even.
-    private func append(_ image: NSImage, at time: CMTime, patient: Bool) async throws {
+    func append(_ picture: NoodletPicture, at frame: Int64, patient: Bool) async throws -> Bool {
         var waited = 0
         while !input.isReadyForMoreMediaData, patient || waited < 10 {
             if writer.status == .failed { throw writer.error ?? AppletError("Video encoding failed.") }
             try await Task.sleep(for: .milliseconds(patient ? 2 : 3))
             waited += 1
         }
-        guard input.isReadyForMoreMediaData else { return }
+        guard input.isReadyForMoreMediaData else { return false }
         var buffer: CVPixelBuffer?
         guard let pool = adaptor.pixelBufferPool,
             CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess, let buffer,
-            let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            let image = picture.image
         else { throw AppletError("Cannot allocate video frame.") }
-        try await drawer.draw(cg, into: buffer)
-        guard adaptor.append(buffer, withPresentationTime: time) else {
+        try await drawer.draw(image, into: buffer)
+        guard adaptor.append(buffer, withPresentationTime: CMTime(value: frame, timescale: NoodletRecorder.framesPerSecond)) else {
             throw writer.error ?? AppletError("Video encoding failed.")
         }
-        frames += 1
+        return true
     }
-    func finish() async throws {
-        // Stopped once its time is up, a film that fell behind still finishes the frames it owes.
-        if film != nil, let started, let task, ContinuousClock.now - started >= .seconds(duration) {
-            let deadline = Task {
-                try? await Task.sleep(for: Self.catchUp)
-                task.cancel()
-            }
-            await task.value
-            deadline.cancel()
-        }
-        task?.cancel()
-        await task?.value
-        task = nil
-        endActivity()
-        if let failure {
-            writer.cancelWriting()
-            throw failure
-        }
-        guard frames > 0 else {
-            writer.cancelWriting()
-            throw AppletError("No video frames were captured.")
-        }
+    func filmed() { endActivity() }
+    func finish(sound: [Int16]) async throws {
         input.markAsFinished()
         await writer.finishWriting()
         guard writer.status == .completed else {
@@ -263,8 +94,6 @@ import NoodletWeb
         }
     }
     func cancel() {
-        task?.cancel()
-        task = nil
         endActivity()
         writer.cancelWriting()
         try? FileManager.default.removeItem(at: videoURL)
@@ -290,7 +119,7 @@ import NoodletWeb
         let audio = AVAssetWriterInput(
             mediaType: .audio,
             outputSettings: [
-                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: audioRate,
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: NoodletRecorder.audioRate,
                 AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 192_000,
             ])
         for input in [picture, audio] {
@@ -301,7 +130,7 @@ import NoodletWeb
             throw reader.error ?? writer.error ?? AppletError("Cannot add sound to the video.")
         }
         writer.startSession(atSourceTime: .zero)
-        let frames = min(sound.count / 2, Int(length.seconds * audioRate))
+        let frames = min(sound.count / 2, Int(length.seconds * NoodletRecorder.audioRate))
         let chunks = try SoundChunks(Array(sound[..<(frames * 2)]))
         async let copied: Void = pump(picture) { pictures.copyNextSampleBuffer() }
         async let encoded: Void = pump(audio) { chunks.next() }
@@ -337,7 +166,10 @@ import NoodletWeb
     }
 }
 
-extension AppletRecording {
+extension AppletVideoWriter {
+    /// How long a noodlet is filmed when it is presented, the longest video it can have on its install page, and the
+    /// largest file that page plays.
+    nonisolated static let clipLength = 5.0, longestClip = 10.0, clipSize = 5 * 1_048_576
     /// Writes the start of the video at `source` as one the install page can play: silent, at most `longestClip` long and
     /// `clipSize` large. Nothing is at `destination` until it is whole.
     nonisolated static func clip(of source: URL, to destination: URL) async throws {
@@ -364,7 +196,7 @@ extension AppletRecording {
                 AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height),
                 AVVideoCompressionPropertiesKey: [
                     // Room is left for an encoder that goes over its average.
-                    AVVideoAverageBitRateKey: min(bitRate(for: size), Int(Double(clipSize) * 8 * 0.75 / length)),
+                    AVVideoAverageBitRateKey: min(NoodletRecorder.bitRate(width: Int(size.width), height: Int(size.height)), Int(Double(clipSize) * 8 * 0.75 / length)),
                     AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
                 ],
             ])
@@ -427,11 +259,11 @@ private final class SoundChunks: @unchecked Sendable {
     private let samples: [Int16]
     private let format: CMAudioFormatDescription
     private var frame = 0
-    private static let length = Int(AppletRecording.audioRate) / 10
+    private static let length = Int(NoodletRecorder.audioRate) / 10
     init(_ samples: [Int16]) throws {
         self.samples = samples
         var description = AudioStreamBasicDescription(
-            mSampleRate: AppletRecording.audioRate, mFormatID: kAudioFormatLinearPCM,
+            mSampleRate: NoodletRecorder.audioRate, mFormatID: kAudioFormatLinearPCM,
             mFormatFlags: kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked,
             mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4, mChannelsPerFrame: 2,
             mBitsPerChannel: 16, mReserved: 0)
@@ -468,9 +300,35 @@ private final class SoundChunks: @unchecked Sendable {
                 allocator: nil, dataBuffer: block, formatDescription: format,
                 sampleCount: count,
                 presentationTimeStamp: CMTime(
-                    value: CMTimeValue(frame), timescale: CMTimeScale(AppletRecording.audioRate)),
+                    value: CMTimeValue(frame), timescale: CMTimeScale(NoodletRecorder.audioRate)),
                 packetDescriptions: nil, sampleBufferOut: &buffer) == noErr
         else { return nil }
         return buffer
+    }
+}
+
+extension NoodletPicture {
+    private static let space = CGColorSpace(name: CGColorSpace.sRGB)!
+    private static let layout = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+    /// `image` as every host's recordings take one, in standard colour, drawn away from the main thread.
+    static func drawn(_ image: CGImage) async throws -> NoodletPicture {
+        nonisolated(unsafe) let image = image
+        return try await Task.detached(priority: .userInitiated) {
+            guard let context = CGContext(
+                data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                space: space, bitmapInfo: layout), let pixels = context.data
+            else { throw AppletError("Cannot picture the \(AppletFormat.noun).") }
+            context.setBlendMode(.copy)
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            return NoodletPicture(width: image.width, height: image.height, stride: context.bytesPerRow,
+                                  pixels: Data(bytes: pixels, count: context.bytesPerRow * image.height))
+        }.value
+    }
+    /// Its pixels as an image, without copying them.
+    var image: CGImage? {
+        CGDataProvider(data: pixels as CFData).flatMap {
+            CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: stride, space: Self.space,
+                    bitmapInfo: CGBitmapInfo(rawValue: Self.layout), provider: $0, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        }
     }
 }

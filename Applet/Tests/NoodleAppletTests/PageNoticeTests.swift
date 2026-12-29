@@ -8,13 +8,14 @@ import Darwin
 import Surface
 import XCTest
 
+@testable import AppletService
 @testable import NoodleApplet
 @testable import NoodletRuntime
 
 /// A noodlet's window keeps clear what its manifest asks to see through, and those watching it
 /// live hear when its page is not responding.
 @MainActor final class PageNoticeTests: XCTestCase {
-    private func open(_ manifest: NoodletManifest, html: String) async throws -> AppletSession {
+    private func open(_ manifest: NoodletManifest, html: String) async throws -> NoodletSession {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suite = "PageNotice." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!

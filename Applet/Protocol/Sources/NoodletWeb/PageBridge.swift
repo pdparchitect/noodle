@@ -24,7 +24,8 @@ import NoodletFormat
     /// the scripts given to the noodlet's own main page know it. Nil where the engine names the frame.
     public let token: String?
     public private(set) var stopped = false
-    private let store: any NoodletStore
+    /// The noodlet's data and secrets.
+    public let store: any NoodletStore
     private let network: WebNetwork
     private let offline: Bool
     private let log: (String, String) -> Void

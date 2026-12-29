@@ -5,10 +5,28 @@ import AppletBridge
 import AppletCore
 import Combine
 import NoodleSettingsUI
+import NoodletRuntime
 import SwiftUI
 import XCTest
 
 @testable import NoodleApplet
+
+extension WebRunner {
+  /// A noodlet's page without a session, whose data goes to `dataRoot`. `answer` stands in for its session.
+  convenience init(
+    package: NoodletPackage, dataRoot: URL, log: AppletLog, size: CGSize, storeID: UUID, foreground: Bool = false,
+    rememberFrame: Bool = true, testClock: Bool = false, secrets: AppletSecrets = AppletSecrets(storage: MemorySecrets()),
+    answer: ((String, [String: Any]) async throws -> Any)? = nil
+  ) {
+    let bridge = NoodletBridge(
+      store: AppletDataStore(dataRoot: dataRoot, account: AppletSecrets.account(package, dataRoot: dataRoot), secrets: secrets),
+      log: { log.append($0, $1) })
+    bridge.host = answer
+    self.init(NoodletPageSetup(
+      package: package, bridge: bridge, size: size, websiteData: dataRoot, foreground: foreground, testClock: testClock,
+      scripts: bridge.recordingScripts(testClock: testClock), log: log, remembersPlace: rememberFrame), storeID: storeID)
+  }
+}
 
 /// A test library whose bots keep their work under `root/Bots`, and the Hub's under `root/Hub Bots`.
 @MainActor func botLibrary(root: URL, defaults: UserDefaults, secrets: AppletSecrets = AppletSecrets(storage: MemorySecrets())) -> AppletLibrary {

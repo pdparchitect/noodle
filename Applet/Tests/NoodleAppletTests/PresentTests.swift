@@ -6,11 +6,12 @@ import AppletBridge
 import AppletCore
 import XCTest
 
+@testable import AppletService
 @testable import NoodleApplet
 
 /// Presenting a noodlet sets the picture and the short video its install page shows.
 @MainActor final class PresentTests: XCTestCase {
-    private var root: URL!, suite = "", defaults: UserDefaults!, library: AppletLibrary!, runtime: AppletRuntime!, session: AppletSession!
+    private var root: URL!, suite = "", defaults: UserDefaults!, library: AppletLibrary!, runtime: AppletRuntime!, session: NoodletSession!
 
     override func setUp() async throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -52,7 +53,7 @@ import XCTest
         let length = try await video.load(.duration).seconds, sound = try await video.loadTracks(withMediaType: .audio)
         XCTAssertEqual(length, 5, accuracy: 0.5)
         XCTAssertTrue(sound.isEmpty)
-        XCTAssertLessThan(try Data(contentsOf: clip).count, AppletRecording.clipSize)
+        XCTAssertLessThan(try Data(contentsOf: clip).count, AppletVideoWriter.clipSize)
         // Slow motion with every frame its own: the bars move 4 points a frame at full speed.
         let frames = try await RecordingSmoothnessTests.frames(clip, rows: RecordingSmoothnessTests.lanes.map(\.1)).map(\.positions)
         for (lane, (name, _)) in RecordingSmoothnessTests.lanes.enumerated() where name != "timer" {

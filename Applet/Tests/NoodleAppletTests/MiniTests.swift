@@ -125,7 +125,7 @@ final class MiniTests: XCTestCase {
 
     @MainActor func testThePageIsToldAndCanDragItsMiniWindow() async throws {
         let runner = try makeRunner(window: #"{"mini":{"width":320,"height":240}}"#)
-        try await runner.start()
+        try await runner.load()
         XCTAssertTrue(runner.mini.shrink())
         try await expect("true:true", from: runner)
         let strip = try await runner.evaluate("return window.__noodletDragStrip")

@@ -87,7 +87,7 @@ import XCTest
         let library = botLibrary(root: root, defaults: defaults)
         let runtime = AppletRuntime(library: library, defaults: defaults)
         var asked: [String] = []
-        runtime.authorize = { package in
+        runtime.dispatcher.authorize = { package in
             asked = package.manifest.permissions ?? []
             return "Permission was not given."
         }

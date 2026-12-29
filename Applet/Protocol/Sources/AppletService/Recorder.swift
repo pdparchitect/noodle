@@ -9,15 +9,20 @@ import NoodletWeb
     /// Encodes `picture` as frame `frame`, at 30 a second. One that is not `patient` may drop it rather than wait for
     /// the encoder, saying false.
     func append(_ picture: NoodletPicture, at frame: Int64, patient: Bool) async throws -> Bool
+    /// Filming has ended: every frame is in, or it failed or was stopped.
+    func filmed()
     /// Adds `sound`, interleaved 16-bit stereo at 48 kHz from the first frame, and writes the file.
     func finish(sound: [Int16]) async throws
     func cancel()
 }
 
+extension NoodletVideoWriter {
+    public func filmed() {}
+}
+
 /// How every host films a noodlet, writing what it films with the host's own encoder. On the page's own clock
 /// (`NoodletFilm`) every frame is filmed, one after another; a page that cannot be filmed so is recorded as it runs.
-/// The page's sound goes where it was heard. Noodle Applet on a Mac still has its own copy of this in its
-/// `AppletRecording`, until it moves onto the shared dispatcher (Applet/AGENTS.md, stage 3; #709).
+/// The page's sound goes where it was heard.
 @MainActor public final class NoodletRecorder: NoodletRecording {
     public nonisolated static let framesPerSecond: Int32 = 30
     public nonisolated static let audioRate = 48000.0
@@ -32,8 +37,9 @@ import NoodletWeb
     private var started: ContinuousClock.Instant?
     private var duration = 0.0
     private var frames: Int64 = 0
-    /// The frame after the last one filmed, which is how long the picture lasts.
+    /// Where the picture ends, as far as it is filmed.
     private var end: Int64 = 0
+    private var latest: Int64?
     private var failure: Error?
     private var sound: [Int16] = []
     private var limit = 0
@@ -51,7 +57,7 @@ import NoodletWeb
         return Int(min(max(pixels * 0.4, 2_000_000), 12_000_000))
     }
 
-    public func start(picture: @escaping @MainActor () async throws -> NoodletPicture, duration: Double, take: PageTake?) {
+    public func start(picture: @escaping @MainActor () async throws -> NoodletPicture, duration: Double, take: PageTake? = nil) {
         isCut = take != nil
         limit = Int(((duration + 1) * Self.audioRate).rounded()) * 2
         self.duration = duration
@@ -63,6 +69,7 @@ import NoodletWeb
             } else {
                 await self?.live(picture, duration: duration, take: take)
             }
+            self?.writer.filmed()
         }
     }
 
@@ -131,7 +138,14 @@ import NoodletWeb
     private func append(_ picture: NoodletPicture, at slot: Int64, patient: Bool) async throws {
         guard try await writer.append(picture, at: slot, patient: patient) else { return }
         frames += 1
-        end = slot + 1
+        end = Self.end(of: slot, after: latest)
+        latest = slot
+    }
+
+    /// Where the picture ends when `slot` is its last frame, `previous` being the one before: a video's last frame lasts
+    /// as long as the one before it did, so a recording at a few frames a second does not lose its last sound.
+    nonisolated static func end(of slot: Int64, after previous: Int64?) -> Int64 {
+        slot + max(1, previous.map { slot - $0 } ?? 1)
     }
 
     /// How long to wait before filming `slot`, `elapsed` seconds into the recording, so the page's clock never runs

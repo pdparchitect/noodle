@@ -116,11 +116,12 @@ struct HubPerson: Hashable, Identifiable, Decodable {
   let name: String
 }
 
-@MainActor final class AppletLibrary: ObservableObject {
+@MainActor final class AppletLibrary: ObservableObject, NoodletLibrary {
   let root: URL
   let documents: URL
   let botFolders: [BotFolder]
   @Published var entries: [LibraryEntry] = []
+  var listed: [NoodletPackage] { entries.map(\.package) }
   @Published var error: String?
   @Published var recent: [String]
   @Published var pinned: [String]

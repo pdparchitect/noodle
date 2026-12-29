@@ -5,16 +5,41 @@ import AppKit
 import AppletBridge
 import AppletCore
 import NoodletRuntime
+import NoodletWeb
 import ObjectiveC
 import SwiftUI
 import WebKit
 
+/// Apple's WebKit on this Mac, each noodlet in a window of its own. `offline` pages, an embedding app's, reach no network.
+@MainActor final class WebKitEngine: NoodletEngine {
+  private let defaults: UserDefaults
+  private let caches: URL
+  private let offline: Bool
+  /// `caches` is where what noodlets download is kept.
+  init(defaults: UserDefaults, caches: URL, offline: Bool) {
+    self.defaults = defaults
+    self.caches = caches
+    self.offline = offline
+  }
+  func page(_ setup: NoodletPageSetup) throws -> any NoodletEnginePage {
+    // WebKit keeps a page's web storage by an ID, made the first time it opens.
+    let key = "store.\(setup.package.key).\(setup.isTest ? "test" : "user")"
+    let id = defaults.string(forKey: key).flatMap(UUID.init(uuidString:)) ?? UUID()
+    defaults.set(id.uuidString, forKey: key)
+    return WebRunner(
+      setup, storeID: id, offline: offline,
+      // Its test runs' apart from everything else, as their data is.
+      cache: offline ? nil : WebNetwork.cache(
+        at: caches.appendingPathComponent("\(setup.package.key)/\(setup.isTest ? "Testing" : "User")"),
+        limit: AppletStorage.cacheLimit(defaults)))
+  }
+}
+
 /// A noodlet's page in its own window on this Mac: the shared runtime's page, with what only
-/// Applet has around it — the window, muting, recording and casting.
+/// Applet has around it — the window, muting and casting.
 @MainActor
-final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate, NoodletCastTarget {
+final class WebRunner: NSObject, NoodletEnginePage, NoodletPageHost, NSWindowDelegate, NoodletCastTarget {
   let package: NoodletPackage
-  let dataRoot: URL
   let log: AppletLog
   let page: NoodletPage
   var web: WKWebView { page.web }
@@ -33,29 +58,24 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate, NoodletCastT
   private var keyMonitor: Any?
   /// Takes a key press in the window that asks Noodle to annotate it, if it is one.
   var annotate: ((NSEvent) -> Bool)?
-  private(set) var rendering: AppletRenderingState?
+  var rendering: AppletRenderingState?
   /// A noodlet the user cannot see must not be heard either.
   private(set) var muted = false
   /// Opened by the person, so heard from the start; any other noodlet starts out of sight and silent.
   let foreground: Bool
-  /// Where the page's sound goes while a recording listens: interleaved stereo at
-  /// AppletRecording.audioRate, and when it was heard.
-  private var soundSink: (([Int16], Double) -> Void)?
-  init(
-    package: NoodletPackage, dataRoot: URL, log: AppletLog, size: CGSize, storeID: UUID,
-    foreground: Bool = false, rememberFrame: Bool = true, testClock: Bool = false,
-    secrets: AppletSecrets = .shared, offline: Bool = false, cache: URLCache? = nil
-  ) {
+  /// Answers what the page asks of its session, such as the sound a recording hears.
+  private let session: NoodletBridge
+  /// Where a person watching from another device clicks and scrolls.
+  private lazy var injector = SurfaceEventInjector(view: web)
+  init(_ setup: NoodletPageSetup, storeID: UUID, offline: Bool = false, cache: URLCache? = nil) {
+    let package = setup.package, foreground = setup.foreground, log = setup.log
     self.package = package
     self.foreground = foreground
-    self.dataRoot = dataRoot
     self.log = log
-    let animation = NoodletBridge.pageScript("Animation")
+    session = setup.bridge
     page = NoodletPage(
-      root: package.url, manifest: package.manifest,
-      store: AppletDataStore(
-        dataRoot: dataRoot, account: AppletSecrets.account(package, dataRoot: dataRoot), secrets: secrets),
-      dataStore: WKWebsiteDataStore(forIdentifier: storeID), frame: CGRect(origin: .zero, size: size),
+      root: package.url, manifest: package.manifest, store: setup.bridge.store,
+      dataStore: WKWebsiteDataStore(forIdentifier: storeID), frame: CGRect(origin: .zero, size: setup.size),
       features: (offline ? ["window"] : ["files", "window"]) + (AppletFormat.embeddedScheme == nil ? ["menu"] : []),
       // The person agreed to what the manifest declares before this page loaded.
       localNetwork: package.manifest.permissions?.contains("local-network") == true, offline: offline, cache: cache,
@@ -65,16 +85,17 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate, NoodletCastT
       // Muting a page leaves its speech synthesis audible, so a noodlet started out of sight
       // has none: shown later, it still cannot speak.
       if !foreground { Self.withoutSpeech(configuration.preferences, log: log) }
-      configuration.userContentController.addUserScript(WKUserScript(
-        source: "(() => { const synthetic = \(testClock);\n\(animation)\n})();",
-        injectionTime: .atDocumentStart, forMainFrameOnly: true))
+      for script in setup.scripts {
+        configuration.userContentController.addUserScript(WKUserScript(
+          source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+      }
       WindowPresentation.addDragStrip(package.manifest.window ?? NoodletWindowOptions(), to: configuration)
     }
     // The person agreed to the manifest's permissions before this page loaded.
     page.declaredCapture = .grant
     let options = package.manifest.window ?? NoodletWindowOptions()
-    window = WindowPresentation.make(options, size: size)
-    mini = NoodletMini(window, options: options, key: package.key, remember: rememberFrame)
+    window = WindowPresentation.make(options, size: setup.size)
+    mini = NoodletMini(window, options: options, key: package.key, remember: setup.remembersPlace)
     cast = NoodletCast(window, mini: mini)
     actions = NoodletWindowActions(window, mini: mini, casting: { [cast] in cast.isCasting })
     super.init()
@@ -94,7 +115,7 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate, NoodletCastT
       log.append("window", "This WebKit build does not support transparent page backgrounds.")
     }
     WindowPresentation.apply(
-      options, to: window, content: web, size: size, key: package.key, remember: rememberFrame)
+      options, to: window, content: web, size: setup.size, key: package.key, remember: setup.remembersPlace)
     let notice = NoticeHost(rootView: PageNotice(activity: page.activity))
     notice.translatesAutoresizingMaskIntoConstraints = false
     web.addSubview(notice)
@@ -108,40 +129,37 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate, NoodletCastT
     if package.manifest.permissions?.contains("screen-capture") == true, !NoodletPage.supportsDisplayCapture {
       log.append("permissions", "This WebKit build does not support screen capture from HTML.")
     }
-    if testClock {
+    if setup.testClock {
       log.append("rendering", "Synthetic test clock: step advances main-page RAF and performance.now at 60 Hz; visibility is overridden. Timers, Date, media, workers and CSS animations retain native timing.")
     } else {
       log.append("rendering", "Native WebKit timing, except while recorded: a recording moves animation frames, performance.now, Date, timers and CSS animations on one frame at a time. Hidden pages may suspend animation frames or pause their own simulation; a capture does not establish visual readiness.")
     }
-    web.configuration.userContentController.addUserScript(WKUserScript(
-      source: NoodletBridge.pageScript("Sound"),
-      injectionTime: .atDocumentStart, forMainFrameOnly: true))
-  }
-  /// The page keeps its mute: WebKit still renders what a muted page plays, so a
-  /// recording hears it while the Mac does not.
-  func listen(_ sink: @escaping ([Int16], Double) -> Void) async throws {
-    soundSink = sink
-    _ = try await evaluate("return window.__noodletSound?.start() ?? false")
-  }
-  /// Returns once the page has handed over everything it played.
-  func stopListening() async throws {
-    defer { soundSink = nil }
-    _ = try await evaluate("return await window.__noodletSound?.stop() ?? false")
   }
   /// Where the page is on screen, while it is shown.
   var screenFrame: CGRect? {
     guard window.isVisible, window.alphaValue > 0 else { return nil }
     return window.convertToScreen(web.convert(web.bounds, to: nil))
   }
+  var windowFrame: CGRect? { screenFrame == nil ? nil : window.frame }
+  var isShown: Bool { place != nil }
   var place: WindowPlace? {
     guard window.isVisible, window.alphaValue > 0 else { return nil }
     return WindowPlace(
       frame: mini.normalFrame ?? window.frame, focused: NSApp.isActive && window.isKeyWindow, window: window.windowNumber)
   }
+  /// Where the window was, and whether it had the keyboard, when its next version was asked for: by the time that one
+  /// is ready the person may have closed it, or answered a permission prompt.
+  private var left: WindowPlace?
+  /// The new window remembers where the user puts it from now on.
+  func makeWay() {
+    left = place
+    window.setFrameAutosaveName("")
+  }
+  func load() async throws { try await load(replacing: nil) }
   /// A page taking another's place comes up once it has loaded, over the one it replaces.
-  func start(in place: WindowPlace? = nil) async throws {
+  func load(replacing old: (any NoodletEnginePage)?) async throws {
+    let place = (old as? WebRunner)?.left
     setMuted(!foreground)
-    if !foreground { log.append("audio", "Muted: \(AppletFormat.indefinite) makes sound only while it is in the foreground.") }
     if foreground, let place {
       // WebKit draws only a window on screen, so the page loads hidden behind the one it replaces.
       window.setFrame(place.frame, display: false)
@@ -164,21 +182,17 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate, NoodletCastT
   func hide() {
     setMuted(true)
     window.orderOut(nil)
-    if watched || recorded { presentUnseen() }
+    if watched { presentUnseen() }
   }
   /// While a person watches from another device, or a recording runs, the page must draw as if
   /// seen, which WebKit only does for a window on screen, so a window the Mac does not show goes
   /// there transparent and out of the way. Its sound stays as it was.
   var watched = false {
-    didSet { seenElsewhere(watched || recorded, was: oldValue || recorded) }
-  }
-  var recorded = false {
-    didSet { seenElsewhere(watched || recorded, was: watched || oldValue) }
-  }
-  private func seenElsewhere(_ seen: Bool, was: Bool) {
-    guard seen != was else { return }
-    if seen, !window.isVisible { presentUnseen() }
-    if !seen, window.alphaValue == 0 { window.orderOut(nil); restoreSeen() }
+    didSet {
+      guard watched != oldValue else { return }
+      if watched, !window.isVisible { presentUnseen() }
+      if !watched, window.alphaValue == 0 { window.orderOut(nil); restoreSeen() }
+    }
   }
   /// How the window takes part in Mission Control and ⌘` while the Mac shows it.
   private var seenBehavior: NSWindow.CollectionBehavior?
@@ -285,6 +299,7 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate, NoodletCastT
     // Whatever still holds the view, the page's sound and scripts end with the noodlet.
     setMuted(true)
     page.stop()
+    session.stop()
     window.close()
     window.contentView = nil
   }
@@ -297,7 +312,7 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate, NoodletCastT
     WindowPresentation.putAway(window) { [weak self] in
       guard let self, self.putAway, !self.stopped else { return }
       self.leaveMini()
-      if self.watched || self.recorded { self.presentUnseen() }
+      if self.watched { self.presentUnseen() }
     }
     return false
   }
@@ -318,34 +333,20 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate, NoodletCastT
   func handleBridge(operation: String, body: [String: Any]) async -> (Any?, String?) {
     await page.handleBridge(operation: operation, body: body)
   }
-  /// What the page asks of its window and its recording.
+  /// What the page asks of its session and its window.
   func perform(_ operation: String, body: [String: Any]) async throws -> Any {
-    switch operation {
-    case "rendering":
-      let data = try JSONSerialization.data(withJSONObject: body["state"] ?? [:])
-      rendering = try JSONDecoder().decode(AppletRenderingState.self, from: data)
-      return true
-    case "sound":
-      guard let sink = soundSink else { return false }
-      guard let samples = AppletRecording.samples(body["pcm"]), let at = body["at"] as? Double
-      else { throw AppletError("Sound must be base64 16-bit stereo within 2 MiB.") }
-      sink(samples, at)
-      return true
-    default: return try actions.perform(operation, body: body)
-    }
+    if ["rendering", "sound"].contains(operation), let answer = session.host { return try await answer(operation, body) }
+    return try actions.perform(operation, body: body)
   }
+  /// What a person watching remotely did, as real events in the page.
+  func deliver(_ input: SurfaceInput) async throws { try injector.deliver(input) }
   func evaluate(_ source: String) async throws -> String { try await page.evaluate(source) }
   /// A key the controller holds or lets go, as the key events a keyboard gives the page.
   private func press(_ change: GamepadKeyChange) {
     guard let script = PageKeys.script(for: .hold(key: change.key, pressed: change.pressed)) else { return }
     Task { _ = try? await page.evaluate(script) }
   }
-  func perform(_ request: AppletRequest) async throws -> String {
-    if request.operation == .eval { return try await evaluate(request.text ?? "") }
-    let bytes = try JSONEncoder().encode(request)
-    let json = String(decoding: bytes, as: UTF8.self)
-    return try await evaluate("return await window.__noodletControl(\(json));")
-  }
+
   /// Whether WebKit draws the page's latest changes on request. One that does not, such as while
   /// the Mac's display sleeps, is pictured as it last drew.
   private var drawsOnRequest = true
@@ -362,18 +363,27 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate, NoodletCastT
     }
     return try await page.snapshot(width: width)
   }
-  /// Puts the page on a recording's clock, which moves only as the recording films its frames.
-  func beginFilm(framesPerSecond: Int32) async throws {
-    _ = try await evaluate("return await window.__noodletAnimation.film.begin(\(framesPerSecond))")
-  }
-  /// Moves the page's clock on by one frame of the film, running what falls due in it.
-  func advanceFilm() async throws {
-    _ = try await evaluate("return await window.__noodletAnimation.film.frame()")
-  }
-  func endFilm() async {
-    do { _ = try await evaluate("return window.__noodletAnimation.film.end()") } catch {
-      log.append("recording", "The \(AppletFormat.noun) may not have its own clock back: \(error.localizedDescription)")
+  /// The page as a live view shows it, straight from WebKit.
+  func surface() async throws -> CGImage {
+    guard let picture = try await frame().cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+      throw AppletError("The \(AppletFormat.noun) cannot be shown.")
     }
+    return picture
+  }
+  /// A recording's frame, whose encoder takes even sizes.
+  func picture(width: Int?) async throws -> NoodletPicture {
+    let image = try await frame(width: width.map { CGFloat($0 / 2 * 2) })
+    guard let picture = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+      throw AppletError("The \(AppletFormat.noun) cannot be pictured.")
+    }
+    return try await .drawn(picture)
+  }
+  func screenshot() async throws -> NoodletScreenshot {
+    let image = try await frame()
+    guard let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
+      let png = bitmap.representation(using: .png, properties: [:])
+    else { throw AppletError("PNG encoding failed.") }
+    return NoodletScreenshot(png: png, width: Int(image.size.width), height: Int(image.size.height))
   }
 }
 
