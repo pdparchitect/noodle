@@ -20,10 +20,9 @@ struct ComputerFilesView: View {
     @State private var path = ""
     @State private var enteringPath = false
     @State private var searching = false
+    @FocusState private var searchFocused: Bool
     @State private var previewNotice: String?
-    @State private var searchFocused = false
     @State private var fileFocusRequest = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var appearance: ComputerAppearance
 
     init(model: ComputerFilesModel, appearance: ComputerAppearance = .init()) {
@@ -120,9 +119,12 @@ struct ComputerFilesView: View {
     private var observedContent: some View {
         fileContent
         .background(Color(computerColour(appearance.terminalBackground)).opacity(appearance.terminalOpacity))
+        .searchable(text: $model.filter, isPresented: $searching, placement: .toolbar, prompt: "Search")
+        .searchFocused($searchFocused)
+        .foldsToolbarSearch()
         .toolbar { fileToolbar }
         .quickLookPreview($panelURL)
-        .onChange(of: searching) { _, active in if !active { searchFocused = false; fileFocusRequest += 1 } }
+        .onChange(of: searching) { _, active in if !active { fileFocusRequest += 1 } }
         .onChange(of: model.previewURL) { _, url in
             if quickLookRequested, let url { panelURL = url; quickLookRequested = false }
             else if panelURL != nil { panelURL = url }
@@ -191,33 +193,7 @@ struct ComputerFilesView: View {
                 .menuIndicator(.hidden).help("File Actions")
         }
         ToolbarSpacer(.fixed, placement: .automatic)
-        ToolbarItem(id: "files-search", placement: .automatic) {
-            Group {
-                if searching {
-                    HStack(spacing: 7) {
-                        Image(systemName: "magnifyingglass")
-                        ComputerFileSearchField(text: $model.filter, focused: $searchFocused) {
-                            searching = false; model.filter = ""
-                        }.frame(minWidth: 0)
-                        Button { searching = false; model.filter = "" } label: {
-                            Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(.secondary)
-                        }.help("Close Search")
-                    }
-                    .padding(.horizontal, 9)
-                    .frame(minWidth: 120, idealWidth: 240, maxWidth: 240)
-                    .frame(height: 34)
-                    .overlay(Capsule().strokeBorder(.primary.opacity(searchFocused ? 0.4 : 0), lineWidth: 2))
-                    .buttonStyle(.borderless)
-                    .transition(.opacity)
-                } else {
-                    Button { openSearch() } label: {
-                        Label("Search", systemImage: "magnifyingglass")
-                    }.help("Search (⌘F)")
-                    .transition(.opacity)
-                }
-            }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: searching)
-        }
+        DefaultToolbarItem(kind: .search, placement: .automatic)
         CompanionSettingsToolbarItem()
     }
     @ViewBuilder private var galleryPreview: some View {
@@ -236,10 +212,6 @@ struct ComputerFilesView: View {
             }.padding(20)
         } else { Color.clear }
     }
-    private func openSearch() {
-        if searching { searchFocused = true }
-        else { searching = true }
-    }
     private func keyboardAction(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
         if modifiers == .command {
@@ -251,7 +223,7 @@ struct ComputerFilesView: View {
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "[": model.back(); return true
             case "]": model.forward(); return true
-            case "f": openSearch(); return true
+            case "f": searchFocused = true; return true
             default: break
             }
         }
@@ -272,6 +244,13 @@ struct ComputerFilesView: View {
             model.loadPreview()
             if model.previewStatus != "Loading preview…" { previewNotice = model.previewStatus; quickLookRequested = false }
         }
+    }
+}
+
+extension NSView {
+    /// Takes the cursor back once search closes, unless it went to another field, such as the sidebar's search.
+    func focusUnlessTyping() {
+        if let window, !(window.firstResponder is NSText) { window.makeFirstResponder(self) }
     }
 }
 
@@ -354,7 +333,7 @@ private struct GuestFileTable: NSViewRepresentable {
         table.keyAction = keyAction
         if coordinator.focusRequest != focusRequest {
             coordinator.focusRequest = focusRequest
-            DispatchQueue.main.async { [weak table] in if let table { table.window?.makeFirstResponder(table) } }
+            DispatchQueue.main.async { [weak table] in table?.focusUnlessTyping() }
         }
         let items = model.visible
         if coordinator.items != items { coordinator.items = items; table.reloadData() }

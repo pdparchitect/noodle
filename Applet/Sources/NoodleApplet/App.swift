@@ -366,6 +366,7 @@ private struct LibraryView: View {
   @ObservedObject var installer: NoodletInstaller
   @ObservedObject var publisher: NoodletPublisher
   @State private var search = ""
+  @FocusState private var searching: Bool
   @Environment(\.colorScheme) private var colorScheme
   @State private var selection: LibraryFilter? = .section(.all)
   @State private var columnVisibility = NavigationSplitViewVisibility.all
@@ -498,6 +499,10 @@ private struct LibraryView: View {
         }
       }
       .conversationTopFade()
+      .searchable(text: $search, placement: .toolbar, prompt: "Search")
+      .searchFocused($searching)
+      .foldsToolbarSearch()
+      .background { Button("Search") { searching = true }.keyboardShortcut("f").hidden() }
       .navigationTitle(person?.name ?? category?.capitalized ?? section?.rawValue ?? "All")
       .toolbar { libraryToolbar }
     }
@@ -590,6 +595,8 @@ private struct LibraryView: View {
     chosenSpace = library.hub.contains(entry.id) ? .hub : .personal
     selection = .section(library.hidden.contains(entry.id) ? .hidden : .all)
     search = entry.title
+    // Folded, the search would hide why only one is listed.
+    searching = true
     library.showing = nil
   }
   private func install(_ entry: LibraryEntry) {
@@ -625,14 +632,10 @@ private struct LibraryView: View {
       ToolbarItem(id: "applet-open", placement: .automatic) { openNoodletButton }
     }
     if #available(macOS 26.0, *) {
+      // The system's search field, on the right: without the spacer it follows the sidebar.
       ToolbarSpacer(.flexible, placement: .automatic)
-    } else {
-      ToolbarItem(placement: .automatic) { Spacer() }
+      DefaultToolbarItem(kind: .search, placement: .automatic)
     }
-    searchToolbar
-  }
-  @ToolbarContentBuilder private var searchToolbar: some ToolbarContent {
-    ToolbarItem(id: "applet-search", placement: .automatic) { AppletToolbarSearch(text: $search) }
   }
 }
 

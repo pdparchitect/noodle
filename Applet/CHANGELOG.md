@@ -12,6 +12,7 @@
 
 ### Changed
 
+- Search in the library is the system’s own search field. It stays open while it has text in it.
 - Noodlets have livelier icons, in four styles: plain, pattern, toy and poster. Each noodlet gets a pattern or a poster from its title, and your bot can choose any of the four. Icons drawn for a noodlet stay as they are.
 - When a new version of Applet writes a published noodlet’s GitHub page differently, the noodlet is listed under Changed until you publish it again, even if the noodlet is the same. After this update, that includes every noodlet you have published; if its page is already up to date, choosing Publish Changes clears it.
 - When you publish and only the noodlet’s GitHub page changed, the draft post on X no longer calls it a new version.

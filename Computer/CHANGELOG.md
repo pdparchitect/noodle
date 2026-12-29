@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Search in Files is the system’s own search field. It stays open while it has text in it.
+
 ## [0.41.0] - 2026-12-29
 
 ### Removed

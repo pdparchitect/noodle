@@ -171,7 +171,7 @@ struct GuestFileGrid: NSViewRepresentable {
         collection.keyAction = keyAction
         if context.coordinator.focusRequest != focusRequest {
             context.coordinator.focusRequest = focusRequest
-            DispatchQueue.main.async { [weak collection] in if let collection { collection.window?.makeFirstResponder(collection) } }
+            DispatchQueue.main.async { [weak collection] in collection?.focusUnlessTyping() }
         }
         let items = model.visible
         collection.names = items.map(\.name)
