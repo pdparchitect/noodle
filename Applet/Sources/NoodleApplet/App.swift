@@ -522,6 +522,7 @@ private struct LibraryView: View {
         try? await Task.sleep(for: .seconds(5))
       }
     }
+    .onChange(of: library.showing, initial: true) { find(library.showing) }
     .onChange(of: space) { if person != nil { selection = .section(.all) } }
     .onAppear { columnVisibility = sidebarVisible ? .all : .detailOnly }
     .onChange(of: columnVisibility) { _, value in sidebarVisible = value != .detailOnly }
@@ -582,6 +583,14 @@ private struct LibraryView: View {
                            remove: { removing = $0 }, trash: { trashing = $0 }, install: install)
     card.publishing = publisher.items
     return card
+  }
+  /// Leaves only the noodlet's card, as searching for it where it is listed does.
+  private func find(_ id: String?) {
+    guard let entry = library.entries.first(where: { $0.id == id }) else { return }
+    chosenSpace = library.hub.contains(entry.id) ? .hub : .personal
+    selection = .section(library.hidden.contains(entry.id) ? .hidden : .all)
+    search = entry.title
+    library.showing = nil
   }
   private func install(_ entry: LibraryEntry) {
     Task { do { try await installedApps.toggle(entry) } catch { library.error = error.localizedDescription } }

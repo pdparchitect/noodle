@@ -4,7 +4,8 @@
 import AppKit
 import SwiftUI
 import NoodleCore
-import NoodleSettingsUI
+// Its link style too, for the apps whose settings build on these.
+@_exported import NoodleSettingsUI
 import NoodleRuntime
 
 public struct HarnessesSettingsView: View {

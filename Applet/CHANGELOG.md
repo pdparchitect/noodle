@@ -15,6 +15,8 @@
 - When a new version of Applet writes a published noodlet’s GitHub page differently, the noodlet is listed under Changed until you publish it again, even if the noodlet is the same. After this update, that includes every noodlet you have published; if its page is already up to date, choosing Publish Changes clears it.
 - When you publish and only the noodlet’s GitHub page changed, the draft post on X no longer calls it a new version.
 - Bots now know that a noodlet’s preview can be published, and choose and check the screen it shows before taking it.
+- Permissions, Secrets and Storage in Settings show each noodlet’s icon, and let you open the noodlet or show it in the library. Secrets are listed under the noodlet they belong to.
+- Storage counts everything a noodlet takes, its files, saved data and cache, and lists the largest first.
 - The options in the Publish to GitHub window are switches instead of checkboxes.
 - The library lists the noodlets made or changed last first, instead of by name.
 - Recent in the sidebar is now called Recently Opened.

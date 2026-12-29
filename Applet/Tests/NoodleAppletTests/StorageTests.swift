@@ -115,15 +115,38 @@ final class StorageTests: XCTestCase {
         let usage = AppletStorageUsage()
         await usage.refresh(root: root, defaults: defaults).value
         XCTAssertEqual(usage.sizes, ["a": 3])
-        XCTAssertEqual(usage.cached, 23)
+        XCTAssertEqual(usage.cached, ["a": 5, "b": 7, "open": 11])
 
         await AppletStorage.remove("a", root: root, defaults: defaults)
         await usage.refresh(root: root, defaults: defaults).value
-        XCTAssertEqual(usage.cached, 18)
+        XCTAssertEqual(usage.cached, ["b": 7, "open": 11])
 
         await AppletStorage.clearCaches(root: root, keeping: ["open"])
         await usage.refresh(root: root, defaults: defaults).value
-        XCTAssertEqual(usage.cached, 11, "One that is open keeps its own")
+        XCTAssertEqual(usage.cached, ["open": 11], "One that is open keeps its own")
+    }
+
+    /// A noodlet counts whole: its own files and the picture of its window, what it saved, and its cache.
+    @MainActor func testUsageCountsEverythingANoodletTakes() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "StorageTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        for (path, count) in [("Big.noodlet/art/cover.png", 100), ("Big.noodlet/index.html", 20), ("Thumbnails/big.png", 3), ("Small.noodlet/index.html", 5),
+                              ("Data/small/file", 7), ("Caches/small/User/file", 11), ("Data/gone/file", 13)] {
+            let file = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(count: count).write(to: file)
+        }
+        let usage = AppletStorageUsage()
+        await usage.refresh(root: root, packages: ["big": root.appendingPathComponent("Big.noodlet"), "small": root.appendingPathComponent("Small.noodlet")],
+                            defaults: defaults).value
+        XCTAssertEqual(usage.files, ["big": 123, "small": 5])
+        XCTAssertEqual(usage.total("small"), 23)
+        XCTAssertEqual(usage.largest, ["big", "small", "gone"])
     }
 
     func testTheCacheLimitIsThePersonsOwn() {

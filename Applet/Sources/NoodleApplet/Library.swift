@@ -130,6 +130,8 @@ struct HubPerson: Hashable, Identifiable, Decodable {
   @Published var hub: [String]
   /// Those with an app of their own in Applications.
   @Published var installed: Set<String> = []
+  /// One to find in the library's window, by its key, until the window shows it.
+  @Published var showing: String?
   func appCommand(for entry: LibraryEntry) -> String {
     installed.contains(entry.id) ? "Remove from Applications" : "Add to Applications"
   }

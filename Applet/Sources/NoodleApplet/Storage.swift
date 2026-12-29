@@ -34,11 +34,7 @@ import WebKit
   /// Bytes saved per noodlet. `stores` are its website data stores and `websiteData` the
   /// folder WebKit keeps them in; only the page's own data counts, not WebKit's bookkeeping.
   nonisolated static func sizes(root: URL, stores: [String: [UUID]] = [:], websiteData: URL? = nil) -> [String: Int] {
-    let data = root.appendingPathComponent("Data")
-    var sizes: [String: Int] = [:]
-    for key in (try? FileManager.default.contentsOfDirectory(atPath: data.path)) ?? [] {
-      sizes[key] = bytes(in: data.appendingPathComponent(key))
-    }
+    var sizes = sizes(in: root.appendingPathComponent("Data"))
     guard let websiteData else { return sizes }
     for (key, ids) in stores {
       for id in ids {
@@ -48,6 +44,14 @@ import WebKit
           + bytes(in: store.appendingPathComponent("Cookies"))
         if saved > 0 { sizes[key, default: 0] += saved }
       }
+    }
+    return sizes
+  }
+  /// What each folder in `folder` holds, which are named by noodlet.
+  nonisolated static func sizes(in folder: URL) -> [String: Int] {
+    var sizes: [String: Int] = [:]
+    for key in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] {
+      sizes[key] = bytes(in: folder.appendingPathComponent(key))
     }
     return sizes
   }
@@ -105,29 +109,43 @@ import WebKit
 @MainActor final class AppletStorageUsage: ObservableObject {
   static let shared = AppletStorageUsage()
   @Published private(set) var sizes: [String: Int]?
-  /// What every noodlet's cache holds together.
-  @Published private(set) var cached = 0
+  /// What each noodlet's cache holds, and what its own files take with the picture of its window.
+  @Published private(set) var cached: [String: Int] = [:]
+  @Published private(set) var files: [String: Int] = [:]
+  func total(_ key: String) -> Int { (sizes?[key] ?? 0) + (cached[key] ?? 0) + (files[key] ?? 0) }
+  /// Everything that takes space, the largest first.
+  var largest: [String] {
+    guard let sizes else { return [] }
+    let totals = Set(sizes.keys).union(cached.keys).union(files.keys).map { (key: $0, total: total($0)) }
+    return totals.sorted { ($1.total, $0.key) < ($0.total, $1.key) }.map(\.key)
+  }
   private var generation = 0
 
   /// Measures off the main thread; a large library takes long to walk. Noodlets with nothing
   /// saved are left out.
   @discardableResult func refresh(
-    root: URL, defaults: UserDefaults = .standard, websiteData: URL? = AppletStorage.websiteData
+    root: URL, packages: [String: URL] = [:], defaults: UserDefaults = .standard, websiteData: URL? = AppletStorage.websiteData
   ) -> Task<Void, Never> {
     generation += 1
     let current = generation
     let stores = AppletStorage.stores(defaults: defaults)
     return Task {
-      let (sizes, cached) = await Task.detached(priority: .utility) {
+      let (sizes, cached, files) = await Task.detached(priority: .utility) {
         let sizes = AppletStorage.sizes(root: root, stores: stores, websiteData: websiteData)
         // Without WebKit's folder, website data cannot be measured, so its noodlets stay listed.
         let unmeasured = websiteData == nil ? stores.mapValues { _ in 0 } : [:]
         return (sizes.merging(unmeasured) { size, _ in size }.filter { $0.value > 0 || unmeasured[$0.key] != nil },
-                AppletStorage.bytes(in: AppletStorage.caches(of: root)))
+                AppletStorage.sizes(in: AppletStorage.caches(of: root)),
+                packages.reduce(into: [String: Int]()) { files, package in
+                  let picture = root.appendingPathComponent("Thumbnails/\(package.key).png")
+                  files[package.key] = AppletStorage.bytes(in: package.value)
+                    + ((try? picture.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                })
       }.value
       guard current == generation else { return }
       self.sizes = sizes
       self.cached = cached
+      self.files = files
     }
   }
 }
