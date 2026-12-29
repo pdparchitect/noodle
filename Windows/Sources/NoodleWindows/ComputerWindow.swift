@@ -17,12 +17,14 @@ import WinUI
     private static var opened: [Key: ComputerWindow] = [:]
 
     static func action(for computer: LinkComputer, status: LinkStatus?) -> String? {
+        guard status?.offersComputers != false else { return nil }
         let parts = HubComputerPart.offered(card: false, kept: computer, status: status)
         guard let first = parts.first else { return nil }
         return parts.count > 1 ? "Open" : first.title
     }
 
     static func show(on chats: HubChats, computer: Foundation.UUID, title: String, card: LinkRequest? = nil) {
+        guard chats.offersComputers else { return }
         let key = Key(hub: chats.id, computer: computer)
         if let viewer = opened[key] {
             if let card {
@@ -148,6 +150,7 @@ import WinUI
     private var offered: [HubComputerPart] { HubComputerPart.offered(card: card != nil, kept: kept, status: chats.pairing.status) }
 
     private func trackParts() {
+        guard chats.offersComputers else { return }
         let (kept, offered) = withObservationTracking { (self.kept, self.offered) } onChange: { [weak self] in
             Task { @MainActor in self?.trackParts() }
         }

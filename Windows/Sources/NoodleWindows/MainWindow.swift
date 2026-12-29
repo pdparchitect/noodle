@@ -675,7 +675,7 @@ import WinUI
         }
         if work != nil {
             menu.items.append(MenuFlyoutSeparator())
-            if let hubs, hubs.hasHubs {
+            if let hubs, !hubs.computerHubs.isEmpty {
                 add("Computers") { [weak self] in
                     guard let self else { return }
                     let computers = ComputersPage(hubs: hubs)
@@ -943,7 +943,7 @@ import WinUI
             }
         }
         if let tasks, page === tasks.root { tasks.refresh() }
-        ComputerWindow.closeExcept(hubs?.hubs.chats ?? [])
+        ComputerWindow.closeExcept(hubs?.computerHubs ?? [])
         if let computers, page === computers.root { computers.refresh() }
         let unread = source.unreadCount
         if unread != badgeCount {

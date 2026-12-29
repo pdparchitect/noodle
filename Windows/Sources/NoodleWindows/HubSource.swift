@@ -53,6 +53,7 @@ import ProductIdentity
     }
 
     var hasHubs: Bool { !hubs.chats.isEmpty }
+    var computerHubs: [HubChats] { hubs.chats.filter(\.offersComputers) }
 
     /// Checks in with every Hub and follows each one's changes for as long as the app runs.
     func start() {
@@ -346,7 +347,8 @@ import ProductIdentity
             return ShownReaction(emoji: emoji, count: chosen.count, isMine: chosen.contains { $0.author == .you },
                                  names: chosen.map { name(of: $0.author, in: chats) }.joined(separator: ", "))
         }
-        let attachments = message.attachments.map {
+        let status = chats.pairing.status
+        let attachments = message.attachments.filter { $0.isShown(on: status) }.map {
             ShownAttachment(id: $0.id, message: message.id, filename: $0.filename, mediaType: $0.mediaType, byteCount: $0.byteCount,
                             url: $0.url, title: $0.card?.title, detail: $0.card?.detail, image: $0.card?.image,
                             annotation: $0.annotation.map { .init(source: $0.sourceFilename, quote: $0.quote, comment: $0.comment, message: $0.sourceMessageID) },
@@ -444,7 +446,7 @@ import ProductIdentity
 
     private func message(of attachment: ShownAttachment, in id: String) -> (HubList.Row, LinkMessage, LinkAttachment)? {
         guard let row = row(id), let message = row.chats.messages(of: row.thread).first(where: { $0.id == attachment.message }),
-              let file = message.attachments.first(where: { $0.id == attachment.id }) else { return nil }
+              let file = message.attachments.first(where: { $0.id == attachment.id }), file.isShown(on: row.chats.pairing.status) else { return nil }
         return (row, message, file)
     }
 
@@ -577,6 +579,19 @@ import ProductIdentity
     }
 }
 
+extension LinkAttachment {
+    /// Only hide live cards the Hub excludes. A pending status or an older Hub leaves them in place.
+    func isShown(on status: LinkStatus?) -> Bool {
+        guard let status, !status.offersComputers || !status.offersNoodlets, let url else { return true }
+        switch CompanionLink(url) {
+        case .computer: return status.offersComputers
+        case .noodlet: return status.offersNoodlets
+        case .browser, nil: return true
+        }
+    }
+}
+
 extension HubChats {
+    var offersComputers: Bool { pairing.status?.offersComputers != false }
     var spaceKey: String? { pairing.hub?.key.x963.base64EncodedString() }
 }

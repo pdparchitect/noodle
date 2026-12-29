@@ -9,6 +9,7 @@ All notable changes to Noodle are documented here, following
 ### Changed
 
 - When your Hub or your plan there leaves out computers, Noodle no longer lists that Hub’s computers or offers to make one. When it leaves out noodlets, a Hub bot’s noodlet is no longer offered to open, on this Mac or on the Hub.
+- On Windows, Noodle hides computer and noodlet cards that your Hub or plan turns off and leaves that Hub out of Computers when computers are off.
 
 ### Fixed
 

@@ -42,8 +42,12 @@ import WinUI
         Xaml.onClick(root, "Refresh") { [weak self] _, _ in MainActor.assumeIsolated { self?.reload() } }
     }
 
-    func reload() {
-        for chats in hubs.hubs.chats where loading.insert(chats.id).inserted {
+    func reload() { refresh(reload: true) }
+
+    func refresh(reload: Bool = false) {
+        let available = hubs.computerHubs
+        for chats in available where reload || !displayed.contains(where: { $0.id == chats.id }) {
+            guard loading.insert(chats.id).inserted else { continue }
             failures[chats.id] = nil
             Task { [weak self] in
                 do { try await chats.loadComputers() } catch { self?.failures[chats.id] = error.localizedDescription }
@@ -51,11 +55,7 @@ import WinUI
                 self?.refresh()
             }
         }
-        refresh()
-    }
-
-    func refresh() {
-        let sections = hubs.hubs.chats.map { chats in
+        let sections = available.map { chats in
             let status = loading.contains(chats.id) ? "Loading…" : failures[chats.id] ?? chats.error
             return Section(id: chats.id, name: chats.hubName, computers: chats.computers, status: status,
                            actions: chats.computers.map { ComputerWindow.action(for: $0, status: chats.pairing.status) })
@@ -63,8 +63,8 @@ import WinUI
         guard sections != displayed || rows.children.size == 0 else { return }
         displayed = sections
         rows.children.clear()
-        if sections.isEmpty { rows.children.append(MessageText.plain("No Hubs joined.")) }
-        for (chats, section) in zip(hubs.hubs.chats, sections) {
+        if sections.isEmpty { rows.children.append(MessageText.plain(hubs.hasHubs ? "No computers available." : "No Hubs joined.")) }
+        for (chats, section) in zip(available, sections) {
             let heading = TextBlock()
             heading.text = section.name
             heading.fontSize = 20
