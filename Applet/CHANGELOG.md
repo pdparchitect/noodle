@@ -12,6 +12,7 @@
 - What a bot’s test runs saved in a noodlet you have never opened is deleted when Applet opens, so it no longer piles up in Settings → Storage. What a noodlet saved any other way stays.
 - Settings → Storage deletes what removed noodlets left behind when you open it, not only when Applet starts.
 - In Settings, Publishing comes right after General.
+- Recently Opened in the sidebar is called Recent again.
 
 ### Fixed
 
