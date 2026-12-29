@@ -17,6 +17,7 @@
 
 - What a bot’s test runs saved in a noodlet you have never opened is deleted when Applet opens, so it no longer piles up in Settings → Storage. What a noodlet saved any other way stays.
 - Settings → Storage deletes what removed noodlets left behind when you open it, not only when Applet starts.
+- Closing a noodlet’s window in Applet always stops it, so nothing plays on out of sight. To keep a player or timer running with its window closed, add it to Applications: its own app stays in the Dock.
 - In Settings, Publishing comes right after General.
 - Recently Opened in the sidebar is called Recent again.
 - A link to install a noodlet you already have, such as one you published, offers to open it instead of installing a second copy.

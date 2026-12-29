@@ -173,10 +173,6 @@ final class WebRunner: NSObject, NoodletEnginePage, NoodletPageHost, NSWindowDel
     if foreground, let place { WindowPresentation.present(window, in: place) }
   }
   func show() {
-    if putAway {
-      putAway = false
-      page.tellHidden(false)
-    }
     restoreSeen()
     setMuted(false)
     window.makeKeyAndOrderFront(nil)
@@ -306,19 +302,7 @@ final class WebRunner: NSObject, NoodletEnginePage, NoodletPageHost, NSWindowDel
     window.close()
     window.contentView = nil
   }
-  /// The person closed the window of a noodlet that runs on without it.
-  private var putAway = false
-  func windowShouldClose(_ sender: NSWindow) -> Bool {
-    guard package.manifest.window?.close == .hide else { return true }
-    putAway = true
-    page.tellHidden(true)
-    WindowPresentation.putAway(window) { [weak self] in
-      guard let self, self.putAway, !self.stopped else { return }
-      self.leaveMini()
-      if self.watched { self.presentUnseen() }
-    }
-    return false
-  }
+  /// Closed, a noodlet ends, whatever its manifest says: only an app of its own shows in the Dock that it runs on.
   func windowWillClose(_ notification: Notification) { if !stopped { closed?() } }
   var castChanged: (() -> Void)? {
     get { cast.changed }
@@ -331,7 +315,6 @@ final class WebRunner: NSObject, NoodletEnginePage, NoodletPageHost, NSWindowDel
     cast.play(on: screen)
   }
   func bringBack() { cast.bringBack() }
-  func leaveMini() { mini.expand() }
   func windowDidFailToEnterFullScreen(_ window: NSWindow) { cast.bringBack() }
   func handleBridge(operation: String, body: [String: Any]) async -> (Any?, String?) {
     await page.handleBridge(operation: operation, body: body)

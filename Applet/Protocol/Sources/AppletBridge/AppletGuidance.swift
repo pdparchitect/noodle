@@ -365,16 +365,17 @@ public enum AppletGuidance {
         there through a muted video whose srcObject is canvas.captureStream(). It takes no
         clicks or keys, so a game to be played needs a mini window. Do not resize, move or
         hide the video until "enterpictureinpicture". Picture in picture ends with the
-        noodlet, so also add "close":"hide" to window, or closing the window stops the video.
-        Closing the window ends the noodlet, right for games and small tools. For one still
-        useful without its window, such as music, a timer or a download, add "close":"hide" to
-        window: closing only puts the window away and the noodlet runs on, heard, until the
-        person opens it again, or stops it in Applet or quits its own app. The page gets a
+        noodlet, and closing the window ends that.
+        Closing the window in Applet always ends the noodlet; minimizing it does not. Added to
+        Applications, one still useful without its window, such as music, a timer or a download,
+        can run on: add "close":"hide" to window, and closing its own app's window only puts it
+        away. The noodlet is still heard, and its picture in picture stays, until the person
+        clicks it in the Dock to bring it back, or quits it. When they ask for one that plays in
+        the background, add this and tell them to choose Add to Applications. The page gets a
         "hiddenchange" event on window with detail.hidden. A video player pauses then, unless
         its picture in picture is open; music carries on. Do not pause on visibilitychange,
         which also fires when other windows cover this one. Animation frames stop while hidden,
         so keep time with Date, not by counting frames or timers. Save work as it changes.
-        This applies in Applet's windows and in a noodlet's own app, on a Mac.
 
         While an audio or video element plays something longer than a few seconds, macOS shows it in the menu bar and
         Control Center, with the noodlet's icon and the page's title. A player says what is on instead, each time it changes, with its

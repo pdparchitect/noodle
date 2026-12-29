@@ -39,7 +39,8 @@ public struct NoodletWindowOptions: Codable, Sendable, Equatable {
     public var width: Int
     public var height: Int
   }
-  /// Whether closing the window ends the noodlet, or only puts the window away while it runs on.
+  /// Whether closing the window of the noodlet's own app quits it, or only puts the window away while it runs on.
+  /// In Noodle Applet closing always ends it.
   public enum Close: String, Codable, Sendable { case quit, hide }
   public var type: Kind = .standard
   public var background: Background = .opaque

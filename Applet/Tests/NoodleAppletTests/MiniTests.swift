@@ -100,7 +100,7 @@ final class MiniTests: XCTestCase {
         let runner = try makeRunner(window: #"{"mini":{"width":320,"height":240}}"#)
         let frame = runner.window.frame
         XCTAssertTrue(runner.mini.shrink())
-        runner.leaveMini()
+        runner.mini.expand()
         XCTAssertEqual(runner.window.frame, frame)
     }
 
