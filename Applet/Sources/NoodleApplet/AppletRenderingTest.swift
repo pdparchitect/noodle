@@ -271,7 +271,11 @@ import WebKit
         if color.greenComponent > 0.8 && color.redComponent < 0.2 { green += 1 }
       }
     }
-    try require(red > 500 && green > 500, "Captured image lacks rendered Canvas/WebGL pixels: \(red)/\(green)")
+    // CI's virtual Macs can take WebGL away from a page, which then has nothing to draw. That says nothing of the picture.
+    let context = try await value(["eval", "--text", "return {lost:gl.isContextLost()};"] + exact)
+    let lostWebGL = green <= 500 && context["lost"] as? Bool == true
+    if lostWebGL { print("INFO this Mac took WebGL away from the page, so its part of the picture is not checked") }
+    try require(red > 500 && (green > 500 || lostWebGL), "Captured image lacks rendered Canvas/WebGL pixels: \(red)/\(green)")
     let afterShot = try await value(["eval", "--text", "return {frames:framesSeen};"] + exact)
     try require(afterShot["frames"] as? Int == 60, "Capture unexpectedly advanced test clock")
     _ = try await call(["eval", "--text", "paused=true;window.called=[];requestAnimationFrame(()=>{called.push('a');cancelAnimationFrame(cancelled);requestAnimationFrame(()=>called.push('next'));});let cancelled=requestAnimationFrame(()=>called.push('cancelled'));requestAnimationFrame(()=>{throw Error('fixture callback failure')});requestAnimationFrame(()=>called.push('sibling'));await noodle.storage.set('clock-marker',123);"] + exact)

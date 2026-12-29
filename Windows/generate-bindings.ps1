@@ -87,7 +87,16 @@ foreach ($id in $Nuget.Keys) {
     $folder = Join-Path $Packages "$id.$($Nuget[$id])"
     if (Test-Path $folder) { continue }
     $name = $id.ToLower(); $version = $Nuget[$id]
-    Invoke-WebRequest -UseBasicParsing "https://api.nuget.org/v3-flatcontainer/$name/$version/$name.$version.nupkg" -OutFile "$folder.zip"
+    # nuget.org now and then answers a download with an error, which another try gets past.
+    for ($try = 1; ; $try++) {
+        try {
+            Invoke-WebRequest -UseBasicParsing "https://api.nuget.org/v3-flatcontainer/$name/$version/$name.$version.nupkg" -OutFile "$folder.zip"
+            break
+        } catch {
+            if ($try -ge 4) { throw }
+            Start-Sleep -Seconds 5
+        }
+    }
     Expand-Archive "$folder.zip" $folder
     Remove-Item "$folder.zip"
 }
