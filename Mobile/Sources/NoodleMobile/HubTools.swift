@@ -33,14 +33,15 @@ extension HubChats {
     }
 
     /// What was shared in a conversation and can still be opened, newest first: a computer or browser leaves when it is
-    /// deleted, as on the Mac.
+    /// deleted, and a computer or noodlet while the Hub leaves them out, as on the Mac.
     func shared(in messages: [LinkMessage]) -> [LinkAttachment] {
         LinkAttachment.shared(newestFirst: messages.reversed().flatMap(\.attachments)).filter { attachment in
             guard let id = attachment.url?.host.flatMap({ UUID(uuidString: $0) }) else { return true }
             return switch attachment.liveKind {
-            case .computer: keptComputers.mayHave(id)
+            case .computer: offersComputers && keptComputers.mayHave(id)
             case .browser: keptBrowsers.mayHave(id)
-            case .noodlet, nil: true
+            case .noodlet: offersNoodlets
+            case nil: true
             }
         }
     }

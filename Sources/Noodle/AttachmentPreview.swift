@@ -14,10 +14,10 @@ extension NoodleStore {
         return shared.filter { attachment in attachment.companion.map { mirror.offers($0) } ?? true }
     }
 
-    /// Whether `attachment` is a noodlet on a Noodle Hub, which can run on this Mac or there.
+    /// Whether `attachment` is a noodlet on a Noodle Hub that offers them, which can run on this Mac or there.
     func isHubNoodlet(_ attachment: ConversationAttachment) -> Bool {
         guard case .noodlet? = attachment.companion else { return false }
-        return hubMirrors.contains { $0.owns(conversation: attachment.conversationID) }
+        return hubMirrors.first { $0.owns(conversation: attachment.conversationID) }?.offersNoodlets == true
     }
 
     /// Whether the attachment is a Hub's noodlet its Hub lets the person run there.

@@ -183,7 +183,7 @@ struct AttachmentView: View {
         .buttonStyle(.plain)
         .accessibilityHint("Opens it live")
         .contextMenu {
-            if attachment.liveKind == .noodlet {
+            if attachment.liveKind == .noodlet, chats.offersNoodlets {
                 Button("Open on \(UIDevice.current.model)", systemImage: ThisDevice.symbol()) { watchLive(attachment, .device) }
                 if chats.streamsNoodlets {
                     Button("Open on Hub", systemImage: "play.display") { watchLive(attachment, .hub) }

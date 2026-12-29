@@ -100,6 +100,20 @@ import XCTest
         XCTAssertEqual(offered(), [true, true])
         try await mirror.deleteComputer(deleted.id)
         XCTAssertEqual(offered(), [true, false])
+
+        // Nor any computer or noodlet while the Hub leaves them out.
+        func noodlet() -> Bool { mirror.offers(.noodlet(UUID())) }
+        XCTAssertTrue(noodlet())
+        f.hub.access.setOffers(.computers, false)
+        f.hub.access.setOffers(.noodlets, false)
+        await f.device.refresh(quietly: true)
+        XCTAssertEqual(offered(), [false, false])
+        XCTAssertFalse(noodlet())
+        f.hub.access.setOffers(.computers, true)
+        f.hub.access.setOffers(.noodlets, true)
+        await f.device.refresh(quietly: true)
+        XCTAssertEqual(offered(), [true, false])
+        XCTAssertTrue(noodlet())
     }
 
     /// A device, however old, is offered only the kinds of computer the user's plan includes, and is refused the others.

@@ -151,7 +151,7 @@ enum ConsolePad {
 
     /// Every share of a noodlet in the conversations listed, from the history looked through and the messages this phone keeps.
     private var shares: [ConsoleTitle] {
-        hubs.flatMap { hub in
+        hubs.filter(\.offersNoodlets).flatMap { hub in
             let history = histories[ConsoleHistory.url(for: hub)]
             return hub.listedThreads.flatMap { thread in
                 ((history?.conversations[thread.conversationID]?.shares ?? []) + Self.shares(in: hub.messages(of: thread))).map {
