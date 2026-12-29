@@ -9,6 +9,7 @@ import NoodleCore
 import NoodleToolConnections
 import ProductIdentity
 import NoodleRuntime
+import Observation
 
 /// A bot that cannot answer because its owner's plan stopped lending its model, though it still lends the harness.
 public struct HubUnlentModel: Identifiable, Hashable, Sendable {
@@ -77,6 +78,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// Files arriving in pieces, until the last one lands.
     private let uploads: URL
     private var running = false
+    /// The bots last handed the applet tool.
+    private var appletBots: Set<UUID> = []
     /// Following bots that something else runs, as Noodle does its own.
     private var watching = false
     private var loop: Task<Void, Never>?
@@ -240,7 +243,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         ringPendingCalls(now: now)
         // Devices are offered the models the Hub finds.
         runtime.refreshCapabilities()
-        applets?.start(agents: agents.filter { access.runsHere($0.id) })
+        startApplets()
+        watchNoodletOffers()
         try startTools()
         // As in Noodle: tools that watch their service wake the bots they are assigned to.
         connections.store.watch { [runtime, repository] id, note in runtime.wake(id, note: note, repository: repository) }
@@ -481,6 +485,27 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         try repository.loadAgents().filter { access.runsHere($0.id) }
     }
 
+    /// Hands the applet tool to the bots here whose owners the Hub and their plans give noodlets.
+    private func startApplets() {
+        let agents = ((try? localAgents()) ?? []).filter { access.offers(.noodlets, toBot: $0.id) }
+        appletBots = Set(agents.map(\.id))
+        applets?.start(agents: agents)
+    }
+
+    /// Hands the tool out again whenever who has noodlets may have changed: the Hub's or a plan's choice, someone's
+    /// plan, or a bot's owner.
+    private func watchNoodletOffers() {
+        guard applets != nil else { return }
+        withObservationTracking { _ = (access.offersNoodlets, access.plans, access.users, access.botOwners) } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self, self.running else { return }
+                let agents = ((try? self.localAgents()) ?? []).filter { self.access.offers(.noodlets, toBot: $0.id) }
+                if Set(agents.map(\.id)) != self.appletBots { self.startApplets() }
+                self.watchNoodletOffers()
+            }
+        }
+    }
+
     /// Writes the bots' tool skills again, after a grant changed outside the assignments this watches.
     public func synchronizeToolSkills() { toolBroker?.synchronizeSkills() }
 
@@ -620,7 +645,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             runtime.start(agent: created.agent, repository: repository)
         }
         if toolBroker != nil { try? startTools() }
-        if running { applets?.start(agents: (try? localAgents()) ?? []) }
+        if running { startApplets() }
         onChange?(user.id, .botsChanged)
         onBotsEdited?()
         giveFaces()
@@ -2288,7 +2313,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         connections.forget(bot: agent.id)
         computers?.forget(bot: agent.id)
         browsers?.forget(bot: agent.id)
-        if running { applets?.start(agents: (try? localAgents()) ?? []) }
+        if running { startApplets() }
         access.setOwner(nil, ofBot: agent.id)
         if access.host(ofBot: agent.id) != nil {
             access.setHost(nil, ofBot: agent.id)
@@ -2857,7 +2882,7 @@ extension HubBots {
             for agent in saved { runtime.start(agent: agent, repository: repository) }
         }
         if toolBroker != nil { try? startTools() }
-        if running { applets?.start(agents: (try? localAgents()) ?? []) }
+        if running { startApplets() }
         onChange?(user.id, .botsChanged)
         if !contents.groups.isEmpty { onChange?(user.id, .groupsChanged) }
         onBotsEdited?()

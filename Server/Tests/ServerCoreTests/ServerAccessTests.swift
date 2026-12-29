@@ -115,6 +115,33 @@ import XCTest
         XCTAssertTrue(try family().streamsNoodlets)
     }
 
+    /// Whether the server and each plan include computers and noodlets is as the file says at every start.
+    func testComputersAndNoodletsFollowTheFile() throws {
+        let access = access()
+        func family() throws -> HubPlan { try XCTUnwrap(access.plans.first { $0.name == "Family" }) }
+        try apply(ServerConfiguration(yaml: """
+        computers:
+          enabled: false
+        applets:
+          enabled: false
+        plans:
+          Family:
+            computers:
+              enabled: false
+            applets:
+              enabled: false
+        """), to: access)
+        XCTAssertFalse(access.offersComputers)
+        XCTAssertFalse(access.offersNoodlets)
+        XCTAssertFalse(try family().offersComputers)
+        XCTAssertFalse(try family().offersNoodlets)
+        try apply(ServerConfiguration(yaml: "computers: {}\napplets: {}\nplans:\n  Family: {}\n"), to: access)
+        XCTAssertTrue(access.offersComputers, "Taken out of the file, they are back")
+        XCTAssertTrue(access.offersNoodlets)
+        XCTAssertTrue(try family().offersComputers)
+        XCTAssertTrue(try family().offersNoodlets)
+    }
+
     func testTheDefaultPlanIsSetByItsName() throws {
         let access = access()
         try apply(try ServerConfiguration(yaml: "plans:\n  Default:\n    harnesses: [codex]\n"), to: access)

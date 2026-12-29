@@ -437,6 +437,7 @@ import ProductIdentity
                     let computers = try hubComputers()
                     open = { (try await computers.liveView(computer: computer, terminal: terminal, bot: bot, for: user), nil) }
                 case .noodlet(let noodlet):
+                    try access.checkOffers(.noodlets, to: user)
                     guard access.streamsNoodlets(for: user) else {
                         throw LinkError(Self.noNoodlets)
                     }
@@ -1106,13 +1107,15 @@ import ProductIdentity
             guard case (.noodlet(let noodlet), let bot) = try await hubBots().companionLink(attachmentID, in: conversationID, for: user) else {
                 throw LinkError("That is not a noodlet.")
             }
-            return .noodlet(try await hubNoodlets().open(noodlet, of: bot, in: conversationID, for: user.id,
-                                                         packed: !waitsWhilePacking))
+            return .noodlet(try await hubNoodlets(for: user).open(noodlet, of: bot, in: conversationID, for: user.id,
+                                                                  packed: !waitsWhilePacking))
         case .noodletArchive(let grant, let offset):
-            let (data, total) = try await hubNoodlets().archive(grant, from: offset, for: try user(key).id)
+            let user = try user(key)
+            let (data, total) = try await hubNoodlets(for: user).archive(grant, from: offset, for: user.id)
             return .chunk(data: data, total: total)
         case .noodletCall(let piece):
-            return try await hubNoodlets().call(piece, for: try user(key).id).map(LinkResponse.noodletAnswer) ?? .done
+            let user = try user(key)
+            return try await hubNoodlets(for: user).call(piece, for: user.id).map(LinkResponse.noodletAnswer) ?? .done
         case .host(let request):
             return try host(request, from: key)
         case .hubSharing(let botID):
@@ -1189,8 +1192,10 @@ import ProductIdentity
         return (hubSharing, shareOnHub)
     }
 
-    private func hubNoodlets() throws -> HubNoodlets {
+    /// What runs noodlets on the user's devices, while the Hub and their plan include them.
+    private func hubNoodlets(for user: HubUser) throws -> HubNoodlets {
         guard let noodlets else { throw LinkError(bots == nil ? "This Noodle Hub does not keep bots." : "This Noodle Hub does not run noodlets.") }
+        try access.checkOffers(.noodlets, to: user)
         return noodlets
     }
 
@@ -1364,7 +1369,9 @@ import ProductIdentity
                           suspendsBots: bots != nil, stopsBots: bots != nil, hostsGroupMembers: !access.isPersonal && bots != nil,
                           showsActivity: bots != nil, browsesComputerFiles: computers != nil,
                           opensComputerTerminals: computers != nil, opensComputerSurfaces: computers != nil,
-                          streamsNoodlets: user.map(access.streamsNoodlets) ?? true)
+                          streamsNoodlets: user.map(access.streamsNoodlets) ?? true,
+                          offersComputers: user.map { access.offers(.computers, to: $0) } ?? true,
+                          offersNoodlets: user.map { access.offers(.noodlets, to: $0) } ?? true)
     }
 
     /// Desktop settings and explicit server bindings use the same lease implementation.

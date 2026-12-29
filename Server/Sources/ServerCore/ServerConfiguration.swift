@@ -23,15 +23,15 @@ public struct ServerConfiguration: Equatable, Sendable {
         public var limits: ResourceLimits?
         /// The computers each person on the plan may keep; nil for any, where the server lends computers.
         public var computers: ComputerAllowance?
-        /// Whether the plan's people may run noodlets on the server and watch them live; nil leaves it to `applets`.
-        public var runsOnHub: Bool?
+        /// Whether the plan's people have noodlets, and run them on the server; nil leaves both to `applets`.
+        public var applets: AppletAllowance?
         /// Where a bot continues, in order, when its own login runs out of usage: logins the plan lends, written as
         /// in `harnesses`. Empty, a bot waits for its own login's usage to come back.
         public var fallback: [Login]
 
         public init(name: String, harnesses: [HarnessProvider], profiles: [HarnessProvider: [String]] = [:],
                     models: [HarnessProvider: [String]], tokens: TokenLimit?, limits: ResourceLimits? = nil,
-                    computers: ComputerAllowance? = nil, runsOnHub: Bool? = nil, fallback: [Login] = []) {
+                    computers: ComputerAllowance? = nil, applets: AppletAllowance? = nil, fallback: [Login] = []) {
             self.name = name
             self.fallback = fallback
             self.harnesses = harnesses
@@ -40,29 +40,48 @@ public struct ServerConfiguration: Equatable, Sendable {
             self.tokens = tokens
             self.limits = limits
             self.computers = computers
-            self.runsOnHub = runsOnHub
+            self.applets = applets
         }
     }
 
     /// How many computers each person on a plan keeps and which kinds they make, by the names Noodle Computer gives
     /// its kinds, such as windows or shell; nil for any.
     public struct ComputerAllowance: Equatable, Sendable {
+        /// Whether the plan includes computers at all; nil leaves it to `computers`. Off, people keep their computers
+        /// for when it is back but neither they nor their bots can use them.
+        public var enabled: Bool?
         public var limit: Int?
         public var types: [String]?
 
-        public init(limit: Int? = nil, types: [String]? = nil) {
+        public init(enabled: Bool? = nil, limit: Int? = nil, types: [String]? = nil) {
+            self.enabled = enabled
             self.limit = limit
             self.types = types
+        }
+    }
+
+    /// Whether the people on a plan have noodlets, and run them on the server; nil leaves each to `applets`.
+    public struct AppletAllowance: Equatable, Sendable {
+        /// Off, their bots make no noodlets and the server runs none for them.
+        public var enabled: Bool?
+        public var runsOnHub: Bool?
+
+        public init(enabled: Bool? = nil, runsOnHub: Bool? = nil) {
+            self.enabled = enabled
+            self.runsOnHub = runsOnHub
         }
     }
 
     /// Where Noodle Computer on this machine, ncomputerd, lends its computers: the socket it answers, and the account
     /// it runs as, which alone the server trusts to answer there.
     public struct Computers: Equatable, Sendable {
+        /// Whether anyone keeps computers here; off, nobody does, whatever their plan says, until it is on again.
+        public var enabled: Bool
         public var socket: URL
         public var account: String
 
-        public init(socket: URL = URL(fileURLWithPath: "/run/ncomputerd/ncomputerd.sock"), account: String = "ncomputerd") {
+        public init(enabled: Bool = true, socket: URL = URL(fileURLWithPath: "/run/ncomputerd/ncomputerd.sock"), account: String = "ncomputerd") {
+            self.enabled = enabled
             self.socket = socket
             self.account = account
         }
@@ -71,13 +90,17 @@ public struct ServerConfiguration: Equatable, Sendable {
     /// Where Noodle Applet on this machine, nappletd, runs bots' noodlets: the socket it answers, and the account it
     /// runs as, which alone the server trusts to answer there.
     public struct Applets: Equatable, Sendable {
+        /// Whether anyone's bots make noodlets and the server runs them; off, nobody's do, whatever their plan says.
+        public var enabled: Bool
         public var socket: URL
         public var account: String
         /// Whether people may choose Run on Hub for a noodlet, which runs it here and streams it to their device. A plan
         /// can only narrow it, and bots run their own noodlets either way.
         public var runsOnHub: Bool
 
-        public init(socket: URL = URL(fileURLWithPath: "/run/nappletd/nappletd.sock"), account: String = "nappletd", runsOnHub: Bool = true) {
+        public init(enabled: Bool = true, socket: URL = URL(fileURLWithPath: "/run/nappletd/nappletd.sock"), account: String = "nappletd",
+                    runsOnHub: Bool = true) {
+            self.enabled = enabled
             self.socket = socket
             self.account = account
             self.runsOnHub = runsOnHub
@@ -186,15 +209,17 @@ public struct ServerConfiguration: Equatable, Sendable {
         heartbeat = try settings["heartbeat"].map { try Self.heartbeat($0) } ?? 30
         limits = try settings["limits"].map { try Self.limits($0, at: "limits") }
         computers = try settings["computers"].map { node in
-            let settings = try Self.settings(node, at: "computers", known: ["socket", "account"])
+            let settings = try Self.settings(node, at: "computers", known: ["enabled", "socket", "account"])
             var computers = Computers()
+            if let enabled = settings["enabled"] { computers.enabled = try Self.flag(enabled, at: "computers.enabled") }
             if let socket = settings["socket"] { computers.socket = URL(fileURLWithPath: try Self.text(socket, at: "computers.socket")) }
             if let account = settings["account"] { computers.account = try Self.text(account, at: "computers.account") }
             return computers
         }
         applets = try settings["applets"].map { node in
-            let settings = try Self.settings(node, at: "applets", known: ["socket", "account", "run-on-hub"])
+            let settings = try Self.settings(node, at: "applets", known: ["enabled", "socket", "account", "run-on-hub"])
             var applets = Applets()
+            if let enabled = settings["enabled"] { applets.enabled = try Self.flag(enabled, at: "applets.enabled") }
             if let socket = settings["socket"] { applets.socket = URL(fileURLWithPath: try Self.text(socket, at: "applets.socket")) }
             if let account = settings["account"] { applets.account = try Self.text(account, at: "applets.account") }
             if let allowed = settings["run-on-hub"] { applets.runsOnHub = try Self.flag(allowed, at: "applets.run-on-hub") }
@@ -238,9 +263,10 @@ public struct ServerConfiguration: Equatable, Sendable {
                         tokens: try plan["tokens"].map { try Self.tokens($0, at: "\(path).tokens") },
                         limits: try plan["limits"].map { try Self.limits($0, at: "\(path).limits") },
                         computers: try plan["computers"].map { try Self.computerAllowance($0, at: "\(path).computers") },
-                        runsOnHub: try plan["applets"].flatMap { node in
-                            try Self.settings(node, at: "\(path).applets", known: ["run-on-hub"])["run-on-hub"]
-                                .map { try Self.flag($0, at: "\(path).applets.run-on-hub") }
+                        applets: try plan["applets"].map { node in
+                            let applets = try Self.settings(node, at: "\(path).applets", known: ["enabled", "run-on-hub"])
+                            return AppletAllowance(enabled: try applets["enabled"].map { try Self.flag($0, at: "\(path).applets.enabled") },
+                                                   runsOnHub: try applets["run-on-hub"].map { try Self.flag($0, at: "\(path).applets.run-on-hub") })
                         },
                         fallback: try (plan["fallback"].map { try Self.list($0, at: "\(path).fallback") } ?? []).map { entry in
                             try Login(entry, at: "\(path).fallback")
@@ -281,8 +307,18 @@ public struct ServerConfiguration: Equatable, Sendable {
                 }
             }
         }
+        if computers?.enabled == false {
+            for plan in plans where plan.computers?.enabled == true {
+                problems.append("plans.\(plan.name).computers.enabled: the server turns computers off for everyone in computers.enabled, which a plan can only narrow.")
+            }
+        }
+        if applets?.enabled == false {
+            for plan in plans where plan.applets?.enabled == true {
+                problems.append("plans.\(plan.name).applets.enabled: the server turns noodlets off for everyone in applets.enabled, which a plan can only narrow.")
+            }
+        }
         if applets?.runsOnHub == false {
-            for plan in plans where plan.runsOnHub == true {
+            for plan in plans where plan.applets?.runsOnHub == true {
                 problems.append("plans.\(plan.name).applets.run-on-hub: the server refuses it for everyone in applets.run-on-hub, which a plan can only narrow.")
             }
         }
@@ -417,8 +453,9 @@ public struct ServerConfiguration: Equatable, Sendable {
 
     /// A plan's `limit` on computers each person keeps, and the `types` of computer they make.
     private static func computerAllowance(_ node: Node, at path: String) throws -> ComputerAllowance {
-        let settings = try settings(node, at: path, known: ["limit", "types"])
+        let settings = try settings(node, at: path, known: ["enabled", "limit", "types"])
         var allowance = ComputerAllowance()
+        if let enabled = settings["enabled"] { allowance.enabled = try flag(enabled, at: "\(path).enabled") }
         if let limit = settings["limit"] {
             guard let count = limit.int, count > 0 else { throw ServerConfigurationError("\(path).limit: expected a number above 0.") }
             allowance.limit = count
