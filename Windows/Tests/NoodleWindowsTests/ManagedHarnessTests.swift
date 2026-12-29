@@ -48,12 +48,12 @@ struct ManagedHarnessTests {
     }
 
     /// Runs a copy of Windows's ping.exe as `executable`, standing in for a bot's harness.
-    private func run(as executable: URL, pingCount: Int = 60) throws -> Process {
+    private func run(as executable: URL) throws -> Process {
         try? FileManager.default.removeItem(at: executable)
         try program(at: executable)
         let process = Process()
         process.executableURL = executable
-        process.arguments = ["-n", String(pingCount), "127.0.0.1"]
+        process.arguments = ["-n", "60", "127.0.0.1"]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         try process.run()
@@ -677,17 +677,14 @@ struct ManagedHarnessTests {
             ran += 1
             return (0, "Successfully updated")
         }
-        runtime.updateWait = .seconds(20)
         installer.byVendor = [.claudeCode]
 
-        let update = Task { try await installer.install(.claudeCode) { _ in } }
-        try await Task.sleep(for: .milliseconds(300))
+        // Start on this actor through the first suspension, when the update waits for Ada's turn.
+        let update = Task.immediate { try await installer.install(.claudeCode) { _ in } }
         #expect(runtime.coordinator.heldAgents[ada.id] == "Held while Claude Code updates")
-        let clock = ContinuousClock(), cancelled = clock.now
         update.cancel()
         await #expect(throws: CancellationError.self) { try await update.value }
 
-        #expect(clock.now - cancelled < .seconds(10), "It ends well before the wait would.")
         #expect(ran == 0)
         #expect(runtime.coordinator.heldAgents.isEmpty)
         #expect(bot.stops == 0, "Its turn was not cut short.")
@@ -697,22 +694,13 @@ struct ManagedHarnessTests {
         #expect(bot.stops == 0)
     }
 
-    /// Waiting for a harness's program to end stops when its task is cancelled, well before the timeout.
+    /// The test runner stays alive for the whole wait. A timeout would return normally instead of throwing.
     @Test func cancellingTheWaitForAProgramEndsItAtOnce() async throws {
         defer { cleanUp() }
-        let program = folder.appendingPathComponent("home/.local/bin/claude.exe")
-        try FileManager.default.createDirectory(at: program.deletingLastPathComponent(), withIntermediateDirectories: true)
-        // Keep the stand-in alive beyond the full wait, even on a slow runner.
-        let bot = try run(as: program, pingCount: 180)
-        defer { if bot.isRunning { bot.terminate() } }
-
-        let wait = Task { try await LocalRuntime.waitUntilNotRunning(program.path, timeout: .seconds(120)) }
-        try await Task.sleep(for: .milliseconds(300))
-        let clock = ContinuousClock(), cancelled = clock.now
+        let program = URL(fileURLWithPath: CommandLine.arguments[0])
+        let wait = Task.immediate { try await LocalRuntime.waitUntilNotRunning(program.path) }
         wait.cancel()
         await #expect(throws: CancellationError.self) { try await wait.value }
-        #expect(clock.now - cancelled < .seconds(60))
-        #expect(bot.isRunning)
     }
 
     /// Remove holds the harness's bots, as an update does, and waits for their turns and for its program to end before it
@@ -778,21 +766,20 @@ struct ManagedHarnessTests {
         runtime.coordinator.start(agent: ada, repository: runtime.repository)
         let bot = try #require(bots.started.first)
         bot.work()
-        runtime.updateWait = .seconds(20)
-        let clock = ContinuousClock(), seen = Seen()
 
-        let removed = await withCheckedContinuation { done in
-            runtime.removeHarness(.claudeCode) { done.resume(returning: $0) }
-            Task {
-                try? await Task.sleep(for: .milliseconds(300))
-                #expect(runtime.harnessSetup.activity[.claudeCode] != nil, "The card offers Cancel.")
-                seen.cancelled = clock.now
-                runtime.harnessSetup.cancel(.claudeCode)
+        let removal = Task.immediate {
+            await withCheckedContinuation { done in
+                runtime.removeHarness(.claudeCode) { done.resume(returning: $0) }
             }
         }
+        while runtime.harnessSetup.activity[.claudeCode] != nil && runtime.coordinator.heldAgents[ada.id] == nil {
+            await Task.yield()
+        }
+        #expect(runtime.coordinator.heldAgents[ada.id] == "Held while Claude Code is removed")
+        #expect(runtime.harnessSetup.activity[.claudeCode] != nil, "The card offers Cancel.")
+        runtime.harnessSetup.cancel(.claudeCode)
 
-        #expect(!removed)
-        #expect(clock.now - (seen.cancelled ?? clock.now) < .seconds(10))
+        #expect(await removal.value == false)
         #expect(runtime.managedHarnesses.versions(.claudeCode).map(\.text) == ["2.1.300"])
         #expect(runtime.harnessSetup.errors[.claudeCode] == nil)
         #expect(runtime.harnessSetup.activity[.claudeCode] == nil)
@@ -821,7 +808,6 @@ struct ManagedHarnessTests {
 @MainActor private final class Seen {
     var held: String?
     var stillThere = false
-    var cancelled: ContinuousClock.Instant?
 }
 
 /// Bots' harnesses that run nothing, made by the runtime's own coordinator in place of the real ones.
