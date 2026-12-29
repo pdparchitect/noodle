@@ -141,7 +141,7 @@ struct GitHubNoodlet: Equatable, Sendable {
 
   /// The page others install it from.
   var installPage: URL {
-    let page = URL(string: "https://get.usenoodle.app/\(owner)/\(repository)")!
+    let page = URL(string: "https://get.usenoodle.app/github/\(owner)/\(repository)")!
     return folder.map { page.appendingPathComponent($0) } ?? page
   }
 

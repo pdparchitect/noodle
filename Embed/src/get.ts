@@ -4,8 +4,8 @@
 // get.usenoodle.app: the page a noodlet's Install button in a GitHub README opens, since GitHub drops links with
 // custom schemes. GET or HEAD:
 //
-//   /OWNER/REPO[/FOLDER]  the noodlet at the top of a public repo, or in one of its folders
-//   /button.svg           the button's picture
+//   /github/OWNER/REPO[/FOLDER]  the noodlet at the top of a public GitHub repo, or in one of its folders
+//   /button.svg                  the button's picture
 //
 // What it says of a noodlet comes from its noodlet.json on GitHub, written by whoever made it: every value is escaped,
 // its pictures load only from GitHub, and it is never offered to search engines. Applet checks the noodlet itself and
@@ -62,8 +62,8 @@ const path = (...parts: string[]) => parts.filter(Boolean).flatMap((part) => par
 function parse(pathname: string): Noodlet | undefined {
   let parts: string[]
   try { parts = pathname.replace(/^\//, '').replace(/\/$/, '').split('/').map(decodeURIComponent) } catch { return undefined }
-  const [owner = '', repo = '', ...folder] = parts
-  if (!OWNER.test(owner) || !REPO.test(repo) || repo === '.' || repo === '..') return undefined
+  const [site, owner = '', repo = '', ...folder] = parts
+  if (site !== 'github' || !OWNER.test(owner) || !REPO.test(repo) || repo === '.' || repo === '..') return undefined
   if (folder.some((part) => !part || part === '.' || part === '..' || /[\/\\\u0000]/.test(part)) || folder.join('/').length > 1024) return undefined
   return { owner, repo, folder: folder.join('/') }
 }
@@ -194,5 +194,5 @@ export async function handleGet(request: Request, fetcher: Fetch = (url, init) =
   if (!about) return missing()
   const [icon, preview] = await Promise.all(['icon.png', 'preview.png'].map(async (name) =>
     await exists(`${base}/${name}`, fetcher) ? `${base}/${name}` : undefined))
-  return answer(method, 200, page(noodlet, about, icon, preview, `${url.origin}/${path(owner, repo, folder)}`), 'public, max-age=300')
+  return answer(method, 200, page(noodlet, about, icon, preview, `${url.origin}/github/${path(owner, repo, folder)}`), 'public, max-age=300')
 }

@@ -92,10 +92,10 @@ import XCTest
         XCTAssertEqual(target.name, "mossy-games/mossy-path")
         XCTAssertEqual(Set(github.files.keys), [".github/banner.png", ".github/icon.png", "README.md", "art/moss.svg", "index.html", "noodlet.json", "preview.png"])
         XCTAssertEqual(github.messages, ["Initial commit", "Publish Mossy *Path*"])
-        XCTAssertEqual(github.homepage, "https://get.usenoodle.app/mossy-games/mossy-path")
+        XCTAssertEqual(github.homepage, "https://get.usenoodle.app/github/mossy-games/mossy-path")
         XCTAssertEqual(github.topics, ["noodle", "noodlet", "noodle-applet", "macos"])
         let readme = String(decoding: github.files["README.md"]!, as: UTF8.self)
-        XCTAssertTrue(readme.contains(">Mossy *Path*</h1>") && readme.contains("\"https://get.usenoodle.app/mossy-games/mossy-path\"") && readme.contains(".github/banner.png"), readme)
+        XCTAssertTrue(readme.contains(">Mossy *Path*</h1>") && readme.contains("\"https://get.usenoodle.app/github/mossy-games/mossy-path\"") && readme.contains(".github/banner.png"), readme)
         let sent = try XCTUnwrap(try JSONSerialization.jsonObject(with: github.files["noodlet.json"]!) as? [String: Any])
         XCTAssertNil(sent["source"])
         XCTAssertEqual(sent["extra"] as? Int, 7, "What Applet doesn't know stays")
@@ -201,7 +201,7 @@ import XCTest
         _ = try await review()
         await publish()
         XCTAssertEqual(github.files["README.md"].map { String(decoding: $0, as: UTF8.self) },
-                       "# Path\n[Install](https://get.usenoodle.app/mossy-games/mossy-path)")
+                       "# Path\n[Install](https://get.usenoodle.app/github/mossy-games/mossy-path)")
         let again = try await review()
         XCTAssertTrue(again.changes.isEmpty, "\(again.changes)")
     }
@@ -216,7 +216,7 @@ import XCTest
     }
 
     func testDraftsAPostOnlyOncePublishedAndWhenWanted() async throws {
-        let link = "https://get.usenoodle.app/mossy-games/mossy-path"
+        let link = "https://get.usenoodle.app/github/mossy-games/mossy-path"
         _ = try await review()
         github.beforeMove = { [github] in github?.advance() }
         await publish(post: true)
@@ -245,7 +245,7 @@ import XCTest
     }
 
     func testAPostFitsAndSaysWhenItBeganAsSomeoneElses() throws {
-        let link = URL(string: "https://get.usenoodle.app/a/b")!
+        let link = URL(string: "https://get.usenoodle.app/github/a/b")!
         func words(_ post: NoodletPost) -> String { URLComponents(url: post.page, resolvingAgainstBaseURL: false)?.queryItems?.first?.value ?? "" }
         XCTAssertEqual(words(NoodletPost(title: "Path", about: "", isNew: true, original: "someone/path", link: link)),
                        "I made my own version of Path with Noodle.")

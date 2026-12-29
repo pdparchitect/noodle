@@ -22,7 +22,7 @@ async function get(path, files = {}, { method = 'GET', status = 404 } = {}) {
 const manifest = (values) => JSON.stringify({ version: 1, title: 'Mossy Path', runtime: 'html', entry: 'index.html', ...values })
 
 test('shows a noodlet with its picture and the link Applet installs from', async () => {
-  const { status, body, headers } = await get('/mossy-games/mossy.path', {
+  const { status, body, headers } = await get('/github/mossy-games/mossy.path', {
     'mossy-games/mossy.path/HEAD/noodlet.json': manifest({ summary: 'A co-op platformer.', color: '#123456' }),
     'mossy-games/mossy.path/HEAD/preview.png': 'png',
   })
@@ -39,36 +39,37 @@ test('shows a noodlet with its picture and the link Applet installs from', async
 })
 
 test('finds a noodlet in a folder, whatever its name', async () => {
-  const { status, body } = await get('/a/b/games/Path%20%26%20One/', { 'a/b/HEAD/games/Path%20%26%20One/noodlet.json': manifest() })
+  const { status, body } = await get('/github/a/b/games/Path%20%26%20One/', { 'a/b/HEAD/games/Path%20%26%20One/noodlet.json': manifest() })
   assert.equal(status, 200)
   assert.ok(body.includes('noodlet://install?repo=a/b&#38;folder=games%2FPath%20%26%20One'))
   assert.ok(body.includes('https://github.com/a/b/tree/HEAD/games/Path%20%26%20One'))
-  assert.ok(body.includes(`content="${ORIGIN}/a/b/games/Path%20%26%20One"`))
+  assert.ok(body.includes(`content="${ORIGIN}/github/a/b/games/Path%20%26%20One"`))
   assert.ok(body.includes('social-card-applet.jpg'), 'a picture of ours when it has none')
 })
 
 test('never lets a manifest write the page', async () => {
   const bad = `"><script>alert(1)</script><img src=x onerror='x'>`
-  const { body } = await get('/a/b', { 'a/b/HEAD/noodlet.json': manifest({ title: bad, summary: bad + '\u202e', color: 'red" onload="x' }) })
+  const { body } = await get('/github/a/b', { 'a/b/HEAD/noodlet.json': manifest({ title: bad, summary: bad + '\u202e', color: 'red" onload="x' }) })
   assert.equal(body.match(/<script>/g).length, 1)
   assert.ok(!body.includes('<img src=x') && !body.includes('onload=') && !body.includes('\u202e'))
 })
 
 test('says there is no noodlet, asking GitHub nothing for an address that is not one', async () => {
-  for (const path of ['/a', '/-a/b', '/a/..%2f', '/a/b%3Fx', '/a/b//c', '/a/b/%2e%2e%2fc', '/a/b/c%5Cd', '/a/b/%E0%A4%A']) {
+  for (const path of ['/a/b', '/gitlab/a/b', '/github', '/github/a', '/github/-a/b', '/github/a/..%2f', '/github/a/b%3Fx', '/github/a/b//c',
+    '/github/a/b/%2e%2e%2fc', '/github/a/b/c%5Cd', '/github/a/b/%E0%A4%A']) {
     const { status, asked } = await get(path)
     assert.equal(status, 404, path)
     assert.deepEqual(asked, [], path)
   }
-  assert.equal((await get('/a/b')).status, 404)
+  assert.equal((await get('/github/a/b')).status, 404)
   for (const wrong of ['not json', 'null', '[]', '{"title":" "}', '{"title":7}', ' '.repeat(65_537)]) {
-    assert.equal((await get('/a/b', { 'a/b/HEAD/noodlet.json': wrong })).status, 404, wrong.slice(0, 20))
+    assert.equal((await get('/github/a/b', { 'a/b/HEAD/noodlet.json': wrong })).status, 404, wrong.slice(0, 20))
   }
-  assert.equal((await get('/a/b', {}, { method: 'POST' })).status, 404)
+  assert.equal((await get('/github/a/b', {}, { method: 'POST' })).status, 404)
 })
 
 test('a GitHub that cannot answer is not a missing noodlet, and is not kept', async () => {
-  const { status, headers } = await get('/a/b', {}, { status: 429 })
+  const { status, headers } = await get('/github/a/b', {}, { status: 429 })
   assert.equal(status, 503)
   assert.equal(headers.get('cache-control'), 'no-store')
 })
@@ -77,9 +78,9 @@ test('shows nothing of a blocked owner or repo', async () => {
   const files = { 'Bad/one/HEAD/noodlet.json': manifest(), 'a/Bad/HEAD/noodlet.json': manifest(), 'a/fine/HEAD/noodlet.json': manifest() }
   BLOCKED.add('bad').add('a/bad')
   try {
-    assert.equal((await get('/Bad/one', files)).status, 404)
-    assert.equal((await get('/a/Bad', files)).status, 404)
-    assert.equal((await get('/a/fine', files)).status, 200)
+    assert.equal((await get('/github/Bad/one', files)).status, 404)
+    assert.equal((await get('/github/a/Bad', files)).status, 404)
+    assert.equal((await get('/github/a/fine', files)).status, 200)
   } finally { BLOCKED.clear() }
 })
 

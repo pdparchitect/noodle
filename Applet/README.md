@@ -47,14 +47,14 @@ Two to try:
 
 | | |
 | --- | --- |
-| **Backdrop** turns a screenshot into a picture worth sharing. | [![Install in Noodle Applet](https://get.usenoodle.app/button.svg)](https://get.usenoodle.app/pdparchitect/noodle/Applet/Examples/Backdrop) |
-| **Orbit Hop** is a one-button game of leaping between planets. | [![Install in Noodle Applet](https://get.usenoodle.app/button.svg)](https://get.usenoodle.app/pdparchitect/noodle/Applet/Examples/OrbitHop) |
+| **Backdrop** turns a screenshot into a picture worth sharing. | [![Install in Noodle Applet](https://get.usenoodle.app/button.svg)](https://get.usenoodle.app/github/pdparchitect/noodle/Applet/Examples/Backdrop) |
+| **Orbit Hop** is a one-button game of leaping between planets. | [![Install in Noodle Applet](https://get.usenoodle.app/button.svg)](https://get.usenoodle.app/github/pdparchitect/noodle/Applet/Examples/OrbitHop) |
 
 To offer one of yours, put its files at the top of a public repo, or in a folder of one, and add this
 to the README with your own names. Leave out `/FOLDER` when it is at the top:
 
 ```markdown
-[![Install in Noodle Applet](https://get.usenoodle.app/button.svg)](https://get.usenoodle.app/OWNER/REPO/FOLDER)
+[![Install in Noodle Applet](https://get.usenoodle.app/button.svg)](https://get.usenoodle.app/github/OWNER/REPO/FOLDER)
 ```
 
 Include a picture named `preview.png` to show on the page and wherever the link is shared. A noodlet can
