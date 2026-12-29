@@ -700,6 +700,40 @@ them otherwise as before:
 openh264: false
 ```
 
+## Browsers
+
+Noodle Server Browser, nbrowserd, runs on Linux beside Noodle Server. It keeps the browsers people
+make in Noodle and lend to their bots, as Noodle Browser does for Noodle Hub on a Mac, with
+their sign-ins, history and downloads, and people can watch a browser live from Noodle.
+
+Tell Noodle Server where it is, in `/etc/noodled/noodled.yaml`, and restart Noodle Server:
+
+```
+browsers:
+  socket: /run/nbrowserd/nbrowserd.sock
+```
+
+To limit how many browsers each person on a plan keeps:
+
+```
+plans:
+  Guests:
+    browsers:
+      limit: 2
+```
+
+Pages in its browsers reach the internet, but not the server itself or its local network. To let
+them, set this in `/etc/nbrowserd/nbrowserd.yaml` and restart nbrowserd:
+
+```
+local-network: true
+```
+
+When someone watches a browser live, nbrowserd uses OpenH264 Video Codec provided by Cisco
+Systems, Inc., which it downloads from Cisco the first time, as Noodle Server Computer does. To keep
+it from downloading or using the codec, set `openh264: false` there too; browsers then show no live
+view, and bots use them otherwise as before.
+
 ## On a Mac
 
 Noodle Server also runs on a Mac with Apple silicon and macOS 26 or later, in a Terminal window,

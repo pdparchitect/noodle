@@ -25,13 +25,16 @@ public struct ServerConfiguration: Equatable, Sendable {
         public var computers: ComputerAllowance?
         /// Whether the plan's people have noodlets, and run them on the server; nil leaves both to `applets`.
         public var applets: AppletAllowance?
+        /// How many browsers each person on the plan may keep; nil for any, where the server lends browsers.
+        public var browsers: BrowserAllowance?
         /// Where a bot continues, in order, when its own login runs out of usage: logins the plan lends, written as
         /// in `harnesses`. Empty, a bot waits for its own login's usage to come back.
         public var fallback: [Login]
 
         public init(name: String, harnesses: [HarnessProvider], profiles: [HarnessProvider: [String]] = [:],
                     models: [HarnessProvider: [String]], tokens: TokenLimit?, limits: ResourceLimits? = nil,
-                    computers: ComputerAllowance? = nil, applets: AppletAllowance? = nil, fallback: [Login] = []) {
+                    computers: ComputerAllowance? = nil, applets: AppletAllowance? = nil, browsers: BrowserAllowance? = nil,
+                    fallback: [Login] = []) {
             self.name = name
             self.fallback = fallback
             self.harnesses = harnesses
@@ -41,6 +44,7 @@ public struct ServerConfiguration: Equatable, Sendable {
             self.limits = limits
             self.computers = computers
             self.applets = applets
+            self.browsers = browsers
         }
     }
 
@@ -70,6 +74,13 @@ public struct ServerConfiguration: Equatable, Sendable {
             self.enabled = enabled
             self.runsOnHub = runsOnHub
         }
+    }
+
+    /// How many browsers each person on a plan keeps; nil for any.
+    public struct BrowserAllowance: Equatable, Sendable {
+        public var limit: Int?
+
+        public init(limit: Int? = nil) { self.limit = limit }
     }
 
     /// Where Noodle Computer on this machine, ncomputerd, lends its computers: the socket it answers, and the account
@@ -179,6 +190,8 @@ public struct ServerConfiguration: Equatable, Sendable {
     /// Where the server's bots get computers; nil when it lends none.
     public var computers: Computers?
     public var applets: Applets?
+    /// Where the server's people and bots get browsers; nil when it lends none.
+    public var browsers: Browsers?
     /// Whether any limit is set, so the server keeps its bots in groups the kernel holds to them.
     public var limitsBots: Bool { limits != nil || plans.contains { $0.limits != nil } }
 
@@ -201,7 +214,7 @@ public struct ServerConfiguration: Equatable, Sendable {
         if root.mapping?.contains(where: { ["port", "address"].contains($0.key.string ?? "") }) == true {
             throw ServerConfigurationError("Move top-level port and address settings into network.bindings and network.addresses; network is now explicit.")
         }
-        let settings = try Self.settings(root, at: "", known: ["name", "data", "socket", "network", "heartbeat", "limits", "computers", "applets", "harnesses", "plans"])
+        let settings = try Self.settings(root, at: "", known: ["name", "data", "socket", "network", "heartbeat", "limits", "computers", "applets", "browsers", "harnesses", "plans"])
         name = try settings["name"].map { try Self.text($0, at: "name") } ?? Self.hostName
         data = try settings["data"].map { URL(fileURLWithPath: try Self.text($0, at: "data")) } ?? Self.defaultData
         socket = try settings["socket"].map { URL(fileURLWithPath: try Self.text($0, at: "socket")) } ?? Self.defaultSocket(data: data)
@@ -224,6 +237,13 @@ public struct ServerConfiguration: Equatable, Sendable {
             if let account = settings["account"] { applets.account = try Self.text(account, at: "applets.account") }
             if let allowed = settings["run-on-hub"] { applets.runsOnHub = try Self.flag(allowed, at: "applets.run-on-hub") }
             return applets
+        }
+        browsers = try settings["browsers"].map { node in
+            let settings = try Self.settings(node, at: "browsers", known: ["socket", "account"])
+            var browsers = Browsers()
+            if let socket = settings["socket"] { browsers.socket = URL(fileURLWithPath: try Self.text(socket, at: "browsers.socket")) }
+            if let account = settings["account"] { browsers.account = try Self.text(account, at: "browsers.account") }
+            return browsers
         }
 
         var harnesses: [HarnessProvider: String] = [:], profiles: [HarnessProvider: [String]] = [:]
@@ -249,7 +269,7 @@ public struct ServerConfiguration: Equatable, Sendable {
 
         plans = try Self.named(settings["plans"], at: "plans", expected: "expected each plan by name, with its settings.").map { name, node in
             let path = "plans.\(name)"
-            let plan = try Self.settings(node, at: path, known: ["harnesses", "models", "tokens", "limits", "computers", "applets", "fallback"])
+            let plan = try Self.settings(node, at: path, known: ["harnesses", "models", "tokens", "limits", "computers", "applets", "browsers", "fallback"])
             var models: [HarnessProvider: [String]] = [:]
             for (key, value) in try Self.named(plan["models"], at: "\(path).models", expected: "expected the models of each harness by its name.") {
                 models[try Self.harness(key, at: "\(path).models.\(key)")] = try Self.list(value, at: "\(path).models.\(key)")
@@ -268,9 +288,28 @@ public struct ServerConfiguration: Equatable, Sendable {
                             return AppletAllowance(enabled: try applets["enabled"].map { try Self.flag($0, at: "\(path).applets.enabled") },
                                                    runsOnHub: try applets["run-on-hub"].map { try Self.flag($0, at: "\(path).applets.run-on-hub") })
                         },
+                        browsers: try plan["browsers"].map { node in
+                            let browsers = try Self.settings(node, at: "\(path).browsers", known: ["limit"])
+                            return BrowserAllowance(limit: try browsers["limit"].map { limit in
+                                guard let count = limit.int, count > 0 else { throw ServerConfigurationError("\(path).browsers.limit: expected a number above 0.") }
+                                return count
+                            })
+                        },
                         fallback: try (plan["fallback"].map { try Self.list($0, at: "\(path).fallback") } ?? []).map { entry in
                             try Login(entry, at: "\(path).fallback")
                         })
+        }
+    }
+
+    /// Where Noodle Browser on this machine, nbrowserd, runs the browsers the server lends: the socket it answers, and the
+    /// account it runs as, which alone the server trusts to answer there.
+    public struct Browsers: Equatable, Sendable {
+        public var socket: URL
+        public var account: String
+
+        public init(socket: URL = URL(fileURLWithPath: "/run/nbrowserd/nbrowserd.sock"), account: String = "nbrowserd") {
+            self.socket = socket
+            self.account = account
         }
     }
 
@@ -282,6 +321,7 @@ public struct ServerConfiguration: Equatable, Sendable {
         #if !os(Linux)
         if computers != nil { problems.append("computers: only Noodle Server on Linux lends computers, from ncomputerd.") }
         if applets != nil { problems.append("applets: only Noodle Server on Linux runs bots' noodlets, in nappletd.") }
+        if browsers != nil { problems.append("browsers: only Noodle Server on Linux lends browsers, from nbrowserd.") }
         #endif
         // A socket's path, with the zero ending it, fits in 108 bytes.
         if socket.path.utf8.count > 107 {

@@ -13,7 +13,7 @@ import NoodleToolConnections
 import NoodleRuntime
 
 /// A Hub's core as Noodle Server runs it: people, plans, bots and their tools, served over `listen`,
-/// with none of what a Mac's Hub adds (browsers, calls, pictures) but, on Linux, computers from ncomputerd and bots'
+/// with none of what a Mac's Hub adds (calls, pictures) but, on Linux, computers from ncomputerd, browsers from nbrowserd and bots'
 /// noodlets in nappletd when the file asks for them.
 @MainActor public final class ServerHub {
     public let access: HubAccess
@@ -30,6 +30,8 @@ import NoodleRuntime
     #if os(Linux)
     /// The computers the server lends, when the file asks for them.
     let computers: HubComputers?
+    /// The browsers the server lends, when the file asks for them.
+    let browsers: HubBrowsers?
     #endif
 
     /// `groups` are where bots are held to the file's limits, made ready before anything starts; nil without any.
@@ -110,13 +112,19 @@ import NoodleRuntime
             computers = ServerComputers.make(lent, root: root, access: access, tools: tools, assignments: assignments)
         }
         self.computers = computers
+        var browsers: HubBrowsers?
+        if let lent = configuration.browsers {
+            browsers = ServerBrowsers.make(lent, root: root, access: access, tools: tools, assignments: assignments)
+        }
+        self.browsers = browsers
         let applets = configuration.applets.map(ServerApplets.init)
         #else
         let computers: (any HubComputing)? = nil
+        let browsers: (any HubBrowsing)? = nil
         let applets: (any HubNoodletRunning)? = nil
         #endif
         bots = HubBots(repository: repository, runtime: self.runtime, access: access, connections: connections,
-                       computers: computers, browsers: nil, applets: applets,
+                       computers: computers, browsers: browsers, applets: applets,
                        uploads: root.appendingPathComponent("Uploads", isDirectory: true), readMarks: root.appendingPathComponent("read.json"),
                        pins: root.appendingPathComponent("pins.json"), notifications: root.appendingPathComponent("notifications.json"))
         #if os(Linux)
@@ -136,10 +144,11 @@ import NoodleRuntime
         access.onSuspensionChange = { [weak bots] in bots?.synchronizeSuspensions() }
         bots.synchronizeSuspensions()
         #if os(Linux)
-        access.onOwnersChange = { [weak bots, weak computers] in
+        access.onOwnersChange = { [weak bots, weak computers, weak browsers] in
             bots?.synchronizeOwners()
             bots?.synchronizeSuspensions()
             Task { await computers?.synchronizeOwners() }
+            Task { await browsers?.synchronizeOwners() }
         }
         #else
         access.onOwnersChange = { [weak bots] in
@@ -149,7 +158,7 @@ import NoodleRuntime
         #endif
         link = HubLinkService(hubName: configuration.name, directory: root.appendingPathComponent("Link", isDirectory: true),
                               access: access, profiles: HarnessProfilesController(store: repository.harnessProfiles),
-                              bots: bots, connections: connections, computers: computers, port: configuration.port, listen: listen, network: nil, networkPolicy: configuration.network)
+                              bots: bots, connections: connections, computers: computers, browsers: browsers, port: configuration.port, listen: listen, network: nil, networkPolicy: configuration.network)
     }
 
     /// Restarts at once the bots waiting for `login`, which someone just signed in to with noodlectl, as a sign-in

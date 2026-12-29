@@ -374,6 +374,29 @@ final class ServerConfigurationTests: XCTestCase {
 
     /// Computers and noodlets each turn off with one line, for the server or a plan, keeping the rest of their settings;
     /// a plan cannot turn on what the server turned off.
+    func testBrowsersComeFromNbrowserdWithALimitPerPlan() throws {
+        let defaults = try ServerConfiguration(yaml: "browsers: {}\n")
+        XCTAssertEqual(defaults.browsers?.socket.path, "/run/nbrowserd/nbrowserd.sock")
+        XCTAssertEqual(defaults.browsers?.account, "nbrowserd")
+        XCTAssertNil(try ServerConfiguration(yaml: "name: Home\n").browsers, "No browsers unless the file asks for them")
+        let set = try ServerConfiguration(yaml: """
+        browsers:
+          socket: /run/b.sock
+          account: browser
+        plans:
+          Guests:
+            browsers:
+              limit: 2
+        """)
+        XCTAssertEqual(set.browsers?.socket.path, "/run/b.sock")
+        XCTAssertEqual(set.browsers?.account, "browser")
+        XCTAssertEqual(set.plans.first?.browsers?.limit, 2)
+        XCTAssertThrowsError(try ServerConfiguration(yaml: "plans:\n  Guests:\n    browsers:\n      limit: 0\n")) {
+            XCTAssertEqual($0.localizedDescription, "plans.Guests.browsers.limit: expected a number above 0.")
+        }
+        XCTAssertThrowsError(try ServerConfiguration(yaml: "browsers:\n  colour: blue\n"))
+    }
+
     func testComputersAndNoodletsTurnOffWithOneLine() throws {
         let defaults = try ServerConfiguration(yaml: "computers: {}\napplets: {}\nplans:\n  Family: {}\n")
         XCTAssertEqual(defaults.computers?.enabled, true)

@@ -116,6 +116,15 @@ import XCTest
     }
 
     /// Whether the server and each plan include computers and noodlets is as the file says at every start.
+    func testAPlansBrowserLimitFollowsTheFile() throws {
+        let access = access()
+        func guests() throws -> HubPlan { try XCTUnwrap(access.plans.first { $0.name == "Guests" }) }
+        try apply(ServerConfiguration(yaml: "browsers: {}\nplans:\n  Guests:\n    browsers:\n      limit: 2\n"), to: access)
+        XCTAssertEqual(try guests().browserLimit, 2)
+        try apply(ServerConfiguration(yaml: "browsers: {}\nplans:\n  Guests: {}\n"), to: access)
+        XCTAssertNil(try guests().browserLimit, "Taken out of the file, any number")
+    }
+
     func testComputersAndNoodletsFollowTheFile() throws {
         let access = access()
         func family() throws -> HubPlan { try XCTUnwrap(access.plans.first { $0.name == "Family" }) }

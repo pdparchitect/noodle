@@ -47,6 +47,7 @@ import NoodleCore
             access.setTokenLimit(plan.tokens, in: record)
             access.setComputerLimit(plan.computers?.limit, in: record)
             access.setComputerTypes(plan.computers?.types.map(Set.init), in: record)
+            access.setBrowserLimit(plan.browsers?.limit, in: record)
             access.setOffers(.computers, plan.computers?.enabled ?? true, in: record)
             access.setOffers(.noodlets, plan.applets?.enabled ?? true, in: record)
             access.setStreamsNoodlets(plan.applets?.runsOnHub ?? true, in: record)

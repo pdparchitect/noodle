@@ -79,10 +79,12 @@ let package = Package(
 )
 
 #if os(Linux)
-// Bots' noodlets, packed for nappletd, which only Linux has. Left out of the package elsewhere: a platform condition
-// alone still had Windows compile noodlets' code, which doesn't build there.
+// Bots' noodlets, packed for nappletd, and the browsers nbrowserd runs, which only Linux has. Left out of the package
+// elsewhere: a platform condition alone still had Windows compile noodlets' code, which doesn't build there.
 package.dependencies.append(.package(path: "../Applet/Protocol"))
+package.dependencies.append(.package(path: "../Browser/BrowserProtocol"))
 for target in package.targets where ["ServerCore", "ServerCoreTests"].contains(target.name) {
     target.dependencies.append(.product(name: "AppletService", package: "Protocol"))
+    target.dependencies.append(.product(name: "BrowserBridge", package: "BrowserProtocol"))
 }
 #endif

@@ -1,0 +1,178 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+import BrowserBridge
+import BrowserService
+import Glibc
+import TrustedFiles
+import XCTest
+
+@testable import NBrowserKit
+
+/// nbrowserd's browsers in WPE WebKit, asked what noodled asks on a bot's behalf, through the dispatcher every host
+/// answers with.
+@MainActor final class NBrowserTests: XCTestCase {
+    private var root: URL!
+    private var transfers: URL { root.appendingPathComponent("transfers") }
+
+    override func setUp() async throws {
+        root = URL(fileURLWithPath: "/tmp").appendingPathComponent("b-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: transfers, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    }
+
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: root) }
+
+    private func host(localNetwork: Bool = false) throws -> NBrowserHost {
+        try NBrowserHost(data: root.appendingPathComponent("data"), transfers: transfers, localNetwork: localNetwork)
+    }
+
+    /// A browser with a tab showing `html`, which the bot is asked about.
+    private func page(_ host: NBrowserHost, _ html: String) async throws -> (browser: UUID, tab: UUID) {
+        var create = BrowserRequest(.create)
+        create.profile = BrowserDraft(name: "Research")
+        let made = try await host.dispatcher.perform(create, caller: NBrowserHost.hub)
+        let browser = try XCTUnwrap(made.browser?.id)
+        let opened = try await host.dispatcher.perform(BrowserRequest(.open, browserID: browser), caller: NBrowserHost.hub)
+        let tab = try XCTUnwrap(opened.tabID)
+        try await until("the empty page loads") { try host.dispatcher.library.profile(browser).tabs.first?.loading == false }
+        _ = try await ask(host, .eval, browser, tab) { $0.text = "document.open(); document.write(\(String(reflecting: html))); document.close(); return true" }
+        return (browser, tab)
+    }
+
+    private func ask(_ host: NBrowserHost, _ operation: BrowserOperation, _ browser: UUID, _ tab: UUID? = nil,
+                     _ change: (inout BrowserRequest) -> Void = { _ in }) async throws -> BrowserResponse {
+        var request = BrowserRequest(operation, browserID: browser, tabID: tab)
+        change(&request)
+        let response = await host.respond(request, caller: NBrowserHost.hub)
+        if let error = response.error { throw BrowserError(error) }
+        return response
+    }
+
+    private func until(_ what: String, _ done: () async throws -> Bool) async throws {
+        for _ in 0..<200 {
+            if try await done() { return }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTFail("Waited ten seconds for \(what).")
+    }
+
+    func testABotScriptsClicksTypesAndPicturesAPage() async throws {
+        let host = try host()
+        defer { host.shutdown() }
+        let (browser, tab) = try await page(host, """
+            <button id=b style="position:absolute;left:20px;top:20px;width:120px;height:40px" onclick="document.title='clicked'">Go</button>
+            <input id=i style="position:absolute;left:20px;top:100px" onkeydown="if(event.key==='Enter')document.title='entered '+this.value">
+            """)
+        let answer = try await ask(host, .eval, browser, tab) { $0.text = "return [1 + 1, document.querySelectorAll('button').length]" }
+        XCTAssertEqual(answer.text, "[2,1]")
+
+        let clicked = try await ask(host, .click, browser, tab) { $0.target = "#b" }
+        XCTAssertEqual(clicked.pointer?.visible, true)
+        try await until("the click") { try await self.ask(host, .eval, browser, tab) { $0.text = "return document.title" }.text == "\"clicked\"" }
+
+        _ = try await ask(host, .fill, browser, tab) { $0.target = "#i"; $0.text = "Ada" }
+        _ = try await ask(host, .click, browser, tab) { $0.target = "#i" }
+        _ = try await ask(host, .key, browser, tab) { $0.text = "Enter" }
+        try await until("the key") { try await self.ask(host, .eval, browser, tab) { $0.text = "return document.title" }.text == "\"entered Ada\"" }
+
+        let refused = await host.respond({ var r = BrowserRequest(.eval, browserID: browser, tabID: tab); r.text = "throw Error('Nope')"; return r }(),
+                                         caller: NBrowserHost.hub)
+        XCTAssertEqual(refused.error, "Nope", "A script's own error comes back in its own words")
+
+        let transfer = UUID()
+        let file = try BrowserTransferFiles.staging(root: transfers, id: transfer, create: true)
+        let shot = try await ask(host, .screenshot, browser, tab) { $0.transferID = transfer }
+        let png = try Data(contentsOf: file)
+        XCTAssertEqual(shot.byteCount, Int64(png.count))
+        XCTAssertEqual(Array(png.prefix(4)), [137, 80, 78, 71])
+        // 1280 by 800, as the Mac draws pages for bots.
+        XCTAssertEqual(Array(png[16..<24]), [0, 0, 5, 0, 0, 0, 3, 32])
+    }
+
+    func testADialogWaitsForTheBotsAnswer() async throws {
+        let host = try host()
+        defer { host.shutdown() }
+        let (browser, tab) = try await page(host, "<p>Hello</p>")
+        _ = try await ask(host, .eval, browser, tab) { $0.text = "setTimeout(() => { window.sure = confirm('Delete it?') }, 100); return true" }
+        let engineTab = try XCTUnwrap(host.dispatcher.tabs[tab] as? WPETab)
+        try await until("the dialog") { engineTab.dialog != nil }
+        XCTAssertEqual(engineTab.dialog?.kind, "confirm")
+        XCTAssertEqual(engineTab.dialog?.message, "Delete it?")
+        let refused = await host.respond({ var r = BrowserRequest(.eval, browserID: browser, tabID: tab); r.text = "return 1"; return r }(),
+                                         caller: NBrowserHost.hub)
+        XCTAssertEqual(refused.error, "A page dialog is pending. Use dialog before continuing.")
+        _ = try await ask(host, .dialog, browser, tab) { $0.accept = true }
+        try await until("the answer") { try await self.ask(host, .eval, browser, tab) { $0.text = "return window.sure" }.text == "true" }
+    }
+
+    func testADownloadLandsInTheBrowsersDownloads() async throws {
+        let host = try host()
+        defer { host.shutdown() }
+        let (browser, tab) = try await page(host, """
+            <a id=d download="notes.txt" href="data:text/plain,hello%20there" style="position:absolute;left:20px;top:20px">Notes</a>
+            """)
+        _ = try await ask(host, .click, browser, tab) { $0.target = "#d" }
+        try await until("the download") { try host.dispatcher.library.profile(browser).downloads.first?.state == "complete" }
+        let record = try XCTUnwrap(try host.dispatcher.library.profile(browser).downloads.first)
+        XCTAssertEqual(record.filename, "notes.txt")
+        let file = try host.dispatcher.downloadURL(browserID: browser, record: record)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "hello there")
+    }
+
+    func testPagesStayOffThisMachinesNetworkUnlessItAllows() async throws {
+        for allowed in [false, true] {
+            let host = try host(localNetwork: allowed)
+            defer { host.shutdown() }
+            let (browser, tab) = try await page(host, "<p>Hello</p>")
+            // Nothing listens on this port here.
+            _ = try await ask(host, .navigate, browser, tab) { $0.url = "http://127.0.0.1:61234/" }
+            try await until("the load to fail") { try host.dispatcher.library.profile(browser).tabs.first?.error != nil }
+            let error = try XCTUnwrap(try host.dispatcher.library.profile(browser).tabs.first?.error)
+            XCTAssertEqual(error.localizedCaseInsensitiveContains("blocked"), !allowed, error)
+        }
+    }
+
+    func testAPageThatOpensAWindowGetsATab() async throws {
+        let host = try host()
+        defer { host.shutdown() }
+        let (browser, tab) = try await page(host, "<p>Hello</p>")
+        _ = try await ask(host, .eval, browser, tab) { $0.text = "window.open('https://example.invalid/next'); return true" }
+        try await until("the tab") { try host.dispatcher.library.profile(browser).tabs.count == 2 }
+        let opened = try XCTUnwrap(try host.dispatcher.library.profile(browser).tabs.last)
+        XCTAssertNotEqual(opened.id, tab)
+    }
+
+    func testDeletingABrowserDeletesWhatItsPagesKept() async throws {
+        let host = try host()
+        defer { host.shutdown() }
+        let (browser, _) = try await page(host, "<p>Hello</p>")
+        let kept = root.appendingPathComponent("data/Engine/\(browser.uuidString.lowercased())")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: kept.path))
+        _ = try await ask(host, .delete, browser)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: kept.path))
+        XCTAssertThrowsError(try host.dispatcher.library.profile(browser))
+    }
+
+    func testTheFileSaysWhereAndWhatIsAllowed() throws {
+        let places = ServicePlaces(service: "nbrowserd", account: "nbrowserd", user: 990, home: "/var/lib/nbrowserd", environment: [:])
+        let defaults = try NBrowserConfiguration(yaml: "", defaults: places)
+        XCTAssertEqual(defaults.socket.path, "/run/nbrowserd/nbrowserd.sock")
+        XCTAssertEqual(defaults.data.path, "/var/lib/nbrowserd")
+        XCTAssertEqual(defaults.clients, ["noodled"])
+        XCTAssertFalse(defaults.localNetwork, "Pages are kept to the internet unless the file says otherwise")
+        XCTAssertTrue(defaults.openH264)
+        let set = try NBrowserConfiguration(yaml: "data: /srv/browsers\nsocket: /run/b.sock\nclients: [hub]\nlocal-network: true\nopenh264: false\n",
+                                            defaults: places)
+        XCTAssertEqual(set.data.path, "/srv/browsers")
+        XCTAssertEqual(set.socket.path, "/run/b.sock")
+        XCTAssertEqual(set.clients, ["hub"])
+        XCTAssertTrue(set.localNetwork)
+        XCTAssertFalse(set.openH264)
+        XCTAssertThrowsError(try NBrowserConfiguration(yaml: "local-network: sometimes", defaults: places)) {
+            XCTAssertEqual($0.localizedDescription, "nbrowserd.yaml: local-network: expected true or false.")
+        }
+        XCTAssertThrowsError(try NBrowserConfiguration(yaml: "colour: blue", defaults: places)) {
+            XCTAssertEqual($0.localizedDescription, "nbrowserd.yaml: nbrowserd has no setting colour.")
+        }
+    }
+}

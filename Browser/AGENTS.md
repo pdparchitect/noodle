@@ -26,11 +26,11 @@ actual entitlements with `scripts/verify-browser-release.sh`.
 
 ## Hosts
 
-Noodle Browser on a Mac is one host of browsers, and a server's `nbrowserd` would be the next. What both need is in
+Noodle Browser on a Mac is one host of browsers, and a server's `nbrowserd`, in `Server/Browser`, is the other. What both need is in
 `BrowserProtocol`, which builds on Linux too: `BrowserBridge` (requests, the connection, file transfers) and
 `BrowserService` (the library and its records, downloads, who may use what, sign-in, website tools, idle tabs, what a
-live view's clicks do, and the dispatcher). A host adds only its engine (Apple's WebKit in `BrowserEngine`), who may
-call its socket, and what live views are drawn and encoded with.
+live view's clicks do, and the dispatcher). A host adds only its engine (Apple's WebKit in `BrowserEngine`, WPE WebKit
+in nbrowserd), who may call its socket, and what live views are drawn and encoded with.
 
 `BrowserDispatcher` answers every request. The Mac's `BrowserRuntime` is a thin layer around it. What only one host
 has goes in as a hook of the dispatcher or a defaulted member of `BrowserEngineTab`, never as a second answer to a request.

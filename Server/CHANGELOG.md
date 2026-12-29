@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Browsers on Linux: Noodle Server Browser, nbrowserd, keeps the browsers people make and lend to their bots, with their sign-ins, history and downloads, and people can watch one live. Point Noodle Server at it with `browsers:`, and limit how many each person on a plan keeps with a plan’s `browsers: limit:`. Pages can’t reach the server or its local network unless nbrowserd’s `local-network: true` allows it.
+
 ## [0.20.0] - 2026-12-29
 
 ### Added
