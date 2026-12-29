@@ -112,7 +112,7 @@ struct PublishedFile: Sendable {
     let readme: NoodletReadme?
   }
   enum State { case checking, ready(Review), publishing(Double), published(GitHubNoodlet), failed(String) }
-  private struct Head { let branch: String, commit: String, tree: String, files: [String: String], clip: String? }
+  private struct Head { let branch: String, commit: String, tree: String, files: [String: String], hidden: [String: String] }
   /// Where the install page looks for the video. Hidden, so no one installs it.
   private static let clipName = ".github/preview.mp4"
   /// Where Applet puts its picture, beside that. A noodlet's own `preview.png` is one of its files.
@@ -276,21 +276,22 @@ struct PublishedFile: Sendable {
     }
     let isNew = Self.isNew(head.files), original = isNew ? started : nil
     let there = isNew ? nil : try await text(head.files[NoodletReadme.name], of: target)
-    let readme = NoodletReadme(package, own: words, there: there, picture: shown, original: original)
-    // Without Applet's marks the page there is the person's, unless the noodlet has a whole one of its own.
-    let theirs = readme == nil && there != nil && words?.contains("https://get.usenoodle.app/") != true
-    let changes = Self.changes(Self.going(files, readme, to: target, picture: true, without: theirs), head.files), digest = PublishedFile.digest(files)
     var misplaced: String?, moved: [Change] = []
-    if !ownPicture, let readme, let sha = head.files["preview.png"], let data = try await blob(sha, of: target), readme.shows(data) {
+    if !ownPicture, let there, let sha = head.files["preview.png"], let data = try await blob(sha, of: target), NoodletReadme.shows(data, in: there) {
       misplaced = sha
       moved = [Change(file: "preview.png", kind: .removed, size: 0, keyLine: nil), Change(file: Self.pictureName, kind: .added, size: data.count, keyLine: nil)]
     }
+    let kept = misplaced != nil || head.hidden[Self.pictureName] != nil ? Self.pictureName : head.files["preview.png"] != nil ? "preview.png" : nil
+    let readme = NoodletReadme(package, own: words, there: there, picture: shown, kept: kept, original: original)
+    // Without Applet's marks the page there is the person's, unless the noodlet has a whole one of its own.
+    let theirs = readme == nil && there != nil && words?.contains("https://get.usenoodle.app/") != true
+    let changes = Self.changes(Self.going(files, readme, to: target, picture: true, without: theirs), head.files), digest = PublishedFile.digest(files)
     if changes.isEmpty, head.commit != source.commit || digest != source.content || source.page != NoodletReadme.format {
       // It matches after all, as when the same change was made on another Mac.
       try target.record(head.commit, content: digest, in: package.url)
       await findChanges()
     }
-    let filmed = Self.change(film, there: head.clip)
+    let filmed = Self.change(film, there: head.hidden[Self.clipName])
     return Review(target: target, isNew: isNew, head: head.commit, files: files, changes: changes + moved + filmed,
                   movedOn: head.commit != source.commit, original: original,
                   picture: !ownPicture && (readme?.hasNewPicture ?? isNew) ? picture : nil, misplaced: misplaced, clip: filmed.isEmpty ? nil : film, readme: readme)
@@ -353,14 +354,14 @@ struct PublishedFile: Sendable {
       throw AppletError("\(target.name) is too large for Applet to compare with.")
     }
     let prefix = target.folder.map { $0 + "/" } ?? ""
-    var files: [String: String] = [:], clip: String?
+    var files: [String: String] = [:], hidden: [String: String] = [:]
     for item in items where item["type"] as? String == "blob" {
       guard let path = item["path"] as? String, path.hasPrefix(prefix) else { continue }
       let name = String(path.dropFirst(prefix.count))
-      if name == Self.clipName { clip = item["sha"] as? String }
-      if !name.split(separator: "/").contains(where: { $0.hasPrefix(".") }) { files[name] = item["sha"] as? String }
+      let isHidden = name.split(separator: "/").contains { $0.hasPrefix(".") }
+      if isHidden { hidden[name] = item["sha"] as? String } else { files[name] = item["sha"] as? String }
     }
-    return Head(branch: place, commit: commit, tree: tree, files: files, clip: clip)
+    return Head(branch: place, commit: commit, tree: tree, files: files, hidden: hidden)
   }
 
   private func publish(_ package: NoodletPackage, _ review: Review, name: String, note: String, picture: Bool, clip: Bool) async throws -> GitHubNoodlet {
@@ -410,7 +411,12 @@ struct PublishedFile: Sendable {
         guard try reviewed[change.file] == nil || PublishedFile(name: change.file, data: PublishedFile.content(of: change.file, in: package)).sha == reviewed[change.file] else {
           throw AppletError("\(change.file) changed while you were looking. Check the files again, then publish.")
         }
-        try await add(change.file, Data(readme.text(for: target, picture: picture).utf8))
+        let page = readme.text(for: target, picture: picture)
+        try await add(change.file, Data(page.utf8))
+        // Drawn around the picture before the page showed the picture itself.
+        if head.hidden[NoodletReadme.bannerName] != nil, !page.contains(NoodletReadme.bannerName) {
+          items.append(["path": prefix + NoodletReadme.bannerName, "mode": "100644", "type": "blob", "sha": NSNull()])
+        }
         for file in readme.pictures(picture: picture) { try await add(file.name, file.data) }
       } else {
         let data = try PublishedFile.content(of: change.file, in: package)

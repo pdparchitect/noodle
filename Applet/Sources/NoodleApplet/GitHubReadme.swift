@@ -29,8 +29,8 @@ import SwiftUI
 
   let manifest: NoodletManifest
   let icon: NSImage?
-  /// Its window on its own colour; nil when it has no picture.
-  let banner: NSImage?
+  /// Its picture; nil when it has none.
+  let picture: NSImage?
   /// What its link shows wherever it is shared; nil when it has no picture.
   private let card: NSImage?
   /// The text Applet's parts go around, from the noodlet's own README or else the repo's.
@@ -38,13 +38,18 @@ import SwiftUI
   /// The noodlet someone else published that this one started as, as a link.
   private let basedOn: String?
   private let now: Drawn, there: Drawn?
+  /// Whether its picture is one of its files, and where the repo has one already.
+  private let ownsPicture: Bool, kept: String?
 
   /// `own` is the noodlet's README and `there` the repo's, nil in a new one. Nil when Applet has no part in it:
   /// the noodlet's has an install button already, or the person took Applet's marks out of the repo's.
-  init?(_ package: NoodletPackage, own: String?, there: String?, picture: Data?, original: GitHubNoodlet?) {
+  /// `kept` is where the repo has a picture for the page already.
+  init?(_ package: NoodletPackage, own: String?, there: String?, picture: Data?, kept: String? = nil, original: GitHubNoodlet?) {
     if let own, !Self.isMarked(own), own.contains("https://get.usenoodle.app/") { return nil }
     if let there, !Self.isMarked(there) { return nil }
     manifest = package.manifest
+    ownsPicture = (try? NoodletPath.child("preview.png", in: package.url)).map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+    self.kept = kept
     let drawnThere = there.flatMap(Drawn.init(in:)), written = own.map { String(NoodletPackage.digest(Data(Self.words(in: $0).utf8)).prefix(12)) }
     // The page was made from this same README: what differs in it is the person's.
     base = written != nil && written == drawnThere?.words ? there : own ?? there
@@ -59,15 +64,15 @@ import SwiftUI
     now = Drawn(icon: iconMark, picture: pictureMark, card: cardMark, words: written)
     let icon = NoodletIcon.image(manifest, package: package.url).map { NSImage(cgImage: $0, size: NSSize(width: 256, height: 256)) }
     self.icon = icon
-    banner = image.flatMap { ImageRenderer(content: NoodletBanner(manifest: package.manifest, picture: $0)).nsImage }
+    self.picture = image
     card = image.flatMap { ImageRenderer(content: NoodletCardPicture(title: package.manifest.title, icon: icon, picture: $0)).nsImage }
   }
 
   /// Whether its picture is one the repo doesn't show yet.
-  var hasNewPicture: Bool { now.picture != nil && now.picture != there?.picture }
+  var hasNewPicture: Bool { now.picture != nil && (now.picture != there?.picture || !ownsPicture && kept == nil) }
 
   /// Whether the repo's page was made from `picture`.
-  func shows(_ picture: Data) -> Bool { there?.picture == Self.mark(picture) }
+  static func shows(_ picture: Data, in readme: String) -> Bool { Drawn(in: readme)?.picture == mark(picture) }
   private static func mark(_ picture: Data) -> String { String(NoodletPackage.digest(picture).prefix(12)) }
 
   /// Without `picture` the repo's own one stays, if it has one.
@@ -83,14 +88,13 @@ import SwiftUI
     guard drawn != there, text(for: nil, picture: picture).contains("<!-- noodlet-top ") else { return [] }
     var files: [(name: String, data: Data)] = []
     if drawn.icon != there?.icon, let data = icon.flatMap(Self.png) { files.append((Self.iconName, data)) }
-    if let shown = drawn.picture, shown == now.picture, let data = banner.flatMap(Self.png) { files.append((Self.bannerName, data)) }
     if drawn.card != there?.card, let data = card.flatMap(Self.png) { files.append((Self.cardName, data)) }
     return files
   }
 
   func text(for target: GitHubNoodlet?, picture: Bool) -> String {
     let drawn = drawn(picture: picture)
-    let top = "<!-- noodlet-top \(drawn.mark) Noodle Applet writes this part -->\n" + top(target, banner: drawn.picture != nil) + "\n<!-- /noodlet-top -->"
+    let top = "<!-- noodlet-top \(drawn.mark) Noodle Applet writes this part -->\n" + top(target, picture: drawn.picture == nil ? nil : ownsPicture ? "preview.png" : picture && hasNewPicture ? NoodletPublisher.pictureName : kept) + "\n<!-- /noodlet-top -->"
     let bottom = "<!-- noodlet-bottom Noodle Applet writes this part -->\n" + bottom + "\n<!-- /noodlet-bottom -->"
     guard let base, Self.isMarked(base) else { return [top, words, bottom].filter { !$0.isEmpty }.joined(separator: "\n\n") + "\n" }
     return base.replacing(Self.topPart, maxReplacements: 1) { _ in top }.replacing(Self.bottomPart, maxReplacements: 1) { _ in bottom }
@@ -128,12 +132,27 @@ import SwiftUI
     return facts
   }
 
-  private func top(_ target: GitHubNoodlet?, banner: Bool) -> String {
+  /// Its last words stay together, so none is left on a line of its own. GitHub has no other say in how a line wraps.
+  var summary: String? {
+    guard let text = manifest.summary, !text.isEmpty else { return nil }
+    let end = text.suffix(32)
+    guard end.count < text.count, let space = end.firstIndex(of: " ") else { return text }
+    return text[...space] + text[text.index(after: space)...].replacingOccurrences(of: " ", with: "\u{a0}")
+  }
+
+  /// How wide a tall picture is shown, or it would fill the page; nil for one that fits.
+  var width: Int? {
+    guard let pixels = picture?.representations.first, pixels.pixelsWide > 0, pixels.pixelsHigh > 0 else { return nil }
+    let shape = Double(pixels.pixelsWide) / Double(pixels.pixelsHigh), height = 620.0
+    return min(Double(pixels.pixelsWide), 838) / shape > height ? Int(height * shape) : nil
+  }
+
+  private func top(_ target: GitHubNoodlet?, picture: String?) -> String {
     let title = Self.html(manifest.title)
     var lines = ["<p align=\"center\"><img src=\"\(Self.iconName)\" width=\"104\" alt=\"\"></p>", "<h1 align=\"center\">\(title)</h1>"]
-    if let summary = manifest.summary, !summary.isEmpty { lines.append("<p align=\"center\">\(Self.html(summary))</p>") }
+    if let summary { lines.append("<p align=\"center\">\(Self.html(summary).replacingOccurrences(of: "\u{a0}", with: "&nbsp;"))</p>") }
     lines.append("<p align=\"center\"><a href=\"\(Self.html(target?.installPage.absoluteString ?? ""))\"><img src=\"https://get.usenoodle.app/button.svg\" alt=\"Install in Noodle Applet\"></a></p>")
-    if banner { lines.append("<p align=\"center\"><img src=\"\(Self.bannerName)\" alt=\"\(title)\"></p>") }
+    if let picture { lines.append("<p align=\"center\"><img src=\"\(picture)\"\(width.map { " width=\"\($0)\"" } ?? "") alt=\"\(title)\"></p>") }
     return lines.joined(separator: "\n")
   }
 
@@ -159,42 +178,6 @@ import SwiftUI
   }
   private static func png(_ image: NSImage) -> Data? {
     image.cgImage(forProposedRect: nil, context: nil, hints: nil).flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
-  }
-}
-
-/// A noodlet's window on its own colour, whatever its shape.
-private struct NoodletBanner: View {
-  let manifest: NoodletManifest
-  let picture: NSImage
-
-  var body: some View {
-    let colour = NoodletIcon.colour(of: manifest), pixels = picture.representations.first.map { CGSize(width: $0.pixelsWide, height: $0.pixelsHigh) } ?? picture.size
-    let shape = max(pixels.width, 1) / max(pixels.height, 1), width = min(1180, 760 * shape), bar = manifest.window?.titlebar ?? .visible
-    let edge = RoundedRectangle(cornerRadius: 18, style: .continuous)
-    ZStack {
-      LinearGradient(colors: [colour.mix(with: .white, by: 0.35), colour, colour.mix(with: .black, by: 0.45)], startPoint: .topLeading, endPoint: .bottomTrailing)
-      Circle().fill(.white.opacity(0.16)).frame(width: 900).blur(radius: 160).offset(x: -480, y: -340)
-      VStack(spacing: 0) {
-        if bar == .visible {
-          buttons.frame(width: width, height: 40, alignment: .leading).background(Color(white: 0.13))
-            .overlay { Text(manifest.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white.opacity(0.7)).lineLimit(1).padding(.horizontal, 90) }
-        }
-        Image(nsImage: picture).resizable().interpolation(.high).frame(width: width, height: width / shape)
-          .overlay(alignment: .topLeading) { if bar == .hidden || bar == .tall { buttons.frame(height: 40) } }
-      }
-      .clipShape(edge).overlay(edge.strokeBorder(.white.opacity(0.22), lineWidth: 1))
-      .shadow(color: .black.opacity(0.45), radius: 50, y: 28)
-    }
-    .frame(width: 1600, height: width / shape + (bar == .visible ? 40 : 0) + 180)
-    .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-  }
-
-  private var buttons: some View {
-    HStack(spacing: 9) {
-      ForEach([0xFF5F57, 0xFEBC2E, 0x28C840], id: \.self) { value in
-        Circle().fill(Color(red: Double(value >> 16) / 255, green: Double(value >> 8 & 255) / 255, blue: Double(value & 255) / 255)).frame(width: 14)
-      }
-    }.padding(.leading, 18)
   }
 }
 
@@ -243,11 +226,13 @@ struct NoodletReadmeView: View {
       VStack(spacing: 8) {
         if let icon = readme.icon { Image(nsImage: icon).resizable().frame(width: 52, height: 52) }
         Text(readme.manifest.title).font(.title2.bold())
-        if let summary = readme.manifest.summary, !summary.isEmpty { Text(summary) }
+        if let summary = readme.summary { Text(summary) }
         Text("Install in Noodle Applet").font(.caption.bold()).foregroundStyle(.white).padding(.horizontal, 12).frame(height: 24)
           .background(Color(white: 0.11), in: RoundedRectangle(cornerRadius: 5))
           .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.white.opacity(0.18)))
-        if let banner = readme.banner, picture || !readme.hasNewPicture { Image(nsImage: banner).resizable().scaledToFit() }
+        if let shown = readme.picture, picture || !readme.hasNewPicture {
+          Image(nsImage: shown).resizable().scaledToFit().frame(maxWidth: readme.width.map { CGFloat($0) / 2 })
+        }
       }.frame(maxWidth: .infinity).multilineTextAlignment(.center)
       ForEach(Array(readme.words.components(separatedBy: "\n").enumerated()), id: \.offset) { line in
         if !line.element.trimmingCharacters(in: .whitespaces).isEmpty { words(line.element) }

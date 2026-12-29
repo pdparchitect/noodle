@@ -91,12 +91,12 @@ import XCTest
         await publish(picture: true)
         guard case .published(let target) = publisher.state else { return XCTFail("\(publisher.state) \(publisher.problem ?? "")") }
         XCTAssertEqual(target.name, "mossy-games/mossy-path")
-        XCTAssertEqual(Set(github.files.keys), [".github/banner.png", ".github/card.png", ".github/icon.png", ".github/preview.png", "README.md", "art/moss.svg", "index.html", "noodlet.json"])
+        XCTAssertEqual(Set(github.files.keys), [".github/card.png", ".github/icon.png", ".github/preview.png", "README.md", "art/moss.svg", "index.html", "noodlet.json"])
         XCTAssertEqual(github.messages, ["Initial commit", "Publish Mossy *Path*"])
         XCTAssertEqual(github.homepage, "https://get.usenoodle.app/github/mossy-games/mossy-path")
         XCTAssertEqual(github.topics, ["noodle", "noodlet", "noodle-applet", "macos"])
         let readme = String(decoding: github.files["README.md"]!, as: UTF8.self)
-        XCTAssertTrue(readme.contains(">Mossy *Path*</h1>") && readme.contains("\"https://get.usenoodle.app/github/mossy-games/mossy-path\"") && readme.contains(".github/banner.png"), readme)
+        XCTAssertTrue(readme.contains(">Mossy *Path*</h1>") && readme.contains("\"https://get.usenoodle.app/github/mossy-games/mossy-path\"") && readme.contains(".github/preview.png"), readme)
         let sent = try XCTUnwrap(try JSONSerialization.jsonObject(with: github.files["noodlet.json"]!) as? [String: Any])
         XCTAssertNil(sent["source"])
         XCTAssertEqual(sent["extra"] as? Int, 7, "What Applet doesn't know stays")
@@ -350,7 +350,8 @@ import XCTest
         try window(.systemTeal)
         _ = try await review()
         await publish(picture: true)
-        let banner = try XCTUnwrap(github.files[".github/banner.png"]), preview = github.files[".github/preview.png"]
+        let preview = github.files[".github/preview.png"]
+        XCTAssertTrue(readme.contains("<img src=\".github/preview.png\""), readme)
         let same = try await review()
         XCTAssertNil(same.picture, "Already there")
         XCTAssertTrue(same.changes.isEmpty, "\(same.changes)")
@@ -358,13 +359,45 @@ import XCTest
         let review = try await review()
         XCTAssertEqual(review.picture, next)
         await publish(picture: false)
-        XCTAssertEqual(github.files[".github/banner.png"], banner)
         XCTAssertEqual(github.files[".github/preview.png"], preview)
-        XCTAssertTrue(readme.contains(".github/banner.png"), "The one before stays")
+        XCTAssertTrue(readme.contains(".github/preview.png"), "The one before stays")
         _ = try await self.review()
         await publish(picture: true)
-        XCTAssertNotEqual(github.files[".github/banner.png"], banner)
         XCTAssertEqual(github.files[".github/preview.png"], next)
+    }
+
+    /// The page shows the picture itself; it used to be drawn into another.
+    func testTheBannerItUsedToHaveGoes() async throws {
+        try window(.systemTeal)
+        _ = try await review()
+        await publish(picture: true)
+        github.files[".github/banner.png"] = Data("old".utf8)
+        github.files["README.md"] = Data(readme.replacingOccurrences(of: ".github/preview.png", with: ".github/banner.png").utf8)
+        github.advance()
+        let review = try await review()
+        XCTAssertEqual(review.changes.map(\.file), ["README.md"])
+        await publish()
+        XCTAssertNil(github.files[".github/banner.png"])
+        XCTAssertTrue(readme.contains(".github/preview.png") && !readme.contains("banner"), readme)
+    }
+
+    func testATallPictureDoesNotFillThePage() throws {
+        func page(_ width: Int, _ height: Int) throws -> String {
+            let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
+                                          hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            let picture = bitmap.representation(using: .png, properties: [:])
+            return try XCTUnwrap(NoodletReadme(package, own: nil, there: nil, picture: picture, original: nil)).text(for: nil, picture: true)
+        }
+        XCTAssertTrue(try page(1280, 820).contains("<img src=\".github/preview.png\" alt="))
+        XCTAssertTrue(try page(780, 1560).contains("<img src=\".github/preview.png\" width=\"310\" alt="))
+    }
+
+    /// A word or two alone on a second line looks like a mistake.
+    func testALongSummaryDoesNotLeaveAWordOnItsOwn() async throws {
+        try manifest(["summary": "Something is always on; save films, bookmark moments and pick up where you left off."])
+        _ = try await review()
+        await publish()
+        XCTAssertTrue(readme.contains("save films, bookmark moments and&nbsp;pick&nbsp;up&nbsp;where&nbsp;you&nbsp;left&nbsp;off.</p>"), readme)
     }
 
     /// Applet used to put it among the noodlet's own files.
@@ -406,6 +439,7 @@ import XCTest
         _ = try await review()
         await publish(picture: true)
         XCTAssertEqual(github.files["preview.png"], own)
+        XCTAssertTrue(readme.contains("<img src=\"preview.png\""), readme)
         XCTAssertNil(github.files[".github/preview.png"])
         let same = try await review()
         XCTAssertTrue(same.changes.isEmpty, "\(same.changes)")
@@ -417,14 +451,12 @@ import XCTest
         await publish(picture: true)
         let card = try XCTUnwrap(github.files[".github/card.png"]), drawn = try XCTUnwrap(NSBitmapImageRep(data: card))
         XCTAssertEqual([drawn.pixelsWide, drawn.pixelsHigh], [1200, 628], "The shape X shows whole")
-        // The badge names it, so a new name needs a new card and nothing else drawn again.
-        let banner = github.files[".github/banner.png"]
+        // The badge names it, so a new name needs a new card.
         try manifest(["title": "Mossy Road"])
         _ = try await review()
         await publish(picture: true)
         let renamed = try XCTUnwrap(github.files[".github/card.png"])
         XCTAssertNotEqual(renamed, card)
-        XCTAssertNotNil(banner)
         // A picture the person keeps back is not in the card either.
         try window(.systemPink)
         _ = try await review()
