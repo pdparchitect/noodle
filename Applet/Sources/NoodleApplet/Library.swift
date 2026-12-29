@@ -520,6 +520,25 @@ struct HubPerson: Hashable, Identifiable, Decodable {
     if hidden.contains(key) { hidden.removeAll { $0 == key } } else { hidden.append(key) }
     defaults.set(hidden, forKey: "hidden")
   }
+  /// Moves a noodlet from outside into Applet's own folder, beside any other of its name, with nothing saved or
+  /// allowed yet: one deleted from the same place before may have left either behind.
+  func add(_ package: NoodletPackage) async throws -> NoodletPackage {
+    var name = String(package.manifest.title.map { "/:".contains($0) || $0.isNewline ? "-" : $0 }.prefix(60))
+      .trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters))
+    if name.hasPrefix(".") { name = "-" + name.dropFirst() }
+    var place = documents.appendingPathComponent(name), number = 2
+    place.appendPathExtension(AppletBuildIdentity.current.fileExtension)
+    while FileManager.default.fileExists(atPath: place.path) {
+      place = documents.appendingPathComponent("\(name) \(number).\(AppletBuildIdentity.current.fileExtension)")
+      number += 1
+    }
+    try FileManager.default.moveItem(at: package.url, to: place)
+    let added = try NoodletPackage(url: place)
+    try? links?.forget(added.url)
+    await forgetData(of: added, secrets: secrets)
+    scan()
+    return added
+  }
   /// Moves a noodlet to the Trash, then deletes what it saved, its secrets, permissions and thumbnail.
   /// Nothing is deleted when the move fails.
   func trash(
