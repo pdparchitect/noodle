@@ -5,6 +5,7 @@
 ### Changed
 
 - An applet’s right-click menu keeps related items together.
+- The library’s cards no longer say HTML. A running applet says so on its picture.
 
 ## [0.28.0] - 2026-12-28
 

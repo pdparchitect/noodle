@@ -45,6 +45,12 @@ struct NoodletCard: View {
           }
           VStack {
             HStack {
+              if running {
+                HStack(spacing: 5) {
+                  Circle().fill(.green).frame(width: 6, height: 6)
+                  Text("Running").font(.system(size: 11, weight: .medium)).foregroundStyle(.white)
+                }.padding(.horizontal, 9).padding(.vertical, 5).background(.black.opacity(0.45), in: Capsule())
+              }
               Spacer()
               Image(systemName: "play.fill").font(.system(size: 10)).foregroundStyle(
                 .white
@@ -71,12 +77,6 @@ struct NoodletCard: View {
         Text(entry.package.manifest.summary ?? "A little creation for your computer.").font(
           .system(size: 12)
         ).foregroundStyle(.secondary).lineLimit(2).frame(height: 32, alignment: .topLeading)
-        HStack(spacing: 5) {
-          Circle().fill(running ? Color.green : Color.secondary.opacity(0.4)).frame(
-            width: 5, height: 5)
-          Text(running ? "Running" : "HTML")
-          Spacer()
-        }.font(.system(size: 10)).foregroundStyle(.secondary).padding(.top, 5)
       }.padding(15)
     }.background(
       Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14)

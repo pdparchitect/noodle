@@ -14,6 +14,7 @@
 ### Changed
 
 - A noodlet’s right-click menu keeps related items together.
+- The library’s cards no longer say HTML. A running noodlet says so on its picture.
 
 ## [0.35.0] - 2026-12-28
 
