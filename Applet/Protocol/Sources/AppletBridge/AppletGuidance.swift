@@ -334,7 +334,8 @@ public enum AppletGuidance {
         click: `await video.requestPictureInPicture()`, once the video has loaded. A canvas goes
         there through a muted video whose srcObject is canvas.captureStream(). It takes no
         clicks or keys, so a game to be played needs a mini window. Do not resize, move or
-        hide the video until "enterpictureinpicture".
+        hide the video until "enterpictureinpicture". Picture in picture ends with the
+        noodlet, so also add "close":"hide" to window, or closing the window stops the video.
         Closing the window ends the noodlet, right for games and small tools. For one still
         useful without its window, such as music, a timer or a download, add "close":"hide" to
         window: closing only puts the window away and the noodlet runs on, heard, until the

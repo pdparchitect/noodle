@@ -10,6 +10,7 @@ All notable changes to Noodle are documented here, following
 
 - A Hub computer without a screen opens to a terminal, also from a bot’s card, and Terminal comes before Files. Live, a picture of the bot’s terminal, is gone. On Windows too.
 - A Hub noodlet's window shows where it runs with a This Mac | Hub switch in its header, in place of the Run on Hub or Run on This Mac text. The Hub side is offered, as is Open on Hub in the card's menu, only when your Hub lets you run noodlets on it.
+- Bots know to keep a noodlet’s video playing in picture in picture after you close its window. Ask your bot to update a noodlet it has already made.
 
 ## [0.115.0] - 2026-12-28
 
