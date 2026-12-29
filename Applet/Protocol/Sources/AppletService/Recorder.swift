@@ -8,15 +8,20 @@ import Foundation
     /// Encodes `picture` as frame `frame`, at 30 a second. One that is not `patient` may drop it rather than wait for
     /// the encoder, saying false.
     func append(_ picture: NoodletPicture, at frame: Int64, patient: Bool) async throws -> Bool
+    /// Filming has ended: every frame is in, or it failed or was stopped.
+    func filmed()
     /// Adds `sound`, interleaved 16-bit stereo at 48 kHz from the first frame, and writes the file.
     func finish(sound: [Int16]) async throws
     func cancel()
 }
 
+extension NoodletVideoWriter {
+    public func filmed() {}
+}
+
 /// How every host films a noodlet, writing what it films with the host's own encoder. On the page's own clock
 /// (`NoodletFilm`) every frame is filmed, one after another; a page that cannot be filmed so is recorded as it runs.
-/// The page's sound goes where it was heard. Noodle Applet on a Mac still has its own copy of this in its
-/// `AppletRecording`, until it moves onto the shared dispatcher (Applet/AGENTS.md, stage 3; #709).
+/// The page's sound goes where it was heard.
 @MainActor public final class NoodletRecorder: NoodletRecording {
     public nonisolated static let framesPerSecond: Int32 = 30
     public nonisolated static let audioRate = 48000.0
@@ -60,6 +65,7 @@ import Foundation
             } else {
                 await self?.live(picture, duration: duration)
             }
+            self?.writer.filmed()
         }
     }
 

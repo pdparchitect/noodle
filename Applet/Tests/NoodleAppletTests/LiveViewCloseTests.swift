@@ -11,6 +11,7 @@ import SwiftUI
 import WebKit
 import XCTest
 
+@testable import AppletService
 @testable import NoodleApplet
 
 /// A noodlet someone watched and used remotely is really gone once it is closed,
@@ -36,7 +37,7 @@ import XCTest
         return try library.package(for: try XCTUnwrap(response.noodletID))
     }
 
-    private func open(_ runtime: AppletRuntime, _ package: NoodletPackage, mode: String) async throws -> AppletSession {
+    private func open(_ runtime: AppletRuntime, _ package: NoodletPackage, mode: String) async throws -> NoodletSession {
         var request = AppletRequest(.open)
         request.path = package.url.path
         request.owner = "author"
@@ -46,7 +47,7 @@ import XCTest
     }
 
     /// A viewer's connection: the end the Applet streams into, and the end the viewer holds.
-    private func watch(_ runtime: AppletRuntime, _ session: AppletSession) async throws -> (applet: SurfaceSocket, viewer: SurfaceSocket) {
+    private func watch(_ runtime: AppletRuntime, _ session: NoodletSession) async throws -> (applet: SurfaceSocket, viewer: SurfaceSocket) {
         var fds: [Int32] = [0, 0]
         XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds), 0)
         let ends = (applet: SurfaceSocket(fd: fds[0]), viewer: SurfaceSocket(fd: fds[1]))
@@ -57,7 +58,7 @@ import XCTest
         return ends
     }
 
-    private func isBusy(_ runtime: AppletRuntime, _ session: AppletSession) async -> Bool {
+    private func isBusy(_ runtime: AppletRuntime, _ session: NoodletSession) async -> Bool {
         var eval = AppletRequest(.eval, sessionID: session.id)
         eval.text = "1"
         return await runtime.handle(eval, identity: AppletBuildIdentity.current.noodleID).errorCode == "session-busy"
@@ -75,8 +76,8 @@ import XCTest
         let (runtime, library) = try makeRuntime()
         let package = try await install(runtime, library)
         let session = try await open(runtime, package, mode: "foreground")
-        try await runtime.deliver(.pointer(.down, x: 10, y: 10, clickCount: 1), to: session)
-        try await runtime.deliver(.pointer(.up, x: 10, y: 10, clickCount: 1), to: session)
+        try await runtime.dispatcher.deliver(.pointer(.down, x: 10, y: 10, clickCount: 1), to: session)
+        try await runtime.dispatcher.deliver(.pointer(.up, x: 10, y: 10, clickCount: 1), to: session)
         // Lets the main queue drain what the clicks autoreleased, as the app's run loop does.
         await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
         weak var page: WKWebView?
@@ -127,7 +128,7 @@ import XCTest
         defer { session.stop() }
         let first = try await watch(runtime, session)
         let second = try await watch(runtime, session)
-        try await runtime.deliver(.pointer(.down, x: 10, y: 10, clickCount: 1), to: session)
+        try await runtime.dispatcher.deliver(.pointer(.down, x: 10, y: 10, clickCount: 1), to: session)
         let busy = await isBusy(runtime, session)
         XCTAssertTrue(busy)
 
@@ -153,7 +154,7 @@ import XCTest
         defer { new.stop() }
         XCTAssertNotEqual(new.id, old.id)
         let viewer = try await watch(runtime, new)
-        try await runtime.deliver(.pointer(.down, x: 10, y: 10, clickCount: 1), to: new)
+        try await runtime.dispatcher.deliver(.pointer(.down, x: 10, y: 10, clickCount: 1), to: new)
         XCTAssertFalse(viewer.applet.isClosed)
         let busy = await isBusy(runtime, new)
         XCTAssertTrue(busy)

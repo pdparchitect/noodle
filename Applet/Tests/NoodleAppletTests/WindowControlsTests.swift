@@ -66,7 +66,7 @@ final class WindowControlsTests: XCTestCase {
         let runner = WebRunner(package: package, dataRoot: root, log: AppletLog(url: log),
             size: CGSize(width: 480, height: 300), storeID: UUID(), rememberFrame: false)
         defer { runner.stop() }
-        try await runner.start()
+        try await runner.load()
         let told = try await runner.evaluate("const s=getComputedStyle(document.documentElement);return ['height','inset'].map(n=>s.getPropertyValue('--noodle-titlebar-'+n)).join(' ')")
         XCTAssertEqual(told, "\"\(bar)\"")
         let content = try XCTUnwrap(runner.window.contentView)

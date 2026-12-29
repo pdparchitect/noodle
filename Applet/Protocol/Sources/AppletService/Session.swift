@@ -62,11 +62,16 @@ import NoodletWeb
 
     /// What the noodlet shows, with its latest changes drawn, `width` pixels wide or at its own size.
     public func picture(width: Int? = nil) async throws -> NoodletPicture {
+        try await runningPage().picture(width: width)
+    }
+
+    /// The page, once it is up.
+    public func runningPage() throws -> any NoodletEnginePage {
         guard state == "running" else {
             throw AppletError("Session \(id) (\(mode)) is \(state).", code: "session-not-running")
         }
         guard let page else { throw AppletError("The \(AppletFormat.noun) has no running view.") }
-        return try await page.picture(width: width)
+        return page
     }
 
     func evaluate(_ source: String) async throws -> String {

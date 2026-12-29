@@ -32,7 +32,7 @@ final class SilenceTests: XCTestCase {
     @MainActor func testABackgroundNoodletStartsMuted() async throws {
         let (runner, root) = try makeRunner()
         defer { try? FileManager.default.removeItem(at: root) }
-        try await runner.start()
+        try await runner.load()
         defer { runner.stop() }
         XCTAssertTrue(runner.muted)
         XCTAssertTrue(webKitMutedAudio(runner))
@@ -42,7 +42,7 @@ final class SilenceTests: XCTestCase {
     @MainActor func testABackgroundNoodletCannotSpeak() async throws {
         let (runner, root) = try makeRunner()
         defer { try? FileManager.default.removeItem(at: root) }
-        try await runner.start()
+        try await runner.load()
         defer { runner.stop() }
         let speech = try await runner.evaluate("return typeof speechSynthesis")
         XCTAssertEqual(speech, #""undefined""#)
@@ -51,7 +51,7 @@ final class SilenceTests: XCTestCase {
     @MainActor func testANoodletThePersonOpensCanSpeak() async throws {
         let (runner, root) = try makeRunner(foreground: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        try await runner.start()
+        try await runner.load()
         defer { runner.stop() }
         let speech = try await runner.evaluate("return typeof speechSynthesis")
         XCTAssertEqual(speech, #""object""#)
@@ -60,7 +60,7 @@ final class SilenceTests: XCTestCase {
     @MainActor func testSoundFollowsTheWindow() async throws {
         let (runner, root) = try makeRunner()
         defer { try? FileManager.default.removeItem(at: root) }
-        try await runner.start()
+        try await runner.load()
         defer { runner.stop() }
         runner.show()
         XCTAssertFalse(runner.muted)

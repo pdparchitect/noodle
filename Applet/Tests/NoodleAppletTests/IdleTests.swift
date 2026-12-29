@@ -60,7 +60,7 @@ import XCTest
     let library = botLibrary(root: root, defaults: defaults)
     let runtime = AppletRuntime(library: library, defaults: defaults)
     var clock = start
-    runtime.now = { clock }
+    runtime.dispatcher.now = { clock }
     let noodle = AppletBuildIdentity.current.noodleID, hub = AppletBuildIdentity.current.hubID
     func open(_ title: String, agent: UUID?) async throws -> UUID {
       var request = AppletRequest(.open)

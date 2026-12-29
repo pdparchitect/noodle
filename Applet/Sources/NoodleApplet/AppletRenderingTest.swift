@@ -117,11 +117,11 @@ import WebKit
     // A runner with nothing else in front activates the app at launch, so only a change counts.
     let wasActive = NSApp.isActive
     let cold = try await call(["open", "--mode", "background"] + watchedTarget)
-    guard let session = runtime.sessions[cold.sessionID!], let web = session.web else { throw AppletError("Background session missing") }
+    guard let web = runtime.sessions[cold.sessionID!]?.web else { throw AppletError("Background session missing") }
     let far = try await watch(cold.sessionID!)
     try await Task.sleep(for: .milliseconds(300))
     // What the live view captures, as it captures it.
-    let picture = try await session.snapshot()
+    let picture = try await web.frame()
     let captured = NSBitmapImageRep(data: picture.tiffRepresentation!)!
     func pixels(_ y: ClosedRange<Double>, _ match: (NSColor) -> Bool) -> Int {
       var count = 0
@@ -295,13 +295,13 @@ import WebKit
     try require(clean["marker"] is NSNull && normal.dataScope == "user", "Test data escaped into normal storage")
     _ = try await call(["close"] + target)
     // Model a provider restart: only durable records remain in this isolated runtime.
-    runtime.sessions.removeAll()
-    let archived = try await call(["inspect"] + exact, succeeds: false)
+    let restored = AppletCheckCommands(runtime: AppletRuntime(library: library, defaults: defaults))
+    let archived = try await restored.call(["inspect"] + exact, succeeds: false)
     try require(archived.errorCode == "session-not-running" && archived.sessionID == open.sessionID
       && archived.noodletID == open.noodletID && archived.state == "stopped"
       && archived.mode == "headless" && archived.dataScope == "test" && archived.testClock == true
       && archived.viewAvailable == false && archived.rendering == nil, "Archived inspection lost saved session metadata")
-    let archivedStatus = try await call(["status"] + exact)
+    let archivedStatus = try await restored.call(["status"] + exact)
     try require(archivedStatus.sessionID == open.sessionID && archivedStatus.state == "stopped", "Archived status stopped working")
     print("PASS archived inspection error retains identity/state/mode without claiming a live view")
     print("PASS historical/headless targeting, native visibility, synthetic RAF/clock, cancellation/errors, Canvas/WebGL pixels, restart, exact close and test-data isolation")
