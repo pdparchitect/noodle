@@ -564,8 +564,7 @@ private struct LibraryView: View {
   private func card(_ entry: LibraryEntry) -> NoodletCard {
     var card = NoodletCard(library: library, runtime: runtime, entry: entry,
                            remove: { removing = $0 }, trash: { trashing = $0 }, install: install)
-    // A Hub's noodlets belong to the people who use it.
-    if !library.hub.contains(entry.id) { card.publishing = publisher.items }
+    card.publishing = publisher.items
     return card
   }
   private func install(_ entry: LibraryEntry) {
@@ -639,6 +638,14 @@ private struct LibraryView: View {
           Button(library.appCommand(for: entry)) {
             // The library's window, which shows its errors, may be closed.
             Task { do { try await delegate.installedApps.toggle(entry) } catch { NSAlert(error: error).runModal() } }
+          }
+          if let items = delegate.publisher.items(for: entry) {
+            Divider()
+            NoodletPublishMenu(items: NoodletPublishItems(title: items.title, publish: {
+              // The library's window asks what to publish.
+              delegate.reopenLibrary()
+              items.publish()
+            }, installPage: items.installPage, page: items.page))
           }
         }
       }

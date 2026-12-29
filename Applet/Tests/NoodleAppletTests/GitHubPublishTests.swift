@@ -45,6 +45,15 @@ import XCTest
         publisher.publish(name: "mossy-path", note: note, picture: picture, post: post)
         await publisher.work?.value
     }
+    /// A Hub's noodlets belong to the people who use it, so no menu offers to publish them.
+    func testAHubsNoodletIsNotOfferedForPublishing() throws {
+        XCTAssertNotNil(publisher.items(for: try XCTUnwrap(library.entries.first)))
+        let path = try botNoodlet(htmlNoodlet("Board"), named: "Board", owner: "ada", root: root, hub: true)
+        let board = try NoodletPackage(url: URL(fileURLWithPath: path))
+        library.remember(board)
+        XCTAssertNil(publisher.items(for: try XCTUnwrap(library.entries.first { $0.id == board.key })))
+    }
+
     private var readme: String { String(decoding: github.files["README.md"] ?? Data(), as: UTF8.self) }
     /// Gives the noodlet a picture of its window, as presenting it does.
     @discardableResult private func window(_ colour: NSColor) throws -> Data {
@@ -93,7 +102,7 @@ import XCTest
         XCTAssertEqual(source?.repository, "https://github.com/mossy-games/mossy-path")
         XCTAssertEqual(source?.commit, github.head)
         XCTAssertEqual(github.renewals, 1, "The spent token is renewed once")
-        XCTAssertEqual(publisher.items(for: try XCTUnwrap(library.entries.first)).title, "Publish Changes…")
+        XCTAssertEqual(publisher.items(for: try XCTUnwrap(library.entries.first))?.title, "Publish Changes…")
         let again = try await self.review()
         XCTAssertTrue(again.changes.isEmpty, "\(again.changes)")
     }
@@ -157,7 +166,7 @@ import XCTest
     func testANoodletFromSomeoneElseGetsARepoOfItsOwn() async throws {
         try GitHubNoodlet(owner: "someone", repository: "path", folder: nil).record("abc", content: nil, in: package.url)
         library.scan()
-        XCTAssertEqual(publisher.items(for: try XCTUnwrap(library.entries.first)).title, "Publish to GitHub…")
+        XCTAssertEqual(publisher.items(for: try XCTUnwrap(library.entries.first))?.title, "Publish to GitHub…")
         let review = try await review()
         XCTAssertNil(review.target)
         XCTAssertEqual(review.original?.name, "someone/path")

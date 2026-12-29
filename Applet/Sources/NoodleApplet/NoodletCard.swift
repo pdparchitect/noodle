@@ -18,7 +18,7 @@ struct NoodletCard: View {
   /// Gives the noodlet an app of its own, or takes it away.
   var install: ((LibraryEntry) -> Void)? = nil
   /// The items for publishing it, where it can be.
-  var publishing: ((LibraryEntry) -> NoodletPublishItems)? = nil
+  var publishing: ((LibraryEntry) -> NoodletPublishItems?)? = nil
   /// Only where a list of hidden noodlets can bring one back.
   var hides = true
 
@@ -100,17 +100,9 @@ struct NoodletCard: View {
         Divider()
         Button(library.appCommand(for: entry)) { install(entry) }
       }
-      if let publishing {
+      if let items = publishing?(entry) {
         Divider()
-        let items = publishing(entry)
-        Button(items.title) { items.publish() }
-        if let page = items.installPage {
-          Button("Copy Install Link") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(page.absoluteString, forType: .string)
-          }
-        }
-        if let page = items.page { Button("Show on GitHub") { NSWorkspace.shared.open(page) } }
+        NoodletPublishMenu(items: items)
       }
       Divider()
       if let remove, library.canRemove(entry.package) {
@@ -121,12 +113,27 @@ struct NoodletCard: View {
   }
 }
 
-/// What a card's menu offers for publishing its noodlet; the pages are there once it is published.
+/// What a menu offers for publishing a noodlet; the pages are there once it is published.
 struct NoodletPublishItems {
   let title: String
   let publish: () -> Void
   var installPage: URL?
   var page: URL?
+}
+
+/// The same items in a card's menu and in the File menu.
+struct NoodletPublishMenu: View {
+  let items: NoodletPublishItems
+  var body: some View {
+    Button(items.title) { items.publish() }
+    if let page = items.installPage {
+      Button("Copy Install Link") {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(page.absoluteString, forType: .string)
+      }
+    }
+    if let page = items.page { Button("Show on GitHub") { NSWorkspace.shared.open(page) } }
+  }
 }
 
 /// A noodlet's preview image, filling the card's tile. An aspect-fill image is wider than the

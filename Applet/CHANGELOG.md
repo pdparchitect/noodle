@@ -4,7 +4,7 @@
 
 ### Added
 
-- Publish a noodlet to GitHub: right-click it and choose Publish to GitHub. Applet creates a public repo for it, with an Install button to share, after showing you the page it makes and every file that will go public and warning about anything that looks like a password or key. Publish Changes sends what is new later, and Changed in the sidebar lists the noodlets that have some. Nothing is published until you choose Publish.
+- Publish a noodlet to GitHub: right-click it, or open the File menu while its window is open, and choose Publish to GitHub. Applet creates a public repo for it, with an Install button to share, after showing you the page it makes and every file that will go public and warning about anything that looks like a password or key. Publish Changes sends what is new later, and Changed in the sidebar lists the noodlets that have some. Nothing is published until you choose Publish.
 - A published noodlet’s page on GitHub shows its icon, a picture of its window, its controls and what it asks to use. Your bot can write the rest in the noodlet’s README. Each publish brings the page up to date and leaves what you wrote on GitHub alone. The repo links to its install page.
 - After you publish a noodlet or its changes, Applet opens a draft post about it on X in your browser. Nothing is posted until you send it. Skip it when you publish, or turn it off in Settings > Publishing.
 - Connect your GitHub account in Settings > Publishing. Noodle’s GitHub app can use only the repos you choose and the ones it creates, and your bots never see the sign-in.

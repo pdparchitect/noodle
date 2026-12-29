@@ -131,7 +131,9 @@ struct PublishedFile: Sendable {
     self.open = open
   }
 
-  func items(for entry: LibraryEntry) -> NoodletPublishItems {
+  /// Nil for a Hub's noodlets, which belong to the people who use it.
+  func items(for entry: LibraryEntry) -> NoodletPublishItems? {
+    guard !library.hub.contains(entry.id) else { return nil }
     guard let target = own(entry.package) else {
       return NoodletPublishItems(title: "Publish to GitHub…", publish: { self.ask(entry) })
     }
