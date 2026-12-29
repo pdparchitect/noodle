@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-29
+
 ### Removed
 
 - The live picture of a bot’s terminal, for computers without a screen. Open a terminal on the computer instead.
