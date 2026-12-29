@@ -43,6 +43,13 @@ it opens. Applet shows what the noodlet is, who it is from and what it will ask 
 only when you agree. Noodle does not check these noodlets, so install only from people you trust.
 You get a copy of your own that never changes by itself.
 
+Two to try:
+
+| | |
+| --- | --- |
+| **Backdrop** turns a screenshot into a picture worth sharing. | [![Install in Noodle Applet](https://get.usenoodle.app/button.svg)](https://get.usenoodle.app/pdparchitect/noodle/Applet/Examples/Backdrop) |
+| **Orbit Hop** is a one-button game of leaping between planets. | [![Install in Noodle Applet](https://get.usenoodle.app/button.svg)](https://get.usenoodle.app/pdparchitect/noodle/Applet/Examples/OrbitHop) |
+
 To offer one of yours, put its files at the top of a public repo, or in a folder of one, and add this
 to the README with your own names. Leave out `/FOLDER` when it is at the top:
 
