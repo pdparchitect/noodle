@@ -88,7 +88,9 @@
       read:async path => { const bytes = await readBytes(path); return bytes === null ? null : new Blob([bytes]); },
       write:writeBytes,
       // What noodle.storage keeps is its own, so a listing of data files leaves it out.
-      list:async (prefix = '') => (await list(String(prefix))).filter(entry => !entry.path.startsWith(STORAGE))
+      list:async (prefix = '') => (await list(String(prefix))).filter(entry => !entry.path.startsWith(STORAGE)),
+      // Only a Mac that keeps the data has a Finder to show it in; elsewhere this changes nothing.
+      reveal:async path => features.includes('reveal') ? send({operation:'reveal', path:String(path)}) : false
     }),
     storage:Object.freeze({
       get:async name => { const bytes = await readBytes(key(name)); return bytes === null ? null : JSON.parse(new TextDecoder().decode(bytes)); },

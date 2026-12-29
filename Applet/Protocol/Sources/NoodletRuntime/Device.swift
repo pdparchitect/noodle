@@ -51,6 +51,17 @@ import WebKit
         return window
     }
 
+    /// Selects an item in a Finder window, and never opens it. Tests put their own in its place.
+    public static var select: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+
+    /// Shows a file or folder of the noodlet's data folder in Finder, selected in the folder it is in. False when there is none.
+    public static func reveal(_ path: String, in dataRoot: URL) throws -> Bool {
+        let item = try NoodletPath.child(path, in: dataRoot)
+        guard FileManager.default.fileExists(atPath: item.path) else { return false }
+        select(item)
+        return true
+    }
+
     /// Asks where a download goes, before WebKit starts writing it.
     static func chooseDestination(named name: String, over web: WKWebView) async throws -> URL? {
         guard let window = seenWindow(of: web) else {

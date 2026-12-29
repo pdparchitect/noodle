@@ -93,7 +93,7 @@ public enum AppletGuidance {
         case .restart: "Stop the old session and reload the package at the same location; returns a new sessionID."
         case .present: "Set the noodlet's preview, a picture and a short silent video, and attach its noodlet:// URL to --conversation UUID. Nothing else sets the preview. Without options the picture is what the noodlet shows now and the video its next moments, filmed after this returns: 2.5 seconds of it in slow motion, lasting 5. You choose the moment, so first bring the noodlet to the screen that shows it best, past any loading screen, and check it with screenshot. With --script FILE the video is what the noodlet does while it runs that script, as record films it, for at most 5 seconds shown as 10; prefer it for anything that has to move at the right time, as commands sent one by one land late. If the script fails there is no video, and logs says why. close waits for it; restart, terminate and record start cut it short, which leaves no video. --picture PNG and --video MP4, either or both, use files of your own instead. Shares the live package by reference; inspect content before sharing."
         // Never a bot's command: Noodle and Noodle Hub show noodlets to people and read captures with these.
-        case .show, .artifact, .surfaceStream, .archive, .store, .idle: ""
+        case .show, .artifact, .surfaceStream, .archive, .store, .reveal, .idle: ""
         }
     }
     /// The same package and delivery protocol when an app runs its own offline library.
@@ -198,6 +198,10 @@ public enum AppletGuidance {
         ArrayBuffer or typed array; `read(relativePath)` returns a Blob; `list(prefix)` returns
         [{path,size,modified}]. They use its own data folder, kept with the noodlet wherever it
         runs (16 MiB per file). Missing values/files return null.
+        `await noodle.data.reveal(relativePath)` shows one of those files or folders selected in the
+        Mac's Finder, for the person to copy files in or out. It never opens it. Call it straight
+        from a click, once per click; it returns false when there is no such item. Offer it only where
+        noodle.features includes "reveal": phones and other devices have no Finder with the data.
         The browser's own localStorage and IndexedDB are local to wherever the page runs:
         they do not follow the noodlet to other devices, and on a phone or another Mac they
         last only while it is open. Keep anything that matters in noodle.storage or noodle.data.
