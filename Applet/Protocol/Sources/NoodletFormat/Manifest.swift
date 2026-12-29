@@ -22,6 +22,21 @@ public enum AppletFormat {
     }
 }
 
+/// Where a noodlet's files are published, and the version this copy last matched.
+public struct NoodletSource: Codable, Sendable, Equatable {
+  public var repository: String
+  public var commit: String
+  public var folder: String?
+  /// A digest of this copy's files as they were in that version, which says whether they have changed since.
+  public var content: String?
+  public init(repository: String, commit: String, folder: String? = nil, content: String? = nil) {
+    self.repository = repository
+    self.commit = commit
+    self.folder = folder
+    self.content = content
+  }
+}
+
 public struct NoodletManifest: Codable, Sendable, Equatable {
   public var version: Int
   public var title: String
@@ -55,6 +70,8 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
   public var embeds: [String]?
   /// Menus it adds to the Mac's menu bar while it is in front.
   public var menus: [NoodletMenu]?
+  /// The repo it was installed from or published to; only information, and none when it can't be read.
+  public var source: NoodletSource?
   public enum Layout: String, Codable, Sendable, CaseIterable {
     /// A window with a pointer, which a phone shows at desktop width.
     case desktop
@@ -128,7 +145,7 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
   }
   enum CodingKeys: String, CodingKey {
     case version, title, runtime, entry, summary, symbol, color, window, permissions, category, controls, layout, runs, theme
-    case display, orientation, backgroundColor, embeds, menus
+    case display, orientation, backgroundColor, embeds, menus, source
   }
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -158,6 +175,7 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
     }
     embeds = try c.decodeIfPresent([String].self, forKey: .embeds)
     menus = try c.decodeIfPresent([NoodletMenu].self, forKey: .menus)
+    source = try? c.decodeIfPresent(NoodletSource.self, forKey: .source)
   }
   /// The sites it embeds as a person reads them: their hosts, with a port other than 443.
   public var embeddedSites: [String] {

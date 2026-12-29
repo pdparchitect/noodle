@@ -26,7 +26,7 @@ struct NoodleAppletApp: App {
   var body: some Scene {
     Window(AppletBuildIdentity.current.appName, id: "library") {
       LibraryView(library: delegate.library, runtime: delegate.runtime, installedApps: delegate.installedApps, background: delegate.background,
-                  installer: delegate.installer)
+                  installer: delegate.installer, publisher: delegate.publisher)
         .companionSettingsAccess()
         .handlesExternalEvents(preferring: [], allowing: [])
         .frame(minWidth: 850, minHeight: 580)
@@ -144,6 +144,7 @@ private struct AppletMenu: View {
   private lazy var spotlight = AppletSpotlight(library: library)
   lazy var installedApps = InstalledApps(library: library)
   lazy var installer = NoodletInstaller(library: library)
+  lazy var publisher = NoodletPublisher(library: library, github: .shared)
   private var openedExternalItem = false
   private let launchLog = ProductLog(.applet, .lifecycle)
 
@@ -329,6 +330,8 @@ private enum LibrarySection: String, CaseIterable, Identifiable {
   case pinned = "Pinned"
   case running = "Running"
   case hidden = "Hidden"
+  /// Published, with changes since.
+  case changed = "Changed"
   var id: Self { self }
   var symbol: String {
     switch self {
@@ -337,6 +340,7 @@ private enum LibrarySection: String, CaseIterable, Identifiable {
     case .pinned: "pin"
     case .running: "play.circle"
     case .hidden: "eye.slash"
+    case .changed: "square.and.arrow.up"
     }
   }
 }
@@ -354,6 +358,7 @@ private struct LibraryView: View {
   let installedApps: InstalledApps
   @ObservedObject var background: AppletBackgroundStore
   @ObservedObject var installer: NoodletInstaller
+  @ObservedObject var publisher: NoodletPublisher
   @State private var search = ""
   @Environment(\.colorScheme) private var colorScheme
   @State private var selection: LibraryFilter? = .section(.all)
@@ -382,6 +387,9 @@ private struct LibraryView: View {
     if case .category(let category) = selection { category } else { nil }
   }
 
+  /// How many published noodlets have changes to publish; a Hub's noodlets are never published here.
+  private var changes: Int { space == .hub ? 0 : publisher.changed.subtracting(library.hidden).count }
+
   private var entries: [LibraryEntry] {
     let matches = library.entries.filter {
       library.hub.contains($0.id) == (space == .hub)
@@ -390,6 +398,7 @@ private struct LibraryView: View {
         && (section == .running || (section == .hidden) == library.hidden.contains($0.id))
         && (section != .pinned || library.pinned.contains($0.id))
         && (section != .running || runtime.isRunning($0.id))
+        && (section != .changed || publisher.changed.contains($0.id))
         && (section != .recent || library.recent.contains($0.id))
         && (category == nil || $0.package.manifest.category == category)
         && (person == nil || library.hubOwners[$0.id] == person)
@@ -406,8 +415,9 @@ private struct LibraryView: View {
     NavigationSplitView(columnVisibility: $columnVisibility) {
       List(selection: $selection) {
         Section("Library") {
-          ForEach(LibrarySection.allCases) { section in
-            Label(section.rawValue, systemImage: section.symbol).tag(LibraryFilter.section(section))
+          ForEach(LibrarySection.allCases.filter { $0 != .changed || changes > 0 }) { section in
+            Label(section.rawValue, systemImage: section.symbol).badge(section == .changed ? changes : 0)
+              .tag(LibraryFilter.section(section))
           }
         }
         if !categories.isEmpty {
@@ -440,8 +450,7 @@ private struct LibraryView: View {
           spacing: 22
         ) {
           ForEach(entries) { entry in
-            NoodletCard(library: library, runtime: runtime, entry: entry,
-                        remove: { removing = $0 }, trash: { trashing = $0 }, install: install)
+            card(entry)
           }
         }.padding(20)
       }
@@ -480,11 +489,21 @@ private struct LibraryView: View {
         selection = .section(.all)
       }
     }
+    .onChange(of: changes) { if changes == 0, section == .changed { selection = .section(.all) } }
+    .task {
+      while !Task.isCancelled {
+        await publisher.findChanges()
+        try? await Task.sleep(for: .seconds(5))
+      }
+    }
     .onChange(of: space) { if person != nil { selection = .section(.all) } }
     .onAppear { columnVisibility = sidebarVisible ? .all : .detailOnly }
     .onChange(of: columnVisibility) { _, value in sidebarVisible = value != .detailOnly }
     .sheet(isPresented: Binding(get: { installer.source != nil }, set: { if !$0 { installer.cancel() } })) {
       if let source = installer.source { NoodletInstallSheet(installer: installer, source: source, open: runtime.open) }
+    }
+    .sheet(isPresented: Binding(get: { publisher.entry != nil }, set: { if !$0 { publisher.close() } })) {
+      if let entry = publisher.entry { NoodletPublishSheet(publisher: publisher, github: publisher.github, entry: entry) }
     }
     .alert(
       AppletBuildIdentity.current.appName,
@@ -531,6 +550,13 @@ private struct LibraryView: View {
     } message: {
       Text("“\(removing?.title ?? "")” stays where it is. Its saved data, secrets and permissions will be deleted. Opening it again adds it back.")
     }
+  }
+  private func card(_ entry: LibraryEntry) -> NoodletCard {
+    var card = NoodletCard(library: library, runtime: runtime, entry: entry,
+                           remove: { removing = $0 }, trash: { trashing = $0 }, install: install)
+    // A Hub's noodlets belong to the people who use it.
+    if !library.hub.contains(entry.id) { card.publishing = publisher.items }
+    return card
   }
   private func install(_ entry: LibraryEntry, _ wanted: Bool) {
     Task {

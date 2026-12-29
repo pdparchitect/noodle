@@ -36,6 +36,16 @@ Each noodlet has an icon: a symbol on a colour, or one drawn for it. Ask your bo
 
 Applet can also sit in the menu bar. Turn this on in the General settings.
 
+## Publish noodlets to GitHub
+
+Connect your account in **Settings → Publishing**, then right-click a noodlet and choose **Publish to
+GitHub…**. Applet shows every file that will go public, warns about anything that looks like a password
+or key, and publishes only when you choose **Publish**. It makes a public repo with a README and an
+Install button to share. What the noodlet has saved, its secrets and its hidden files never go.
+
+After you or your bot change the noodlet, choose **Publish Changes…** to send what is new. **Changed**
+in the sidebar lists every noodlet that has some. Your bots can't publish, and never see your GitHub sign-in.
+
 ## Open noodlets from anywhere
 
 Press **⌘Space** and type a noodlet's name to open it from Spotlight. Right-click Applet

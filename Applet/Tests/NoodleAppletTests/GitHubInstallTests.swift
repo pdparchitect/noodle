@@ -46,8 +46,9 @@ final class GitHubInstallTests: XCTestCase {
         let first = try XCTUnwrap(setup.library.entries.first).package
         XCTAssertEqual(try first.names(), ["LICENSE", "art/tree one.png", "index.html", "noodlet.json"])
         let manifest = try JSONSerialization.jsonObject(with: Data(contentsOf: first.url.appendingPathComponent("noodlet.json"))) as? [String: Any]
-        XCTAssertEqual(manifest?["source"] as? [String: String],
-                       ["repository": "https://github.com/mossy-games/mossy-path", "commit": StandInGitHub.commit])
+        var noted = try XCTUnwrap(manifest?["source"] as? [String: String])
+        XCTAssertEqual(noted.removeValue(forKey: "content")?.count, 64)
+        XCTAssertEqual(noted, ["repository": "https://github.com/mossy-games/mossy-path", "commit": StandInGitHub.commit])
 
         installer.ask(source)
         await installer.loading?.value

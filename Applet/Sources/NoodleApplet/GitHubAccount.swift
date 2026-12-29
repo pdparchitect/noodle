@@ -27,6 +27,7 @@ import SwiftUI
   /// Where connecting has got to; nil when it is not under way.
   @Published private(set) var step: Step?
   private(set) var connecting: Task<Void, Never>?
+  private var renewing: Task<String, Error>?
   private let storage: AppletSecretStorage
   private let send: Send
   private let pause: Pause
@@ -67,6 +68,41 @@ import SwiftUI
       try storage.save([:], account: "github")
       login = nil
     } catch { step = .failed(error.localizedDescription) }
+  }
+
+  /// Asks GitHub's API as the account, and gives its answer with the status.
+  func call(_ method: String, _ path: String, _ body: [String: Any]? = nil) async throws -> ([String: Any], Int) {
+    var request = api(path, token: try await token())
+    request.httpMethod = method
+    if let body {
+      request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      request.httpBody = try JSONSerialization.data(withJSONObject: body)
+    }
+    let (data, status) = try await send(request)
+    guard status != 401 else { throw Self.signedOut }
+    return ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:], status)
+  }
+
+  private static let signedOut = AppletError("GitHub no longer accepts this sign-in. Disconnect GitHub in Settings and connect it again.")
+
+  /// The token, renewed first when it is about to run out. A renewal spends the old one, so there is only ever one.
+  private func token() async throws -> String {
+    if let renewing { return try await renewing.value }
+    let kept = try storage.load("github")
+    guard let token = kept["token"], let refresh = kept["refresh"] else { throw Self.signedOut }
+    if Date(timeIntervalSince1970: Double(kept["expires"] ?? "") ?? 0) > Date().addingTimeInterval(300) { return token }
+    let task = Task {
+      let answer = try await answer(form("https://github.com/login/oauth/access_token", ["grant_type": "refresh_token", "refresh_token": refresh]))
+      guard answer["error"] == nil else { throw Self.signedOut }
+      guard let token = answer["access_token"] as? String, let next = answer["refresh_token"] as? String,
+            let expires = answer["expires_in"] as? Double else { throw Self.unclear }
+      try storage.save(["login": kept["login"] ?? "", "token": token, "refresh": next,
+                        "expires": String(Date().addingTimeInterval(expires).timeIntervalSince1970)], account: "github")
+      return token
+    }
+    renewing = task
+    defer { renewing = nil }
+    return try await task.value
   }
 
   /// What is kept of the account, once it is approved and the app is installed on it.
