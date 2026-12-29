@@ -34,6 +34,8 @@ let package = Package(
                 .product(name: "NoodleWallpaper", package: "Wallpaper"),
                 .product(name: "Sparkle", package: "Sparkle"),
             ]),
+        // Opens the Hub again when macOS ends it.
+        .executableTarget(name: "HubKeeper", dependencies: [.product(name: "NoodleLaunchChecks", package: "LaunchChecks")]),
     ],
     swiftLanguageModes: [.v5]
 )

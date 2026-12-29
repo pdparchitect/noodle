@@ -47,4 +47,15 @@ if profiled == '1':
 if signed != expected:
     sys.exit(f'Hub entitlements differ from {sys.argv[2]}:\n{signed}')
 PY
+# The helper that opens the Hub again is a login agent, and sandboxed, or macOS refuses to register it.
+keeper="$app/Contents/Helpers/HubKeeper"
+agent="$app/Contents/Library/LaunchAgents/com.pdparchitect.noodle.hub.keeper.plist"
+[[ -x "$app/$(/usr/libexec/PlistBuddy -c 'Print :BundleProgram' "$agent")" ]]
+codesign -d --entitlements :- "$keeper" > "$signed" 2>/dev/null
+python3 - "$signed" "$project_root/Hub/Support/HubKeeper.entitlements" <<'PY'
+import plistlib, sys
+signed, expected = (plistlib.load(open(path, 'rb')) for path in sys.argv[1:3])
+if signed != expected: sys.exit(f'The helper that opens the Hub again has other entitlements:\n{signed}')
+PY
+[[ "$(codesign -dv "$keeper" 2>&1 | awk -F= '/^Identifier=/ { print $2 }')" == com.pdparchitect.noodle.hub.keeper ]]
 print "Hub bundle, identity, updater, Agent Host and entitlements verified"

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>com.pdparchitect.noodle.hub.keeper</string>
+	<key>CFBundleName</key>
+	<string>Noodle Hub</string>
+	<key>CFBundlePackageType</key>
+	<string>TOOL</string>
+	<key>LSBackgroundOnly</key>
+	<true/>
+	<!-- Linked in as it is, so nothing here is filled in by Xcode. -->
+	<key>NoodleHubGroup</key>
+	<string>S8VNVK39LH.com.pdparchitect.noodle.hub</string>
+</dict>
+</plist>

@@ -102,6 +102,8 @@ struct NoodleHubApp: App {
 
     /// Opened by a person rather than as a login item, so it shows Settings instead of only a menu bar icon.
     private var launchedByPerson = true
+    /// Says the Hub is running until it quits, so its helper opens it again if macOS ends it.
+    private let runningNote = AppRunningNote()
     /// The first launch opens on the welcome, which ends in pairing a device, instead of Settings.
     lazy var showsWelcome = HubWelcomeView.isNeeded(settings.hub)
 
@@ -110,6 +112,7 @@ struct NoodleHubApp: App {
         let event = NSAppleEventManager.shared().currentAppleEvent
         launchedByPerson = event?.eventID != kAEOpenApplication
             || event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue != keyAELaunchedAsLogInItem
+        if runningNote?.start() == true { launchedByPerson = false }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -119,6 +122,7 @@ struct NoodleHubApp: App {
         #if !DEBUG
         HubLoginItem.registerByDefault { try SMAppService.mainApp.register() }
         #endif
+        HubKeeper.follow(opensAtLogin: SMAppService.mainApp.status == .enabled)
         do { try settings.hub.bots.start() }
         catch { NSLog("Noodle Hub could not start its bots: \(error.localizedDescription)") }
         Task { await settings.hub.link.start() }
@@ -175,6 +179,7 @@ struct NoodleHubApp: App {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        runningNote?.quit()
         settings.hub.link.stop()
         settings.hub.bots.stop()
     }
