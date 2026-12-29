@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 import AppKit
+import NoodleSettingsUI
 import PionCore
 import SwiftUI
 
@@ -64,6 +65,7 @@ struct ThreatsView: View {
                 .onAppear { focusedID = nil }
                 .navigationSubtitle(model.subtitle(shown.count == 1 ? "1 threat" : "\(shown.count) threats", in: .threats))
                 .searchable(text: $search, placement: .toolbar, prompt: "Search")
+                .foldsToolbarSearch()
                 .toolbar {
                     ask(shown.first { $0.id == selection }, threatModel)
                     filters

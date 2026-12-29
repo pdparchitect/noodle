@@ -8,6 +8,7 @@ import HubLink
 import NoodleCore
 import NoodleRuntime
 import NoodleRuntimeSettings
+import NoodleSettingsUI
 import PionCore
 import SwiftUI
 
@@ -245,6 +246,7 @@ private struct AppletCategoryPage: View {
         }
         .overlay { if entries.isEmpty { ContentUnavailableView.search(text: search) } }
         .searchable(text: $search, placement: .toolbar, prompt: "Search Applets")
+        .foldsToolbarSearch()
         // The system's search field, on the right: without the spacer it follows the sidebar.
         .toolbar {
             ToolbarSpacer(.flexible)

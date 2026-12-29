@@ -5,6 +5,7 @@ import AppKit
 import ImageIO
 import SwiftUI
 import NoodleCore
+import NoodleSettingsUI
 import ProductIdentity
 
 /// Protocol-independent catalogue. Setup routing is kept in ToolCreationSheet.
@@ -36,8 +37,7 @@ public struct ToolCatalogView: View {
             }.padding(16)
             Divider()
             VStack(alignment: .leading, spacing: 12) {
-                TextField("Search tools", text: $search)
-                    .textFieldStyle(.roundedBorder).autocorrectionDisabled()
+                SearchField("Search tools", text: $search)
                 Text("Choose a service to add it and sign in. You can customize it afterward.")
                     .font(.caption).foregroundStyle(.secondary)
                 if let error { Text(error).font(.caption).foregroundStyle(.red) }

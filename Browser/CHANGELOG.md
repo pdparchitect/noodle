@@ -6,6 +6,10 @@
 
 - Settings has a Companions tab for Noodle and Noodle Hub, where you can install or open them.
 
+### Changed
+
+- Search in Bookmarks, History and Downloads is the system’s own search field.
+
 ## [0.23.4] - 2026-12-28
 
 ### Changed

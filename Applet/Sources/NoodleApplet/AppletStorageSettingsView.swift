@@ -91,9 +91,11 @@ struct NoodletSettingsRow<Accessory: View>: View {
         entry.flatMap(library.icon).map { Image(nsImage: $0) } ?? Image(systemName: "app.dashed")
     }
     @ViewBuilder private func actions(_ entry: LibraryEntry) -> some View {
-        Button("Show in Library") {
-            library.showing = entry.id
-            AppletDelegate.current?.reopenLibrary()
+        if let openWindow = library.openWindow {
+            Button("Show in Library") {
+                library.showing = entry.id
+                openWindow()
+            }
         }
         Button("Reveal Package") { NSWorkspace.shared.activateFileViewerSelecting([entry.package.url]) }
     }

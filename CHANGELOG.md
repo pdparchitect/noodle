@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Changed
 
+- Search looks and works the same everywhere: pickers, sheets, Settings and patch review use the system’s search field, and in the Tasks window it is a button until you use it. Escape clears a search before it closes a sheet.
 - When your Hub or your plan there leaves out computers, Noodle no longer lists that Hub’s computers or offers to make one. When it leaves out noodlets, a Hub bot’s noodlet is no longer offered to open, on this Mac or on the Hub.
 - A noodlet that runs on this Mac keeps what it downloads from the web and uses it again, so covers and pages it showed before come up faster.
 

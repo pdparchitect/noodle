@@ -5,6 +5,7 @@ import AppKit
 import NoodleCore
 import SwiftUI
 import NoodleRuntimeSettings
+import NoodleSettingsUI
 
 struct CompanionAssignmentItem: Identifiable {
     let id: UUID
@@ -169,7 +170,7 @@ struct CompanionAssignmentChooser<Prompt: View, LibraryButton: View>: View {
     }
     var body: some View {
         VStack(spacing: 12) {
-            TextField("Search \(title.lowercased())", text: $search).textFieldStyle(.roundedBorder)
+            SearchField("Search \(title.lowercased())", text: $search)
             if items.isEmpty {
                 createPrompt.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if available.isEmpty {

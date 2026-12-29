@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Search in Applets, Assets, Threats and Tasks is a button until you use it, and searches in sheets use the system’s own search field.
+
 ## [0.28.1] - 2026-12-29
 
 ### Changed

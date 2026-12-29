@@ -87,7 +87,7 @@ import NoodleCore
         XCTAssertEqual(selection.model, "beta-id")
         edit(search, text: "does-not-exist")
         try await wait { !self.hasControl("Alpha", in: chooser) && !self.hasControl("Béta", in: chooser) }
-        press(try await control("Clear Search", in: chooser))
+        try XCTUnwrap((search.cell as? NSSearchFieldCell)?.cancelButtonCell).performClick(nil)
         _ = try await control("Alpha", in: chooser)
         XCTAssertEqual(search.stringValue, "")
     }

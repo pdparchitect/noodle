@@ -151,6 +151,7 @@ private struct AppletMenu: View {
   override init() {
     super.init()
     Self.current = self
+    library.openWindow = { [weak self] in self?.reopenLibrary() }
   }
 
   func applicationDidBecomeActive(_ notification: Notification) {

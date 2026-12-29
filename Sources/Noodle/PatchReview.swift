@@ -4,6 +4,7 @@
 import AppKit
 import NoodleCore
 import NoodleRuntimeSettings
+import NoodleSettingsUI
 import ScreenCaptureKit
 import SwiftUI
 
@@ -519,12 +520,7 @@ struct PatchReviewView: View {
             ProgressView(value: Double(viewed), total: Double(max(files.count, 1)))
                 .progressViewStyle(.linear).controlSize(.small).frame(width: 140)
             Spacer()
-            HStack(spacing: 5) {
-                Image(systemName: "line.3.horizontal.decrease").font(.system(size: 11)).foregroundStyle(.secondary)
-                TextField("Filter files", text: $model.filter).textFieldStyle(.plain).font(.system(size: 11.5))
-            }
-            .padding(.horizontal, 8).padding(.vertical, 4).frame(width: 190)
-            .background(.quaternary.opacity(0.7), in: RoundedRectangle(cornerRadius: 6))
+            SearchField("Filter files", text: $model.filter).controlSize(.small).frame(width: 190)
             Toggle("Hide viewed", isOn: $model.hidesViewed).toggleStyle(.button).controlSize(.small)
         }
         .padding(.horizontal, 18).padding(.vertical, 9)

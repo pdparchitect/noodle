@@ -7,6 +7,7 @@ import NoodleCore
 import NoodleHubClient
 import NoodleRuntime
 import NoodleRuntimeSettings
+import NoodleSettingsUI
 
 // The rows and choosers of a bot's harness, model and effort. They read nothing but what they are
 // given, so another app on Noodle's runtime can compile this file as it is.
@@ -230,24 +231,7 @@ struct ModelChooser: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                TextField("Search models", text: $query)
-                    .textFieldStyle(.plain)
-                    .autocorrectionDisabled(true)
-                if !query.isEmpty {
-                    Button { query = "" } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear Search")
-                }
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 34)
-            .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            SearchField("Search models", text: $query)
             .padding(12)
 
             Divider()

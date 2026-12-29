@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Searches in sheets use the system’s own search field, and in the Tasks window search is a button until you use it.
+
 ## [0.18.4] - 2026-12-29
 
 ### Changed

@@ -5,6 +5,7 @@ import AppKit
 import CoreImage
 import SwiftUI
 import NoodleCore
+import NoodleSettingsUI
 import NoodleToolConnections
 import ProductIdentity
 
@@ -190,7 +191,7 @@ private struct ToolAssignmentsButton: View {
             let matches = controller.agents.filter { SearchQuery.matches(search, [$0.displayName, $0.publicDescription]) }
             VStack(alignment: .leading, spacing: 12) {
                 Text(connection.name).font(.headline).lineLimit(1)
-                TextField("Search", text: $search).textFieldStyle(.roundedBorder)
+                SearchField(text: $search)
                 if matches.isEmpty {
                     Text(controller.agents.isEmpty ? "No one to assign" : "No matches")
                         .foregroundStyle(.secondary)

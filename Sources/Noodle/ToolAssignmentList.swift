@@ -4,6 +4,7 @@
 import SwiftUI
 import NoodleCore
 import NoodleRuntimeSettings
+import NoodleSettingsUI
 
 /// The Tools tab of a bot's or agent's editor in every app: the saved tool connections it may use, added from a
 /// searchable chooser, edited or removed, and a new one made in place. Saved connections, their setup and
@@ -127,7 +128,7 @@ struct ToolConnectionChooser<Extras: View>: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            TextField("Search connections", text: $search).textFieldStyle(.roundedBorder).autocorrectionDisabled()
+            SearchField("Search connections", text: $search)
             let extraChoices = extras(search)
             if available.isEmpty && extraChoices == nil {
                 Text(emptyMessage)

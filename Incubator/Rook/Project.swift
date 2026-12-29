@@ -218,7 +218,6 @@ let project = Project(
                 "../../Computer/Sources/NoodleComputer/SSHComputerView.swift",
                 "../../Computer/Sources/NoodleComputer/ComputerFilesView.swift",
                 "../../Computer/Sources/NoodleComputer/ComputerFileIcons.swift",
-                "../../Computer/Sources/NoodleComputer/ComputerFileSearchField.swift",
                 "../../Computer/Sources/NoodleComputer/FileDropDestination.swift",
                 "../../Computer/Sources/NoodleComputer/ComputerImageUpdateButton.swift",
                 "../../Computer/Sources/NoodleComputer/LocalMacView.swift",
