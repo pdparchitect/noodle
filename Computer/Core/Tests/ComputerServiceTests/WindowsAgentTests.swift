@@ -161,6 +161,54 @@ final class WindowsAgentTests: XCTestCase {
         withExtendedLifetime(guest) {}
     }
 
+    /// QEMU closes its socket when the computer stops. An upload then under way fails, and so does anything asked
+    /// after, rather than the write to the closed socket ending the host.
+    func testAnUploadFailsWhenTheComputerStopsPartway() async throws {
+        let ends = try Self.connectedSockets()
+        let agent = WindowsAgent(host: ends.host)
+        var given = 0
+        // The second chunk comes once the computer has stopped; the first is small enough to need no reader.
+        let chunks = AsyncStream<Data>(unfolding: {
+            given += 1
+            if given == 2 { ends.guest.closeFile() }
+            return given <= 2 ? Data(count: 2048) : nil
+        })
+        do {
+            _ = try await agent.write("C:\\upload.bin", from: chunks)
+            XCTFail("An upload to a stopped computer succeeded")
+        } catch { XCTAssertEqual(error.localizedDescription, "Windows stopped.") }
+    }
+
+    func testAStoppedComputersAgentRefusesWhatIsAskedOfItAtOnce() async throws {
+        let ends = try Self.connectedSockets()
+        let agent = WindowsAgent(host: ends.host)
+        let closed = expectation(description: "closed")
+        agent.onClose = { closed.fulfill() }
+        ends.guest.closeFile()
+        await fulfillment(of: [closed], timeout: 5)
+        agent.ping()
+        let asked = expectation(description: "refused")
+        asked.expectedFulfillmentCount = 3
+        Task {
+            do { _ = try await agent.item(at: "C:\\a.txt") } catch { XCTAssertEqual(error.localizedDescription, "Windows stopped."); asked.fulfill() }
+            do { _ = try await agent.run("ver") } catch { XCTAssertEqual(error.localizedDescription, "Windows stopped."); asked.fulfill() }
+            do { try await agent.read("C:\\a.txt", version: "1:1") { _ in } } catch { XCTAssertEqual(error.localizedDescription, "Windows stopped."); asked.fulfill() }
+        }
+        await fulfillment(of: [asked], timeout: 5)
+    }
+
+    /// Both ends of a connection as ncomputerd has it to QEMU, which keeps only its own.
+    private static func connectedSockets() throws -> (host: FileHandle, guest: FileHandle) {
+        var pair: [Int32] = [0, 0]
+        #if canImport(Darwin)
+        let made = socketpair(AF_UNIX, SOCK_STREAM, 0, &pair)
+        #else
+        let made = socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0, &pair)
+        #endif
+        guard made == 0 else { throw ComputerError("No sockets.") }
+        return (FileHandle(fileDescriptor: pair[0], closeOnDealloc: true), FileHandle(fileDescriptor: pair[1], closeOnDealloc: true))
+    }
+
     // Moved with the agent from Noodle Computer's own tests.
 
     func testAcceptedRestartInvalidatesTheOldGreeting() async throws {

@@ -29,6 +29,8 @@ public final class WindowsAgent: @unchecked Sendable {
     private let lock = NSLock()
     /// One frame at a time: a large frame goes out in pieces, which another thread's frame must not split.
     private let writing = NSLock()
+    /// Set once the other end closed, as QEMU's does when the machine stops: nothing reaches this agent again.
+    private var closed = false
     private let host: FileHandle
     /// The guest's end, for a virtual machine to attach the port to; nil when the host end came from elsewhere.
     public let guest: FileHandle?
@@ -61,12 +63,17 @@ public final class WindowsAgent: @unchecked Sendable {
     private init(host: FileHandle, guest: FileHandle?) {
         self.host = host
         self.guest = guest
+        #if canImport(Darwin)
+        var enabled: Int32 = 1
+        setsockopt(host.fileDescriptor, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size))
+        #endif
         host.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
+            let data = Self.arrived(on: handle.fileDescriptor)
             if data.isEmpty {
                 // The other end closed, as QEMU does when the machine stops.
                 handle.readabilityHandler = nil
-                self?.disconnected("Windows stopped.")
+                self?.lock.withLock { self?.closed = true }
+                self?.disconnected(Self.stopped)
                 self?.onClose?()
             } else {
                 self?.receive(data)
@@ -74,6 +81,17 @@ public final class WindowsAgent: @unchecked Sendable {
         }
     }
     deinit { host.readabilityHandler = nil }
+
+    private static let stopped = "Windows stopped."
+
+    /// What has come in on a socket, empty once its other end has gone. `availableData` ends the program instead on
+    /// Linux, when the machine stopped before reading all it was sent.
+    private static func arrived(on fd: Int32) -> Data {
+        var buffer = [UInt8](repeating: 0, count: 1 << 16)
+        var count: Int
+        repeat { count = recv(fd, &buffer, buffer.count, 0) } while count < 0 && errno == EINTR
+        return count > 0 ? Data(buffer[..<count]) : Data()
+    }
 
     public var hello: Hello? { lock.withLock { greeting } }
 
@@ -125,9 +143,20 @@ public final class WindowsAgent: @unchecked Sendable {
         }
     }
 
+    /// Sends a frame, or fails whatever waits on its channel when the machine has stopped.
     public func send(_ type: UInt8, channel: UInt32, payload: Data = Data()) {
         let frame = WindowsAgentFrame(type: type, channel: channel, payload: payload).encoded
-        writing.withLock { host.write(frame) }
+        let sent = writing.withLock { () -> Bool in
+            guard !lock.withLock({ closed }) else { return false }
+            do { try ComputerConnection.write(frame, to: host.fileDescriptor) } catch {
+                lock.withLock { closed = true }
+                return false
+            }
+            return true
+        }
+        if !sent, let handler = lock.withLock({ handlers[channel] }) {
+            handler(WindowsAgentFrame(type: 111, channel: channel, payload: Data(Self.stopped.utf8)))
+        }
     }
 
     /// Asks the agent to say hello again, as a host does that connected after it did. Until the agent runs, as while
@@ -274,11 +303,11 @@ public final class WindowsAgent: @unchecked Sendable {
         do {
             for try await data in chunks {
                 try Task.checkCancellation()
-                if let failure = result.failure { throw failure }
                 // Small, paced frames: Windows' serial driver fails reads ("Insufficient system resources") when
                 // data arrives faster than it hands it on.
                 var offset = data.startIndex
                 while offset < data.endIndex {
+                    if let failure = result.failure { throw failure }
                     let end = min(offset + 2048, data.endIndex)
                     send(14, channel: channel, payload: data.subdata(in: offset..<end))
                     offset = end

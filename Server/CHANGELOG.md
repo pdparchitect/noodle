@@ -10,6 +10,7 @@
 
 - A Windows or macOS computer's live view no longer stops loading for good after another computer starts while it is open. Its files and terminal kept working; only the picture stopped until the other computer was stopped.
 - Windows and macOS computers are offered with their screen, called Desktop in their panel rather than Live. Bots can share the screen in a conversation, and you can open it from your computers.
+- Noodle Server Computer no longer stops, disconnecting everyone from their computers, when a Windows or macOS computer stops while a file is being copied to it. The copy fails instead.
 
 ## [0.18.0] - 2026-12-28
 

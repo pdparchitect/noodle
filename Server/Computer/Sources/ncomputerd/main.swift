@@ -59,6 +59,8 @@ func fail(_ message: String) -> Never {
 
 // Under systemd the output is a pipe; each line reaches the journal as it is written.
 setvbuf(stdout, nil, _IOLBF, 0)
+// A computer or client that goes away as it is written to fails that write, and never ends everyone's computers.
+signal(SIGPIPE, SIG_IGN)
 
 let options: Options
 do { options = try Options(Array(CommandLine.arguments.dropFirst())) } catch { fail("\(error.localizedDescription)\n\n\(usage)") }
