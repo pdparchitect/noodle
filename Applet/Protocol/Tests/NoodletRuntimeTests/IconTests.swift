@@ -55,6 +55,21 @@ import XCTest
         XCTAssertGreaterThan(colours.count, 2)
     }
 
+    func testASymbolSitsInTheMiddle() throws {
+        for symbol in ["film", "timer", "keyboard"] {
+            let icon = NSBitmapImageRep(cgImage: try XCTUnwrap(NoodletIcon.image(manifest("Matinee", symbol: symbol, color: "#203040"), package: nil, pixels: 512)))
+            var columns: [Int] = [], rows: [Int] = []
+            for x in 60..<452 {
+                for y in 60..<452 where (icon.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)?.redComponent ?? 0) > 0.7 {
+                    columns.append(x)
+                    rows.append(y)
+                }
+            }
+            XCTAssertEqual(Double(try XCTUnwrap(columns.min()) + XCTUnwrap(columns.max())) / 2, 255.5, accuracy: 1.5, symbol)
+            XCTAssertEqual(Double(try XCTUnwrap(rows.min()) + XCTUnwrap(rows.max())) / 2, 255.5, accuracy: 1.5, symbol)
+        }
+    }
+
     /// A symbol this system does not have shows the title's first letter, never an empty square.
     func testAnIconAlwaysHasAMark() throws {
         let letter = try icon(manifest("Matinee"))

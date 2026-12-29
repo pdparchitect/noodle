@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+
+### Fixed
+
+- An applet’s symbol sits in the middle of its icon. It was slightly off, most often to the left.
+
 ## [0.28.0] - 2026-12-28
 
 ### Added
