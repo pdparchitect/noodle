@@ -54,3 +54,4 @@ scripts/msquic-pq.patch text eol=lf whitespace=-blank-at-eol
 
 # Noodlets installed straight from GitHub, which serves only the pointer of a file kept in LFS
 Applet/Examples/**/*.png -filter -diff -merge -text
+Applet/Examples/**/*.mp4 -filter -diff -merge -text

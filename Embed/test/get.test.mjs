@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test from 'node:test'
 import worker from '../src/index.ts'
+import * as Get from '../src/get.ts'
 import { BLOCKED, SCRIPT, STYLE, handleGet } from '../src/get.ts'
 
 const ORIGIN = 'https://get.usenoodle.app'
@@ -18,6 +19,20 @@ async function get(path, files = {}, { method = 'GET', status = 404 } = {}) {
     return new Response(file ?? '', { status: file === undefined ? status : 200 })
   })
   return { status: response.status, headers: response.headers, body: await response.text(), asked }
+}
+/** A noodlet at a/b with a clip of `size` bytes, asked for `path`; GitHub answers ranges as it really does. */
+async function clip(path, size, { headers = {}, method = 'GET' } = {}) {
+  const data = new Uint8Array(size).fill(7)
+  return handleGet(new Request(ORIGIN + path, { headers, method }), async (url, init = {}) => {
+    const name = url.slice(RAW.length)
+    if (name === 'a/b/HEAD/noodlet.json') return new Response(manifest({ summary: 'Leap.' }))
+    if (name !== 'a/b/HEAD/.github/preview.mp4') return new Response('', { status: 404 })
+    const type = { 'Content-Type': 'application/octet-stream' }
+    const [, from, to] = /^bytes=(\d+)-(\d*)$/.exec(new Headers(init.headers).get('range') ?? '') ?? []
+    if (from === undefined) return new Response(init.method === 'HEAD' ? null : data, { headers: { ...type, 'Content-Length': `${size}` } })
+    const end = to ? Number(to) : size - 1, part = data.slice(Number(from), end + 1)
+    return new Response(part, { status: 206, headers: { ...type, 'Content-Length': `${part.length}`, 'Content-Range': `bytes ${from}-${end}/${size}` } })
+  })
 }
 const manifest = (values) => JSON.stringify({ version: 1, title: 'Mossy Path', runtime: 'html', entry: 'index.html', ...values })
 
@@ -64,6 +79,54 @@ test('offers Applet first to someone without it, then the noodlet again', async 
   assert.ok(!(await get('/github/a/none')).body.includes('<dialog'))
 })
 
+test('a noodlet with a clip plays it on the page and in a post on X', async () => {
+  const body = await (await clip('/github/a/b', 50_000)).text()
+  assert.ok(body.includes('<meta name="twitter:card" content="player">'))
+  assert.ok(body.includes(`<meta name="twitter:player" content="${ORIGIN}/player/github/a/b">`))
+  assert.match(body, /<video class="shot" src="\/video\/github\/a\/b"[^>]* autoplay muted loop playsinline>/)
+  assert.ok(body.includes('property="og:image"'), 'other sites still have a picture')
+})
+
+test('a noodlet without a clip keeps its picture card', async () => {
+  // None, a pointer to a file kept in Git LFS, and one too large to pass on.
+  for (const size of [undefined, 132, 5 * 1_048_576 + 1]) {
+    const response = size === undefined ? await get('/github/a/b', { 'a/b/HEAD/noodlet.json': manifest() }) : await clip('/github/a/b', size)
+    const body = size === undefined ? response.body : await response.text()
+    assert.ok(body.includes('<meta name="twitter:card" content="summary_large_image">'), `${size}`)
+    assert.ok(!body.includes('twitter:player') && !body.includes('<video'), `${size}`)
+    if (size !== undefined) for (const path of ['/player/github/a/b', '/video/github/a/b']) assert.equal((await clip(path, size)).status, 404, `${path} ${size}`)
+  }
+})
+
+test('the player shows the clip and opens the install page, framed by X alone', async () => {
+  const response = await clip('/player/github/a/b', 50_000), body = await response.text()
+  assert.equal(response.status, 200)
+  assert.match(body, /<video src="\/video\/github\/a\/b"[^>]* autoplay muted loop playsinline>/)
+  assert.ok(body.includes(`href="${ORIGIN}/github/a/b" target="_blank" rel="noopener"`))
+  assert.ok(!body.includes('<script') && !/ style=| on[a-z]+=/.test(body))
+  const policy = response.headers.get('content-security-policy')
+  assert.ok(policy.includes(`style-src ${hash(Get.PLAYER_STYLE ?? '')};`) && policy.includes("media-src 'self'"))
+  assert.ok(policy.endsWith('frame-ancestors https://x.com https://*.x.com https://twitter.com https://*.twitter.com'))
+  const page = await clip('/github/a/b', 50_000)
+  assert.ok(page.headers.get('content-security-policy').endsWith("frame-ancestors 'none'"), 'the install page is framed by nobody')
+})
+
+test('passes the clip on as a video, whole or in parts', async () => {
+  const whole = await clip('/video/github/a/b', 50_000)
+  assert.equal(whole.status, 200)
+  assert.equal(whole.headers.get('content-type'), 'video/mp4')
+  assert.equal(whole.headers.get('accept-ranges'), 'bytes')
+  assert.equal((await whole.arrayBuffer()).byteLength, 50_000)
+  const part = await clip('/video/github/a/b', 50_000, { headers: { Range: 'bytes=0-1' } })
+  assert.equal(part.status, 206)
+  assert.equal(part.headers.get('content-range'), 'bytes 0-1/50000')
+  assert.equal((await part.arrayBuffer()).byteLength, 2)
+  const head = await clip('/video/github/a/b', 50_000, { method: 'HEAD' })
+  assert.equal(head.status, 200)
+  assert.equal((await head.arrayBuffer()).byteLength, 0)
+  assert.equal((await get('/video/github/a/b', { 'a/b/HEAD/.github/preview.mp4': 'x'.repeat(50_000) })).status, 404, 'only a noodlet has one')
+})
+
 test('finds a noodlet in a folder, whatever its name', async () => {
   const { status, body } = await get('/github/a/b/games/Path%20%26%20One/', { 'a/b/HEAD/games/Path%20%26%20One/noodlet.json': manifest() })
   assert.equal(status, 200)
@@ -106,6 +169,8 @@ test('shows nothing of a blocked owner or repo', async () => {
   try {
     assert.equal((await get('/github/Bad/one', files)).status, 404)
     assert.equal((await get('/github/a/Bad', files)).status, 404)
+    assert.equal((await get('/player/github/a/Bad', files)).status, 404)
+    assert.equal((await get('/video/github/a/Bad', files)).status, 404)
     assert.equal((await get('/github/a/fine', files)).status, 200)
   } finally { BLOCKED.clear() }
 })

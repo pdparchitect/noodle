@@ -5,7 +5,11 @@
 // custom schemes. GET or HEAD:
 //
 //   /github/OWNER/REPO[/FOLDER]  the noodlet at the top of a public GitHub repo, or in one of its folders
+//   /player/github/OWNER/REPO[/FOLDER]  its clip with an Install button, which X frames inside a post
+//   /video/github/OWNER/REPO[/FOLDER]   the clip: GitHub serves it as a download, which not every browser plays
 //   /button.svg                  the button's picture
+//
+// The clip is .github/preview.mp4, which Applet leaves out when it installs. A noodlet without one has a picture card.
 //
 // What it says of a noodlet comes from its noodlet.json on GitHub, written by whoever made it: every value is escaped,
 // its pictures load only from GitHub, and it is never offered to search engines. Applet checks the noodlet itself and
@@ -125,6 +129,25 @@ li.done::before{content:"\\2713";background:#30b158;color:#fff}
 @media (max-width:700px){main{padding-top:24px}.about{flex-direction:column;gap:22px}.about .icon{width:112px;height:112px}.said .summary{-webkit-line-clamp:4}}
 @media (prefers-reduced-motion:no-preference){dialog[open]{animation:rise .42s cubic-bezier(.2,1.1,.3,1)}@keyframes rise{from{opacity:0;transform:translateY(26px) scale(.96)}}}`
 
+// What X frames: the clip over its blurred picture, and what it is below. No script.
+export const PLAYER_STYLE = `*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{display:flex;flex-direction:column;overflow:hidden;background:#0e0f12;color:#f5f5f7;font:15px/1.35 -apple-system,system-ui,"Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased}
+.stage{position:relative;flex:1;min-height:0;overflow:hidden}
+.stage>*{position:absolute;inset:0;width:100%;height:100%}
+.stage img{object-fit:cover;filter:blur(24px) brightness(.55);transform:scale(1.15)}
+video{object-fit:contain}
+footer{display:flex;align-items:center;gap:12px;padding:12px 14px}
+footer div{flex:1;min-width:0}
+.icon{flex:none;width:44px;height:44px;border-radius:22.5%}
+b,small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+small{font-size:13px;color:#a1a1a8}
+.button{flex:none;border-radius:99px;padding:9px 18px;background:#0a7cff;color:#fff;font-weight:600;text-decoration:none}
+.button:focus-visible{outline:3px solid #fff;outline-offset:2px}`
+
+// X alone may frame the player; nothing may frame the install page.
+const X = 'https://x.com https://*.x.com https://twitter.com https://*.twitter.com'
+
 type Noodlet = { owner: string, repo: string, folder: string }
 type Manifest = { title: string, summary: string, color: string, category: string | undefined, permissions: string[] }
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>
@@ -171,6 +194,34 @@ async function exists(url: string, fetcher: Fetch): Promise<boolean> {
   try { return (await fetcher(url, { method: 'HEAD', ...KEPT })).ok } catch { return false }
 }
 
+// Enough for a few seconds; an address here is not a place to keep films.
+const LARGEST_CLIP = 5 * 1_048_576
+
+/** Whether there is a clip to show: a file kept in Git LFS is only a pointer of some hundred bytes. */
+async function hasClip(url: string, fetcher: Fetch): Promise<boolean> {
+  try {
+    const response = await fetcher(url, { method: 'HEAD', ...KEPT })
+    const size = Number(response.headers.get('content-length'))
+    return response.ok && size > 1024 && size <= LARGEST_CLIP
+  } catch { return false }
+}
+
+/** The clip from GitHub as a video, or the part of it asked for: Safari plays nothing it cannot ask for in parts. */
+async function video(request: Request, url: string, fetcher: Fetch): Promise<Response> {
+  const range = request.headers.get('range')
+  const from = await fetcher(url, { method: request.method, headers: range ? { Range: range } : {}, ...KEPT })
+  const headers = new Headers({
+    'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': from.ok ? 'public, max-age=300' : 'no-store',
+  })
+  for (const name of ['content-length', 'content-range']) {
+    const value = from.headers.get(name)
+    if (value && (from.ok || name === 'content-range')) headers.set(name, value)
+  }
+  if (from.ok) return new Response(request.method === 'HEAD' ? null : from.body, { status: from.status, headers })
+  return new Response(null, { status: from.status === 416 ? 416 : 503, headers })
+}
+
 function document(title: string, head: string, body: string): string {
   return `<!doctype html>
 <html lang="en">
@@ -192,16 +243,44 @@ ${body}
 `
 }
 
-function page(noodlet: Noodlet, about: Manifest, icon: string | undefined, preview: string | undefined, address: string): string {
+/** Its icon, or the first letter of its name on its colour. */
+function badge(about: Manifest, icon: string | undefined): string {
+  if (icon) return `<img class="icon" src="${escape(icon)}" alt="">`
+  return `<svg class="icon" viewBox="0 0 84 84" aria-hidden="true"><rect width="84" height="84" fill="${about.color}"/>`
+    + `<text x="42" y="57" fill="#fff" font-size="44" font-weight="600" text-anchor="middle">${escape([...about.title][0]!.toUpperCase())}</text></svg>`
+}
+
+/** The clip, silent and over again, as browsers let one start by itself. */
+const film = (clip: string, preview: string | undefined, name = '') =>
+  `<video${name && ` class="${name}"`} src="${escape(clip)}"${preview ? ` poster="${escape(preview)}"` : ''} autoplay muted loop playsinline></video>`
+
+function player(noodlet: Noodlet, about: Manifest, icon: string | undefined, preview: string | undefined, clip: string, address: string): string {
+  const title = escape(about.title)
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>${title}</title>
+<style>${PLAYER_STYLE}</style>
+</head>
+<body>
+<div class="stage">${preview ? `<img src="${escape(preview)}" alt="">` : ''}${film(clip, preview)}</div>
+<footer>${badge(about, icon)}<div><b>${title}</b><small>${escape(about.summary) || `By ${noodlet.owner}`}</small></div><a class="button" href="${escape(address)}" target="_blank" rel="noopener">Install</a></footer>
+</body>
+</html>
+`
+}
+
+function page(noodlet: Noodlet, about: Manifest, icon: string | undefined, preview: string | undefined, clip: string | undefined, address: string): string {
   const { owner, repo, folder } = noodlet
   const title = escape(about.title), summary = escape(about.summary)
   const description = summary || `A noodlet by ${owner} on GitHub.`
   const picture = escape(preview ?? 'https://usenoodle.app/assets/social-card-applet.jpg')
   const query = `repo=${encodeURIComponent(owner)}/${encodeURIComponent(repo)}` + (folder ? `&folder=${encodeURIComponent(folder)}` : '')
   const source = `https://github.com/${owner}/${repo}` + (folder ? `/tree/HEAD/${path(folder)}` : '')
-  const letter = escape([...about.title][0]!.toUpperCase())
-  const picked = icon ? `<img class="icon" src="${escape(icon)}" alt="">` : `<svg class="icon" viewBox="0 0 84 84" aria-hidden="true"><rect width="84" height="84" fill="${about.color}"/>`
-    + `<text x="42" y="57" fill="#fff" font-size="44" font-weight="600" text-anchor="middle">${letter}</text></svg>`
+  const picked = badge(about, icon)
   const install = (label: string) => `<a class="button install" href="${escape(`noodlet://install?${query}`)}">${label}</a>`
   const fact = (name: string, value: string) => `<div><small>${name}</small><b>${value}</b></div>`
   // Named when pointed at, or reached with the keyboard.
@@ -213,7 +292,13 @@ function page(noodlet: Noodlet, about: Manifest, icon: string | undefined, previ
 <meta property="og:title" content="${title}">
 <meta property="og:description" content="${description}">
 <meta property="og:image" content="${picture}">
-<meta name="twitter:card" content="summary_large_image">
+${clip ? `<meta name="twitter:card" content="player">
+<meta name="twitter:title" content="${title}">
+<meta name="twitter:description" content="${description}">
+<meta name="twitter:image" content="${picture}">
+<meta name="twitter:player" content="${escape(address.replace('/github/', '/player/github/'))}">
+<meta name="twitter:player:width" content="480">
+<meta name="twitter:player:height" content="480">` : '<meta name="twitter:card" content="summary_large_image">'}
 `, `<div class="about">${picked}<div>
 <h1>${title}</h1>
 <div class="said"><p class="summary" id="summary">${description}</p><button id="more" type="button" hidden>More</button></div>
@@ -221,7 +306,7 @@ function page(noodlet: Noodlet, about: Manifest, icon: string | undefined, previ
 <div class="actions on-phone"><button class="button" id="send" type="button">Send Link to My Mac</button><span class="note">Noodlets from GitHub install on a Mac.</span></div>
 </div></div>
 <div class="facts">${fact('Made by', `<a href="${escape(source)}" rel="nofollow">${owner}</a>`)}${about.category ? fact('Category', about.category) : ''}${fact('Will ask for', about.permissions.map(ask).join('') || 'Nothing')}</div>
-${preview ? `<img class="shot" src="${escape(preview)}" alt="">\n` : ''}<dialog id="popup" aria-labelledby="needs">
+${clip ? `${film(clip, preview, 'shot')}\n` : preview ? `<img class="shot" src="${escape(preview)}" alt="">\n` : ''}<dialog id="popup" aria-labelledby="needs">
 <button id="close" type="button" aria-label="Close">×</button>
 <div class="pair"><svg class="applet" viewBox="0 0 88 88" aria-hidden="true"><rect width="88" height="88" fill="#08f"/><svg x="13" y="13" width="62" height="62" viewBox="204 193 846 846"><path fill="#fdfbd6" fill-rule="evenodd" d="${SYMBOL}"/></svg></svg>${picked}</div>
 <h2 id="needs">${title} needs Noodle Applet</h2>
@@ -252,15 +337,15 @@ async function sha256(text: string): Promise<string> {
   return `'sha256-${btoa(String.fromCharCode(...digest))}'`
 }
 
-async function answer(method: string, status: number, body: string, cache: string, type = 'text/html; charset=utf-8'): Promise<Response> {
+async function answer(method: string, status: number, body: string, cache: string, type = 'text/html; charset=utf-8', style = STYLE, framedBy = "'none'"): Promise<Response> {
   return new Response(method === 'HEAD' ? null : body, {
     status,
     headers: {
       'Content-Type': type,
       'Cache-Control': cache,
       'Content-Security-Policy': [
-        "default-src 'none'", `script-src ${await sha256(SCRIPT)}`, `style-src ${type.startsWith('image/') ? "'none'" : await sha256(STYLE)}`,
-        `img-src ${RAW} https://usenoodle.app`, "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
+        "default-src 'none'", `script-src ${await sha256(SCRIPT)}`, `style-src ${type.startsWith('image/') ? "'none'" : await sha256(style)}`,
+        `img-src ${RAW} https://usenoodle.app`, "media-src 'self'", "base-uri 'none'", "form-action 'none'", `frame-ancestors ${framedBy}`,
       ].join('; '),
       'Referrer-Policy': 'no-referrer',
       'X-Content-Type-Options': 'nosniff',
@@ -279,7 +364,8 @@ export async function handleGet(request: Request, fetcher: Fetch = (url, init) =
   if (url.pathname === '/') return Response.redirect(APPLET, 302)
   if (url.pathname === '/button.svg') return answer(method, 200, BUTTON, 'public, max-age=86400', 'image/svg+xml')
 
-  const noodlet = parse(url.pathname)
+  const inner = /^\/(player|video)(\/github\/.*)$/.exec(url.pathname), view = inner?.[1]
+  const noodlet = parse(inner?.[2] ?? url.pathname)
   if (!noodlet) return missing()
   const { owner, repo, folder } = noodlet
   if (BLOCKED.has(owner.toLowerCase()) || BLOCKED.has(`${owner}/${repo}`.toLowerCase())) return missing()
@@ -289,8 +375,16 @@ export async function handleGet(request: Request, fetcher: Fetch = (url, init) =
     return sorry(method, 503, 'GitHub Isn’t Answering', 'Try again in a few minutes.')
   }
   if (!about) return missing()
+  const recording = `${base}/.github/preview.mp4`, place = `/github/${path(owner, repo, folder)}`
+  if (view === 'video') return await hasClip(recording, fetcher) ? video(request, recording, fetcher) : missing()
   // Applet publishes the icon it draws under .github, for a noodlet without one of its own.
+  const filmed = hasClip(recording, fetcher)
   const [own, published, preview] = await Promise.all(['icon.png', '.github/icon.png', 'preview.png'].map(async (name) =>
     await exists(`${base}/${name}`, fetcher) ? `${base}/${name}` : undefined))
-  return answer(method, 200, page(noodlet, about, own ?? published, preview, `${url.origin}/github/${path(owner, repo, folder)}`), 'public, max-age=300')
+  const icon = own ?? published, clip = await filmed ? `/video${place}` : undefined, address = url.origin + place
+  if (view === 'player') {
+    if (!clip) return missing()
+    return answer(method, 200, player(noodlet, about, icon, preview, clip, address), 'public, max-age=300', undefined, PLAYER_STYLE, X)
+  }
+  return answer(method, 200, page(noodlet, about, icon, preview, clip, address), 'public, max-age=300')
 }
