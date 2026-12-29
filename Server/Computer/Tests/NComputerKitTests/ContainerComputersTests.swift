@@ -279,7 +279,7 @@ import XCTest
         let computers = try LinuxComputers(data: data, containers: StandInContainers(), openH264: try ciscosOpenH264())
         var clock = Date()
         computers.now = { clock }
-        let made = try await create(computers)
+        let made = try await create(computers, template: "desktop")
         var start = ComputerRequest(.start, computerID: made.id)
         start.agentID = UUID()
         _ = try await computers.handle(start, peer: peer)
@@ -292,7 +292,7 @@ import XCTest
         XCTAssertEqual(socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0, &fds), 0)
         let companion = SurfaceSocket(fd: fds[0], held: true), viewer = SurfaceSocket(fd: fds[1])
         let answer = await computers.surface(ComputerRequest(.surfaceStream, computerID: made.id), peer: peer, socket: companion)
-        XCTAssertNil(answer.error)
+        guard answer.error == nil else { return XCTFail(answer.error ?? "") }
         companion.start(with: try JSONEncoder().encode(answer))
         var frames = viewer.frames.makeAsyncIterator()
         _ = await frames.next()
