@@ -8,13 +8,16 @@ public struct NoodletMenu: Codable, Sendable, Equatable {
   public var title: String
   public var items: [Entry]
 
-  /// An item, or "-" for a line between items.
+  /// An item, a submenu, which is an item with items of its own, or "-" for a line between items.
   public enum Entry: Codable, Sendable, Equatable {
-    case item(Item), separator
+    case item(Item), menu(NoodletMenu), separator
+    private enum Key: CodingKey { case items }
     public init(from decoder: Decoder) throws {
       if let text = try? decoder.singleValueContainer().decode(String.self) {
         guard text == "-" else { throw AppletError("Unknown menu item \(text.prefix(40)). Use an object with id and title, or \"-\" for a line.") }
         self = .separator
+      } else if try decoder.container(keyedBy: Key.self).contains(.items) {
+        self = .menu(try NoodletMenu(from: decoder))
       } else {
         self = .item(try Item(from: decoder))
       }
@@ -22,6 +25,7 @@ public struct NoodletMenu: Codable, Sendable, Equatable {
     public func encode(to encoder: Encoder) throws {
       switch self {
       case .item(let item): try item.encode(to: encoder)
+      case .menu(let menu): try menu.encode(to: encoder)
       case .separator:
         var value = encoder.singleValueContainer()
         try value.encode("-")
@@ -74,6 +78,8 @@ public struct NoodletMenu: Codable, Sendable, Equatable {
   public static let limit = 5
   private static let itemLimit = 30
 
+  private static let untitled = "A menu needs a title of 1–60 characters on one line."
+
   private static func isTitle(_ text: String) -> Bool {
     !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.count <= 60 && !text.contains(where: \.isNewline)
   }
@@ -81,14 +87,16 @@ public struct NoodletMenu: Codable, Sendable, Equatable {
   static func validate(_ menus: [NoodletMenu]) throws {
     guard menus.count <= limit else { throw AppletError("Use at most \(limit) menus.") }
     var titles = Set<String>(), ids = Set<String>(), shortcuts: [Shortcut: String] = [:]
-    for menu in menus {
-      guard isTitle(menu.title) else { throw AppletError("A menu needs a title of 1–60 characters on one line.") }
-      let title = menu.title.lowercased()
-      guard !standardTitles.contains(title) else { throw AppletError("The Mac already has a menu called \(menu.title). Give yours another title.") }
-      guard titles.insert(title).inserted else { throw AppletError("Two menus are called \(menu.title).") }
-      let items = menu.items.compactMap { if case .item(let item) = $0 { item } else { nil } }
+    func check(_ menu: NoodletMenu, isSubmenu: Bool) throws {
+      let items = menu.items.filter { $0 != .separator }
       guard !items.isEmpty, menu.items.count <= itemLimit else { throw AppletError("Menu \(menu.title) needs 1–\(itemLimit) items.") }
-      for item in items {
+      for entry in items {
+        if case .menu(let submenu) = entry {
+          guard !isSubmenu else { throw AppletError("Menu \(menu.title) is a submenu, so \(submenu.title) cannot be one inside it.") }
+          guard isTitle(submenu.title) else { throw AppletError(untitled) }
+          try check(submenu, isSubmenu: true)
+        }
+        guard case .item(let item) = entry else { continue }
         guard !item.id.isEmpty, item.id.count <= 60, item.id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0)) })
         else { throw AppletError("Menu item id \(item.id.prefix(40)) must be 1–60 letters, digits, -, _ or .") }
         guard ids.insert(item.id).inserted else { throw AppletError("Two menu items have the id \(item.id).") }
@@ -101,24 +109,58 @@ public struct NoodletMenu: Codable, Sendable, Equatable {
         if let other = shortcuts.updateValue(item.id, forKey: shortcut) { throw AppletError("Menu items \(other) and \(item.id) share the key \(key).") }
       }
     }
+    for menu in menus {
+      guard isTitle(menu.title) else { throw AppletError(untitled) }
+      let title = menu.title.lowercased()
+      guard !standardTitles.contains(title) else { throw AppletError("The Mac already has a menu called \(menu.title). Give yours another title.") }
+      guard titles.insert(title).inserted else { throw AppletError("Two menus are called \(menu.title).") }
+      try check(menu, isSubmenu: false)
+    }
+  }
+
+  /// Its items and those of its submenus, in the order they are shown.
+  public var allItems: [Item] {
+    items.flatMap { entry -> [Item] in
+      switch entry {
+      case .item(let item): [item]
+      case .menu(let menu): menu.allItems
+      case .separator: []
+      }
+    }
+  }
+
+  /// Whether it has the item called `id`, in a submenu or not, which `change` then changes.
+  fileprivate mutating func update(_ id: String, _ change: (inout Item) -> Void) -> Bool {
+    for index in items.indices {
+      switch items[index] {
+      case .item(var item) where item.id == id:
+        change(&item)
+        items[index] = .item(item)
+        return true
+      case .menu(var menu) where menu.update(id, change):
+        items[index] = .menu(menu)
+        return true
+      default: continue
+      }
+    }
+    return false
   }
 }
 
 extension [NoodletMenu] {
   /// Changes the title, tick or availability of the item called `id`, leaving what is nil.
   public mutating func set(_ id: String, title: String?, checked: Bool?, enabled: Bool?) throws {
-    for menu in indices {
-      for entry in self[menu].items.indices {
-        guard case .item(var item) = self[menu].items[entry], item.id == id else { continue }
+    var changed = self
+    for index in changed.indices {
+      let found = changed[index].update(id) { item in
         if let title { item.title = title }
         if let checked { item.checked = checked }
         if let enabled { item.enabled = enabled }
-        var changed = self
-        changed[menu].items[entry] = .item(item)
-        try NoodletMenu.validate(changed)
-        self = changed
-        return
       }
+      guard found else { continue }
+      try NoodletMenu.validate(changed)
+      self = changed
+      return
     }
     throw AppletError("No menu item has the id \(id.prefix(40)).")
   }

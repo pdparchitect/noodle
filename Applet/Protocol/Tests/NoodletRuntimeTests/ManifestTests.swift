@@ -44,6 +44,27 @@ final class ManifestTests: XCTestCase {
         refused("[" + (0..<6).map { #"{"title":"M\#($0)","items":[{"id":"i\#($0)","title":"A"}]}"# }.joined(separator: ",") + "]", "Use at most 5 menus.")
     }
 
+    /// An item with items of its own is a submenu, one level deep, checked as its menu is.
+    func testAMenuCanHaveSubmenus() throws {
+        func menus(_ speed: String) -> String { #"[{"title":"Playback","items":[{"id":"play","title":"Play","key":"cmd+p"},"-",\#(speed)]}]"# }
+        // A submenu can be called what no menu may, as only the menu bar has those.
+        let good = try manifest(#","menus":"# + menus(#"{"title":"View","items":[{"id":"slow","title":"0.5×","key":"cmd+shift+1"},"-",{"id":"normal","title":"1×","checked":true}]}"#))
+        XCTAssertEqual(try JSONDecoder().decode(NoodletManifest.self, from: JSONEncoder().encode(good)), good)
+        XCTAssertEqual(good.menus?.first?.items.count, 3)
+        // A menu of nothing but a submenu is one too.
+        XCTAssertNoThrow(try manifest(#","menus":[{"title":"Go","items":[{"title":"Speed","items":[{"id":"a","title":"A"}]}]}]"#))
+        for (speed, message) in [
+            (#"{"title":"Speed","items":[]}"#, "Menu Speed needs 1–30 items."),
+            (#"{"title":"Speed","items":["-"]}"#, "Menu Speed needs 1–30 items."),
+            (#"{"title":" ","items":[{"id":"a","title":"A"}]}"#, "A menu needs a title of 1–60 characters on one line."),
+            (#"{"title":"Speed","items":[{"id":"play","title":"A"}]}"#, "Two menu items have the id play."),
+            (#"{"title":"Speed","items":[{"id":"a","title":"A","key":"cmd+p"}]}"#, "Menu items play and a share the key cmd+p."),
+            (#"{"title":"Speed","items":[{"title":"More","items":[{"id":"a","title":"A"}]}]}"#, "Menu Speed is a submenu, so More cannot be one inside it."),
+        ] {
+            XCTAssertThrowsError(try manifest(#","menus":"# + menus(speed)), message) { XCTAssertEqual($0.localizedDescription, message) }
+        }
+    }
+
     /// What the page is laid out for, and where it works best from another device, are hints a bot
     /// gives; a noodlet without them is laid out for a desktop window and runs anywhere.
     func testLayoutAndPlacementAreKnownHints() throws {

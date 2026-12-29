@@ -386,6 +386,9 @@ public enum AppletGuidance {
         work; do not also handle that shortcut in keydown. To keep the menu true to what the
         page shows, call `noodle.menu.set('play', {title:'Pause', checked:true, enabled:false})`
         with only what changed. checked shows a tick, which only this call changes.
+        For a few choices of one kind, such as Speed or Quality, put a submenu among the items: an entry with a title and
+        items of its own instead of an id, {"title":"Speed","items":[{"id":"slow","title":"0.5×"},{"id":"normal","title":"1×","checked":true}]}.
+        Its items work as any other. A submenu cannot hold another.
         Add "dock":true to an item to show it too when the person right-clicks the noodlet's own
         app in the Dock, which works with its window closed. Mark only the few that are useful
         there, such as Play and Next.

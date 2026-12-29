@@ -26,12 +26,7 @@ import SwiftUI
 
   private func menu(_ index: Int) -> some Commands {
     CommandMenu(Text(verbatim: menus[index].title)) {
-      ForEach(Array(menus[index].items.enumerated()), id: \.offset) { _, entry in
-        switch entry {
-        case .separator: Divider()
-        case .item(let item): NoodletMenuItem(item: item) { [weak page] in page?.choose(item.id) }
-        }
-      }
+      NoodletMenuEntries(entries: menus[index].items) { [weak page] in page?.choose($0) }
     }
   }
 }
@@ -39,7 +34,7 @@ import SwiftUI
 extension NoodletPage {
   /// The menu items marked for the Dock as the page has them now, for the noodlet's own app; nil without any.
   public func dockMenu() -> NSMenu? {
-    let items = menus.flatMap(\.items).compactMap { if case .item(let item) = $0, item.dock == true { item } else { nil } }
+    let items = menus.flatMap(\.allItems).filter { $0.dock == true }
     guard !items.isEmpty else { return nil }
     let menu = NSMenu()
     menu.autoenablesItems = false
@@ -54,6 +49,22 @@ extension NoodletPage {
   }
   @objc private func chooseInDock(_ sender: NSMenuItem) {
     if let id = sender.representedObject as? String { choose(id) }
+  }
+}
+
+/// What is in a menu, or in a submenu of it.
+struct NoodletMenuEntries: View {
+  let entries: [NoodletMenu.Entry]
+  let choose: (String) -> Void
+
+  var body: some View {
+    ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
+      switch entry {
+      case .separator: Divider()
+      case .item(let item): NoodletMenuItem(item: item) { choose(item.id) }
+      case .menu(let menu): Menu { NoodletMenuEntries(entries: menu.items, choose: choose) } label: { Text(verbatim: menu.title) }
+      }
+    }
   }
 }
 

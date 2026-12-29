@@ -7,6 +7,7 @@
 - A noodlet can show the files it saves in Finder when you click a button in it, so you can copy files in or out. It only shows them, never opens them. Ask your bot to add this to a noodlet.
 - Right-click a noodlet in the library to copy its preview image or preview video, when it has one, and paste it into Finder, a message or a document.
 - Once a noodlet is published, its preview video plays there, with a button to copy the video or the preview image into a post about it.
+- The menus a noodlet adds to the menu bar can have submenus, such as Speed in a player. Ask your bot to add one. Versions of Applet before this one can’t open a noodlet that has them.
 - You can cancel while a noodlet is being published. What is on GitHub stays as it was.
 - Publishing to GitHub leaves out the files a noodlet’s `.gitignore` names, and any listed under `ignore` in its `noodlet.json`, such as notes or the originals of its artwork. If you published one before, publishing again removes it from the repo.
 
