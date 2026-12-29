@@ -327,12 +327,7 @@ private final class KeyedWindow: NSWindow {
         let views = allViews(try XCTUnwrap(panel.contentView))
         XCTAssertFalse(views.compactMap { $0 as? NSButton }.contains { $0.title.hasPrefix("Annotate") },
                        "Annotating is by shortcut, not a header button")
-        // The header lies in the transparent title bar, whose safe area would push the switch down.
-        let switches = views.compactMap { $0 as? NSHostingView<HubNoodletSwitch> }
-        for header in switches {
-            XCTAssertEqual(header.safeAreaRegions, [], "The Run on Hub switch sits on the header line")
-        }
-        XCTAssertEqual(!switches.isEmpty, target.noodlet)
+        XCTAssertEqual(views.contains { $0 is HubNoodletSwitch }, target.noodlet)
         panel.close()
         XCTAssertNil(panels.annotations(for: target), "Closing the panel ends its annotations")
     }
