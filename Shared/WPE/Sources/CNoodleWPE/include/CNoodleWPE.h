@@ -85,9 +85,9 @@ typedef void (*NWDone)(void *call, const char *error);
 void nw_start(const char *scheme);
 
 // Cookies, storage and caches in `data_directory` and `cache_directory`, for pages that share them; downloads land in
-// `download_directory` until the host moves them.
+// `download_directory` until the host moves them, and stop once past `largest_download` bytes, unless it is 0.
 NWSession *nw_session_new(const char *data_directory, const char *cache_directory, const char *download_directory,
-                          const NWSessionCallbacks *callbacks, void *context);
+                          uint64_t largest_download, const NWSessionCallbacks *callbacks, void *context);
 // Deletes everything the session keeps, once none of its pages is left.
 void nw_session_clear(NWSession *session, void *call, NWDone done);
 // Lets go of it; pages still using it keep it until they stop.

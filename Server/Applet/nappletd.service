@@ -8,7 +8,8 @@ User=nappletd
 Group=nappletd
 # Pages draw with the GPU, through its render node, where there is one.
 SupplementaryGroups=render
-ExecStart=/usr/local/bin/nappletd --client noodled
+# Who may run noodlets is clients: in /etc/nappletd/nappletd.yaml, noodled unless it says otherwise.
+ExecStart=/usr/local/bin/nappletd
 Restart=on-failure
 RestartSec=5
 # Its socket, which noodled reaches; and its noodlets, their data and secrets, kept for nappletd alone.

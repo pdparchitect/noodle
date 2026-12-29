@@ -36,6 +36,24 @@ final class BrowserLibraryTests: XCTestCase {
         XCTAssertEqual(try BrowserRequest.read(JSONEncoder().encode(request)).owner, request.owner)
     }
 
+    /// What a page says about itself is kept short, so no website can fill the library that every browser shares.
+    @MainActor func testAPagesTitleAndAddressCannotFillTheLibrary() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("browser-library-\(UUID())")
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let library = BrowserLibrary(root: root)
+        var profile = try library.create(name: "Work")
+        let tab = BrowserTabInfo()
+        profile.tabs.append(tab)
+        try library.update(profile)
+        let huge = String(repeating: "x", count: 20 * 1_048_576)
+        library.updateTab(BrowserTabInfo(id: tab.id, title: huge, url: "https://example.com/" + huge), browserID: profile.id)
+        library.flush()
+        XCTAssertNoThrow(try library.create(name: "Another"), "Browsers can still be made")
+        let kept = try XCTUnwrap(BrowserLibrary(root: root).profile(profile.id).tabs.first)
+        XCTAssertLessThanOrEqual(kept.title.count, 1_000)
+        XCTAssertEqual(kept.url, "https://example.com", "An address too long to keep goes back to its site")
+    }
+
     @MainActor func testTheHubsBrowsersAreGroupedByPerson() {
         let ada = BrowserOwner(id: UUID(), name: "Ada"), bob = BrowserOwner(id: UUID(), name: "Bob")
         func profile(_ name: String, _ owner: BrowserOwner?) -> BrowserProfile {

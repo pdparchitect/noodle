@@ -342,6 +342,9 @@ jobs:
           lfs: true
       - name: Test Browser
         run: swift test --disable-sandbox --package-path Browser --scratch-path .build/browser
+      # What every host shares, with the tests that need a Mac, which the Linux job leaves out.
+      - name: Test what browser hosts share
+        run: swift test --disable-sandbox --package-path Browser/BrowserProtocol --scratch-path .build/browser-protocol
 
   test-hub:
     needs: [versions]

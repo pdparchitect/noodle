@@ -376,6 +376,11 @@ import Foundation
         let running = tabs.values.filter { $0.browserID == browserID }
         let idle = running.filter { $0.id != kept && $0.id != selected && !$0.mustKeepRunning }.sorted { $0.lastActive < $1.lastActive }
         for tab in idle.prefix(max(0, running.count - BrowserLimits.runningPages)) { stopPage(tab, keeping: tab.history) }
+        // A dialog nobody watches keeps its page running only within the limit, or a page could open window after
+        // window, each waiting on one.
+        let still = tabs.values.filter { $0.browserID == browserID }
+        let waiting = still.filter { $0.id != kept && $0.id != selected && $0.dialog != nil && !$0.watched }.sorted { $0.lastActive < $1.lastActive }
+        for tab in waiting.prefix(max(0, still.count - BrowserLimits.runningPages)) { stopPage(tab, keeping: tab.history) }
     }
     /// Stops a page and keeps its tab, which loads again when next used.
     private func stopPage(_ tab: any BrowserEngineTab, keeping history: Any?) {
@@ -455,14 +460,14 @@ import Foundation
             try library.update(profile)
         } catch { failed?(error.localizedDescription) }
     }
-    /// Closes tabs nobody has used for `age`. A tab on screen, being watched or waiting on a
-    /// dialog counts as in use. One with no record of use has its time start now.
+    /// Closes tabs nobody has used for `age`. A tab on screen or being watched counts as in use; one waiting on a
+    /// dialog nobody answers does not. One with no record of use has its time start now.
     public func expireTabs(unusedFor age: TimeInterval, now: Date = Date()) {
         for var profile in library.profiles where !busy.contains(profile.id) && !deleting.contains(profile.id) {
             var expired: [UUID] = [], stamped = false
             for index in profile.tabs.indices {
                 let info = profile.tabs[index], tab = tabs[info.id]
-                guard let used = info.lastUsed, !inUse(browserID: profile.id, tabID: info.id) else {
+                guard let used = info.lastUsed, !inUse(browserID: profile.id, tabID: info.id, dialogs: false) else {
                     profile.tabs[index].lastUsed = now; tab?.info.lastUsed = now; stamped = true; continue
                 }
                 if now.timeIntervalSince(used) >= age { expired.append(info.id) }
@@ -483,10 +488,10 @@ import Foundation
                 && now.timeIntervalSince(tab.lastActive) >= age
         }
     }
-    /// A tab on screen, being watched or waiting on a dialog.
-    private func inUse(browserID: UUID, tabID: UUID) -> Bool {
+    /// A tab on screen, being watched or, unless `dialogs` is false, waiting on a dialog.
+    private func inUse(browserID: UUID, tabID: UUID, dialogs: Bool = true) -> Bool {
         let tab = tabs[tabID]
-        return isWatched(browserID) || tab?.dialog != nil || tab?.isShown == true
+        return isWatched(browserID) || (dialogs && tab?.dialog != nil) || tab?.isShown == true
     }
     private var idle = BrowserIdleWatch()
     /// What Noodle, or the Hub when `hub`, is told once: tabs its bots opened and then left unused.

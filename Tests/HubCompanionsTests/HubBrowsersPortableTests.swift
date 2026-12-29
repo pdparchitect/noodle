@@ -14,6 +14,7 @@ import XCTest
         private let lock = NSLock()
         private var browsers: [RemoteBrowser] = []
         private(set) var watched: [UUID] = []
+        var idle: [BrowserIdleNotice] = []
         func call(_ request: BrowserRequest) throws -> BrowserResponse {
             lock.withLock {
                 var response = BrowserResponse()
@@ -23,6 +24,7 @@ import XCTest
                     browsers.append(made); response.browser = made
                 case .delete: browsers.removeAll { $0.id == request.browserID }
                 case .list: response.browsers = browsers; response.features = [SurfaceSocket.feature]
+                case .idle: response.idle = idle
                 default: break
                 }
                 return response
@@ -69,6 +71,9 @@ import XCTest
         // The switch is heard on the main actor's next turn.
         for _ in 0..<100 where !handed.assignments(for: bot).ids("browser").isEmpty { await Task.yield() }
         XCTAssertEqual(handed.assignments(for: bot).ids("browser"), [], "Her bot's browser tool loses it")
+        provider.idle = [BrowserIdleNotice(agentID: bot, tabIDs: [UUID()], note: "Close the tab you left open.")]
+        let notices = await browsers.idleNotices()
+        XCTAssertEqual(notices.count, 0, "Nor is it told about tabs it can no longer close")
         XCTAssertEqual(browsers.link(for: ada), [])
         XCTAssertEqual(browsers.assigned(to: bot, for: ada), [])
         do { _ = try await browsers.openSurface(browser: made.id, tab: UUID(), for: ada); XCTFail("Watched a browser her plan leaves out") }
@@ -80,6 +85,9 @@ import XCTest
         for _ in 0..<100 where handed.assignments(for: bot).ids("browser").isEmpty { await Task.yield() }
         XCTAssertEqual(handed.assignments(for: bot).ids("browser"), [made.id.uuidString])
         XCTAssertEqual(browsers.assigned(to: bot, for: ada), [made.id], "Back, as it was")
+        let back = await browsers.idleNotices()
+        XCTAssertEqual(back.map(\.agentID), [bot])
+        provider.idle = []
         XCTAssertEqual(browsers.browsers(for: ada).map(\.id), [made.id], "Her browser waited for her")
 
         try await browsers.delete(made.id, for: ada)

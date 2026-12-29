@@ -119,17 +119,45 @@ import XCTest
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "hello there")
     }
 
+    func testADownloadStopsOnceItIsTooLarge() async throws {
+        let data = root.appendingPathComponent("data")
+        let host = try NBrowserHost(data: data, transfers: transfers, engine: WPEBrowserEngine(data: data.appendingPathComponent("Engine"), largestDownload: 10))
+        defer { host.shutdown() }
+        let (browser, tab) = try await page(host, """
+            <a id=d download="big.txt" href="data:text/plain,\(String(repeating: "x", count: 4096))" style="position:absolute;left:20px;top:20px">Big</a>
+            """)
+        _ = try await ask(host, .click, browser, tab) { $0.target = "#d" }
+        try await until("the download to stop") { try host.dispatcher.library.profile(browser).downloads.first.map { $0.state != "downloading" } == true }
+        let record = try XCTUnwrap(try host.dispatcher.library.profile(browser).downloads.first)
+        XCTAssertNotEqual(record.state, "complete")
+        XCTAssertTrue(record.error?.contains("larger than") == true, record.error ?? "")
+    }
+
     func testPagesStayOffThisMachinesNetworkUnlessItAllows() async throws {
-        for allowed in [false, true] {
+        // Nothing listens on this port here.
+        for (address, allowed) in [("http://127.0.0.1:61234/", false), ("http://localhost.:61234/", false), ("http://127.0.0.1:61234/", true)] {
             let host = try host(localNetwork: allowed)
             defer { host.shutdown() }
             let (browser, tab) = try await page(host, "<p>Hello</p>")
-            // Nothing listens on this port here.
-            _ = try await ask(host, .navigate, browser, tab) { $0.url = "http://127.0.0.1:61234/" }
+            _ = try await ask(host, .navigate, browser, tab) { $0.url = address }
             try await until("the load to fail") { try host.dispatcher.library.profile(browser).tabs.first?.error != nil }
             let error = try XCTUnwrap(try host.dispatcher.library.profile(browser).tabs.first?.error)
-            XCTAssertEqual(error.localizedCaseInsensitiveContains("blocked"), !allowed, error)
+            XCTAssertEqual(error == WPETab.localAddress, !allowed, "\(address): \(error)")
         }
+    }
+
+    func testAScriptInANewTabCannotGoToALocalAddressFirst() async throws {
+        let host = try host()
+        defer { host.shutdown() }
+        var create = BrowserRequest(.create)
+        create.profile = BrowserDraft(name: "Research")
+        let made = try await host.dispatcher.perform(create, caller: NBrowserHost.hub)
+        let browser = try XCTUnwrap(made.browser?.id)
+        let opened = try await host.dispatcher.perform(BrowserRequest(.open, browserID: browser), caller: NBrowserHost.hub)
+        let tab = try XCTUnwrap(opened.tabID)
+        _ = try await ask(host, .eval, browser, tab) { $0.text = "location.href = 'http://127.0.0.1:61234/'; return true" }
+        try await until("the refusal") { try host.dispatcher.library.profile(browser).tabs.first?.error == WPETab.localAddress }
+        XCTAssertFalse(try XCTUnwrap(host.dispatcher.library.profile(browser).tabs.first?.url).contains("127.0.0.1"))
     }
 
     func testAPageThatOpensAWindowGetsATab() async throws {

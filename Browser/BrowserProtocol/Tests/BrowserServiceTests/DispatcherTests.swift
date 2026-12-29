@@ -137,6 +137,24 @@ import XCTest
         XCTAssertTrue(tab.isStopped); XCTAssertTrue(dispatcher.tabs.isEmpty); XCTAssertEqual(engine.closed, [tab.id])
     }
 
+    /// A page that keeps opening windows that each wait on a dialog can't keep more than a browser's pages running, and
+    /// a dialog nobody answers doesn't keep its tab open for ever.
+    func testDialogsNobodyAnswersHoldNeitherPagesNorTabs() async throws {
+        let dispatcher = dispatcher(BrowserLibrary(root: folder())), (id, first) = try await open(dispatcher)
+        first.dialog = BrowserDialog(kind: "alert", message: "Hi", origin: "https://example.com")
+        var opened = [first]
+        for _ in 1..<20 {
+            let tab = try XCTUnwrap(dispatcher.makeTab(browserID: id) as? StandInTab)
+            tab.dialog = BrowserDialog(kind: "alert", message: "Hi", origin: "https://example.com")
+            opened.append(tab)
+        }
+        XCTAssertLessThanOrEqual(opened.filter { !$0.isStopped }.count, BrowserLimits.runningPages + 1)
+        let later = Date().addingTimeInterval(3600)
+        dispatcher.expireTabs(unusedFor: 60, now: later)
+        dispatcher.expireTabs(unusedFor: 60, now: later.addingTimeInterval(120))
+        XCTAssertEqual(try dispatcher.library.profile(id).tabs.count, 0, "Unused tabs close, dialog or not")
+    }
+
     func testOneRequestAtATimeUsesABrowserButADialogCanStillBeAnswered() async throws {
         let dispatcher = dispatcher(BrowserLibrary(root: folder())), (id, tab) = try await open(dispatcher)
         var release: CheckedContinuation<Void, Never>?

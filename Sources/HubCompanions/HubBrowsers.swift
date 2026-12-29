@@ -333,8 +333,9 @@ extension HubBrowsers: HubBrowsing {
         browsers(for: user).contains { $0.id == browser }
     }
 
+    /// Tabs bots left unused, told only to bots whose owners still have browsers, since the rest cannot close them.
     public func idleNotices() async -> [HubIdleNotice] {
-        await idle().map { HubIdleNotice(agentID: $0.agentID, note: $0.note) }
+        await idle().filter { access.offers(.browsers, toBot: $0.agentID) }.map { HubIdleNotice(agentID: $0.agentID, note: $0.note) }
     }
 
     public func liveView(browser: UUID, tab: UUID, for user: HubUser) async throws -> any HubLiveView {

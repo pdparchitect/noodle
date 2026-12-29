@@ -13,8 +13,11 @@ struct NWPage {
     WebKitWebView *view;
     NWCallbacks callbacks;
     void *context;
+    // Its content rules, until they are compiled and in place; meanwhile nothing loads.
     char *rules;
     char *filter_store;
+    // The address asked for while the rules compile, loaded once they are in place.
+    char *pending;
 };
 
 struct NWSession {
@@ -22,6 +25,8 @@ struct NWSession {
     NWSessionCallbacks callbacks;
     void *context;
     char *downloads;
+    // The most one download may bring, in bytes; 0 for any.
+    guint64 largest;
 };
 
 // WebKit's thread runs GLib's default main loop, and WebKit takes it for its main thread, as the first to call it.
@@ -174,8 +179,18 @@ void nw_start(const char *scheme) {
 // MARK: Sessions and their downloads
 
 static void download_failed(WebKitDownload *download, GError *error, NWSession *session) {
-    // Kept until it finishes, which comes next.
+    // Kept until it finishes, which comes next; why it was stopped here, if it was, says more than WebKit's cancel.
+    if (g_object_get_data(G_OBJECT(download), "nw-error")) return;
     g_object_set_data_full(G_OBJECT(download), "nw-error", g_strdup(error ? error->message : "The download failed."), g_free);
+}
+
+static void download_received(WebKitDownload *download, guint64 length, NWSession *session) {
+    if (!session->largest || webkit_download_get_received_data_length(download) <= session->largest) return;
+    if (g_object_get_data(G_OBJECT(download), "nw-error")) return;
+    g_object_set_data_full(G_OBJECT(download), "nw-error",
+                           g_strdup_printf("It is larger than %" G_GUINT64_FORMAT " MB, the most a browser here downloads.",
+                                           session->largest / 1048576), g_free);
+    webkit_download_cancel(download);
 }
 
 static void download_finished(WebKitDownload *download, NWSession *session) {
@@ -209,6 +224,7 @@ static void download_started(WebKitNetworkSession *network, WebKitDownload *down
     g_hash_table_add(downloads, download);
     g_signal_connect(download, "decide-destination", G_CALLBACK(decide_destination), session);
     g_signal_connect(download, "failed", G_CALLBACK(download_failed), session);
+    g_signal_connect(download, "received-data", G_CALLBACK(download_received), session);
     g_signal_connect(download, "finished", G_CALLBACK(download_finished), session);
 }
 
@@ -226,11 +242,12 @@ static gboolean make_session(gpointer data) {
 }
 
 NWSession *nw_session_new(const char *data_directory, const char *cache_directory, const char *download_directory,
-                          const NWSessionCallbacks *callbacks, void *context) {
+                          uint64_t largest_download, const NWSessionCallbacks *callbacks, void *context) {
     NWSession *session = g_new0(NWSession, 1);
     session->callbacks = *callbacks;
     session->context = context;
     session->downloads = g_strdup(download_directory);
+    session->largest = largest_download;
     MakeSession make = {.session = session, .data = data_directory, .cache = cache_directory};
     on_thread_sync(make_session, &make);
     return session;
@@ -349,7 +366,8 @@ static gboolean on_decide(WebKitWebView *view, WebKitPolicyDecision *decision, W
         const char *uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
         gboolean link = webkit_navigation_action_get_navigation_type(action) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED;
         const char *current = webkit_web_view_get_uri(view);
-        outcome = page->callbacks.navigate(page->context, uri ? uri : "", link, current ? current : "") ? 1 : 0;
+        // Nothing goes anywhere before the page's rules are in place, whoever asks.
+        outcome = page->callbacks.navigate(page->context, uri ? uri : "", link, current ? current : "") && !page->rules ? 1 : 0;
     } else if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE) {
         WebKitResponsePolicyDecision *response = WEBKIT_RESPONSE_POLICY_DECISION(decision);
         WebKitURIResponse *answer = webkit_response_policy_decision_get_response(response);
@@ -509,6 +527,8 @@ typedef struct {
     NWPage *page;
 } Create;
 
+static void filter_page(NWPage *page);
+
 static gboolean create(gpointer data) {
     Create *create = data;
     const NWPageSetup *setup = create->setup;
@@ -570,6 +590,7 @@ static gboolean create(gpointer data) {
         g_signal_connect(page->view, "notify::title", G_CALLBACK(on_changed), page);
         g_signal_connect(page->view, "notify::is-loading", G_CALLBACK(on_changed), page);
     }
+    filter_page(page);
     return G_SOURCE_REMOVE;
 }
 
@@ -597,40 +618,47 @@ typedef struct {
 } Load;
 
 static void filtered(GObject *store, GAsyncResult *result, gpointer data) {
-    Load *load = data;
+    NWPage *page = data;
     GError *error = NULL;
     WebKitUserContentFilter *filter = webkit_user_content_filter_store_save_finish(WEBKIT_USER_CONTENT_FILTER_STORE(store), result, &error);
     g_object_unref(store);
-    if (load->page->context && load->page->view) {
-        if (filter) {
-            // Compiled once: the rules stay with the page for every load after this one.
-            webkit_user_content_manager_add_filter(webkit_web_view_get_user_content_manager(load->page->view), filter);
-            g_clear_pointer(&load->page->rules, g_free);
-            webkit_web_view_load_uri(load->page->view, load->uri);
-        } else load->page->callbacks.loaded(load->page->context, error ? error->message : "Its content rules did not compile.", false);
+    if (filter && page->view) {
+        // Compiled once: the rules stay with the page for every load after this one.
+        webkit_user_content_manager_add_filter(webkit_web_view_get_user_content_manager(page->view), filter);
+        g_clear_pointer(&page->rules, g_free);
+        if (page->pending) webkit_web_view_load_uri(page->view, page->pending);
+    } else if (!filter && page->context && page->callbacks.loaded) {
+        // Without its rules the page stays where it is.
+        page->callbacks.loaded(page->context, error ? error->message : "Its content rules did not compile.", false);
     }
+    g_clear_pointer(&page->pending, g_free);
     if (filter) webkit_user_content_filter_unref(filter);
     if (error) g_error_free(error);
-    g_free(load->uri);
-    g_free(load);
+}
+
+// The rules apply before anything of the page loads: compiled as it is made, and every load waits for them.
+static void filter_page(NWPage *page) {
+    if (!page->rules || !page->filter_store) {
+        g_clear_pointer(&page->rules, g_free);
+        return;
+    }
+    WebKitUserContentFilterStore *store = webkit_user_content_filter_store_new(page->filter_store);
+    GBytes *source = g_bytes_new(page->rules, strlen(page->rules));
+    webkit_user_content_filter_store_save(store, "noodle-rules", source, NULL, filtered, page);
+    g_bytes_unref(source);
 }
 
 static gboolean load(gpointer data) {
     Load *load = data;
-    if (!load->page->view) {
-        g_free(load->uri);
-        g_free(load);
-    } else if (load->page->rules && load->page->filter_store) {
-        // The rules apply before anything of the page loads.
-        WebKitUserContentFilterStore *store = webkit_user_content_filter_store_new(load->page->filter_store);
-        GBytes *source = g_bytes_new(load->page->rules, strlen(load->page->rules));
-        webkit_user_content_filter_store_save(store, "noodle-rules", source, NULL, filtered, load);
-        g_bytes_unref(source);
-    } else {
+    if (load->page->view && load->page->rules) {
+        g_free(load->page->pending);
+        load->page->pending = load->uri;
+        load->uri = NULL;
+    } else if (load->page->view) {
         webkit_web_view_load_uri(load->page->view, load->uri);
-        g_free(load->uri);
-        g_free(load);
     }
+    g_free(load->uri);
+    g_free(load);
     return G_SOURCE_REMOVE;
 }
 

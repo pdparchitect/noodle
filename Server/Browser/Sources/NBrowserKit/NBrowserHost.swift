@@ -28,11 +28,10 @@ import SurfaceEncoding
         let library = BrowserLibrary(root: data.appendingPathComponent("Library", isDirectory: true))
         if let failure = library.failure { throw BrowserError(failure) }
         dispatcher = BrowserDispatcher(library: library, hub: Self.hub, transferRoot: { transfers })
-        let wpe = engine == nil ? WPEBrowserEngine(data: data.appendingPathComponent("Engine", isDirectory: true), webkit: webkit,
-                                                   localNetwork: localNetwork) : nil
-        self.engine = engine ?? wpe!
+        self.engine = engine ?? WPEBrowserEngine(data: data.appendingPathComponent("Engine", isDirectory: true), webkit: webkit,
+                                                 localNetwork: localNetwork)
         self.openH264 = openH264
-        wpe?.dispatcher = dispatcher
+        (self.engine as? WPEBrowserEngine)?.dispatcher = dispatcher
         dispatcher.engine = self.engine
         dispatcher.failed = { print("nbrowserd: \($0)") }
         if openH264 != nil { dispatcher.liveView = { [unowned self] in self.liveView(of: $0) } }

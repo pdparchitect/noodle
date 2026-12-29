@@ -21,6 +21,7 @@ import SurfaceEncoding
     private let root: URL
     /// Whether pages may reach this machine and its network.
     private let localNetwork: Bool
+    private let largest: UInt64
     private var sessions: [UUID: (pointer: OpaquePointer, relay: Unmanaged<SessionRelay>)] = [:]
     private var downloads: [UInt: Download] = [:]
 
@@ -36,13 +37,16 @@ import SurfaceEncoding
         let browserID: UUID
         let incoming: URL
         var destination: URL?
+        /// Why nbrowserd stopped it, which says more than the cancel WebKit reports.
+        var refused: String?
         init(browserID: UUID, incoming: URL) { self.browserID = browserID; self.incoming = incoming }
     }
 
     /// `webkit` is the WebKit nbrowserd carries, if it carries one.
-    public init(data: URL, webkit: URL? = nil, localNetwork: Bool = false) {
+    public init(data: URL, webkit: URL? = nil, localNetwork: Bool = false, largestDownload: UInt64 = WPEBrowserEngine.largestDownload) {
         root = data
         self.localNetwork = localNetwork
+        self.largest = largestDownload
         WPEWebKit.start(scheme: nil, webkit: webkit, data: data)
     }
 
@@ -89,7 +93,8 @@ import SurfaceEncoding
         }
         let relay = Unmanaged.passRetained(SessionRelay(browserID: browserID, engine: self))
         var callbacks = NWSessionCallbacks(download: Self.download, download_finished: Self.downloadFinished)
-        guard let pointer = nw_session_new(data.path, cache.path, folder.appendingPathComponent("Incoming").path, &callbacks, relay.toOpaque()) else {
+        guard let pointer = nw_session_new(data.path, cache.path, folder.appendingPathComponent("Incoming").path, largest,
+                                          &callbacks, relay.toOpaque()) else {
             relay.release()
             throw BrowserError("WebKit could not keep this browser's data.")
         }
@@ -99,18 +104,26 @@ import SurfaceEncoding
 
     // MARK: Downloads
 
+    /// What a browser here downloads at most: pages start downloads without a click, so each is bounded, and so is how
+    /// many run at once.
+    public static let largestDownload: UInt64 = 2 << 30
+    static let downloadsAtOnce = 4
+
     private func began(_ handle: UInt, browserID: UUID, suggested: String, incoming: URL) {
         guard let dispatcher else { return nw_download_cancel(UnsafeMutableRawPointer(bitPattern: handle)) }
         let download = Download(browserID: browserID, incoming: incoming)
+        if downloads.values.filter({ $0.browserID == browserID }).count >= Self.downloadsAtOnce {
+            download.refused = "This browser already has \(Self.downloadsAtOnce) downloads under way."
+        }
         downloads[handle] = download
         dispatcher.track(ObjectIdentifier(download), browserID: browserID, cancel: { nw_download_cancel(UnsafeMutableRawPointer(bitPattern: handle)) })
         download.destination = dispatcher.downloadDestination(for: ObjectIdentifier(download), suggestedFilename: suggested)
-        if download.destination == nil { nw_download_cancel(UnsafeMutableRawPointer(bitPattern: handle)) }
+        if download.destination == nil || download.refused != nil { nw_download_cancel(UnsafeMutableRawPointer(bitPattern: handle)) }
     }
 
     private func finished(_ handle: UInt, error: String?) {
         guard let download = downloads.removeValue(forKey: handle) else { return }
-        var failure = error.map { BrowserError($0) as Error }
+        var failure = (download.refused ?? error).map { BrowserError($0) as Error }
         if failure == nil, let destination = download.destination {
             do {
                 try? FileManager.default.removeItem(at: destination)
@@ -177,6 +190,9 @@ import SurfaceEncoding
     /// What WebKit's thread reaches the tab through: it may outlive the tab.
     final class Relay: @unchecked Sendable {
         weak var tab: WPETab?
+        /// Whether its page stays off this machine and its network, read on WebKit's thread.
+        let keepsLocal: Bool
+        init(keepsLocal: Bool) { self.keepsLocal = keepsLocal }
     }
 
     init(browserID: UUID, info: BrowserTabInfo, engine: WPEBrowserEngine, session: OpaquePointer, filters: URL, rules: String?) throws {
@@ -184,7 +200,7 @@ import SurfaceEncoding
         self.browserID = browserID
         self.info = info
         self.engine = engine
-        relay = .passRetained(Relay())
+        relay = .passRetained(Relay(keepsLocal: rules != nil))
         try FileManager.default.createDirectory(at: filters, withIntermediateDirectories: true)
         var callbacks = NWCallbacks(message: nil, scheme: nil, navigate: Self.navigate, respond: Self.respond, committed: Self.committed,
                                     loaded: Self.loaded, ended: Self.ended, started: Self.started, changed: Self.changed,
@@ -217,8 +233,14 @@ import SurfaceEncoding
 
     func navigate(_ url: URL) {
         info.error = nil
+        if relay.takeUnretainedValue().keepsLocal, NoodletManifest.isLocalNetwork(url.absoluteString) {
+            info.error = Self.localAddress
+            dispatcher?.saveTab(self)
+            return
+        }
         if let pointer { nw_page_load(pointer, url.absoluteString) }
     }
+    static let localAddress = "This address is on the server or its local network, which its browsers don’t reach."
     func goBack() { if let pointer { nw_page_go(pointer, 0) } }
     func goForward() { if let pointer { nw_page_go(pointer, 1) } }
     func reload() { if let pointer { nw_page_go(pointer, 2) } }
@@ -245,19 +267,26 @@ import SurfaceEncoding
     func run(_ source: String, arguments: [String: Any], in frame: BrowserFrame?, world: BrowserScriptWorld, limit: Duration) async throws -> Any? {
         guard let pointer, !isStopped else { throw BrowserError("Tab is closed.") }
         let body = try Self.body(source, arguments: arguments)
-        let json: String = try await withCheckedThrowingContinuation { continuation in
+        let json = try await Self.within(limit) {
+            do { return try await WPEWebKit.evaluate(pointer, body, world: world == .control ? Self.controlWorld : nil) }
+            catch { throw Self.scriptError(error) }
+        }
+        let value = try JSONSerialization.jsonObject(with: Data(json.utf8), options: [.fragmentsAllowed])
+        return value is NSNull ? nil : value
+    }
+
+    /// What `work` answers, or a timeout once `limit` passes, whichever comes first; the page may answer later, to nobody.
+    private static func within<T>(_ limit: Duration, _ work: @escaping @MainActor () async throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
             let once = Once(continuation)
             Task { @MainActor in
-                do { once.finish(.success(try await WPEWebKit.evaluate(pointer, body, world: world == .control ? Self.controlWorld : nil))) }
-                catch { once.finish(.failure(Self.scriptError(error))) }
+                do { once.finish(.success(try await work())) } catch { once.finish(.failure(error)) }
             }
             Task { @MainActor in
                 try? await Task.sleep(for: limit)
                 once.finish(.failure(BrowserError("Browser operation timed out. Inspect its state before retrying.")))
             }
         }
-        let value = try JSONSerialization.jsonObject(with: Data(json.utf8), options: [.fragmentsAllowed])
-        return value is NSNull ? nil : value
     }
 
     /// `source` as a function's body, with each argument a variable of its own, as Apple's WebKit gives them.
@@ -362,8 +391,10 @@ import SurfaceEncoding
     func picture() async throws -> WPEPicture {
         guard let pointer, !isStopped else { throw BrowserError("Tab is closed.") }
         let state = pointerState
-        var picture: WPEPicture
-        do { picture = try await WPEWebKit.picture(pointer) } catch { throw BrowserError(error.localizedDescription) }
+        // A page stuck in a loop never draws; the Mac gives up on it after as long.
+        var picture = try await Self.within(.seconds(20)) {
+            do { return try await WPEWebKit.picture(pointer) } catch { throw BrowserError(error.localizedDescription) }
+        }
         if state.visible { picture.drawPointer(at: CGPoint(x: state.x, y: state.y), pressed: state.pressed) }
         return picture
     }
@@ -430,6 +461,13 @@ import SurfaceEncoding
     private static let navigate: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, Bool, UnsafePointer<CChar>?) -> Bool = {
         context, uri, _, _ in
         guard let url = uri.map({ String(cString: $0) }).flatMap(URL.init(string:)) else { return false }
+        if Unmanaged<Relay>.fromOpaque(context!).takeUnretainedValue().keepsLocal, NoodletManifest.isLocalNetwork(url.absoluteString) {
+            on(context) { tab in
+                tab.info.error = WPETab.localAddress
+                tab.dispatcher?.saveTab(tab)
+            }
+            return false
+        }
         if WPETab.permitsNavigation(url) { return true }
         on(context) { tab in
             tab.info.error = "This link requires an external application."
@@ -553,7 +591,7 @@ import SurfaceEncoding
     }
 }
 
-/// The first of a script's answer and its time running out.
+/// The first of a page's answer and its time running out.
 @MainActor private final class Once<T> {
     private var continuation: CheckedContinuation<T, Error>?
     init(_ continuation: CheckedContinuation<T, Error>) { self.continuation = continuation }
