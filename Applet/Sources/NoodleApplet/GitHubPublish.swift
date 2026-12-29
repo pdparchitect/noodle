@@ -29,9 +29,17 @@ struct PublishedFile: Sendable {
     keyLine = Self.keyLine(in: data)
   }
 
-  /// Every file of `package`, each read alone. Hidden files are not part of it, as in any package.
+  /// The files of `package` that would go: all but the hidden ones, which are not part of any package, and those it
+  /// ignores. Its manifest and entry always go, as it can't run without them.
+  static func names(in package: NoodletPackage) throws -> [String] {
+    let names = try package.names(), ignored = try IgnoredFiles(names, in: package)
+    let needed = [AppletFormat.manifestName(in: package.url), package.manifest.entry]
+    return names.filter { needed.contains($0) || !ignored.contains($0) }
+  }
+
+  /// Every file of `package` that would go, each read alone.
   static func all(in package: NoodletPackage) throws -> [PublishedFile] {
-    let names = try package.names()
+    let names = try names(in: package)
     guard names.count <= GitHubNoodlet.maximumFiles else {
       throw AppletError("This \(AppletFormat.noun) has more than \(GitHubNoodlet.maximumFiles) files, the most that can be installed.")
     }
@@ -75,6 +83,68 @@ struct PublishedFile: Sendable {
           let found = keys.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)).flatMap({ Range($0.range, in: text) })
     else { return nil }
     return text[..<found.lowerBound].reduce(1) { $1.isNewline ? $0 + 1 : $0 }
+  }
+}
+
+/// What a noodlet's `.gitignore` files and its manifest's `ignore` leave out, matched as Git does on a Mac. A file's
+/// last matching pattern decides, a folder's own list after those above it, and the manifest's after them all.
+private struct IgnoredFiles {
+  private struct Rule { let folder: [String], pattern: [String], onlyFolders: Bool, keeps: Bool }
+  private var rules: [Rule] = []
+
+  init(_ names: [String], in package: NoodletPackage) throws {
+    var folders: Set<String> = [""]
+    for name in names {
+      var folder = name
+      while let slash = folder.lastIndex(of: "/") {
+        folder = String(folder[..<slash])
+        folders.insert(folder + "/")
+      }
+    }
+    for folder in folders.sorted() {
+      let list = try NoodletPath.child(folder + ".gitignore", in: package.url)
+      guard FileManager.default.fileExists(atPath: list.path) else { continue }
+      // One that can't be read stops everything: what it names must not go.
+      add(String(decoding: try Data(contentsOf: list), as: UTF8.self).split(whereSeparator: \.isNewline).map(String.init), in: folder)
+    }
+    add(package.manifest.ignore ?? [], in: "")
+  }
+
+  private mutating func add(_ lines: [String], in folder: String) {
+    for var line in lines where !line.hasPrefix("#") {
+      while line.hasSuffix(" "), !line.hasSuffix("\\ ") { line.removeLast() }
+      let keeps = line.hasPrefix("!")
+      if keeps { line.removeFirst() }
+      let onlyFolders = line.hasSuffix("/")
+      if onlyFolders { line.removeLast() }
+      guard !line.isEmpty else { continue }
+      // One without a slash matches at any depth.
+      let pattern = (line.contains("/") ? [] : ["**"]) + line.split(separator: "/").map(String.init)
+      rules.append(Rule(folder: folder.split(separator: "/").map(String.init), pattern: pattern, onlyFolders: onlyFolders, keeps: keeps))
+    }
+  }
+
+  /// Whether it, or a folder it is in, is ignored. Nothing in an ignored folder can be kept.
+  func contains(_ name: String) -> Bool {
+    let path = name.split(separator: "/").map(String.init)
+    return path.indices.contains { end in
+      let rule = rules.last { rule in
+        (!rule.onlyFolders || end < path.count - 1) && end >= rule.folder.count && path.starts(with: rule.folder)
+          && Self.matches(rule.pattern[...], path[rule.folder.count...end])
+      }
+      return rule.map { !$0.keeps } ?? false
+    }
+  }
+
+  private static func matches(_ pattern: ArraySlice<String>, _ path: ArraySlice<String>) -> Bool {
+    guard let first = pattern.first else { return path.isEmpty }
+    guard first == "**" else {
+      guard let name = path.first else { return false }
+      return fnmatch(first, name, FNM_CASEFOLD) == 0 && matches(pattern.dropFirst(), path.dropFirst())
+    }
+    let rest = pattern.dropFirst()
+    // At the end it is everything inside, not the folder itself.
+    return rest.isEmpty ? !path.isEmpty : (0...path.count).contains { matches(rest, path.dropFirst($0)) }
   }
 }
 
@@ -166,7 +236,7 @@ struct PublishedFile: Sendable {
     for entry in library.entries where own(entry.package) != nil && !library.hub.contains(entry.id) {
       let url = entry.package.url, known = looked[entry.id]
       found[entry.id] = await Task.detached {
-        guard let package = try? NoodletPackage(url: url), let names = try? package.names() else { return known }
+        guard let package = try? NoodletPackage(url: url), let names = try? PublishedFile.names(in: package) else { return known }
         let files = names.map { name in
           let values = try? url.appendingPathComponent(name).resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
           return "\(name) \(values?.fileSize ?? 0) \(values?.contentModificationDate?.timeIntervalSince1970 ?? 0)"

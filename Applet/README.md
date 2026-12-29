@@ -76,6 +76,17 @@ while it is open, and choose **Publish to GitHub…**. Applet shows the page it 
 that will go public, warns about anything that looks like a password or key, and publishes only when you
 choose **Publish**. What the noodlet has saved, its secrets and its hidden files never go.
 
+To leave out more, such as notes or the originals of its artwork, name the files in a `.gitignore` in the
+noodlet's folder, or in its `noodlet.json`, or ask your bot to:
+
+```json
+"ignore": ["notes.txt", "art/source/", "*.psd"]
+```
+
+Both take the same patterns, and `noodlet.json` has the last word: `"!dist/"` publishes a folder that
+`.gitignore` leaves out. A file you ignore after publishing it is removed from the repo the next time you
+publish, though the repo's history keeps it.
+
 The page shows the noodlet's icon, a picture of its window, its controls and what it asks to use, with an
 Install button to share. To say more, ask your bot to write a README for the noodlet, or edit the page on
 GitHub. Each publish updates only the parts marked as written by Noodle Applet, and the rest once the

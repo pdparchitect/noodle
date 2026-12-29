@@ -216,13 +216,14 @@ extension SurfaceStreamer: @retroactive NoodletLiveView {}
     if !embedded, let noodlet = AppletBuildIdentity.current.noodlet(ofApp: identity) {
       // A noodlet's own app runs its page from its files, and keeps its data here; whatever else
       // it asks for, or whichever noodlet it names, it gets only that.
-      guard [.archive, .artifact, .store].contains(input.operation) else {
+      guard [.archive, .artifact, .store, .reveal].contains(input.operation) else {
         return AppletResponse(error: "This app only reaches its own \(AppletFormat.noun).", errorCode: "app-only-its-noodlet")
       }
       var request = input
       request.noodletID = input.operation == .artifact ? nil : noodlet
       request.path = nil
       request.owner = identity
+      if input.operation == .reveal { return reveal(input.text ?? "", of: noodlet) }
       return await perform(request, caller: identity)
     }
     guard !embedded, AppletBuildIdentity.current.clientIDs.contains(identity) else {
@@ -231,6 +232,16 @@ extension SurfaceStreamer: @retroactive NoodletLiveView {}
       return response
     }
     return await perform(input, caller: identity, surface: socket)
+  }
+
+  /// Shows what a noodlet's own app asks for in Finder. No other caller reaches this, so nobody opens Finder from another device.
+  private func reveal(_ path: String, of noodlet: UUID) -> AppletResponse {
+    do {
+      let data = try NoodletSession.dataRoot(of: library.package(for: noodlet), test: false, root: library.root)
+      var response = AppletResponse()
+      response.stored = .bool(try NoodletFiles.reveal(path, in: data))
+      return response
+    } catch { return AppletResponse(error: error.localizedDescription) }
   }
 
   fileprivate func perform(_ request: AppletRequest, caller: String? = nil, surface socket: SurfaceSocket? = nil) async -> AppletResponse {

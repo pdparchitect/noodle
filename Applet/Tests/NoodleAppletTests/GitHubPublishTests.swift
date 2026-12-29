@@ -108,6 +108,74 @@ import XCTest
         XCTAssertTrue(again.changes.isEmpty, "\(again.changes)")
     }
 
+    /// Adds files with nothing much in them, in folders of their own.
+    private func add(_ names: String...) throws {
+        for name in names {
+            let file = package.url.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(name.utf8).write(to: file)
+        }
+    }
+    private func going() throws -> [String] { try PublishedFile.all(in: NoodletPackage(url: package.url)).map(\.name) }
+
+    func testWhatItIgnoresNeverGoes() async throws {
+        try add("notes.txt", "art/moss.psd", "build/out.js")
+        try write("*.psd\n/build/\n", ".gitignore")
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: package.url.appendingPathComponent("noodlet.json"))) as? [String: Any])
+        fields["ignore"] = ["notes.txt"]
+        try JSONSerialization.data(withJSONObject: fields).write(to: package.url.appendingPathComponent("noodlet.json"))
+        let review = try await review()
+        XCTAssertEqual(review.changes.map(\.file), ["README.md", "art/moss.svg", "index.html", "noodlet.json"])
+        await publish()
+        XCTAssertTrue(Set(github.files.keys).isDisjoint(with: ["notes.txt", "art/moss.psd", "build/out.js", ".gitignore"]), "\(github.files.keys)")
+        await publisher.findChanges()
+        XCTAssertTrue(publisher.changed.isEmpty, "Just published")
+
+        // Ignored only now, one that is there already goes, and Changed says so though no other file was touched.
+        try write("*.psd\n/build/\n*.svg\n", ".gitignore")
+        await publisher.findChanges()
+        XCTAssertEqual(publisher.changed, [package.key])
+        let again = try await self.review()
+        XCTAssertEqual(again.changes.map { "\($0.file) \($0.kind.rawValue)" }, ["art/moss.svg Removed"])
+    }
+
+    func testIgnoresAsGitDoes() throws {
+        try FileManager.default.removeItem(at: package.url.appendingPathComponent("art"))
+        let files = ["a.log", "keep.log", "deep/a.log", "deep/er/b.txt", "deep/er/c.md", "dist/x.js", "src/dist/y.js", "#odd", "file1", "filex", "one.TMP"]
+        for name in files { try add(name) }
+        func left(_ rules: String, _ file: String = ".gitignore") throws -> [String] {
+            try write(rules, file)
+            defer { try? FileManager.default.removeItem(at: package.url.appendingPathComponent(file)) }
+            let going = Set(try going())
+            return files.filter { !going.contains($0) }
+        }
+        XCTAssertEqual(try left("# comment\n\n"), [])
+        XCTAssertEqual(try left("*.log\r\n!keep.log\r\n"), ["a.log", "deep/a.log"], "The last that matches decides")
+        XCTAssertEqual(try left("/a.log"), ["a.log"], "Only beside the list")
+        XCTAssertEqual(try left("dist/  "), ["dist/x.js", "src/dist/y.js"], "A folder anywhere")
+        XCTAssertEqual(try left("a.log/"), [], "Only folders")
+        XCTAssertEqual(try left("dist/\n!dist/x.js"), ["dist/x.js", "src/dist/y.js"], "Nothing comes back from an ignored folder")
+        XCTAssertEqual(try left("deep/*.txt"), [], "A star stays in its folder")
+        XCTAssertEqual(try left("deep/**/*.txt"), ["deep/er/b.txt"])
+        XCTAssertEqual(try left("deep/**/a.log"), ["deep/a.log"])
+        XCTAssertEqual(try left("**/dist/*.js"), ["dist/x.js", "src/dist/y.js"])
+        XCTAssertEqual(try left("deep/**"), ["deep/a.log", "deep/er/b.txt", "deep/er/c.md"])
+        XCTAssertEqual(try left("\\#odd\nfile[0-9]"), ["#odd", "file1"])
+        XCTAssertEqual(try left("*.tmp"), ["one.TMP"], "As Git does on a Mac")
+        XCTAssertEqual(try left("/er/*.md", "deep/.gitignore"), ["deep/er/c.md"], "A folder's own list")
+        XCTAssertEqual(try left("*"), files)
+        XCTAssertEqual(try { try write("*", ".gitignore"); return try going() }(), ["index.html", "noodlet.json"], "It can't run without these")
+    }
+
+    func testItsManifestHasTheLastWordOnWhatIsIgnored() throws {
+        try add("dist/game.js", "dist/game.map")
+        try write("dist/\n", ".gitignore")
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: package.url.appendingPathComponent("noodlet.json"))) as? [String: Any])
+        fields["ignore"] = ["!dist/", "*.map"]
+        try JSONSerialization.data(withJSONObject: fields).write(to: package.url.appendingPathComponent("noodlet.json"))
+        XCTAssertEqual(try going(), ["art/moss.svg", "dist/game.js", "index.html", "noodlet.json"])
+    }
+
     func testChangesSendOnlyWhatDiffersAndKeepWhatPeopleKeepBesideIt() async throws {
         _ = try await review()
         await publish()

@@ -646,6 +646,62 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(Set(AppletStorage.stores(defaults: defaults).keys), [kept, "busy"])
     }
 
+    /// What a bot's test runs saved goes at launch, unless a person has opened the noodlet; nothing else does.
+    @MainActor func testLaunchRemovesTestDataOfNoodletsNobodyOpened() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "AppletLibraryTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
+        let library = botLibrary(root: root, defaults: defaults)
+        var keys: [String: String] = [:]
+        for name in ["Tested", "Used", "Opened", "Busy"] {
+            let package = try NoodletPackage(url: URL(fileURLWithPath:
+                try botNoodlet(htmlNoodlet(name), named: name, owner: "kai", root: root)))
+            try library.know(package)
+            if name == "Opened" { library.remember(package) }
+            keys[name] = package.key
+            for scope in name == "Tested" ? ["Testing"] : ["Testing", "User"] {
+                for folder in ["Data", "Caches"] {
+                    let folder = root.appendingPathComponent("\(folder)/\(package.key)/\(scope)")
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    try Data([1]).write(to: folder.appendingPathComponent("file"))
+                }
+            }
+            for scope in ["test", "user"] { defaults.set(UUID().uuidString, forKey: "store.\(package.key).\(scope)") }
+        }
+
+        await library.removeTestData { [keys["Busy"]!] }
+
+        for folder in ["Data", "Caches"] {
+            let sizes = AppletStorage.sizes(in: root.appendingPathComponent(folder)).filter { $0.value > 0 }
+            XCTAssertEqual(sizes, [keys["Used"]!: 1, keys["Opened"]!: 2, keys["Busy"]!: 2], folder)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("\(folder)/\(keys["Used"]!)/User/file").path))
+        }
+        let stores = AppletStorage.stores(defaults: defaults).mapValues(\.count)
+        XCTAssertEqual(stores, [keys["Tested"]!: 1, keys["Used"]!: 1, keys["Opened"]!: 2, keys["Busy"]!: 2])
+        XCTAssertNil(defaults.string(forKey: "store.\(keys["Used"]!).test"))
+    }
+
+    /// A noodlet a bot only tested is still there, so Settings names it; one that is gone is a removed one.
+    @MainActor func testSettingsNamesANoodletTheLibraryDoesNotList() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "AppletLibraryTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
+        let library = botLibrary(root: root, defaults: defaults)
+        let package = try NoodletPackage(url: URL(fileURLWithPath:
+            try botNoodlet(htmlNoodlet("Tested"), named: "Tested", owner: "kai", root: root)))
+        try library.know(package)
+        await library.readUnlisted()
+        XCTAssertEqual(noodletTitle(package.key, in: noodletEntries(library)), "Tested")
+        XCTAssertEqual(noodletTitle("gone", in: noodletEntries(library)), "Removed Noodlet")
+        XCTAssertTrue(library.entries.isEmpty, "naming it listed it")
+
+        try FileManager.default.removeItem(at: package.url)
+        await library.readUnlisted()
+        XCTAssertEqual(noodletTitle(package.key, in: noodletEntries(library)), "Removed Noodlet")
+    }
+
     /// A folder of noodlets that cannot be read may hold some, so nothing is deleted.
     @MainActor func testOrphanedDataStaysWhenTheLibraryCannotLookEverywhere() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

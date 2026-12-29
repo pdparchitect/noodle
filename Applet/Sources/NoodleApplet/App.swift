@@ -209,6 +209,7 @@ private struct AppletMenu: View {
       spotlight.start()
       Task { [library, runtime] in
         await library.removeOrphanedData { Set(runtime.sessions.values.map(\.package.key)) }
+        await library.removeTestData { Set(runtime.sessions.values.map(\.package.key)) }
       }
       if !CommandLine.arguments.contains("--noodle-background"),
         notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool == true {
@@ -327,7 +328,7 @@ private struct AppletMenu: View {
 
 private enum LibrarySection: String, CaseIterable, Identifiable {
   case all = "All"
-  case recent = "Recently Opened"
+  case recent = "Recent"
   case pinned = "Pinned"
   case running = "Running"
   case hidden = "Hidden"
@@ -410,7 +411,7 @@ private struct LibraryView: View {
   private var emptyTitle: String {
     switch section {
     case .pinned: "No pinned noodlets"
-    case .recent: "No recently opened noodlets"
+    case .recent: "No recent noodlets"
     case .hidden: "No hidden noodlets"
     case .running: "No running noodlets"
     default: "No noodlets"

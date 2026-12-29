@@ -3,6 +3,7 @@
 
 import AppletBridge
 import AppletCore
+import NoodletRuntime
 import XCTest
 
 @testable import NoodleApplet
@@ -197,9 +198,34 @@ import XCTest
         XCTAssertNotNil(refused.error)
     }
 
+    /// Its own app shows what it saves in this Mac's Finder; a device reaching it through the Hub never does.
+    func testOnlyANoodletsOwnAppShowsItsFilesInFinder() async throws {
+        let select = NoodletFiles.select
+        var shown: [String] = []
+        NoodletFiles.select = { shown.append($0.lastPathComponent) }
+        defer { NoodletFiles.select = select }
+        let (id, _) = try await noodlet(try htmlNoodlet("Pocket"))
+        _ = try await store(id, NoodletStoreCall(operation: "write", path: "a.txt", data: ""))
+        var request = AppletRequest(.reveal)
+        request.noodletID = id
+        request.text = "a.txt"
+        for caller in [hub, AppletBuildIdentity.current.noodleID] {
+            let refused = await runtime.handle(request, identity: caller)
+            XCTAssertNotNil(refused.error, caller)
+        }
+        XCTAssertEqual(shown, [])
+        let answer = try await runtime.handle(request, identity: app(id)).checked()
+        XCTAssertEqual(answer.stored, .bool(true))
+        XCTAssertEqual(shown, ["a.txt"])
+        request.text = "../User"
+        let escaped = await runtime.handle(request, identity: app(id))
+        XCTAssertNotNil(escaped.error)
+        XCTAssertEqual(shown, ["a.txt"])
+    }
+
     func testANoodletsAppMayAskForNothingElse() async throws {
         let (id, package) = try await noodlet(try htmlNoodlet("Pocket"))
-        for operation in AppletOperation.allCases where ![.archive, .artifact, .store].contains(operation) {
+        for operation in AppletOperation.allCases where ![.archive, .artifact, .store, .reveal].contains(operation) {
             var request = AppletRequest(operation)
             if [.open, .build, .validate].contains(operation) { request.path = package.url.path }
             if operation.isSurface { request.sessionID = UUID() }

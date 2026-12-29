@@ -84,18 +84,22 @@ import WebKit
     }
     return candidates.first { FileManager.default.fileExists(atPath: $0.path) }
   }
-  static func remove(_ key: String, root: URL, defaults: UserDefaults) async {
+  /// Deletes what a noodlet saved, or with `testOnly` just what its bot's test runs did.
+  static func remove(_ key: String, testOnly: Bool = false, root: URL, defaults: UserDefaults) async {
     // A large folder takes long to delete, so it goes off the main thread.
-    let data = root.appendingPathComponent("Data/\(key)")
-    let cache = caches(of: root).appendingPathComponent(key)
+    let folder = testOnly ? "\(key)/Testing" : key
+    let data = root.appendingPathComponent("Data/\(folder)")
+    let cache = caches(of: root).appendingPathComponent(folder)
     await Task.detached { for folder in [data, cache] { try? FileManager.default.removeItem(at: folder) } }.value
+    let scopes = testOnly ? ["test"] : ["user", "test"]
+    guard scopes.contains(where: { defaults.object(forKey: "store.\(key).\($0)") != nil }) else { return }
     // WebKit crashes when removing a store is the first thing a process asks of it, as launch
     // does for a noodlet that is gone. A web view with no website data sets WebKit up first.
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .nonPersistent()
     let bootstrap = WKWebView(frame: .zero, configuration: configuration)
     defer { withExtendedLifetime(bootstrap) {} }
-    for scope in ["user", "test"] {
+    for scope in scopes {
       let name = "store.\(key).\(scope)"
       if let id = defaults.string(forKey: name).flatMap(UUID.init(uuidString:)) {
         try? await WKWebsiteDataStore.remove(forIdentifier: id)
@@ -135,7 +139,7 @@ import WebKit
         // Without WebKit's folder, website data cannot be measured, so its noodlets stay listed.
         let unmeasured = websiteData == nil ? stores.mapValues { _ in 0 } : [:]
         return (sizes.merging(unmeasured) { size, _ in size }.filter { $0.value > 0 || unmeasured[$0.key] != nil },
-                AppletStorage.sizes(in: AppletStorage.caches(of: root)),
+                AppletStorage.sizes(in: AppletStorage.caches(of: root)).filter { $0.value > 0 },
                 packages.reduce(into: [String: Int]()) { files, package in
                   // Its picture and its video.
                   files[package.key] = ["png", "mp4"].reduce(AppletStorage.bytes(in: package.value)) { size, kind in

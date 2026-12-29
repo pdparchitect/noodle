@@ -38,8 +38,24 @@ public struct AppletDataStore: NoodletStore {
     guard bytes.count <= limit else { throw AppletError("Data must fit in 16 MiB.") }
     try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
     try bytes.write(to: file, options: .atomic)
+    #if canImport(Darwin)
+    try Self.quarantine(file)
+    #endif
     return .bool(true)
   }
+
+  #if canImport(Darwin)
+  /// Marks what a page saved as downloaded, so macOS checks it before it opens: Finder can show it to the person.
+  /// The App Sandbox has already marked it, and refuses a second mark.
+  private static func quarantine(_ file: URL) throws {
+    let name = "com.apple.quarantine"
+    guard getxattr(file.path, name, nil, 0, 0, XATTR_NOFOLLOW) <= 0 else { return }
+    let mark = Array("0081;\(String(Int(Date().timeIntervalSince1970), radix: 16));Noodle Applet;".utf8)
+    guard setxattr(file.path, name, mark, mark.count, 0, XATTR_NOFOLLOW) == 0 else {
+      throw AppletError("The file was saved, but macOS could not mark it as downloaded.")
+    }
+  }
+  #endif
 
   /// The regular files in the data folder whose path starts with `prefix`, sorted by path.
   /// Links are skipped and never followed.

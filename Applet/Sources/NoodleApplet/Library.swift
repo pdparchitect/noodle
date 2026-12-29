@@ -156,6 +156,8 @@ struct HubPerson: Hashable, Identifiable, Decodable {
   var walk: @Sendable (_ places: [URL], _ known: [URL], _ thumbnails: URL) -> Discovery = AppletLibrary.discover
   /// Noodlets bots used only without a window: known, so their data is kept, but not listed.
   private var unlisted: Set<String>
+  /// Those still on this Mac, by key, as `readUnlisted` last found them, for Settings to name what they keep.
+  @Published private(set) var unlistedEntries: [String: LibraryEntry] = [:]
   private var links: NoodletRegistry?
   private var icons: [String: (entry: LibraryEntry, image: NSImage)] = [:]
   /// Where noodlets keep their secrets, whichever device their page runs on.
@@ -327,6 +329,23 @@ struct HubPerson: Hashable, Identifiable, Decodable {
     where !entries.contains(where: { $0.id == key }) && !kept.contains(key) && !inUse().contains(key) {
       await AppletStorage.remove(key, root: root, defaults: defaults)
     }
+  }
+  /// Deletes what bots' test runs saved in noodlets no person has opened in a window, except those `inUse`. What a
+  /// noodlet saved outside a test run stays.
+  func removeTestData(keeping inUse: () -> Set<String>) async {
+    // Checked again before each one: a person may open it, or its bot test it, meanwhile.
+    for key in unlisted.sorted() where unlisted.contains(key) && !inUse().contains(key) {
+      await AppletStorage.remove(key, testOnly: true, root: root, defaults: defaults)
+    }
+  }
+  /// Reads the noodlets the library knows but does not list.
+  func readUnlisted() async {
+    let unlisted = unlisted, thumbnails = root.appendingPathComponent("Thumbnails", isDirectory: true)
+    let known = (links?.packages() ?? []).filter { unlisted.contains(NoodletPackage.digest(Data($0.path.utf8))) }
+    let found = await Task.detached {
+      known.compactMap { try? NoodletPackage(url: $0) }.map { LibraryEntry(package: $0, thumbnails: thumbnails) }
+    }.value
+    unlistedEntries = Dictionary(found.map { ($0.id, $0) }) { first, _ in first }
   }
   /// Drops what was deleted and returns where to look for noodlets.
   private func forget() -> [URL] {

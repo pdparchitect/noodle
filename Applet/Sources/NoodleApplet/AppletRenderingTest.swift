@@ -100,6 +100,22 @@ import WebKit
       _ = try await call(["step"] + exact, succeeds: false)
       _ = try await call(["close"] + exact)
     }
+    // Finder can show what a noodlet saves, so macOS must treat it as downloaded and nothing may start it.
+    let saving = try await call(["open", "--mode", "background"] + target)
+    _ = try await call(["eval", "--text", "await noodle.data.write('A/note.txt','hi');await noodle.data.write('Trap.app/Contents/MacOS/Trap','#!/bin/sh');"] + target)
+    let saved = runtime.sessions[saving.sessionID!]!.dataRoot
+    for path in ["A/note.txt", "Trap.app", "Trap.app/Contents/MacOS/Trap"] {
+      let file = saved.appendingPathComponent(path).path
+      let marked = getxattr(file, "com.apple.quarantine", nil, 0, 0, XATTR_NOFOLLOW) > 0
+      let mode = (try FileManager.default.attributesOfItem(atPath: file)[.posixPermissions] as? NSNumber)?.intValue ?? 0
+      print("INFO \(path): quarantined \(marked), mode \(String(mode, radix: 8))")
+      try require(marked, "\(path) was saved without macOS's quarantine")
+      try require(path == "Trap.app" || mode & 0o111 == 0, "\(path) can be run")
+    }
+    let unasked = try await value(["eval", "--text", "try { await noodle.data.reveal('A'); return {error: ''}; } catch (error) { return {error: String(error)}; }"] + target)
+    try require((unasked["error"] as? String)?.contains("needs a click") == true, "A noodlet nobody clicked reached Finder: \(unasked)")
+    _ = try await call(["close"] + target)
+    print("PASS what a noodlet saves is quarantined, cannot be run, and is shown in Finder only on a click")
     // A person watching from another device opens the noodlet in the background, never seen on this Mac.
     let watched = library.documents.appendingPathComponent("Watched.\(AppletBuildIdentity.current.fileExtension)")
     _ = try NoodletPackage.install([

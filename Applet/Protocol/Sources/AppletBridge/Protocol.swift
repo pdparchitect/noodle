@@ -25,11 +25,13 @@ public enum AppletOperation: String, Codable, CaseIterable, Sendable {
     case archive
     /// One call of a noodlet's page on another device on the data and secrets it keeps here.
     case store
+    /// Shows the item `text` names in the noodlet's data in this Mac's Finder. Only the noodlet's own app asks.
+    case reveal
     /// The sessions the caller's bots opened and then left running unused, each told once.
     case idle
     public var isSurface: Bool { self == .surfaceStream }
     /// Asked by Noodle and Noodle Hub for a person, never by a bot or the command.
-    public var isAppOnly: Bool { [.surfaceStream, .archive, .store, .idle].contains(self) }
+    public var isAppOnly: Bool { [.surfaceStream, .archive, .store, .reveal, .idle].contains(self) }
     public var timeout: Int {
         switch self {
         case .build, .open, .restart, .archive: return 180
@@ -148,7 +150,7 @@ public struct AppletRequest: Codable, Sendable {
             throw AppletError("Use --id without --path or package files.")
         }
         if operation.isSurface, sessionID == nil { throw AppletError("Specify --session.") }
-        if [.archive, .store].contains(operation), noodletID == nil { throw AppletError("Name the \(AppletFormat.noun) by its id.") }
+        if [.archive, .store, .reveal].contains(operation), noodletID == nil { throw AppletError("Name the \(AppletFormat.noun) by its id.") }
         if (operation == .store) != (store != nil) { throw AppletError("Only a store request carries a store call.") }
         if sessionID != nil, [.open, .build, .validate, .list].contains(operation) {
             throw AppletError("This command does not accept --session.")
