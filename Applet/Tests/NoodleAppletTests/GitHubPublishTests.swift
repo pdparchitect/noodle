@@ -245,6 +245,22 @@ import XCTest
         XCTAssertEqual(opened.count, 3, "Turned off")
     }
 
+    func testAPostAboutOnlyANewPageDoesNotCallItANewVersion() async throws {
+        let link = "https://get.usenoodle.app/github/mossy-games/mossy-path"
+        _ = try await review()
+        await publish()
+        github.files["README.md"] = Data(readme.replacingOccurrences(of: "app/github/", with: "app/").utf8)
+        let review = try await review()
+        XCTAssertEqual(review.changes.map(\.file), ["README.md"])
+        await publish(post: true)
+        XCTAssertEqual(try draft(), ["Mossy *Path*, made with Noodle: Hop home.", link])
+        // What the person says is new still is.
+        github.files["README.md"] = Data(readme.replacingOccurrences(of: "app/github/", with: "app/").utf8)
+        _ = try await self.review()
+        await publish(note: "A better page", post: true)
+        XCTAssertEqual(try draft(), ["New version of Mossy *Path*, made with Noodle: A better page", link])
+    }
+
     func testAPostFitsAndSaysWhenItBeganAsSomeoneElses() throws {
         let link = URL(string: "https://get.usenoodle.app/github/a/b")!
         func words(_ post: NoodletPost) -> String { URLComponents(url: post.page, resolvingAgainstBaseURL: false)?.queryItems?.first?.value ?? "" }

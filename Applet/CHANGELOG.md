@@ -10,6 +10,7 @@
 ### Changed
 
 - When a new version of Applet writes a published noodlet’s GitHub page differently, the noodlet is listed under Changed until you publish it again, even if the noodlet is the same. After this update, that includes every noodlet you have published; if its page is already up to date, choosing Publish Changes clears it.
+- When you publish and only the noodlet’s GitHub page changed, the draft post on X no longer calls it a new version.
 - The library lists the noodlets made or changed last first, instead of by name.
 - Recent in the sidebar is now called Recently Opened.
 

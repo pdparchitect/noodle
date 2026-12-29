@@ -212,8 +212,11 @@ struct PublishedFile: Sendable {
         guard !Task.isCancelled else { return }
         state = .published(target)
         if post {
-          let manifest = entry.package.manifest, isNew = review.isNew
-          open(NoodletPost(title: manifest.title, about: isNew ? manifest.summary ?? "" : note, isNew: isNew,
+          let manifest = entry.package.manifest
+          // When only its page on GitHub changed there is no new version to speak of.
+          let onlyPage = note.isEmpty && review.changes.allSatisfy { $0.file == NoodletReadme.name }
+          let isNew = review.isNew ? true : onlyPage ? nil : false
+          open(NoodletPost(title: manifest.title, about: isNew == false ? note : manifest.summary ?? "", isNew: isNew,
                            original: review.original?.name, link: target.installPage).page)
         }
       } catch {
@@ -451,7 +454,7 @@ struct NoodletPost {
   let title: String
   /// What is new in a new version of it, else what it does.
   let about: String
-  /// Nil when nothing was just published, and it is only shared.
+  /// Nil when the noodlet itself is the same, and it is only shared.
   let isNew: Bool?
   /// The noodlet someone else published that it started as.
   let original: String?
