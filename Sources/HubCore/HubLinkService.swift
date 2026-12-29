@@ -115,8 +115,9 @@ import ProductIdentity
     /// Each user's calls held for them, as last pushed. Those already waiting when the Hub starts were pushed before.
     @ObservationIgnored private var pushedApprovals: [UUID: Set<UUID>] = [:]
     /// Live views open on each conversation, whose they are and which card they show, to close when someone
-    /// loses it and to sign in only to what is watched.
-    @ObservationIgnored private var surfaces: [UUID: [(user: UUID, attachment: UUID, stream: any LinkServerStream)]] = [:]
+    /// loses it, or may no longer run noodlets here, and to sign in only to what is watched.
+    @ObservationIgnored private var surfaces: [UUID: [(user: UUID, attachment: UUID, isNoodlet: Bool, stream: any LinkServerStream)]] = [:]
+    private static let noNoodlets = "This Noodle Hub doesn’t run noodlets for you. Run it on your device instead."
 
     private struct Settings: Codable {
         var manualAddress: String
@@ -437,7 +438,7 @@ import ProductIdentity
                     open = { (try await computers.liveView(computer: computer, terminal: terminal, bot: bot, for: user), nil) }
                 case .noodlet(let noodlet):
                     guard access.streamsNoodlets(for: user) else {
-                        throw LinkError("This Noodle Hub doesn’t run noodlets for you. Run it on your device instead.")
+                        throw LinkError(Self.noNoodlets)
                     }
                     // Asked for the bot that shared it, Applet checks it is the bot's as it starts it.
                     guard let applets = try hubBots().applets else { throw LinkError("This Noodle Hub does not run noodlets.") }
@@ -460,10 +461,11 @@ import ProductIdentity
                         return (try await applets.liveView(AppletRequest(.surfaceStream, sessionID: session)), started.controls)
                     }
                 }
+                let isNoodlet = if case .noodlet = link { true } else { false }
                 return .stream { stream in
                     Task { @MainActor in
                         self.surfaces[conversationID, default: []].removeAll { $0.stream.isClosed }
-                        self.surfaces[conversationID, default: []].append((user.id, attachmentID, stream))
+                        self.surfaces[conversationID, default: []].append((user.id, attachmentID, isNoodlet, stream))
                         stream.send(LinkProtocol.encode(LinkEvent.surfaceOpened(sessionID: UUID())))
                         do {
                             let (view, controls) = try await open()
@@ -531,9 +533,10 @@ import ProductIdentity
 
     /// Tells admins' devices when the users change, however they change, including on the Hub.
     private func watchUsers() {
-        withObservationTracking { _ = (access.users, access.devices, access.plans) } onChange: { [weak self] in
+        withObservationTracking { _ = (access.users, access.devices, access.plans, access.streamsNoodlets as Bool) } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
+                self.closeRefusedNoodlets()
                 let seen = UsersSeen(self.access)
                 if seen != self.usersSeen {
                     self.updateGate()
@@ -542,6 +545,21 @@ import ProductIdentity
                 }
                 self.watchUsers()
             }
+        }
+    }
+
+    /// Ends the noodlets people watch here once they may no longer run them on the Hub. Their other live views stay.
+    private func closeRefusedNoodlets() {
+        for (conversation, open) in surfaces {
+            let refused = open.filter { view in
+                view.isNoodlet && !view.stream.isClosed && access.users.first { $0.id == view.user }.map(access.streamsNoodlets) == false
+            }
+            guard !refused.isEmpty else { continue }
+            for view in refused {
+                view.stream.send(LinkProtocol.encode(LinkEvent.surfaceFailed(reason: Self.noNoodlets)))
+                view.stream.close()
+            }
+            surfaces[conversation] = open.filter { !$0.stream.isClosed }
         }
     }
 

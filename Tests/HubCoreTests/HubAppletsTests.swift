@@ -521,6 +521,27 @@ import XCTest
         XCTAssertEqual(f.applet.opened.count, 1)
     }
 
+    /// Turning it off, for everyone or for their plan, also ends what someone is watching, and says why.
+    func testTurningRunOnHubOffEndsTheNoodletSomeoneWatches() async throws {
+        let f = try await fixture()
+        let bot = try f.hub.bots.create(LinkBotDraft(name: "Alfred", provider: "claude-code"), for: f.ada)
+        let link = try post(made(in: folder(of: bot, f), f), in: bot, byBot: true, hub: f.hub)
+        let plan = try XCTUnwrap(f.hub.access.plans.first { $0.name == "Family" })
+        for (why, turn) in [("the plan", { f.hub.access.setStreamsNoodlets($0, in: plan) }),
+                            ("the whole Hub", { f.hub.access.setStreamsNoodlets($0) })] as [(String, (Bool) -> Void)] {
+            let (channel, _) = try await f.device.firstSurfacePackets(.openSurface(conversationID: bot.conversationID, attachmentID: link))
+            let timeout = Task { try await Task.sleep(for: .seconds(10)); channel.cancel() }
+            defer { timeout.cancel(); channel.cancel() }
+            turn(false)
+            var reason: String?
+            let began = Date()
+            for try await frame in channel.frames { if case .failed(let why)? = LinkSurface.message(frame) { reason = why } }
+            XCTAssertLessThan(Date().timeIntervalSince(began), 9, "It ends by itself, turned off for \(why)")
+            XCTAssertEqual(reason, "This Noodle Hub doesn’t run noodlets for you. Run it on your device instead.", "Turned off for \(why)")
+            turn(true)
+        }
+    }
+
     /// A noodlet that uses the camera, microphone or screen would get the Hub's if streamed, so
     /// the Hub never streams it, even to a device that cannot run it itself.
     func testANoodletThatSensesIsNeverStreamed() async throws {
