@@ -92,9 +92,11 @@ struct NoodletCard: View {
       Button("Reveal Package") {
         NSWorkspace.shared.activateFileViewerSelecting([entry.package.url])
       }
+      Divider()
       Button(library.pinned.contains(entry.id) ? "Unpin" : "Pin") { library.pin(entry.id) }
       if hides { Button(library.hidden.contains(entry.id) ? "Unhide" : "Hide") { library.hide(entry.id) } }
       if let install {
+        Divider()
         let installed = library.installed.contains(entry.id)
         Button(installed ? "Remove from Applications" : "Add to Applications") { install(entry, !installed) }
       }

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- An applet’s right-click menu keeps related items together.
+
 ## [0.28.0] - 2026-12-28
 
 ### Added

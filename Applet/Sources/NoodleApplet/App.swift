@@ -330,6 +330,8 @@ private enum LibrarySection: String, CaseIterable, Identifiable {
   case pinned = "Pinned"
   case running = "Running"
   case hidden = "Hidden"
+  /// Those with an app of their own in Applications.
+  case apps = "Apps"
   /// Published, with changes since.
   case changed = "Changed"
   var id: Self { self }
@@ -340,6 +342,7 @@ private enum LibrarySection: String, CaseIterable, Identifiable {
     case .pinned: "pin"
     case .running: "play.circle"
     case .hidden: "eye.slash"
+    case .apps: "app"
     case .changed: "square.and.arrow.up"
     }
   }
@@ -387,6 +390,11 @@ private struct LibraryView: View {
     if case .category(let category) = selection { category } else { nil }
   }
 
+  private var hasApps: Bool {
+    library.entries.contains {
+      library.installed.contains($0.id) && !library.hidden.contains($0.id) && library.hub.contains($0.id) == (space == .hub)
+    }
+  }
   /// How many published noodlets have changes to publish; a Hub's noodlets are never published here.
   private var changes: Int { space == .hub ? 0 : publisher.changed.subtracting(library.hidden).count }
 
@@ -398,6 +406,7 @@ private struct LibraryView: View {
         && (section == .running || (section == .hidden) == library.hidden.contains($0.id))
         && (section != .pinned || library.pinned.contains($0.id))
         && (section != .running || runtime.isRunning($0.id))
+        && (section != .apps || library.installed.contains($0.id))
         && (section != .changed || publisher.changed.contains($0.id))
         && (section != .recent || library.recent.contains($0.id))
         && (category == nil || $0.package.manifest.category == category)
@@ -415,7 +424,7 @@ private struct LibraryView: View {
     NavigationSplitView(columnVisibility: $columnVisibility) {
       List(selection: $selection) {
         Section("Library") {
-          ForEach(LibrarySection.allCases.filter { $0 != .changed || changes > 0 }) { section in
+          ForEach(LibrarySection.allCases.filter { ($0 != .apps || hasApps) && ($0 != .changed || changes > 0) }) { section in
             Label(section.rawValue, systemImage: section.symbol).badge(section == .changed ? changes : 0)
               .tag(LibraryFilter.section(section))
           }
@@ -489,6 +498,7 @@ private struct LibraryView: View {
         selection = .section(.all)
       }
     }
+    .onChange(of: hasApps) { if !hasApps, section == .apps { selection = .section(.all) } }
     .onChange(of: changes) { if changes == 0, section == .changed { selection = .section(.all) } }
     .task {
       while !Task.isCancelled {

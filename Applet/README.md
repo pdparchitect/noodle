@@ -88,8 +88,8 @@ It needs Noodle Applet installed.
 macOS asks for each app's own permissions, such as the camera, and may ask again after
 an update to Noodle Applet.
 
-**Remove from Applications** moves the app to the Trash and keeps the noodlet and its data.
-Deleting the noodlet removes its app too.
+**Apps** in the sidebar lists the noodlets that have one. **Remove from Applications** moves the
+app to the Trash and keeps the noodlet and its data. Deleting the noodlet removes its app too.
 
 ## Play on a TV
 
