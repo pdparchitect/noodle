@@ -143,7 +143,8 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
       throw AppletError("Unknown color \(color.prefix(40)). Use a hex colour such as #1d1d1f.")
     }
     window = try c.decodeIfPresent(NoodletWindowOptions.self, forKey: .window)
-    permissions = try c.decodeIfPresent([String].self, forKey: .permissions)
+    // One named twice is asked for once.
+    permissions = try c.decodeIfPresent([String].self, forKey: .permissions)?.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     category = try c.decodeIfPresent(String.self, forKey: .category)
     controls = try c.decodeIfPresent(Gamepad.self, forKey: .controls)
     layout = try Self.hint(.layout, in: c, known: "desktop, phone or adaptive")

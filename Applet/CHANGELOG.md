@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A noodlet that names the same permission twice opens and asks once. It used to quit Applet, and every open noodlet with it.
+
 ## [0.35.0] - 2026-12-28
 
 ### Added
