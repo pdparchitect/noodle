@@ -59,7 +59,8 @@ public struct NoodletIcon: View {
 
     @ViewBuilder private var mark: some View {
         if let symbol = manifest.symbol, Self.exists(symbol) {
-            Image(systemName: symbol).resizable().scaledToFit().fontWeight(.medium).frame(width: size * 0.56, height: size * 0.5)
+            // Measured large: a symbol's own size is rounded, which at a text size puts it off centre once stretched.
+            Image(systemName: symbol).resizable().scaledToFit().font(.system(size: 512, weight: .medium)).frame(width: size * 0.56, height: size * 0.5)
         } else if let letter = manifest.title.first(where: { $0.isLetter || $0.isNumber }) {
             Text(String(letter).uppercased()).font(.system(size: size * 0.56, weight: .semibold, design: .rounded))
         } else {

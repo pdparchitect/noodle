@@ -16,6 +16,10 @@
 - A noodlet’s right-click menu keeps related items together.
 - The library’s cards no longer say HTML. A running noodlet says so on its picture.
 
+### Fixed
+
+- A noodlet’s symbol sits in the middle of its icon. It was slightly off, most often to the left.
+
 ## [0.35.0] - 2026-12-28
 
 ### Added
