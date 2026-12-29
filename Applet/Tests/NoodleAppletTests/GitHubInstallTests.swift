@@ -24,7 +24,7 @@ final class GitHubInstallTests: XCTestCase {
         }
     }
 
-    @MainActor func testNothingIsInLibraryUntilInstalledAndEachIsACopyWithDataOfItsOwn() async throws {
+    @MainActor func testNothingIsInLibraryUntilInstalled() async throws {
         let setup = try Setup()
         defer { setup.remove() }
         let source = GitHubNoodlet(owner: "mossy-games", repository: "mossy-path", folder: nil)
@@ -51,11 +51,20 @@ final class GitHubInstallTests: XCTestCase {
         XCTAssertEqual(noted.removeValue(forKey: "page") as? Int, NoodletReadme.format)
         XCTAssertEqual(noted as? [String: String], ["repository": "https://github.com/mossy-games/mossy-path", "commit": StandInGitHub.commit])
 
-        installer.ask(source)
+        // Asked for again, however its link writes the names, it is the one already here.
+        let before = github.asked.count
+        installer.ask(GitHubNoodlet(owner: "Mossy-Games", repository: "mossy-path", folder: nil))
         await installer.loading?.value
-        try await installer.install()
-        XCTAssertEqual(setup.library.entries.count, 2, "Another copy, never over the first")
-        XCTAssertEqual(Set(try setup.library.entries.map { try setup.library.linkID(for: $0.package) }).count, 2)
+        guard case .installed(let entry) = installer.state else { return XCTFail("\(installer.state)") }
+        XCTAssertEqual(entry.package.url, first.url)
+        XCTAssertEqual(github.asked.count, before, "nothing to fetch")
+        let again = try await installer.install()
+        XCTAssertNil(again)
+        XCTAssertEqual(setup.library.entries.count, 1)
+        // Another folder of the repo is another noodlet.
+        installer.ask(GitHubNoodlet(owner: "mossy-games", repository: "mossy-path", folder: "two"))
+        guard case .loading = installer.state else { return XCTFail("\(installer.state)") }
+        installer.cancel()
     }
 
     /// The picture Applet published it with shows in the library before the noodlet has run, and is no file of its own.
@@ -67,7 +76,7 @@ final class GitHubInstallTests: XCTestCase {
         let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:])), own = png + Data([0])
         func installed(_ files: [String: Data]) async throws -> (LibraryEntry, Data?) {
             let installer = NoodletInstaller(library: setup.library, fetch: StandInGitHub(try htmlNoodlet("Path").merging(files) { $1 }).fetch)
-            installer.ask(GitHubNoodlet(owner: "a", repository: "b", folder: nil))
+            installer.ask(GitHubNoodlet(owner: "a", repository: "b\(setup.library.entries.count)", folder: nil))
             await installer.loading?.value
             let package = try await installer.install()
             let entry = try XCTUnwrap(setup.library.entries.first { $0.id == package?.key })

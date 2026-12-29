@@ -534,7 +534,7 @@ private struct LibraryView: View {
     .onAppear { columnVisibility = sidebarVisible ? .all : .detailOnly }
     .onChange(of: columnVisibility) { _, value in sidebarVisible = value != .detailOnly }
     .sheet(isPresented: Binding(get: { installer.source != nil }, set: { if !$0 { installer.cancel() } })) {
-      if let source = installer.source { NoodletInstallSheet(installer: installer, source: source, open: runtime.open) }
+      if let source = installer.source { NoodletInstallSheet(installer: installer, library: library, source: source, open: runtime.open) }
     }
     .sheet(isPresented: Binding(get: { publisher.entry != nil }, set: { if !$0 { publisher.close() } })) {
       if let entry = publisher.entry { NoodletPublishSheet(publisher: publisher, github: publisher.github, entry: entry) }

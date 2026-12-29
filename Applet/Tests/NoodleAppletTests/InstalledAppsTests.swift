@@ -127,7 +127,7 @@ import XCTest
         apps.launch = { launched.append($0.lastPathComponent); return true }
         let installer = NoodletInstaller(library: library, apps: apps, fetch: StandInGitHub(try htmlNoodlet("Chess")).fetch)
         func ask() async {
-            installer.ask(GitHubNoodlet(owner: "a", repository: "b", folder: nil))
+            installer.ask(GitHubNoodlet(owner: "a", repository: "b\(library.entries.count)", folder: nil))
             await installer.loading?.value
         }
         await ask()

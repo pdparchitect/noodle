@@ -13,6 +13,7 @@
 - Settings → Storage deletes what removed noodlets left behind when you open it, not only when Applet starts.
 - In Settings, Publishing comes right after General.
 - Recently Opened in the sidebar is called Recent again.
+- A link to install a noodlet you already have, such as one you published, offers to open it instead of installing a second copy.
 
 ### Fixed
 
