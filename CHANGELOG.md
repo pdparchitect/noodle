@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- A notification when your Mac has less than 15 GB free, before macOS starts closing Noodle and other apps to make room. It comes once, and again only after the disk has recovered to 20 GB.
+
 ### Changed
 
 - When your Hub or your plan there leaves out computers, Noodle no longer lists that Hub’s computers or offers to make one. When it leaves out noodlets, a Hub bot’s noodlet is no longer offered to open, on this Mac or on the Hub.
