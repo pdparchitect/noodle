@@ -24,6 +24,7 @@
 
 ### Fixed
 
+- Scrolling the library is smooth when noodlets have pictures of their windows. It used to stop briefly at each new row.
 - Settings no longer freezes when you open it, change tabs or have noodlets running. With many noodlets it could stop for seconds at a time.
 
 ## [0.36.1] - 2026-12-29

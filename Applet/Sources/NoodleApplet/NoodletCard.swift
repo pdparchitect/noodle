@@ -22,12 +22,17 @@ struct NoodletCard: View {
   /// Only where a list of hidden noodlets can bring one back.
   var hides = true
 
+  @State private var picture: CGImage?
+  @State private var unreadable = false
+
   private func icon(_ size: CGFloat) -> some View {
     Image(nsImage: library.icon(of: entry) ?? NSImage()).resizable().frame(width: size, height: size).accessibilityHidden(true)
   }
 
   var body: some View {
-    let thumbnail = library.thumbnail(of: entry)
+    let wanted = CardPicture(library.thumbnail(of: entry))
+    // The last one stays until a new one is read.
+    let image = wanted.flatMap { $0.ready ?? picture }
     let running = runtime.isRunning(entry.id)
     return VStack(alignment: .leading, spacing: 0) {
       Button {
@@ -39,9 +44,9 @@ struct NoodletCard: View {
               Color(red: 0.2, green: 0.3, blue: 0.28),
               Color(red: 0.53, green: 0.61, blue: 0.39),
             ], startPoint: .topLeading, endPoint: .bottomTrailing)
-          if let image = NSImage(contentsOf: thumbnail) {
-            NoodletThumbnail(image: image)
-          } else {
+          if let image {
+            NoodletThumbnail(image: Image(decorative: image, scale: 1)).transition(.opacity)
+          } else if wanted == nil || unreadable {
             icon(72).shadow(color: .black.opacity(0.25), radius: 8, y: 3)
           }
           VStack {
@@ -84,6 +89,14 @@ struct NoodletCard: View {
     ).clipShape(RoundedRectangle(cornerRadius: 14)).overlay(
       RoundedRectangle(cornerRadius: 14).stroke(.primary.opacity(0.06))
     )
+    .task(id: wanted) {
+      unreadable = false
+      guard let wanted, wanted.ready == nil else { return }
+      let read = await wanted.load()
+      guard !Task.isCancelled else { return }
+      unreadable = read == nil
+      withAnimation(.easeOut(duration: 0.15)) { picture = read }
+    }
     .contextMenu {
       Button("Open") { runtime.open(entry.package) }
       if running {
@@ -110,6 +123,53 @@ struct NoodletCard: View {
       }
       if let trash { Button("Move to Trash") { trash(entry) }.disabled(running) }
     }
+  }
+}
+
+/// A picture on disk as a card shows it: read off the main thread at the size of a card, decoded, and kept in memory,
+/// so that scrolling never waits for it.
+struct CardPicture: Equatable, Sendable {
+  private let file: URL
+  private let modified: Date
+
+  /// Nil when there is no picture.
+  init?(_ file: URL) {
+    guard let modified = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date else { return nil }
+    self.file = file
+    self.modified = modified
+  }
+
+  /// The largest card, in pixels on a Retina display.
+  private static let card = CGSize(width: 800, height: 320)
+  private static let kept: NSCache<NSString, CGImage> = {
+    let kept = NSCache<NSString, CGImage>()
+    kept.totalCostLimit = 256 << 20
+    return kept
+  }()
+  private var key: NSString { "\(file.path) \(modified.timeIntervalSince1970)" as NSString }
+
+  var ready: CGImage? { Self.kept.object(forKey: key) }
+
+  func load() async -> CGImage? {
+    if let ready { return ready }
+    let file = file
+    let reading = Task.detached(priority: .userInitiated) { Task.isCancelled ? nil : Self.read(file) }
+    guard let image = await withTaskCancellationHandler(operation: { await reading.value }, onCancel: { reading.cancel() }) else { return nil }
+    Self.kept.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
+    return image
+  }
+
+  private static func read(_ file: URL) -> CGImage? {
+    guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+      let width = properties[kCGImagePropertyPixelWidth] as? Double, let height = properties[kCGImagePropertyPixelHeight] as? Double,
+      width > 0, height > 0
+    else { return nil }
+    let scale = min(1, max(card.width / width, card.height / height))
+    return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+      kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceShouldCacheImmediately: true,
+      kCGImageSourceThumbnailMaxPixelSize: (max(width, height) * scale).rounded(),
+    ] as CFDictionary)
   }
 }
 
@@ -185,10 +245,10 @@ struct NoodletPublishMenu: View {
 /// tile, so it rides in an overlay: the card takes its width from the grid's column, not from
 /// the preview, and never spills over the card beside it.
 struct NoodletThumbnail: View {
-  let image: NSImage
+  let image: Image
   var body: some View {
     Color.clear.frame(height: 160).overlay {
-      Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+      image.resizable().aspectRatio(contentMode: .fill)
     }.clipped()
   }
 }
