@@ -58,6 +58,30 @@ final class GitHubInstallTests: XCTestCase {
         XCTAssertEqual(Set(try setup.library.entries.map { try setup.library.linkID(for: $0.package) }).count, 2)
     }
 
+    /// The picture Applet published it with shows in the library before the noodlet has run, and is no file of its own.
+    @MainActor func testItComesWithThePictureItWasPublishedWith() async throws {
+        let setup = try Setup()
+        defer { setup.remove() }
+        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 6, pixelsHigh: 4, bitsPerSample: 8, samplesPerPixel: 4,
+                                      hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:])), own = png + Data([0])
+        func installed(_ files: [String: Data]) async throws -> (LibraryEntry, Data?) {
+            let installer = NoodletInstaller(library: setup.library, fetch: StandInGitHub(try htmlNoodlet("Path").merging(files) { $1 }).fetch)
+            installer.ask(GitHubNoodlet(owner: "a", repository: "b", folder: nil))
+            await installer.loading?.value
+            let package = try await installer.install()
+            let entry = try XCTUnwrap(setup.library.entries.first { $0.id == package?.key })
+            return (entry, try? Data(contentsOf: setup.library.thumbnail(of: entry)))
+        }
+        let (entry, picture) = try await installed([".github/preview.png": png])
+        XCTAssertEqual(picture, png)
+        XCTAssertEqual(try entry.package.names(), ["index.html", "noodlet.json"])
+        let both = try await installed([".github/preview.png": png, "preview.png": own]).1
+        XCTAssertEqual(both, own, "Its own goes first")
+        let broken = try await installed([".github/preview.png": Data("version https://git-lfs.github.com/spec/v1".utf8)]).1
+        XCTAssertNil(broken, "Installed all the same")
+    }
+
     /// A noodlet deleted in the Finder leaves what it was allowed behind for a while; one installed at its place gets none of it.
     @MainActor func testAnInstalledNoodletInheritsNoPermissions() async throws {
         let setup = try Setup()

@@ -542,7 +542,7 @@ struct HubPerson: Hashable, Identifiable, Decodable {
   }
   /// Moves a noodlet from outside into Applet's own folder, beside any other of its name, with nothing saved or
   /// allowed yet: one deleted from the same place before may have left either behind.
-  func add(_ package: NoodletPackage) async throws -> NoodletPackage {
+  func add(_ package: NoodletPackage, picture: Data? = nil) async throws -> NoodletPackage {
     var name = String(package.manifest.title.map { "/:".contains($0) || $0.isNewline ? "-" : $0 }.prefix(60))
       .trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters))
     if name.hasPrefix(".") { name = "-" + name.dropFirst() }
@@ -556,6 +556,12 @@ struct HubPerson: Hashable, Identifiable, Decodable {
     let added = try NoodletPackage(url: place)
     try? links?.forget(added.url)
     await forgetData(of: added, secrets: secrets)
+    if let picture {
+      let thumbnail = root.appendingPathComponent("Thumbnails/\(added.key).png")
+      try? FileManager.default.createDirectory(at: thumbnail.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try? picture.write(to: thumbnail, options: .atomic)
+      try? PreviewCache.save(picture, for: added.url)
+    }
     scan()
     return added
   }

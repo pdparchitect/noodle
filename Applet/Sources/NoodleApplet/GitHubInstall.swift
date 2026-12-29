@@ -25,6 +25,8 @@ struct GitHubNoodlet: Equatable, Sendable {
     let package: NoodletPackage
     let commit: String
     let date: Date?
+    /// The one Applet published it with, for a noodlet without a picture of its own.
+    let picture: Data?
   }
 
   init(owner: String, repository: String, folder: String?) {
@@ -135,8 +137,15 @@ struct GitHubNoodlet: Equatable, Sendable {
       }
     }
     try record(head.sha, content: (try? NoodletPackage(url: url)).flatMap { try? PublishedFile.digest(PublishedFile.all(in: $0)) }, in: url)
+    // Nice to have: it installs as well without.
+    var picture: Data?
+    if !files.contains(where: { $0.name == "preview.png" }),
+       let item = tree.tree.first(where: { $0.path == prefix + NoodletPublisher.pictureName }), item.size ?? .max <= 20 * 1_048_576,
+       let data = try? await Self.get(raw.appendingPathComponent(item.path), fetch), NSBitmapImageRep(data: data) != nil {
+      picture = data
+    }
     return Download(package: try NoodletPackage(url: url), commit: head.sha,
-                    date: head.commit.committer?.date.flatMap { try? Date($0, strategy: .iso8601) })
+                    date: head.commit.committer?.date.flatMap { try? Date($0, strategy: .iso8601) }, picture: picture)
   }
 
   /// The page others install it from.
@@ -236,7 +245,7 @@ struct GitHubNoodlet: Equatable, Sendable {
   @discardableResult func install() async throws -> NoodletPackage? {
     guard case .ready(let download) = state, source != nil else { return nil }
     let apps = addsApp ? apps : nil
-    let package = try await library.add(download.package)
+    let package = try await library.add(download.package, picture: download.picture)
     cancel()
     guard let apps, let entry = library.entries.first(where: { $0.id == package.key }) else { return package }
     do {
@@ -281,8 +290,8 @@ struct NoodletInstallSheet: View {
       ZStack {
         LinearGradient(colors: [Color(red: 0.2, green: 0.3, blue: 0.28), Color(red: 0.53, green: 0.61, blue: 0.39)],
                        startPoint: .topLeading, endPoint: .bottomTrailing)
-        if let package = download?.package,
-           let picture = (try? NoodletPath.child("preview.png", in: package.url)).flatMap(NSImage.init(contentsOf:)) {
+        if let download, let picture = download.picture.flatMap(NSImage.init(data:))
+            ?? (try? NoodletPath.child("preview.png", in: download.package.url)).flatMap(NSImage.init(contentsOf:)) {
           Color.clear.overlay { Image(nsImage: picture).resizable().aspectRatio(contentMode: .fill) }
         } else if let package = download?.package {
           NoodletIcon(package.manifest, package: package.url, size: 88).shadow(color: .black.opacity(0.25), radius: 8, y: 3)

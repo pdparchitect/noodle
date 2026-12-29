@@ -60,8 +60,9 @@ to the README with your own names. Leave out `/FOLDER` when it is at the top:
 [![Install in Noodle Applet](https://get.usenoodle.app/button.svg)](https://get.usenoodle.app/github/OWNER/REPO/FOLDER)
 ```
 
-Include a picture named `preview.png` to show on the page and wherever the link is shared. A short
-video at `.github/preview.mp4`, up to 5 MB, plays on the page in its place. With
+Include a picture named `preview.png` to show on the page and wherever the link is shared, or put it at
+`.github/preview.png` to keep it out of the noodlet's own files. A short video at `.github/preview.mp4`,
+up to 5 MB, plays on the page in its place. With
 `"web": true` in its `noodlet.json`, people can try it on the page before they install it: use this only for
 a noodlet that needs nothing but its own files and an ordinary browser. A noodlet can
 have up to 2,000 files and 200 MB. Files kept in Git LFS can't be installed.

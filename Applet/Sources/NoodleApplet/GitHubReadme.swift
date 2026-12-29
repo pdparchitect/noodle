@@ -54,7 +54,7 @@ import SwiftUI
     let image = picture.flatMap(NSImage.init(data:)), bar = manifest.window?.titlebar
     let drawnFrom = [NoodletIcon.fingerprint(manifest, package: package.url), bar.map { "\($0)" } ?? ""]
     let iconMark = String(NoodletPackage.digest(Data(drawnFrom.joined(separator: "\n").utf8)).prefix(12))
-    let pictureMark = image == nil ? nil : picture.map { String(NoodletPackage.digest($0).prefix(12)) }
+    let pictureMark = image == nil ? nil : picture.map(Self.mark)
     let cardMark = pictureMark.map { String(NoodletPackage.digest(Data([iconMark, $0, package.manifest.title].joined(separator: "\n").utf8)).prefix(12)) }
     now = Drawn(icon: iconMark, picture: pictureMark, card: cardMark, words: written)
     let icon = NoodletIcon.image(manifest, package: package.url).map { NSImage(cgImage: $0, size: NSSize(width: 256, height: 256)) }
@@ -65,6 +65,10 @@ import SwiftUI
 
   /// Whether its picture is one the repo doesn't show yet.
   var hasNewPicture: Bool { now.picture != nil && now.picture != there?.picture }
+
+  /// Whether the repo's page was made from `picture`.
+  func shows(_ picture: Data) -> Bool { there?.picture == Self.mark(picture) }
+  private static func mark(_ picture: Data) -> String { String(NoodletPackage.digest(picture).prefix(12)) }
 
   /// Without `picture` the repo's own one stays, if it has one.
   private func drawn(picture: Bool) -> Drawn {

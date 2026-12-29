@@ -511,11 +511,11 @@ export async function handleGet(request: Request, fetcher: Fetch = (url, init) =
     return part(request, `${base}/${path(name)}`, name, `${url.origin}/play${place}/-/`, url.origin, fetcher)
   }
   if (view === 'video') return await hasClip(recording, fetcher) ? file(request, recording, 'video/mp4', {}, fetcher) : missing()
-  // Applet publishes what it draws under .github: an icon, for a noodlet without one of its own, and its link's card.
+  // Applet publishes what it draws under .github: an icon and a picture, for a noodlet without its own, and its link's card.
   const filmed = hasClip(recording, fetcher)
-  const [own, published, preview, card] = await Promise.all(['icon.png', '.github/icon.png', 'preview.png', '.github/card.png'].map(async (name) =>
+  const [own, published, picture, taken, card] = await Promise.all(['icon.png', '.github/icon.png', 'preview.png', '.github/preview.png', '.github/card.png'].map(async (name) =>
     await exists(`${base}/${name}`, fetcher) ? `${base}/${name}` : undefined))
-  const icon = own ?? published, clip = await filmed ? `/video${place}` : undefined, address = url.origin + place
+  const icon = own ?? published, preview = picture ?? taken, clip = await filmed ? `/video${place}` : undefined, address = url.origin + place
   if (view === 'player') {
     if (!clip) return missing()
     return answer(method, 200, player(noodlet, about, icon, preview, clip, address), 'public, max-age=300', undefined, PLAYER_STYLE, X)

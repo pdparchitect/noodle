@@ -91,7 +91,7 @@ import XCTest
         await publish(picture: true)
         guard case .published(let target) = publisher.state else { return XCTFail("\(publisher.state) \(publisher.problem ?? "")") }
         XCTAssertEqual(target.name, "mossy-games/mossy-path")
-        XCTAssertEqual(Set(github.files.keys), [".github/banner.png", ".github/card.png", ".github/icon.png", "README.md", "art/moss.svg", "index.html", "noodlet.json", "preview.png"])
+        XCTAssertEqual(Set(github.files.keys), [".github/banner.png", ".github/card.png", ".github/icon.png", ".github/preview.png", "README.md", "art/moss.svg", "index.html", "noodlet.json"])
         XCTAssertEqual(github.messages, ["Initial commit", "Publish Mossy *Path*"])
         XCTAssertEqual(github.homepage, "https://get.usenoodle.app/github/mossy-games/mossy-path")
         XCTAssertEqual(github.topics, ["noodle", "noodlet", "noodle-applet", "macos"])
@@ -350,7 +350,7 @@ import XCTest
         try window(.systemTeal)
         _ = try await review()
         await publish(picture: true)
-        let banner = try XCTUnwrap(github.files[".github/banner.png"]), preview = github.files["preview.png"]
+        let banner = try XCTUnwrap(github.files[".github/banner.png"]), preview = github.files[".github/preview.png"]
         let same = try await review()
         XCTAssertNil(same.picture, "Already there")
         XCTAssertTrue(same.changes.isEmpty, "\(same.changes)")
@@ -359,12 +359,56 @@ import XCTest
         XCTAssertEqual(review.picture, next)
         await publish(picture: false)
         XCTAssertEqual(github.files[".github/banner.png"], banner)
-        XCTAssertEqual(github.files["preview.png"], preview)
+        XCTAssertEqual(github.files[".github/preview.png"], preview)
         XCTAssertTrue(readme.contains(".github/banner.png"), "The one before stays")
         _ = try await self.review()
         await publish(picture: true)
         XCTAssertNotEqual(github.files[".github/banner.png"], banner)
-        XCTAssertEqual(github.files["preview.png"], next)
+        XCTAssertEqual(github.files[".github/preview.png"], next)
+    }
+
+    /// Applet used to put it among the noodlet's own files.
+    func testThePictureAppletPutBesideItsFilesMoves() async throws {
+        let window = try window(.systemTeal)
+        _ = try await review()
+        await publish(picture: true)
+        func before() {
+            github.files[".github/preview.png"] = nil
+            github.files["preview.png"] = window
+            github.advance()
+        }
+        before()
+        let review = try await review()
+        XCTAssertNil(review.picture, "It is no new one")
+        XCTAssertEqual(review.changes.map(\.file), ["preview.png", ".github/preview.png"])
+        XCTAssertEqual(review.changes.map(\.kind), [.removed, .added])
+        await publish()
+        XCTAssertEqual(github.files[".github/preview.png"], window)
+        XCTAssertNil(github.files["preview.png"])
+        // One the person keeps back leaves the one before, moved.
+        before()
+        try self.window(.systemPink)
+        _ = try await self.review()
+        await publish(picture: false)
+        XCTAssertEqual(github.files[".github/preview.png"], window)
+        XCTAssertNil(github.files["preview.png"])
+        // Another picture there is the person's.
+        github.files["preview.png"] = Data("mine".utf8)
+        github.advance()
+        _ = try await self.review()
+        await publish(picture: true)
+        XCTAssertEqual(github.files["preview.png"], Data("mine".utf8))
+    }
+
+    func testAPictureOfItsOwnStaysAmongItsFiles() async throws {
+        let own = try window(.systemTeal)
+        try own.write(to: package.url.appendingPathComponent("preview.png"))
+        _ = try await review()
+        await publish(picture: true)
+        XCTAssertEqual(github.files["preview.png"], own)
+        XCTAssertNil(github.files[".github/preview.png"])
+        let same = try await review()
+        XCTAssertTrue(same.changes.isEmpty, "\(same.changes)")
     }
 
     func testItsLinkHasACardThatKeepsUp() async throws {
@@ -582,7 +626,7 @@ private final class StandInRepo: @unchecked Sendable {
         case ("POST", "/git/trees"):
             guard body["base_tree"] as? String == "tree" + head else { return ([:], 422) }
             var next = files
-            for item in body["tree"] as! [[String: Any]] { next[item["path"] as! String] = (item["sha"] as? String).flatMap { stored[$0] } }
+            for item in body["tree"] as! [[String: Any]] { next[item["path"] as! String] = (item["sha"] as? String).flatMap { sha in stored[sha] ?? files.values.first { PublishedFile(name: "", data: $0).sha == sha } } }
             let sha = "made\(trees.count)"; trees[sha] = next
             return (["sha": sha], 201)
         case ("POST", "/git/commits"):

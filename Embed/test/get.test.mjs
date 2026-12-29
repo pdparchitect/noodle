@@ -70,6 +70,13 @@ test('shares the card Applet drew, and shows the picture itself on the page', as
   assert.ok(body.includes(`<img class="shot" src="${RAW}a/b/HEAD/preview.png" alt="">`))
 })
 
+test('uses its own picture, else the one Applet published', async () => {
+  const pictures = async (...names) => (await get('/github/a/b', Object.fromEntries([['a/b/HEAD/noodlet.json', manifest()], ...names.map((name) => [`a/b/HEAD/${name}`, 'png'])]))).body
+  assert.ok((await pictures('preview.png', '.github/preview.png')).includes(`<img class="shot" src="${RAW}a/b/HEAD/preview.png" alt="">`))
+  assert.ok((await pictures('.github/preview.png')).includes(`<img class="shot" src="${RAW}a/b/HEAD/.github/preview.png" alt="">`))
+  assert.ok(!(await pictures()).includes('preview.png'))
+})
+
 test('uses its own icon, else the one Applet published', async () => {
   const icons = async (...names) => (await get('/github/a/b', Object.fromEntries([['a/b/HEAD/noodlet.json', manifest()], ...names.map((name) => [`a/b/HEAD/${name}`, 'png'])]))).body
   assert.ok((await icons('icon.png', '.github/icon.png')).includes(`src="${RAW}a/b/HEAD/icon.png"`))

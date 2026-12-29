@@ -104,6 +104,8 @@ struct PublishedFile: Sendable {
     let original: GitHubNoodlet?
     /// Its window as the library shows it, for a noodlet without a picture of its own, when the repo hasn't got it yet.
     let picture: Data?
+    /// The blob of a picture Applet put among the noodlet's own files, which goes where its others are.
+    let misplaced: String?
     /// Its short video, when the repo hasn't got it yet.
     let clip: Data?
     /// The page the repo shows; nil when it is all the person's own.
@@ -113,6 +115,8 @@ struct PublishedFile: Sendable {
   private struct Head { let branch: String, commit: String, tree: String, files: [String: String], clip: String? }
   /// Where the install page looks for the video. Hidden, so no one installs it.
   private static let clipName = ".github/preview.mp4"
+  /// Where Applet puts its picture, beside that. A noodlet's own `preview.png` is one of its files.
+  static let pictureName = ".github/preview.png"
 
   /// What is being published; nil when nothing is.
   @Published private(set) var entry: LibraryEntry?
@@ -229,7 +233,7 @@ struct PublishedFile: Sendable {
         if post {
           let manifest = entry.package.manifest
           // When only its page on GitHub changed there is no new version to speak of.
-          let onlyPage = note.isEmpty && review.changes.allSatisfy { [NoodletReadme.name, Self.clipName].contains($0.file) }
+          let onlyPage = note.isEmpty && review.changes.allSatisfy { [NoodletReadme.name, Self.clipName, Self.pictureName, "preview.png"].contains($0.file) }
           let isNew = review.isNew ? true : onlyPage ? nil : false
           open(NoodletPost(title: manifest.title, about: isNew == false ? note : manifest.summary ?? "", isNew: isNew,
                            original: review.original?.name, link: target.installPage).page)
@@ -268,7 +272,7 @@ struct PublishedFile: Sendable {
       let readme = NoodletReadme(package, own: words, there: nil, picture: shown, original: original)
       let place = GitHubNoodlet(owner: github.login ?? "", repository: Self.suggestedName(package.manifest.title), folder: nil)
       return Review(target: nil, isNew: true, head: nil, files: files, changes: Self.changes(Self.going(files, readme, to: place, picture: true), [:]) + Self.change(film, there: nil),
-                    movedOn: false, original: original, picture: ownPicture ? nil : picture, clip: film, readme: readme)
+                    movedOn: false, original: original, picture: ownPicture ? nil : picture, misplaced: nil, clip: film, readme: readme)
     }
     let isNew = Self.isNew(head.files), original = isNew ? started : nil
     let there = isNew ? nil : try await text(head.files[NoodletReadme.name], of: target)
@@ -276,15 +280,20 @@ struct PublishedFile: Sendable {
     // Without Applet's marks the page there is the person's, unless the noodlet has a whole one of its own.
     let theirs = readme == nil && there != nil && words?.contains("https://get.usenoodle.app/") != true
     let changes = Self.changes(Self.going(files, readme, to: target, picture: true, without: theirs), head.files), digest = PublishedFile.digest(files)
+    var misplaced: String?, moved: [Change] = []
+    if !ownPicture, let readme, let sha = head.files["preview.png"], let data = try await blob(sha, of: target), readme.shows(data) {
+      misplaced = sha
+      moved = [Change(file: "preview.png", kind: .removed, size: 0, keyLine: nil), Change(file: Self.pictureName, kind: .added, size: data.count, keyLine: nil)]
+    }
     if changes.isEmpty, head.commit != source.commit || digest != source.content || source.page != NoodletReadme.format {
       // It matches after all, as when the same change was made on another Mac.
       try target.record(head.commit, content: digest, in: package.url)
       await findChanges()
     }
     let filmed = Self.change(film, there: head.clip)
-    return Review(target: target, isNew: isNew, head: head.commit, files: files, changes: changes + filmed,
+    return Review(target: target, isNew: isNew, head: head.commit, files: files, changes: changes + moved + filmed,
                   movedOn: head.commit != source.commit, original: original,
-                  picture: !ownPicture && (readme?.hasNewPicture ?? isNew) ? picture : nil, clip: filmed.isEmpty ? nil : film, readme: readme)
+                  picture: !ownPicture && (readme?.hasNewPicture ?? isNew) ? picture : nil, misplaced: misplaced, clip: filmed.isEmpty ? nil : film, readme: readme)
   }
 
   /// Its video as one of the changes, when it has one the repo hasn't.
@@ -302,11 +311,14 @@ struct PublishedFile: Sendable {
 
   /// A text file as the repo has it.
   private func text(_ sha: String?, of target: GitHubNoodlet) async throws -> String? {
+    try await blob(sha, of: target).map { String(decoding: $0, as: UTF8.self) }
+  }
+  private func blob(_ sha: String?, of target: GitHubNoodlet) async throws -> Data? {
     guard let sha else { return nil }
     let (blob, status) = try await github.call("GET", "/repos/\(target.owner)/\(target.repository)/git/blobs/" + sha)
     try Self.accept(status)
     guard let data = (blob["content"] as? String).flatMap({ Data(base64Encoded: $0, options: .ignoreUnknownCharacters) }) else { throw Self.unclear }
-    return String(decoding: data, as: UTF8.self)
+    return data
   }
 
   /// A repo Applet has made but not yet filled holds only the README GitHub starts it with.
@@ -314,7 +326,7 @@ struct PublishedFile: Sendable {
 
   private static func changes(_ files: [PublishedFile], _ there: [String: String]) -> [Change] {
     let names = Set(files.map(\.name))
-    // What people keep beside a noodlet's own files stays, as does the picture Applet put there.
+    // What people keep beside a noodlet's own files stays, a picture for its page among it.
     let kept = ["readme", "license", "licence", "copying", "notice", "changelog", "contributing", "preview.png"]
     let removed = there.keys.filter { name in !names.contains(name) && !kept.contains { name.lowercased().hasPrefix($0) } }
     return files.filter { there[$0.name] != $0.sha }
@@ -410,7 +422,12 @@ struct PublishedFile: Sendable {
       }
       state = .publishing(Double(index + 1) / Double(changes.count + 1))
     }
-    if picture, let image = review.picture { try await add("preview.png", image) }
+    if review.misplaced != nil { items.append(["path": prefix + "preview.png", "mode": "100644", "type": "blob", "sha": NSNull()]) }
+    if picture, let image = review.picture {
+      try await add(Self.pictureName, image)
+    } else if let sha = review.misplaced {
+      items.append(["path": prefix + Self.pictureName, "mode": "100644", "type": "blob", "sha": sha])
+    }
     if clip, let film = review.clip { try await add(Self.clipName, film) }
     guard !items.isEmpty else { return target }
     let (tree, made) = try await github.call("POST", repo + "/git/trees", ["base_tree": head.tree, "tree": items])
