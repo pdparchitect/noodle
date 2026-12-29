@@ -97,6 +97,23 @@ import XCTest
         XCTAssertNil(cleared?.first?.owner)
     }
 
+    /// A Desktop has its screen whether or not it runs, so its panel says Desktop as it starts.
+    func testAStoppedDesktopIsListedWithItsScreen() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try ComputerStore(root: root)
+        let provider = try ComputerProvider(store: store, socket: root.appendingPathComponent("computer.sock"), listens: false)
+        for (name, image) in [("Desktop", Computer.desktopImage), ("Shell", Computer.shellImage)] {
+            var computer = Computer(name: name, kind: .container)
+            computer.imageReference = image
+            store.sessions.append(ComputerSession(computer))
+        }
+        // Windows cannot be watched from another device yet.
+        store.sessions += [ComputerSession(Computer(name: "Mac", kind: .localMac)), ComputerSession(Computer(name: "Windows", kind: .windows))]
+        let listed = try await provider.handle(ComputerRequest(.list), peer: ComputerBuildIdentity.current.hubID).computers ?? []
+        XCTAssertEqual(listed.filter { $0.hasWebDisplay == true }.map(\.name).sorted(), ["Desktop", "Mac"])
+    }
+
     /// Records saved before computers kept their owner still load, with none.
     func testRecordsFromBeforeOwnersLoad() throws {
         var record = try JSONSerialization.jsonObject(with: JSONEncoder().encode(Computer(name: "Old", kind: .container))) as! [String: Any]

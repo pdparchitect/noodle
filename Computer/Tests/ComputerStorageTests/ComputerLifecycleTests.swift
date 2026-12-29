@@ -412,12 +412,12 @@ final class ContainerEndTests: XCTestCase {
         super.tearDown()
     }
 
-    private func make(_ runtime: StandInRuntime) throws -> (store: ComputerStore, provider: ComputerProvider, session: ComputerSession) {
+    private func make(_ runtime: StandInRuntime, template: ComputerTemplate = .shell) throws -> (store: ComputerStore, provider: ComputerProvider, session: ComputerSession) {
         root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let store = try ComputerStore(root: root)
         store.makeRuntime = { _, _ in runtime }
         store.guestShutdownWait = { _ in }
-        let session = ComputerSession(ComputerTemplate.shell.makeComputer(name: "Stand-in"))
+        let session = ComputerSession(template.makeComputer(name: "Stand-in"))
         store.sessions = [session]
         self.store = store
         let provider = try ComputerProvider(store: store, socket: root.appendingPathComponent("p.sock"), listens: false)
@@ -429,11 +429,25 @@ final class ContainerEndTests: XCTestCase {
         return try XCTUnwrap(reply.terminalID)
     }
 
+    /// A computer without a screen is not shown live, nor started for it: people open a terminal of their own.
+    func testAComputerWithoutAScreenHasNothingToWatch() async throws {
+        let (_, provider, session) = try make(StandInRuntime())
+        var fds: [Int32] = [0, 0]
+        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds), 0)
+        let socket = SurfaceSocket(fd: fds[0])
+        defer { socket.close(); _ = Darwin.close(fds[1]) }
+        do {
+            _ = try await provider.handle(.init(.surfaceStream, computerID: session.id), peer: peer, surface: socket)
+            XCTFail("It was shown live")
+        } catch { XCTAssertEqual(error.localizedDescription, "This computer has no screen to watch.") }
+        XCTAssertEqual(session.phase, .stopped)
+    }
+
     /// A live view goes with the run it showed, as soon as that ends and without a request to notice it. One kept showed
     /// the stopped run's screen when the computer started again, and held bots off.
     func testALiveViewEndsWithTheRunItShowed() async throws {
         let runtime = StandInRuntime()
-        let (store, provider, session) = try make(runtime)
+        let (store, provider, session) = try make(runtime, template: .desktop)
         var viewers: [Int32] = []
         defer { viewers.forEach { _ = Darwin.close($0) } }
         func watch(showing shown: XCTestExpectation) async throws -> SurfaceSocket {

@@ -4,19 +4,27 @@
 import Foundation
 import Observation
 
-/// What a computer's panel shows, one at a time.
+/// What a computer's panel shows, one at a time, in the order Noodle Computer's own window has them. The first opens.
 public enum HubComputerPart: CaseIterable, Sendable {
-    case live, files, terminal
+    case live, terminal, files
 
-    /// What can be shown of a computer: live from a `card` a bot shared, or from the person's own list when it has a desktop
-    /// and the Hub opens it without a card; its files and a terminal only when it is the person's (`kept`), since a shared
-    /// bot's card may show someone else's.
+    public var title: String {
+        switch self {
+        case .live: "Desktop"
+        case .files: "Files"
+        case .terminal: "Terminal"
+        }
+    }
+
+    /// What can be shown of a computer: its desktop live, from a `card` a bot shared or from the person's own list when the
+    /// Hub opens it without a card; a terminal and its files only when it is the person's (`kept`), since a shared bot's card
+    /// may show someone else's. That one is always live, as nothing here says whether it has a screen.
     public static func offered(card: Bool, kept: LinkComputer?, status: LinkStatus?) -> [Self] {
         var parts: [Self] = []
-        if card || (kept.map { $0.hasDesktop != false } == true && status?.opensComputerSurfaces == true) { parts.append(.live) }
+        if kept?.hasDesktop != false, card || (kept != nil && status?.opensComputerSurfaces == true) { parts.append(.live) }
         guard kept != nil else { return parts }
-        if status?.browsesComputerFiles == true { parts.append(.files) }
         if status?.opensComputerTerminals == true { parts.append(.terminal) }
+        if status?.browsesComputerFiles == true { parts.append(.files) }
         return parts
     }
 }

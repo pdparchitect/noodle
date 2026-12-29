@@ -159,7 +159,7 @@ public struct ComputerToolProvider: ToolProvider {
         }
         let response = try await perform(request, authorize: authorize)
         // Without the codes a terminal draws with, as the window titles Windows' console sends.
-        let text = TerminalSurface.plainText(response.data ?? Data())
+        let text = TerminalText.plainText(response.data ?? Data())
         let view = response.view ?? request.view ?? (request.terminalID != nil ? "terminal" : (computer.hasWebDisplay == true ? "web" : "terminal"))
         guard view != "web" || computer.hasWebDisplay == true else { throw ComputerBridgeError("This computer has no web display.") }
         let terminal = view == "terminal" ? (response.terminalID ?? request.terminalID) : nil

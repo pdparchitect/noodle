@@ -230,6 +230,7 @@ public enum ComputerExternalPeer {
             await terminals.revoke(owner: owner, on: session.id)
             return .init()
         }
+        if request.operation == .surfaceStream, !session.computer.hasScreen { throw ComputerPresentation.noScreen }
         // A person opening a stopped computer wakes it, as a bot starting it does.
         if request.operation == .start || request.operation == .terminalStream || (request.operation == .surfaceStream && service.liveView) {
             if session.phase.canStart { await store.start(session) }
@@ -247,7 +248,7 @@ public enum ComputerExternalPeer {
         if request.operation == .surfaceStream {
             guard service.liveView else { throw ComputerBridgeError("Unsupported computer operation.") }
             guard let socket else { throw ComputerBridgeError("A live view needs a connection of its own.") }
-            try await surface(request, session: session, runtime: runtime, owner: owner, socket: socket)
+            try surface(session, runtime: runtime, socket: socket)
             return .init()
         }
         // A person's own shell from Noodle Hub, as ncomputerd opens one.
@@ -383,31 +384,14 @@ public enum ComputerExternalPeer {
         await terminals.sweep(at: now(), watched: { self.isWatched($0) })
     }
 
-    /// A person watching a running computer: its screen if it has one, else the terminal the card shows.
-    private func surface(_ request: ComputerRequest, session: ComputerSession, runtime: any ComputerRuntime, owner: String,
-                         socket: SurfaceSocket) async throws {
-        if let screen = runtime.liveScreen(in: session) {
-            let stream = streamer(screen.key, session: session, runtime: runtime, capture: screen.capture, apply: screen.apply)
-            stream.fitChanged = { [weak stream] pixels in if let stream { screen.shown(stream, pixels) } }
-            stream.attach(socket)
-            return
+    /// A person watching a running computer's screen.
+    private func surface(_ session: ComputerSession, runtime: any ComputerRuntime, socket: SurfaceSocket) throws {
+        guard let screen = runtime.liveScreen(in: session) else {
+            throw ComputerBridgeError("The desktop is still starting. Try again in a minute.")
         }
-        // The terminal the card showed, else another of the bot's, else a new one: a terminal does
-        // not outlive a restart.
-        let open = terminals.open(of: owner, on: session.id)
-        let id: UUID
-        if let shown = request.terminalID, open[shown] != nil { id = shown }
-        else if let other = open.max(by: { $0.value.touched < $1.value.touched })?.key { id = other }
-        else { id = try await openTerminal(on: session, runtime: runtime, owner: owner, person: request.agentID == nil) }
-        guard let terminal = terminals.terminal(id) else { throw ComputerBridgeError("The terminal is closed.") }
-        streamer("terminal:\(id)", session: session, runtime: runtime, capture: { [weak terminal] in
-            guard let shell = terminal?.shell else { return nil }
-            return TerminalSurface.picture((try? await shell.recent(16_000))?.data ?? Data())
-        }, apply: { [weak terminal] input in
-            guard let terminal, !terminal.shell.exited, let bytes = TerminalSurface.bytes(for: input) else { return }
-            terminal.touched = Date()
-            try await terminal.shell.write(bytes)
-        }).attach(socket)
+        let stream = streamer(screen.key, session: session, runtime: runtime, capture: screen.capture, apply: screen.apply)
+        stream.fitChanged = { [weak stream] pixels in if let stream { screen.shown(stream, pixels) } }
+        stream.attach(socket)
     }
 
     private func streamer(_ key: String, session: ComputerSession, runtime: any ComputerRuntime,
@@ -440,7 +424,7 @@ public enum ComputerExternalPeer {
         return RemoteComputer(id: session.id, name: session.computer.name, description: session.computer.description, kind: session.computer.displayType,
             state: session.phase.label, symbol: appearance?.iconSymbol ?? session.computer.displaySymbol,
             colour: appearance?.iconColour ?? 0, icon: (icon?.count ?? 0) <= 65_536 ? icon : nil,
-            hasWebDisplay: session.display != nil || session.computer.kind.behavior.clientService?.desktop == true,
+            hasWebDisplay: session.computer.hasScreen && session.computer.kind.behavior.clientService?.liveView == true,
             owner: session.computer.hubOwner.map { ComputerOwner(id: $0.id, name: $0.name) })
     }
 }

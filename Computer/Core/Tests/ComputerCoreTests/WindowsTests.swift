@@ -31,6 +31,21 @@ final class WindowsTests: XCTestCase {
         XCTAssertThrowsError(try computer.validate())
     }
 
+    func testWhichComputersHaveAScreenToWatch() {
+        func has(_ kind: ComputerKind, image: String? = nil) -> Bool {
+            var computer = Computer(name: "Box", kind: kind)
+            if let image { computer.imageReference = image }
+            return computer.hasScreen
+        }
+        XCTAssertTrue(has(.container, image: Computer.desktopImage))
+        XCTAssertFalse(has(.container, image: Computer.shellImage))
+        XCTAssertTrue(has(.windows))
+        XCTAssertTrue(has(.macOS))
+        XCTAssertTrue(has(.localMac))
+        XCTAssertFalse(has(.linux))
+        XCTAssertFalse(has(.ssh))
+    }
+
     func testCatalogPicksProfessionalForTheProcessorInTheRequestedLanguage() throws {
         let xml = """
             <?xml version="1.0"?><MCT><Catalogs><Catalog><PublishedMedia><Files>

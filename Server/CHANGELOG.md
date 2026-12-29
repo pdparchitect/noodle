@@ -2,9 +2,14 @@
 
 ## [Unreleased]
 
+### Removed
+
+- The live picture of a bot’s terminal, for computers without a screen. Open a terminal on the computer instead.
+
 ### Fixed
 
 - A Windows or macOS computer's live view no longer stops loading for good after another computer starts while it is open. Its files and terminal kept working; only the picture stopped until the other computer was stopped.
+- Windows and macOS computers are offered with their screen, called Desktop in their panel rather than Live. Bots can share the screen in a conversation, and you can open it from your computers.
 
 ## [0.18.0] - 2026-12-28
 

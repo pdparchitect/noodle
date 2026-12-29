@@ -344,9 +344,10 @@ import SurfaceWire
             return .init()
         case .surfaceStream:
             guard let socket else { throw ComputerBridgeError("A live view needs a connection of its own.") }
+            guard computer.hasScreen else { throw ComputerPresentation.noScreen }
             // A person opening a stopped computer wakes it, as a bot starting it does.
             let run = try await start(computer)
-            try await surface(of: computer, run: run, owner: owner, request: request).attach(socket)
+            try await surface(of: computer, run: run).attach(socket)
             return .init()
         case .terminalStream:
             guard let socket else { throw ComputerBridgeError("A terminal needs a connection of its own.") }
@@ -721,9 +722,8 @@ import SurfaceWire
         return runs[id]!
     }
 
-    /// What a person watching a running computer sees: its screen if it has one, else the terminal its card shows,
-    /// another of the bot's, or a new one, as on the Mac. A terminal does not outlive a restart.
-    private func surface(of computer: Computer, run: any ComputerRun, owner: String, request: ComputerRequest) async throws -> SurfaceStreamer {
+    /// What a person watching a running computer sees: its screen, as on the Mac.
+    private func surface(of computer: Computer, run: any ComputerRun) async throws -> SurfaceStreamer {
         guard let openH264 else { throw ComputerBridgeError("This program shows no live views.") }
         try await openH264.ready()
         let id = computer.id
@@ -736,39 +736,8 @@ import SurfaceWire
                 SurfaceStreamer(capture: { try await screen.capture() }, apply: { try await screen.apply($0) })
             }
         }
-        if computer.hasDesktop {
-            guard let surface = run.surface else { throw ComputerBridgeError("The desktop is still starting. Try again in a minute.") }
-            return streamer("desktop:\(id)", computer: id) { SurfaceStreamer(surface: surface) }
-        }
-        let open = terminals.open(of: owner, on: id)
-        let shown: UUID
-        if let named = request.terminalID, open[named] != nil { shown = named }
-        else if let other = open.max(by: { $0.value.touched < $1.value.touched })?.key { shown = other }
-        else {
-            try terminals.checkRoom(on: id)
-            let shell = try await run.openShell()
-            guard runs[id] === run else {
-                await shell.close()
-                throw ComputerBridgeError("The computer stopped while opening its terminal.")
-            }
-            shown = terminals.add(shell, computer: id, owner: owner, person: request.agentID == nil, run: run, at: now())
-        }
-        let (_, terminal) = try terminals.owned(shown, by: owner, on: id, run: run)
-        return streamer("terminal:\(shown)", computer: id) {
-            let last = LastOutput()
-            return SurfaceStreamer(capture: { [weak terminal] in
-                guard let shell = terminal?.shell else { return nil }
-                let output = (try? await shell.recent(16_000))?.data ?? Data()
-                var frame = TerminalPicture.draw(output)
-                frame.changed = output != last.data
-                last.data = output
-                return frame
-            }, points: TerminalPicture.points, apply: { [weak terminal] input in
-                guard let terminal, !terminal.shell.exited, let bytes = TerminalSurface.bytes(for: input) else { return }
-                terminal.touched = Date()
-                try await terminal.shell.write(bytes)
-            })
-        }
+        guard let surface = run.surface else { throw ComputerBridgeError("The desktop is still starting. Try again in a minute.") }
+        return streamer("desktop:\(id)", computer: id) { SurfaceStreamer(surface: surface) }
     }
 
     /// Windows and macOS computers whose agent was sent a newer one since ncomputerd started.
@@ -831,7 +800,7 @@ import SurfaceWire
         return RemoteComputer(id: computer.id, name: computer.name, description: computer.description, kind: computer.displayType,
                               state: state(of: computer),
                               symbol: appearance?.iconSymbol ?? computer.displaySymbol, colour: appearance?.iconColour ?? 0,
-                              icon: (icon?.count ?? 0) <= 65_536 ? icon : nil, hasWebDisplay: computer.hasDesktop,
+                              icon: (icon?.count ?? 0) <= 65_536 ? icon : nil, hasWebDisplay: computer.hasScreen,
                               owner: computer.hubOwner.map { ComputerOwner(id: $0.id, name: $0.name) })
     }
 }
@@ -1059,9 +1028,4 @@ final class AgentRun: ComputerRun {
     }
 
     func close() { agent.disconnected("The computer stopped.") }
-}
-
-/// What a terminal's live view last drew, so an unchanged terminal is not drawn and sent again.
-private final class LastOutput {
-    var data: Data?
 }

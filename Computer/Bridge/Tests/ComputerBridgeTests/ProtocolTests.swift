@@ -300,23 +300,14 @@ final class ProtocolTests: XCTestCase {
         XCTAssertThrowsError(try ComputerRequest(.surfaceStream).validate())
         XCTAssertNoThrow(try ComputerRequest(.surfaceStream, computerID: UUID()).validate())
     }
-    /// A terminal shows its latest output, without colour codes, and takes keys as the bytes a shell expects.
-    func testTerminalsBecomeSurfaces() throws {
-        #if canImport(CoreGraphics)
-        let frame = try XCTUnwrap(TerminalSurface.picture(Data("\u{1b}[32muser@box\u{1b}[0m:~$ ls\r\nnotes.txt\r\n".utf8)))
-        XCTAssertGreaterThan(frame.size.width, 0)
-        XCTAssertGreaterThan(frame.image.width, 0)
-        #endif
-        XCTAssertEqual(TerminalSurface.plainText(Data("\u{1b}[1;31mred\u{1b}[0m text".utf8)), "red text")
+    /// A card shows a terminal's latest output without the codes it draws with.
+    func testATerminalsOutputBecomesPlainText() {
+        XCTAssertEqual(TerminalText.plainText(Data("\u{1b}[1;31mred\u{1b}[0m text".utf8)), "red text")
         // Vim's modifyOtherKeys, the kitty keyboard protocol and colours written with colons.
-        XCTAssertEqual(TerminalSurface.plainText(Data("\u{1b}[>4;2mvim\u{1b}[<u \u{1b}[38:2:255:0:0mred\u{1b}[=1;1u".utf8)), "vim red")
+        XCTAssertEqual(TerminalText.plainText(Data("\u{1b}[>4;2mvim\u{1b}[<u \u{1b}[38:2:255:0:0mred\u{1b}[=1;1u".utf8)), "vim red")
         // Windows' console: its window's title, its cursor and screen codes, then the output.
-        XCTAssertEqual(TerminalSurface.plainText(Data("\u{1b}]0;Administrator: C:\\WINDOWS\\powershell.exe\u{07}\u{1b}[?25l\u{1b}[2J\u{1b}[HPS C:\\Users\\agent> ".utf8)),
+        XCTAssertEqual(TerminalText.plainText(Data("\u{1b}]0;Administrator: C:\\WINDOWS\\powershell.exe\u{07}\u{1b}[?25l\u{1b}[2J\u{1b}[HPS C:\\Users\\agent> ".utf8)),
                        "PS C:\\Users\\agent> ")
-        XCTAssertEqual(TerminalSurface.bytes(for: .text("ls")), Data("ls".utf8))
-        XCTAssertEqual(TerminalSurface.bytes(for: .key(.enter)), Data("\r".utf8))
-        XCTAssertEqual(TerminalSurface.bytes(for: .key(.up)), Data("\u{1b}[A".utf8))
-        XCTAssertNil(TerminalSurface.bytes(for: .pointer(.down, x: 1, y: 1)))
     }
     func testCardRoundTripAndBoundedSnapshot() throws {
         let card = ComputerCard(computer: .init(id: UUID(), name: "Shared", kind: "Shell", state: "Running", symbol: "terminal"),
@@ -469,16 +460,5 @@ final class ProtocolTests: XCTestCase {
         try ComputerConnection.send(JSONEncoder().encode(ComputerRequest(.templates)), fd)
         XCTAssertNoThrow(try ComputerConnection.receive(fd), "Sixteen stuck requests turn the next caller away")
         withExtendedLifetime(server) {}
-    }
-
-    /// What a terminal's live view shows, on the Mac and in ncomputerd alike: its last screenful of plain text, a
-    /// line rewritten by a carriage return showing as rewritten, and each line cut to the screen's width.
-    func testATerminalShowsItsLastScreenfulOfText() {
-        let output = (1...40).map { "line \($0)" }.joined(separator: "\r\n") + "\r\n\u{1b}[32mprogress 10%\rprogress 90%\r\n" + String(repeating: "x", count: 200)
-        let screen = TerminalSurface.screen(Data(output.utf8))
-        XCTAssertEqual(screen.count, TerminalSurface.rows)
-        XCTAssertEqual(screen.first, "line 9")
-        XCTAssertEqual(screen[screen.count - 2], "progress 90%")
-        XCTAssertEqual(screen.last, String(repeating: "x", count: TerminalSurface.columns))
     }
 }

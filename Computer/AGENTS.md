@@ -72,8 +72,7 @@ The sharing is staged, so the Mac app's core changes only when someone can check
    still separate from the Mac's `ContainerComputer` and folds into it in stage 3. A Desktop is shown live and in
    bots' cards from the image's desktop surface, as on the Mac, encoded with openh264 (`DesktopStreamer`) where the
    Mac uses VideoToolbox; the surface's client (`DesktopSurfaceConnection`) is in `Containers`, and the Mac's own
-   `DesktopSurface` folds onto it in stage 3. Other computers are shown live as the bot's terminal, drawn
-   with a built-in bitmap font where the Mac uses CoreText; the screenful drawn is `TerminalSurface.screen` on both.
+   `DesktopSurface` folds onto it in stage 3. Computers without a screen are not shown live: people open a terminal.
    Windows is shown live too, which the Mac does only in its own window: QEMU's monitor writes its screen out
    and types and points through its USB keyboard and tablet (`QEMUScreen`), with no VNC.
    Linux computers' images are checked every 12 hours, as on the Mac, and `ncomputerctl update` takes a newer one

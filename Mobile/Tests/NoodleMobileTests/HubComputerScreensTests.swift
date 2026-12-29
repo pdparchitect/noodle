@@ -27,25 +27,22 @@ import UIKit
     }
 
     @Test func theListOpensAComputerOnWhatItHas() {
-        #expect(ComputerPart.offered(computer(hasDesktop: true), on: full, fromCard: false) == [.desktop, .files, .terminal])
-        #expect(ComputerPart.offered(computer(hasDesktop: false), on: full, fromCard: false) == [.files, .terminal])
+        #expect(HubComputerPart.offered(card: false, kept: computer(hasDesktop: true), status: full) == [.live, .terminal, .files])
+        #expect(HubComputerPart.offered(card: false, kept: computer(hasDesktop: false), status: full) == [.terminal, .files])
         var older = full
         older.opensComputerSurfaces = false
-        #expect(ComputerPart.offered(computer(hasDesktop: nil), on: older, fromCard: false) == [.files, .terminal])
+        #expect(HubComputerPart.offered(card: false, kept: computer(hasDesktop: nil), status: older) == [.terminal, .files])
         older.browsesComputerFiles = false
         older.opensComputerTerminals = false
-        #expect(ComputerPart.offered(computer(hasDesktop: nil), on: older, fromCard: false).isEmpty, "Nothing to open")
-        #expect(ComputerPart.offered(nil, on: full, fromCard: false).isEmpty)
+        #expect(HubComputerPart.offered(card: false, kept: computer(hasDesktop: nil), status: older).isEmpty, "Nothing to open")
+        #expect(HubComputerPart.offered(card: false, kept: nil, status: full).isEmpty)
     }
 
-    /// A card opens live as it always did; the rest shows only for the person's own computer.
+    /// A card opens live unless the computer has no screen; the rest shows only for the person's own computer.
     @Test func aCardOpensLiveAndAddsFilesAndATerminalForAnOwnComputer() {
-        #expect(ComputerPart.offered(computer(hasDesktop: false), on: full, fromCard: true) == [.desktop, .files, .terminal])
-        #expect(ComputerPart.offered(nil, on: full, fromCard: true) == [.desktop], "Someone else's, from a shared bot")
-        #expect(ComputerPart.offered(computer(hasDesktop: true), on: nil, fromCard: true) == [.desktop])
-        #expect(ComputerPart.desktop.title(hasDesktop: false) == "Live")
-        #expect(ComputerPart.desktop.title(hasDesktop: true) == "Desktop")
-        #expect(ComputerPart.desktop.title(hasDesktop: nil) == "Desktop")
+        #expect(HubComputerPart.offered(card: true, kept: computer(hasDesktop: false), status: full) == [.terminal, .files], "No screen")
+        #expect(HubComputerPart.offered(card: true, kept: nil, status: full) == [.live], "Someone else's, from a shared bot")
+        #expect(HubComputerPart.offered(card: true, kept: computer(hasDesktop: true), status: nil) == [.live])
     }
 
     @Test func onlyAFileIsSharedOrDuplicated() {

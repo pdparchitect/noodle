@@ -441,7 +441,7 @@ struct HubCompanionsScreen: View {
     @State private var problem: String?
 
     private func canOpen(_ item: HubCompanion) -> Bool {
-        kind == .computer && !ComputerPart.offered(chats.computers.first { $0.id == item.id }, on: chats.pairing.status, fromCard: false).isEmpty
+        kind == .computer && !HubComputerPart.offered(card: false, kept: chats.computers.first { $0.id == item.id }, status: chats.pairing.status).isEmpty
     }
 
     private var items: [HubCompanion] {

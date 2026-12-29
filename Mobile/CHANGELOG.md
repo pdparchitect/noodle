@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- A computer without a screen opens to a terminal, also from a bot’s card, and Terminal comes before Files. Live, a picture of the bot’s terminal, is gone.
+
 ## [0.69.0] - 2026-12-28
 
 ### Added
