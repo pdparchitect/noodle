@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.75.0] - 2026-12-29
+
 ### Added
 
 - Choose whether people can run noodlets on this Mac with Run on Hub: for everyone with Allow Run on Hub in Settings > Plans, or for one plan in its editor. When it is off, noodlets run only on people’s own devices; bots still build and test theirs here.

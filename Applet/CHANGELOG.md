@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-29
+
 ### Added
 
 - Publish a noodlet to GitHub: right-click it, or open the File menu while its window is open, and choose Publish to GitHub. Applet creates a public repo for it, with an Install button to share, after showing you the page it makes and every file that will go public and warning about anything that looks like a password or key. Publish Changes sends what is new later, and Changed in the sidebar lists the noodlets that have some. Nothing is published until you choose Publish.
