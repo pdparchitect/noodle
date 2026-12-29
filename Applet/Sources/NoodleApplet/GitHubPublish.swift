@@ -554,12 +554,12 @@ struct NoodletPublishSheet: View {
         .frame(height: 230)
         .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator))
-      if review.picture != nil { Toggle(review.target == nil ? "Include this picture of its window" : "Use this new picture of its window", isOn: $picture) }
+      if review.picture != nil { option(review.target == nil ? "Include this picture of its window" : "Use this new picture of its window", $picture) }
     } else if let data = review.picture, let image = NSImage(data: data) {
       HStack(spacing: 12) {
         Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).frame(width: 96, height: 60)
           .clipShape(RoundedRectangle(cornerRadius: 6)).opacity(picture ? 1 : 0.35)
-        Toggle("Include this picture of its window", isOn: $picture)
+        option("Include this picture of its window", $picture)
       }
     }
     if review.changes.isEmpty {
@@ -590,7 +590,7 @@ struct NoodletPublishSheet: View {
     }
     if !keys.isEmpty { warning("Anyone could copy a password or key once it’s published.") }
     if let original = review.original { warning("This came from \(original.name). Check that its licence lets you share it.") }
-    if suggestsPost, !review.changes.isEmpty { Toggle("Draft a post on X", isOn: $post) }
+    if suggestsPost, !review.changes.isEmpty { option("Draft a post on X", $post) }
     if let problem = publisher.problem { Text(problem).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
     buttons {
       if !review.changes.isEmpty {
@@ -625,6 +625,11 @@ struct NoodletPublishSheet: View {
       Spacer(minLength: 0)
       value().foregroundStyle(.secondary)
     }.padding(.horizontal, 12).frame(height: 34)
+  }
+  /// Its label and switch line up with the rows' names and values.
+  private func option(_ title: String, _ isOn: Binding<Bool>) -> some View {
+    Toggle(isOn: isOn) { Text(title).frame(maxWidth: .infinity, alignment: .leading) }
+      .toggleStyle(.switch).controlSize(.small).padding(.horizontal, 12)
   }
   private func warning(_ text: String) -> some View {
     Label(text, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.callout).fixedSize(horizontal: false, vertical: true)
