@@ -39,6 +39,20 @@ import XCTest
         XCTAssertEqual(AppletPermissions.titles["local-network"], "Local Network")
     }
 
+    /// Asking for the same permission twice is asking for it once; it used to quit Applet as the noodlet opened.
+    func testAPermissionNamedTwiceIsAskedForOnce() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "AppletPermissions." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
+        let package = try NoodletPackage.install([
+            "noodlet.json": Data(#"{"title":"Twice","runtime":"html","entry":"index.html","permissions":["local-network","bluetooth","local-network"]}"#.utf8),
+            "index.html": Data("fixture".utf8),
+        ], to: root.appendingPathComponent("Twice.noodlet"))
+        XCTAssertEqual(package.manifest.permissions, ["local-network", "bluetooth"])
+        XCTAssertEqual(AppletPermissions.status(package, defaults: defaults)?.keys.sorted(), ["bluetooth", "local-network"])
+    }
+
     /// A sandboxed app without the entitlement never finds a device, and one without the usage
     /// text is ended by macOS the moment a noodlet turns to Bluetooth.
     @MainActor func testANoodletMayAskForBluetooth() throws {

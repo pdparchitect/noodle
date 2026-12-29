@@ -5,7 +5,7 @@
 ### Added
 
 - Publish a noodlet to GitHub: right-click it, or open the File menu while its window is open, and choose Publish to GitHub. Applet creates a public repo for it, with an Install button to share, after showing you the page it makes and every file that will go public and warning about anything that looks like a password or key. Publish Changes sends what is new later, and Changed in the sidebar lists the noodlets that have some. Nothing is published until you choose Publish.
-- A published noodlet’s page on GitHub shows its icon, a picture of its window, its controls and what it asks to use. Your bot can write the rest in the noodlet’s README. Each publish brings the page up to date and leaves what you wrote on GitHub alone. The repo links to its install page.
+- A published noodlet’s page on GitHub shows its icon, a picture of its window, its controls and what it asks to use. Your bot can write the rest in the noodlet’s README. Each publish brings the page up to date and leaves what you wrote on GitHub alone, until the noodlet’s own README changes. The repo links to its install page.
 - After you publish a noodlet or its changes, Applet opens a draft post about it on X in your browser. Nothing is posted until you send it. Skip it when you publish, or turn it off in Settings > Publishing.
 - Connect your GitHub account in Settings > Publishing. Noodle’s GitHub app can use only the repos you choose and the ones it creates, and your bots never see the sign-in.
 - Noodlets can be installed from a public GitHub repo, or from a folder in one, with a link. Applet shows what the noodlet is, where it comes from and what it can use, and adds it only when you choose Install. It is a copy of your own, with its own data, and never updates by itself.
@@ -21,6 +21,7 @@
 
 ### Fixed
 
+- A noodlet that names the same permission twice opens and asks once. It used to quit Applet, and every open noodlet with it.
 - A noodlet’s symbol sits in the middle of its icon. It was slightly off, most often to the left.
 - A noodlet still playing on a TV when you quit opens next time where its window was on the Mac, not where it was on the TV.
 

@@ -229,16 +229,17 @@ struct PublishedFile: Sendable {
     let words = files.contains { $0.name == NoodletReadme.name } ? String(decoding: try PublishedFile.content(of: NoodletReadme.name, in: package), as: UTF8.self) : nil
     // Its own picture is one of its files, whatever the library shows.
     let shown = ownPicture ? try PublishedFile.content(of: "preview.png", in: package) : picture
+    let started = package.manifest.source?.startedAs.flatMap(GitHubNoodlet.init(name:))
     guard let target = own(package), let source = package.manifest.source, let head = try await head(of: target) else {
-      let original = own(package) == nil ? package.manifest.source.flatMap(GitHubNoodlet.init) : nil
+      let original = own(package) == nil ? package.manifest.source.flatMap(GitHubNoodlet.init) : started
       let readme = NoodletReadme(package, own: words, there: nil, picture: shown, original: original)
       let place = GitHubNoodlet(owner: github.login ?? "", repository: Self.suggestedName(package.manifest.title), folder: nil)
       return Review(target: nil, isNew: true, head: nil, files: files, changes: Self.changes(Self.going(files, readme, to: place, picture: true), [:]),
                     movedOn: false, original: original, picture: ownPicture ? nil : picture, readme: readme)
     }
-    let isNew = Self.isNew(head.files)
+    let isNew = Self.isNew(head.files), original = isNew ? started : nil
     let there = isNew ? nil : try await text(head.files[NoodletReadme.name], of: target)
-    let readme = NoodletReadme(package, own: words, there: there, picture: shown, original: nil)
+    let readme = NoodletReadme(package, own: words, there: there, picture: shown, original: original)
     // Without Applet's marks the page there is the person's, unless the noodlet has a whole one of its own.
     let theirs = readme == nil && there != nil && words?.contains("https://get.usenoodle.app/") != true
     let changes = Self.changes(Self.going(files, readme, to: target, picture: true, without: theirs), head.files), digest = PublishedFile.digest(files)
@@ -248,7 +249,7 @@ struct PublishedFile: Sendable {
       await findChanges()
     }
     return Review(target: target, isNew: isNew, head: head.commit, files: files, changes: changes,
-                  movedOn: head.commit != source.commit, original: nil,
+                  movedOn: head.commit != source.commit, original: original,
                   picture: !ownPicture && (readme?.hasNewPicture ?? isNew) ? picture : nil, readme: readme)
   }
 
@@ -326,16 +327,16 @@ struct PublishedFile: Sendable {
       }
       guard let made else { throw Self.unclear }
       // From here on a failed try goes on with this repo instead of making another.
-      try target.record(made.commit, content: "", in: package.url)
+      try target.record(made.commit, content: "", original: review.original, in: package.url)
       head = made
-      // A README it came with installs this copy, not the one it was made from.
-      if let original = review.original, let index = files.firstIndex(where: { $0.name == "README.md" }) {
-        let data = try PublishedFile.content(of: "README.md", in: package), text = String(decoding: data, as: UTF8.self)
-        let own = text.replacingOccurrences(of: original.installPage.absoluteString + ")", with: target.installPage.absoluteString + ")")
-        if own != text, PublishedFile(name: "README.md", data: data).sha == files[index].sha {
-          try Data(own.utf8).write(to: NoodletPath.child("README.md", in: package.url))
-          files[index] = PublishedFile(name: "README.md", data: Data(own.utf8))
-        }
+    }
+    // A README it came with installs this copy, not the one it was made from.
+    if let original = review.original, let index = files.firstIndex(where: { $0.name == "README.md" }) {
+      let data = try PublishedFile.content(of: "README.md", in: package), text = String(decoding: data, as: UTF8.self)
+      let own = text.replacingOccurrences(of: original.installPage.absoluteString + ")", with: target.installPage.absoluteString + ")")
+      if own != text, PublishedFile(name: "README.md", data: data).sha == files[index].sha {
+        try Data(own.utf8).write(to: NoodletPath.child("README.md", in: package.url))
+        files[index] = PublishedFile(name: "README.md", data: Data(own.utf8))
       }
     }
     let repo = "/repos/\(target.owner)/\(target.repository)", prefix = target.folder.map { $0 + "/" } ?? ""

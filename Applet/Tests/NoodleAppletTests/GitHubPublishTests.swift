@@ -175,6 +175,24 @@ import XCTest
         XCTAssertEqual(source?.repository, "https://github.com/mossy-games/mossy-path")
     }
 
+    func testATryThatFailedKeepsTheCreditForTheNext() async throws {
+        try GitHubNoodlet(owner: "someone", repository: "path", folder: "games/moss").record("abc", content: nil, in: package.url)
+        library.scan()
+        _ = try await review()
+        // Its bot changes a file meanwhile, so the repo is made and nothing sent.
+        try write("<title>Changed</title>", "index.html")
+        await publish()
+        XCTAssertNotNil(publisher.problem)
+        XCTAssertEqual(source?.repository, "https://github.com/mossy-games/mossy-path")
+        guard case .ready(let again) = publisher.state else { return XCTFail("\(publisher.state)") }
+        XCTAssertEqual(again.original?.name, "someone/path/games/moss")
+        await publish()
+        XCTAssertNil(publisher.problem)
+        XCTAssertTrue(readme.contains(">someone/path/games/moss</a>"), readme)
+        XCTAssertNil(source?.startedAs, "Kept only until it is published")
+        XCTAssertFalse(String(decoding: github.files["noodlet.json"] ?? Data(), as: UTF8.self).contains("startedAs"))
+    }
+
     func testAReadmeItCameWithInstallsThisCopyInstead() async throws {
         let theirs = GitHubNoodlet(owner: "someone", repository: "path", folder: nil)
         try theirs.record("abc", content: nil, in: package.url)
@@ -264,6 +282,27 @@ import XCTest
         XCTAssertEqual(next.changes.map(\.file), ["README.md"])
         await publish()
         XCTAssertTrue(readme.contains("Hop faster") && !readme.contains("Hop on moss"), readme)
+    }
+
+    func testWhatPeopleWroteOnGitHubStaysUntilItsOwnReadmeChanges() async throws {
+        try write("# Mossy Path\n\nHop on moss.\n", "README.md")
+        library.scan()
+        _ = try await review()
+        await publish()
+        github.files["README.md"] = Data(readme.replacingOccurrences(of: "Hop on moss.", with: "Hop on moss.\n\nMy story.").utf8)
+        github.advance()
+        let written = try await review()
+        XCTAssertTrue(written.changes.isEmpty, "\(written.changes)")
+        try manifest(["title": "Mossy Road"])
+        _ = try await review()
+        await publish()
+        XCTAssertTrue(readme.contains("Mossy Road</h1>") && readme.contains("Hop on moss.\n\nMy story."), readme)
+
+        try write("# Mossy Path\n\nHop faster.\n", "README.md")
+        let next = try await review()
+        XCTAssertEqual(next.changes.map(\.file), ["README.md"])
+        await publish()
+        XCTAssertTrue(readme.contains("Hop faster.") && !readme.contains("Hop on moss."), readme)
     }
 
     func testThePageKeepsUpAndKeepsWhatPeopleWroteOnGitHub() async throws {
