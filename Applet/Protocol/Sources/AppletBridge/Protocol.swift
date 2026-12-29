@@ -98,6 +98,9 @@ public struct AppletRequest: Codable, Sendable {
     public var duration: Double?
     public var offset: Int?
     public var artifactID: UUID?
+    /// A PNG and an MP4 of the bot's own that `present` shows the noodlet with, in place of what it captures.
+    public var picture: Data?
+    public var video: Data?
     /// What a `store` request asks of the noodlet's data or secrets.
     public var store: NoodletStoreCall?
     /// Given by Noodle when a person opens a noodlet from a conversation.
@@ -181,6 +184,17 @@ public struct AppletRequest: Codable, Sendable {
         }
         if let duration, !(0...60).contains(duration) {
             throw AppletError("Duration must be 0–60 seconds.")
+        }
+        // Together, and as text on the way, they fit one message (`AppletConnection.maxFrame`).
+        if let picture {
+            guard operation == .present, picture.count <= 4 * 1_048_576, picture.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) else {
+                throw AppletError("--picture is only valid with present, and takes a PNG of at most 4 MB.")
+            }
+        }
+        if let video {
+            guard operation == .present, video.count <= 15 * 1_048_576, video.dropFirst(4).starts(with: Data("ftyp".utf8)) else {
+                throw AppletError("--video is only valid with present, and takes an MP4 of at most 15 MB.")
+            }
         }
         if let files {
             guard files.count <= 512, files.values.reduce(0, { $0 + $1.count }) <= 20 * 1_048_576

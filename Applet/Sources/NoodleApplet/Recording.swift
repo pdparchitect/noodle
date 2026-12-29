@@ -84,6 +84,9 @@ import CoreImage
         }
         writer.startSession(atSourceTime: .zero)
     }
+    /// How long a noodlet is filmed when it is presented, the longest video it can have on its install page, and the
+    /// largest file that page plays.
+    nonisolated static let clipLength = 5.0, longestClip = 10.0, clipSize = 5 * 1_048_576
     /// Budgeted per pixel and capped: enough for a game in motion to stay sharp, small enough to post.
     nonisolated static func bitRate(for size: CGSize) -> Int {
         let pixels = Double(size.width * size.height) * Double(framesPerSecond)
@@ -311,6 +314,61 @@ import CoreImage
                 }
             }
         }
+    }
+}
+
+extension AppletRecording {
+    /// Writes the start of the video at `source` as one the install page can play: silent, at most `longestClip` long and
+    /// `clipSize` large. Nothing is at `destination` until it is whole.
+    nonisolated static func clip(of source: URL, to destination: URL) async throws {
+        let asset = AVURLAsset(url: source)
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+            let (shown, turned, whole) = try? await (track.load(.naturalSize), track.load(.preferredTransform), asset.load(.duration)),
+            shown.width >= 2, shown.height >= 2, whole.seconds > 0
+        else { throw AppletError("The video could not be read. Use an MP4 with a picture.") }
+        let length = min(whole.seconds, longestClip), scale = min(1, 1280 / max(shown.width, shown.height))
+        let size = CGSize(width: max(2, Int(shown.width * scale) / 2 * 2), height: max(2, Int(shown.height * scale) / 2 * 2))
+        let reader = try AVAssetReader(asset: asset)
+        reader.timeRange = CMTimeRange(start: .zero, duration: CMTime(seconds: length, preferredTimescale: 600))
+        // Read only from the one queue that feeds the picture input.
+        nonisolated(unsafe) let pictures = AVAssetReaderTrackOutput(
+            track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange])
+        let partial = destination.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).mp4")
+        defer { try? FileManager.default.removeItem(at: partial) }
+        let writer = try AVAssetWriter(outputURL: partial, fileType: .mp4)
+        // A browser starts it before it has all of it.
+        writer.shouldOptimizeForNetworkUse = true
+        let input = AVAssetWriterInput(
+            mediaType: .video,
+            outputSettings: [
+                AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height),
+                AVVideoCompressionPropertiesKey: [
+                    // Room is left for an encoder that goes over its average.
+                    AVVideoAverageBitRateKey: min(bitRate(for: size), Int(Double(clipSize) * 8 * 0.75 / length)),
+                    AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+                ],
+            ])
+        input.transform = turned
+        guard reader.canAdd(pictures), writer.canAdd(input) else { throw AppletError("Video encoder is unavailable.") }
+        reader.add(pictures)
+        writer.add(input)
+        guard reader.startReading(), writer.startWriting() else {
+            throw reader.error ?? writer.error ?? AppletError("The video could not be read.")
+        }
+        writer.startSession(atSourceTime: .zero)
+        await pump(input) { pictures.copyNextSampleBuffer() }
+        guard reader.status == .completed else {
+            writer.cancelWriting()
+            throw reader.error ?? writer.error ?? AppletError("The video could not be read.")
+        }
+        writer.endSession(atSourceTime: CMTime(seconds: length, preferredTimescale: 600))
+        await writer.finishWriting()
+        guard writer.status == .completed else { throw writer.error ?? AppletError("Video could not be finalized.") }
+        guard try partial.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? .max <= clipSize else {
+            throw AppletError("The video is too large. Use a shorter one.")
+        }
+        try? FileManager.default.removeItem(at: destination)
+        try FileManager.default.moveItem(at: partial, to: destination)
     }
 }
 

@@ -90,7 +90,7 @@ public enum AppletGuidance {
         case .close: "Stop the session and release its instance lock. Durable data and logs remain."
         case .terminate: "Stop a running or blocked noodlet, including one opened in the foreground."
         case .restart: "Stop the old session and reload the package at the same location; returns a new sessionID."
-        case .present: "Capture the running noodlet as its preview and attach its noodlet:// URL to --conversation UUID. Nothing else sets the preview: you choose the moment, so first bring the noodlet to the screen that shows it best, past any loading screen, and check it with screenshot. Shares the live package by reference; inspect content before sharing."
+        case .present: "Set the noodlet's preview, a picture and a short silent video, and attach its noodlet:// URL to --conversation UUID. Nothing else sets the preview. Without options the picture is what the noodlet shows now and the video its next 5 seconds, filmed after this returns: you choose the moment, so first bring the noodlet to the screen that shows it best, past any loading screen, and check it with screenshot. What you click and type in those seconds is in the video. close waits for it; restart, terminate and record start cut it short, which leaves no video. --picture PNG and --video MP4, either or both, use files of your own instead. Shares the live package by reference; inspect content before sharing."
         // Never a bot's command: Noodle and Noodle Hub show noodlets to people and read captures with these.
         case .show, .artifact, .surfaceStream, .archive, .store, .idle: ""
         }
@@ -156,10 +156,16 @@ public enum AppletGuidance {
         The person can publish a noodlet to GitHub from Noodle Applet; you can't. Its page there gets its icon,
         title, summary, install button, picture, controls and permissions from the noodlet itself, so give it a
         summary worth reading. The picture is the preview from present, which is also shown on the noodlet's install
-        page and wherever its link is shared, so make each preview good enough to publish. Before you present, use
+        page and wherever its link is shared, so make each preview good enough to publish. The install page also plays its video, silent and over and over. Before you present, use
         click, key, scroll or eval to reach the screen that best shows what the noodlet is, then look at a
         screenshot. Show the whole layout, with real content and its controls; avoid empty, loading or error states,
-        open dialogs, close-ups, a moment of a video or transition, and anything private. The shared link's card is wide, with the noodlet's name and an Install badge over the bottom right corner. For the rest, once the noodlet is worth sharing, keep a short README.md in its
+        open dialogs, close-ups, a moment of a video or transition, and anything private. The shared link's card is wide, with the noodlet's name and an Install badge over the bottom right corner.
+        You can also direct the preview yourself, and should when 5 seconds of an untouched noodlet would not show what is good
+        about it, as with most games: record yourself playing it for up to 10 seconds, watch the result, and give
+        it to present with --video. A poster or trailer can be anything you make, such as another noodlet built only to
+        be captured, with big type, slow motion or the noodlet's own art. Find the one thing that makes this noodlet
+        worth opening and show that, in a way that suits it and no other. Show the real noodlet in it somewhere, so people
+        get what they saw. For the rest, once the noodlet is worth sharing, keep a short README.md in its
         folder for people who have never seen it: one or two sections such as `## How to Play` or
         `## What It Does`, each a few plain lines. Leave out a title, badges, screenshots, install steps and
         anything about the code. Update it when what it describes changes.

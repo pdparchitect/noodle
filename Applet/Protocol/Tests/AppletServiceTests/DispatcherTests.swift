@@ -156,6 +156,25 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
         let preview = await dispatcher.perform(info, caller: hub)
         XCTAssertEqual(preview.data, png)
         XCTAssertNil(preview.previewBookmark, "The Hub gets the picture and no way into the package")
+
+        // One the bot gives takes its place.
+        shot.picture = png + Data([1])
+        let given = await dispatcher.perform(shot, caller: hub)
+        XCTAssertNil(given.error)
+        let own = await dispatcher.perform(info, caller: hub)
+        XCTAssertEqual(own.data, png + Data([1]))
+        shot.picture = Data("not a picture".utf8)
+        let refused = await dispatcher.perform(shot, caller: hub)
+        XCTAssertNotNil(refused.error)
+        shot.picture = nil
+        shot.video = Data("not a video at all".utf8)
+        let unseen = await dispatcher.perform(shot, caller: hub)
+        XCTAssertNotNil(unseen.error)
+        shot.operation = .screenshot
+        shot.video = nil
+        shot.picture = png
+        let misplaced = await dispatcher.perform(shot, caller: hub)
+        XCTAssertNotNil(misplaced.error)
     }
 
     func testAPictureKeepsItsColoursAsAPNG() throws {

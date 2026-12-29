@@ -6,6 +6,7 @@
 
 - When you install a noodlet from GitHub, turn on Add to Applications to give it an app of its own at the same time. It then opens in that app.
 - A published noodlet’s link now shows a card with its picture, icon, name and an Install button wherever you share it, such as on X. Clicking the card opens the noodlet’s install page. Noodlets you have already published get one the next time you publish their changes.
+- A noodlet’s install page can play a short, silent video of it. Your bot’s noodlet is filmed for 5 seconds when the bot presents it, or the bot can give a picture and a video of its own, such as a poster and a trailer. You see the video before you publish and choose whether to include it.
 - Share a published noodlet on X again: right-click it, or open the File menu while its window is open, and choose Share on X. Nothing is posted until you send it.
 - Noodlets keep what they download from the web and use it again, so covers and pages they showed before come up faster. Each noodlet has a cache of its own, up to 256 MB, apart from what it saves. Change the limit, turn it off or clear it in Settings → Storage. Bots know how to use it; ask your bot to update a noodlet it has already made.
 - Drag the cards in Pinned into the order you want. The menu bar and the Dock menu list them in the same order.

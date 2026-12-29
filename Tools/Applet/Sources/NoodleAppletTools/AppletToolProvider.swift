@@ -48,7 +48,7 @@ public struct AppletToolProvider: ToolProvider {
         case .screenshot, .recordStop: target + ["output"]
         case .recordStart: target + ["duration"]
         case .step: target + ["frames"]
-        case .present: ["path", "id", "session", "conversation"]
+        case .present: ["path", "id", "session", "conversation", "picture", "video"]
         default: target
         }
     }
@@ -70,6 +70,8 @@ public struct AppletToolProvider: ToolProvider {
             "offset": integer("Byte offset to read from."),
             "text": string("Text, key or JavaScript, as the command describes."),
             "file": ["type": "string", "format": "noodle-file", "description": "Workspace file with the JavaScript to run."],
+            "picture": ["type": "string", "format": "noodle-file", "description": "PNG in your workspace to use as the preview, at most 4 MB."],
+            "video": ["type": "string", "format": "noodle-file", "description": "MP4 in your workspace to use as the preview's video, at most 15 MB. Its first 10 seconds play, silent."],
             "target": string("CSS selector."),
             "x": number("Viewport points."), "y": number("Viewport points."),
             "toX": number("Viewport points."), "toY": number("Viewport points."),
@@ -184,6 +186,12 @@ public struct AppletToolProvider: ToolProvider {
             }
             request.text = text
         }
+        // One byte over the limit is enough for the check below to refuse it.
+        func contents(_ name: String, limit: Int) throws -> Data? {
+            try files.first { $0.parameter == name }.map { try $0.handle.read(upToCount: limit * 1_048_576 + 1) ?? Data() }
+        }
+        request.picture = try contents("picture", limit: 4)
+        request.video = try contents("video", limit: 15)
         try request.keepOutOfSight()
         try request.validate()
         return request

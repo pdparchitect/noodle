@@ -23,7 +23,9 @@ import NoodletWeb
   var needsRelaunchToBeSeenAndHeard: Bool { dataRoot.lastPathComponent == "Testing" }
   let size: CGSize
   var web: WebRunner?
-  var recording: AppletRecording? { didSet { web?.recorded = recording != nil } }
+  var recording: AppletRecording? { didSet { web?.recorded = recording != nil || previewing != nil } }
+  /// The short video being filmed since the noodlet was presented.
+  var previewing: Task<Void, Never>? { didSet { web?.recorded = recording != nil || previewing != nil } }
   /// The live view, and where its viewers click and type in an HTML noodlet. While
   /// one is watched, bots cannot drive this session.
   var streamer: SurfaceStreamer?, injector: (view: NSView, injector: SurfaceEventInjector)?
@@ -108,7 +110,13 @@ import NoodletWeb
       log.append("recording", "The end of the sound may be missing: \(error.localizedDescription)")
     }
   }
+  /// Ends the video being filmed since the noodlet was presented, if any, which leaves it without one.
+  func stopFilming() async {
+    previewing?.cancel()
+    await previewing?.value
+  }
   func stop() {
+    previewing?.cancel()
     recording?.cancel()
     recording = nil
     web?.stop()
@@ -526,6 +534,8 @@ import NoodletWeb
         response.done = ["stopped", "failed", "built"].contains(session.state)
         return response
       case .close, .terminate:
+        // A bot closes what it presented as soon as it is done with it.
+        if request.operation == .close { await session.previewing?.value }
         session.stop()
         objectWillChange.send()
         return status(session)
@@ -562,7 +572,15 @@ import NoodletWeb
         session.mode = session.dataRoot.lastPathComponent == "Testing" ? "headless" : "background"
         return status(session)
       case .screenshot, .present:
-        let image = try await session.snapshot()
+        let image: NSImage
+        if let given = request.picture {
+          guard let bitmap = NSBitmapImageRep(data: given) else { throw AppletError("The picture could not be read. Use a PNG.") }
+          image = NSImage(size: NSSize(width: bitmap.pixelsWide, height: bitmap.pixelsHigh))
+          image.addRepresentation(bitmap)
+        } else {
+          image = try await session.snapshot()
+        }
+        if request.operation == .present { try await film(session, given: request.video) }
         let url = try save(image, session: session, preview: request.operation == .present)
         if embedded && request.operation == .present { library.remember(session.package) }
         var response = status(session)
@@ -576,6 +594,7 @@ import NoodletWeb
         guard session.recording == nil else {
           throw AppletError("Recording is already active.")
         }
+        await session.stopFilming()
         let directory = library.root.appendingPathComponent("Captures")
         try FileManager.default.createDirectory(
           at: directory, withIntermediateDirectories: true)
@@ -875,6 +894,41 @@ import NoodletWeb
         options: .atomic)
     }
     return response
+  }
+  /// Sets the short video a presented noodlet's install page plays: the one its bot gives, or else what the noodlet
+  /// shows in the seconds after this. Only one the person can publish has any use for it.
+  private func film(_ session: AppletSession, given: Data?) async throws {
+    guard !embedded, !library.isHub(session.package.url) else { return }
+    let clip = library.clip(of: session.package.key), captures = library.root.appendingPathComponent("Captures")
+    for folder in [clip.deletingLastPathComponent(), captures] {
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+    let raw = captures.appendingPathComponent("\(UUID().uuidString).mp4")
+    await session.stopFilming()
+    if let given {
+      defer { try? FileManager.default.removeItem(at: raw) }
+      try given.write(to: raw)
+      return try await AppletRecording.clip(of: raw, to: clip)
+    }
+    // The one before showed the noodlet as it was.
+    try? FileManager.default.removeItem(at: clip)
+    guard session.recording == nil, !session.testClock else { return }
+    let recording = try AppletRecording(url: raw, size: session.size, film: session.film())
+    let width = recording.size.width
+    recording.start(
+      snapshot: { [weak session] in
+        guard let session else { throw AppletError("Session ended.") }
+        return try await session.frame(width: width)
+      }, duration: AppletRecording.clipLength)
+    session.previewing = Task { [weak session] in
+      let whole = (try? await Task.sleep(for: .seconds(AppletRecording.clipLength))) != nil
+      do {
+        try await recording.finish()
+        if whole, !Task.isCancelled { try await AppletRecording.clip(of: raw, to: clip) }
+      } catch { session?.log.append("recording", "No video of what it showed when presented: \(error.localizedDescription)") }
+      try? FileManager.default.removeItem(at: raw)
+      session?.previewing = nil
+    }
   }
   /// Keeps a capture; a presented one is also the noodlet's preview.
   private func save(_ image: NSImage, session: AppletSession, preview: Bool) throws -> URL {

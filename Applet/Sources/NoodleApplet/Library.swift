@@ -442,7 +442,7 @@ struct HubPerson: Hashable, Identifiable, Decodable {
     Self.canonical(package.url.deletingLastPathComponent()) != Self.canonical(documents)
   }
   /// Takes a noodlet out of the library and leaves its package where it is, deleting what it saved,
-  /// its secrets, permissions and thumbnail, as moving it to the Trash does. Opening it with a
+  /// its secrets, permissions, thumbnail and video, as moving it to the Trash does. Opening it with a
   /// window lists it again.
   func remove(_ package: NoodletPackage, secrets: AppletSecrets = .shared) async throws {
     try links?.forget(package.url)
@@ -463,6 +463,8 @@ struct HubPerson: Hashable, Identifiable, Decodable {
     return FileManager.default.fileExists(atPath: cached.path) ? cached
       : ((try? NoodletPath.child("preview.png", in: entry.package.url)) ?? cached)
   }
+  /// Where the noodlet's short video is kept, beside its picture. It may not exist.
+  func clip(of key: String) -> URL { root.appendingPathComponent("Thumbnails/\(key).mp4") }
   /// The noodlet's icon, drawn again only once the noodlet changes.
   func icon(of entry: LibraryEntry) -> NSImage? {
     if let known = icons[entry.id], known.entry == entry { return known.image }
@@ -554,7 +556,7 @@ struct HubPerson: Hashable, Identifiable, Decodable {
     scan()
     return added
   }
-  /// Moves a noodlet to the Trash, then deletes what it saved, its secrets, permissions and thumbnail.
+  /// Moves a noodlet to the Trash, then deletes what it saved, its secrets, permissions, thumbnail and video.
   /// Nothing is deleted when the move fails.
   func trash(
     _ package: NoodletPackage, secrets: AppletSecrets = .shared,
@@ -570,6 +572,7 @@ struct HubPerson: Hashable, Identifiable, Decodable {
     AppletPermissions.revoke(packageKey: package.key, defaults: defaults)
     for scope in ["user", "test"] { try? secrets.storage.save([:], account: "\(package.key).\(scope)") }
     try? FileManager.default.removeItem(at: root.appendingPathComponent("Thumbnails/\(package.key).png"))
+    try? FileManager.default.removeItem(at: clip(of: package.key))
   }
   func pin(_ key: String) {
     if pinned.contains(key) { pinned.removeAll { $0 == key } } else { pinned.append(key) }

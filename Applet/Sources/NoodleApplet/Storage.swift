@@ -137,9 +137,11 @@ import WebKit
         return (sizes.merging(unmeasured) { size, _ in size }.filter { $0.value > 0 || unmeasured[$0.key] != nil },
                 AppletStorage.sizes(in: AppletStorage.caches(of: root)),
                 packages.reduce(into: [String: Int]()) { files, package in
-                  let picture = root.appendingPathComponent("Thumbnails/\(package.key).png")
-                  files[package.key] = AppletStorage.bytes(in: package.value)
-                    + ((try? picture.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                  // Its picture and its video.
+                  files[package.key] = ["png", "mp4"].reduce(AppletStorage.bytes(in: package.value)) { size, kind in
+                    let file = root.appendingPathComponent("Thumbnails/\(package.key).\(kind)")
+                    return size + ((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                  }
                 })
       }.value
       guard current == generation else { return }

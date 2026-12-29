@@ -42,8 +42,8 @@ import XCTest
         guard case .ready(let review) = publisher.state else { XCTFail("\(publisher.state)", file: file, line: line); throw CancellationError() }
         return review
     }
-    private func publish(note: String = "", picture: Bool = false, post: Bool = false) async {
-        publisher.publish(name: "mossy-path", note: note, picture: picture, post: post)
+    private func publish(note: String = "", picture: Bool = false, clip: Bool = false, post: Bool = false) async {
+        publisher.publish(name: "mossy-path", note: note, picture: picture, clip: clip, post: post)
         await publisher.work?.value
     }
     /// A Hub's noodlets belong to the people who use it, so no menu offers to publish them.
@@ -397,6 +397,32 @@ import XCTest
         XCTAssertNotNil(github.files[".github/card.png"])
         let same = try await review()
         XCTAssertTrue(same.changes.isEmpty, "\(same.changes)")
+    }
+
+    func testItsVideoGoesOnlyOnceAgreed() async throws {
+        let video = library.clip(of: package.key), name = ".github/preview.mp4"
+        try FileManager.default.createDirectory(at: video.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("one".utf8).write(to: video)
+        let first = try await review()
+        XCTAssertEqual(first.clip, Data("one".utf8))
+        XCTAssertTrue(first.changes.contains { $0.file == name && $0.kind == .added }, "The person sees that it goes")
+        await publish(clip: true)
+        XCTAssertEqual(github.files[name], Data("one".utf8))
+        let same = try await review()
+        XCTAssertNil(same.clip, "Already there")
+        XCTAssertTrue(same.changes.isEmpty, "\(same.changes)")
+        try Data("two".utf8).write(to: video)
+        let next = try await review()
+        XCTAssertEqual(next.changes.map(\.file), [name], "A new video alone can be published")
+        await publish(clip: false)
+        XCTAssertEqual(github.files[name], Data("one".utf8))
+        _ = try await review()
+        await publish(clip: true)
+        XCTAssertEqual(github.files[name], Data("two".utf8))
+        // With no video here, the one there stays.
+        try FileManager.default.removeItem(at: video)
+        let gone = try await review()
+        XCTAssertTrue(gone.changes.isEmpty, "\(gone.changes)")
     }
 
     func testListsWhatHasChangesToPublish() async throws {

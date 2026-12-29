@@ -327,6 +327,14 @@ import NoodletWeb
                 session.page?.setMuted(true)
                 session.mode = session.isTest ? "headless" : "background"
                 return status(session)
+            case .present where request.picture != nil:
+                // No one publishes a noodlet from these hosts, so none of them films one or keeps its video.
+                let url = try save(request.picture ?? Data(), session: session, preview: true)
+                var response = status(session)
+                response.artifactID = register(url, owner: owner)
+                response.mediaType = "image/png"
+                response.text = session.package.manifest.title
+                return response
             case .screenshot, .present:
                 let picture = try await session.picture()
                 let url = try save(picture.png(), session: session, preview: request.operation == .present)

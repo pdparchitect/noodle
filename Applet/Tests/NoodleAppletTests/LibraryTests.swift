@@ -545,6 +545,7 @@ final class LibraryTests: XCTestCase {
             let thumbnails = root.appendingPathComponent("Thumbnails")
             try FileManager.default.createDirectory(at: thumbnails, withIntermediateDirectories: true)
             try Data([1]).write(to: thumbnails.appendingPathComponent("\(package.key).png"))
+            try Data([1]).write(to: library.clip(of: package.key))
         }
         var trashed: [URL] = []
         try await library.trash(packages[1], secrets: secrets) {
@@ -560,10 +561,10 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(Set(AppletPermissions.grants(defaults: defaults).keys), [kept])
         XCTAssertEqual(Set(secrets.names().keys), ["\(kept).user", "\(kept).test"])
         XCTAssertEqual(Set(AppletStorage.sizes(root: root).keys), [kept])
-        for path in ["Data/\(gone)", "Thumbnails/\(gone).png"] {
+        for path in ["Data/\(gone)", "Thumbnails/\(gone).png", "Thumbnails/\(gone).mp4"] {
             XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path), path)
         }
-        for path in ["Data/\(kept)", "Thumbnails/\(kept).png"] {
+        for path in ["Data/\(kept)", "Thumbnails/\(kept).png", "Thumbnails/\(kept).mp4"] {
             XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path), path)
         }
     }

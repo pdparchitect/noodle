@@ -135,7 +135,7 @@ final class StorageTests: XCTestCase {
             try? FileManager.default.removeItem(at: root)
             defaults.removePersistentDomain(forName: suite)
         }
-        for (path, count) in [("Big.noodlet/art/cover.png", 100), ("Big.noodlet/index.html", 20), ("Thumbnails/big.png", 3), ("Small.noodlet/index.html", 5),
+        for (path, count) in [("Big.noodlet/art/cover.png", 100), ("Big.noodlet/index.html", 20), ("Thumbnails/big.png", 3), ("Thumbnails/big.mp4", 4), ("Small.noodlet/index.html", 5),
                               ("Data/small/file", 7), ("Caches/small/User/file", 11), ("Data/gone/file", 13)] {
             let file = root.appendingPathComponent(path)
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -144,7 +144,7 @@ final class StorageTests: XCTestCase {
         let usage = AppletStorageUsage()
         await usage.refresh(root: root, packages: ["big": root.appendingPathComponent("Big.noodlet"), "small": root.appendingPathComponent("Small.noodlet")],
                             defaults: defaults).value
-        XCTAssertEqual(usage.files, ["big": 123, "small": 5])
+        XCTAssertEqual(usage.files, ["big": 127, "small": 5])
         XCTAssertEqual(usage.total("small"), 23)
         XCTAssertEqual(usage.largest, ["big", "small", "gone"])
     }

@@ -1,6 +1,7 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+import AVKit
 import AppKit
 import AppletBridge
 import AppletCore
@@ -103,11 +104,15 @@ struct PublishedFile: Sendable {
     let original: GitHubNoodlet?
     /// Its window as the library shows it, for a noodlet without a picture of its own, when the repo hasn't got it yet.
     let picture: Data?
+    /// Its short video, when the repo hasn't got it yet.
+    let clip: Data?
     /// The page the repo shows; nil when it is all the person's own.
     let readme: NoodletReadme?
   }
   enum State { case checking, ready(Review), publishing(Double), published(GitHubNoodlet), failed(String) }
-  private struct Head { let branch: String, commit: String, tree: String, files: [String: String] }
+  private struct Head { let branch: String, commit: String, tree: String, files: [String: String], clip: String? }
+  /// Where the install page looks for the video. Hidden, so no one installs it.
+  private static let clipName = ".github/preview.mp4"
 
   /// What is being published; nil when nothing is.
   @Published private(set) var entry: LibraryEntry?
@@ -209,20 +214,22 @@ struct PublishedFile: Sendable {
     }
   }
 
+  func clip(of entry: LibraryEntry) -> URL { library.clip(of: entry.id) }
+
   /// `name` is for a new repo, and `note` says what is new in one that is there. `post` drafts a post on X once it is published.
-  func publish(name: String, note: String, picture: Bool, post: Bool) {
+  func publish(name: String, note: String, picture: Bool, clip: Bool, post: Bool) {
     guard let entry, case .ready(let review) = state else { return }
     problem = nil
     state = .publishing(0)
     work = Task {
       do {
-        let target = try await publish(entry.package, review, name: name, note: note, picture: picture)
+        let target = try await publish(entry.package, review, name: name, note: note, picture: picture, clip: clip)
         guard !Task.isCancelled else { return }
         state = .published(target)
         if post {
           let manifest = entry.package.manifest
           // When only its page on GitHub changed there is no new version to speak of.
-          let onlyPage = note.isEmpty && review.changes.allSatisfy { $0.file == NoodletReadme.name }
+          let onlyPage = note.isEmpty && review.changes.allSatisfy { [NoodletReadme.name, Self.clipName].contains($0.file) }
           let isNew = review.isNew ? true : onlyPage ? nil : false
           open(NoodletPost(title: manifest.title, about: isNew == false ? note : manifest.summary ?? "", isNew: isNew,
                            original: review.original?.name, link: target.installPage).page)
@@ -254,13 +261,14 @@ struct PublishedFile: Sendable {
     let words = files.contains { $0.name == NoodletReadme.name } ? String(decoding: try PublishedFile.content(of: NoodletReadme.name, in: package), as: UTF8.self) : nil
     // Its own picture is one of its files, whatever the library shows.
     let shown = ownPicture ? try PublishedFile.content(of: "preview.png", in: package) : picture
+    let film = try? Data(contentsOf: library.clip(of: package.key))
     let started = package.manifest.source?.startedAs.flatMap(GitHubNoodlet.init(name:))
     guard let target = own(package), let source = package.manifest.source, let head = try await head(of: target) else {
       let original = own(package) == nil ? package.manifest.source.flatMap(GitHubNoodlet.init) : started
       let readme = NoodletReadme(package, own: words, there: nil, picture: shown, original: original)
       let place = GitHubNoodlet(owner: github.login ?? "", repository: Self.suggestedName(package.manifest.title), folder: nil)
-      return Review(target: nil, isNew: true, head: nil, files: files, changes: Self.changes(Self.going(files, readme, to: place, picture: true), [:]),
-                    movedOn: false, original: original, picture: ownPicture ? nil : picture, readme: readme)
+      return Review(target: nil, isNew: true, head: nil, files: files, changes: Self.changes(Self.going(files, readme, to: place, picture: true), [:]) + Self.change(film, there: nil),
+                    movedOn: false, original: original, picture: ownPicture ? nil : picture, clip: film, readme: readme)
     }
     let isNew = Self.isNew(head.files), original = isNew ? started : nil
     let there = isNew ? nil : try await text(head.files[NoodletReadme.name], of: target)
@@ -273,9 +281,16 @@ struct PublishedFile: Sendable {
       try target.record(head.commit, content: digest, in: package.url)
       await findChanges()
     }
-    return Review(target: target, isNew: isNew, head: head.commit, files: files, changes: changes,
+    let filmed = Self.change(film, there: head.clip)
+    return Review(target: target, isNew: isNew, head: head.commit, files: files, changes: changes + filmed,
                   movedOn: head.commit != source.commit, original: original,
-                  picture: !ownPicture && (readme?.hasNewPicture ?? isNew) ? picture : nil, readme: readme)
+                  picture: !ownPicture && (readme?.hasNewPicture ?? isNew) ? picture : nil, clip: filmed.isEmpty ? nil : film, readme: readme)
+  }
+
+  /// Its video as one of the changes, when it has one the repo hasn't.
+  private static func change(_ clip: Data?, there: String?) -> [Change] {
+    guard let clip, PublishedFile(name: clipName, data: clip).sha != there else { return [] }
+    return [Change(file: clipName, kind: there == nil ? .added : .changed, size: clip.count, keyLine: nil)]
   }
 
   /// A noodlet's files with its README as the repo will show it, or `without` one when the repo's is the person's.
@@ -326,16 +341,17 @@ struct PublishedFile: Sendable {
       throw AppletError("\(target.name) is too large for Applet to compare with.")
     }
     let prefix = target.folder.map { $0 + "/" } ?? ""
-    var files: [String: String] = [:]
+    var files: [String: String] = [:], clip: String?
     for item in items where item["type"] as? String == "blob" {
       guard let path = item["path"] as? String, path.hasPrefix(prefix) else { continue }
       let name = String(path.dropFirst(prefix.count))
+      if name == Self.clipName { clip = item["sha"] as? String }
       if !name.split(separator: "/").contains(where: { $0.hasPrefix(".") }) { files[name] = item["sha"] as? String }
     }
-    return Head(branch: place, commit: commit, tree: tree, files: files)
+    return Head(branch: place, commit: commit, tree: tree, files: files, clip: clip)
   }
 
-  private func publish(_ package: NoodletPackage, _ review: Review, name: String, note: String, picture: Bool) async throws -> GitHubNoodlet {
+  private func publish(_ package: NoodletPackage, _ review: Review, name: String, note: String, picture: Bool, clip: Bool) async throws -> GitHubNoodlet {
     let title = package.manifest.title
     let target: GitHubNoodlet, head: Head
     var files = review.files
@@ -395,6 +411,7 @@ struct PublishedFile: Sendable {
       state = .publishing(Double(index + 1) / Double(changes.count + 1))
     }
     if picture, let image = review.picture { try await add("preview.png", image) }
+    if clip, let film = review.clip { try await add(Self.clipName, film) }
     guard !items.isEmpty else { return target }
     let (tree, made) = try await github.call("POST", repo + "/git/trees", ["base_tree": head.tree, "tree": items])
     try Self.accept(made)
@@ -495,6 +512,7 @@ struct NoodletPublishSheet: View {
   @State private var name = ""
   @State private var note = ""
   @State private var picture = true
+  @State private var clip = true
   @AppStorage(NoodletPost.key) private var suggestsPost = true
   @State private var post = true
   @State private var filesHeight: CGFloat = 34
@@ -562,12 +580,19 @@ struct NoodletPublishSheet: View {
         .frame(height: 230)
         .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator))
-      if review.picture != nil { option(review.target == nil ? "Include this picture of its window" : "Use this new picture of its window", $picture) }
+      if review.picture != nil { option(review.target == nil ? "Include this picture" : "Use this new picture", $picture) }
     } else if let data = review.picture, let image = NSImage(data: data) {
       HStack(spacing: 12) {
         Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).frame(width: 96, height: 60)
           .clipShape(RoundedRectangle(cornerRadius: 6)).opacity(picture ? 1 : 0.35)
-        option("Include this picture of its window", $picture)
+        option("Include this picture", $picture)
+      }
+    }
+    if review.clip != nil {
+      HStack(spacing: 12) {
+        ClipView(url: publisher.clip(of: entry)).frame(width: 96, height: 60)
+          .clipShape(RoundedRectangle(cornerRadius: 6)).opacity(clip ? 1 : 0.35)
+        option(review.target == nil ? "Include this video" : "Use this new video", $clip)
       }
     }
     if review.changes.isEmpty {
@@ -602,7 +627,7 @@ struct NoodletPublishSheet: View {
     if let problem = publisher.problem { Text(problem).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
     buttons {
       if !review.changes.isEmpty {
-        Button(keys.isEmpty && !review.movedOn ? "Publish" : "Publish Anyway") { publisher.publish(name: name, note: note, picture: picture, post: suggestsPost && post) }
+        Button(keys.isEmpty && !review.movedOn ? "Publish" : "Publish Anyway") { publisher.publish(name: name, note: note, picture: picture, clip: clip, post: suggestsPost && post) }
           .buttonStyle(.borderedProminent)
       }
     }
@@ -642,4 +667,26 @@ struct NoodletPublishSheet: View {
   private func warning(_ text: String) -> some View {
     Label(text, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.callout).fixedSize(horizontal: false, vertical: true)
   }
+}
+
+/// A noodlet's short video, over and over.
+private struct ClipView: NSViewRepresentable {
+  @MainActor final class Loop {
+    let player = AVQueuePlayer()
+    private let looper: AVPlayerLooper
+    init(_ url: URL) { looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url)) }
+  }
+  let url: URL
+
+  func makeCoordinator() -> Loop { Loop(url) }
+  func makeNSView(context: Context) -> AVPlayerView {
+    let view = AVPlayerView(), player = context.coordinator.player
+    view.controlsStyle = .none
+    view.videoGravity = .resizeAspectFill
+    player.isMuted = true
+    view.player = player
+    player.play()
+    return view
+  }
+  func updateNSView(_ view: AVPlayerView, context: Context) {}
 }
