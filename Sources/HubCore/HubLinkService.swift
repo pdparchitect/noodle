@@ -115,8 +115,10 @@ import ProductIdentity
     /// Each user's calls held for them, as last pushed. Those already waiting when the Hub starts were pushed before.
     @ObservationIgnored private var pushedApprovals: [UUID: Set<UUID>] = [:]
     /// Live views open on each conversation, whose they are and which card they show, to close when someone
-    /// loses it, or may no longer run noodlets here, and to sign in only to what is watched.
-    @ObservationIgnored private var surfaces: [UUID: [(user: UUID, attachment: UUID, isNoodlet: Bool, stream: any LinkServerStream)]] = [:]
+    /// loses it, or the Hub or their plan stops offering it, and to sign in only to what is watched.
+    @ObservationIgnored private var surfaces: [UUID: [(user: UUID, attachment: UUID, offer: HubOffer?, stream: any LinkServerStream)]] = [:]
+    /// The screens and shells people have open in their own computers, with no card.
+    @ObservationIgnored private var ownViews: [(user: UUID, stream: any LinkServerStream)] = []
     private static let noNoodlets = "This Noodle Hub doesn’t run noodlets for you. Run it on your device instead."
 
     private struct Settings: Codable {
@@ -402,6 +404,8 @@ import ProductIdentity
                 // goes wrong comes down it.
                 return .stream { stream in
                     Task { @MainActor in
+                        self.ownViews.removeAll { $0.stream.isClosed }
+                        self.ownViews.append((user.id, stream))
                         stream.send(LinkProtocol.encode(LinkEvent.surfaceOpened(sessionID: UUID())))
                         do { try await own.view(computers, user).relay(to: stream) }
                         catch {
@@ -462,11 +466,15 @@ import ProductIdentity
                         return (try await applets.liveView(AppletRequest(.surfaceStream, sessionID: session)), started.controls)
                     }
                 }
-                let isNoodlet = if case .noodlet = link { true } else { false }
+                let offer: HubOffer? = switch link {
+                case .browser: nil
+                case .computer: .computers
+                case .noodlet: .noodlets
+                }
                 return .stream { stream in
                     Task { @MainActor in
                         self.surfaces[conversationID, default: []].removeAll { $0.stream.isClosed }
-                        self.surfaces[conversationID, default: []].append((user.id, attachmentID, isNoodlet, stream))
+                        self.surfaces[conversationID, default: []].append((user.id, attachmentID, offer, stream))
                         stream.send(LinkProtocol.encode(LinkEvent.surfaceOpened(sessionID: UUID())))
                         do {
                             let (view, controls) = try await open()
@@ -534,10 +542,12 @@ import ProductIdentity
 
     /// Tells admins' devices when the users change, however they change, including on the Hub.
     private func watchUsers() {
-        withObservationTracking { _ = (access.users, access.devices, access.plans, access.streamsNoodlets as Bool) } onChange: { [weak self] in
+        withObservationTracking {
+            _ = (access.users, access.devices, access.plans, access.streamsNoodlets as Bool, access.offersComputers, access.offersNoodlets)
+        } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
-                self.closeRefusedNoodlets()
+                self.closeRefused()
                 let seen = UsersSeen(self.access)
                 if seen != self.usersSeen {
                     self.updateGate()
@@ -549,19 +559,27 @@ import ProductIdentity
         }
     }
 
-    /// Ends the noodlets people watch here once they may no longer run them on the Hub. Their other live views stay.
-    private func closeRefusedNoodlets() {
+    /// Ends what people have open here once the Hub or their plan stops offering it: a computer's screen or shell, or a
+    /// noodlet run on the Hub. Their other live views stay.
+    private func closeRefused() {
         for (conversation, open) in surfaces {
-            let refused = open.filter { view in
-                view.isNoodlet && !view.stream.isClosed && access.users.first { $0.id == view.user }.map(access.streamsNoodlets) == false
-            }
-            guard !refused.isEmpty else { continue }
-            for view in refused {
-                view.stream.send(LinkProtocol.encode(LinkEvent.surfaceFailed(reason: Self.noNoodlets)))
-                view.stream.close()
-            }
+            for view in open { if let offer = view.offer { closeIfRefused(view.stream, offer, for: view.user) } }
             surfaces[conversation] = open.filter { !$0.stream.isClosed }
         }
+        for view in ownViews { closeIfRefused(view.stream, .computers, for: view.user) }
+        ownViews.removeAll { $0.stream.isClosed }
+    }
+
+    private func closeIfRefused(_ stream: any LinkServerStream, _ offer: HubOffer, for id: UUID) {
+        guard !stream.isClosed, let user = access.users.first(where: { $0.id == id }) else { return }
+        let reason: String
+        do {
+            try access.checkOffers(offer, to: user)
+            guard offer == .noodlets, !access.streamsNoodlets(for: user) else { return }
+            reason = Self.noNoodlets
+        } catch { reason = error.localizedDescription }
+        stream.send(LinkProtocol.encode(LinkEvent.surfaceFailed(reason: reason)))
+        stream.close()
     }
 
     private func watchDevices() {

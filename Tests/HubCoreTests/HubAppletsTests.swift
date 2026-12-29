@@ -552,14 +552,18 @@ import XCTest
         XCTAssertEqual(f.applet.opened.count, 1)
     }
 
-    /// Turning it off, for everyone or for their plan, also ends what someone is watching, and says why.
+    /// Turning it or noodlets off, for everyone or for their plan, also ends what someone is watching, and says why.
     func testTurningRunOnHubOffEndsTheNoodletSomeoneWatches() async throws {
         let f = try await fixture()
         let bot = try f.hub.bots.create(LinkBotDraft(name: "Alfred", provider: "claude-code"), for: f.ada)
         let link = try post(made(in: folder(of: bot, f), f), in: bot, byBot: true, hub: f.hub)
         let plan = try XCTUnwrap(f.hub.access.plans.first { $0.name == "Family" })
-        for (why, turn) in [("the plan", { f.hub.access.setStreamsNoodlets($0, in: plan) }),
-                            ("the whole Hub", { f.hub.access.setStreamsNoodlets($0) })] as [(String, (Bool) -> Void)] {
+        let noRun = "This Noodle Hub doesn’t run noodlets for you. Run it on your device instead."
+        for (why, says, turn) in [("the plan", noRun, { f.hub.access.setStreamsNoodlets($0, in: plan) }),
+                                  ("the whole Hub", noRun, { f.hub.access.setStreamsNoodlets($0) }),
+                                  ("noodlets in the plan", "Your plan does not include noodlets.", { f.hub.access.setOffers(.noodlets, $0, in: plan) }),
+                                  ("noodlets on the whole Hub", "This Noodle Hub doesn’t offer noodlets right now.", { f.hub.access.setOffers(.noodlets, $0) })]
+            as [(String, String, (Bool) -> Void)] {
             let (channel, _) = try await f.device.firstSurfacePackets(.openSurface(conversationID: bot.conversationID, attachmentID: link))
             let timeout = Task { try await Task.sleep(for: .seconds(10)); channel.cancel() }
             defer { timeout.cancel(); channel.cancel() }
@@ -568,7 +572,7 @@ import XCTest
             let began = Date()
             for try await frame in channel.frames { if case .failed(let why)? = LinkSurface.message(frame) { reason = why } }
             XCTAssertLessThan(Date().timeIntervalSince(began), 9, "It ends by itself, turned off for \(why)")
-            XCTAssertEqual(reason, "This Noodle Hub doesn’t run noodlets for you. Run it on your device instead.", "Turned off for \(why)")
+            XCTAssertEqual(reason, says, "Turned off for \(why)")
             turn(true)
         }
     }

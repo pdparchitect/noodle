@@ -433,5 +433,17 @@ import XCTest
             }
             XCTAssertFalse(first.map { String(decoding: $0, as: UTF8.self).contains("surfaceOpened") } ?? false, "\(request)")
         }
+
+        // Moved to a plan without computers, she loses both views at once, not only the next one she opens.
+        let guests = try f.hub.access.addPlan(named: "Guests")
+        f.hub.access.setOffers(.computers, false, in: guests)
+        f.hub.access.move(f.ada, to: guests)
+        for (view, what) in [(channel, "from the card"), (own, "from the list")] {
+            let timeout = Task { try await Task.sleep(for: .seconds(10)); view.cancel() }
+            defer { timeout.cancel() }
+            var reason: String?
+            for try await frame in view.frames { if case .failed(let why)? = LinkSurface.message(frame) { reason = why } }
+            XCTAssertEqual(reason, "Your plan does not include computers.", what)
+        }
     }
 }
