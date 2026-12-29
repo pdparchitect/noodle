@@ -27,7 +27,7 @@ final class MenuTests: XCTestCase {
             runner.stop()
             try? FileManager.default.removeItem(at: root)
         }
-        try await runner.start()
+        try await runner.load()
         _ = try await runner.evaluate("await noodle.menu.set('play', {title:'Pause'}); await noodle.menu.set('mute', {checked:true}); return await noodle.menu.set('next', {enabled:false})")
 
         let menu = try XCTUnwrap(runner.page.dockMenu())
@@ -76,7 +76,7 @@ final class MenuTests: XCTestCase {
             runner.stop()
             try? FileManager.default.removeItem(at: root)
         }
-        try await runner.start()
+        try await runner.load()
         let page = runner.page
         XCTAssertEqual(page.menus, package.manifest.menus)
         var changes = 0

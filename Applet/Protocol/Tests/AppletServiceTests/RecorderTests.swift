@@ -1,7 +1,7 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-import AppletService
+@testable import AppletService
 import Foundation
 import XCTest
 
@@ -53,6 +53,14 @@ import XCTest
         // Three frames at 30 a second last a tenth of a second, which is as long as the sound may be.
         XCTAssertEqual(writer.frames.count, 3)
         XCTAssertEqual(sound.count, 48000 * 2 / 10)
+    }
+
+    /// Recorded at a few frames a second, the last one lasts as long as the one before, and so does the sound under it.
+    func testTheLastFrameLastsAsLongAsTheOneBefore() {
+        XCTAssertEqual(NoodletRecorder.end(of: 0, after: nil), 1)
+        XCTAssertEqual(NoodletRecorder.end(of: 1, after: 0), 2, "Filmed, every slot has its frame")
+        XCTAssertEqual(NoodletRecorder.end(of: 9, after: 6), 12)
+        XCTAssertEqual(NoodletRecorder.end(of: 60, after: 30), 90)
     }
 
     /// A recording that captured nothing says so, and leaves no file.

@@ -6,6 +6,7 @@ import AppletBridge
 import AppletCore
 import XCTest
 
+@testable import AppletService
 @testable import NoodleApplet
 
 /// Something moving at a steady pace in a noodlet has to move by the same amount in every frame of

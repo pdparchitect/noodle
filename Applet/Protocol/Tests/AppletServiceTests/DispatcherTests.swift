@@ -15,9 +15,22 @@ import XCTest
     var evaluated: [String] = []
     var delivered: [SurfaceInput] = []
     var stopped = false
+    var closed: (() -> Void)?
+    /// Whether it is in a window the person sees, on a host that has them.
+    var isShown = false
+    var madeWay = false
+    /// The page it took the place of, and whether that one was still up then.
+    var replaced: (page: StandInPage, stopped: Bool)?
     let setup: NoodletPageSetup
     init(_ setup: NoodletPageSetup) { self.setup = setup }
     func load() async throws {}
+    func load(replacing old: (any NoodletEnginePage)?) async throws {
+        replaced = (old as? StandInPage).map { ($0, $0.stopped) }
+        isShown = setup.foreground
+    }
+    func show() { setMuted(false); isShown = true }
+    func hide() { setMuted(true); isShown = false }
+    func makeWay() { madeWay = true }
     func evaluate(_ source: String) async throws -> String {
         evaluated.append(source)
         return "42"
@@ -191,6 +204,10 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
             "synthetic": false, "animationFrameCount": 3]])
         XCTAssertEqual(rendering.0 as? Bool, true)
         XCTAssertEqual(engine.pages.first?.rendering?.animationFrameCount, 3)
+        // A malformed state is reported, and never overwrites the last good one.
+        let malformed = await bridge.handle(operation: "rendering", body: ["state": ["mode": "idle"]])
+        XCTAssertNotNil(malformed.1)
+        XCTAssertEqual(engine.pages.first?.rendering?.readyState, "complete")
         let window = await bridge.handle(operation: "window", body: ["action": "zoom"])
         XCTAssertEqual(window.1, "Unknown bridge operation.")
     }
@@ -243,6 +260,62 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
         record.owner = bot
         let refused = await dispatcher.perform(record, caller: hub)
         XCTAssertEqual(refused.errorCode, "unsupported-operation")
+    }
+
+    /// A noodlet the person has in front of them stays up until its next version has taken its place.
+    func testRestartingANoodletThePersonSeesReplacesItsWindow() async throws {
+        let dispatcher = try dispatcher()
+        var open = AppletRequest(.open)
+        open.path = try noodlet().path
+        open.mode = "foreground"
+        let opened = await dispatcher.perform(open, caller: hub)
+        XCTAssertNil(opened.error)
+        let restarted = await dispatcher.perform(AppletRequest(.restart, sessionID: opened.sessionID), caller: hub)
+        XCTAssertNil(restarted.error)
+        XCTAssertEqual(restarted.mode, "foreground")
+        let (old, new) = (engine.pages[0], engine.pages[1])
+        XCTAssertTrue(old.madeWay)
+        XCTAssertTrue(new.replaced?.page === old)
+        XCTAssertEqual(new.replaced?.stopped, false, "It was gone before the next one came up")
+        XCTAssertTrue(old.stopped)
+
+        // Once the person has closed it, it comes back out of sight.
+        new.isShown = false
+        let again = await dispatcher.perform(AppletRequest(.restart, sessionID: restarted.sessionID), caller: hub)
+        XCTAssertEqual(again.mode, "background")
+        XCTAssertNil(engine.pages[2].replaced)
+    }
+
+    func testClosingItsWindowEndsTheSession() async throws {
+        let dispatcher = try dispatcher()
+        var open = AppletRequest(.open)
+        open.path = try noodlet().path
+        open.mode = "foreground"
+        let opened = await dispatcher.perform(open, caller: hub)
+        var changes = 0
+        dispatcher.changed = { changes += 1 }
+        engine.pages.first?.closed?()
+        XCTAssertEqual(changes, 1)
+        let status = await dispatcher.perform(AppletRequest(.status, sessionID: opened.sessionID), caller: hub)
+        XCTAssertEqual(status.state, "stopped")
+        XCTAssertEqual(status.viewAvailable, false)
+    }
+
+    /// A noodlet's own app is no bot, and uses only its own noodlet.
+    func testAHostMayAllowAnOwnerThatIsNoBotOneNoodlet() async throws {
+        let dispatcher = try dispatcher()
+        let mine = await open(dispatcher, try noodlet()), another = await open(dispatcher, try noodlet("Other"))
+        dispatcher.allows = { owner, noodlet in owner == "app" && noodlet == mine.noodletID }
+        func archive(_ id: UUID?) async -> AppletResponse {
+            var request = AppletRequest(.archive)
+            request.noodletID = id
+            request.owner = "app"
+            return await dispatcher.perform(request, caller: "app")
+        }
+        let given = await archive(mine.noodletID)
+        XCTAssertNil(given.error)
+        let refused = await archive(another.noodletID)
+        XCTAssertEqual(refused.errorCode, "session-unavailable")
     }
 
     /// A bot that leaves a session running unused is asked, through its app, to close it.

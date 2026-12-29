@@ -6,6 +6,7 @@ import AppletBridge
 import AppletCore
 import XCTest
 
+@testable import AppletService
 @testable import NoodleApplet
 
 /// A noodlet Noodle opened from a conversation passes the person's annotation shortcut back to
