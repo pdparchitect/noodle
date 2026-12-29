@@ -116,6 +116,7 @@ jobs:
             macos:Computer/Containers)  use runner=xcode-27 xcode=27.2 metal=true lfs=true sandbox=true scratch=.build/computer-containers ;;
             macos:Computer/LocalMac)    use runner=xcode-27 xcode=27.2 metal=true lfs=true sandbox=true scratch=.build/localmac ;;
             macos:Browser)              use runner=macos-26 lfs=true sandbox=true scratch=.build/browser ;;
+            macos:Browser/BrowserProtocol) use runner=macos-26 lfs=true sandbox=true scratch=.build/browser-protocol ;;
             macos:Terminal)             use runner=xcode-27 xcode=27.2 sandbox=true scratch=.build/terminal ;;
             macos:Server)               use runner=macos-26 scratch=.build/server ;;
             macos:Incubator/Pion)       use runner=xcode-27 xcode=27.2 lfs=true sandbox=true scratch=.build/pion ;;
