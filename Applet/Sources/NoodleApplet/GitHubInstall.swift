@@ -52,6 +52,13 @@ struct GitHubNoodlet: Equatable, Sendable {
     self.init(repo: String(source.repository.dropFirst(site.count)), folder: source.folder)
   }
 
+  /// The one of this `name`.
+  init?(name: String) {
+    let parts = name.split(separator: "/", maxSplits: 2).map(String.init)
+    guard parts.count > 1 else { return nil }
+    self.init(repo: parts[0] + "/" + parts[1], folder: parts.count > 2 ? parts[2] : nil)
+  }
+
   private init?(repo: String, folder: String?) {
     let names = repo.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
     // GitHub's own rules for the names of accounts and repos.
@@ -139,7 +146,8 @@ struct GitHubNoodlet: Equatable, Sendable {
   }
 
   /// Notes in the manifest which version the copy matches, for its bot or Applet to compare with later.
-  func record(_ commit: String, content: String?, in package: URL) throws {
+  /// `original` is someone else's it started as, kept until it is published so the credit outlasts a failed try.
+  func record(_ commit: String, content: String?, original: GitHubNoodlet? = nil, in package: URL) throws {
     let file = package.appendingPathComponent(AppletFormat.manifest)
     guard var manifest = try? JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any] else {
       throw AppletError("\(AppletFormat.manifest) in \(name) can’t be read.")
@@ -147,6 +155,7 @@ struct GitHubNoodlet: Equatable, Sendable {
     var source = ["repository": "https://github.com/\(owner)/\(repository)", "commit": commit]
     source["folder"] = folder
     source["content"] = content
+    source["startedAs"] = original?.name
     manifest["source"] = source
     try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]).write(to: file)
   }

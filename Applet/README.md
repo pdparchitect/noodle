@@ -69,8 +69,8 @@ choose **Publish**. What the noodlet has saved, its secrets and its hidden files
 
 The page shows the noodlet's icon, a picture of its window, its controls and what it asks to use, with an
 Install button to share. To say more, ask your bot to write a README for the noodlet, or edit the page on
-GitHub. Each publish updates only the parts marked as written by Noodle Applet; delete those marks on
-GitHub to keep the whole page as you wrote it.
+GitHub. Each publish updates only the parts marked as written by Noodle Applet, and the rest once the
+noodlet's own README changes; delete those marks on GitHub to keep the whole page as you wrote it.
 
 After you or your bot change the noodlet, choose **Publish Changes…** to send what is new. **Changed**
 in the sidebar lists every noodlet that has some. Your bots can't publish, and never see your GitHub sign-in.

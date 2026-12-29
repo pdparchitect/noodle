@@ -13,13 +13,14 @@ import SwiftUI
   static let name = "README.md", iconName = ".github/icon.png", bannerName = ".github/banner.png"
 
   /// What the pictures in the repo were drawn from, kept in the README: two drawings of the same are never the same file.
+  /// `words` tells one version of the noodlet's own README from another, so a page changed on GitHub stays until that does.
   struct Drawn: Equatable {
-    var icon: String, picture: String?
-    var mark: String { "icon:\(icon)" + (picture.map { " picture:\($0)" } ?? "") }
-    init(icon: String, picture: String?) { (self.icon, self.picture) = (icon, picture) }
+    var icon: String, picture: String?, words: String?
+    var mark: String { "icon:\(icon)" + (picture.map { " picture:\($0)" } ?? "") + (words.map { " words:\($0)" } ?? "") }
+    init(icon: String, picture: String?, words: String?) { (self.icon, self.picture, self.words) = (icon, picture, words) }
     init?(in readme: String) {
-      guard let found = readme.firstMatch(of: #/<!-- noodlet-top icon:([0-9a-f]+)(?: picture:([0-9a-f]+))?/#) else { return nil }
-      (icon, picture) = (String(found.1), found.2.map(String.init))
+      guard let found = readme.firstMatch(of: #/<!-- noodlet-top icon:([0-9a-f]+)(?: picture:([0-9a-f]+))?(?: words:([0-9a-f]+))?/#) else { return nil }
+      (icon, picture, words) = (String(found.1), found.2.map(String.init), found.3.map(String.init))
     }
   }
 
@@ -39,15 +40,17 @@ import SwiftUI
     if let own, !Self.isMarked(own), own.contains("https://get.usenoodle.app/") { return nil }
     if let there, !Self.isMarked(there) { return nil }
     manifest = package.manifest
-    base = own ?? there
-    self.there = there.flatMap(Drawn.init(in:))
+    let drawnThere = there.flatMap(Drawn.init(in:)), written = own.map { String(NoodletPackage.digest(Data(Self.words(in: $0).utf8)).prefix(12)) }
+    // The page was made from this same README: what differs in it is the person's.
+    base = written != nil && written == drawnThere?.words ? there : own ?? there
+    self.there = drawnThere
     basedOn = original.map { "Based on <a href=\"\(Self.html($0.page().absoluteString))\">\(Self.html($0.name))</a>" }
       ?? there?.firstMatch(of: #/Based on <a href="https://github\.com/[^"<>]+">[^<>]+</a>/#).map { String($0.0) }
     let image = picture.flatMap(NSImage.init(data:)), bar = manifest.window?.titlebar
     let drawnFrom = ["1", manifest.title, manifest.symbol ?? "", manifest.color ?? "", bar.map { "\($0)" } ?? "",
                      (try? Data(contentsOf: package.url.appendingPathComponent("icon.png"))).map(NoodletPackage.digest) ?? ""]
     now = Drawn(icon: String(NoodletPackage.digest(Data(drawnFrom.joined(separator: "\n").utf8)).prefix(12)),
-                picture: image == nil ? nil : picture.map { String(NoodletPackage.digest($0).prefix(12)) })
+                picture: image == nil ? nil : picture.map { String(NoodletPackage.digest($0).prefix(12)) }, words: written)
     icon = NoodletIcon.image(manifest, package: package.url).map { NSImage(cgImage: $0, size: NSSize(width: 256, height: 256)) }
     banner = image.flatMap { ImageRenderer(content: NoodletBanner(manifest: package.manifest, picture: $0)).nsImage }
   }
@@ -57,7 +60,7 @@ import SwiftUI
 
   /// Without `picture` the repo's own one stays, if it has one.
   private func drawn(picture: Bool) -> Drawn {
-    Drawn(icon: now.icon, picture: picture || !hasNewPicture ? now.picture ?? there?.picture : there?.picture)
+    Drawn(icon: now.icon, picture: picture || !hasNewPicture ? now.picture ?? there?.picture : there?.picture, words: now.words)
   }
 
   /// The pictures the repo lacks.
@@ -83,8 +86,9 @@ import SwiftUI
   private static func isMarked(_ text: String) -> Bool { text.contains(topPart) || text.contains(bottomPart) }
 
   /// What isn't Applet's, without a title of its own, as the page has one.
-  var words: String {
-    let text = (base ?? "").replacing(Self.topPart, with: "").replacing(Self.bottomPart, with: "")
+  var words: String { Self.words(in: base ?? "") }
+  private static func words(in readme: String) -> String {
+    let text = readme.replacing(Self.topPart, with: "").replacing(Self.bottomPart, with: "")
       .replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     guard text.hasPrefix("# ") else { return text }
     return text.drop { $0 != "\n" }.trimmingCharacters(in: .whitespacesAndNewlines)

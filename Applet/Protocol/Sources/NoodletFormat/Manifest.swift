@@ -29,6 +29,8 @@ public struct NoodletSource: Codable, Sendable, Equatable {
   public var folder: String?
   /// A digest of this copy's files as they were in that version, which says whether they have changed since.
   public var content: String?
+  /// Someone else's noodlet this one started as, `owner/name/folder`, until its first publish has gone through.
+  public var startedAs: String?
   public init(repository: String, commit: String, folder: String? = nil, content: String? = nil) {
     self.repository = repository
     self.commit = commit
