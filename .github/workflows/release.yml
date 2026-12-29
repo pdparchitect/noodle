@@ -710,7 +710,7 @@ jobs:
       always() && !cancelled() && needs.tag.result == 'success' &&
       needs.versions.outputs.computer == 'true' &&
       (needs.versions.outputs.images != 'true' || needs.publish-images.result == 'success')
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
@@ -725,6 +725,8 @@ jobs:
           path: dist/computer-${{ env.COMPUTER_VERSION }}
       - name: Verify public image channel before releasing Computer
         run: python3 scripts/computer-image-registry.py channel
+      - name: Install zsh
+        run: sudo apt-get update && sudo apt-get install -y zsh
       - name: Publish the verified Computer archive and update channel
         env:
           GH_TOKEN: ${{ github.token }}
@@ -740,7 +742,7 @@ jobs:
     if: >-
       always() && !cancelled() && needs.tag.result == 'success' &&
       needs.versions.outputs.applet == 'true'
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
@@ -753,6 +755,8 @@ jobs:
         with:
           name: applet-release-assets
           path: dist/applet-${{ env.APPLET_VERSION }}
+      - name: Install zsh
+        run: sudo apt-get update && sudo apt-get install -y zsh
       - name: Publish the verified Applet archive and update channel
         env:
           GH_TOKEN: ${{ github.token }}
@@ -768,7 +772,7 @@ jobs:
     if: >-
       always() && !cancelled() && needs.tag.result == 'success' &&
       needs.versions.outputs.browser == 'true'
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
@@ -781,6 +785,8 @@ jobs:
         with:
           name: browser-release-assets
           path: dist/browser-${{ env.BROWSER_VERSION }}
+      - name: Install zsh
+        run: sudo apt-get update && sudo apt-get install -y zsh
       - name: Publish the verified Browser archive and update channel
         env:
           GH_TOKEN: ${{ github.token }}
@@ -796,7 +802,7 @@ jobs:
     if: >-
       always() && !cancelled() && needs.tag.result == 'success' &&
       needs.versions.outputs.hub == 'true'
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
@@ -809,6 +815,8 @@ jobs:
         with:
           name: hub-release-assets
           path: dist/hub-${{ env.HUB_VERSION }}
+      - name: Install zsh
+        run: sudo apt-get update && sudo apt-get install -y zsh
       - name: Publish the verified Hub archive and update channel
         env:
           GH_TOKEN: ${{ github.token }}
@@ -824,7 +832,7 @@ jobs:
     if: >-
       always() && !cancelled() && needs.tag.result == 'success' &&
       needs.versions.outputs.terminal == 'true'
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
@@ -847,6 +855,8 @@ jobs:
           pattern: terminal-release-windows-*
           path: dist
           merge-multiple: true
+      - name: Install zsh
+        run: sudo apt-get update && sudo apt-get install -y zsh
       - name: Publish the verified Terminal archive and download channel
         env:
           GH_TOKEN: ${{ github.token }}

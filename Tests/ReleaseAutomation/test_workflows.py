@@ -164,6 +164,21 @@ class WorkflowTests(unittest.TestCase):
             self.assertFalse(condition(gate, {**self.base(), 'needs.checks.result': result}))
             self.assertFalse(condition(gate, {**self.base(), 'needs.workflow-lint.result': result}))
 
+    def test_publishing_never_waits_for_a_mac(self):
+        # Few Macs run at once, and a pull request's tests can hold them all while a finished release waits to upload.
+        jobs = {name: job for name, job in self.jobs.items() if name.startswith('publish-')}
+        for product in ['pion', 'rook']:
+            jobs['publish-' + product] = workflow(product + '-release.yml')['jobs']['publish']
+        # Only Apple's own tools upload to TestFlight.
+        self.assertEqual(jobs.pop('publish-mobile')['runs-on'], 'macos-26')
+        for name, job in jobs.items():
+            self.assertTrue(job['runs-on'].startswith('ubuntu-'), name)
+            runs = [step.get('run', '') for step in job['steps']]
+            uses = [index for index, run in enumerate(runs) if re.search(r'^\s*zsh ', run, re.M)]
+            installs = [index for index, run in enumerate(runs) if 'apt-get install -y zsh' in run]
+            if uses:
+                self.assertTrue(installs and installs[0] < uses[0], f'{name} needs zsh, which the Linux image lacks')
+
     def test_noodle_releases_only_with_noodle_for_windows(self):
         # Noodle for Windows has Noodle's version and ships in its release: its build gates Noodle's tag, and no other's.
         prepare = self.jobs['prepare-windows']

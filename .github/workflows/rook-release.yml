@@ -162,7 +162,7 @@ jobs:
 
   publish:
     needs: [plan, release]
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
@@ -179,6 +179,8 @@ jobs:
         with:
           name: rook-release-assets
           path: dist/rook-${{ needs.plan.outputs.version }}
+      - name: Install zsh
+        run: sudo apt-get update && sudo apt-get install -y zsh
       - name: Publish the verified Rook archive and update channel
         env:
           GH_TOKEN: ${{ github.token }}
