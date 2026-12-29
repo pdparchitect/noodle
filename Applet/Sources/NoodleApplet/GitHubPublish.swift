@@ -687,7 +687,8 @@ struct NoodletPublishSheet: View {
       let shape = image.map { min(max($0.size.width / max($0.size.height, 1), 1.25), 2) } ?? 1.6
       Color.clear.aspectRatio(shape, contentMode: .fit)
         .overlay {
-          if hasClip { ClipView(url: clip) } else if let image { Image(nsImage: image).resizable().aspectRatio(contentMode: .fill) }
+          if let image { Image(nsImage: image).resizable().aspectRatio(contentMode: .fill) }
+          if hasClip { ClipView(url: clip) }
         }
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.12)))
@@ -830,11 +831,12 @@ struct NoodletPublishSheet: View {
   }
 }
 
-/// A noodlet's short video, over and over.
-private struct ClipView: NSViewRepresentable {
+/// A noodlet's short video, over and over and without sound. What is behind it shows until it can play.
+struct ClipView: NSViewRepresentable {
   @MainActor final class Loop {
     let player = AVQueuePlayer()
     private let looper: AVPlayerLooper
+    fileprivate var appears: NSKeyValueObservation?
     init(_ url: URL) { looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url)) }
   }
   let url: URL
@@ -846,8 +848,16 @@ private struct ClipView: NSViewRepresentable {
     view.videoGravity = .resizeAspectFill
     player.isMuted = true
     view.player = player
+    view.alphaValue = 0
+    context.coordinator.appears = view.observe(\.isReadyForDisplay, options: [.initial, .new]) { view, _ in
+      MainActor.assumeIsolated { if view.isReadyForDisplay { view.animator().alphaValue = 1 } }
+    }
     player.play()
     return view
+  }
+  static func dismantleNSView(_ view: AVPlayerView, coordinator: Loop) {
+    coordinator.player.pause()
+    view.player = nil
   }
   func updateNSView(_ view: AVPlayerView, context: Context) {}
 }

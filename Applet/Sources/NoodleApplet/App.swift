@@ -9,6 +9,7 @@ import NoodleSettingsUI
 import NoodleWallpaper
 import ProductIdentity
 import NoodletRuntime
+import QuickLook
 import SwiftUI
 
 /// Claims the app's single running copy before SwiftUI makes its delegate, which opens its data.
@@ -374,6 +375,9 @@ private struct LibraryView: View {
   @State private var columnVisibility = NavigationSplitViewVisibility.all
   @State private var trashing: LibraryEntry?
   @State private var removing: LibraryEntry?
+  /// What Quick Look shows, and what else it can.
+  @State private var previewed: URL?
+  @State private var previews: [URL] = []
   @AppStorage("AppletSidebarVisible") private var sidebarVisible = true
   @AppStorage("AppletCategoriesExpanded") private var categoriesExpanded = true
   @AppStorage("AppletPeopleExpanded") private var peopleExpanded = true
@@ -558,6 +562,7 @@ private struct LibraryView: View {
     } message: {
       Text(runtime.error ?? library.error ?? "")
     }
+    .quickLookPreview($previewed, in: previews)
     .confirmationDialog(
       "Move to Trash?", isPresented: Binding(get: { trashing != nil }, set: { if !$0 { trashing = nil } }),
       titleVisibility: .visible
@@ -589,6 +594,10 @@ private struct LibraryView: View {
     var card = NoodletCard(library: library, runtime: runtime, entry: entry,
                            remove: { removing = $0 }, trash: { trashing = $0 }, install: install)
     card.publishing = publisher.items
+    card.quickLook = {
+      previews = library.previews(of: $0)
+      previewed = previews.first
+    }
     return card
   }
   /// Leaves only the noodlet's card, as searching for it where it is listed does.

@@ -62,7 +62,12 @@ import XCTest
             return (url.lastPathComponent, try Data(contentsOf: url))
         }
 
+        // Quick Look shows both by its name, the video first, and copying one takes nothing from it.
+        let shown = library.previews(of: entry)
+        XCTAssertEqual(shown.map(\.lastPathComponent), ["Day-Night- 2.mp4", "Day-Night- 2.png"])
+
         library.copyPreview(picture, of: entry, to: pasteboard)
+        XCTAssertEqual(try shown.map { try Data(contentsOf: $0) }, [Data([3, 4]), Data([1, 2])])
         XCTAssertEqual(try copied().name, "Day-Night- 2.png")
         XCTAssertEqual(try copied().data, Data([1, 2]))
         XCTAssertEqual(pasteboard.data(forType: .png), Data([1, 2]))
@@ -71,6 +76,9 @@ import XCTest
         XCTAssertEqual(try copied().name, "Day-Night- 2.mp4")
         XCTAssertEqual(try copied().data, Data([3, 4]))
         XCTAssertNil(pasteboard.data(forType: .png))
+
+        try FileManager.default.removeItem(at: video)
+        XCTAssertEqual(library.previews(of: entry).map(\.pathExtension), ["png"])
 
         // One that has gone since the menu opened leaves the clipboard as it was.
         try FileManager.default.removeItem(at: picture)

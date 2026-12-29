@@ -19,11 +19,17 @@ struct NoodletCard: View {
   var install: ((LibraryEntry) -> Void)? = nil
   /// The items for publishing it, where it can be.
   var publishing: ((LibraryEntry) -> NoodletPublishItems?)? = nil
+  /// Shows its video and picture larger.
+  var quickLook: ((LibraryEntry) -> Void)? = nil
   /// Only where a list of hidden noodlets can bring one back.
   var hides = true
 
   @State private var picture: CGImage?
   @State private var unreadable = false
+  @State private var hovered = false
+  /// Whether its video plays in place of its picture.
+  @State private var plays = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private func icon(_ size: CGFloat) -> some View {
     Image(nsImage: library.icon(of: entry) ?? NSImage()).resizable().frame(width: size, height: size).accessibilityHidden(true)
@@ -49,6 +55,8 @@ struct NoodletCard: View {
           } else if wanted == nil || unreadable {
             icon(72).shadow(color: .black.opacity(0.25), radius: 8, y: 3)
           }
+          // Clicks are the card's.
+          if plays { ClipView(url: library.clip(of: entry.id)).allowsHitTesting(false).accessibilityHidden(true) }
           VStack {
             HStack {
               if running {
@@ -97,6 +105,13 @@ struct NoodletCard: View {
       unreadable = read == nil
       withAnimation(.easeOut(duration: 0.15)) { picture = read }
     }
+    .onHover { hovered = $0 }
+    .task(id: hovered) {
+      plays = false
+      // Only where the pointer rests, not on every card it crosses.
+      guard hovered, !reduceMotion, (try? await Task.sleep(for: .milliseconds(250))) != nil else { return }
+      plays = FileManager.default.fileExists(atPath: library.clip(of: entry.id).path)
+    }
     .contextMenu {
       Button("Open") { runtime.open(entry.package) }
       if running {
@@ -109,6 +124,7 @@ struct NoodletCard: View {
       let video = library.clip(of: entry.id), hasVideo = FileManager.default.fileExists(atPath: video.path)
       if wanted != nil || hasVideo {
         Divider()
+        if let quickLook { Button("Quick Look") { quickLook(entry) } }
         if wanted != nil { Button("Copy Preview Image") { library.copyPreview(library.thumbnail(of: entry), of: entry) } }
         if hasVideo { Button("Copy Preview Video") { library.copyPreview(video, of: entry) } }
       }

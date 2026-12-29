@@ -487,17 +487,34 @@ struct HubPerson: Hashable, Identifiable, Decodable {
   }
   /// Where the noodlet's short video is kept, beside its picture. It may not exist.
   func clip(of key: String) -> URL { root.appendingPathComponent("Thumbnails/\(key).mp4") }
+  /// The noodlet's video and picture to look at, each as a file of its name; none that doesn't exist.
+  func previews(of entry: LibraryEntry) -> [URL] {
+    do {
+      let files = [clip(of: entry.id), thumbnail(of: entry)].filter { FileManager.default.fileExists(atPath: $0.path) }
+      return try named(files, for: entry, in: "Shown Preview")
+    } catch {
+      self.error = error.localizedDescription
+      return []
+    }
+  }
+  /// Copies of these files called what the noodlet is, as here they have names nobody would know, and change with it.
+  /// `folder` keeps only the last ones.
+  private func named(_ files: [URL], for entry: LibraryEntry, in folder: String) throws -> [URL] {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(folder, isDirectory: true)
+    try? FileManager.default.removeItem(at: folder)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let name = String(entry.title.map { "/:".contains($0) ? "-" : $0 }.drop { $0 == "." }.prefix(80))
+    return try files.map { file in
+      let copy = folder.appendingPathComponent((name.isEmpty ? "Preview" : name) + "." + file.pathExtension)
+      try FileManager.default.copyItem(at: file, to: copy)
+      return copy
+    }
+  }
   /// Puts the noodlet's picture or video on the clipboard as a file of the noodlet's name, and a picture as an image too,
   /// for what takes only one of them.
   func copyPreview(_ file: URL, of entry: LibraryEntry, to pasteboard: NSPasteboard = .general) {
     do {
-      // A copy, as the file here has a name nobody would know, and changes with the noodlet. Only the last one is kept.
-      let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Copied Preview", isDirectory: true)
-      try? FileManager.default.removeItem(at: folder)
-      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-      let name = String(entry.title.map { "/:".contains($0) ? "-" : $0 }.drop { $0 == "." }.prefix(80))
-      let copy = folder.appendingPathComponent((name.isEmpty ? "Preview" : name) + "." + file.pathExtension)
-      try FileManager.default.copyItem(at: file, to: copy)
+      let copy = try named([file], for: entry, in: "Copied Preview")[0]
       let item = NSPasteboardItem()
       item.setString(copy.absoluteString, forType: .fileURL)
       if file.pathExtension == "png" { item.setData(try Data(contentsOf: copy), forType: .png) }

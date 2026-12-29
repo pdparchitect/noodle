@@ -5,7 +5,8 @@
 ### Added
 
 - A noodlet can show the files it saves in Finder when you click a button in it, so you can copy files in or out. It only shows them, never opens them. Ask your bot to add this to a noodlet.
-- Right-click a noodlet in the library to copy its preview image or preview video, when it has one, and paste it into Finder, a message or a document.
+- Rest the pointer on a noodlet in the library to play its preview video, when it has one. It stays still when Reduce Motion is on.
+- Right-click a noodlet in the library and choose Quick Look to see its preview video or image larger, or copy either and paste it into Finder, a message or a document.
 - Once a noodlet is published, its preview video plays there, with a button to copy the video or the preview image into a post about it.
 - The menus a noodlet adds to the menu bar can have submenus, such as Speed in a player. Ask your bot to add one. Versions of Applet before this one can’t open a noodlet that has them.
 - You can cancel while a noodlet is being published. What is on GitHub stays as it was.
