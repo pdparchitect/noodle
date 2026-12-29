@@ -132,6 +132,13 @@ import SwiftUI
     return facts
   }
 
+  /// The page's button, drawn by the site it opens. One that runs on the web is offered there first; Install is on the
+  /// same page.
+  var button: (image: String, label: String) {
+    guard manifest.web == true else { return ("button.svg", "Install in Noodle Applet") }
+    return manifest.category == "games" ? ("button-play.svg", "Play in Browser") : ("button-try.svg", "Try in Browser")
+  }
+
   /// Its last words stay together, so none is left on a line of its own. GitHub has no other say in how a line wraps.
   var summary: String? {
     guard let text = manifest.summary, !text.isEmpty else { return nil }
@@ -151,7 +158,7 @@ import SwiftUI
     let title = Self.html(manifest.title)
     var lines = ["<p align=\"center\"><img src=\"\(Self.iconName)\" width=\"104\" alt=\"\"></p>", "<h1 align=\"center\">\(title)</h1>"]
     if let summary { lines.append("<p align=\"center\">\(Self.html(summary).replacingOccurrences(of: "\u{a0}", with: "&nbsp;"))</p>") }
-    lines.append("<p align=\"center\"><a href=\"\(Self.html(target?.installPage.absoluteString ?? ""))\"><img src=\"https://get.usenoodle.app/button.svg\" alt=\"Install in Noodle Applet\"></a></p>")
+    lines.append("<p align=\"center\"><a href=\"\(Self.html(target?.installPage.absoluteString ?? ""))\"><img src=\"https://get.usenoodle.app/\(button.image)\" alt=\"\(button.label)\"></a></p>")
     if let picture { lines.append("<p align=\"center\"><img src=\"\(picture)\"\(width.map { " width=\"\($0)\"" } ?? "") alt=\"\(title)\"></p>") }
     return lines.joined(separator: "\n")
   }
@@ -227,9 +234,12 @@ struct NoodletReadmeView: View {
         if let icon = readme.icon { Image(nsImage: icon).resizable().frame(width: 52, height: 52) }
         Text(readme.manifest.title).font(.title2.bold())
         if let summary = readme.summary { Text(summary) }
-        Text("Install in Noodle Applet").font(.caption.bold()).foregroundStyle(.white).padding(.horizontal, 12).frame(height: 24)
-          .background(Color(white: 0.11), in: RoundedRectangle(cornerRadius: 5))
-          .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.white.opacity(0.18)))
+        HStack(spacing: 5) {
+          if readme.manifest.web == true { Image(systemName: "play.fill").imageScale(.small) }
+          Text(readme.button.label)
+        }
+        .font(.caption.bold()).foregroundStyle(.white).padding(.horizontal, 12).frame(height: 24)
+        .background(Color(red: 0.04, green: 0.49, blue: 1), in: RoundedRectangle(cornerRadius: 5))
         if let shown = readme.picture, picture || !readme.hasNewPicture {
           Image(nsImage: shown).resizable().scaledToFit().frame(maxWidth: readme.width.map { CGFloat($0) / 2 })
         }

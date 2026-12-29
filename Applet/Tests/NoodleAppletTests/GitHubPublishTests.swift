@@ -280,6 +280,19 @@ import XCTest
         XCTAssertEqual(github.topics, [])
     }
 
+    /// The page's button says what its install page offers first.
+    func testAPageOffersToPlayANoodletThatRunsOnTheWeb() async throws {
+        for (fields, image, label) in [("", "button.svg", "Install in Noodle Applet"),
+                                       (#","category":"games""#, "button.svg", "Install in Noodle Applet"),
+                                       (#","web":true,"category":"games""#, "button-play.svg", "Play in Browser"),
+                                       (#","web":true"#, "button-try.svg", "Try in Browser")] {
+            try write(#"{"version":1,"title":"Mossy","runtime":"html","entry":"index.html"\#(fields)}"#, "noodlet.json")
+            let page = try XCTUnwrap(NoodletReadme(NoodletPackage(url: package.url), own: nil, there: nil, picture: nil, original: nil))
+            let text = page.text(for: nil, picture: false)
+            XCTAssertTrue(text.contains("<img src=\"https://get.usenoodle.app/\(image)\" alt=\"\(label)\">"), text)
+        }
+    }
+
     func testItsOwnWordsGoInTheMiddleOfThePage() async throws {
         try write(#"{"version":1,"title":"Mossy <Path>","runtime":"html","entry":"index.html","permissions":["camera"],"controls":{"buttons":[{"key":"space","label":"Hop"}],"menu":"escape"},"window":{"mini":{"width":200,"height":200}}}"#, "noodlet.json")
         try write("# Mossy Path\n\n## How to Play\n\n- Hop on moss.\n", "README.md")

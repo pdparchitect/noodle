@@ -250,9 +250,12 @@ test('shows nothing of a blocked owner or repo', async () => {
 })
 
 test('answers on its own address only, with the button and the way to Applet', async () => {
-  const button = await worker.fetch(new Request(`${ORIGIN}/button.svg`))
-  assert.equal(button.headers.get('content-type'), 'image/svg+xml')
-  assert.match(await button.text(), /Install in Noodle Applet/)
+  for (const [name, label] of [['button', 'Install in Noodle Applet'], ['button-play', 'Play in Browser'], ['button-try', 'Try in Browser']]) {
+    const button = await worker.fetch(new Request(`${ORIGIN}/${name}.svg`))
+    assert.equal(button.headers.get('content-type'), 'image/svg+xml')
+    const drawn = await button.text()
+    assert.ok(drawn.includes(`>${label}</text>`) && drawn.includes('fill="#0a7cff"'), drawn)
+  }
   const home = await worker.fetch(new Request(`${ORIGIN}/`))
   assert.equal(home.status, 302)
   assert.equal(home.headers.get('location'), 'https://usenoodle.app/applet/')

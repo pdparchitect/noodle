@@ -15,7 +15,8 @@ origin and could set cookies for `.usenoodle.app`. That is fine today, because n
 Push uses cookies. If usenoodle.app ever does, move this page to a separate registrable domain.
 
 The same Worker answers https://get.usenoodle.app, the page a noodlet's Install button on GitHub opens.
-`GET /github/OWNER/REPO[/FOLDER]` shows the noodlet there, and helps someone without Applet get it first; `GET /button.svg` is the button.
+`GET /github/OWNER/REPO[/FOLDER]` shows the noodlet there, and helps someone without Applet get it first; `GET /button.svg` is the button,
+and `/button-play.svg` and `/button-try.svg` are the ones for a noodlet that plays in the browser.
 Its picture is the noodlet's `preview.png`, or else `.github/preview.png`, where Applet puts the one it took.
 A noodlet with a clip at `.github/preview.mp4`, up to 5 MB and not in Git LFS, plays it there. Its link is
 shared with its picture either way.

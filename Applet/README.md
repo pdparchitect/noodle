@@ -40,8 +40,9 @@ Applet can also sit in the menu bar. Turn this on in the General settings.
 
 ## Install noodlets from GitHub
 
-Choose **Install in Noodle Applet** in a noodlet's README on GitHub, then **Install** on the page
-it opens. Applet shows what the noodlet is, who it is from and what it will ask to use, and adds it
+Choose **Install in Noodle Applet** in a noodlet's README on GitHub, then **Install in Noodle Applet**
+on the page it opens. If the README says **Play in Browser** or **Try in Browser** instead, that page also
+lets you use the noodlet right there. Applet shows what the noodlet is, who it is from and what it will ask to use, and adds it
 only when you agree. Noodle does not check these noodlets, so install only from people you trust.
 You get a copy of your own that never changes by itself. To also give it
 [an app of its own](#make-a-noodlet-an-app), turn on **Add to Applications** before you install.
@@ -51,7 +52,7 @@ Two to try:
 | | |
 | --- | --- |
 | **Backdrop** turns a screenshot into a picture worth sharing. | [![Install in Noodle Applet](https://get.usenoodle.app/button.svg)](https://get.usenoodle.app/github/pdparchitect/noodle/Applet/Examples/Backdrop) |
-| **Orbit Hop** is a one-button game of leaping between planets. | [![Install in Noodle Applet](https://get.usenoodle.app/button.svg)](https://get.usenoodle.app/github/pdparchitect/noodle/Applet/Examples/OrbitHop) |
+| **Orbit Hop** is a one-button game of leaping between planets. | [![Play in Browser](https://get.usenoodle.app/button-play.svg)](https://get.usenoodle.app/github/pdparchitect/noodle/Applet/Examples/OrbitHop) |
 
 To offer one of yours, put its files at the top of a public repo, or in a folder of one, and add this
 to the README with your own names. Leave out `/FOLDER` when it is at the top:
@@ -64,7 +65,8 @@ Include a picture named `preview.png` to show on the page and wherever the link 
 `.github/preview.png` to keep it out of the noodlet's own files. A short video at `.github/preview.mp4`,
 up to 5 MB, plays on the page in its place. With
 `"web": true` in its `noodlet.json`, people can try it on the page before they install it: use this only for
-a noodlet that needs nothing but its own files and an ordinary browser. A noodlet can
+a noodlet that needs nothing but its own files and an ordinary browser. Its button can then be
+`button-play.svg`, **Play in Browser**, or `button-try.svg`, **Try in Browser**. A noodlet can
 have up to 2,000 files and 200 MB. Files kept in Git LFS can't be installed.
 
 ## Publish noodlets to GitHub

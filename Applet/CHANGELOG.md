@@ -21,6 +21,7 @@
 - When a new version of Applet writes a published noodlet’s GitHub page differently, the noodlet is listed under Changed until you publish it again, even if the noodlet is the same. After this update, that includes every noodlet you have published; if its page is already up to date, choosing Publish Changes clears it.
 - Publishing puts the picture Applet took of a noodlet in the repo’s `.github` folder, beside its video, instead of among the noodlet’s own files. The next time you publish, one already there moves. A picture your bot made for the noodlet stays where it is.
 - A published noodlet’s GitHub page shows its picture at full width, without a coloured background or window buttons drawn around it, and its description no longer leaves a word or two on a line of their own. The Publish window shows the same.
+- The button on a published noodlet’s GitHub page is blue, so it is easier to see. For a noodlet that works in the browser it says Play in Browser, or Try in Browser if it isn’t a game, and opens the same page, where you can also install it.
 - When you publish and only the noodlet’s GitHub page changed, the draft post on X no longer calls it a new version.
 - Bots now know that a noodlet’s preview can be published, and choose and check the screen it shows before taking it.
 - Permissions, Secrets and Storage in Settings show each noodlet’s icon, and let you open the noodlet or show it in the library. Secrets are listed under the noodlet they belong to.
