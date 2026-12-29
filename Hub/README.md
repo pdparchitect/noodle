@@ -20,6 +20,8 @@ such bots: choose Change Model… to move one to a model the plan lends, or Move
 for every one on that harness. Bots marks them "model not lent", with Change Model… too.
 Computer types in the plan's editor limits the kinds of computer its users can make, such
 as Shell only; computers they already have keep working.
+Run on Hub in the plan's editor decides whether its users can run noodlets on this Mac and watch
+them live, or only on their own devices. Allow Run on Hub under Plans turns it off for everyone.
 Turn on Suspended in a user’s actions menu to stop their bots and block their devices
 without deleting their data. Turn it off to restore access with the same plan and paired devices.
 

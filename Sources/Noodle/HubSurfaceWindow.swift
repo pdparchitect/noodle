@@ -301,6 +301,8 @@ struct HubSurfaceWindow: View {
     private(set) var failure: String?
     /// Where the person asked for it from its card's menu, until it is readied.
     private var requested: NoodletManifest.Placement?
+    /// Whether the Hub lets the person run noodlets on it.
+    private var hubRuns = true
     @ObservationIgnored private let places: NoodletPlaces
 
     init(target: HubSurfaceTarget, requested: NoodletManifest.Placement? = nil, places: NoodletPlaces = NoodletPlaces()) {
@@ -312,7 +314,8 @@ struct HubSurfaceWindow: View {
     func ready(from mirror: HubMirror?) async {
         guard let mirror else { return failure = "Join that Noodle Hub again to open this." }
         do {
-            try await use(mirror.openNoodlet(attachment: target.attachmentID, in: target.conversationID))
+            try await use(mirror.openNoodlet(attachment: target.attachmentID, in: target.conversationID),
+                          hubRuns: mirror.pairing.status?.streamsNoodlets ?? true)
         } catch let error as LinkError where error.message == LinkProtocol.unknownRequest {
             place = .hub
         } catch {
@@ -320,17 +323,18 @@ struct HubSurfaceWindow: View {
         }
     }
 
-    func use(_ session: LinkNoodletSession) async throws {
+    func use(_ session: LinkNoodletSession, hubRuns: Bool = true) async throws {
+        self.hubRuns = hubRuns
         let noodlet = await session.noodlet
         let manifest = try JSONDecoder().decode(NoodletManifest.self, from: noodlet.manifest)
         readied = (session, noodlet, manifest)
         if let requested { places.choose(requested, for: noodlet.noodletID) }
-        place = manifest.placement(chosen: places.chosen(noodlet.noodletID))
+        place = manifest.placement(chosen: places.chosen(noodlet.noodletID), hubRuns: hubRuns)
     }
 
     /// The other place it can run, if any.
     var otherPlace: NoodletManifest.Placement? {
-        guard let readied, readied.manifest.streams, let place else { return nil }
+        guard let readied, readied.manifest.streams, hubRuns, let place else { return nil }
         return place == .hub ? .device : .hub
     }
 
@@ -338,7 +342,7 @@ struct HubSurfaceWindow: View {
     func choose(_ next: NoodletManifest.Placement) {
         guard let readied else { return requested = next }
         places.choose(next, for: readied.noodlet.noodletID)
-        place = readied.manifest.placement(chosen: next)
+        place = readied.manifest.placement(chosen: next, hubRuns: hubRuns)
     }
 }
 

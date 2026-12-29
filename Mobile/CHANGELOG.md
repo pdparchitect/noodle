@@ -5,6 +5,7 @@
 ### Changed
 
 - A computer without a screen opens to a terminal, also from a bot’s card, and Terminal comes before Files. Live, a picture of the bot’s terminal, is gone.
+- Run on Hub is offered for a noodlet only when your Hub lets you run noodlets on it.
 
 ### Fixed
 

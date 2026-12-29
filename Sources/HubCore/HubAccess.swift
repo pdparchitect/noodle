@@ -39,6 +39,8 @@ public struct HubPlan: Identifiable, Codable, Hashable, Sendable {
     /// its own harness first, then the others, each in this order. Empty, they fall back nowhere; nil, the Hub's own
     /// fallback list applies.
     public var fallback: [HubHarness]?
+    /// Whether its users may run noodlets on the Hub and watch them live, where the Hub itself allows it.
+    public var streamsNoodlets = true
 
     public init(id: UUID = UUID(), name: String, harnesses: Set<HubHarness> = [], models: [HubHarness: Set<String>] = [:],
                 computerLimit: Int? = nil, browserLimit: Int? = nil, tokenLimit: HubTokenLimit? = nil, computerTypes: Set<String>? = nil) {
@@ -52,7 +54,7 @@ public struct HubPlan: Identifiable, Codable, Hashable, Sendable {
         self.computerTypes = computerTypes
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, harnesses, models, computerLimit, browserLimit, tokenLimit, computerTypes, fallback }
+    private enum CodingKeys: String, CodingKey { case id, name, harnesses, models, computerLimit, browserLimit, tokenLimit, computerTypes, fallback, streamsNoodlets }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -67,6 +69,7 @@ public struct HubPlan: Identifiable, Codable, Hashable, Sendable {
         // Plans saved before computer types let their users make every kind.
         computerTypes = try c.decodeIfPresent(Set<String>.self, forKey: .computerTypes)
         fallback = try c.decodeIfPresent([HubHarness].self, forKey: .fallback)
+        streamsNoodlets = try c.decodeIfPresent(Bool.self, forKey: .streamsNoodlets) ?? true
     }
 
     public var isDefault: Bool { id == Self.defaultID }
@@ -204,6 +207,8 @@ public struct HubSharing: Codable, Equatable, Sendable {
     public private(set) var browserOwners: [UUID: UUID] = [:]
     /// What devices see; change it through `HubBots.setSharing`, which tells them.
     public private(set) var sharing = HubSharing()
+    /// Whether anyone may run noodlets on the Hub and watch them live. A plan can only narrow it.
+    public private(set) var streamsNoodlets = true
     @ObservationIgnored private let url: URL
     /// Runs when a bot's, computer's or browser's owner, or an owner's name, changed.
     @ObservationIgnored public var onOwnersChange: (() -> Void)?
@@ -229,6 +234,7 @@ public struct HubSharing: Codable, Equatable, Sendable {
         var computerOwners: [UUID: UUID]?
         var browserOwners: [UUID: UUID]?
         var sharing: HubSharing?
+        var streamsNoodlets: Bool?
     }
 
     /// Noodle serving its own owner: one user, who owns every bot and companion on the Mac and
@@ -250,6 +256,7 @@ public struct HubSharing: Codable, Equatable, Sendable {
             computerOwners = stored.computerOwners ?? [:]
             browserOwners = stored.browserOwners ?? [:]
             if let stored = stored.sharing { self.sharing = stored }
+            streamsNoodlets = stored.streamsNoodlets ?? true
         }
         if !plans.contains(where: \.isDefault) {
             plans.insert(HubPlan(id: HubPlan.defaultID, name: "Default"), at: 0)
@@ -310,6 +317,12 @@ public struct HubSharing: Codable, Equatable, Sendable {
     public func tokenLimit(for user: HubUser) -> HubTokenLimit? {
         guard !isPersonal, let current = current(user) else { return nil }
         return plans.first { $0.id == current.plan }?.tokenLimit
+    }
+
+    /// Whether the user may run noodlets on the Hub and watch them live. Bots' own use of noodlets is not affected.
+    public func streamsNoodlets(for user: HubUser) -> Bool {
+        guard !isPersonal, let current = current(user) else { return true }
+        return streamsNoodlets && plans.first { $0.id == current.plan }?.streamsNoodlets != false
     }
 
     /// Why a user at their plan's limit cannot make another computer or browser.
@@ -581,8 +594,9 @@ public struct HubSharing: Codable, Equatable, Sendable {
             let suffix = number == 1 ? " Copy" : " Copy \(number)"
             return String(original.name.prefix(ConversationName.maximumLength - suffix.count)) + suffix
         }.first { !taken.contains($0) }!
-        let copy = HubPlan(name: name, harnesses: original.harnesses, models: original.models, computerLimit: original.computerLimit,
+        var copy = HubPlan(name: name, harnesses: original.harnesses, models: original.models, computerLimit: original.computerLimit,
                            browserLimit: original.browserLimit, tokenLimit: original.tokenLimit, computerTypes: original.computerTypes)
+        copy.streamsNoodlets = original.streamsNoodlets
         plans.append(copy)
         save()
         return copy
@@ -613,6 +627,18 @@ public struct HubSharing: Codable, Equatable, Sendable {
     /// Computers they already have stay theirs to use.
     public func setComputerTypes(_ types: Set<String>?, in plan: HubPlan) {
         update(plan) { $0.computerTypes = types }
+    }
+
+    /// Lets the people on the plan run noodlets on the Hub, or keeps them to their own devices.
+    public func setStreamsNoodlets(_ allowed: Bool, in plan: HubPlan) {
+        update(plan) { $0.streamsNoodlets = allowed }
+    }
+
+    /// Lets people run noodlets on the Hub, as far as their plans do, or keeps everyone to their own devices.
+    public func setStreamsNoodlets(_ allowed: Bool) {
+        guard streamsNoodlets != allowed else { return }
+        streamsNoodlets = allowed
+        save()
     }
 
     /// Limits the browsers each user on the plan may keep; nil lets them keep any number.
@@ -684,7 +710,7 @@ public struct HubSharing: Codable, Equatable, Sendable {
         guard let data = try? encoder.encode(Stored(users: users, plans: plans, devices: devices, botOwners: botOwners, botHosts: botHosts,
                                                          connectionOwners: connectionOwners, computerOwners: computerOwners,
                                                          browserOwners: browserOwners,
-                                                         sharing: sharing)) else { return }
+                                                         sharing: sharing, streamsNoodlets: streamsNoodlets)) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         // Only the Hub reads it: it holds the grants devices gave to ring them and the keys for who is calling.
         try? AtomicFile.write(data, to: url)

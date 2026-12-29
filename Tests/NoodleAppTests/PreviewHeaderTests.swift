@@ -31,10 +31,10 @@ import NoodleRuntimeSettings
         XCTAssertFalse(titleHit === title, "The title drags the window")
     }
 
-    private func readied(_ manifest: String, places: NoodletPlaces) async throws -> HubNoodletRun {
+    private func readied(_ manifest: String, places: NoodletPlaces, hubRuns: Bool = true) async throws -> HubNoodletRun {
         let run = HubNoodletRun(target: HubSurfaceTarget(conversationID: UUID(), attachmentID: UUID(), title: "Orbit", noodlet: true), places: places)
         let noodlet = LinkNoodlet(grant: UUID(), noodletID: UUID(), revision: "1", byteCount: 1, manifest: Data(manifest.utf8))
-        try await run.use(try await LinkNoodletSession.open(conversationID: UUID(), attachmentID: UUID()) { _ in .noodlet(noodlet) })
+        try await run.use(try await LinkNoodletSession.open(conversationID: UUID(), attachmentID: UUID()) { _ in .noodlet(noodlet) }, hubRuns: hubRuns)
         return run
     }
 
@@ -62,5 +62,11 @@ import NoodleRuntimeSettings
 
         let camera = try await readied(#"{"version":1,"title":"Mirror","runtime":"html","entry":"index.html","permissions":["camera"]}"#, places: places)
         XCTAssertTrue(HubNoodletSwitch(run: camera).isHidden, "Only this Mac can run it")
+
+        let refused = try await readied(#"{"version":1,"title":"Orbit","runtime":"html","entry":"index.html","runs":"hub"}"#, places: places, hubRuns: false)
+        XCTAssertEqual(refused.place, .device, "Its Hub does not run noodlets for this person")
+        XCTAssertTrue(HubNoodletSwitch(run: refused).isHidden)
+        refused.choose(.hub)
+        XCTAssertEqual(refused.place, .device)
     }
 }

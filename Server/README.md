@@ -643,6 +643,23 @@ applets:
   socket: /run/nappletd/nappletd.sock
 ```
 
+People can open a noodlet on their own device, or choose Run on Hub to run it on the server and
+watch it live, which uses the server's processor and memory. To keep noodlets to people's own
+devices, turn that off for everyone, or for the people on a plan:
+
+```
+applets:
+  run-on-hub: false
+
+plans:
+  Guests:
+    applets:
+      run-on-hub: false
+```
+
+A plan can't allow it when the server doesn't. Bots still build and test their own noodlets on the
+server either way.
+
 When someone watches a noodlet live, or a bot records one, nappletd uses OpenH264 Video Codec
 provided by Cisco Systems, Inc., which it downloads from Cisco the first time, as Noodle Server
 Computer does. To keep it from downloading or using the codec, set this in

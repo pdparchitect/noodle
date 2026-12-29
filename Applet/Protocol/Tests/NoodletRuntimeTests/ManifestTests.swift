@@ -96,6 +96,7 @@ final class ManifestTests: XCTestCase {
         let hinted = try manifest(#","runs":"hub""#)
         XCTAssertEqual(hinted.placement(chosen: nil), .hub)
         XCTAssertEqual(hinted.placement(chosen: .device), .device)
+        XCTAssertEqual(hinted.placement(chosen: .hub, hubRuns: false), .device, "Refused by the Hub, it runs on the device")
         for permission in NoodletManifest.knownPermissions {
             let sensing = try manifest(#","runs":"hub","permissions":["\#(permission)"]"#)
             XCTAssertFalse(sensing.streams, permission)

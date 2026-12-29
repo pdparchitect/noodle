@@ -17,6 +17,7 @@ import NoodleCore
             where ServerConfiguration.supported.contains(provider) {
             for name in names { ids[provider, default: [:]][name] = try logins.login(provider, profile: name).id }
         }
+        access.setStreamsNoodlets(configuration.applets?.runsOnHub ?? true)
         for plan in configuration.plans {
             let record = try access.plans.first { matches($0, plan.name) } ?? access.addPlan(named: plan.name)
             var wanted = Set(plan.harnesses.map { HubHarness(provider: $0, profile: nil) })
@@ -44,6 +45,7 @@ import NoodleCore
             access.setTokenLimit(plan.tokens, in: record)
             access.setComputerLimit(plan.computers?.limit, in: record)
             access.setComputerTypes(plan.computers?.types.map(Set.init), in: record)
+            access.setStreamsNoodlets(plan.runsOnHub ?? true, in: record)
         }
         for record in access.plans where !record.isDefault && !configuration.plans.contains(where: { matches(record, $0.name) }) {
             access.delete(record)

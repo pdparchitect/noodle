@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Choose whether people can run noodlets on the server with Run on Hub: set `run-on-hub: false` under `applets:` for everyone, or under a plan’s `applets:` for the people on it. Noodlets then run only on people’s own devices; bots still build and test theirs on the server.
+
 ### Removed
 
 - The live picture of a bot’s terminal, for computers without a screen. Open a terminal on the computer instead.

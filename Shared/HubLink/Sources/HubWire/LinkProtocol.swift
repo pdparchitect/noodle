@@ -1433,6 +1433,9 @@ public struct LinkStatus: Codable, Equatable, Sendable {
     public var opensComputerTerminals: Bool
     /// Whether the Hub takes `openComputerSurface`, so a device may show a computer live from its list of them.
     public var opensComputerSurfaces: Bool
+    /// Whether the user may run noodlets on the Hub and watch them live, so a device may offer Run on Hub. A Hub from
+    /// before it could say lets everyone.
+    public var streamsNoodlets: Bool
 
     public init(hubName: String, userName: String, planName: String, harnesses: [LinkHarness], endpoints: [LinkEndpoint],
                 protocolVersion: Int = LinkProtocol.version, canPairDevices: Bool = false, isAdmin: Bool = false,
@@ -1442,7 +1445,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
                 notifiesMentions: Bool = false, groupNotifications: LinkNotifications? = nil, suspendsBots: Bool = false,
                 stopsBots: Bool = false, hostsGroupMembers: Bool = false, showsActivity: Bool = false,
                 browsesComputerFiles: Bool = false, opensComputerTerminals: Bool = false,
-                opensComputerSurfaces: Bool = false) {
+                opensComputerSurfaces: Bool = false, streamsNoodlets: Bool = true) {
         self.hubName = hubName
         self.userName = userName
         self.planName = planName
@@ -1470,13 +1473,14 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         self.browsesComputerFiles = browsesComputerFiles
         self.opensComputerTerminals = opensComputerTerminals
         self.opensComputerSurfaces = opensComputerSurfaces
+        self.streamsNoodlets = streamsNoodlets
     }
 
     private enum CodingKeys: String, CodingKey {
         case hubName, userName, planName, harnesses, endpoints, protocolVersion, canPairDevices, isAdmin, canShareBots, userID, avatar, imageModel,
              keepsAnnotations, signsInToBrowsers, ringsThroughPush, callPushExpiresAt, explainsPauses, mutesGroups,
              notifiesMentions, groupNotifications, suspendsBots, stopsBots, hostsGroupMembers, showsActivity, browsesComputerFiles,
-             opensComputerTerminals, opensComputerSurfaces
+             opensComputerTerminals, opensComputerSurfaces, streamsNoodlets
     }
 
     public init(from decoder: Decoder) throws {
@@ -1508,6 +1512,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         browsesComputerFiles = try c.decode(.browsesComputerFiles, or: false)
         opensComputerTerminals = try c.decode(.opensComputerTerminals, or: false)
         opensComputerSurfaces = try c.decode(.opensComputerSurfaces, or: false)
+        streamsNoodlets = try c.decode(.streamsNoodlets, or: true)
     }
 }
 

@@ -279,6 +279,8 @@ private extension Spaces {
 
     /// Whether the Hub keeps what a comment refers to; an older one would pass on a bare file.
     var canAnnotate: Bool { pairing.status?.keepsAnnotations == true }
+    /// Whether the Hub lets the person run noodlets on it and watch them live.
+    var streamsNoodlets: Bool { pairing.status?.streamsNoodlets != false }
 
     /// Whether the live stream from the Hub is open.
     private(set) var isConnected = false

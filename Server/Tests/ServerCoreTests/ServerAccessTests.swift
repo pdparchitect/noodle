@@ -103,6 +103,18 @@ import XCTest
         XCTAssertNil(access.plans.first { $0.name == "Family" }?.computerTypes)
     }
 
+    /// Who may run noodlets on the server is as the file says at every start, for everyone and for each plan.
+    func testRunningNoodletsHereFollowsTheFile() throws {
+        let access = access()
+        func family() throws -> HubPlan { try XCTUnwrap(access.plans.first { $0.name == "Family" }) }
+        try apply(ServerConfiguration(yaml: "applets:\n  run-on-hub: false\nplans:\n  Family:\n    applets:\n      run-on-hub: false\n"), to: access)
+        XCTAssertFalse(access.streamsNoodlets)
+        XCTAssertFalse(try family().streamsNoodlets)
+        try apply(ServerConfiguration(yaml: "applets: {}\nplans:\n  Family: {}\n"), to: access)
+        XCTAssertTrue(access.streamsNoodlets, "Taken out of the file, it is allowed again")
+        XCTAssertTrue(try family().streamsNoodlets)
+    }
+
     func testTheDefaultPlanIsSetByItsName() throws {
         let access = access()
         try apply(try ServerConfiguration(yaml: "plans:\n  Default:\n    harnesses: [codex]\n"), to: access)

@@ -206,6 +206,12 @@ struct HubPlansSettingsView: View {
             } header: {
                 Text("Plans")
             }
+            Section {
+                Toggle("Allow Run on Hub", isOn: Binding(get: { access.streamsNoodlets }, set: { access.setStreamsNoodlets($0) }))
+                    .help("People can run noodlets on this Mac and watch them live.")
+            } header: {
+                Text("Noodlets")
+            }
             AccessError(error: error)
         }
         .formStyle(.grouped)
@@ -433,6 +439,8 @@ struct HubPlanEditor: View {
             limitRow("Browsers per user", limit: plan.browserLimit) { access.setBrowserLimit($0, in: plan) }
             Divider()
             tokenLimitRow(plan)
+            Divider()
+            runOnHubRow(plan)
         }
         .planPanel()
     }
@@ -455,6 +463,20 @@ struct HubPlanEditor: View {
             .padding(.horizontal, 12).padding(.vertical, 8)
             Divider()
         }
+    }
+
+    /// Whether the plan's users may run noodlets on this Mac, which the Hub can refuse everyone.
+    private func runOnHubRow(_ plan: HubPlan) -> some View {
+        HStack {
+            Text("Run on Hub")
+            if !access.streamsNoodlets { Text("Off for everyone").font(.caption).foregroundStyle(.secondary) }
+            Spacer()
+            Toggle("Run on Hub", isOn: Binding(get: { access.streamsNoodlets && plan.streamsNoodlets },
+                                                set: { access.setStreamsNoodlets($0, in: plan) }))
+                .labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                .disabled(!access.streamsNoodlets)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
     }
 
     /// Tokens per user, and once there is a limit, the period it counts them over.

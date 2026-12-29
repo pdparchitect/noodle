@@ -245,7 +245,8 @@ enum LinkWireSamples {
         protocolVersion: 1, canPairDevices: true, isAdmin: true, canShareBots: true, userID: id(0xC0), avatar: avatar,
         imageModel: "flux", keepsAnnotations: true, signsInToBrowsers: true, ringsThroughPush: true, callPushExpiresAt: date(86_400),
         explainsPauses: true, mutesGroups: true, notifiesMentions: true, groupNotifications: .mentions, suspendsBots: true,
-        stopsBots: true, hostsGroupMembers: true, showsActivity: true, browsesComputerFiles: true, opensComputerTerminals: true, opensComputerSurfaces: true)
+        stopsBots: true, hostsGroupMembers: true, showsActivity: true, browsesComputerFiles: true, opensComputerTerminals: true, opensComputerSurfaces: true,
+        streamsNoodlets: false)
     static let activity = LinkActivity(lines: [
         HubActivityLine(id: id(0xF5), date: date(30), title: "Running command", detail: "swift test\nBuilding…"),
         HubActivityLine(id: id(0xF6), date: date(31), title: "Reading files", detail: ""),

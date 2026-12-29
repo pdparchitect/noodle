@@ -20,6 +20,11 @@ extension NoodleStore {
         return hubMirrors.contains { $0.owns(conversation: attachment.conversationID) }
     }
 
+    /// Whether the attachment is a Hub's noodlet its Hub lets the person run there.
+    func runsOnHub(_ attachment: ConversationAttachment) -> Bool {
+        isHubNoodlet(attachment) && hubMirrors.first { $0.owns(conversation: attachment.conversationID) }?.pairing.status?.streamsNoodlets != false
+    }
+
     /// Opens a link; a Hub's noodlet `at` the place the person asked for, if they did.
     func openCompanion(_ attachment: ConversationAttachment, at place: NoodletManifest.Placement? = nil) async throws {
         guard let link = attachment.companion, let url = attachment.url else { return }

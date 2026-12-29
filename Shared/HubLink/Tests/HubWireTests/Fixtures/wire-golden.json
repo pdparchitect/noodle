@@ -3583,6 +3583,7 @@
         "showsActivity" : true,
         "signsInToBrowsers" : true,
         "stopsBots" : true,
+        "streamsNoodlets" : false,
         "suspendsBots" : true,
         "userID" : "00000000-0000-0000-0000-0000000000C0",
         "userName" : "Ada"
@@ -3616,6 +3617,7 @@
         "showsActivity" : false,
         "signsInToBrowsers" : false,
         "stopsBots" : false,
+        "streamsNoodlets" : true,
         "suspendsBots" : false,
         "userName" : ""
       }

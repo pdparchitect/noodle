@@ -246,9 +246,9 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
   /// would get the Hub's, so one that asks runs on the device.
   public var streams: Bool { (permissions ?? []).isEmpty }
   /// Where it runs when opened from another device: where the person last chose, else where its
-  /// bot said, else on the device, unless only the device can run it.
-  public func placement(chosen: Placement?) -> Placement {
-    streams ? chosen ?? runs ?? .device : .device
+  /// bot said, else on the device, unless only the device can run it or `hubRuns` says its Hub may not.
+  public func placement(chosen: Placement?, hubRuns: Bool = true) -> Placement {
+    streams && hubRuns ? chosen ?? runs ?? .device : .device
   }
   public func validate() throws {
     try window?.validate()
