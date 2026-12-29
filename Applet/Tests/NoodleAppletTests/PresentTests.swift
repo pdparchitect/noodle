@@ -102,8 +102,8 @@ import XCTest
             const wait = time => new Promise(done => setTimeout(done, time)), at = performance.now();
             const cover = document.body.appendChild(document.createElement('div'));
             cover.style.cssText = 'position:fixed;inset:0;background:#fff';
-            await wait(400); cover.remove();
-            await wait(600); window.took = performance.now() - at; // the end
+            await wait(420); cover.remove(); // between two frames, not on one's edge
+            await wait(580); window.took = performance.now() - at; // the end
             """
         var covered: [Int] = []
         for _ in 0..<2 {
@@ -120,7 +120,7 @@ import XCTest
             covered.append(try XCTUnwrap(bright.firstIndex { $0 < 0.5 }))
             try FileManager.default.removeItem(at: movie)
         }
-        XCTAssertEqual(covered[0], 12, accuracy: 1, "0.4 seconds in, at 30 a second")
+        XCTAssertEqual(covered[0], 13, accuracy: 1, "0.42 seconds in, at 30 a second")
         XCTAssertEqual(covered[0], covered[1], "The same every time")
         XCTAssertFalse(FileManager.default.fileExists(atPath: clip.path), "Only present sets the preview")
     }
