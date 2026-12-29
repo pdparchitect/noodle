@@ -376,6 +376,14 @@ public enum AppletGuidance {
         so keep time with Date, not by counting frames or timers. Save work as it changes.
         This applies in Applet's windows and in a noodlet's own app, on a Mac.
 
+        While an audio or video element plays something longer than a few seconds, macOS shows it in the menu bar and
+        Control Center, with the noodlet's icon and the page's title. A player says what is on instead, each time it changes, with its
+        cover: `navigator.mediaSession.metadata = new MediaMetadata({title:'The Four Just Men', artist:'Edgar Wallace',
+        artwork:[{src:'covers/four.png', sizes:'512x512', type:'image/png'}]})`. src is a file in the package, a picture on
+        the web, or a data or blob URL, such as a cover the page draws on a canvas; square and 512 pixels or more looks best.
+        `navigator.mediaSession.setActionHandler('nexttrack', next)` and 'previoustrack' put those buttons there; also handle
+        'play' and 'pause' when the page does more than play the element.
+
         A noodlet used like an app, such as a player or an editor, can add up to 5 menus to the
         Mac's menu bar, shown while it is in front, in Applet and in its own app:
         "menus":[{"title":"Playback","items":[{"id":"play","title":"Play","key":"cmd+p"},"-",{"id":"mute","title":"Mute","checked":false}]}]

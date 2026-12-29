@@ -165,6 +165,10 @@ public typealias NoodletColor = UIColor
                 if let answer = self?.bluetoothAnswer { return try await answer(body) }
                 return try await bluetooth.answer(body)
             }
+            if operation == "nowPlaying", let self {
+                let icon = NoodletIcon.image(self.manifest, package: self.root, pixels: 512).flatMap(NoodletIcon.png)
+                return ["title": self.manifest.title, "artwork": icon.map { "data:image/png;base64," + $0.base64EncodedString() } ?? ""]
+            }
             #if os(macOS)
             if operation == "menu", let self, self.features.contains("menu") {
                 try self.menus.set(body["id"] as? String ?? "", title: body["title"] as? String,

@@ -70,6 +70,39 @@ final class MemoryStore: NoodletStore, @unchecked Sendable {
         return (page, store, root)
     }
 
+    /// What the system shows as playing is the noodlet, by its name and icon, until the page says what it plays.
+    func testWhatPlaysIsShownAsTheNoodletUnlessThePageSays() async throws {
+        let (page, _, _) = try page(files: ["index.html": "<title>Page</title><audio id=a></audio>"])
+        try await page.load()
+        let result = try await page.evaluate("""
+            // As if it played, as a page without a window loads no sound.
+            const plays = async (element, seconds) => {
+              Object.defineProperty(element, 'duration', {value: seconds, configurable: true});
+              element.dispatchEvent(new Event('playing'));
+              // Long enough for an answer, wanted or not. A page out of sight waits about a second each time.
+              await new Promise(done => setTimeout(done, 50));
+              for (let i = 0; i < 4 && seconds > 5 && !navigator.mediaSession.metadata; i++) await new Promise(done => setTimeout(done, 10));
+              const shown = navigator.mediaSession.metadata;
+              return shown && [shown.title, shown.artist, shown.artwork.map(art => art.src.slice(0, 22)).join()].join('|');
+            };
+            const answers = [], attached = document.getElementById('a');
+            answers.push(await plays(attached, 1));
+            answers.push(await plays(attached, 6));
+            document.title = 'The Four Just Men';
+            answers.push(await plays(attached, 6), navigator.mediaSession.metadata.title);
+            navigator.mediaSession.metadata = null;
+            const loose = new Audio(); loose.muted = true;
+            loose.play().catch(() => {});
+            answers.push(await plays(loose, 6));
+            navigator.mediaSession.metadata = new MediaMetadata({title: 'Its own'});
+            answers.push(await plays(attached, 6));
+            return answers;
+            """)
+        let shown = try JSONDecoder().decode([String?].self, from: Data(result.utf8))
+        XCTAssertEqual(shown, [nil, "Page||data:image/png;base64,", "The Four Just Men|Page|data:image/png;base64,", "The Four Just Men",
+                               "The Four Just Men|Page|data:image/png;base64,", "Its own||"])
+    }
+
     /// In WebKit itself: a frame inside the page has no `noodle`, and its messages to the bridge are refused.
     func testAFrameInsideThePageCannotUseTheBridge() async throws {
         let (page, store, _) = try page(files: [

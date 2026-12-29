@@ -103,6 +103,26 @@
     menu:Object.freeze({set:async (id, {title, checked, enabled} = {}) => features.includes('menu') ? send({operation:'menu',id,title,checked,enabled}) : false}),
     window:Object.freeze(Object.fromEntries(['close','minimize','zoom','toggleFullScreen','mini','expand'].map(action=>[action,()=>send({operation:'window',action})])))
   }), writable:false});
+  // What the system shows as playing is the noodlet, by its name and icon, until the page sets details of its own.
+  const media = navigator.mediaSession;
+  let shown, noodlet;
+  const playing = async ({target}) => {
+    // Sound effects are too short for the system to show.
+    const own = () => media.metadata && media.metadata !== shown;
+    if (!(target instanceof HTMLMediaElement) || !(target.duration > 5) || own()) return;
+    noodlet ??= send({operation:'nowPlaying'}).catch(() => null);
+    const about = await noodlet;
+    if (!about || own()) return;
+    const title = document.title || about.title;
+    media.metadata = new MediaMetadata({title, artist:title === about.title ? '' : about.title, artwork:about.artwork ? [{src:about.artwork, sizes:'512x512', type:'image/png'}] : []});
+    shown = media.metadata;
+  };
+  if (media) {
+    document.addEventListener('playing', playing, true);
+    // One that is not in the document, as new Audio() makes, tells only itself.
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function (...args) { this.addEventListener('playing', playing); return play.apply(this, args); };
+  }
   const targetAttribute = 'data-' + location.hostname + '-id';
   window.__noodletControl = async r => {
     if(r.operation==='step') return await window.__noodletAnimation.step(r.frames ?? 1);

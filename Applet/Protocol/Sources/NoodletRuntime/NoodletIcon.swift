@@ -25,6 +25,13 @@ public struct NoodletIcon: View {
         ImageRenderer(content: NoodletIcon(manifest, package: package, size: CGFloat(pixels))).cgImage
     }
 
+    static func png(_ image: CGImage) -> Data? {
+        let data = NSMutableData()
+        guard let file = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(file, image, nil)
+        return CGImageDestinationFinalize(file) ? data as Data : nil
+    }
+
     /// Changes whenever the icon would look different, for whatever keeps a copy of it.
     public static func fingerprint(_ manifest: NoodletManifest, package: URL) -> String {
         let picture = (try? NoodletPath.child("icon.png", in: package)).flatMap { try? Data(contentsOf: $0) }
