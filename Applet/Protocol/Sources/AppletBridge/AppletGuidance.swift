@@ -170,6 +170,10 @@ public enum AppletGuidance {
         folder for people who have never seen it: one or two sections such as `## How to Play` or
         `## What It Does`, each a few plain lines. Leave out a title, badges, screenshots, install steps and
         anything about the code. Update it when what it describes changes.
+        Publishing leaves out what the noodlet's .gitignore files name, and what "ignore" in noodlet.json lists in the same
+        form, such as "ignore":["art/source/","*.psd"]. Name there what it does not need to run: sources, notes, build
+        tools. Make sure nothing it loads is ignored, or the published copy breaks: when .gitignore names built files it runs from, such
+        as dist/, keep them with "ignore":["!dist/"], which has the last word.
         Leave `source` in noodlet.json as it is: it says which repo the noodlet belongs to.
 
         Manifest:

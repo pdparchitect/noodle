@@ -78,6 +78,8 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
   public var web: Bool?
   /// Menus it adds to the Mac's menu bar while it is in front.
   public var menus: [NoodletMenu]?
+  /// Files publishing leaves out, as patterns in the form a `.gitignore` has them.
+  public var ignore: [String]?
   /// The repo it was installed from or published to; only information, and none when it can't be read.
   public var source: NoodletSource?
   public enum Layout: String, Codable, Sendable, CaseIterable {
@@ -163,7 +165,7 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
   }
   enum CodingKeys: String, CodingKey {
     case version, title, runtime, entry, summary, symbol, color, iconStyle, window, permissions, category, controls, layout, runs, theme
-    case display, orientation, backgroundColor, embeds, web, menus, source
+    case display, orientation, backgroundColor, embeds, web, menus, ignore, source
   }
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -196,6 +198,7 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
     embeds = try c.decodeIfPresent([String].self, forKey: .embeds)
     web = try c.decodeIfPresent(Bool.self, forKey: .web)
     menus = try c.decodeIfPresent([NoodletMenu].self, forKey: .menus)
+    ignore = try c.decodeIfPresent([String].self, forKey: .ignore)
     source = try? c.decodeIfPresent(NoodletSource.self, forKey: .source)
   }
   /// The sites it embeds as a person reads them: their hosts, with a port other than 443.
