@@ -68,7 +68,7 @@ public final class WindowsAgent: @unchecked Sendable {
         setsockopt(host.fileDescriptor, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size))
         #endif
         host.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
+            let data = Self.arrived(on: handle.fileDescriptor)
             if data.isEmpty {
                 // The other end closed, as QEMU does when the machine stops.
                 handle.readabilityHandler = nil
@@ -83,6 +83,15 @@ public final class WindowsAgent: @unchecked Sendable {
     deinit { host.readabilityHandler = nil }
 
     private static let stopped = "Windows stopped."
+
+    /// What has come in on a socket, empty once its other end has gone. `availableData` ends the program instead on
+    /// Linux, when the machine stopped before reading all it was sent.
+    private static func arrived(on fd: Int32) -> Data {
+        var buffer = [UInt8](repeating: 0, count: 1 << 16)
+        var count: Int
+        repeat { count = recv(fd, &buffer, buffer.count, 0) } while count < 0 && errno == EINTR
+        return count > 0 ? Data(buffer[..<count]) : Data()
+    }
 
     public var hello: Hello? { lock.withLock { greeting } }
 
