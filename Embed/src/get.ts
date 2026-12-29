@@ -7,7 +7,12 @@
 //   /github/OWNER/REPO[/FOLDER]  the noodlet at the top of a public GitHub repo, or in one of its folders
 //   /player/github/OWNER/REPO[/FOLDER]  its clip with an Install button, for X to frame inside a post; no page names it now
 //   /video/github/OWNER/REPO[/FOLDER]   the clip: GitHub serves it as a download, which not every browser plays
+//   /play/github/OWNER/REPO[/FOLDER]/-/FILE  a file of a noodlet that says it runs on the web, for the page to play it
 //   /button.svg                  the button's picture
+//
+// What /play serves is a stranger's code. It is shut in three times over: the page's frame is sandboxed, so it is of no
+// origin and reads nothing of ours; its own headers sandbox it again and keep it to its own files; and it is only
+// served to a frame, so nobody can use this as a host.
 //
 // The clip is .github/preview.mp4, which Applet leaves out when it installs. A noodlet without one has a picture card.
 //
@@ -45,6 +50,20 @@ export const SCRIPT = `(() => {
   fit();
   addEventListener('resize', fit);
   more.addEventListener('click', () => { summary.className += ' whole'; fit(); });
+  const play = document.querySelector('.play');
+  if (play) play.addEventListener('click', () => {
+    const frame = document.createElement('iframe'), { width, height } = play.dataset;
+    frame.className = 'live';
+    frame.title = document.title;
+    frame.sandbox = 'allow-scripts allow-pointer-lock';
+    frame.allow = 'autoplay; gamepad';
+    frame.style.maxWidth = width + 'px';
+    frame.style.aspectRatio = width + ' / ' + height;
+    // Its keys are its own from the start.
+    frame.addEventListener('load', () => frame.focus());
+    frame.src = play.dataset.play;
+    play.parentElement.replaceWith(frame);
+  });
   if (navigator.share && matchMedia('(pointer: coarse)').matches) {
     document.documentElement.classList.add('phone');
     at('send').addEventListener('click', () => {
@@ -104,6 +123,11 @@ h1{margin:0;font-size:clamp(34px,5vw,50px);line-height:1.06;font-weight:700;lett
 .ask::after{content:attr(aria-label);position:absolute;z-index:2;left:50%;top:calc(100% + 9px);padding:5px 10px;border-radius:8px;background:var(--ink);color:var(--bg);font-size:13px;font-weight:500;white-space:nowrap;pointer-events:none;opacity:0;transform:translate(-50%,-4px);transition:opacity .12s,transform .12s}
 .ask:hover,.ask:focus-visible{color:var(--blue)}
 .ask:hover::after,.ask:focus::after{opacity:1;transform:translate(-50%,0)}
+.stage{position:relative;margin-top:34px}
+.stage .shot{margin-top:0}
+.bare{height:320px;border-radius:14px;background:var(--soft)}
+.play{position:absolute;inset:0;width:fit-content;height:fit-content;margin:auto;padding:17px 40px;font-size:21px;box-shadow:0 14px 40px -8px #000a}
+.live{display:block;width:100%;max-height:85vh;margin:34px auto 0;border:0;border-radius:14px;background:#fff;color-scheme:light;box-shadow:0 0 0 1px var(--line),0 50px 90px -30px var(--shade)}
 .shot{display:block;width:100%;margin-top:34px;border-radius:14px;box-shadow:0 0 0 1px var(--line),0 50px 90px -30px var(--shade),0 18px 40px -20px var(--shade)}
 .sorry{text-align:center}.sorry .summary{margin-inline:auto}
 dialog{width:min(440px,calc(100vw - 32px));padding:34px 30px 26px;border:0;border-radius:26px;background:var(--card);color:var(--ink);text-align:center;box-shadow:0 0 0 1px var(--line),0 50px 120px -20px #000b}
@@ -149,7 +173,9 @@ small{font-size:13px;color:#a1a1a8}
 const X = 'https://x.com https://*.x.com https://twitter.com https://*.twitter.com'
 
 type Noodlet = { owner: string, repo: string, folder: string }
-type Manifest = { title: string, summary: string, color: string, category: string | undefined, permissions: string[] }
+type Manifest = { title: string, summary: string, color: string, category: string | undefined, permissions: string[], web: Web | undefined }
+/** What the page plays, and the size of its window. */
+type Web = { entry: string, width: number, height: number }
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>
 
 const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
@@ -165,6 +191,19 @@ function parse(pathname: string): Noodlet | undefined {
   if (site !== 'github' || !OWNER.test(owner) || !REPO.test(repo) || repo === '.' || repo === '..') return undefined
   if (folder.some((part) => !part || part === '.' || part === '..' || /[\/\\\u0000]/.test(part)) || folder.join('/').length > 1024) return undefined
   return { owner, repo, folder: folder.join('/') }
+}
+
+/** Whether a name is of a file in the package: never a hidden one, nor one outside it. */
+const isInside = (parts: string[]) => parts.every((part) => part && !part.startsWith('.') && !/[\/\\\u0000]/.test(part))
+
+/** How a noodlet runs on the web, when it says it does and asks for nothing a browser cannot give. */
+function web(manifest: Record<string, unknown>): Web | undefined {
+  const { web, runtime, entry, permissions, window } = manifest
+  if (web !== true || runtime !== 'html' || typeof entry !== 'string' || !entry.endsWith('.html') || !isInside(entry.split('/'))) return undefined
+  if (permissions != null && !(Array.isArray(permissions) && permissions.length === 0)) return undefined
+  const size = (window ?? {}) as Record<string, unknown>
+  const length = (value: unknown, usual: number) => typeof value === 'number' ? Math.round(Math.min(Math.max(value, 200), 4096)) : usual
+  return { entry, width: length(size.width, 900), height: length(size.height, 640) }
 }
 
 /** Its manifest as GitHub has it now; undefined when there is no noodlet there. Throws when GitHub cannot say. */
@@ -184,6 +223,7 @@ async function manifest(base: string, fetcher: Fetch): Promise<Manifest | undefi
     title: name, summary: line(summary, 300), color: typeof color === 'string' && COLOUR.test(color) ? color : '#2f6d4c',
     category: CATEGORIES.find((known) => known.toLowerCase() === category),
     permissions: Object.keys(PERMISSIONS).filter((known) => Array.isArray(permissions) && permissions.includes(known)),
+    web: web(value as Record<string, unknown>),
   }
 }
 
@@ -206,12 +246,12 @@ async function hasClip(url: string, fetcher: Fetch): Promise<boolean> {
   } catch { return false }
 }
 
-/** The clip from GitHub as a video, or the part of it asked for: Safari plays nothing it cannot ask for in parts. */
-async function video(request: Request, url: string, fetcher: Fetch): Promise<Response> {
+/** A file from GitHub as what it is, or the part of it asked for: Safari plays nothing it cannot ask for in parts. */
+async function file(request: Request, url: string, type: string, rules: Record<string, string>, fetcher: Fetch): Promise<Response> {
   const range = request.headers.get('range')
   const from = await fetcher(url, { method: request.method, headers: range ? { Range: range } : {}, ...KEPT })
   const headers = new Headers({
-    'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'X-Content-Type-Options': 'nosniff',
+    ...rules, 'Content-Type': type, 'Accept-Ranges': 'bytes', 'X-Content-Type-Options': 'nosniff',
     'Cache-Control': from.ok ? 'public, max-age=300' : 'no-store',
   })
   for (const name of ['content-length', 'content-range']) {
@@ -219,7 +259,87 @@ async function video(request: Request, url: string, fetcher: Fetch): Promise<Res
     if (value && (from.ok || name === 'content-range')) headers.set(name, value)
   }
   if (from.ok) return new Response(request.method === 'HEAD' ? null : from.body, { status: from.status, headers })
-  return new Response(null, { status: from.status === 416 ? 416 : 503, headers })
+  return new Response(null, { status: [404, 416].includes(from.status) ? from.status : 503, headers })
+}
+
+const TYPES: Record<string, string> = {
+  html: 'text/html; charset=utf-8', htm: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8',
+  mjs: 'text/javascript; charset=utf-8', json: 'application/json', txt: 'text/plain; charset=utf-8', xml: 'text/xml; charset=utf-8',
+  wasm: 'application/wasm', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+  avif: 'image/avif', ico: 'image/x-icon', mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg',
+  opus: 'audio/ogg', flac: 'audio/flac', mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', woff: 'font/woff',
+  woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf', glb: 'model/gltf-binary', gltf: 'model/gltf+json',
+}
+
+// Runs before anything of the noodlet's. A page of no origin has no storage and throws when it looks for some, and
+// `noodle` is Applet's: these last until the page closes, which is what a try needs.
+export const STAND_IN = `(() => {
+  const keep = () => {
+    const kept = new Map();
+    const all = {
+      getItem: (key) => kept.has(String(key)) ? kept.get(String(key)) : null,
+      setItem: (key, value) => { kept.set(String(key), String(value)); },
+      removeItem: (key) => { kept.delete(String(key)); },
+      clear: () => kept.clear(),
+      key: (index) => [...kept.keys()][index] ?? null,
+      get length() { return kept.size; },
+    };
+    return new Proxy(all, {
+      get: (_, key) => key in all ? all[key] : kept.get(key),
+      set: (_, key, value) => { kept.set(String(key), String(value)); return true; },
+      deleteProperty: (_, key) => { kept.delete(key); return true; },
+    });
+  };
+  for (const name of ['localStorage', 'sessionStorage']) {
+    try { window[name].length; } catch { Object.defineProperty(window, name, { value: keep(), configurable: true }); }
+  }
+  const values = new Map(), files = new Map(), no = async () => { throw new Error('This needs Noodle Applet.'); };
+  window.noodle = Object.freeze({
+    version: 1, features: Object.freeze(['storage', 'data']), fetch: window.fetch.bind(window),
+    storage: Object.freeze({
+      get: async (name) => values.has(String(name)) ? JSON.parse(values.get(String(name))) : null,
+      set: async (name, value) => { values.set(String(name), JSON.stringify(value)); },
+      list: async () => [...values.keys()],
+    }),
+    data: Object.freeze({
+      read: async (path) => files.get(String(path))?.blob ?? null,
+      write: async (path, data) => { files.set(String(path), { blob: new Blob([data]), modified: Date.now() }); },
+      list: async (prefix = '') => [...files].filter(([path]) => path.startsWith(prefix)).map(([path, file]) => ({ path, size: file.blob.size, modified: file.modified })),
+    }),
+    secrets: Object.freeze({ get: async () => null, set: no, delete: no, names: async () => [] }),
+    menu: Object.freeze({ set: async () => false }),
+    window: Object.freeze(Object.fromEntries(['close', 'minimize', 'zoom', 'toggleFullScreen', 'mini', 'expand'].map((name) => [name, async () => {}]))),
+  });
+})();`
+
+const LARGEST_PAGE = 20 * 1_048_576
+
+/** A file of a noodlet that runs on the web, for the frame that plays it. `own` is where all of its files are. */
+async function part(request: Request, url: string, name: string, own: string, origin: string, fetcher: Fetch): Promise<Response> {
+  const type = TYPES[/\.([^.]+)$/.exec(name)?.[1]?.toLowerCase() ?? ''] ?? 'application/octet-stream'
+  const rules = {
+    'Content-Security-Policy': [
+      'sandbox allow-scripts allow-pointer-lock', "default-src 'none'", `script-src ${own} 'unsafe-inline' 'unsafe-eval' blob:`, `style-src ${own} 'unsafe-inline'`,
+      `img-src ${own} data: blob:`, `media-src ${own} data: blob:`, `font-src ${own} data:`, `connect-src ${own} data: blob:`, `worker-src ${own} blob:`,
+      "object-src 'none'", "frame-src 'none'", "base-uri 'none'", "form-action 'none'", `frame-ancestors ${origin}`,
+    ].join('; '),
+    'Permissions-Policy': ['camera', 'microphone', 'geolocation', 'display-capture', 'payment', 'usb', 'serial', 'hid', 'bluetooth', 'midi'].map((it) => `${it}=()`).join(', '),
+    'Referrer-Policy': 'no-referrer',
+    // A page of no origin is a stranger even to its own files.
+    'Access-Control-Allow-Origin': '*',
+    'Vary': 'Sec-Fetch-Dest',
+  }
+  if (!type.startsWith('text/html')) return file(request, url, type, rules, fetcher)
+  const from = await fetcher(url, KEPT)
+  if (!from.ok || Number(from.headers.get('content-length')) > LARGEST_PAGE) {
+    return new Response(null, { status: from.ok || from.status === 404 ? 404 : 503, headers: { ...rules, 'Cache-Control': 'no-store' } })
+  }
+  // After its doctype, without which a browser lays it out as pages were long ago.
+  const script = `<script>${STAND_IN}</script>`, text = (await from.text()).replace(/^\uFEFF/, '')
+  const top = /^\s*(?:<!--[\s\S]*?-->\s*)*<!doctype[^>]*>/i.exec(text)?.[0] ?? ''
+  return new Response(request.method === 'HEAD' ? null : top + script + text.slice(top.length), {
+    headers: { ...rules, 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'public, max-age=300' },
+  })
 }
 
 function document(title: string, head: string, body: string): string {
@@ -288,6 +408,8 @@ function page(noodlet: Noodlet, about: Manifest, icon: string | undefined, previ
   const source = `https://github.com/${owner}/${repo}` + (folder ? `/tree/HEAD/${path(folder)}` : '')
   const picked = badge(about, icon)
   const install = (label: string) => `<a class="button install" href="${escape(`noodlet://install?${query}`)}">${label}</a>`
+  const shot = clip ? film(clip, preview, 'shot') : preview ? `<img class="shot" src="${escape(preview)}" alt="">` : ''
+  const play = (web: Web) => `<button class="button play" type="button" data-play="${escape(`/play/github/${path(owner, repo, folder)}/-/${path(web.entry)}`)}" data-width="${web.width}" data-height="${web.height}">${about.category === 'Games' ? 'Play' : 'Try It'}</button>`
   const fact = (name: string, value: string) => `<div><small>${name}</small><b>${value}</b></div>`
   // Named when pointed at, or reached with the keyboard.
   const ask = (permission: string) => `<span class="ask" role="img" tabindex="0" aria-label="${PERMISSIONS[permission]!.name}"><svg viewBox="0 0 24 24" aria-hidden="true">${PERMISSIONS[permission]!.icon}</svg></span>`
@@ -306,7 +428,7 @@ function page(noodlet: Noodlet, about: Manifest, icon: string | undefined, previ
 <div class="actions on-phone"><button class="button" id="send" type="button">Send Link to My Mac</button><span class="note">Noodlets from GitHub install on a Mac.</span></div>
 </div></div>
 <div class="facts">${fact('Made by', `<a href="${escape(source)}" rel="nofollow">${owner}</a>`)}${about.category ? fact('Category', about.category) : ''}${fact('Will ask for', about.permissions.map(ask).join('') || 'Nothing')}</div>
-${clip ? `${film(clip, preview, 'shot')}\n` : preview ? `<img class="shot" src="${escape(preview)}" alt="">\n` : ''}<dialog id="popup" aria-labelledby="needs">
+${about.web ? `<div class="stage${shot ? '' : ' bare'}">${shot}${play(about.web)}</div>\n` : shot && `${shot}\n`}<dialog id="popup" aria-labelledby="needs">
 <button id="close" type="button" aria-label="Close">×</button>
 <div class="pair"><svg class="applet" viewBox="0 0 88 88" aria-hidden="true"><rect width="88" height="88" fill="#08f"/><svg x="13" y="13" width="62" height="62" viewBox="204 193 846 846"><path fill="#fdfbd6" fill-rule="evenodd" d="${SYMBOL}"/></svg></svg>${picked}</div>
 <h2 id="needs">${title} needs Noodle Applet</h2>
@@ -345,7 +467,7 @@ async function answer(method: string, status: number, body: string, cache: strin
       'Cache-Control': cache,
       'Content-Security-Policy': [
         "default-src 'none'", `script-src ${await sha256(SCRIPT)}`, `style-src ${type.startsWith('image/') ? "'none'" : await sha256(style)}`,
-        `img-src ${RAW} https://usenoodle.app`, "media-src 'self'", "base-uri 'none'", "form-action 'none'", `frame-ancestors ${framedBy}`,
+        `img-src ${RAW} https://usenoodle.app`, "media-src 'self'", "frame-src 'self'", "base-uri 'none'", "form-action 'none'", `frame-ancestors ${framedBy}`,
       ].join('; '),
       'Referrer-Policy': 'no-referrer',
       'X-Content-Type-Options': 'nosniff',
@@ -364,8 +486,9 @@ export async function handleGet(request: Request, fetcher: Fetch = (url, init) =
   if (url.pathname === '/') return Response.redirect(APPLET, 302)
   if (url.pathname === '/button.svg') return answer(method, 200, BUTTON, 'public, max-age=86400', 'image/svg+xml')
 
+  const playing = /^\/play(\/github\/.+?)\/-\/(.+)$/.exec(url.pathname)
   const inner = /^\/(player|video)(\/github\/.*)$/.exec(url.pathname), view = inner?.[1]
-  const noodlet = parse(inner?.[2] ?? url.pathname)
+  const noodlet = parse(playing?.[1] ?? inner?.[2] ?? url.pathname)
   if (!noodlet) return missing()
   const { owner, repo, folder } = noodlet
   if (BLOCKED.has(owner.toLowerCase()) || BLOCKED.has(`${owner}/${repo}`.toLowerCase())) return missing()
@@ -376,7 +499,18 @@ export async function handleGet(request: Request, fetcher: Fetch = (url, init) =
   }
   if (!about) return missing()
   const recording = `${base}/.github/preview.mp4`, place = `/github/${path(owner, repo, folder)}`
-  if (view === 'video') return await hasClip(recording, fetcher) ? video(request, recording, fetcher) : missing()
+  if (playing) {
+    let parts: string[]
+    try { parts = playing[2]!.split('/').map(decodeURIComponent) } catch { return missing() }
+    if (!about.web || !isInside(parts)) return missing()
+    const name = parts.join('/'), dest = request.headers.get('sec-fetch-dest')
+    // Browsers say what they want a file for. A page that is not for a frame, or for nobody who says so, is not served.
+    if (dest === 'document' || (!dest && /\.html?$/i.test(name))) {
+      return new Response(null, { status: 302, headers: { 'Location': url.origin + place, 'Cache-Control': 'no-store', 'Vary': 'Sec-Fetch-Dest' } })
+    }
+    return part(request, `${base}/${path(name)}`, name, `${url.origin}/play${place}/-/`, url.origin, fetcher)
+  }
+  if (view === 'video') return await hasClip(recording, fetcher) ? file(request, recording, 'video/mp4', {}, fetcher) : missing()
   // Applet publishes what it draws under .github: an icon, for a noodlet without one of its own, and its link's card.
   const filmed = hasClip(recording, fetcher)
   const [own, published, preview, card] = await Promise.all(['icon.png', '.github/icon.png', 'preview.png', '.github/card.png'].map(async (name) =>

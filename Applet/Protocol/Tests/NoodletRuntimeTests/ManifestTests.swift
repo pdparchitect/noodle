@@ -104,6 +104,17 @@ final class ManifestTests: XCTestCase {
         }
     }
 
+    /// One that plays on its install page has only what a browser gives it.
+    func testOneThatRunsOnTheWebAsksForNoPermissions() throws {
+        let played = try manifest(#","web":true"#)
+        XCTAssertTrue(String(decoding: try JSONEncoder().encode(played), as: UTF8.self).contains(#""web":true"#))
+        XCTAssertThrowsError(try manifest(#","web":true,"permissions":["camera"]"#)) {
+            XCTAssertTrue("\($0.localizedDescription)".contains("web"), "\($0)")
+        }
+        XCTAssertNoThrow(try manifest(#","web":false,"permissions":["camera"]"#))
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(try manifest("")), as: UTF8.self).contains("web"))
+    }
+
     /// The sites a noodlet may show in a frame are whole https sites, written as their origin.
     func testEmbedsAreHttpsSites() throws {
         XCTAssertNil(try manifest("").embeds)

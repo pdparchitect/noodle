@@ -70,7 +70,8 @@ import NoodletWeb
   /// How a recording films this noodlet frame by frame on a clock of its own. A test clock
   /// belongs to step, so a noodlet on one is recorded as it runs, as is a page the film cannot
   /// take over.
-  func film() -> AppletRecording.Film? {
+  /// `slowed` times slower than it runs, with every frame still its own.
+  func film(slowed: Int32 = 1) -> AppletRecording.Film? {
     guard !testClock else {
       log.append("recording", "Recording in real time: the \(AppletFormat.noun) runs on a test clock.")
       return nil
@@ -79,7 +80,7 @@ import NoodletWeb
       begin: { [weak self] in
         guard let self, let web = self.web else { return false }
         do {
-          try await web.beginFilm(framesPerSecond: AppletRecording.framesPerSecond)
+          try await web.beginFilm(framesPerSecond: AppletRecording.framesPerSecond * slowed)
           self.log.append("recording", "Filming frame by frame on the \(AppletFormat.noun)'s own clock.")
           return true
         } catch {
@@ -896,7 +897,7 @@ import NoodletWeb
     return response
   }
   /// Sets the short video a presented noodlet's install page plays: the one its bot gives, or else what the noodlet
-  /// shows in the seconds after this. Only one the person can publish has any use for it.
+  /// shows in the seconds after this, in slow motion. Only one the person can publish has any use for it.
   private func film(_ session: AppletSession, given: Data?) async throws {
     guard !embedded, !library.isHub(session.package.url) else { return }
     let clip = library.clip(of: session.package.key), captures = library.root.appendingPathComponent("Captures")
@@ -913,7 +914,7 @@ import NoodletWeb
     // The one before showed the noodlet as it was.
     try? FileManager.default.removeItem(at: clip)
     guard session.recording == nil, !session.testClock else { return }
-    let recording = try AppletRecording(url: raw, size: session.size, film: session.film())
+    let recording = try AppletRecording(url: raw, size: session.size, film: session.film(slowed: 2))
     let width = recording.size.width
     recording.start(
       snapshot: { [weak session] in

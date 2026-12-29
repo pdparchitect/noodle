@@ -53,6 +53,12 @@ import XCTest
         XCTAssertEqual(length, 5, accuracy: 0.5)
         XCTAssertTrue(sound.isEmpty)
         XCTAssertLessThan(try Data(contentsOf: clip).count, AppletRecording.clipSize)
+        // Slow motion with every frame its own: the bars move 4 points a frame at full speed.
+        let frames = try await RecordingSmoothnessTests.frames(clip, rows: RecordingSmoothnessTests.lanes.map(\.1)).map(\.positions)
+        for (lane, (name, _)) in RecordingSmoothnessTests.lanes.enumerated() where name != "timer" {
+            let steps = zip(frames, frames.dropFirst()).map { $1[lane] - $0[lane] }.filter { $0 > -300 }
+            XCTAssertTrue(steps.allSatisfy { abs($0 - 2) <= 1 }, "\(name): \(steps)")
+        }
         let left = try FileManager.default.contentsOfDirectory(atPath: library.root.appendingPathComponent("Captures").path)
         XCTAssertTrue(left.allSatisfy { $0.hasSuffix(".png") }, "\(left)")
     }

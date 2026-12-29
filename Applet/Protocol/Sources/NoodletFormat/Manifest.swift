@@ -74,6 +74,8 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
   /// Web sites the page may show in its frames, each an https origin such as
   /// https://player.vimeo.com. The page itself always stays on its package.
   public var embeds: [String]?
+  /// Whether it also runs in an ordinary browser, from its own files alone, so its install page can play it.
+  public var web: Bool?
   /// Menus it adds to the Mac's menu bar while it is in front.
   public var menus: [NoodletMenu]?
   /// The repo it was installed from or published to; only information, and none when it can't be read.
@@ -161,7 +163,7 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
   }
   enum CodingKeys: String, CodingKey {
     case version, title, runtime, entry, summary, symbol, color, iconStyle, window, permissions, category, controls, layout, runs, theme
-    case display, orientation, backgroundColor, embeds, menus, source
+    case display, orientation, backgroundColor, embeds, web, menus, source
   }
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -192,6 +194,7 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
       throw AppletError("Unknown backgroundColor \(colour.prefix(40)). Use a hex colour such as #1d1d1f.")
     }
     embeds = try c.decodeIfPresent([String].self, forKey: .embeds)
+    web = try c.decodeIfPresent(Bool.self, forKey: .web)
     menus = try c.decodeIfPresent([NoodletMenu].self, forKey: .menus)
     source = try? c.decodeIfPresent(NoodletSource.self, forKey: .source)
   }
@@ -273,6 +276,9 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
     do { try controls?.validate() } catch let error as Gamepad.Invalid { throw AppletError(error.message) }
     for permission in permissions ?? [] where !Self.knownPermissions.contains(permission) {
       throw AppletError("Unknown permission \(permission.prefix(40)). Use \(Self.knownPermissions.joined(separator: ", ")).")
+    }
+    if web == true, let permission = permissions?.first {
+      throw AppletError("With \"web\": true it runs in an ordinary browser too, which can't give it \(permission). Remove one of them.")
     }
     for entry in embeds ?? [] { try Self.checkEmbed(entry) }
     try NoodletMenu.validate(menus ?? [])

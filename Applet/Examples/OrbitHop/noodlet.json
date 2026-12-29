@@ -8,6 +8,7 @@
   "color": "#3b2a8c",
   "category": "games",
   "layout": "adaptive",
+  "web": true,
   "display": "fullscreen",
   "orientation": "portrait",
   "backgroundColor": "#0d0b24",

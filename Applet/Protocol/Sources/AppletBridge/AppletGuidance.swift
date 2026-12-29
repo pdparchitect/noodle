@@ -90,7 +90,7 @@ public enum AppletGuidance {
         case .close: "Stop the session and release its instance lock. Durable data and logs remain."
         case .terminate: "Stop a running or blocked noodlet, including one opened in the foreground."
         case .restart: "Stop the old session and reload the package at the same location; returns a new sessionID."
-        case .present: "Set the noodlet's preview, a picture and a short silent video, and attach its noodlet:// URL to --conversation UUID. Nothing else sets the preview. Without options the picture is what the noodlet shows now and the video its next 5 seconds, filmed after this returns: you choose the moment, so first bring the noodlet to the screen that shows it best, past any loading screen, and check it with screenshot. What you click and type in those seconds is in the video. close waits for it; restart, terminate and record start cut it short, which leaves no video. --picture PNG and --video MP4, either or both, use files of your own instead. Shares the live package by reference; inspect content before sharing."
+        case .present: "Set the noodlet's preview, a picture and a short silent video, and attach its noodlet:// URL to --conversation UUID. Nothing else sets the preview. Without options the picture is what the noodlet shows now and the video its next moments, filmed after this returns: 2.5 seconds of it in slow motion, lasting 5. You choose the moment, so first bring the noodlet to the screen that shows it best, past any loading screen, and check it with screenshot. What you click and type in those seconds is in the video. close waits for it; restart, terminate and record start cut it short, which leaves no video. --picture PNG and --video MP4, either or both, use files of your own instead. Shares the live package by reference; inspect content before sharing."
         // Never a bot's command: Noodle and Noodle Hub show noodlets to people and read captures with these.
         case .show, .artifact, .surfaceStream, .archive, .store, .idle: ""
         }
@@ -160,7 +160,7 @@ public enum AppletGuidance {
         click, key, scroll or eval to reach the screen that best shows what the noodlet is, then look at a
         screenshot. Show the whole layout, with real content and its controls; avoid empty, loading or error states,
         open dialogs, close-ups, a moment of a video or transition, and anything private. The shared link's card is wide, with the noodlet's name and an Install badge over the bottom right corner.
-        You can also direct the preview yourself, and should when 5 seconds of an untouched noodlet would not show what is good
+        You can also direct the preview yourself, and should when a few seconds of an untouched noodlet would not show what is good
         about it, as with most games: record yourself playing it for up to 10 seconds, watch the result, and give
         it to present with --video. A poster or trailer can be anything you make, such as another noodlet built only to
         be captured, with big type, slow motion or the noodlet's own art. Find the one thing that makes this noodlet
@@ -382,6 +382,14 @@ public enum AppletGuidance {
         there, such as Play and Next.
         Phones, Noodle and a noodlet streamed from a Hub have no menus, and set returns false
         there, so every action must be in the page too.
+
+        Set "web":true when the noodlet also works in an ordinary browser: its install page then lets anyone play it
+        there, on any computer or phone, before they install it. Nearly every game and simple tool can. It runs closed
+        off, from its own files alone: every script, font, picture and sound is in the package and named by a relative
+        URL, with no permissions, embeds, requests to other sites, downloads, alert or confirm
+        dialogs, links out, Web Workers from files, IndexedDB or threads.
+        noodle.storage, noodle.data and localStorage work but last only until the page closes; secrets, menus and
+        window actions do nothing. Leave it out when the noodlet is of little use without what is missing.
 
         Finder Quick Look renders the noodlet with temporary preview data. Open the noodlet
         for full interaction.

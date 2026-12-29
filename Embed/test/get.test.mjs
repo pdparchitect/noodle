@@ -132,6 +132,68 @@ test('passes the clip on as a video, whole or in parts', async () => {
   assert.equal((await get('/video/github/a/b', { 'a/b/HEAD/.github/preview.mp4': 'x'.repeat(50_000) })).status, 404, 'only a noodlet has one')
 })
 
+/** What GitHub has of a noodlet at a/b that says it runs on the web. */
+const web = (values = {}, files = {}) => ({
+  'a/b/HEAD/noodlet.json': manifest({ web: true, ...values }), 'a/b/HEAD/index.html': '<!DOCTYPE html>\n<html lang="en"><p>Hop', 'a/b/HEAD/art/moss 1.svg': '<svg/>', ...files,
+})
+async function play(path, files, dest = 'iframe', headers = {}) {
+  return handleGet(new Request(ORIGIN + path, { headers: { ...(dest && { 'Sec-Fetch-Dest': dest }), ...headers } }), async (url) => {
+    const file = files[decodeURIComponent(url.slice(RAW.length))]
+    return new Response(file ?? '', { status: file === undefined ? 404 : 200 })
+  })
+}
+
+test('offers to play a noodlet that says it runs on the web, and only that', async () => {
+  const button = /<button class="button play" type="button" data-play="([^"]+)" data-width="(\d+)" data-height="(\d+)">([^<]+)</
+  const shown = async (values, files) => button.exec((await get('/github/a/b', web(values, files))).body)?.slice(1)
+  assert.deepEqual(await shown({ category: 'games', window: { width: 480, height: 720 } }), ['/play/github/a/b/-/index.html', '480', '720', 'Play'])
+  assert.deepEqual(await shown({ entry: 'app/main page.html' }), ['/play/github/a/b/-/app/main%20page.html', '900', '640', 'Try It'])
+  assert.deepEqual(await shown({ window: { width: '1"', height: 1e9 } }), ['/play/github/a/b/-/index.html', '900', '4096', 'Try It'])
+  for (const not of [{ web: false }, { web: 'true' }, { permissions: ['camera'] }, { permissions: 'camera' }, { entry: '../index.html' }, { entry: 'a.js' }, { runtime: 'other' }]) {
+    assert.equal(await shown(not), undefined, JSON.stringify(not))
+    assert.equal((await play('/play/github/a/b/-/index.html', web(not))).status, 404, JSON.stringify(not))
+  }
+  assert.ok((await get('/github/a/b', web())).headers.get('content-security-policy').includes("frame-src 'self'"))
+})
+
+test('plays a noodlet closed off from everything but its own files', async () => {
+  const page = await play('/play/github/a/b/-/index.html', web())
+  assert.equal(page.status, 200)
+  assert.equal(page.headers.get('content-type'), 'text/html; charset=utf-8')
+  assert.equal(await page.text(), `<!DOCTYPE html><script>${Get.STAND_IN}</script>\n<html lang="en"><p>Hop`)
+  const rules = Object.fromEntries(page.headers.get('content-security-policy').split('; ').map((rule) => [rule.split(' ')[0], rule.split(' ').slice(1)]))
+  const own = `${ORIGIN}/play/github/a/b/-/`
+  assert.deepEqual(rules.sandbox, ['allow-scripts', 'allow-pointer-lock'])
+  assert.deepEqual(rules['default-src'], ["'none'"])
+  assert.deepEqual(rules['connect-src'], [own, 'data:', 'blob:'])
+  assert.deepEqual(rules['form-action'], ["'none'"])
+  assert.deepEqual(rules['frame-ancestors'], [ORIGIN])
+  for (const [name, sources] of Object.entries(rules)) if (name !== 'frame-ancestors') assert.ok(!sources.some((source) => /^https?:/.test(source) && source !== own), name)
+  assert.match(page.headers.get('permissions-policy'), /camera=\(\)/)
+
+  const art = await play('/play/github/a/b/-/art/moss%201.svg', web(), 'image')
+  assert.equal(art.headers.get('content-type'), 'image/svg+xml')
+  assert.equal(art.headers.get('access-control-allow-origin'), '*')
+  assert.ok(art.headers.get('content-security-policy').startsWith('sandbox'))
+  assert.equal(await art.text(), '<svg/>')
+})
+
+test('is no place to host a page', async () => {
+  const files = web({}, { 'a/b/HEAD/.env': 'KEY', 'a/b/HEAD/other.HTM': '<p>x' })
+  for (const [path, dest] of [['index.html', 'document'], ['other.HTM', 'document'], ['art/moss%201.svg', 'document'], ['index.html', null], ['other.HTM', null]]) {
+    const direct = await play(`/play/github/a/b/-/${path}`, files, dest)
+    assert.equal(direct.status, 302, `${path} ${dest}`)
+    assert.equal(direct.headers.get('location'), `${ORIGIN}/github/a/b`)
+    assert.equal(direct.headers.get('cache-control'), 'no-store')
+  }
+  for (const path of ['.env', 'art/.hidden/a.js', 'a%2Fb.js', 'a%5Cb.js', 'none.js', 'a//b.js', '%E0%A4%A']) {
+    assert.equal((await play(`/play/github/a/b/-/${path}`, files)).status, 404, path)
+  }
+  assert.match((await play('/play/github/a/b/-/index.html', files)).headers.get('vary'), /Sec-Fetch-Dest/)
+  BLOCKED.add('a/b')
+  try { assert.equal((await play('/play/github/a/b/-/index.html', files)).status, 404) } finally { BLOCKED.clear() }
+})
+
 test('finds a noodlet in a folder, whatever its name', async () => {
   const { status, body } = await get('/github/a/b/games/Path%20%26%20One/', { 'a/b/HEAD/games/Path%20%26%20One/noodlet.json': manifest() })
   assert.equal(status, 200)
