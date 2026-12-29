@@ -106,6 +106,12 @@ struct NoodletCard: View {
       Button("Reveal Package") {
         NSWorkspace.shared.activateFileViewerSelecting([entry.package.url])
       }
+      let video = library.clip(of: entry.id), hasVideo = FileManager.default.fileExists(atPath: video.path)
+      if wanted != nil || hasVideo {
+        Divider()
+        if wanted != nil { Button("Copy Preview Image") { library.copyPreview(library.thumbnail(of: entry), of: entry) } }
+        if hasVideo { Button("Copy Preview Video") { library.copyPreview(video, of: entry) } }
+      }
       Divider()
       Button(library.pinned.contains(entry.id) ? "Unpin" : "Pin") { library.pin(entry.id) }
       if hides { Button(library.hidden.contains(entry.id) ? "Unhide" : "Hide") { library.hide(entry.id) } }

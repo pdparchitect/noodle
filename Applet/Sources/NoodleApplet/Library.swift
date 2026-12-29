@@ -487,6 +487,24 @@ struct HubPerson: Hashable, Identifiable, Decodable {
   }
   /// Where the noodlet's short video is kept, beside its picture. It may not exist.
   func clip(of key: String) -> URL { root.appendingPathComponent("Thumbnails/\(key).mp4") }
+  /// Puts the noodlet's picture or video on the clipboard as a file of the noodlet's name, and a picture as an image too,
+  /// for what takes only one of them.
+  func copyPreview(_ file: URL, of entry: LibraryEntry, to pasteboard: NSPasteboard = .general) {
+    do {
+      // A copy, as the file here has a name nobody would know, and changes with the noodlet. Only the last one is kept.
+      let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Copied Preview", isDirectory: true)
+      try? FileManager.default.removeItem(at: folder)
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      let name = String(entry.title.map { "/:".contains($0) ? "-" : $0 }.drop { $0 == "." }.prefix(80))
+      let copy = folder.appendingPathComponent((name.isEmpty ? "Preview" : name) + "." + file.pathExtension)
+      try FileManager.default.copyItem(at: file, to: copy)
+      let item = NSPasteboardItem()
+      item.setString(copy.absoluteString, forType: .fileURL)
+      if file.pathExtension == "png" { item.setData(try Data(contentsOf: copy), forType: .png) }
+      pasteboard.clearContents()
+      guard pasteboard.writeObjects([item]) else { throw AppletError("The clipboard didn’t take it. Try again.") }
+    } catch { self.error = error.localizedDescription }
+  }
   /// The noodlet's icon, drawn again only once the noodlet changes.
   func icon(of entry: LibraryEntry) -> NSImage? {
     if let known = icons[entry.id], known.entry == entry { return known.image }

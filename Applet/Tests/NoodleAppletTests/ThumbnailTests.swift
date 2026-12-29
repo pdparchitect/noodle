@@ -1,6 +1,8 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+import AppletBridge
+import AppletCore
 import SwiftUI
 import XCTest
 
@@ -36,6 +38,45 @@ import XCTest
         let small = await (try save(120, 80, 3)).load()
         XCTAssertLessThanOrEqual(try XCTUnwrap(small).width, 240, "Never blown up")
         XCTAssertNil(CardPicture(file.appendingPathExtension("gone")))
+    }
+    /// A noodlet's picture and video are copied as files of its name, the picture as an image too.
+    func testCopiesItsPictureAndVideo() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "ThumbnailTests." + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
+        let pasteboard = NSPasteboard(name: .init(suite))
+        defer {
+            pasteboard.releaseGlobally()
+            try? FileManager.default.removeItem(at: root)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let library = botLibrary(root: root, defaults: defaults)
+        try NoodletPackage.install(htmlNoodlet("Day/Night: 2"), to: library.documents.appendingPathComponent("Day.\(AppletBuildIdentity.current.fileExtension)"))
+        library.scan()
+        let entry = try XCTUnwrap(library.entries.first)
+        let picture = library.thumbnail(of: entry), video = library.clip(of: entry.id)
+        try FileManager.default.createDirectory(at: video.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([1, 2]).write(to: picture)
+        try Data([3, 4]).write(to: video)
+        func copied() throws -> (name: String, data: Data) {
+            let url = try XCTUnwrap(pasteboard.readObjects(forClasses: [NSURL.self])?.first as? URL)
+            return (url.lastPathComponent, try Data(contentsOf: url))
+        }
+
+        library.copyPreview(picture, of: entry, to: pasteboard)
+        XCTAssertEqual(try copied().name, "Day-Night- 2.png")
+        XCTAssertEqual(try copied().data, Data([1, 2]))
+        XCTAssertEqual(pasteboard.data(forType: .png), Data([1, 2]))
+
+        library.copyPreview(video, of: entry, to: pasteboard)
+        XCTAssertEqual(try copied().name, "Day-Night- 2.mp4")
+        XCTAssertEqual(try copied().data, Data([3, 4]))
+        XCTAssertNil(pasteboard.data(forType: .png))
+
+        // One that has gone since the menu opened leaves the clipboard as it was.
+        try FileManager.default.removeItem(at: picture)
+        library.copyPreview(picture, of: entry, to: pasteboard)
+        XCTAssertNotNil(library.error)
+        XCTAssertNotNil(pasteboard.string(forType: .fileURL))
     }
     /// A card in the library grid gets the width of its column. An aspect-fill preview is wider
     /// than it is tall, and if that width reaches the card the card grows past its column and

@@ -5,6 +5,7 @@
 ### Added
 
 - A noodlet can show the files it saves in Finder when you click a button in it, so you can copy files in or out. It only shows them, never opens them. Ask your bot to add this to a noodlet.
+- Right-click a noodlet in the library to copy its preview image or preview video, when it has one, and paste it into Finder, a message or a document.
 - Publishing to GitHub leaves out the files a noodlet’s `.gitignore` names, and any listed under `ignore` in its `noodlet.json`, such as notes or the originals of its artwork. If you published one before, publishing again removes it from the repo.
 
 ### Changed
