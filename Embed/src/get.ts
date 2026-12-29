@@ -100,10 +100,7 @@ h1{margin:0;font-size:clamp(34px,5vw,50px);line-height:1.06;font-weight:700;lett
 .ask::after{content:attr(aria-label);position:absolute;z-index:2;left:50%;top:calc(100% + 9px);padding:5px 10px;border-radius:8px;background:var(--ink);color:var(--bg);font-size:13px;font-weight:500;white-space:nowrap;pointer-events:none;opacity:0;transform:translate(-50%,-4px);transition:opacity .12s,transform .12s}
 .ask:hover,.ask:focus-visible{color:var(--blue)}
 .ask:hover::after,.ask:focus::after{opacity:1;transform:translate(-50%,0)}
-.window{position:relative;margin-top:34px;border-radius:14px;overflow:hidden;background:var(--card);box-shadow:0 0 0 1px var(--line),0 50px 90px -30px var(--shade),0 18px 40px -20px var(--shade)}
-.window img{display:block;width:100%}
-.window i{position:absolute;left:0;top:0;width:80px;height:40px;background:radial-gradient(circle at 20px 20px,#ff5f57 5.6px,#0000 6px),radial-gradient(circle at 40px 20px,#febc2e 5.6px,#0000 6px),radial-gradient(circle at 60px 20px,#28c840 5.6px,#0000 6px)}
-.bar{height:40px;padding:0 90px;font-size:13px;font-weight:600;line-height:40px;text-align:center;color:var(--gray);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.shot{display:block;width:100%;margin-top:34px;border-radius:14px;box-shadow:0 0 0 1px var(--line),0 50px 90px -30px var(--shade),0 18px 40px -20px var(--shade)}
 .sorry{text-align:center}.sorry .summary{margin-inline:auto}
 dialog{width:min(440px,calc(100vw - 32px));padding:34px 30px 26px;border:0;border-radius:26px;background:var(--card);color:var(--ink);text-align:center;box-shadow:0 0 0 1px var(--line),0 50px 120px -20px #000b}
 dialog::backdrop{background:#0007;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
@@ -129,7 +126,7 @@ li.done::before{content:"\\2713";background:#30b158;color:#fff}
 @media (prefers-reduced-motion:no-preference){dialog[open]{animation:rise .42s cubic-bezier(.2,1.1,.3,1)}@keyframes rise{from{opacity:0;transform:translateY(26px) scale(.96)}}}`
 
 type Noodlet = { owner: string, repo: string, folder: string }
-type Manifest = { title: string, summary: string, color: string, category: string | undefined, permissions: string[], titlebar: 'visible' | 'over' | 'none' }
+type Manifest = { title: string, summary: string, color: string, category: string | undefined, permissions: string[] }
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>
 
 const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
@@ -157,15 +154,13 @@ async function manifest(base: string, fetcher: Fetch): Promise<Manifest | undefi
   let value: unknown
   try { value = JSON.parse(text) } catch { return undefined }
   if (typeof value !== 'object' || value === null) return undefined
-  const { title, summary, color, category, permissions, window } = value as Record<string, unknown>
+  const { title, summary, color, category, permissions } = value as Record<string, unknown>
   const name = line(title, 200)
   if (!name) return undefined
-  const bar = (window as { titlebar?: unknown } | null | undefined)?.titlebar
   return {
     title: name, summary: line(summary, 300), color: typeof color === 'string' && COLOUR.test(color) ? color : '#2f6d4c',
     category: CATEGORIES.find((known) => known.toLowerCase() === category),
     permissions: Object.keys(PERMISSIONS).filter((known) => Array.isArray(permissions) && permissions.includes(known)),
-    titlebar: bar === 'none' ? 'none' : bar === false || bar === 'tall' ? 'over' : 'visible',
   }
 }
 
@@ -211,8 +206,6 @@ function page(noodlet: Noodlet, about: Manifest, icon: string | undefined, previ
   const fact = (name: string, value: string) => `<div><small>${name}</small><b>${value}</b></div>`
   // Named when pointed at, or reached with the keyboard.
   const ask = (permission: string) => `<span class="ask" role="img" tabindex="0" aria-label="${PERMISSIONS[permission]!.name}"><svg viewBox="0 0 24 24" aria-hidden="true">${PERMISSIONS[permission]!.icon}</svg></span>`
-  // The window buttons sit where Applet has them: in a bar with its title, over the noodlet, or nowhere.
-  const bar = about.titlebar === 'visible' ? `<div class="bar"><i></i>${title}</div>` : about.titlebar === 'over' ? '<i></i>' : ''
   return document(`${title} - Noodle Applet`, `<meta name="description" content="${description}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Noodle Applet">
@@ -228,7 +221,7 @@ function page(noodlet: Noodlet, about: Manifest, icon: string | undefined, previ
 <div class="actions on-phone"><button class="button" id="send" type="button">Send Link to My Mac</button><span class="note">Noodlets from GitHub install on a Mac.</span></div>
 </div></div>
 <div class="facts">${fact('Made by', `<a href="${escape(source)}" rel="nofollow">${owner}</a>`)}${about.category ? fact('Category', about.category) : ''}${fact('Will ask for', about.permissions.map(ask).join('') || 'Nothing')}</div>
-${preview ? `<div class="window">${bar}<img src="${escape(preview)}" alt=""></div>\n` : ''}<dialog id="popup" aria-labelledby="needs">
+${preview ? `<img class="shot" src="${escape(preview)}" alt="">\n` : ''}<dialog id="popup" aria-labelledby="needs">
 <button id="close" type="button" aria-label="Close">×</button>
 <div class="pair"><svg class="applet" viewBox="0 0 88 88" aria-hidden="true"><rect width="88" height="88" fill="#08f"/><svg x="13" y="13" width="62" height="62" viewBox="204 193 846 846"><path fill="#fdfbd6" fill-rule="evenodd" d="${SYMBOL}"/></svg></svg>${picked}</div>
 <h2 id="needs">${title} needs Noodle Applet</h2>
