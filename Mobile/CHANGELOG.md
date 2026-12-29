@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.69.2] - 2026-12-29
+
 ### Changed
 
 - When your Hub or your plan there leaves out computers, Noodle no longer lists them or offers to make one. When it leaves out noodlets, Noodle no longer offers to open them.

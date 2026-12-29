@@ -6,6 +6,8 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.116.0] - 2026-12-29
+
 ### Added
 
 - A notification when your Mac has less than 15 GB free, before macOS starts closing Noodle and other apps to make room. It comes once, and again only after the disk has recovered to 20 GB.

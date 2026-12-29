@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-29
+
 ### Added
 
 - When you install a noodlet from GitHub, turn on Add to Applications to give it an app of its own at the same time. It then opens in that app.

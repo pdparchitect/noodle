@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-29
+
 ### Added
 
 - Turn computers or noodlets off with one line, for everyone or for the people on a plan, keeping the rest of their settings: `enabled: false` under `computers:` or `applets:`, or under a plan’s. People keep their computers for when they’re back, but meanwhile neither they nor their bots can use them; bots make no noodlets and the server runs none for them.

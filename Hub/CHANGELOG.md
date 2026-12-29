@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.76.0] - 2026-12-29
+
 ### Added
 
 - Turn computers or noodlets off, for everyone in Settings > Plans or for one plan in its editor. With computers off, people keep theirs for later, but neither they nor their bots can use them. With noodlets off, bots make none and people can’t open any. Anything of the kind they have open closes.
