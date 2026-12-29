@@ -8,7 +8,7 @@ import Security
 
 /// One login Keychain item per noodlet. A noodlet reaches only its own, through the bridge.
 struct AppletKeychain: AppletSecretStorage {
-  let service = AppletBuildIdentity.current.providerID + ".secrets"
+  var service = AppletBuildIdentity.current.providerID + ".secrets"
   // The data protection Keychain refuses Applet (-34018) without a provisioning
   // profile, which these builds do not have.
   private var base: [String: Any] {

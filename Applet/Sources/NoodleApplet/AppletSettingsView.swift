@@ -6,7 +6,7 @@ import AppletCore
 import SwiftUI
 import NoodleSettingsUI
 
-enum AppletSettingsTab: Hashable { case general, permissions, secrets, storage, updates }
+enum AppletSettingsTab: Hashable { case general, permissions, secrets, publishing, storage, updates }
 
 struct AppletSettingsView: View {
     @ObservedObject var background: AppletBackgroundStore
@@ -29,6 +29,10 @@ struct AppletSettingsView: View {
                 .settingsContentSize(width: 580)
                 .tabItem { Label("Secrets", systemImage: "key") }
                 .tag(AppletSettingsTab.secrets)
+            AppletPublishingSettingsView(github: .shared)
+                .settingsContentSize(width: 580)
+                .tabItem { Label("Publishing", systemImage: "square.and.arrow.up") }
+                .tag(AppletSettingsTab.publishing)
             AppletStorageSettingsView(library: library, runtime: runtime)
                 .settingsContentSize(width: 580)
                 .tabItem { Label("Storage", systemImage: "internaldrive") }
