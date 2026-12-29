@@ -106,7 +106,7 @@ import SurfaceEncoding
 
     /// What a browser here downloads at most: pages start downloads without a click, so each is bounded, and so is how
     /// many run at once.
-    public static let largestDownload: UInt64 = 2 << 30
+    public nonisolated static let largestDownload: UInt64 = 2 << 30
     static let downloadsAtOnce = 4
 
     private func began(_ handle: UInt, browserID: UUID, suggested: String, incoming: URL) {

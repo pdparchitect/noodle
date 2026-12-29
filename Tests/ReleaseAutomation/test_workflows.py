@@ -461,16 +461,17 @@ class WorkflowTests(unittest.TestCase):
         rendered = json.dumps(workflow('server-release.yml'))
         builders = {'macos': 'package-server-macos-release.sh', 'linux': 'package-server-release.sh',
                     'windows': 'package-server-windows-release.ps1'}
-        # Noodle Server Computer, ncomputerd's own archive, and Noodle Server Applet, nappletd's, for each Linux
-        # processor, packed beside noodled's. Each with the source of what it carries, beside it.
-        for product in ['Computer', 'Applet']:
+        # Noodle Server Computer, ncomputerd's own archive, Noodle Server Applet, nappletd's, and Noodle Server Browser,
+        # nbrowserd's, for each Linux processor, packed beside noodled's. Each with the source of what it carries, beside it.
+        for product in ['Computer', 'Applet', 'Browser']:
             for processor in ['arm64', 'x86_64']:
                 self.assertIn(f'Noodle-Server-{product}-linux-{processor}.tar.gz', published)
                 self.assertIn(f'Noodle-Server-{product}-linux-{processor}-sources.tar.gz', published)
         for archive in set(published):
             platform = archive.removeprefix('Noodle-Server-').split('-')[0]
             builder = {'Computer': 'package-server-computer-release.sh',
-                       'Applet': 'package-server-applet-release.sh'}.get(platform) or builders[platform]
+                       'Applet': 'package-server-webkit-release.sh Applet',
+                       'Browser': 'package-server-webkit-release.sh Browser'}.get(platform) or builders[platform]
             self.assertIn(builder, rendered, archive)
         # Signing and notarizing the Mac archive needs the release secrets.
         self.assertEqual(self.jobs['prepare-server'].get('secrets'), 'inherit')
