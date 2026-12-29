@@ -99,8 +99,10 @@ struct PublishedFile: Sendable {
     let movedOn: Bool
     /// Someone else's it was installed from.
     let original: GitHubNoodlet?
-    /// Its window as the library shows it, for a noodlet without a picture of its own.
+    /// Its window as the library shows it, for a noodlet without a picture of its own, when the repo hasn't got it yet.
     let picture: Data?
+    /// The page the repo shows; nil when it is all the person's own.
+    let readme: NoodletReadme?
   }
   enum State { case checking, ready(Review), publishing(Double), published(GitHubNoodlet), failed(String) }
   private struct Head { let branch: String, commit: String, tree: String, files: [String: String] }
@@ -210,20 +212,47 @@ struct PublishedFile: Sendable {
     // Read again: its bot may have changed it since the library looked.
     let package = try NoodletPackage(url: entry.package.url)
     let files = try await Task.detached { try PublishedFile.all(in: package) }.value
+    let ownPicture = files.contains { $0.name == "preview.png" }, picture = try? Data(contentsOf: library.thumbnail(of: entry))
+    let words = files.contains { $0.name == NoodletReadme.name } ? String(decoding: try PublishedFile.content(of: NoodletReadme.name, in: package), as: UTF8.self) : nil
+    // Its own picture is one of its files, whatever the library shows.
+    let shown = ownPicture ? try PublishedFile.content(of: "preview.png", in: package) : picture
     guard let target = own(package), let source = package.manifest.source, let head = try await head(of: target) else {
-      let picture = files.contains { $0.name == "preview.png" } ? nil : try? Data(contentsOf: library.thumbnail(of: entry))
       let original = own(package) == nil ? package.manifest.source.flatMap(GitHubNoodlet.init) : nil
-      return Review(target: nil, head: nil, files: files, changes: Self.changes(files, [:]), movedOn: false, original: original, picture: picture)
+      let readme = NoodletReadme(package, own: words, there: nil, picture: shown, original: original)
+      let place = GitHubNoodlet(owner: github.login ?? "", repository: Self.suggestedName(package.manifest.title), folder: nil)
+      return Review(target: nil, head: nil, files: files, changes: Self.changes(Self.going(files, readme, to: place, picture: true), [:]),
+                    movedOn: false, original: original, picture: ownPicture ? nil : picture, readme: readme)
     }
-    let changes = Self.changes(files, head.files), digest = PublishedFile.digest(files)
+    let isNew = Self.isNew(head.files)
+    let there = isNew ? nil : try await text(head.files[NoodletReadme.name], of: target)
+    let readme = NoodletReadme(package, own: words, there: there, picture: shown, original: nil)
+    // Without Applet's marks the page there is the person's, unless the noodlet has a whole one of its own.
+    let theirs = readme == nil && there != nil && words?.contains("https://get.usenoodle.app/") != true
+    let changes = Self.changes(Self.going(files, readme, to: target, picture: true, without: theirs), head.files), digest = PublishedFile.digest(files)
     if changes.isEmpty, head.commit != source.commit || digest != source.content {
       // It matches after all, as when the same change was made on another Mac.
       try target.record(head.commit, content: digest, in: package.url)
       await findChanges()
     }
-    let picture = Self.isNew(head.files) && !files.contains { $0.name == "preview.png" } ? try? Data(contentsOf: library.thumbnail(of: entry)) : nil
     return Review(target: target, head: head.commit, files: files, changes: changes,
-                  movedOn: head.commit != source.commit, original: nil, picture: picture)
+                  movedOn: head.commit != source.commit, original: nil,
+                  picture: !ownPicture && (readme?.hasNewPicture ?? isNew) ? picture : nil, readme: readme)
+  }
+
+  /// A noodlet's files with its README as the repo will show it, or `without` one when the repo's is the person's.
+  private static func going(_ files: [PublishedFile], _ readme: NoodletReadme?, to target: GitHubNoodlet, picture: Bool, without: Bool = false) -> [PublishedFile] {
+    guard readme != nil || without else { return files }
+    let page = readme.map { PublishedFile(name: NoodletReadme.name, data: Data($0.text(for: target, picture: picture).utf8)) }
+    return (files.filter { $0.name != NoodletReadme.name } + (page.map { [$0] } ?? [])).sorted { $0.name < $1.name }
+  }
+
+  /// A text file as the repo has it.
+  private func text(_ sha: String?, of target: GitHubNoodlet) async throws -> String? {
+    guard let sha else { return nil }
+    let (blob, status) = try await github.call("GET", "/repos/\(target.owner)/\(target.repository)/git/blobs/" + sha)
+    try Self.accept(status)
+    guard let data = (blob["content"] as? String).flatMap({ Data(base64Encoded: $0, options: .ignoreUnknownCharacters) }) else { throw Self.unclear }
+    return String(decoding: data, as: UTF8.self)
   }
 
   /// A repo Applet has made but not yet filled holds only the README GitHub starts it with.
@@ -275,7 +304,7 @@ struct PublishedFile: Sendable {
       guard let now = try await self.head(of: known), now.commit == review.head else { throw Self.movedOn }
       (target, head) = (known, now)
     } else {
-      target = try await create(name, about: package.manifest.summary)
+      target = try await create(name, for: package.manifest)
       var made: Head?
       // GitHub takes a moment to fill a new repo.
       for _ in 0..<10 where made == nil {
@@ -304,11 +333,18 @@ struct PublishedFile: Sendable {
       guard let sha = blob["sha"] as? String else { throw Self.unclear }
       items.append(["path": prefix + name, "mode": "100644", "type": "blob", "sha": sha])
     }
-    let changes = Self.changes(files, head.files), reviewed = Dictionary(uniqueKeysWithValues: files.map { ($0.name, $0.sha) })
+    let theirs = review.readme == nil && !review.changes.contains { $0.file == NoodletReadme.name }
+    let changes = Self.changes(Self.going(files, review.readme, to: target, picture: picture, without: theirs), head.files), reviewed = Dictionary(uniqueKeysWithValues: files.map { ($0.name, $0.sha) })
     for (index, change) in changes.enumerated() {
       try Task.checkCancellation()
       if change.kind == .removed {
         items.append(["path": prefix + change.file, "mode": "100644", "type": "blob", "sha": NSNull()])
+      } else if change.file == NoodletReadme.name, let readme = review.readme {
+        guard try reviewed[change.file] == nil || PublishedFile(name: change.file, data: PublishedFile.content(of: change.file, in: package)).sha == reviewed[change.file] else {
+          throw AppletError("\(change.file) changed while you were looking. Check the files again, then publish.")
+        }
+        try await add(change.file, Data(readme.text(for: target, picture: picture).utf8))
+        for file in readme.pictures(picture: picture) { try await add(file.name, file.data) }
       } else {
         let data = try PublishedFile.content(of: change.file, in: package)
         // Its bot may be at work: only what the person saw may go.
@@ -319,14 +355,7 @@ struct PublishedFile: Sendable {
       }
       state = .publishing(Double(index + 1) / Double(changes.count + 1))
     }
-    if Self.isNew(head.files) {
-      let image = picture ? review.picture : nil
-      if let image { try await add("preview.png", image) }
-      if reviewed["README.md"] == nil {
-        try await add("README.md", Data(Self.readme(package.manifest, target, original: review.original,
-                                                    picture: image != nil || reviewed["preview.png"] != nil).utf8))
-      }
-    }
+    if picture, let image = review.picture { try await add("preview.png", image) }
     guard !items.isEmpty else { return target }
     let (tree, made) = try await github.call("POST", repo + "/git/trees", ["base_tree": head.tree, "tree": items])
     try Self.accept(made)
@@ -347,17 +376,22 @@ struct PublishedFile: Sendable {
     return target
   }
 
-  private func create(_ name: String, about: String?) async throws -> GitHubNoodlet {
+  private func create(_ name: String, for manifest: NoodletManifest) async throws -> GitHubNoodlet {
     guard name.range(of: "^[A-Za-z0-9._-]{1,100}$", options: .regularExpression) != nil, ![".", ".."].contains(name) else {
       throw AppletError("A repo’s name can have letters, numbers, dots, dashes and underscores.")
     }
+    let place = GitHubNoodlet(owner: github.login ?? "", repository: name, folder: nil)
     let (made, status) = try await github.call("POST", "/user/repos", [
-      "name": name, "description": String((about ?? "").filter { !$0.isNewline }.prefix(350)), "private": false, "auto_init": true,
+      "name": name, "description": String((manifest.summary ?? "").filter { !$0.isNewline }.prefix(350)),
+      "homepage": place.installPage.absoluteString, "private": false, "auto_init": true,
     ])
     guard status != 422 else { throw AppletError("You already have a repo named \(name). Choose another name.") }
     try Self.accept(status)
     guard let full = made["full_name"] as? String,
           let target = GitHubNoodlet(NoodletSource(repository: "https://github.com/" + full, commit: "")) else { throw Self.unclear }
+    // How people find it on GitHub, which may not let Applet add them; it is published all the same.
+    let topics = ["noodle", "noodlet", "noodle-applet", "macos"] + (manifest.category.map { [$0] } ?? [])
+    _ = try? await github.call("PUT", "/repos/\(target.owner)/\(target.repository)/topics", ["names": topics])
     return target
   }
 
@@ -365,20 +399,6 @@ struct PublishedFile: Sendable {
     let plain = title.applyingTransform(.toLatin, reverse: false)?.folding(options: .diacriticInsensitive, locale: nil) ?? title
     let words = plain.lowercased().split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }
     return words.isEmpty ? AppletFormat.noun : String(words.joined(separator: "-").prefix(60))
-  }
-
-  static func readme(_ manifest: NoodletManifest, _ target: GitHubNoodlet, original: GitHubNoodlet?, picture: Bool) -> String {
-    // Its own words, shown as they are.
-    func plain(_ text: String) -> String {
-      text.map { $0.isNewline ? " " : "\\`*_[]<>#|&!".contains($0) ? "\\\($0)" : String($0) }.joined()
-    }
-    var parts = ["# " + plain(manifest.title)]
-    if let summary = manifest.summary, !summary.isEmpty { parts.append(plain(summary)) }
-    if picture { parts.append("![](preview.png)") }
-    parts.append("[![Install in Noodle Applet](https://get.usenoodle.app/button.svg)](\(target.installPage.absoluteString))")
-    parts.append("Runs in [Noodle Applet](https://usenoodle.app), for Mac.")
-    if let original { parts.append("Based on [\(original.name)](\(original.page().absoluteString)).") }
-    return parts.joined(separator: "\n\n") + "\n"
   }
 
   private static let unclear = AppletError("GitHub couldn’t answer. Try again later.")
@@ -461,7 +481,13 @@ struct NoodletPublishSheet: View {
         row("Repo Name") { TextField("Repo Name", text: $name).labelsHidden().multilineTextAlignment(.trailing).textFieldStyle(.plain) }
       }
     }
-    if let data = review.picture, let image = NSImage(data: data) {
+    if let readme = review.readme {
+      ScrollView { NoodletReadmeView(readme: readme, picture: picture) }
+        .frame(height: 230)
+        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator))
+      if review.picture != nil { Toggle(review.target == nil ? "Include this picture of its window" : "Use this new picture of its window", isOn: $picture) }
+    } else if let data = review.picture, let image = NSImage(data: data) {
       HStack(spacing: 12) {
         Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).frame(width: 96, height: 60)
           .clipShape(RoundedRectangle(cornerRadius: 6)).opacity(picture ? 1 : 0.35)
@@ -485,7 +511,7 @@ struct NoodletPublishSheet: View {
           }
         }.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { filesHeight = $0 }
       }
-      .frame(height: min(204, filesHeight))
+      .frame(height: min(review.readme == nil ? 204 : 136, filesHeight))
       .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
       if review.target != nil {
         TextField("What’s New", text: $note, prompt: Text("What’s new"))

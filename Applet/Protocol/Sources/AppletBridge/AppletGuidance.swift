@@ -153,6 +153,14 @@ public enum AppletGuidance {
 
         \(delivery)
 
+        The person can publish a noodlet to GitHub from Noodle Applet; you can't. Its page there gets its icon,
+        title, summary, install button, picture, controls and permissions from the noodlet itself, so give it a
+        summary worth reading. For the rest, once the noodlet is worth sharing, keep a short README.md in its
+        folder for people who have never seen it: one or two sections such as `## How to Play` or
+        `## What It Does`, each a few plain lines. Leave out a title, badges, screenshots, install steps and
+        anything about the code. Update it when what it describes changes.
+        Leave `source` in noodlet.json as it is: it says which repo the noodlet belongs to.
+
         Manifest:
         {"version":1,"title":"My creation","runtime":"html","entry":"index.html","summary":"What it does","symbol":"sparkles","color":"#6c5ce7"}
         The library, menus and Spotlight show the noodlet's icon: symbol, an SF Symbols name, in white

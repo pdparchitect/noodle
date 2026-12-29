@@ -63,9 +63,14 @@ have up to 2,000 files and 200 MB. Files kept in Git LFS can't be installed.
 ## Publish noodlets to GitHub
 
 Connect your account in **Settings → Publishing**, then right-click a noodlet and choose **Publish to
-GitHub…**. Applet shows every file that will go public, warns about anything that looks like a password
-or key, and publishes only when you choose **Publish**. It makes a public repo with a README and an
-Install button to share. What the noodlet has saved, its secrets and its hidden files never go.
+GitHub…**. Applet shows the page it will make and every file that will go public, warns about anything
+that looks like a password or key, and publishes only when you choose **Publish**. What the noodlet has
+saved, its secrets and its hidden files never go.
+
+The page shows the noodlet's icon, a picture of its window, its controls and what it asks to use, with an
+Install button to share. To say more, ask your bot to write a README for the noodlet, or edit the page on
+GitHub. Each publish updates only the parts marked as written by Noodle Applet; delete those marks on
+GitHub to keep the whole page as you wrote it.
 
 After you or your bot change the noodlet, choose **Publish Changes…** to send what is new. **Changed**
 in the sidebar lists every noodlet that has some. Your bots can't publish, and never see your GitHub sign-in.

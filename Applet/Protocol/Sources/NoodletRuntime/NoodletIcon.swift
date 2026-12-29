@@ -86,7 +86,7 @@ public struct NoodletIcon: View {
     private static let palette: [UInt32] = [
         0xF25C54, 0xF7893B, 0xE5A50A, 0x3FA34D, 0x16A394, 0x1E9BD7, 0x3B6FE0, 0x6C5CE7, 0xA652D6, 0xE0529C, 0x8A6A4F, 0x5B6B82,
     ]
-    private static func colour(of manifest: NoodletManifest) -> Color {
+    public static func colour(of manifest: NoodletManifest) -> Color {
         if let chosen = manifest.color, NoodletManifest.isHexColour(chosen) {
             let digits = chosen.dropFirst().map(String.init)
             return colour(UInt32((digits.count == 3 ? digits.flatMap { [$0, $0] } : digits).joined(), radix: 16) ?? 0)
