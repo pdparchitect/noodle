@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import BrowserBridge
-import BrowserCore
+@testable import BrowserService
 import BrowserExternal
 import NoodleSettingsUI
 @testable import BrowserEngine
@@ -115,19 +115,19 @@ final class BrowserExternalRuntimeTests: XCTestCase {
     @MainActor func testMakingManyBrowsersAsksFirst() async throws {
         let answers = Answers()
         let (runtime, library) = runtime(answers)
-        for index in 0..<BrowserRuntime.externalCreationLimit { _ = try await create(runtime, "B\(index)") }
+        for index in 0..<BrowserDispatcher.externalCreationLimit { _ = try await create(runtime, "B\(index)") }
         XCTAssertFalse(answers.asked.contains("confirm"))
         _ = try await create(runtime, "One more")
         XCTAssertEqual(answers.asked.filter { $0 == "confirm" }.count, 1)
-        XCTAssertEqual(library.profiles.count, BrowserRuntime.externalCreationLimit + 1)
+        XCTAssertEqual(library.profiles.count, BrowserDispatcher.externalCreationLimit + 1)
         answers.confirm = false
         do { _ = try await create(runtime, "Another"); XCTFail("Made past the limit after a no") } catch {}
-        XCTAssertEqual(library.profiles.count, BrowserRuntime.externalCreationLimit + 1)
+        XCTAssertEqual(library.profiles.count, BrowserDispatcher.externalCreationLimit + 1)
         // Asked again straight away, the person is not bothered and nothing is made.
         answers.confirm = true
         do { _ = try await create(runtime, "Again"); XCTFail("Asked again straight after a no") } catch {}
         XCTAssertEqual(answers.asked.filter { $0 == "confirm" }.count, 2)
-        XCTAssertEqual(library.profiles.count, BrowserRuntime.externalCreationLimit + 1)
+        XCTAssertEqual(library.profiles.count, BrowserDispatcher.externalCreationLimit + 1)
     }
 
     @MainActor func testATabCanBeLeftOutForTheSelectedOne() async throws {

@@ -5,11 +5,12 @@ import BrowserBridge
 import Foundation
 import HubCore
 import HubLink
+import Observation
 import NoodleBrowserTools
 import NoodleCore
 
-/// The browsers people keep through the Hub, in Noodle Browser on the Hub's Mac. Each belongs
-/// to the user it was made for and reaches a bot only when that user assigns it.
+/// The browsers people keep through the Hub, in Noodle Browser on the Hub's Mac or a server's own browsers.
+/// Each belongs to the user it was made for and reaches a bot only when that user assigns it.
 @MainActor public final class HubBrowsers {
     /// Called after grants change, so bots' skills follow.
     public var onAssignmentsChange: (() -> Void)?
@@ -24,29 +25,44 @@ import NoodleCore
     private var registry: BrowserAssignments
     /// Browsers being made for each user, which count towards their plan's limit already.
     private var making: [UUID: Int] = [:]
+    /// What bots were last handed, which leaves out the browsers of people without browsers.
+    private var published: [UUID: Set<String>] = [:]
 
+    #if os(macOS)
     /// `surface` opens a live view of a tab; by default in Noodle Browser on this Mac.
+    public convenience init(root: URL, access: HubAccess, tools: ToolProviderRegistry, assignments: ToolAssignmentStore,
+                            stagingRoot: @escaping @Sendable () throws -> URL = BrowserToolProvider.liveStagingRoot,
+                            call: @escaping BrowserToolProvider.Transport,
+                            surface: (@Sendable (BrowserRequest) async throws -> SurfaceSocket)? = nil) {
+        self.init(root: root, access: access, tools: tools, assignments: assignments, stagingRoot: stagingRoot, call: call,
+                  openSurface: surface ?? { try await BrowserConnection.openSurface($0, socket: BrowserConnection.socketURL(), team: BrowserConnection.signingTeam()) })
+    }
+    #endif
+
+    /// `stagingRoot` is where files pass between bots and the browsers, which the provider reads too;
+    /// `openSurface` opens a live view of a tab.
     public init(root: URL, access: HubAccess, tools: ToolProviderRegistry, assignments: ToolAssignmentStore,
-                stagingRoot: @escaping @Sendable () throws -> URL = BrowserToolProvider.liveStagingRoot,
-                call: @escaping BrowserToolProvider.Transport,
-                surface: (@Sendable (BrowserRequest) async throws -> SurfaceSocket)? = nil) {
+                stagingRoot: @escaping @Sendable () throws -> URL, call: @escaping BrowserToolProvider.Transport,
+                openSurface: @escaping @Sendable (BrowserRequest) async throws -> SurfaceSocket) {
         self.root = root
         self.access = access
         self.assignments = assignments
         self.call = call
-        self.surface = surface ?? { try await BrowserConnection.openSurface($0, socket: BrowserConnection.socketURL(), team: BrowserConnection.signingTeam()) }
+        self.surface = openSurface
         registry = (try? BrowserAssignments.load(root: root)) ?? BrowserAssignments()
         try? tools.register(BrowserToolProvider(stagingRoot: stagingRoot, transport: call))
         publish()
+        watchOffers()
     }
 
     public func browsers(for user: HubUser) -> [RemoteBrowser] {
         registry.browsers.filter { access.owner(ofBrowser: $0.id) == user.id }
     }
 
-    /// The user's browsers as their devices see them.
+    /// The user's browsers as their devices see them: none while the Hub or their plan leaves browsers out.
     public func link(for user: HubUser) -> [LinkBrowser] {
-        browsers(for: user).map { link($0, for: user) }
+        guard access.offers(.browsers, to: user) else { return [] }
+        return browsers(for: user).map { link($0, for: user) }
     }
 
     public func link(_ browser: RemoteBrowser, for user: HubUser) -> LinkBrowser {
@@ -61,6 +77,7 @@ import NoodleCore
 
     /// Makes a browser for the user. It reaches no bot until assigned.
     public func create(_ draft: BrowserDraft, for user: HubUser) async throws -> RemoteBrowser {
+        try access.checkOffers(.browsers, to: user)
         if let limit = access.browserLimit(for: user), browsers(for: user).count + making[user.id, default: 0] >= limit {
             throw HubAccess.limitReached(limit, "browser", "browsers")
         }
@@ -153,6 +170,7 @@ import NoodleCore
     /// Replaces which of the user's browsers one of their bots may use.
     public func assign(_ ids: Set<UUID>, to bot: UUID, for user: HubUser) throws {
         guard access.canAssignTools(to: bot, for: user) else { throw LinkError("Choose one of your bots that runs here.") }
+        try access.checkOffers(.browsers, to: user)
         for id in ids { try owned(id, by: user) }
         let before = registry
         var next = registry
@@ -176,7 +194,7 @@ import NoodleCore
     }
 
     public func assigned(to bot: UUID, for user: HubUser) -> Set<UUID> {
-        access.canAssignTools(to: bot, for: user) ? registry.assigned(to: bot) : []
+        access.canAssignTools(to: bot, for: user) && access.offers(.browsers, to: user) ? registry.assigned(to: bot) : []
     }
 
     /// Tabs the Hub's bots opened and then left unused, each told once.
@@ -267,14 +285,32 @@ import NoodleCore
     }
 
     private func owned(_ id: UUID, by user: HubUser) throws {
+        try access.checkOffers(.browsers, to: user)
         guard access.owner(ofBrowser: id) == user.id, registry.browsers.contains(where: { $0.id == id }) else {
             throw LinkError("That browser is not yours or no longer exists.")
         }
     }
 
+    /// Hands bots the browsers they were given, except those of people the Hub or their plan leaves browsers out for,
+    /// whose browsers wait for them to be back.
     private func publish() {
-        assignments.replace("browser", with: registry.toolAssignments(readable: true))
+        published = registry.toolAssignments(readable: true).filter { access.offers(.browsers, toBot: $0.key) }
+        assignments.replace("browser", with: published)
         onAssignmentsChange?()
+    }
+
+    /// Publishes again whenever who has browsers may have changed: the Hub's or a plan's choice, someone's plan, or a
+    /// bot's owner.
+    private func watchOffers() {
+        withObservationTracking { _ = (access.offersBrowsers, access.plans, access.users, access.botOwners) } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                if self.registry.toolAssignments(readable: true).filter({ self.access.offers(.browsers, toBot: $0.key) }) != self.published {
+                    self.publish()
+                }
+                self.watchOffers()
+            }
+        }
     }
 }
 
@@ -297,8 +333,9 @@ extension HubBrowsers: HubBrowsing {
         browsers(for: user).contains { $0.id == browser }
     }
 
+    /// Tabs bots left unused, told only to bots whose owners still have browsers, since the rest cannot close them.
     public func idleNotices() async -> [HubIdleNotice] {
-        await idle().map { HubIdleNotice(agentID: $0.agentID, note: $0.note) }
+        await idle().filter { access.offers(.browsers, toBot: $0.agentID) }.map { HubIdleNotice(agentID: $0.agentID, note: $0.note) }
     }
 
     public func liveView(browser: UUID, tab: UUID, for user: HubUser) async throws -> any HubLiveView {

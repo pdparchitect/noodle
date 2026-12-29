@@ -3,7 +3,7 @@
 
 import AppKit
 import BrowserBridge
-import BrowserCore
+import BrowserService
 import NoodleSettingsUI
 import SwiftUI
 

@@ -1439,6 +1439,9 @@ public struct LinkStatus: Codable, Equatable, Sendable {
     /// Whether the user's plan includes computers, so a device may offer to make one. A Hub from before it could say
     /// includes them for everyone.
     public var offersComputers: Bool
+    /// Whether the user's plan includes browsers, so a device may offer to make one. A Hub from before it could say
+    /// includes them for everyone.
+    public var offersBrowsers: Bool
     /// Whether the user's plan includes noodlets. A Hub from before it could say includes them for everyone.
     public var offersNoodlets: Bool
 
@@ -1451,7 +1454,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
                 stopsBots: Bool = false, hostsGroupMembers: Bool = false, showsActivity: Bool = false,
                 browsesComputerFiles: Bool = false, opensComputerTerminals: Bool = false,
                 opensComputerSurfaces: Bool = false, streamsNoodlets: Bool = true, offersComputers: Bool = true,
-                offersNoodlets: Bool = true) {
+                offersBrowsers: Bool = true, offersNoodlets: Bool = true) {
         self.hubName = hubName
         self.userName = userName
         self.planName = planName
@@ -1481,6 +1484,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         self.opensComputerSurfaces = opensComputerSurfaces
         self.streamsNoodlets = streamsNoodlets
         self.offersComputers = offersComputers
+        self.offersBrowsers = offersBrowsers
         self.offersNoodlets = offersNoodlets
     }
 
@@ -1488,7 +1492,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         case hubName, userName, planName, harnesses, endpoints, protocolVersion, canPairDevices, isAdmin, canShareBots, userID, avatar, imageModel,
              keepsAnnotations, signsInToBrowsers, ringsThroughPush, callPushExpiresAt, explainsPauses, mutesGroups,
              notifiesMentions, groupNotifications, suspendsBots, stopsBots, hostsGroupMembers, showsActivity, browsesComputerFiles,
-             opensComputerTerminals, opensComputerSurfaces, streamsNoodlets, offersComputers, offersNoodlets
+             opensComputerTerminals, opensComputerSurfaces, streamsNoodlets, offersComputers, offersBrowsers, offersNoodlets
     }
 
     public init(from decoder: Decoder) throws {
@@ -1522,6 +1526,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         opensComputerSurfaces = try c.decode(.opensComputerSurfaces, or: false)
         streamsNoodlets = try c.decode(.streamsNoodlets, or: true)
         offersComputers = try c.decode(.offersComputers, or: true)
+        offersBrowsers = try c.decode(.offersBrowsers, or: true)
         offersNoodlets = try c.decode(.offersNoodlets, or: true)
     }
 }

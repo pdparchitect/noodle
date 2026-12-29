@@ -11,29 +11,25 @@ let hooks: [SwiftSetting] = [.define("NOODLE_DEV_HOOKS", .when(configuration: .d
 let package = Package(name: "NoodleBrowser", platforms: [.macOS("26.0")],
     products: [.executable(name: "NoodleBrowser", targets: ["NoodleBrowser"]),
         .executable(name: "noodle-browser", targets: ["NoodleBrowserCLI"]),
-        .library(name: "BrowserCore", targets: ["BrowserCore"]),
         .library(name: "BrowserEngine", targets: ["BrowserEngine"]),
         .library(name: "BrowserExternal", targets: ["BrowserExternal"])],
     dependencies: [.package(path: "BrowserProtocol"), .package(path: "../Shared/SettingsUI"),
         .package(path: "../Shared/Wallpaper"), .package(path: "../Shared/LaunchChecks"), .package(path: "../Shared/ExternalTools"), .package(path: "../Shared/Product"),
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.9.4")],
     targets: [
-        .target(name: "BrowserCore", dependencies: [.product(name: "BrowserBridge", package: "BrowserProtocol"),
-            .product(name: "NoodleWallpaperCore", package: "Wallpaper")]),
-        // Runs browsers: their tabs, pages, downloads and live views, and serves them to Noodle.
+        // Runs browsers' pages in WebKit for BrowserService's dispatcher, shows them live, and serves them to Noodle.
         // Every app that hosts browsers builds on it; Noodle Browser adds its windows.
-        .target(name: "BrowserEngine", dependencies: ["BrowserCore", "BrowserExternal", .product(name: "BrowserBridge", package: "BrowserProtocol"),
-            .product(name: "ProductIdentity", package: "Product")], resources: [.copy("Resources")]),
+        .target(name: "BrowserEngine", dependencies: ["BrowserExternal", .product(name: "BrowserService", package: "BrowserProtocol"), .product(name: "BrowserBridge", package: "BrowserProtocol"),
+            .product(name: "ProductIdentity", package: "Product")]),
         // What the app and its command-line tool share to serve apps outside Noodle.
         .target(name: "BrowserExternal", dependencies: [.product(name: "BrowserBridge", package: "BrowserProtocol"),
             .product(name: "NoodleExternalTools", package: "ExternalTools")]),
         .executableTarget(name: "NoodleBrowserCLI", dependencies: ["BrowserExternal"]),
-        .executableTarget(name: "NoodleBrowser", dependencies: ["BrowserCore", "BrowserEngine", "BrowserExternal", .product(name: "BrowserBridge", package: "BrowserProtocol"),
+        .executableTarget(name: "NoodleBrowser", dependencies: ["BrowserEngine", "BrowserExternal", .product(name: "BrowserService", package: "BrowserProtocol"), .product(name: "BrowserBridge", package: "BrowserProtocol"),
             .product(name: "NoodleExternalToolsUI", package: "ExternalTools"),
             .product(name: "NoodleSettingsUI", package: "SettingsUI"), .product(name: "NoodleWallpaper", package: "Wallpaper"),
             .product(name: "NoodleLaunchChecks", package: "LaunchChecks"),
             .product(name: "Sparkle", package: "Sparkle")], swiftSettings: hooks),
-        .testTarget(name: "BrowserCoreTests", dependencies: ["BrowserCore"]),
         .testTarget(name: "BrowserExternalTests", dependencies: ["BrowserExternal"]),
-        .testTarget(name: "NoodleBrowserTests", dependencies: ["NoodleBrowser", "BrowserEngine", "BrowserExternal", .product(name: "NoodleLaunchChecks", package: "LaunchChecks")])
+        .testTarget(name: "NoodleBrowserTests", dependencies: ["NoodleBrowser", "BrowserEngine", "BrowserExternal", .product(name: "BrowserService", package: "BrowserProtocol"), .product(name: "NoodleLaunchChecks", package: "LaunchChecks")])
     ], swiftLanguageModes: [.v5])

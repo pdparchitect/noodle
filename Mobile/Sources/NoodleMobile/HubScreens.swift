@@ -685,14 +685,14 @@ struct ProfileView: View {
                     }
                 }
             }
-            if let chats, (listsComputers && chats.offersComputers) || listsBrowsers {
+            if let chats, (listsComputers && chats.offersComputers) || (listsBrowsers && chats.offersBrowsers) {
                 Section {
                     if listsComputers, chats.offersComputers {
                         NavigationLink { HubCompanionsScreen(chats: chats, kind: .computer) } label: {
                             LabeledContent("Computers", value: "\(chats.computers.count)")
                         }
                     }
-                    if listsBrowsers {
+                    if listsBrowsers, chats.offersBrowsers {
                         NavigationLink { HubCompanionsScreen(chats: chats, kind: .browser) } label: {
                             LabeledContent("Browsers", value: "\(chats.browsers.count)")
                         }

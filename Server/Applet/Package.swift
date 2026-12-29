@@ -14,17 +14,15 @@ let package = Package(
     dependencies: [
         .package(path: "../../Applet/Protocol"),
         .package(path: "../../Shared/TrustedFiles"),
+        // WPE WebKit, headless, as nbrowserd runs it too.
+        .package(path: "../../Shared/WPE"),
         // Live views, encoded as ncomputerd encodes computers'.
         .package(path: "../../Shared/SurfaceEncoding"),
         .package(url: "https://github.com/jpsim/Yams.git", from: "5.1.0"),
     ],
     targets: [
-        /// WPE WebKit, from the system's or the bundled build's pkg-config: wpewebkit, or libwpewebkit-2.0-dev.
-        .systemLibrary(name: "CWPE", pkgConfig: "wpe-webkit-2.0"),
-        /// WebKit on a thread of its own, behind calls any thread may make.
-        .target(name: "CNAppletWPE", dependencies: ["CWPE"]),
         .target(name: "NAppletKit", dependencies: [
-            "CNAppletWPE",
+            .product(name: "NoodleWPE", package: "WPE"),
             .product(name: "AppletService", package: "Protocol"),
             .product(name: "NoodletWeb", package: "Protocol"),
             .product(name: "TrustedFiles", package: "TrustedFiles"),

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import BrowserBridge
-import BrowserCore
+import BrowserService
 import Foundation
 
 /// An app-owned browser library, run in the app's own process. Requests arrive through the host

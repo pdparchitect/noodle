@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- When your Hub or your plan there leaves out browsers, Noodle no longer lists them or offers them to your bots.
+
+### What to Test
+
+- On a Hub whose owner turned browsers off for your plan, open your profile and a bot's settings: Browsers isn't listed. Turned back on, your browsers are there as before.
+
 ## [0.69.2] - 2026-12-29
 
 ### Changed

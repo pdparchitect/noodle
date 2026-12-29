@@ -31,6 +31,17 @@ final class SurfaceWireTests: XCTestCase {
     }
 
     /// Only a status reads as one, whatever else crosses the same channel.
+    func testAClickCountsAtMostThreeTimes() {
+        func count(_ clicks: String) -> Int? {
+            let json = #"{"input":{"_0":{"pointer":{"_0":"down","x":1,"y":2,"clickCount":"# + clicks + "}}}}"
+            guard case .input(.pointer(_, _, _, let count)) = SurfaceControl(Data(json.utf8)) else { return nil }
+            return count
+        }
+        XCTAssertEqual(count("2"), 2)
+        XCTAssertEqual(count("9223372036854775807"), 3)
+        XCTAssertEqual(count("-4"), 1)
+    }
+
     func testOnlyAStatusReadsAsOne() {
         for notice in [SurfaceNotice.starting, .notResponding, nil] {
             XCTAssertEqual(SurfaceStatus(SurfaceStatus(notice: notice).encoded), SurfaceStatus(notice: notice))

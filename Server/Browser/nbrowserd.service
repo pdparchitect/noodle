@@ -1,0 +1,29 @@
+[Unit]
+Description=Noodle Browser
+# A Hub on this machine lends its browsers once both run.
+Before=noodled.service
+
+[Service]
+User=nbrowserd
+Group=nbrowserd
+# Pages draw with the GPU, through its render node, where there is one.
+SupplementaryGroups=render
+# Who may use its browsers is clients: in /etc/nbrowserd/nbrowserd.yaml, noodled unless it says otherwise.
+ExecStart=/usr/local/bin/nbrowserd
+Restart=on-failure
+RestartSec=5
+# Its pages are any website, so they share at most half the machine's memory and a bounded number of processes.
+MemoryMax=50%
+TasksMax=4096
+# Its socket, which noodled reaches; and its browsers, their sign-ins, history and downloads, kept for nbrowserd alone.
+RuntimeDirectory=nbrowserd
+RuntimeDirectoryMode=0755
+StateDirectory=nbrowserd
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

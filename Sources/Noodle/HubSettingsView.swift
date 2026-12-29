@@ -422,7 +422,9 @@ private struct HubCompanionsSheet: View {
         if mirror.offersComputers {
             do { try await mirror.refreshComputers(); listed.append(.computers) } catch { failure = error }
         }
-        do { try await mirror.refreshBrowsers(); listed.append(.browsers) } catch { failure = failure ?? error }
+        if mirror.offersBrowsers {
+            do { try await mirror.refreshBrowsers(); listed.append(.browsers) } catch { failure = failure ?? error }
+        }
         self.listed = listed
         if let first = listed.first, !listed.contains(kind) { kind = first }
         problem = listed.isEmpty ? failure?.localizedDescription : nil

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 import BrowserBridge
-import BrowserCore
+import BrowserService
 import BrowserEngine
 import HubLink
 import NoodleRuntimeSettings

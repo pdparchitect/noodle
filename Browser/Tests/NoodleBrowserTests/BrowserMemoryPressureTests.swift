@@ -1,7 +1,7 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-import BrowserCore
+@testable import BrowserService
 import WebKit
 @testable import BrowserEngine
 @testable import NoodleBrowser

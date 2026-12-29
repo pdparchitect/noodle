@@ -3,7 +3,11 @@
 
 import BrowserBridge
 import Foundation
+#if canImport(SQLite3)
 import SQLite3
+#else
+import CBrowserSQLite
+#endif
 
 /// Per-profile records live outside the small tab/settings archive. History is
 /// retained until explicitly cleared, and large libraries are queried in pages.

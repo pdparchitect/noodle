@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import BrowserBridge
-import BrowserCore
+@testable import BrowserService
 import Darwin
 @testable import BrowserEngine
 @testable import NoodleBrowser

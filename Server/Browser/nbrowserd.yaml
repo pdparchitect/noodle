@@ -1,0 +1,18 @@
+# Noodle Browser on Linux. As a system service nbrowserd reads /etc/nbrowserd/nbrowserd.yaml; as your own user service,
+# ~/.config/nbrowserd/nbrowserd.yaml. Every setting is optional; without one, nbrowserd keeps to the places below.
+
+# Where browsers, their sign-ins, history and downloads are kept.
+# data: /var/lib/nbrowserd
+
+# Where Noodle Server connects.
+# socket: /run/nbrowserd/nbrowserd.sock
+
+# The accounts that may use browsers, besides nbrowserd's own.
+# clients: [noodled]
+
+# Pages reach only the internet, never this machine or its local network. true lets them reach both.
+# local-network: false
+
+# Live views are encoded with OpenH264 Video Codec provided by Cisco Systems, Inc., which nbrowserd downloads from
+# Cisco the first time it needs it. false keeps it from downloading or using it, and turns live views off.
+# openh264: true
