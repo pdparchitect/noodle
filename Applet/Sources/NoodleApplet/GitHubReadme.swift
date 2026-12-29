@@ -10,7 +10,7 @@ import SwiftUI
 /// The README a published noodlet's repo shows. Applet writes its top and bottom from what the noodlet says about
 /// itself, between marks, and every publish renews them; what is between and around them is the noodlet's or the person's.
 @MainActor struct NoodletReadme {
-  static let name = "README.md", iconName = ".github/icon.png", bannerName = ".github/banner.png"
+  static let name = "README.md", iconName = ".github/icon.png", bannerName = ".github/banner.png", cardName = ".github/card.png"
   /// Raise this when what Applet writes changes and the pages already on GitHub need it too, as when the install link
   /// moves. Every noodlet published before then is listed under Changed until it is published again.
   nonisolated static let format = 1
@@ -18,12 +18,12 @@ import SwiftUI
   /// What the pictures in the repo were drawn from, kept in the README: two drawings of the same are never the same file.
   /// `words` tells one version of the noodlet's own README from another, so a page changed on GitHub stays until that does.
   struct Drawn: Equatable {
-    var icon: String, picture: String?, words: String?
-    var mark: String { "icon:\(icon)" + (picture.map { " picture:\($0)" } ?? "") + (words.map { " words:\($0)" } ?? "") }
-    init(icon: String, picture: String?, words: String?) { (self.icon, self.picture, self.words) = (icon, picture, words) }
+    var icon: String, picture: String?, card: String?, words: String?
+    var mark: String { "icon:\(icon)" + (picture.map { " picture:\($0)" } ?? "") + (card.map { " card:\($0)" } ?? "") + (words.map { " words:\($0)" } ?? "") }
+    init(icon: String, picture: String?, card: String?, words: String?) { (self.icon, self.picture, self.card, self.words) = (icon, picture, card, words) }
     init?(in readme: String) {
-      guard let found = readme.firstMatch(of: #/<!-- noodlet-top icon:([0-9a-f]+)(?: picture:([0-9a-f]+))?(?: words:([0-9a-f]+))?/#) else { return nil }
-      (icon, picture, words) = (String(found.1), found.2.map(String.init), found.3.map(String.init))
+      guard let found = readme.firstMatch(of: #/<!-- noodlet-top icon:([0-9a-f]+)(?: picture:([0-9a-f]+))?(?: card:([0-9a-f]+))?(?: words:([0-9a-f]+))?/#) else { return nil }
+      (icon, picture, card, words) = (String(found.1), found.2.map(String.init), found.3.map(String.init), found.4.map(String.init))
     }
   }
 
@@ -31,6 +31,8 @@ import SwiftUI
   let icon: NSImage?
   /// Its window on its own colour; nil when it has no picture.
   let banner: NSImage?
+  /// What its link shows wherever it is shared; nil when it has no picture.
+  private let card: NSImage?
   /// The text Applet's parts go around, from the noodlet's own README or else the repo's.
   private let base: String?
   /// The noodlet someone else published that this one started as, as a link.
@@ -51,10 +53,14 @@ import SwiftUI
       ?? there?.firstMatch(of: #/Based on <a href="https://github\.com/[^"<>]+">[^<>]+</a>/#).map { String($0.0) }
     let image = picture.flatMap(NSImage.init(data:)), bar = manifest.window?.titlebar
     let drawnFrom = [NoodletIcon.fingerprint(manifest, package: package.url), bar.map { "\($0)" } ?? ""]
-    now = Drawn(icon: String(NoodletPackage.digest(Data(drawnFrom.joined(separator: "\n").utf8)).prefix(12)),
-                picture: image == nil ? nil : picture.map { String(NoodletPackage.digest($0).prefix(12)) }, words: written)
-    icon = NoodletIcon.image(manifest, package: package.url).map { NSImage(cgImage: $0, size: NSSize(width: 256, height: 256)) }
+    let iconMark = String(NoodletPackage.digest(Data(drawnFrom.joined(separator: "\n").utf8)).prefix(12))
+    let pictureMark = image == nil ? nil : picture.map { String(NoodletPackage.digest($0).prefix(12)) }
+    let cardMark = pictureMark.map { String(NoodletPackage.digest(Data([iconMark, $0, package.manifest.title].joined(separator: "\n").utf8)).prefix(12)) }
+    now = Drawn(icon: iconMark, picture: pictureMark, card: cardMark, words: written)
+    let icon = NoodletIcon.image(manifest, package: package.url).map { NSImage(cgImage: $0, size: NSSize(width: 256, height: 256)) }
+    self.icon = icon
     banner = image.flatMap { ImageRenderer(content: NoodletBanner(manifest: package.manifest, picture: $0)).nsImage }
+    card = image.flatMap { ImageRenderer(content: NoodletCardPicture(title: package.manifest.title, icon: icon, picture: $0)).nsImage }
   }
 
   /// Whether its picture is one the repo doesn't show yet.
@@ -62,7 +68,9 @@ import SwiftUI
 
   /// Without `picture` the repo's own one stays, if it has one.
   private func drawn(picture: Bool) -> Drawn {
-    Drawn(icon: now.icon, picture: picture || !hasNewPicture ? now.picture ?? there?.picture : there?.picture, words: now.words)
+    let picture = picture || !hasNewPicture
+    return Drawn(icon: now.icon, picture: picture ? now.picture ?? there?.picture : there?.picture,
+                 card: picture ? now.card ?? there?.card : there?.card, words: now.words)
   }
 
   /// The pictures the repo lacks.
@@ -72,6 +80,7 @@ import SwiftUI
     var files: [(name: String, data: Data)] = []
     if drawn.icon != there?.icon, let data = icon.flatMap(Self.png) { files.append((Self.iconName, data)) }
     if let shown = drawn.picture, shown == now.picture, let data = banner.flatMap(Self.png) { files.append((Self.bannerName, data)) }
+    if drawn.card != there?.card, let data = card.flatMap(Self.png) { files.append((Self.cardName, data)) }
     return files
   }
 
@@ -183,6 +192,41 @@ private struct NoodletBanner: View {
       }
     }.padding(.leading, 18)
   }
+}
+
+/// Its picture with a badge in the corner that offers it, in the shape X and others show a link in. X writes the page's
+/// title over the bottom left.
+struct NoodletCardPicture: View {
+  let title: String
+  let icon: NSImage?
+  let picture: NSImage
+
+  var body: some View {
+    let shape = max(picture.size.width, 1) / max(picture.size.height, 1)
+    ZStack {
+      image.scaledToFill().frame(width: 1200, height: 628)
+      // A tall window would lose most of itself.
+      if shape < 1.4 {
+        image.scaledToFill().frame(width: 1200, height: 628).blur(radius: 40).overlay(.black.opacity(0.35))
+        image.scaledToFit().frame(height: 628).shadow(color: .black.opacity(0.5), radius: 40)
+      }
+    }
+    .frame(width: 1200, height: 628)
+    .overlay(alignment: .bottomTrailing) {
+      HStack(spacing: 18) {
+        if let icon { Image(nsImage: icon).resizable().interpolation(.high).frame(width: 64, height: 64) }
+        Text(title).font(.system(size: 32, weight: .bold)).lineLimit(1)
+        Text("Install").font(.system(size: 26, weight: .semibold)).padding(.horizontal, 34).frame(height: 58)
+          .background(Color(red: 0.04, green: 0.49, blue: 1), in: Capsule())
+      }
+      .foregroundStyle(.white).padding(16).background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 30, style: .continuous)).padding(32)
+      // A long name is cut before it reaches X's title.
+      .padding(.leading, 480)
+    }
+    .clipped()
+  }
+
+  private var image: Image { Image(nsImage: picture).resizable().interpolation(.high) }
 }
 
 /// The page as people will see it, before it goes anywhere.

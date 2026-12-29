@@ -159,7 +159,7 @@ public enum AppletGuidance {
         page and wherever its link is shared, so make each preview good enough to publish. Before you present, use
         click, key, scroll or eval to reach the screen that best shows what the noodlet is, then look at a
         screenshot. Show the whole layout, with real content and its controls; avoid empty, loading or error states,
-        open dialogs, close-ups, a moment of a video or transition, and anything private. For the rest, once the noodlet is worth sharing, keep a short README.md in its
+        open dialogs, close-ups, a moment of a video or transition, and anything private. The shared link's card is wide, with the noodlet's name and an Install badge over the bottom right corner. For the rest, once the noodlet is worth sharing, keep a short README.md in its
         folder for people who have never seen it: one or two sections such as `## How to Play` or
         `## What It Does`, each a few plain lines. Leave out a title, badges, screenshots, install steps and
         anything about the code. Update it when what it describes changes.

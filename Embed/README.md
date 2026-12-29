@@ -16,8 +16,8 @@ Push uses cookies. If usenoodle.app ever does, move this page to a separate regi
 
 The same Worker answers https://get.usenoodle.app, the page a noodlet's Install button on GitHub opens.
 `GET /github/OWNER/REPO[/FOLDER]` shows the noodlet there, and helps someone without Applet get it first; `GET /button.svg` is the button.
-A noodlet with a clip at `.github/preview.mp4`, up to 5 MB and not in Git LFS, plays it there and, as a player
-card, in a post on X. Without one, the link has a card with its picture.
+A noodlet with a clip at `.github/preview.mp4`, up to 5 MB and not in Git LFS, plays it there. Its link is
+shared with its picture either way.
 To stop showing an owner or a repo, add it to `BLOCKED` in `src/get.ts` and deploy.
 
 ## URL contract

@@ -64,6 +64,12 @@ test('says what a noodlet is and will ask for, and shows its picture as it is', 
   assert.ok(!(await shown({ category: '<script>', permissions: 'camera' })).includes('<small>Category</small>'))
 })
 
+test('shares the card Applet drew, and shows the picture itself on the page', async () => {
+  const { body } = await get('/github/a/b', { 'a/b/HEAD/noodlet.json': manifest(), 'a/b/HEAD/preview.png': 'png', 'a/b/HEAD/.github/card.png': 'png' })
+  assert.ok(body.includes(`<meta property="og:image" content="${RAW}a/b/HEAD/.github/card.png">`))
+  assert.ok(body.includes(`<img class="shot" src="${RAW}a/b/HEAD/preview.png" alt="">`))
+})
+
 test('uses its own icon, else the one Applet published', async () => {
   const icons = async (...names) => (await get('/github/a/b', Object.fromEntries([['a/b/HEAD/noodlet.json', manifest()], ...names.map((name) => [`a/b/HEAD/${name}`, 'png'])]))).body
   assert.ok((await icons('icon.png', '.github/icon.png')).includes(`src="${RAW}a/b/HEAD/icon.png"`))
@@ -79,15 +85,14 @@ test('offers Applet first to someone without it, then the noodlet again', async 
   assert.ok(!(await get('/github/a/none')).body.includes('<dialog'))
 })
 
-test('a noodlet with a clip plays it on the page and in a post on X', async () => {
+test('a noodlet with a clip plays it on the page, and its link keeps the large picture', async () => {
   const body = await (await clip('/github/a/b', 50_000)).text()
-  assert.ok(body.includes('<meta name="twitter:card" content="player">'))
-  assert.ok(body.includes(`<meta name="twitter:player" content="${ORIGIN}/player/github/a/b">`))
+  assert.ok(body.includes('<meta name="twitter:card" content="summary_large_image">') && !body.includes('twitter:player'))
   assert.match(body, /<video class="shot" src="\/video\/github\/a\/b"[^>]* autoplay muted loop playsinline>/)
   assert.ok(body.includes('property="og:image"'), 'other sites still have a picture')
 })
 
-test('a noodlet without a clip keeps its picture card', async () => {
+test('a noodlet without a clip keeps its picture', async () => {
   // None, a pointer to a file kept in Git LFS, and one too large to pass on.
   for (const size of [undefined, 132, 5 * 1_048_576 + 1]) {
     const response = size === undefined ? await get('/github/a/b', { 'a/b/HEAD/noodlet.json': manifest() }) : await clip('/github/a/b', size)

@@ -91,7 +91,7 @@ import XCTest
         await publish(picture: true)
         guard case .published(let target) = publisher.state else { return XCTFail("\(publisher.state) \(publisher.problem ?? "")") }
         XCTAssertEqual(target.name, "mossy-games/mossy-path")
-        XCTAssertEqual(Set(github.files.keys), [".github/banner.png", ".github/icon.png", "README.md", "art/moss.svg", "index.html", "noodlet.json", "preview.png"])
+        XCTAssertEqual(Set(github.files.keys), [".github/banner.png", ".github/card.png", ".github/icon.png", "README.md", "art/moss.svg", "index.html", "noodlet.json", "preview.png"])
         XCTAssertEqual(github.messages, ["Initial commit", "Publish Mossy *Path*"])
         XCTAssertEqual(github.homepage, "https://get.usenoodle.app/github/mossy-games/mossy-path")
         XCTAssertEqual(github.topics, ["noodle", "noodlet", "noodle-applet", "macos"])
@@ -365,6 +365,38 @@ import XCTest
         await publish(picture: true)
         XCTAssertNotEqual(github.files[".github/banner.png"], banner)
         XCTAssertEqual(github.files["preview.png"], next)
+    }
+
+    func testItsLinkHasACardThatKeepsUp() async throws {
+        try window(.systemTeal)
+        _ = try await review()
+        await publish(picture: true)
+        let card = try XCTUnwrap(github.files[".github/card.png"]), drawn = try XCTUnwrap(NSBitmapImageRep(data: card))
+        XCTAssertEqual([drawn.pixelsWide, drawn.pixelsHigh], [1200, 628], "The shape X shows whole")
+        // The badge names it, so a new name needs a new card and nothing else drawn again.
+        let banner = github.files[".github/banner.png"]
+        try manifest(["title": "Mossy Road"])
+        _ = try await review()
+        await publish(picture: true)
+        let renamed = try XCTUnwrap(github.files[".github/card.png"])
+        XCTAssertNotEqual(renamed, card)
+        XCTAssertNotNil(banner)
+        // A picture the person keeps back is not in the card either.
+        try window(.systemPink)
+        _ = try await review()
+        await publish(picture: false)
+        XCTAssertEqual(github.files[".github/card.png"], renamed)
+        // A page from before there were cards gets one.
+        github.files["README.md"] = Data(readme.replacing(#/ card:[0-9a-f]+/#, with: "").utf8)
+        github.files[".github/card.png"] = nil
+        github.advance()
+        try window(.systemPink)
+        let before = try await review()
+        XCTAssertEqual(before.changes.map(\.file), ["README.md"])
+        await publish(picture: true)
+        XCTAssertNotNil(github.files[".github/card.png"])
+        let same = try await review()
+        XCTAssertTrue(same.changes.isEmpty, "\(same.changes)")
     }
 
     func testListsWhatHasChangesToPublish() async throws {

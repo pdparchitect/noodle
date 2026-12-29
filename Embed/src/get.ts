@@ -5,7 +5,7 @@
 // custom schemes. GET or HEAD:
 //
 //   /github/OWNER/REPO[/FOLDER]  the noodlet at the top of a public GitHub repo, or in one of its folders
-//   /player/github/OWNER/REPO[/FOLDER]  its clip with an Install button, which X frames inside a post
+//   /player/github/OWNER/REPO[/FOLDER]  its clip with an Install button, for X to frame inside a post; no page names it now
 //   /video/github/OWNER/REPO[/FOLDER]   the clip: GitHub serves it as a download, which not every browser plays
 //   /button.svg                  the button's picture
 //
@@ -273,11 +273,17 @@ function player(noodlet: Noodlet, about: Manifest, icon: string | undefined, pre
 `
 }
 
-function page(noodlet: Noodlet, about: Manifest, icon: string | undefined, preview: string | undefined, clip: string | undefined, address: string): string {
+// Off: X shows a player card as a small thumbnail with a play button, where the large picture says more and opens the
+// page. To have X play the clip inside the post, put these in the page's head in place of its twitter:card.
+//   <meta name="twitter:card" content="player">
+//   <meta name="twitter:player" content="${escape(address.replace('/github/', '/player/github/'))}">
+//   <meta name="twitter:player:width" content="480">
+//   <meta name="twitter:player:height" content="480">
+function page(noodlet: Noodlet, about: Manifest, icon: string | undefined, preview: string | undefined, card: string | undefined, clip: string | undefined, address: string): string {
   const { owner, repo, folder } = noodlet
   const title = escape(about.title), summary = escape(about.summary)
   const description = summary || `A noodlet by ${owner} on GitHub.`
-  const picture = escape(preview ?? 'https://usenoodle.app/assets/social-card-applet.jpg')
+  const picture = escape(card ?? preview ?? 'https://usenoodle.app/assets/social-card-applet.jpg')
   const query = `repo=${encodeURIComponent(owner)}/${encodeURIComponent(repo)}` + (folder ? `&folder=${encodeURIComponent(folder)}` : '')
   const source = `https://github.com/${owner}/${repo}` + (folder ? `/tree/HEAD/${path(folder)}` : '')
   const picked = badge(about, icon)
@@ -292,13 +298,7 @@ function page(noodlet: Noodlet, about: Manifest, icon: string | undefined, previ
 <meta property="og:title" content="${title}">
 <meta property="og:description" content="${description}">
 <meta property="og:image" content="${picture}">
-${clip ? `<meta name="twitter:card" content="player">
-<meta name="twitter:title" content="${title}">
-<meta name="twitter:description" content="${description}">
-<meta name="twitter:image" content="${picture}">
-<meta name="twitter:player" content="${escape(address.replace('/github/', '/player/github/'))}">
-<meta name="twitter:player:width" content="480">
-<meta name="twitter:player:height" content="480">` : '<meta name="twitter:card" content="summary_large_image">'}
+<meta name="twitter:card" content="summary_large_image">
 `, `<div class="about">${picked}<div>
 <h1>${title}</h1>
 <div class="said"><p class="summary" id="summary">${description}</p><button id="more" type="button" hidden>More</button></div>
@@ -377,14 +377,14 @@ export async function handleGet(request: Request, fetcher: Fetch = (url, init) =
   if (!about) return missing()
   const recording = `${base}/.github/preview.mp4`, place = `/github/${path(owner, repo, folder)}`
   if (view === 'video') return await hasClip(recording, fetcher) ? video(request, recording, fetcher) : missing()
-  // Applet publishes the icon it draws under .github, for a noodlet without one of its own.
+  // Applet publishes what it draws under .github: an icon, for a noodlet without one of its own, and its link's card.
   const filmed = hasClip(recording, fetcher)
-  const [own, published, preview] = await Promise.all(['icon.png', '.github/icon.png', 'preview.png'].map(async (name) =>
+  const [own, published, preview, card] = await Promise.all(['icon.png', '.github/icon.png', 'preview.png', '.github/card.png'].map(async (name) =>
     await exists(`${base}/${name}`, fetcher) ? `${base}/${name}` : undefined))
   const icon = own ?? published, clip = await filmed ? `/video${place}` : undefined, address = url.origin + place
   if (view === 'player') {
     if (!clip) return missing()
     return answer(method, 200, player(noodlet, about, icon, preview, clip, address), 'public, max-age=300', undefined, PLAYER_STYLE, X)
   }
-  return answer(method, 200, page(noodlet, about, icon, preview, clip, address), 'public, max-age=300')
+  return answer(method, 200, page(noodlet, about, icon, preview, card, clip, address), 'public, max-age=300')
 }
