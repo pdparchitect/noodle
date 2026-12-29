@@ -43,7 +43,8 @@ Applet can also sit in the menu bar. Turn this on in the General settings.
 Choose **Install in Noodle Applet** in a noodlet's README on GitHub, then **Install** on the page
 it opens. Applet shows what the noodlet is, who it is from and what it will ask to use, and adds it
 only when you agree. Noodle does not check these noodlets, so install only from people you trust.
-You get a copy of your own that never changes by itself.
+You get a copy of your own that never changes by itself. To also give it
+[an app of its own](#make-a-noodlet-an-app), turn on **Add to Applications** before you install.
 
 Two to try:
 

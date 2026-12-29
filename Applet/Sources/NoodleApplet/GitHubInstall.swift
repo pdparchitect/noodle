@@ -188,12 +188,16 @@ struct GitHubNoodlet: Equatable, Sendable {
   @Published private(set) var source: GitHubNoodlet?
   @Published private(set) var state = State.loading(0)
   private(set) var loading: Task<Void, Never>?
+  /// Whether it also gets an app of its own. Off again for each noodlet.
+  @Published var addsApp = false
   private let library: AppletLibrary
+  private let apps: InstalledApps?
   private let fetch: GitHubNoodlet.Fetch
   private var stage: URL?
 
-  init(library: AppletLibrary, fetch: @escaping GitHubNoodlet.Fetch = GitHubNoodlet.web) {
+  init(library: AppletLibrary, apps: InstalledApps? = nil, fetch: @escaping GitHubNoodlet.Fetch = GitHubNoodlet.web) {
     self.library = library
+    self.apps = apps
     self.fetch = fetch
   }
 
@@ -202,6 +206,7 @@ struct GitHubNoodlet: Equatable, Sendable {
     let stage = FileManager.default.temporaryDirectory.appendingPathComponent("Install-\(UUID().uuidString)", isDirectory: true)
     self.stage = stage
     self.source = source
+    addsApp = false
     state = .loading(0)
     loading = Task { [weak self, fetch] in
       let result: State
@@ -227,11 +232,19 @@ struct GitHubNoodlet: Equatable, Sendable {
     source = nil
   }
 
+  /// Returns the noodlet for Applet to open, or nil when it opened in an app of its own.
   @discardableResult func install() async throws -> NoodletPackage? {
     guard case .ready(let download) = state, source != nil else { return nil }
+    let apps = addsApp ? apps : nil
     let package = try await library.add(download.package)
     cancel()
-    return package
+    guard let apps, let entry = library.entries.first(where: { $0.id == package.key }) else { return package }
+    do {
+      return apps.launch(try await apps.add(entry)) ? nil : package
+    } catch {
+      library.error = "“\(entry.title)” is installed, but couldn’t be added to Applications. \(error.localizedDescription)"
+      return package
+    }
   }
 }
 
@@ -309,6 +322,8 @@ struct NoodletInstallSheet: View {
           }
         }.font(.callout).frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
         HStack {
+          Toggle("Add to Applications", isOn: $installer.addsApp).toggleStyle(.switch).controlSize(.small).disabled(download == nil || installing)
+            .help("Gives it an app of its own, with its own icon and place in the Dock")
           Spacer()
           Button("Cancel") { installer.cancel() }.keyboardShortcut(.cancelAction).disabled(installing)
           // Not the default button: a link that opens this must not be one Return away from installing.

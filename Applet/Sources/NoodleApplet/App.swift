@@ -143,7 +143,7 @@ private struct AppletMenu: View {
   lazy var runtime = AppletRuntime(library: library)
   private lazy var spotlight = AppletSpotlight(library: library)
   lazy var installedApps = InstalledApps(library: library)
-  lazy var installer = NoodletInstaller(library: library)
+  lazy var installer = NoodletInstaller(library: library, apps: installedApps)
   lazy var publisher = NoodletPublisher(library: library, github: .shared)
   private var openedExternalItem = false
   private let launchLog = ProductLog(.applet, .lifecycle)

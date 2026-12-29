@@ -4,6 +4,7 @@
 
 ### Added
 
+- When you install a noodlet from GitHub, turn on Add to Applications to give it an app of its own at the same time. It then opens in that app.
 - Share a published noodlet on X again: right-click it, or open the File menu while its window is open, and choose Share on X. Nothing is posted until you send it.
 - Drag the cards in Pinned into the order you want. The menu bar and the Dock menu list them in the same order.
 

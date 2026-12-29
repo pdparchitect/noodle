@@ -32,6 +32,9 @@ import ProductIdentity
   /// Shows a new app in Finder. Replaced in tests.
   var reveal: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
 
+  /// Opens a new app. Replaced in tests.
+  var launch: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+
   init(library: AppletLibrary, maker: (any NoodletAppMaker)? = nil) {
     self.library = library
     self.maker = maker ?? NoodletAppHelper()

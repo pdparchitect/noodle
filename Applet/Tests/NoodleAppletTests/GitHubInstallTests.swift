@@ -149,7 +149,7 @@ final class GitHubInstallTests: XCTestCase {
 }
 
 /// GitHub's answers for one repo holding `files`, with nothing sent anywhere.
-private final class StandInGitHub: @unchecked Sendable {
+final class StandInGitHub: @unchecked Sendable {
     static let commit = "4f2c91a0000000000000000000000000000000aa"
     private let files: [String: Data], status: Int, sizes: [String: Int], modes: [String: String], truncated: Bool
     private let lock = NSLock()
