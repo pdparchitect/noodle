@@ -345,9 +345,13 @@ import NoodletWeb
                 response.height = picture.height
                 response.text = session.package.manifest.title
                 return response
-            case .recordStart:
+            case .recordStart, .record:
                 guard let recorder else { throw AppletError("This host cannot record \(AppletFormat.noun)s yet.", code: "unsupported-operation") }
                 guard session.recording == nil else { throw AppletError("Recording is already active.") }
+                if request.operation == .record, session.liveView?.isWatched == true {
+                    throw AppletError("A person is using this \(AppletFormat.noun) right now. Try again when they're done.", code: "session-busy")
+                }
+                let take = request.operation == .record ? PageTake(script: request.text ?? "") { try await session.evaluate($0) } : nil
                 let directory = library.root.appendingPathComponent("Captures")
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 let recording = try recorder(directory.appendingPathComponent("\(UUID().uuidString).mp4"), session.size, session.film())
@@ -356,21 +360,20 @@ import NoodletWeb
                 recording.start(picture: { [weak session] in
                     guard let session else { throw AppletError("Session ended.") }
                     return try await session.picture(width: width)
-                }, duration: request.duration ?? 30)
+                }, duration: take == nil ? request.duration ?? 30 : 60, take: take)
                 await session.listen(recording)
                 session.log.append("recording", "Started capture (MP4, 30 fps, with the \(AppletFormat.noun)'s sound).")
+                if take != nil {
+                    await recording.played()
+                    guard session.recording === recording else { throw AppletError("The recording was stopped.") }
+                    return try await finish(recording, in: session, owner: owner)
+                }
                 var response = status(session)
                 response.text = "Recording started. Call record stop to finalize and retrieve the MP4."
                 return response
             case .recordStop:
                 guard let recording = session.recording else { throw AppletError("No recording is active.") }
-                await session.stopListening()
-                session.recording = nil
-                try await recording.finish()
-                var response = status(session)
-                response.artifactID = register(recording.url, owner: owner)
-                response.mediaType = "video/mp4"
-                return response
+                return try await finish(recording, in: session, owner: owner)
             case .inspect, .eval, .click, .type, .key, .scroll, .drag, .step:
                 guard session.liveView?.isWatched != true else {
                     throw AppletError("A person is using this \(AppletFormat.noun) right now. Try again when they're done.", code: "session-busy")
@@ -399,6 +402,17 @@ import NoodletWeb
             response.errorCode = (error as? AppletError)?.code
             return response
         }
+    }
+
+    private func finish(_ recording: any NoodletRecording, in session: NoodletSession, owner: String) async throws -> AppletResponse {
+        await session.stopListening()
+        session.recording = nil
+        try await recording.finish()
+        var response = status(session)
+        response.artifactID = register(recording.url, owner: owner)
+        response.mediaType = "video/mp4"
+        if recording.isCut { response.text = AppletOperation.cutRecording }
+        return response
     }
 
     /// What a person watching remotely did, as real events in the noodlet's page.

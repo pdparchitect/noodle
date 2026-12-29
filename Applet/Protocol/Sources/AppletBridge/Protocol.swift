@@ -13,6 +13,8 @@ import Foundation
 public enum AppletOperation: String, Codable, CaseIterable, Sendable {
     case list, info, validate, build, open, status, logs, inspect, eval, click, type, key, scroll, drag
     case screenshot, step
+    /// Films the noodlet while it runs `text`, a script, from its first line to its last.
+    case record
     case recordStart = "record-start"
     case recordStop = "record-stop"
     case show, hide, close, terminate, restart, artifact, present
@@ -32,9 +34,12 @@ public enum AppletOperation: String, Codable, CaseIterable, Sendable {
         switch self {
         case .build, .open, .restart, .archive: return 180
         case .recordStop: return 60
+        case .record: return 120
         default: return 30
         }
     }
+    /// What `record` says when the time ran out before its script did.
+    public static let cutRecording = "The video ends before the script did. It can last 60 seconds, and a noodlet that draws slowly gets 10 more to be filmed."
     public var isFileTransfer: Bool { self == .artifact }
 }
 
@@ -182,6 +187,8 @@ public struct AppletRequest: Codable, Sendable {
         guard (text?.utf8.count ?? 0) <= 1_048_576, (offset ?? 0) >= 0 else {
             throw AppletError("Input exceeds its limit.")
         }
+        if operation == .record, text?.isEmpty != false { throw AppletError("record needs a --script to film.") }
+        if operation == .present, text != nil, video != nil { throw AppletError("Use either --script or --video.") }
         if let duration, !(0...60).contains(duration) {
             throw AppletError("Duration must be 0–60 seconds.")
         }

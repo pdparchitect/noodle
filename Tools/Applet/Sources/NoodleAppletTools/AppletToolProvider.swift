@@ -46,9 +46,10 @@ public struct AppletToolProvider: ToolProvider {
         case .scroll: target + ["target", "toX", "toY"]
         case .drag: target + ["x", "y", "toX", "toY"]
         case .screenshot, .recordStop: target + ["output"]
+        case .record: target + ["script", "output"]
         case .recordStart: target + ["duration"]
         case .step: target + ["frames"]
-        case .present: ["path", "id", "session", "conversation", "picture", "video"]
+        case .present: ["path", "id", "session", "conversation", "script", "picture", "video"]
         default: target
         }
     }
@@ -70,6 +71,7 @@ public struct AppletToolProvider: ToolProvider {
             "offset": integer("Byte offset to read from."),
             "text": string("Text, key or JavaScript, as the command describes."),
             "file": ["type": "string", "format": "noodle-file", "description": "Workspace file with the JavaScript to run."],
+            "script": ["type": "string", "format": "noodle-file", "description": "Workspace file with the JavaScript to film from its first line to its last."],
             "picture": ["type": "string", "format": "noodle-file", "description": "PNG in your workspace to use as the preview, at most 4 MB."],
             "video": ["type": "string", "format": "noodle-file", "description": "MP4 in your workspace to use as the preview's video, at most 15 MB. Its first 10 seconds play, silent."],
             "target": string("CSS selector."),
@@ -90,7 +92,8 @@ public struct AppletToolProvider: ToolProvider {
         var required: [String] = []
         if [.validate, .build].contains(operation) { required.append("path") }
         if operation == .present { required.append("conversation") }
-        if [.screenshot, .recordStop].contains(operation) { required.append("output") }
+        if operation == .record { required.append("script") }
+        if [.screenshot, .record, .recordStop].contains(operation) { required.append("output") }
         var tool: [String: Any] = [
             "name": operation.rawValue,
             "description": AppletGuidance.localized(AppletGuidance.operation(operation), for: .current),
@@ -178,11 +181,11 @@ public struct AppletToolProvider: ToolProvider {
         request.toX = (options["toX"] as? NSNumber)?.doubleValue
         request.toY = (options["toY"] as? NSNumber)?.doubleValue
         request.duration = (options["duration"] as? NSNumber)?.doubleValue
-        if let script = files.first(where: { $0.parameter == "file" }) {
+        if let script = files.first(where: { ["file", "script"].contains($0.parameter) }) {
             guard request.text == nil else { throw AppletError("Use either --text or --file.") }
             let data = try script.handle.read(upToCount: 1_048_577) ?? Data()
             guard data.count <= 1_048_576, let text = String(data: data, encoding: .utf8) else {
-                throw AppletError("--file must be UTF-8 text of at most 1 MiB.")
+                throw AppletError("--\(script.parameter) must be UTF-8 text of at most 1 MiB.")
             }
             request.text = text
         }

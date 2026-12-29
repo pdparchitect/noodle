@@ -581,7 +581,7 @@ import NoodletWeb
         } else {
           image = try await session.snapshot()
         }
-        if request.operation == .present { try await film(session, given: request.video) }
+        if request.operation == .present { try await film(session, given: request.video, script: request.text) }
         let url = try save(image, session: session, preview: request.operation == .present)
         if embedded && request.operation == .present { library.remember(session.package) }
         var response = status(session)
@@ -591,10 +591,11 @@ import NoodletWeb
         response.height = Int(image.size.height)
         response.text = session.package.manifest.title
         return response
-      case .recordStart:
+      case .recordStart, .record:
         guard session.recording == nil else {
           throw AppletError("Recording is already active.")
         }
+        let take = request.operation == .record ? try take(request.text, in: session) : nil
         await session.stopFilming()
         let directory = library.root.appendingPathComponent("Captures")
         try FileManager.default.createDirectory(
@@ -608,9 +609,14 @@ import NoodletWeb
           snapshot: { [weak session] in
             guard let session else { throw AppletError("Session ended.") }
             return try await session.frame(width: width)
-          }, duration: request.duration ?? 30)
+          }, duration: take == nil ? request.duration ?? 30 : 60, take: take)
         await session.listen(recording)
         session.log.append("recording", "Started capture (MP4, 30 fps, with the \(AppletFormat.noun)'s sound).")
+        if take != nil {
+          await recording.played()
+          guard session.recording === recording else { throw AppletError("The recording was stopped.") }
+          return try await finish(recording, in: session, owner: owner)
+        }
         var response = status(session)
         response.text =
           "Recording started. Call record stop to finalize and retrieve the MP4."
@@ -619,13 +625,7 @@ import NoodletWeb
         guard let recording = session.recording else {
           throw AppletError("No recording is active.")
         }
-        await session.stopListening()
-        session.recording = nil
-        try await recording.finish()
-        var response = status(session)
-        response.artifactID = register(recording.url, owner: owner)
-        response.mediaType = "video/mp4"
-        return response
+        return try await finish(recording, in: session, owner: owner)
       case .inspect, .eval, .click, .type, .key, .scroll, .drag, .step:
         guard session.streamer?.isWatched != true else {
           throw AppletError("A person is using this \(AppletFormat.noun) right now. Try again when they're done.", code: "session-busy")
@@ -649,6 +649,24 @@ import NoodletWeb
       response.errorCode = (error as? AppletError)?.code
       return response
     }
+  }
+  /// The script a recording is of. Nobody's game is played for them while they are at it.
+  private func take(_ script: String?, in session: AppletSession) throws -> PageTake {
+    guard session.streamer?.isWatched != true else {
+      throw AppletError("A person is using this \(AppletFormat.noun) right now. Try again when they're done.", code: "session-busy")
+    }
+    guard let web = session.web else { throw AppletError("No runner is attached.") }
+    return PageTake(script: script ?? "") { try await web.evaluate($0) }
+  }
+  private func finish(_ recording: AppletRecording, in session: AppletSession, owner: String) async throws -> AppletResponse {
+    await session.stopListening()
+    session.recording = nil
+    try await recording.finish()
+    var response = status(session)
+    response.artifactID = register(recording.url, owner: owner)
+    response.mediaType = "video/mp4"
+    if recording.isCut { response.text = AppletOperation.cutRecording }
+    return response
   }
   /// A session a bot started, watched so the bot is asked to close it once left unused.
   private func watched(_ response: AppletResponse, for request: AppletRequest, from caller: String) -> AppletResponse {
@@ -897,9 +915,12 @@ import NoodletWeb
     return response
   }
   /// Sets the short video a presented noodlet's install page plays: the one its bot gives, or else what the noodlet
-  /// shows in the seconds after this, in slow motion. Only one the person can publish has any use for it.
-  private func film(_ session: AppletSession, given: Data?) async throws {
+  /// shows in the seconds after this, or while it runs `script`, in slow motion. Only one the person can publish has any use for it.
+  private func film(_ session: AppletSession, given: Data?, script: String?) async throws {
     guard !embedded, !library.isHub(session.package.url) else { return }
+    let take = try script.map { try take($0, in: session) }
+    if take != nil, session.recording != nil { throw AppletError("Recording is already active.") }
+    if take != nil, session.testClock { throw AppletError("--script needs a session without --test-clock.") }
     let clip = library.clip(of: session.package.key), captures = library.root.appendingPathComponent("Captures")
     for folder in [clip.deletingLastPathComponent(), captures] {
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -920,9 +941,10 @@ import NoodletWeb
       snapshot: { [weak session] in
         guard let session else { throw AppletError("Session ended.") }
         return try await session.frame(width: width)
-      }, duration: AppletRecording.clipLength)
+      }, duration: take == nil ? AppletRecording.clipLength : AppletRecording.longestClip, take: take)
     session.previewing = Task { [weak session] in
-      let whole = (try? await Task.sleep(for: .seconds(AppletRecording.clipLength))) != nil
+      await recording.played()
+      let whole = !Task.isCancelled
       do {
         try await recording.finish()
         if whole, !Task.isCancelled { try await AppletRecording.clip(of: raw, to: clip) }

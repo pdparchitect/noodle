@@ -49,7 +49,7 @@ import SurfaceWire
         var request = request
         do { try received.take(&request, file: file) } catch { return AppletResponse(error: error.localizedDescription) }
         // A recording is encoded with OpenH264, downloaded the first time.
-        if request.operation == .recordStart, let openH264 {
+        if [.recordStart, .record].contains(request.operation), let openH264 {
             do { try await openH264.ready() } catch {
                 return AppletResponse(error: "\(AppletFormat.title)s cannot be recorded here. \(error.localizedDescription)")
             }

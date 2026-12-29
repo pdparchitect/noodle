@@ -94,6 +94,79 @@ import XCTest
         XCTAssertFalse(FileManager.default.fileExists(atPath: clip.path), "Half a video is none")
     }
 
+    /// The video is the script: it starts with its first line, moves keep their times, and it ends with its last.
+    func testAScriptIsTheWholeRecording() async throws {
+        var record = AppletRequest(try XCTUnwrap(AppletOperation(rawValue: "record")), sessionID: session.id)
+        record.text = """
+            const wait = time => new Promise(done => setTimeout(done, time)), at = performance.now();
+            const cover = document.body.appendChild(document.createElement('div'));
+            cover.style.cssText = 'position:fixed;inset:0;background:#fff';
+            await wait(400); cover.remove();
+            await wait(600); window.took = performance.now() - at; // the end
+            """
+        var covered: [Int] = []
+        for _ in 0..<2 {
+            let answer = try await call(record)
+            XCTAssertEqual(answer.mediaType, "video/mp4")
+            XCTAssertNil(session.recording)
+            let took = try await session.web?.evaluate("return took") ?? ""
+            XCTAssertEqual(try XCTUnwrap(Double(took)), 1000, accuracy: 40)
+            let captures = library.root.appendingPathComponent("Captures")
+            let movie = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: captures, includingPropertiesForKeys: nil).first { $0.pathExtension == "mp4" })
+            let bright = try await Self.brightness(movie)
+            XCTAssertEqual(bright.count, 31, accuracy: 1, "It lasts as long as the script")
+            XCTAssertGreaterThan(try XCTUnwrap(bright.first), 0.9, "What it does at once is in the first frame")
+            covered.append(try XCTUnwrap(bright.firstIndex { $0 < 0.5 }))
+            try FileManager.default.removeItem(at: movie)
+        }
+        XCTAssertEqual(covered[0], 12, accuracy: 1, "0.4 seconds in, at 30 a second")
+        XCTAssertEqual(covered[0], covered[1], "The same every time")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: clip.path), "Only present sets the preview")
+    }
+
+    func testAScriptThatFailsLeavesNoRecording() async throws {
+        var record = AppletRequest(try XCTUnwrap(AppletOperation(rawValue: "record")), sessionID: session.id)
+        for (script, says) in [("await 1; throw new Error('No such level')", "No such level"), ("const = 2", "SyntaxError")] {
+            record.text = script
+            do { try await call(record); XCTFail("Kept \(script)") } catch { XCTAssertTrue(error.localizedDescription.contains(says), "\(error)") }
+            XCTAssertNil(session.recording)
+        }
+        let left = try FileManager.default.contentsOfDirectory(atPath: library.root.appendingPathComponent("Captures").path)
+        XCTAssertEqual(left, [])
+        // The page has its own clock back.
+        let moved = try await session.web?.evaluate("const at = performance.now(); await new Promise(done => setTimeout(done, 50)); return performance.now() > at")
+        XCTAssertEqual(moved, "true")
+    }
+
+    func testAScriptIsTheWholePreviewVideo() async throws {
+        var present = AppletRequest(.present, sessionID: session.id)
+        present.text = "await new Promise(done => setTimeout(done, 1000))"
+        try await call(present)
+        try await call(AppletRequest(.close, sessionID: session.id))
+        let length = try await AVURLAsset(url: clip).load(.duration).seconds
+        XCTAssertEqual(length, 2, accuracy: 0.15, "A second of it, in slow motion")
+    }
+
+    /// How bright each frame of a video is, 0 to 1.
+    private static func brightness(_ url: URL) async throws -> [Double] {
+        let asset = AVURLAsset(url: url), track = try await asset.loadTracks(withMediaType: .video)[0]
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        reader.add(output)
+        reader.startReading()
+        var frames: [Double] = []
+        while let sample = output.copyNextSampleBuffer() {
+            guard let buffer = CMSampleBufferGetImageBuffer(sample) else { continue }
+            CVPixelBufferLockBaseAddress(buffer, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+            let row = CVPixelBufferGetBytesPerRow(buffer), width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
+            let bytes = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self)
+            var sum = 0
+            for y in 0..<height { for x in 0..<width { sum += Int(bytes[y * row + x * 4 + 1]) } }
+            frames.append(Double(sum) / Double(width * height * 255))
+        }
+        return frames
+    }
     private static func png(width: Int, height: Int) throws -> Data {
         let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
                                       hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!

@@ -154,8 +154,13 @@ public struct NoodletFilm {
 /// A recording of a session as a host writes it, as an MP4 with the page's sound.
 @MainActor public protocol NoodletRecording: AnyObject {
     var url: URL { get }
-    /// Starts filming, taking each frame with `picture`, for at most `duration` seconds.
-    func start(picture: @escaping @MainActor () async throws -> NoodletPicture, duration: Double)
+    /// The time ran out before its script did.
+    var isCut: Bool { get }
+    /// Starts filming, taking each frame with `picture`, for `duration` seconds, or at most that when `take` says
+    /// when to stop.
+    func start(picture: @escaping @MainActor () async throws -> NoodletPicture, duration: Double, take: PageTake?)
+    /// Waits for it to end by itself: with its script, or once its time is up.
+    func played() async
     /// Interleaved stereo samples the page played, and when it played them.
     func appendAudio(_ samples: [Int16], at: Double)
     func finish() async throws

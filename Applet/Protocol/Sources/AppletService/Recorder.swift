@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
+import NoodletWeb
 
 /// What a host encodes a recording with: pictures as they are filmed, then the sound once filming ends.
 @MainActor public protocol NoodletVideoWriter: AnyObject {
@@ -36,6 +37,7 @@ import Foundation
     private var failure: Error?
     private var sound: [Int16] = []
     private var limit = 0
+    public private(set) var isCut = false
 
     public init(url: URL, film: NoodletFilm?, writer: any NoodletVideoWriter) {
         self.url = url
@@ -49,25 +51,39 @@ import Foundation
         return Int(min(max(pixels * 0.4, 2_000_000), 12_000_000))
     }
 
-    public func start(picture: @escaping @MainActor () async throws -> NoodletPicture, duration: Double) {
+    public func start(picture: @escaping @MainActor () async throws -> NoodletPicture, duration: Double, take: PageTake?) {
+        isCut = take != nil
         limit = Int(((duration + 1) * Self.audioRate).rounded()) * 2
         self.duration = duration
         started = ContinuousClock.now
         task = Task { [weak self, film] in
             if let film, await film.begin(Self.framesPerSecond) {
-                await self?.film(film, picture: picture, duration: duration)
+                await self?.film(film, picture: picture, duration: duration, take: take)
                 await film.end()
             } else {
-                await self?.live(picture, duration: duration)
+                await self?.live(picture, duration: duration, take: take)
             }
         }
+    }
+
+    /// Waits for the recording to end by itself: with its script, or once its time is up. A film that fell behind real
+    /// time gets `catchUp` longer.
+    public func played() async {
+        guard let task else { return }
+        let deadline = Task { [duration] in
+            if (try? await Task.sleep(for: .seconds(duration) + Self.catchUp)) != nil { task.cancel() }
+        }
+        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        deadline.cancel()
     }
 
     /// Every frame, one after another: the page's clock moves on exactly one frame, the page draws it, and the picture
     /// goes in at that frame. A page that takes longer to draw than its frames last is slowed down rather than skipped,
     /// so the video stays smooth; one that draws faster waits, so it never runs ahead of real time and its sound stays
     /// with its picture.
-    private func film(_ film: NoodletFilm, picture: @MainActor () async throws -> NoodletPicture, duration: Double) async {
+    private func film(
+        _ film: NoodletFilm, picture: @MainActor () async throws -> NoodletPicture, duration: Double, take: PageTake?
+    ) async {
         let clock = ContinuousClock(), start = clock.now
         let last = Int64((duration * Double(Self.framesPerSecond)).rounded())
         var slot: Int64 = 0
@@ -77,9 +93,12 @@ import Foundation
                     let wait = Self.wait(before: slot, elapsed: Self.seconds(clock.now - start))
                     if wait > 0 { try await Task.sleep(for: .seconds(wait)) }
                     try await film.advance()
+                } else {
+                    try await take?.begin()
                 }
                 try await append(try await picture(), at: slot, patient: true)
                 slot += 1
+                if try await take?.isOver() == true { isCut = false; break }
             } catch is CancellationError { break } catch {
                 failure = error
                 break
@@ -88,14 +107,16 @@ import Foundation
     }
 
     /// Whatever the page shows as each slot comes round, for a page that cannot be filmed.
-    private func live(_ picture: @MainActor () async throws -> NoodletPicture, duration: Double) async {
+    private func live(_ picture: @MainActor () async throws -> NoodletPicture, duration: Double, take: PageTake?) async {
         let rate = Double(Self.framesPerSecond)
         let clock = ContinuousClock(), start = clock.now
         let last = Int64((duration * rate).rounded())
         var slot: Int64 = 0
         while !Task.isCancelled, slot < last {
             do {
+                if slot == 0 { try await take?.begin() }
                 try await append(try await picture(), at: slot, patient: false)
+                if try await take?.isOver() == true { isCut = false; break }
                 let elapsed = Self.seconds(clock.now - start)
                 slot = Self.slot(after: slot, elapsed: elapsed)
                 let remaining = Double(slot) / rate - elapsed

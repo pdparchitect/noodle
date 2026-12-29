@@ -6,6 +6,7 @@ import AppKit
 import AppletBridge
 import AppletCore
 import CoreImage
+import NoodletWeb
 
 @MainActor final class AppletRecording {
     /// How a recording films a page frame by frame on a clock of the page's own, so every frame
@@ -38,6 +39,8 @@ import CoreImage
     /// What the noodlet played, interleaved stereo at audioRate, from the start of the recording.
     private var sound: [Int16] = []
     private var limit = 0
+    /// The time ran out before its script did.
+    private(set) var isCut = false
     /// Frames are timed on a grid of this many slots per second, so playback is even. Filmed, every
     /// slot has its frame. A noodlet recorded as it runs that cannot be captured this fast lands
     /// on every second or third slot instead, which stays even and keeps the recording in real time.
@@ -92,7 +95,9 @@ import CoreImage
         let pixels = Double(size.width * size.height) * Double(framesPerSecond)
         return Int(min(max(pixels * 0.4, 2_000_000), 12_000_000))
     }
-    func start(snapshot: @escaping @MainActor () async throws -> NSImage, duration: Double) {
+    /// Films for `duration` seconds, or at most that when `take` says when to stop.
+    func start(snapshot: @escaping @MainActor () async throws -> NSImage, duration: Double, take: PageTake? = nil) {
+        isCut = take != nil
         limit = Int(((duration + 1) * Self.audioRate).rounded()) * 2
         self.duration = duration
         started = ContinuousClock.now
@@ -100,22 +105,32 @@ import CoreImage
             options: [.userInitiated, .latencyCritical], reason: "Recording a noodlet")
         task = Task { [weak self, film] in
             if let film, await film.begin() {
-                await self?.film(film, snapshot: snapshot, duration: duration)
+                await self?.film(film, snapshot: snapshot, duration: duration, take: take)
                 await film.end()
             } else {
-                await self?.live(snapshot, duration: duration)
+                await self?.live(snapshot, duration: duration, take: take)
             }
             self?.endActivity()
         }
     }
     /// Returns once capturing has ended: every frame is in, or the recording failed or was stopped.
     func captured() async { await task?.value }
+    /// Waits for the recording to end by itself: with its script, or once its time is up. A film that fell behind real
+    /// time gets `catchUp` longer.
+    func played() async {
+        guard let task else { return }
+        let deadline = Task { [duration] in
+            if (try? await Task.sleep(for: .seconds(duration) + Self.catchUp)) != nil { task.cancel() }
+        }
+        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        deadline.cancel()
+    }
     /// Every frame, one after another: the page's clock moves on exactly one frame, the page draws
     /// it, and the picture goes in at that frame's time. A page that takes longer to draw than its
     /// frames last is slowed down rather than skipped, so the video stays smooth; one that draws
     /// faster waits, so it never runs ahead of real time and its sound stays with its picture.
     private func film(
-        _ film: Film, snapshot: @MainActor () async throws -> NSImage, duration: Double
+        _ film: Film, snapshot: @MainActor () async throws -> NSImage, duration: Double, take: PageTake?
     ) async {
         let clock = ContinuousClock(), start = clock.now
         let last = Int64((duration * Double(Self.framesPerSecond)).rounded())
@@ -126,10 +141,13 @@ import CoreImage
                     let wait = Self.wait(before: slot, elapsed: Self.seconds(clock.now - start))
                     if wait > 0 { try await Task.sleep(for: .seconds(wait)) }
                     try await film.advance()
+                } else {
+                    try await take?.begin()
                 }
                 let image = try await snapshot()
                 try await append(image, at: CMTime(value: slot, timescale: Self.framesPerSecond), patient: true)
                 slot += 1
+                if try await take?.isOver() == true { isCut = false; break }
             } catch is CancellationError { break } catch {
                 failure = error
                 break
@@ -142,15 +160,17 @@ import CoreImage
         max(0, Double(slot) / Double(framesPerSecond) - elapsed)
     }
     /// Whatever the page shows as each slot comes round, for a page that cannot be filmed.
-    private func live(_ snapshot: @MainActor () async throws -> NSImage, duration: Double) async {
+    private func live(_ snapshot: @MainActor () async throws -> NSImage, duration: Double, take: PageTake?) async {
         let rate = Double(Self.framesPerSecond)
         let clock = ContinuousClock(), start = clock.now
         let last = Int64((duration * rate).rounded())
         var slot: Int64 = 0
         while !Task.isCancelled, slot < last {
             do {
+                if slot == 0 { try await take?.begin() }
                 let image = try await snapshot()
                 try await append(image, at: CMTime(value: slot, timescale: Self.framesPerSecond), patient: false)
+                if try await take?.isOver() == true { isCut = false; break }
                 let elapsed = Self.seconds(clock.now - start)
                 slot = Self.slot(after: slot, elapsed: elapsed)
                 let remaining = Double(slot) / rate - elapsed

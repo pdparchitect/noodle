@@ -3,6 +3,7 @@
 
 import AppletService
 import Foundation
+import NoodletWeb
 import XCTest
 
 /// A host's encoder, standing in: it keeps what it is given.
@@ -31,7 +32,7 @@ import XCTest
         var advanced = 0, ended = false
         let film = NoodletFilm(begin: { XCTAssertEqual($0, 30); return true }, advance: { advanced += 1 }, end: { ended = true })
         let recorder = NoodletRecorder(url: URL(fileURLWithPath: "/tmp/x.mp4"), film: film, writer: writer)
-        recorder.start(picture: { self.picture }, duration: 0.2)
+        recorder.start(picture: { self.picture }, duration: 0.2, take: nil)
         try await Task.sleep(for: .milliseconds(400))
         try await recorder.finish()
         XCTAssertEqual(writer.frames, [0, 1, 2, 3, 4, 5])
@@ -39,11 +40,44 @@ import XCTest
         XCTAssertTrue(ended)
     }
 
+    /// A script is the whole recording: started once, with the first frame, and filmed until it ends, fails or runs out
+    /// of time.
+    func testAScriptSaysWhenTheRecordingEnds() async throws {
+        for filmed in [true, false] {
+            func record(ending: Int?, failing: Bool = false) async throws -> (StandInWriter, NoodletRecorder, [String]) {
+                let writer = StandInWriter()
+                var asked = 0, begun: [String] = []
+                let take = PageTake(script: "jump()") { source in
+                    if source.contains("jump()") { begun.append("after \(writer.frames.count)"); return "true" }
+                    asked += 1
+                    if failing { throw AppletError("Fell off.") }
+                    return asked == ending ? "true" : "false"
+                }
+                let film = filmed ? NoodletFilm(begin: { _ in true }, advance: {}, end: {}) : nil
+                let recorder = NoodletRecorder(url: URL(fileURLWithPath: "/tmp/x.mp4"), film: film, writer: writer)
+                recorder.start(picture: { self.picture }, duration: 0.3, take: take)
+                await recorder.played()
+                return (writer, recorder, begun)
+            }
+            let (whole, ended, begun) = try await record(ending: 3)
+            try await ended.finish()
+            XCTAssertEqual(whole.frames.count, 3)
+            XCTAssertEqual(begun, ["after 0"])
+            XCTAssertFalse(ended.isCut)
+            let (_, cut, _) = try await record(ending: nil)
+            try await cut.finish()
+            XCTAssertTrue(cut.isCut)
+            let (left, failed, _) = try await record(ending: nil, failing: true)
+            do { try await failed.finish(); XCTFail("Kept it") } catch { XCTAssertEqual(error.localizedDescription, "Fell off.") }
+            XCTAssertTrue(left.cancelled)
+        }
+    }
+
     /// Sound goes where it was heard, however late it arrives, with silence before it and nothing past the picture.
     func testSoundIsPlacedWhereItWasHeardAndCutToThePicture() async throws {
         let writer = StandInWriter()
         let recorder = NoodletRecorder(url: URL(fileURLWithPath: "/tmp/x.mp4"), film: nil, writer: writer)
-        recorder.start(picture: { self.picture }, duration: 0.1)
+        recorder.start(picture: { self.picture }, duration: 0.1, take: nil)
         try await Task.sleep(for: .milliseconds(250))
         recorder.appendAudio([7, 7, 8, 8], at: 0.5 / 48000 * 2)
         recorder.appendAudio(Array(repeating: 1, count: 48000 * 2 * 5), at: 0.05)
@@ -59,7 +93,7 @@ import XCTest
     func testARecordingOfNothingFails() async {
         let writer = StandInWriter()
         let recorder = NoodletRecorder(url: URL(fileURLWithPath: "/tmp/x.mp4"), film: nil, writer: writer)
-        recorder.start(picture: { throw AppletError("Not drawn.") }, duration: 1)
+        recorder.start(picture: { throw AppletError("Not drawn.") }, duration: 1, take: nil)
         try? await Task.sleep(for: .milliseconds(100))
         do {
             try await recorder.finish()
