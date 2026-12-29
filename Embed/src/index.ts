@@ -8,6 +8,10 @@
 // and logs nothing: observability is off in wrangler.toml and nothing here writes to the console.
 //
 // GET or HEAD /youtube?v=VIDEO_ID[&t=SECONDS][&autoplay=0|1]. Everything else is a 404.
+//
+// The same Worker answers get.usenoodle.app, a noodlet's install page: see get.ts.
+
+import { handleGet } from './get.ts'
 
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/
 // Whole seconds; nine digits is decades, and keeps the number exact.
@@ -169,5 +173,5 @@ export async function handle(request: Request): Promise<Response> {
 }
 
 export default {
-  fetch: (request: Request) => handle(request),
+  fetch: (request: Request) => new URL(request.url).hostname === 'get.usenoodle.app' ? handleGet(request) : handle(request),
 }

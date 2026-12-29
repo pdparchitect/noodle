@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "title": "Backdrop",
+  "runtime": "html",
+  "entry": "index.html",
+  "summary": "Turn a screenshot into a picture worth sharing.",
+  "symbol": "photo.on.rectangle.angled",
+  "color": "#7a5cff",
+  "category": "creativity",
+  "layout": "adaptive",
+  "display": "standalone",
+  "window": { "width": 1000, "height": 680, "minWidth": 640, "minHeight": 520, "rememberFrame": true }
+}

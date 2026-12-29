@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "title": "Orbit Hop",
+  "runtime": "html",
+  "entry": "index.html",
+  "summary": "One button, endless sky. Leap from planet to planet before they crumble.",
+  "symbol": "moon.stars.fill",
+  "color": "#3b2a8c",
+  "category": "games",
+  "layout": "adaptive",
+  "display": "fullscreen",
+  "orientation": "portrait",
+  "backgroundColor": "#0d0b24",
+  "theme": "dark",
+  "controls": { "buttons": [{ "key": "space", "label": "Leap" }], "menu": "escape" },
+  "window": { "width": 480, "height": 720, "minWidth": 280, "minHeight": 380, "titlebar": false, "rememberFrame": true, "mini": { "width": 300, "height": 420 } }
+}

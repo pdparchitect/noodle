@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Orbit Hop</title>
+<style>
+  html, body { height: 100%; margin: 0; overflow: hidden; background: #0d0b24; color: #fff; font: 600 17px/1.4 ui-rounded, -apple-system, system-ui, sans-serif; user-select: none; -webkit-user-select: none; touch-action: none; cursor: pointer }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100% }
+  #score { position: fixed; top: max(44px, env(safe-area-inset-top)); width: 100%; text-align: center; font-size: 56px; font-weight: 700; line-height: 1; opacity: .95; pointer-events: none }
+  #card { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 6px; padding: 0 24px max(12vh, env(safe-area-inset-bottom)); text-align: center; pointer-events: none; transition: opacity .25s }
+  #card.hidden { opacity: 0 }
+  h1 { margin: 0; font-size: clamp(36px, 12vw, 58px); line-height: 1; letter-spacing: -.02em }
+  p { margin: 0; opacity: .75 }
+  #card b { margin-top: 14px; padding: 11px 26px; border-radius: 99px; background: #fff; color: #241a5e }
+</style>
+<canvas id="sky"></canvas>
+<div id="score" aria-live="off"></div>
+<div id="card"><h1 id="title">Orbit Hop</h1><p id="line">Leap when you’re facing the next planet.</p><b id="go">Tap or press Space</b></div>
+<script>
+const canvas = document.getElementById('sky'), c = canvas.getContext('2d')
+const [score, card, title, line, go] = ['score', 'card', 'title', 'line', 'go'].map(id => document.getElementById(id))
+// Distances are in points of a sky 480 wide, scaled to the window. Up is towards smaller y.
+const COLOURS = [['#ffd166', '#ef7b45'], ['#8ef6e4', '#2a9d8f'], ['#ff9ebb', '#c9356e'], ['#b8c0ff', '#5a4fcf'], ['#caffbf', '#3f9b5f'], ['#ffc6a5', '#b5523b']]
+const NOTES = [0, 2, 4, 7, 9]
+let scale = 1, width = 480, height = 720, density = 1
+let state = 'ready', planets, ship, camera, points, best = 0, streak, trail, sparks, shake = 0, clock = 0
+
+const random = (low, high) => low + Math.random() * (high - low)
+function planet(before) {
+  const n = before ? before.n + 1 : 0, hard = Math.min(1, n / 40), r = n ? random(24, 40 - hard * 10) : 40
+  const x = before ? Math.max(-150, Math.min(150, before.x + (before.x > 0 ? -1 : 1) * random(60, 170) * (Math.random() < .8 ? 1 : -.5))) : 0
+  return { n, r, x, y: before ? before.y - random(165, 205 + hard * 35) : 0, orbit: r + 24, colour: COLOURS[Math.floor(random(0, COLOURS.length))],
+           ring: Math.random() < .3, tilt: random(-.5, .5), left: 1, seen: 0 }
+}
+function reset() {
+  planets = [planet()]
+  while (planets.length < 6) planets.push(planet(planets.at(-1)))
+  ship = { on: planets[0], angle: 0, turn: 1, away: planets[0].orbit, x: planets[0].orbit, y: 0, vx: 0, vy: 0, laps: 0 }
+  camera = { x: 0, y: 70 }; points = 0; streak = 0; trail = []; sparks = []
+}
+
+let audio
+function sound(kind, step = 0) {
+  audio ??= new AudioContext()
+  if (audio.state === 'suspended') audio.resume()
+  const at = audio.currentTime, tone = audio.createOscillator(), level = audio.createGain()
+  const pitch = 262 * 2 ** ((NOTES[step % 5] + 12 * Math.min(2, Math.floor(step / 5))) / 12)
+  tone.type = kind === 'end' ? 'sawtooth' : 'triangle'
+  tone.frequency.setValueAtTime(kind === 'leap' ? 180 : kind === 'end' ? 220 : pitch, at)
+  if (kind === 'leap') tone.frequency.exponentialRampToValueAtTime(420, at + .12)
+  if (kind === 'end') tone.frequency.exponentialRampToValueAtTime(45, at + .5)
+  const long = kind === 'land' ? .5 : kind === 'end' ? .55 : .14
+  level.gain.setValueAtTime(kind === 'land' ? .16 : .06, at)
+  level.gain.exponentialRampToValueAtTime(.0001, at + long)
+  tone.connect(level).connect(audio.destination)
+  tone.start(at); tone.stop(at + long)
+}
+
+function press() {
+  if (state === 'over' && clock < .5) return
+  if (state === 'paused') return resume()
+  if (state !== 'playing') {
+    reset(); state = 'playing'; card.classList.add('hidden'); score.textContent = '0'
+    sound('land')
+    return
+  }
+  if (!ship.on) return
+  const speed = 430 + Math.min(170, ship.on.n * 5)
+  ship.vx = -Math.sin(ship.angle) * ship.turn * speed; ship.vy = Math.cos(ship.angle) * ship.turn * speed
+  ship.from = ship.on; ship.on = null; ship.flown = 0
+  sound('leap')
+}
+function land(target) {
+  const jumped = target.n - ship.from.n, dx = ship.x - target.x, dy = ship.y - target.y
+  ship.on = target; ship.angle = Math.atan2(dy, dx); ship.away = Math.hypot(dx, dy)
+  ship.turn = dx * ship.vy - dy * ship.vx >= 0 ? 1 : -1
+  streak = ship.laps < 1 || jumped > 1 ? streak + 1 : 0
+  const won = jumped > 1 ? 3 : streak > 2 ? 2 : 1
+  points += won; ship.laps = 0
+  score.textContent = points
+  burst(ship.x, ship.y, target.colour[0], 14)
+  sparks.push({ x: target.x, y: target.y - target.r - 34, vx: 0, vy: -40, life: 1, text: '+' + won })
+  sound('land', target.n)
+  planets = planets.filter(p => p.n >= target.n - 2)
+  while (planets.at(-1).n < target.n + 5) planets.push(planet(planets.at(-1)))
+}
+function burst(x, y, colour, count) {
+  for (let i = 0; i < count; i++) { const a = random(0, 7), v = random(30, 170); sparks.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: random(.5, 1), colour }) }
+}
+function end(text) {
+  state = 'over'; clock = 0; shake = 1
+  burst(ship.x, ship.y, '#ffffff', 30)
+  sound('end')
+  const record = points > best
+  if (record) { best = points; window.noodle?.storage.set('best', best) }
+  show(record && points ? 'New best!' : text, `Best ${best}`, 'Play again')
+  ship.gone = true
+}
+function show(heading, text, button) { title.textContent = heading; line.textContent = text; go.textContent = button; card.classList.remove('hidden') }
+function pause() { if (state === 'playing') { state = 'paused'; show('Paused', `Score ${points}`, 'Carry on') } }
+function resume() { state = 'playing'; card.classList.add('hidden') }
+
+function step(dt) {
+  clock += dt; shake = Math.max(0, shake - dt * 3)
+  for (const s of sparks) { s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt * 1.3 }
+  sparks = sparks.filter(s => s.life > 0)
+  if (state === 'paused') return
+  for (const p of planets) p.seen = Math.min(1, p.seen + dt * 2)
+  if (ship.gone) return
+  if (ship.on) {
+    const p = ship.on, spin = (2.5 + Math.min(1.7, p.n * .045)) * dt
+    ship.angle += spin * ship.turn; ship.laps += spin / (Math.PI * 2)
+    ship.away += (p.orbit - ship.away) * Math.min(1, dt * 12)
+    ship.x = p.x + Math.cos(ship.angle) * ship.away; ship.y = p.y + Math.sin(ship.angle) * ship.away
+    // The first planet waits for as long as it takes.
+    if (state === 'playing' && p.n) { p.left -= dt / Math.max(3.2, 7 - p.n * .12); if (p.left <= 0) return end('It crumbled!') }
+  } else {
+    ship.x += ship.vx * dt; ship.y += ship.vy * dt; ship.flown += Math.hypot(ship.vx, ship.vy) * dt
+    const target = planets.find(p => p.n > ship.from.n && Math.hypot(ship.x - p.x, ship.y - p.y) < p.orbit)
+    if (target) land(target)
+    else if (ship.flown > 640 || Math.abs(ship.x) > 330) return end('Lost in space')
+  }
+  trail.push({ x: ship.x, y: ship.y }); if (trail.length > 26) trail.shift()
+  const ahead = ship.on ?? ship.from, ease = Math.min(1, dt * 3.5)
+  camera.x += (ahead.x * .35 - camera.x) * ease; camera.y += (ahead.y + (state === 'ready' ? 70 : -130) - camera.y) * ease
+}
+
+const stars = Array.from({ length: 110 }, () => ({ x: Math.random(), y: Math.random(), depth: random(.05, .35), size: random(.6, 2) }))
+function draw() {
+  const hue = 250 + (state === 'ready' ? 0 : Math.min(100, points * 1.6)), sky = c.createLinearGradient(0, 0, 0, height)
+  c.setTransform(density, 0, 0, density, 0, 0)
+  sky.addColorStop(0, `hsl(${hue} 55% 9%)`); sky.addColorStop(1, `hsl(${hue + 35} 50% 24%)`)
+  c.fillStyle = sky; c.fillRect(0, 0, width, height)
+  for (const s of stars) {
+    const wrap = v => ((v % 1) + 1) % 1
+    c.globalAlpha = .35 + s.depth * 1.6
+    c.fillStyle = '#fff'
+    c.beginPath(); c.arc(wrap(s.x - camera.x * s.depth / 480) * width, wrap(s.y - camera.y * s.depth / 720) * height, s.size, 0, 7); c.fill()
+  }
+  c.globalAlpha = 1
+  c.translate(width / 2 + Math.sin(clock * 70) * shake * 8, height / 2); c.scale(scale, scale); c.translate(-camera.x, -camera.y)
+  for (const p of planets) {
+    const grown = 1 - (1 - p.seen) ** 3, r = p.r * grown * (p === ship.on ? .55 + .45 * p.left : 1), jitter = p.left < .35 ? Math.sin(clock * 60) * 2 : 0
+    if (state !== 'over' || !ship.gone || p !== ship.on) {
+      c.save(); c.translate(p.x + jitter, p.y)
+      c.strokeStyle = '#ffffff2e'; c.lineWidth = 1.5; c.setLineDash([3, 7]); c.beginPath(); c.arc(0, 0, p.orbit * grown, 0, 7); c.stroke(); c.setLineDash([])
+      const glow = c.createRadialGradient(0, 0, r * .8, 0, 0, r * 1.9)
+      glow.addColorStop(0, p.colour[0] + '55'); glow.addColorStop(1, p.colour[0] + '00')
+      c.fillStyle = glow; c.beginPath(); c.arc(0, 0, r * 1.9, 0, 7); c.fill()
+      const body = c.createRadialGradient(-r * .4, -r * .5, r * .1, 0, 0, r * 1.1)
+      body.addColorStop(0, p.colour[0]); body.addColorStop(1, p.colour[1])
+      c.fillStyle = body; c.beginPath(); c.arc(0, 0, r, 0, 7); c.fill()
+      if (p.ring) { c.rotate(p.tilt); c.strokeStyle = p.colour[0] + 'cc'; c.lineWidth = 3; c.beginPath(); c.ellipse(0, 0, r * 1.45, r * .4, 0, -.35, Math.PI + .35); c.stroke() }
+      c.restore()
+      if (p === ship.on && p.n && p.left < 1) { c.strokeStyle = p.left < .35 ? '#ff6b6b' : '#ffffffcc'; c.lineWidth = 3; c.lineCap = 'round'; c.beginPath(); c.arc(p.x, p.y, p.orbit + 11, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0, p.left)); c.stroke() }
+    }
+  }
+  if (!ship.gone) {
+    trail.forEach((t, i) => { c.globalAlpha = i / trail.length * .6; c.fillStyle = '#9be7ff'; c.beginPath(); c.arc(t.x, t.y, 1 + i / trail.length * 4, 0, 7); c.fill() })
+    c.globalAlpha = 1
+    const heading = ship.on ? ship.angle + Math.PI / 2 * ship.turn : Math.atan2(ship.vy, ship.vx)
+    // Where a leap would go, while learning.
+    if (ship.on && ship.on.n < 4) { c.strokeStyle = '#ffffff66'; c.lineWidth = 2; c.setLineDash([2, 9]); c.beginPath(); c.moveTo(ship.x, ship.y); c.lineTo(ship.x + Math.cos(heading) * 130, ship.y + Math.sin(heading) * 130); c.stroke(); c.setLineDash([]) }
+    c.save(); c.translate(ship.x, ship.y); c.rotate(heading)
+    c.fillStyle = '#ff7a59'; c.beginPath(); c.moveTo(-7, -4); c.lineTo(-13 - Math.sin(clock * 40) * 3, 0); c.lineTo(-7, 4); c.fill()
+    c.fillStyle = '#fff'; c.beginPath(); c.moveTo(13, 0); c.quadraticCurveTo(3, -9, -8, -7); c.lineTo(-5, 0); c.lineTo(-8, 7); c.quadraticCurveTo(3, 9, 13, 0); c.fill()
+    c.fillStyle = '#4a3fbf'; c.beginPath(); c.arc(3, 0, 2.6, 0, 7); c.fill()
+    c.restore()
+  }
+  c.textAlign = 'center'; c.font = '700 20px ui-rounded, system-ui'
+  for (const s of sparks) {
+    c.globalAlpha = Math.min(1, s.life * 1.5); c.fillStyle = s.colour ?? '#fff'
+    if (s.text) c.fillText(s.text, s.x, s.y); else { c.beginPath(); c.arc(s.x, s.y, 2.6 * s.life + .5, 0, 7); c.fill() }
+  }
+  c.globalAlpha = 1
+}
+
+let sharp = navigator.maxTouchPoints > 0 ? 1 : 2, slow = 0, last
+function resize() {
+  width = innerWidth; height = innerHeight; scale = Math.min(width / 480, height / 640)
+  density = Math.min(devicePixelRatio, sharp)
+  canvas.width = Math.round(width * density); canvas.height = Math.round(height * density)
+}
+function frame(now) {
+  const dt = Math.min(.05, (now - (last ?? now)) / 1000)
+  last = now
+  // Fewer pixels where the device cannot keep up.
+  slow = dt > .034 ? slow + 1 : Math.max(0, slow - .2)
+  if (slow > 30 && sharp > .6) { sharp = Math.max(.6, Math.min(sharp, density) - .3); slow = 0; resize() }
+  // In small steps, so a slow frame never carries the ship through a planet.
+  for (let left = dt; left > 0; left -= 1 / 120) step(Math.min(left, 1 / 120))
+  draw()
+  requestAnimationFrame(frame)
+}
+addEventListener('resize', resize)
+addEventListener('pointerdown', press)
+addEventListener('keydown', event => {
+  if (event.repeat || event.metaKey || event.ctrlKey) return
+  if (event.key === ' ' || event.key === 'Enter') { event.preventDefault(); press() }
+  if (event.key === 'Escape') state === 'paused' ? resume() : pause()
+})
+addEventListener('blur', pause)
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause() })
+window.noodle?.storage.get('best').then(kept => { if (kept > best) best = kept })
+reset(); resize(); requestAnimationFrame(frame)
+</script>
+</html>

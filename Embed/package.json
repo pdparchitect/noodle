@@ -6,7 +6,7 @@
   "scripts": {
     "deploy": "wrangler deploy",
     "check": "tsc --noEmit",
-    "test": "node --test test/index.test.mjs"
+    "test": "node --test test/index.test.mjs test/get.test.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "4.20260605.1",

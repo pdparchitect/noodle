@@ -51,3 +51,6 @@ Server/noodled.service text eol=lf
 
 # Unified diffs need LF on Windows and a leading space on empty context lines.
 scripts/msquic-pq.patch text eol=lf whitespace=-blank-at-eol
+
+# Noodlets installed straight from GitHub, which serves only the pointer of a file kept in LFS
+Applet/Examples/**/*.png -filter -diff -merge -text
