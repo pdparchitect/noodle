@@ -831,7 +831,7 @@ import SurfaceWire
         return RemoteComputer(id: computer.id, name: computer.name, description: computer.description, kind: computer.displayType,
                               state: state(of: computer),
                               symbol: appearance?.iconSymbol ?? computer.displaySymbol, colour: appearance?.iconColour ?? 0,
-                              icon: (icon?.count ?? 0) <= 65_536 ? icon : nil, hasWebDisplay: computer.hasDesktop,
+                              icon: (icon?.count ?? 0) <= 65_536 ? icon : nil, hasWebDisplay: computer.hasScreen,
                               owner: computer.hubOwner.map { ComputerOwner(id: $0.id, name: $0.name) })
     }
 }

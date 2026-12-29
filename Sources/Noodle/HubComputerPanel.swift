@@ -74,6 +74,9 @@ struct HubComputerPlace: Hashable {
         }
     }
 
+    /// What the header calls the only thing there is to show; the switch names several.
+    var kindLabel: String { parts.count > 1 ? "" : part.map(title) ?? "" }
+
     func show(_ part: HubComputerPart) {
         guard parts.contains(part) else { return }
         kept.insert(part)

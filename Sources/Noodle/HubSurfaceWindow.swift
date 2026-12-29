@@ -84,8 +84,7 @@ struct HubSurfaceTarget: Hashable {
         withObservationTracking {
             let model = open.model, part = model.part
             open.control.update()
-            (open.panel.contentView as? AnnotationPreviewFrame)?.kindLabel =
-                model.parts.count > 1 ? "" : part.map { $0 == .live ? "Live" : model.title(of: $0) } ?? ""
+            (open.panel.contentView as? AnnotationPreviewFrame)?.kindLabel = model.kindLabel
             // Only the live view is annotated, into the conversation its card is in.
             open.annotations.attach(to: part == .live && model.card != nil ? open.panel : nil)
         } onChange: { [weak self, weak open] in

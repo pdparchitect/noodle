@@ -61,6 +61,8 @@ public struct Computer: Codable, Identifiable, Equatable, Sendable {
     }
     public var hasDesktop: Bool { template?.type == .desktop }
     public var hasDisplay: Bool { hasDesktop || kind == .localMac || kind == .windows }
+    /// It has a screen for someone to watch, whether or not it runs; any other shows a terminal.
+    public var hasScreen: Bool { hasDisplay || kind == .macOS }
     /// Its screen can follow the window's size.
     public var resizesWithWindow: Bool { hasDesktop }
     public var usesVirtualMachine: Bool { kind == .macOS || kind == .linux }

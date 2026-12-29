@@ -695,10 +695,10 @@ extension LocalMacComputer: ComputerRuntime {
 struct LocalMacKindBehavior: ComputerKindBehavior {
     let capabilities = ComputerKindCapabilities(terminalAndFiles: true)
     let deletionStopsComputer = true
-    /// The account always has a desktop. Agents' shells go on while a person watches it, and a client that finds
+    /// Agents' shells go on while a person watches it, and a client that finds
     /// it stopped is sent to the app.
     let clientService: ComputerClientService? = ComputerClientService(
-        agentsWaitWhileWatched: false, desktop: true, stoppedMessage: { _ in "Start this Local Mac in \(ComputerAppIdentity.name)." })
+        agentsWaitWhileWatched: false, stoppedMessage: { _ in "Start this Local Mac in \(ComputerAppIdentity.name)." })
 
     /// Creating a library entry does not install services or change accounts; the first start resumes the
     /// separately approved setup.

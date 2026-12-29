@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Windows and macOS computers are offered with their screen, called Desktop in their panel rather than Live. Bots can share the screen in a conversation, and you can open it from your computers.
+
 ## [0.18.0] - 2026-12-28
 
 ### Added

@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Changed
+
+- The header of a Hub computer’s panel says Desktop, rather than Live, when its screen is all there is to show.
+
 ## [0.115.0] - 2026-12-28
 
 ### Added

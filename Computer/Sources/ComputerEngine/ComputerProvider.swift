@@ -440,7 +440,7 @@ public enum ComputerExternalPeer {
         return RemoteComputer(id: session.id, name: session.computer.name, description: session.computer.description, kind: session.computer.displayType,
             state: session.phase.label, symbol: appearance?.iconSymbol ?? session.computer.displaySymbol,
             colour: appearance?.iconColour ?? 0, icon: (icon?.count ?? 0) <= 65_536 ? icon : nil,
-            hasWebDisplay: session.display != nil || session.computer.kind.behavior.clientService?.desktop == true,
+            hasWebDisplay: session.computer.hasScreen && session.computer.kind.behavior.clientService?.liveView == true,
             owner: session.computer.hubOwner.map { ComputerOwner(id: $0.id, name: $0.name) })
     }
 }

@@ -60,6 +60,8 @@ import XCTest
         XCTAssertEqual(desktop.part, .live)
         XCTAssertEqual(desktop.title(of: .live), "Desktop")
         XCTAssertTrue(HubComputerSwitch(model: self.model(card: card, nil, status: { nil })).isHidden, "One part needs no switch")
+        XCTAssertEqual(self.model(card: card, computer(desktop: true), status: { nil }).kindLabel, "Desktop", "Its header names it instead")
+        XCTAssertEqual(desktop.kindLabel, "", "The switch names it")
     }
 
     /// Bots wait while someone watches, so looking at the files ends the live view; the files and the shell stay as they were.

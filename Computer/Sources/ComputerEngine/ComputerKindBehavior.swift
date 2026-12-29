@@ -52,8 +52,6 @@ struct ComputerClientService {
     var liveView = true
     /// Agents' shells and file transfers wait while a person watches it live.
     var agentsWaitWhileWatched = true
-    /// Clients are offered its desktop even while it is stopped, as a Local Mac's account always has one.
-    var desktop = false
     /// What a client is told while it is not running.
     var stoppedMessage: (UUID) -> String = {
         "Computer is stopped. Start it in \(ComputerAppIdentity.name) or with computer start --computer \($0.uuidString)."

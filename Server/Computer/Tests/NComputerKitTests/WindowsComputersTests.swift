@@ -55,6 +55,7 @@ import XCTest
         let made = try await create(computers)
         XCTAssertEqual(made.name, "Build box")
         XCTAssertEqual(made.description, "Visual Studio")
+        XCTAssertEqual(made.hasWebDisplay, true, "Its screen is what bots share and people watch")
         XCTAssertTrue(made.state.hasPrefix("Installing"), made.state)
         XCTAssertEqual(try computers.library.load().first?.kind, .windows)
 
