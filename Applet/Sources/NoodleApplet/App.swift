@@ -209,6 +209,7 @@ private struct AppletMenu: View {
       spotlight.start()
       Task { [library, runtime] in
         await library.removeOrphanedData { Set(runtime.sessions.values.map(\.package.key)) }
+        await library.removeTestData { Set(runtime.sessions.values.map(\.package.key)) }
       }
       if !CommandLine.arguments.contains("--noodle-background"),
         notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool == true {

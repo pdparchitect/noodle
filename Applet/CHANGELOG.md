@@ -7,6 +7,15 @@
 - A noodlet can show the files it saves in Finder when you click a button in it, so you can copy files in or out. It only shows them, never opens them. Ask your bot to add this to a noodlet.
 - Publishing to GitHub leaves out the files a noodlet’s `.gitignore` names, and any listed under `ignore` in its `noodlet.json`, such as notes or the originals of its artwork. If you published one before, publishing again removes it from the repo.
 
+### Changed
+
+- What a bot’s test runs saved in a noodlet you have never opened is deleted when Applet opens, so it no longer piles up in Settings → Storage. What a noodlet saved any other way stays.
+- Settings → Storage deletes what removed noodlets left behind when you open it, not only when Applet starts.
+
+### Fixed
+
+- Settings no longer calls a noodlet Removed Noodlet when a bot has only tested it. It shows its name and icon, and you can open it.
+
 ## [0.37.0] - 2026-12-29
 
 ### Added

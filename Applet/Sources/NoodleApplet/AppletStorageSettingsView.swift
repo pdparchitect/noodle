@@ -91,7 +91,7 @@ struct NoodletSettingsRow<Accessory: View>: View {
         entry.flatMap(library.icon).map { Image(nsImage: $0) } ?? Image(systemName: "app.dashed")
     }
     @ViewBuilder private func actions(_ entry: LibraryEntry) -> some View {
-        if let openWindow = library.openWindow {
+        if let openWindow = library.openWindow, library.entries.contains(where: { $0.id == entry.id }) {
             Button("Show in Library") {
                 library.showing = entry.id
                 openWindow()
@@ -105,9 +105,10 @@ struct NoodletSettingsRow<Accessory: View>: View {
     entries[key]?.title ?? "Removed \(AppletFormat.title)"
 }
 
-/// The library by key, so a long list looks each noodlet up once instead of scanning per row.
+/// The library by key, so a long list looks each noodlet up once instead of scanning per row,
+/// with those bots have only tested, which the library does not list.
 @MainActor func noodletEntries(_ library: AppletLibrary) -> [String: LibraryEntry] {
-    Dictionary(library.entries.map { ($0.id, $0) }) { first, _ in first }
+    Dictionary(library.entries.map { ($0.id, $0) }) { first, _ in first }.merging(library.unlistedEntries) { listed, _ in listed }
 }
 
 /// Where the noodlet lives, so noodlets with the same title can be told apart.
@@ -129,7 +130,7 @@ struct AppletStorageSettingsView: View {
         runtime.sessions.values.contains { $0.package.key == key && $0.isActive }
     }
     private func size(_ bytes: Int) -> String { ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) }
-    private func measure() { usage.refresh(root: library.root, packages: noodletEntries(library).mapValues(\.package.url)) }
+    private func measure() { usage.refresh(root: library.root, packages: Dictionary(library.entries.map { ($0.id, $0.package.url) }) { first, _ in first }) }
 
     /// All of it, then what it is made of, when that is more than one thing.
     private func detail(_ key: String) -> String {
@@ -188,6 +189,11 @@ struct AppletStorageSettingsView: View {
             }
         }
         .onAppear(perform: measure)
+        .task {
+            await library.readUnlisted()
+            await library.removeOrphanedData { Set(runtime.sessions.values.map(\.package.key)) }
+            measure()
+        }
         .confirmationDialog(
             "Remove Saved Data?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
             titleVisibility: .visible

@@ -81,7 +81,8 @@ private struct AppletPermissionsSettingsView: View {
 
     var body: some View {
         let entries = noodletEntries(library)
-        let rows = AppletPermissions.rows(grants: grants, embeds: entries.mapValues(\.package.manifest.embeddedSites))
+        let embeds = Dictionary(library.entries.map { ($0.id, $0.package.manifest.embeddedSites) }) { first, _ in first }
+        let rows = AppletPermissions.rows(grants: grants, embeds: embeds)
         let keys = rows.keys.sorted { noodletTitle($0, in: entries) < noodletTitle($1, in: entries) }
         SettingsListPanel(empty: "No noodlets have permissions.", isEmpty: keys.isEmpty) {
             ForEach(keys, id: \.self) { key in
@@ -102,6 +103,7 @@ private struct AppletPermissionsSettingsView: View {
             }
         }
         .onAppear { grants = AppletPermissions.grants(defaults: .standard) }
+        .task { await library.readUnlisted() }
     }
 }
 
@@ -159,6 +161,7 @@ private struct AppletSecretsSettingsView: View {
             }
         }
         .onAppear { load() }
+        .task { await library.readUnlisted() }
         .confirmationDialog(
             "Remove Secret?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
             titleVisibility: .visible
