@@ -37,8 +37,4 @@ void nc_bgrx_shrink(const uint8_t *from, int width, int height, int stride, uint
 /// RGB pixels, three bytes each, as BGRX, four bytes each with X set, for `count` pixels.
 void nc_rgb_to_bgrx(const uint8_t *rgb, uint8_t *bgrx, size_t count);
 
-/// Draws a screen of `columns` by `rows` code points, light grey on what is there, into BGRX pixels `width` wide, each
-/// cell 8 by 16 pixels times `scale`, from `margin` pixels in. Code points the font lacks show as their nearest, or ?.
-void nc_terminal_draw(const uint32_t *codes, int columns, int rows, uint8_t *bgrx, int width, int margin, int scale);
-
 #endif

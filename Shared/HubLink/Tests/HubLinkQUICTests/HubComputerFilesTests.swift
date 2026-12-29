@@ -199,8 +199,11 @@ extension HubComputerFilesTests {
         let shell = LinkComputer(id: UUID(), name: "Box", kind: "linux", state: "Running", symbol: "desktopcomputer", hasDesktop: false)
         XCTAssertEqual(HubComputerPart.offered(card: true, kept: nil, status: hub), [.live])
         XCTAssertEqual(HubComputerPart.offered(card: false, kept: shell, status: hub), [.files])
-        XCTAssertEqual(HubComputerPart.offered(card: true, kept: shell, status: hub), [.live, .files])
-        XCTAssertEqual(HubComputerPart.offered(card: true, kept: shell, status: nil), [.live])
+        XCTAssertEqual(HubComputerPart.offered(card: true, kept: shell, status: hub), [.files])
+        XCTAssertEqual(HubComputerPart.offered(card: true, kept: shell, status: nil), [], "Nothing to watch without a screen")
+        var full = hub
+        full.opensComputerTerminals = true
+        XCTAssertEqual(HubComputerPart.offered(card: true, kept: shell, status: full), [.terminal, .files], "The terminal comes first")
     }
 
     func testFileSelectionAndHistorySurviveFailedNavigation() async {

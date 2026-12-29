@@ -19,12 +19,7 @@ import WinUI
     static func action(for computer: LinkComputer, status: LinkStatus?) -> String? {
         let parts = HubComputerPart.offered(card: false, kept: computer, status: status)
         guard let first = parts.first else { return nil }
-        if parts.count > 1 { return "Open" }
-        switch first {
-        case .live: return "Desktop"
-        case .files: return "Files"
-        case .terminal: return "Terminal"
-        }
+        return parts.count > 1 ? "Open" : first.title
     }
 
     static func show(on chats: HubChats, computer: Foundation.UUID, title: String, card: LinkRequest? = nil) {
@@ -32,7 +27,7 @@ import WinUI
         if let viewer = opened[key] {
             if let card {
                 viewer.card = card
-                viewer.show(.live, restart: true)
+                if let part = viewer.offered.first { viewer.show(part, restart: part == .live) }
             } else if viewer.part == .live && viewer.session?.failure != nil {
                 viewer.show(.live, restart: true)
             }
@@ -104,8 +99,8 @@ import WinUI
             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
             <SelectorBar x:Name="Mode" AutomationProperties.Name="Show">
               <SelectorBarItem x:Name="DesktopItem" Text="Desktop"/>
-              <SelectorBarItem x:Name="FilesItem" Text="Files"/>
               <SelectorBarItem x:Name="TerminalItem" Text="Terminal"/>
+              <SelectorBarItem x:Name="FilesItem" Text="Files"/>
             </SelectorBar>
             <TextBlock Grid.Column="1" x:Name="Notice" VerticalAlignment="Center" TextAlignment="Right" TextTrimming="CharacterEllipsis"/>
           </Grid>
@@ -149,19 +144,20 @@ import WinUI
         }
     }
 
+    private var kept: LinkComputer? { chats.computers.first { $0.id == computer } }
+    private var offered: [HubComputerPart] { HubComputerPart.offered(card: card != nil, kept: kept, status: chats.pairing.status) }
+
     private func trackParts() {
-        let (kept, status) = withObservationTracking {
-            (chats.computers.first { $0.id == computer }, chats.pairing.status)
-        } onChange: { [weak self] in
+        let (kept, offered) = withObservationTracking { (self.kept, self.offered) } onChange: { [weak self] in
             Task { @MainActor in self?.trackParts() }
         }
-        let offered = HubComputerPart.offered(card: card != nil, kept: kept, status: status)
-        let live: SelectorBarItem = Xaml.find(root, "DesktopItem")
-        live.text = HubComputerPart.liveTitle(hasDesktop: kept?.hasDesktop)
-        live.visibility = offered.contains(.live) || part == .live ? .visible : .collapsed
+        // A card can open live before its computer is known to have no screen.
+        let hasNoScreen = kept?.hasDesktop == false
+        (Xaml.find(root, "DesktopItem") as SelectorBarItem).visibility =
+            offered.contains(.live) || (part == .live && !hasNoScreen) ? .visible : .collapsed
         (Xaml.find(root, "FilesItem") as SelectorBarItem).visibility = offered.contains(.files) || files != nil ? .visible : .collapsed
         (Xaml.find(root, "TerminalItem") as SelectorBarItem).visibility = offered.contains(.terminal) || terminal != nil ? .visible : .collapsed
-        if part == nil, let first = offered.first { show(first) }
+        if part == nil || (part == .live && hasNoScreen), let first = offered.first { show(first) }
         if card != nil && kept == nil && !askedForComputers {
             askedForComputers = true
             Task { [chats] in try? await chats.loadComputers() }

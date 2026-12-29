@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Removed
+
+- The live picture of a bot’s terminal, for computers without a screen. Open a terminal on the computer instead.
+
 ### Fixed
 
 - Windows and macOS computers are offered with their screen, called Desktop in their panel rather than Live. Bots can share the screen in a conversation, and you can open it from your computers.

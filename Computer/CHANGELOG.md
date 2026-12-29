@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Removed
+
+- The live picture of a bot’s terminal, for computers without a screen. Open a terminal on the computer instead.
+
 ### Fixed
 
 - A Desktop kept for a Noodle Hub is offered with its screen while it is stopped or starting. Its panel was called Live, and it could be missing from the panel opened from your computers.

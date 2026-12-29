@@ -4,7 +4,7 @@
 
 ### Changed
 
-- The live view of a computer without a screen, opened from a bot’s card, is called Bot’s Terminal rather than Live.
+- A computer without a screen opens to a terminal, also from a bot’s card, and Terminal comes before Files. Live, a picture of the bot’s terminal, is gone.
 
 ## [0.69.0] - 2026-12-28
 

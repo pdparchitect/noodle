@@ -388,6 +388,8 @@ public struct ComputerCapabilities: Codable, Equatable, Sendable {
 }
 
 public enum ComputerPresentation {
+    /// Why a live view of a computer without a screen does not open.
+    public static let noScreen = ComputerBridgeError("This computer has no screen to watch.")
     /// Only pass sessions already filtered to the requesting owner and computer.
     public static func terminal(explicit: UUID?, active: [UUID]) throws -> UUID {
         if let explicit { return explicit }

@@ -4,29 +4,6 @@
 import HubLink
 import SwiftUI
 
-/// What a computer's screen shows, one at a time.
-enum ComputerPart: Hashable {
-    case desktop, files, terminal
-
-    /// The parts a computer offers. `computer` is the person's own, nil for one only a card points at, as a shared bot's
-    /// may at someone else's. A card always opens live, whatever the computer has.
-    static func offered(_ computer: LinkComputer?, on status: LinkStatus?, fromCard: Bool) -> [ComputerPart] {
-        var parts: [ComputerPart] = []
-        if fromCard || (computer != nil && computer?.hasDesktop != false && status?.opensComputerSurfaces == true) { parts.append(.desktop) }
-        if computer != nil, status?.browsesComputerFiles == true { parts.append(.files) }
-        if computer != nil, status?.opensComputerTerminals == true { parts.append(.terminal) }
-        return parts
-    }
-
-    func title(hasDesktop: Bool?) -> String {
-        switch self {
-        case .desktop: HubComputerPart.liveTitle(hasDesktop: hasDesktop)
-        case .files: "Files"
-        case .terminal: "Terminal"
-        }
-    }
-}
-
 /// What stays open of a computer while its screen shows another part: the folder with its transfer, and the shell.
 @MainActor @Observable final class OpenComputer {
     let name: String
@@ -72,7 +49,7 @@ struct ComputerScreen: View {
     let card: Card?
     @Environment(\.dismiss) private var dismiss
     @State private var open: OpenComputer
-    @State private var chosen: ComputerPart?
+    @State private var chosen: HubComputerPart?
 
     init(chats: HubChats, id: UUID, name: String, card: Card? = nil) {
         self.chats = chats
@@ -82,18 +59,22 @@ struct ComputerScreen: View {
     }
 
     private var computer: LinkComputer? { chats.computers.first { $0.id == id } }
-    private var parts: [ComputerPart] { ComputerPart.offered(computer, on: chats.pairing.status, fromCard: card != nil) }
-    private var shown: ComputerPart { chosen ?? parts.first ?? .files }
+    private var parts: [HubComputerPart] { HubComputerPart.offered(card: card != nil, kept: computer, status: chats.pairing.status) }
+    private var shown: HubComputerPart {
+        // A card can open live before its computer is known to have no screen.
+        if let chosen, !(chosen == .live && computer?.hasDesktop == false) { return chosen }
+        return parts.first ?? .terminal
+    }
 
     private var partSwitch: ComputerPartSwitch? {
         guard parts.count > 1 else { return nil }
-        return ComputerPartSwitch(parts: parts, hasDesktop: computer?.hasDesktop, shown: Binding(get: { shown }, set: { chosen = $0 }))
+        return ComputerPartSwitch(parts: parts, shown: Binding(get: { shown }, set: { chosen = $0 }))
     }
 
     var body: some View {
         ZStack {
             switch shown {
-            case .desktop:
+            case .live:
                 // Gone while another part shows, which closes its stream: bots wait while someone watches.
                 LiveSurfaceScreen(chats: chats, thread: card?.thread, attachment: card?.attachment, annotating: card?.annotating,
                                   computer: card == nil ? computer : nil, partSwitch: partSwitch)
@@ -125,13 +106,12 @@ struct ComputerScreen: View {
 
 /// The switch between a computer's parts.
 struct ComputerPartSwitch: View {
-    let parts: [ComputerPart]
-    let hasDesktop: Bool?
-    @Binding var shown: ComputerPart
+    let parts: [HubComputerPart]
+    @Binding var shown: HubComputerPart
 
     var body: some View {
         Picker("Show", selection: $shown) {
-            ForEach(parts, id: \.self) { Text($0.title(hasDesktop: hasDesktop)).tag($0) }
+            ForEach(parts, id: \.self) { Text($0.title).tag($0) }
         }
         .pickerStyle(.segmented)
         .fixedSize()

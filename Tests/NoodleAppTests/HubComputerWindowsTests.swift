@@ -25,11 +25,11 @@ import XCTest
         func offered(_ card: Bool, _ kept: LinkComputer?, _ status: LinkStatus?) -> [HubComputerPart] {
             HubComputerPart.offered(card: card, kept: kept, status: status)
         }
-        XCTAssertEqual(offered(false, computer(desktop: true), status()), [.live, .files, .terminal])
-        XCTAssertEqual(offered(false, computer(desktop: false), status()), [.files, .terminal], "Nothing to watch without a screen")
-        XCTAssertEqual(offered(false, computer(desktop: true), status(surfaces: false)), [.files, .terminal])
+        XCTAssertEqual(offered(false, computer(desktop: true), status()), [.live, .terminal, .files])
+        XCTAssertEqual(offered(false, computer(desktop: false), status()), [.terminal, .files], "Nothing to watch without a screen")
+        XCTAssertEqual(offered(false, computer(desktop: true), status(surfaces: false)), [.terminal, .files])
         XCTAssertEqual(offered(false, computer(desktop: true), status(files: false, terminals: false, surfaces: false)), [])
-        XCTAssertEqual(offered(true, computer(desktop: false), status(surfaces: false)), [.live, .files, .terminal], "A card always opens live")
+        XCTAssertEqual(offered(true, computer(desktop: false), status(surfaces: false)), [.terminal, .files], "No picture of a terminal beside a real one")
         XCTAssertEqual(offered(true, computer(desktop: true), status(files: false)), [.live, .terminal])
         XCTAssertEqual(offered(true, nil, status()), [.live], "Someone else's computer, by a shared bot's card")
         XCTAssertEqual(offered(true, nil, nil), [.live])
@@ -43,25 +43,41 @@ import XCTest
     }
 
     func testTheSwitchNamesThePartsAndShowsTheOneChosen() {
-        let model = self.model(card: card, computer(desktop: false), status: { [status = status()] in status })
+        let model = self.model(card: card, computer(desktop: true), status: { [status = status()] in status })
         let control = HubComputerSwitch(model: model)
-        XCTAssertEqual((0..<control.segmentCount).map { control.label(forSegment: $0) }, ["Bot’s Terminal", "Files", "Terminal"])
+        XCTAssertEqual((0..<control.segmentCount).map { control.label(forSegment: $0) }, ["Desktop", "Terminal", "Files"])
         XCTAssertFalse(control.isHidden)
         XCTAssertEqual(control.selectedSegment, 0)
-        control.choose(1)
+        control.choose(2)
         control.update()
         XCTAssertEqual(model.part, .files)
-        XCTAssertEqual(control.selectedSegment, 1)
-        XCTAssertEqual(model.title(of: .live), "Bot’s Terminal")
+        XCTAssertEqual(control.selectedSegment, 2)
 
+        let shell = self.model(card: card, computer(desktop: false), status: { [status = status()] in status })
+        XCTAssertEqual(shell.parts, [.terminal, .files])
+        XCTAssertEqual(shell.part, .terminal, "A bot's card of a computer without a screen opens a terminal")
+        shell.show(.files)
+        shell.show(card)
+        XCTAssertEqual(shell.part, .terminal, "Opening the card again shows it again")
         let listed = self.model(card: nil, computer(desktop: false), status: { [status = status()] in status })
-        XCTAssertEqual(listed.part, .files, "Without a screen the list opens its files")
+        XCTAssertEqual(listed.part, .terminal, "Without a screen the list opens its terminal")
         let desktop = self.model(card: nil, computer(desktop: true), status: { [status = status()] in status })
         XCTAssertEqual(desktop.part, .live)
-        XCTAssertEqual(desktop.title(of: .live), "Desktop")
         XCTAssertTrue(HubComputerSwitch(model: self.model(card: card, nil, status: { nil })).isHidden, "One part needs no switch")
         XCTAssertEqual(self.model(card: card, computer(desktop: true), status: { nil }).kindLabel, "Desktop", "Its header names it instead")
         XCTAssertEqual(desktop.kindLabel, "", "The switch names it")
+        XCTAssertEqual(self.model(card: card, nil, status: { nil }).kindLabel, "Live", "Someone else's, which may have no screen")
+    }
+
+    /// A card can open before this Mac has listed the Hub's computers, which say it has no screen.
+    func testACardOpenedBeforeItsComputerIsKnownTurnsToItsTerminal() {
+        var known: LinkComputer?
+        let model = HubComputerModel(card: card, computer: { known }, status: { [status = status()] in status }, live: { _ in throw LinkError("No screen.") },
+                                     files: { HubComputerFiles(computer: UUID()) { _ in .done } }, shell: { HubComputerTerminal { _, _ in throw LinkError("No shell.") } })
+        XCTAssertEqual(model.part, .live)
+        known = computer(desktop: false)
+        XCTAssertEqual(model.parts, [.terminal, .files])
+        XCTAssertEqual(model.part, .terminal)
     }
 
     /// Bots wait while someone watches, so looking at the files ends the live view; the files and the shell stay as they were.

@@ -8,7 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Changed
 
-- A Hub computer’s live view is called Desktop, or Bot’s Terminal on a computer without a screen, rather than Live. On Windows too.
+- A Hub computer without a screen opens to a terminal, also from a bot’s card, and Terminal comes before Files. Live, a picture of the bot’s terminal, is gone. On Windows too.
 
 ## [0.115.0] - 2026-12-28
 

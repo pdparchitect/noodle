@@ -46,7 +46,7 @@ struct HubComputerPlace: Hashable {
         self.live = live
         makeFiles = files
         makeShell = shell
-        if let first = parts.first { show(first) }
+        if let part { show(part) }
     }
 
     convenience init(_ id: UUID, on mirror: HubMirror, card: HubSurfaceTarget?) {
@@ -59,22 +59,21 @@ struct HubComputerPlace: Hashable {
     }
 
     var parts: [HubComputerPart] {
-        let offered = HubComputerPart.offered(card: card != nil, kept: computer(), status: status())
-        return HubComputerPart.allCases.filter { offered.contains($0) || kept.contains($0) }
+        let known = computer(), offered = HubComputerPart.offered(card: card != nil, kept: known, status: status())
+        // A card can open live before its computer is known to have no screen.
+        return HubComputerPart.allCases.filter { offered.contains($0) || (kept.contains($0) && !($0 == .live && known?.hasDesktop == false)) }
     }
 
-    var part: HubComputerPart? { chosen ?? parts.first }
-
-    func title(of part: HubComputerPart) -> String {
-        switch part {
-        case .live: HubComputerPart.liveTitle(hasDesktop: computer()?.hasDesktop)
-        case .files: "Files"
-        case .terminal: "Terminal"
-        }
+    var part: HubComputerPart? {
+        let parts = parts
+        return chosen.flatMap { parts.contains($0) ? $0 : nil } ?? parts.first
     }
 
     /// What the header calls the only thing there is to show; the switch names several.
-    var kindLabel: String { parts.count > 1 ? "" : part.map(title) ?? "" }
+    var kindLabel: String {
+        guard parts.count < 2, let part else { return "" }
+        return part == .live && computer() == nil ? "Live" : part.title
+    }
 
     func show(_ part: HubComputerPart) {
         guard parts.contains(part) else { return }
@@ -82,10 +81,10 @@ struct HubComputerPlace: Hashable {
         chosen = part
     }
 
-    /// Shows the live view of a card for this computer, in place of the one it showed.
+    /// Shows what a card for this computer opens, in place of what it showed.
     func show(_ card: HubSurfaceTarget) {
         self.card = card
-        show(.live)
+        if let first = parts.first { show(first) }
     }
 
     func openLive() async throws -> HubLiveStream { try await live(card) }
@@ -128,7 +127,7 @@ struct HubComputerView: View {
     }
 }
 
-/// Desktop | Files | Terminal, in a computer's header, when there is more than one to show.
+/// Desktop | Terminal | Files, in a computer's header, when there is more than one to show.
 final class HubComputerSwitch: PreviewHeaderSwitch {
     private let model: HubComputerModel
 
@@ -142,7 +141,7 @@ final class HubComputerSwitch: PreviewHeaderSwitch {
 
     func update() {
         let parts = model.parts
-        setLabels(parts.map { model.title(of: $0) })
+        setLabels(parts.map { $0.title })
         selectedSegment = model.part.flatMap { parts.firstIndex(of: $0) } ?? -1
         isHidden = parts.count < 2
     }
