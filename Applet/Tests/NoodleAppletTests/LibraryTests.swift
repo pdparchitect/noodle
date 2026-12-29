@@ -5,6 +5,7 @@ import AppletBridge
 import AppletCore
 import Combine
 import NoodleSettingsUI
+import NoodletRuntime
 import SwiftUI
 import XCTest
 
