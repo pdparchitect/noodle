@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.36.1] - 2026-12-29
+
 ### Changed
 
 - A published noodlet’s install page is now at get.usenoodle.app/github/OWNER/REPO. Links without github/ no longer work: publish the noodlet’s changes again to renew its Install button, and change the website link in its repo’s settings on GitHub.
