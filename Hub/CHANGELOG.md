@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Turning off Run on Hub, for everyone or for a plan, also closes the noodlets people are watching on this Mac. They stayed open until each person closed them.
+
 ## [0.75.0] - 2026-12-29
 
 ### Added
