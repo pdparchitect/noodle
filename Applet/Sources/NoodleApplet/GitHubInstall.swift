@@ -42,13 +42,23 @@ struct GitHubNoodlet: Equatable, Sendable {
           items.allSatisfy({ ["repo", "folder"].contains($0.name) }),
           let repo = items.first(where: { $0.name == "repo" })?.value
     else { return nil }
+    self.init(repo: repo, folder: items.first { $0.name == "folder" }?.value)
+  }
+
+  /// The one a noodlet's manifest says it came from or is published to.
+  init?(_ source: NoodletSource) {
+    let site = "https://github.com/"
+    guard source.repository.hasPrefix(site) else { return nil }
+    self.init(repo: String(source.repository.dropFirst(site.count)), folder: source.folder)
+  }
+
+  private init?(repo: String, folder: String?) {
     let names = repo.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
     // GitHub's own rules for the names of accounts and repos.
     guard names.count == 2,
           names[0].range(of: "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$", options: .regularExpression) != nil,
           names[1].range(of: "^[A-Za-z0-9._-]{1,100}$", options: .regularExpression) != nil, ![".", ".."].contains(names[1])
     else { return nil }
-    let folder = items.first { $0.name == "folder" }?.value
     if let folder { guard (try? NoodletPath.validate(folder)) != nil else { return nil } }
     self.init(owner: names[0], repository: names[1], folder: folder)
   }
@@ -117,19 +127,26 @@ struct GitHubNoodlet: Equatable, Sendable {
         if let file = left.popFirst() { group.addTask { try await save(file) } }
       }
     }
-    try record(head.sha, in: url)
+    try record(head.sha, content: (try? NoodletPackage(url: url)).flatMap { try? PublishedFile.digest(PublishedFile.all(in: $0)) }, in: url)
     return Download(package: try NoodletPackage(url: url), commit: head.sha,
                     date: head.commit.committer?.date.flatMap { try? Date($0, strategy: .iso8601) })
   }
 
-  /// Notes in the manifest where the copy came from, for its bot to compare with later. Nothing acts on it.
-  private func record(_ commit: String, in package: URL) throws {
+  /// The page others install it from.
+  var installPage: URL {
+    let page = URL(string: "https://get.usenoodle.app/\(owner)/\(repository)")!
+    return folder.map { page.appendingPathComponent($0) } ?? page
+  }
+
+  /// Notes in the manifest which version the copy matches, for its bot or Applet to compare with later.
+  func record(_ commit: String, content: String?, in package: URL) throws {
     let file = package.appendingPathComponent(AppletFormat.manifest)
     guard var manifest = try? JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any] else {
       throw AppletError("\(AppletFormat.manifest) in \(name) can’t be read.")
     }
     var source = ["repository": "https://github.com/\(owner)/\(repository)", "commit": commit]
     source["folder"] = folder
+    source["content"] = content
     manifest["source"] = source
     try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]).write(to: file)
   }

@@ -4,7 +4,8 @@
 
 ### Added
 
-- Connect your GitHub account in Settings > Publishing, ready for publishing noodlets to it. Noodle’s GitHub app can use only the repos you choose and the ones it creates, and your bots never see the sign-in.
+- Publish a noodlet to GitHub: right-click it and choose Publish to GitHub. Applet creates a public repo for it, with a README and an Install button to share, after showing you every file that will go public and warning about anything that looks like a password or key. Publish Changes sends what is new later, and Changed in the sidebar lists the noodlets that have some. Nothing is published until you choose Publish.
+- Connect your GitHub account in Settings > Publishing. Noodle’s GitHub app can use only the repos you choose and the ones it creates, and your bots never see the sign-in.
 - Noodlets can be installed from a public GitHub repo, or from a folder in one, with a link. Applet shows what the noodlet is, where it comes from and what it can use, and adds it only when you choose Install. It is a copy of your own, with its own data, and never updates by itself.
 
 ## [0.35.0] - 2026-12-28

@@ -1,0 +1,537 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+import AppKit
+import AppletBridge
+import AppletCore
+import CryptoKit
+import Foundation
+import NoodleSettingsUI
+import NoodletRuntime
+import SwiftUI
+
+/// One of a noodlet's files as it would be published.
+struct PublishedFile: Sendable {
+  let name: String
+  let size: Int
+  /// Git's own name for the content, which says whether GitHub has the same.
+  let sha: String
+  /// The first line that looks like a password or key.
+  let keyLine: Int?
+
+  static let maximumSize = 50 * 1_048_576
+
+  init(name: String, data: Data) {
+    self.name = name
+    size = data.count
+    sha = Insecure.SHA1.hash(data: Data("blob \(data.count)\0".utf8) + data).map { String(format: "%02x", $0) }.joined()
+    keyLine = Self.keyLine(in: data)
+  }
+
+  /// Every file of `package`, each read alone. Hidden files are not part of it, as in any package.
+  static func all(in package: NoodletPackage) throws -> [PublishedFile] {
+    let names = try package.names()
+    guard names.count <= GitHubNoodlet.maximumFiles else {
+      throw AppletError("This \(AppletFormat.noun) has more than \(GitHubNoodlet.maximumFiles) files, the most that can be installed.")
+    }
+    var files: [PublishedFile] = []
+    for name in names {
+      try Task.checkCancellation()
+      let size = try package.url.appendingPathComponent(name).resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+      guard size <= maximumSize else { throw AppletError("\(name) is larger than \(maximumSize / 1_048_576) MB, the most a file can be.") }
+      files.append(PublishedFile(name: name, data: try content(of: name, in: package)))
+    }
+    guard files.reduce(0, { $0 + $1.size }) <= GitHubNoodlet.maximumSize else {
+      throw AppletError("This \(AppletFormat.noun) is larger than \(GitHubNoodlet.maximumSize / 1_048_576) MB, the most that can be installed.")
+    }
+    return files
+  }
+
+  /// One digest of all of them.
+  static func digest(_ files: [PublishedFile]) -> String {
+    NoodletPackage.digest(Data(files.map { "\($0.sha) \($0.name)\n" }.joined().utf8))
+  }
+
+  /// A file as published: the manifest without its note of where this copy is published, which is only about this copy.
+  static func content(of name: String, in package: NoodletPackage) throws -> Data {
+    let data = try Data(contentsOf: NoodletPath.child(name, in: package.url))
+    guard name == AppletFormat.manifestName(in: package.url),
+          var manifest = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return data }
+    manifest["source"] = nil
+    return try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+  }
+
+  private static let keys = try! NSRegularExpression(pattern: [
+    #"-----BEGIN [A-Z ]*PRIVATE KEY-----"#,
+    #"\b(?:sk|pk|rk)[-_](?:live|test|proj|ant|or)[-_][A-Za-z0-9_-]{16,}"#, #"\bsk-[A-Za-z0-9]{32,}"#,
+    #"\bgh[opsur]_[A-Za-z0-9]{30,}"#, #"\bgithub_pat_[A-Za-z0-9_]{30,}"#, #"\bglpat-[A-Za-z0-9_-]{16,}"#,
+    #"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"#, #"\bAIza[0-9A-Za-z_-]{35}"#, #"\bxox[abprs]-[A-Za-z0-9-]{10,}"#,
+    #"(?i)(?:api[_-]?key|secret|token|passw(?:or)?d)["']?\s*[:=]\s*["'`][^"'`\s]{12,}["'`]"#,
+  ].joined(separator: "|"))
+
+  static func keyLine(in data: Data) -> Int? {
+    guard let text = String(data: data, encoding: .utf8),
+          let found = keys.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)).flatMap({ Range($0.range, in: text) })
+    else { return nil }
+    return text[..<found.lowerBound].reduce(1) { $1.isNewline ? $0 + 1 : $0 }
+  }
+}
+
+/// Publishes a noodlet to a GitHub repo of the person's, once they have seen every file that goes. Each time is one
+/// commit on top of what the repo has, so nothing there is lost.
+@MainActor final class NoodletPublisher: ObservableObject {
+  struct Change: Identifiable, Equatable {
+    enum Kind: String { case added = "New", changed = "Changed", removed = "Removed" }
+    let file: String
+    let kind: Kind
+    let size: Int
+    let keyLine: Int?
+    var id: String { file }
+  }
+  /// What the person is shown before anything goes.
+  struct Review {
+    /// Where it is published already; nil the first time.
+    let target: GitHubNoodlet?
+    let head: String?
+    let files: [PublishedFile]
+    let changes: [Change]
+    /// The repo has moved on since this copy last matched it.
+    let movedOn: Bool
+    /// Someone else's it was installed from.
+    let original: GitHubNoodlet?
+    /// Its window as the library shows it, for a noodlet without a picture of its own.
+    let picture: Data?
+  }
+  enum State { case checking, ready(Review), publishing(Double), published(GitHubNoodlet), failed(String) }
+  private struct Head { let branch: String, commit: String, tree: String, files: [String: String] }
+
+  /// What is being published; nil when nothing is.
+  @Published private(set) var entry: LibraryEntry?
+  @Published private(set) var state = State.checking
+  /// Why the last try failed, with the review still there to change.
+  @Published private(set) var problem: String?
+  /// The published noodlets whose files have changed since, by their library keys.
+  @Published private(set) var changed: Set<String> = []
+  private var looked: [String: (files: [String], changed: Bool)] = [:]
+  let github: GitHubAccount
+  private(set) var work: Task<Void, Never>?
+  private let library: AppletLibrary
+  private let pause: GitHubAccount.Pause
+
+  init(library: AppletLibrary, github: GitHubAccount, pause: @escaping GitHubAccount.Pause = { try await Task.sleep(for: .seconds($0)) }) {
+    self.library = library
+    self.github = github
+    self.pause = pause
+  }
+
+  func items(for entry: LibraryEntry) -> NoodletPublishItems {
+    guard let target = own(entry.package) else {
+      return NoodletPublishItems(title: "Publish to GitHub…", publish: { self.ask(entry) })
+    }
+    return NoodletPublishItems(title: "Publish Changes…", publish: { self.ask(entry) }, installPage: target.installPage, page: target.page())
+  }
+
+  /// Looks for published noodlets with changes to publish. It asks GitHub nothing, and reads only what was touched
+  /// since it last looked.
+  func findChanges() async {
+    var found: [String: (files: [String], changed: Bool)] = [:]
+    for entry in library.entries where own(entry.package) != nil && !library.hub.contains(entry.id) {
+      let url = entry.package.url, known = looked[entry.id]
+      found[entry.id] = await Task.detached {
+        guard let package = try? NoodletPackage(url: url), let names = try? package.names() else { return known }
+        let files = names.map { name in
+          let values = try? url.appendingPathComponent(name).resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+          return "\(name) \(values?.fileSize ?? 0) \(values?.contentModificationDate?.timeIntervalSince1970 ?? 0)"
+        }
+        if let known, known.files == files { return known }
+        guard let content = package.manifest.source?.content, let now = try? PublishedFile.all(in: package) else { return (files, false) }
+        return (files, PublishedFile.digest(now) != content)
+      }.value
+    }
+    looked = found
+    let changed = Set(found.filter(\.value.changed).keys)
+    if self.changed != changed { self.changed = changed }
+  }
+
+  func ask(_ entry: LibraryEntry) {
+    close()
+    self.entry = entry
+    if github.login == nil { github.connect() } else { check() }
+  }
+
+  func close() {
+    work?.cancel()
+    work = nil
+    entry = nil
+    problem = nil
+    if github.login == nil { github.cancel() }
+  }
+
+  /// Compares the noodlet with what GitHub has, sending nothing.
+  func check() {
+    guard let entry else { return }
+    work?.cancel()
+    problem = nil
+    state = .checking
+    work = Task {
+      do {
+        let review = try await review(entry)
+        if !Task.isCancelled { state = .ready(review) }
+      } catch { if !Task.isCancelled { state = .failed(error.localizedDescription) } }
+    }
+  }
+
+  /// `name` is for a new repo, and `note` says what is new in one that is there.
+  func publish(name: String, note: String, picture: Bool) {
+    guard let entry, case .ready(let review) = state else { return }
+    problem = nil
+    state = .publishing(0)
+    work = Task {
+      do {
+        let target = try await publish(entry.package, review, name: name, note: note, picture: picture)
+        if !Task.isCancelled { state = .published(target) }
+      } catch {
+        guard !Task.isCancelled else { return }
+        problem = error.localizedDescription
+        library.scan()
+        await findChanges()
+        // A repo may have been made before it failed; the next try goes on with that one.
+        if let made = try? await self.review(entry), !Task.isCancelled { state = .ready(made) } else if !Task.isCancelled { state = .ready(review) }
+      }
+    }
+  }
+
+  /// The person's own repo a noodlet is published to.
+  private func own(_ package: NoodletPackage) -> GitHubNoodlet? {
+    package.manifest.source.flatMap(GitHubNoodlet.init).flatMap { $0.owner.caseInsensitiveCompare(github.login ?? "") == .orderedSame ? $0 : nil }
+  }
+
+  private func review(_ entry: LibraryEntry) async throws -> Review {
+    // Read again: its bot may have changed it since the library looked.
+    let package = try NoodletPackage(url: entry.package.url)
+    let files = try await Task.detached { try PublishedFile.all(in: package) }.value
+    guard let target = own(package), let source = package.manifest.source, let head = try await head(of: target) else {
+      let picture = files.contains { $0.name == "preview.png" } ? nil : try? Data(contentsOf: library.thumbnail(of: entry))
+      let original = own(package) == nil ? package.manifest.source.flatMap(GitHubNoodlet.init) : nil
+      return Review(target: nil, head: nil, files: files, changes: Self.changes(files, [:]), movedOn: false, original: original, picture: picture)
+    }
+    let changes = Self.changes(files, head.files), digest = PublishedFile.digest(files)
+    if changes.isEmpty, head.commit != source.commit || digest != source.content {
+      // It matches after all, as when the same change was made on another Mac.
+      try target.record(head.commit, content: digest, in: package.url)
+      await findChanges()
+    }
+    let picture = Self.isNew(head.files) && !files.contains { $0.name == "preview.png" } ? try? Data(contentsOf: library.thumbnail(of: entry)) : nil
+    return Review(target: target, head: head.commit, files: files, changes: changes,
+                  movedOn: head.commit != source.commit, original: nil, picture: picture)
+  }
+
+  /// A repo Applet has made but not yet filled holds only the README GitHub starts it with.
+  private static func isNew(_ there: [String: String]) -> Bool { Set(there.keys) == ["README.md"] }
+
+  private static func changes(_ files: [PublishedFile], _ there: [String: String]) -> [Change] {
+    let names = Set(files.map(\.name))
+    // What people keep beside a noodlet's own files stays, as does the picture Applet put there.
+    let kept = ["readme", "license", "licence", "copying", "notice", "changelog", "contributing", "preview.png"]
+    let removed = there.keys.filter { name in !names.contains(name) && !kept.contains { name.lowercased().hasPrefix($0) } }
+    return files.filter { there[$0.name] != $0.sha }
+      .map { Change(file: $0.name, kind: there[$0.name] == nil ? .added : .changed, size: $0.size, keyLine: $0.keyLine) }
+      + removed.sorted().map { Change(file: $0, kind: .removed, size: 0, keyLine: nil) }
+  }
+
+  /// What the repo has now, its files relative to the noodlet's folder; nil when there is no such repo.
+  private func head(of target: GitHubNoodlet) async throws -> Head? {
+    let repo = "/repos/\(target.owner)/\(target.repository)"
+    let (about, status) = try await github.call("GET", repo)
+    if status == 404 { return nil }
+    try Self.accept(status)
+    guard let branch = about["default_branch"] as? String,
+          let place = branch.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { throw Self.unclear }
+    let (ref, found) = try await github.call("GET", repo + "/git/ref/heads/" + place)
+    try Self.accept(found)
+    guard let commit = (ref["object"] as? [String: Any])?["sha"] as? String else { throw Self.unclear }
+    let (details, _) = try await github.call("GET", repo + "/git/commits/" + commit)
+    guard let tree = (details["tree"] as? [String: Any])?["sha"] as? String else { throw Self.unclear }
+    let (listing, listed) = try await github.call("GET", repo + "/git/trees/" + tree + "?recursive=1")
+    try Self.accept(listed)
+    guard let items = listing["tree"] as? [[String: Any]], listing["truncated"] as? Bool != true else {
+      throw AppletError("\(target.name) is too large for Applet to compare with.")
+    }
+    let prefix = target.folder.map { $0 + "/" } ?? ""
+    var files: [String: String] = [:]
+    for item in items where item["type"] as? String == "blob" {
+      guard let path = item["path"] as? String, path.hasPrefix(prefix) else { continue }
+      let name = String(path.dropFirst(prefix.count))
+      if !name.split(separator: "/").contains(where: { $0.hasPrefix(".") }) { files[name] = item["sha"] as? String }
+    }
+    return Head(branch: place, commit: commit, tree: tree, files: files)
+  }
+
+  private func publish(_ package: NoodletPackage, _ review: Review, name: String, note: String, picture: Bool) async throws -> GitHubNoodlet {
+    let title = package.manifest.title
+    let target: GitHubNoodlet, head: Head
+    var files = review.files
+    if let known = review.target {
+      guard let now = try await self.head(of: known), now.commit == review.head else { throw Self.movedOn }
+      (target, head) = (known, now)
+    } else {
+      target = try await create(name, about: package.manifest.summary)
+      var made: Head?
+      // GitHub takes a moment to fill a new repo.
+      for _ in 0..<10 where made == nil {
+        made = try? await self.head(of: target)
+        if made == nil { try await pause(1) }
+      }
+      guard let made else { throw Self.unclear }
+      // From here on a failed try goes on with this repo instead of making another.
+      try target.record(made.commit, content: "", in: package.url)
+      head = made
+      // A README it came with installs this copy, not the one it was made from.
+      if let original = review.original, let index = files.firstIndex(where: { $0.name == "README.md" }) {
+        let data = try PublishedFile.content(of: "README.md", in: package), text = String(decoding: data, as: UTF8.self)
+        let own = text.replacingOccurrences(of: original.installPage.absoluteString + ")", with: target.installPage.absoluteString + ")")
+        if own != text, PublishedFile(name: "README.md", data: data).sha == files[index].sha {
+          try Data(own.utf8).write(to: NoodletPath.child("README.md", in: package.url))
+          files[index] = PublishedFile(name: "README.md", data: Data(own.utf8))
+        }
+      }
+    }
+    let repo = "/repos/\(target.owner)/\(target.repository)", prefix = target.folder.map { $0 + "/" } ?? ""
+    var items: [[String: Any]] = []
+    func add(_ name: String, _ data: Data) async throws {
+      let (blob, status) = try await github.call("POST", repo + "/git/blobs", ["content": data.base64EncodedString(), "encoding": "base64"])
+      try Self.accept(status)
+      guard let sha = blob["sha"] as? String else { throw Self.unclear }
+      items.append(["path": prefix + name, "mode": "100644", "type": "blob", "sha": sha])
+    }
+    let changes = Self.changes(files, head.files), reviewed = Dictionary(uniqueKeysWithValues: files.map { ($0.name, $0.sha) })
+    for (index, change) in changes.enumerated() {
+      try Task.checkCancellation()
+      if change.kind == .removed {
+        items.append(["path": prefix + change.file, "mode": "100644", "type": "blob", "sha": NSNull()])
+      } else {
+        let data = try PublishedFile.content(of: change.file, in: package)
+        // Its bot may be at work: only what the person saw may go.
+        guard PublishedFile(name: change.file, data: data).sha == reviewed[change.file] else {
+          throw AppletError("\(change.file) changed while you were looking. Check the files again, then publish.")
+        }
+        try await add(change.file, data)
+      }
+      state = .publishing(Double(index + 1) / Double(changes.count + 1))
+    }
+    if Self.isNew(head.files) {
+      let image = picture ? review.picture : nil
+      if let image { try await add("preview.png", image) }
+      if reviewed["README.md"] == nil {
+        try await add("README.md", Data(Self.readme(package.manifest, target, original: review.original,
+                                                    picture: image != nil || reviewed["preview.png"] != nil).utf8))
+      }
+    }
+    guard !items.isEmpty else { return target }
+    let (tree, made) = try await github.call("POST", repo + "/git/trees", ["base_tree": head.tree, "tree": items])
+    try Self.accept(made)
+    let note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+    let message = Self.isNew(head.files) ? "Publish \(title)" : note.isEmpty ? "Update \(title)" : note
+    let (commit, committed) = try await github.call("POST", repo + "/git/commits",
+                                                    ["message": message, "tree": tree["sha"] ?? "", "parents": [head.commit]])
+    try Self.accept(committed)
+    guard let sha = commit["sha"] as? String else { throw Self.unclear }
+    try Task.checkCancellation()
+    // Never forced: GitHub refuses it when the branch has moved since.
+    let (_, moved) = try await github.call("PATCH", repo + "/git/refs/heads/" + head.branch, ["sha": sha, "force": false])
+    guard moved != 422 else { throw Self.movedOn }
+    try Self.accept(moved)
+    try target.record(sha, content: PublishedFile.digest(files), in: package.url)
+    library.scan()
+    await findChanges()
+    return target
+  }
+
+  private func create(_ name: String, about: String?) async throws -> GitHubNoodlet {
+    guard name.range(of: "^[A-Za-z0-9._-]{1,100}$", options: .regularExpression) != nil, ![".", ".."].contains(name) else {
+      throw AppletError("A repo’s name can have letters, numbers, dots, dashes and underscores.")
+    }
+    let (made, status) = try await github.call("POST", "/user/repos", [
+      "name": name, "description": String((about ?? "").filter { !$0.isNewline }.prefix(350)), "private": false, "auto_init": true,
+    ])
+    guard status != 422 else { throw AppletError("You already have a repo named \(name). Choose another name.") }
+    try Self.accept(status)
+    guard let full = made["full_name"] as? String,
+          let target = GitHubNoodlet(NoodletSource(repository: "https://github.com/" + full, commit: "")) else { throw Self.unclear }
+    return target
+  }
+
+  static func suggestedName(_ title: String) -> String {
+    let plain = title.applyingTransform(.toLatin, reverse: false)?.folding(options: .diacriticInsensitive, locale: nil) ?? title
+    let words = plain.lowercased().split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }
+    return words.isEmpty ? AppletFormat.noun : String(words.joined(separator: "-").prefix(60))
+  }
+
+  static func readme(_ manifest: NoodletManifest, _ target: GitHubNoodlet, original: GitHubNoodlet?, picture: Bool) -> String {
+    // Its own words, shown as they are.
+    func plain(_ text: String) -> String {
+      text.map { $0.isNewline ? " " : "\\`*_[]<>#|&!".contains($0) ? "\\\($0)" : String($0) }.joined()
+    }
+    var parts = ["# " + plain(manifest.title)]
+    if let summary = manifest.summary, !summary.isEmpty { parts.append(plain(summary)) }
+    if picture { parts.append("![](preview.png)") }
+    parts.append("[![Install in Noodle Applet](https://get.usenoodle.app/button.svg)](\(target.installPage.absoluteString))")
+    parts.append("Runs in [Noodle Applet](https://usenoodle.app), for Mac.")
+    if let original { parts.append("Based on [\(original.name)](\(original.page().absoluteString)).") }
+    return parts.joined(separator: "\n\n") + "\n"
+  }
+
+  private static let unclear = AppletError("GitHub couldn’t answer. Try again later.")
+  private static let movedOn = AppletError("The repo changed on GitHub while you were looking. Check the files again, then publish.")
+  private static func accept(_ status: Int) throws {
+    switch status {
+    case 200..<300: return
+    case 403, 404: throw AppletError("GitHub doesn’t let Applet change this repo. Allow it in Noodle Applet’s settings on GitHub.")
+    case 429: throw AppletError("GitHub is limiting how much this Mac can ask for. Try again later.")
+    default: throw unclear
+    }
+  }
+}
+
+/// Asks before publishing: where it goes, and every file that becomes public.
+struct NoodletPublishSheet: View {
+  @ObservedObject var publisher: NoodletPublisher
+  @ObservedObject var github: GitHubAccount
+  let entry: LibraryEntry
+  @State private var name = ""
+  @State private var note = ""
+  @State private var picture = true
+  @State private var filesHeight: CGFloat = 34
+
+  var body: some View {
+    if github.login == nil {
+      GitHubConnectSheet(github: github)
+        .onChange(of: github.step) { if github.step == nil && github.login == nil { publisher.close() } }
+        .onDisappear { if github.login != nil { publisher.check() } }
+    } else {
+      VStack(alignment: .leading, spacing: 16) {
+        content
+      }
+      .padding(20)
+      .frame(width: 440)
+      .noodleSheetSizing()
+      .interactiveDismissDisabled(publishing)
+      .onAppear { name = NoodletPublisher.suggestedName(entry.title) }
+    }
+  }
+
+  private var publishing: Bool { if case .publishing = publisher.state { true } else { false } }
+
+  @ViewBuilder private var content: some View {
+    switch publisher.state {
+    case .checking:
+      heading("Publish “\(entry.title)”", "Checking its files…")
+      buttons { }
+    case .failed(let problem):
+      heading("Couldn’t Publish “\(entry.title)”", problem)
+      buttons { Button("Try Again") { publisher.check() }.keyboardShortcut(.defaultAction) }
+    case .publishing(let done):
+      heading("Publishing “\(entry.title)”", "Sending it to GitHub…")
+      ProgressView(value: done)
+    case .published(let target):
+      heading("“\(entry.title)” Is Published", target.page().absoluteString.replacingOccurrences(of: "https://", with: ""))
+      HStack {
+        Button("Show on GitHub") { NSWorkspace.shared.open(target.page()) }
+        Spacer()
+        Button("Copy Install Link") {
+          NSPasteboard.general.clearContents()
+          NSPasteboard.general.setString(target.installPage.absoluteString, forType: .string)
+        }
+        Button("Done") { publisher.close() }.keyboardShortcut(.defaultAction)
+      }
+    case .ready(let review):
+      ready(review)
+    }
+  }
+
+  @ViewBuilder private func ready(_ review: NoodletPublisher.Review) -> some View {
+    let keys = review.changes.filter { $0.keyLine != nil }
+    if let target = review.target {
+      heading("Publish Changes to “\(entry.title)”?", target.page().absoluteString.replacingOccurrences(of: "https://", with: ""))
+    } else {
+      heading("Publish “\(entry.title)” to GitHub?", "Anyone will be able to see and install it.")
+      box {
+        row("Account") { Text(github.login ?? "") }
+        Divider().padding(.leading, 12)
+        row("Repo Name") { TextField("Repo Name", text: $name).labelsHidden().multilineTextAlignment(.trailing).textFieldStyle(.plain) }
+      }
+    }
+    if let data = review.picture, let image = NSImage(data: data) {
+      HStack(spacing: 12) {
+        Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).frame(width: 96, height: 60)
+          .clipShape(RoundedRectangle(cornerRadius: 6)).opacity(picture ? 1 : 0.35)
+        Toggle("Include this picture of its window", isOn: $picture)
+      }
+    }
+    if review.changes.isEmpty {
+      Text("Everything is already on GitHub.").foregroundStyle(.secondary)
+    } else {
+      ScrollView {
+        VStack(spacing: 0) {
+          ForEach(review.changes) { change in
+            row(change.file) {
+              if let line = change.keyLine {
+                Text("Line \(line) looks like a key").foregroundStyle(.orange)
+              } else {
+                Text(review.target == nil ? ByteCountFormatter.string(fromByteCount: Int64(change.size), countStyle: .file) : change.kind.rawValue)
+              }
+            }
+            if change.id != review.changes.last?.id { Divider().padding(.leading, 12) }
+          }
+        }.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { filesHeight = $0 }
+      }
+      .frame(height: min(204, filesHeight))
+      .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
+      if review.target != nil {
+        TextField("What’s New", text: $note, prompt: Text("What’s new"))
+      }
+    }
+    if review.movedOn, !review.changes.isEmpty {
+      warning("The repo changed on GitHub since you last published. This replaces those files with yours; its history keeps the old ones.")
+    }
+    if !keys.isEmpty { warning("Anyone could copy a password or key once it’s published.") }
+    if let original = review.original { warning("This came from \(original.name). Check that its licence lets you share it.") }
+    if let problem = publisher.problem { Text(problem).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
+    buttons {
+      if !review.changes.isEmpty {
+        Button(keys.isEmpty && !review.movedOn ? "Publish" : "Publish Anyway") { publisher.publish(name: name, note: note, picture: picture) }
+          .buttonStyle(.borderedProminent)
+      }
+    }
+  }
+
+  private func heading(_ title: String, _ detail: String) -> some View {
+    HStack(spacing: 12) {
+      NoodletIcon(entry.package.manifest, package: entry.package.url, size: 40)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(title).font(.headline).lineLimit(2)
+        Text(detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      }
+    }
+  }
+  private func buttons(@ViewBuilder _ action: () -> some View) -> some View {
+    HStack {
+      Spacer()
+      Button("Cancel") { publisher.close() }.keyboardShortcut(.cancelAction)
+      action()
+    }
+  }
+  private func box(@ViewBuilder _ rows: () -> some View) -> some View {
+    VStack(spacing: 0) { rows() }.background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
+  }
+  private func row(_ title: String, @ViewBuilder value: () -> some View) -> some View {
+    HStack(spacing: 16) {
+      Text(title).lineLimit(1).truncationMode(.middle)
+      Spacer(minLength: 0)
+      value().foregroundStyle(.secondary)
+    }.padding(.horizontal, 12).frame(height: 34)
+  }
+  private func warning(_ text: String) -> some View {
+    Label(text, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.callout).fixedSize(horizontal: false, vertical: true)
+  }
+}

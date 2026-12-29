@@ -60,6 +60,16 @@ to the README with your own names. Leave out `/FOLDER` when it is at the top:
 Include a picture named `preview.png` to show on the page and wherever the link is shared. A noodlet can
 have up to 2,000 files and 200 MB. Files kept in Git LFS can't be installed.
 
+## Publish noodlets to GitHub
+
+Connect your account in **Settings → Publishing**, then right-click a noodlet and choose **Publish to
+GitHub…**. Applet shows every file that will go public, warns about anything that looks like a password
+or key, and publishes only when you choose **Publish**. It makes a public repo with a README and an
+Install button to share. What the noodlet has saved, its secrets and its hidden files never go.
+
+After you or your bot change the noodlet, choose **Publish Changes…** to send what is new. **Changed**
+in the sidebar lists every noodlet that has some. Your bots can't publish, and never see your GitHub sign-in.
+
 ## Open noodlets from anywhere
 
 Press **⌘Space** and type a noodlet's name to open it from Spotlight. Right-click Applet

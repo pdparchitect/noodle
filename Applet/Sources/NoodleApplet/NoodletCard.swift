@@ -16,6 +16,8 @@ struct NoodletCard: View {
   var trash: ((LibraryEntry) -> Void)? = nil
   /// Gives the noodlet an app of its own, or takes it away.
   var install: ((LibraryEntry, Bool) -> Void)? = nil
+  /// The items for publishing it, where it can be.
+  var publishing: ((LibraryEntry) -> NoodletPublishItems)? = nil
   /// Only where a list of hidden noodlets can bring one back.
   var hides = true
 
@@ -96,6 +98,18 @@ struct NoodletCard: View {
         let installed = library.installed.contains(entry.id)
         Button(installed ? "Remove from Applications" : "Add to Applications") { install(entry, !installed) }
       }
+      if let publishing {
+        Divider()
+        let items = publishing(entry)
+        Button(items.title) { items.publish() }
+        if let page = items.installPage {
+          Button("Copy Install Link") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(page.absoluteString, forType: .string)
+          }
+        }
+        if let page = items.page { Button("Show on GitHub") { NSWorkspace.shared.open(page) } }
+      }
       Divider()
       if let remove, library.canRemove(entry.package) {
         Button("Remove from Library") { remove(entry) }.disabled(running)
@@ -103,6 +117,14 @@ struct NoodletCard: View {
       if let trash { Button("Move to Trash") { trash(entry) }.disabled(running) }
     }
   }
+}
+
+/// What a card's menu offers for publishing its noodlet; the pages are there once it is published.
+struct NoodletPublishItems {
+  let title: String
+  let publish: () -> Void
+  var installPage: URL?
+  var page: URL?
 }
 
 /// A noodlet's preview image, filling the card's tile. An aspect-fill image is wider than the
