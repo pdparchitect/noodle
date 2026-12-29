@@ -165,7 +165,8 @@ In Settings:
   so the noodlet asks again.
 - **Secrets** lists the names of keys and tokens each noodlet has saved, never
   their values, and removes them. A noodlet can only reach its own secrets.
-- **Storage** shows each noodlet's saved data and removes it.
+- **Storage** shows each noodlet's saved data and removes it. It also sets how much each
+  noodlet may keep of what it downloads from the web, and clears that.
 
 ## Updates
 

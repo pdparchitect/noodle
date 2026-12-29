@@ -152,6 +152,7 @@ struct PublishedFile: Sendable {
   /// Looks for the published noodlets, and which have changes to publish. It asks GitHub nothing, and reads only what was touched
   /// since it last looked.
   func findChanges() async {
+    await github.reading?.value
     var found: [String: (files: [String], changed: Bool)] = [:]
     for entry in library.entries where own(entry.package) != nil && !library.hub.contains(entry.id) {
       let url = entry.package.url, known = looked[entry.id]
@@ -175,6 +176,13 @@ struct PublishedFile: Sendable {
 
   func ask(_ entry: LibraryEntry) {
     close()
+    if let reading = github.reading {
+      work = Task {
+        await reading.value
+        if !Task.isCancelled { ask(entry) }
+      }
+      return
+    }
     self.entry = entry
     if github.login == nil { github.connect() } else { check() }
   }

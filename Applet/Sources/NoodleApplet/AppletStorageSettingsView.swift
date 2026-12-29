@@ -13,7 +13,7 @@ struct SettingsListPanel<Content: View>: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 0) {
+            LazyVStack(spacing: 0) {
                 if isEmpty {
                     Text(empty).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 80)
                 }
@@ -74,27 +74,59 @@ struct AppletStorageSettingsView: View {
     @ObservedObject var runtime: AppletRuntime
     @ObservedObject private var usage = AppletStorageUsage.shared
     @State private var removing: String?
+    @AppStorage(AppletStorage.cacheLimitKey) private var cacheLimit = AppletStorage.defaultCacheLimit
 
     private func running(_ key: String) -> Bool {
         runtime.sessions.values.contains { $0.package.key == key && $0.isActive }
+    }
+    /// What noodlets downloaded and can download again.
+    private var caches: some View {
+        SettingsListPanel(empty: "", isEmpty: false) {
+            SettingsListRow(title: "Cache Limit for Each \(AppletFormat.title)") {
+                Picker("Cache Limit", selection: $cacheLimit) {
+                    ForEach(AppletStorage.cacheLimits, id: \.self) { limit in
+                        Text(limit == 0 ? "Off" : limit < 1024 ? "\(limit) MB" : "\(limit / 1024) GB").tag(limit)
+                    }
+                }
+                .labelsHidden().fixedSize()
+                .help("Applies the next time a \(AppletFormat.noun) opens.")
+            }
+            SettingsListRow(
+                title: "Cached Downloads", detail: ByteCountFormatter.string(fromByteCount: Int64(usage.cached), countStyle: .file), divider: false
+            ) {
+                Button("Clear") {
+                    Task {
+                        await AppletStorage.clearCaches(
+                            root: library.root, keeping: Set(runtime.sessions.values.filter(\.isActive).map(\.package.key)))
+                        usage.refresh(root: library.root)
+                    }
+                }
+                .disabled(usage.cached == 0)
+                .help("Open \(AppletFormat.noun)s keep theirs.")
+            }
+        }
     }
     var body: some View {
         let entries = noodletEntries(library)
         let sizes = usage.sizes ?? [:]
         let keys = sizes.keys.sorted { noodletTitle($0, in: entries) < noodletTitle($1, in: entries) }
-        SettingsListPanel(
-            empty: usage.sizes == nil ? "Calculating…" : "No \(AppletFormat.noun)s have saved data.", isEmpty: keys.isEmpty
-        ) {
-            ForEach(keys, id: \.self) { key in
-                SettingsListRow(
-                    title: noodletTitle(key, in: entries),
-                    detail: ByteCountFormatter.string(fromByteCount: Int64(sizes[key] ?? 0), countStyle: .file),
-                    location: noodletLocation(key, in: entries),
-                    divider: key != keys.last
-                ) {
-                    Button("Remove") { removing = key }
-                        .disabled(running(key))
-                        .help(running(key) ? "Close this \(AppletFormat.noun) before removing its data." : "")
+        // Each panel pads itself; together they are one panel's padding apart.
+        VStack(spacing: -20) {
+            caches
+            SettingsListPanel(
+                empty: usage.sizes == nil ? "Calculating…" : "No \(AppletFormat.noun)s have saved data.", isEmpty: keys.isEmpty
+            ) {
+                ForEach(keys, id: \.self) { key in
+                    SettingsListRow(
+                        title: noodletTitle(key, in: entries),
+                        detail: ByteCountFormatter.string(fromByteCount: Int64(sizes[key] ?? 0), countStyle: .file),
+                        location: noodletLocation(key, in: entries),
+                        divider: key != keys.last
+                    ) {
+                        Button("Remove") { removing = key }
+                            .disabled(running(key))
+                            .help(running(key) ? "Close this \(AppletFormat.noun) before removing its data." : "")
+                    }
                 }
             }
         }

@@ -5,6 +5,7 @@
 ### Changed
 
 - When your Hub or your plan there leaves out computers, Noodle no longer lists them or offers to make one. When it leaves out noodlets, Noodle no longer offers to open them.
+- A noodlet that runs on your iPhone or iPad keeps what it downloads from the web and uses it again, so covers and pages it showed before come up faster.
 
 ## [0.69.1] - 2026-12-29
 

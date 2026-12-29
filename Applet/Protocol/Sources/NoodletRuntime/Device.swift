@@ -133,7 +133,9 @@ import WebKit
             grants.allow(manifest, id: id)
         }
         let page = NoodletPage(root: root, manifest: manifest, store: store, dataStore: dataStore, features: features,
-                               localNetwork: manifest.permissions?.contains("local-network") == true, log: log) { configure($0, manifest) }
+                               localNetwork: manifest.permissions?.contains("local-network") == true,
+                               // Beside the revisions this device keeps, as it outlives each of them.
+                               cache: WebNetwork.cache(at: root.deletingLastPathComponent().appendingPathComponent(".web")), log: log) { configure($0, manifest) }
         page.declaredCapture = .grant
         return (page, NoodletDeviceHost(page))
     }

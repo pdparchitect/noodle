@@ -80,14 +80,16 @@ public typealias NoodletColor = UIColor
     var bluetoothAnswer: (([String: Any]) async throws -> Any)?
 
     /// `configure` adds the app's own scripts ahead of the bridge. `localNetwork` is whether the
-    /// person allowed the noodlet this device and the network it is on, as it declared.
+    /// person allowed the noodlet this device and the network it is on, as it declared, and `cache`
+    /// keeps what its web requests may use again.
     public init(root: URL, manifest: NoodletManifest, store: any NoodletStore, dataStore: WKWebsiteDataStore,
                 frame: CGRect = .zero, features: [String] = [], localNetwork: Bool = false, offline: Bool = false,
-                log: @escaping (String, String) -> Void, configure: (WKWebViewConfiguration) -> Void = { _ in }) {
+                cache: URLCache? = nil, log: @escaping (String, String) -> Void, configure: (WKWebViewConfiguration) -> Void = { _ in }) {
         self.root = root.standardizedFileURL
         served = root.standardizedFileURL.resolvingSymlinksInPath()
         let usesBluetooth = !offline && manifest.permissions?.contains("bluetooth") == true
-        bridge = NoodletBridge(store: store, features: features + (usesBluetooth ? ["bluetooth"] : []), localNetwork: localNetwork, offline: offline, log: log)
+        bridge = NoodletBridge(store: store, features: features + (usesBluetooth ? ["bluetooth"] : []), localNetwork: localNetwork, offline: offline,
+                               cache: cache, log: log)
         package = NoodletPackageScheme(root: served, offline: offline, responses: bridge.responses)
         self.offline = offline
         self.manifest = manifest

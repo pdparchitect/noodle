@@ -54,7 +54,7 @@
     request.signal.addEventListener('abort', abort, {once:true});
     try {
       const reply = await send({operation:'fetch', id, url:request.url, method:request.method,
-        headers:Object.fromEntries(request.headers), body:encoded, redirect:request.redirect});
+        headers:Object.fromEntries(request.headers), body:encoded, redirect:request.redirect, cache:request.cache});
       if (request.signal.aborted) throw new DOMException('Request aborted', 'AbortError');
       const body = (await browserFetch(reply.body)).body;
       const response = new Response(request.method === 'HEAD' || [204,205,304].includes(reply.status) ? null : body,

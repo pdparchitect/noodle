@@ -21,8 +21,9 @@ import XCTest
         github = StandInRepo()
         let keychain = MemorySecrets()
         try keychain.save(["login": "mossy-games", "token": "old", "refresh": "r1", "expires": "0"], account: "github")
-        publisher = NoodletPublisher(library: library, github: GitHubAccount(storage: keychain, send: github.send, pause: { _ in }), pause: { _ in },
-                                    open: { [unowned self] in opened.append($0) })
+        let account = GitHubAccount(storage: keychain, send: github.send, pause: { _ in })
+        await account.reading?.value
+        publisher = NoodletPublisher(library: library, github: account, pause: { _ in }, open: { [unowned self] in opened.append($0) })
         package = try NoodletPackage.install([
             "noodlet.json": Data(#"{"version":1,"title":"Mossy *Path*","runtime":"html","entry":"index.html","summary":"Hop home.","extra":7}"#.utf8),
             "index.html": Data("<p>One".utf8), "art/moss.svg": Data("<svg/>".utf8),

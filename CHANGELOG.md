@@ -9,6 +9,7 @@ All notable changes to Noodle are documented here, following
 ### Changed
 
 - When your Hub or your plan there leaves out computers, Noodle no longer lists that Hub’s computers or offers to make one. When it leaves out noodlets, a Hub bot’s noodlet is no longer offered to open, on this Mac or on the Hub.
+- A noodlet that runs on this Mac keeps what it downloads from the web and uses it again, so covers and pages it showed before come up faster.
 
 ## [0.115.1] - 2026-12-29
 

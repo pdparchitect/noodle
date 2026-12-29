@@ -219,6 +219,15 @@ public enum AppletGuidance {
         methods, headers and binary bodies (16 MiB request, 1 GiB response, eight concurrent,
         10-minute total timeout). Supply API credentials explicitly; browser cookies
         and saved host credentials are not shared. XHR retains normal WebKit behavior.
+        fetch keeps what it downloads in a cache of the noodlet's own, as long as the server
+        says, and follows its standard cache option. Use {cache:"force-cache"} for what never
+        changes, such as covers, artwork and book pages: it is downloaded once and reused even
+        after the server's time is up and offline. Use {cache:"no-store"} for live data. Only
+        a GET without headers other than Accept and Accept-Language is cached. The cache is
+        limited in size, the person or the system can clear it at any time, and very large files
+        and some devices keep nothing, so never rely on it. Do not build a cache in noodle.data
+        or noodle.storage; they are for what must last. Put what the first screen
+        always shows, such as small thumbnails, in the package.
         The privileged main page stays inside its package.
 
         Optional manifest theme, "light" or "dark", fixes the look the page sees through

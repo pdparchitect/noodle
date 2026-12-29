@@ -3,10 +3,34 @@
 
 import AppletCore
 import Foundation
+import NoodletWeb
 import WebKit
 
-/// What each noodlet has saved: its data directory and its WebKit store.
+/// What each noodlet has saved: its data directory and its WebKit store. What its web requests may
+/// use again is kept apart, where macOS clears it when space runs low.
 @MainActor enum AppletStorage {
+  /// How much each noodlet's cache may hold, in megabytes; 0 is off.
+  nonisolated static let cacheLimitKey = "cacheLimit"
+  static let cacheLimits = [0, 64, 256, 1024, 4096]
+  static let defaultCacheLimit = WebNetwork.cacheLimit >> 20
+  nonisolated static func cacheLimit(_ defaults: UserDefaults) -> Int {
+    (defaults.object(forKey: cacheLimitKey) as? Int).map { $0 << 20 } ?? WebNetwork.cacheLimit
+  }
+  /// A library kept elsewhere, as in a test, keeps its caches with it.
+  nonisolated static func caches(of root: URL) -> URL {
+    let files = FileManager.default
+    let support = files.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    guard root.deletingLastPathComponent().path == support.path else { return root.appendingPathComponent("Caches") }
+    return files.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Noodlets")
+  }
+  static func clearCaches(root: URL, keeping inUse: Set<String>) async {
+    let caches = caches(of: root)
+    await Task.detached {
+      for key in (try? FileManager.default.contentsOfDirectory(atPath: caches.path)) ?? [] where !inUse.contains(key) {
+        try? FileManager.default.removeItem(at: caches.appendingPathComponent(key))
+      }
+    }.value
+  }
   /// Bytes saved per noodlet. `stores` are its website data stores and `websiteData` the
   /// folder WebKit keeps them in; only the page's own data counts, not WebKit's bookkeeping.
   nonisolated static func sizes(root: URL, stores: [String: [UUID]] = [:], websiteData: URL? = nil) -> [String: Int] {
@@ -27,7 +51,7 @@ import WebKit
     }
     return sizes
   }
-  nonisolated private static func bytes(in folder: URL, counting: (URL) -> Bool = { _ in true }) -> Int {
+  nonisolated static func bytes(in folder: URL, counting: (URL) -> Bool = { _ in true }) -> Int {
     let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.fileSizeKey])
     var total = 0
     while let file = files?.nextObject() as? URL {
@@ -59,7 +83,8 @@ import WebKit
   static func remove(_ key: String, root: URL, defaults: UserDefaults) async {
     // A large folder takes long to delete, so it goes off the main thread.
     let data = root.appendingPathComponent("Data/\(key)")
-    await Task.detached { try? FileManager.default.removeItem(at: data) }.value
+    let cache = caches(of: root).appendingPathComponent(key)
+    await Task.detached { for folder in [data, cache] { try? FileManager.default.removeItem(at: folder) } }.value
     // WebKit crashes when removing a store is the first thing a process asks of it, as launch
     // does for a noodlet that is gone. A web view with no website data sets WebKit up first.
     let configuration = WKWebViewConfiguration()
@@ -80,6 +105,8 @@ import WebKit
 @MainActor final class AppletStorageUsage: ObservableObject {
   static let shared = AppletStorageUsage()
   @Published private(set) var sizes: [String: Int]?
+  /// What every noodlet's cache holds together.
+  @Published private(set) var cached = 0
   private var generation = 0
 
   /// Measures off the main thread; a large library takes long to walk. Noodlets with nothing
@@ -91,13 +118,16 @@ import WebKit
     let current = generation
     let stores = AppletStorage.stores(defaults: defaults)
     return Task {
-      let sizes = await Task.detached(priority: .utility) {
+      let (sizes, cached) = await Task.detached(priority: .utility) {
         let sizes = AppletStorage.sizes(root: root, stores: stores, websiteData: websiteData)
         // Without WebKit's folder, website data cannot be measured, so its noodlets stay listed.
         let unmeasured = websiteData == nil ? stores.mapValues { _ in 0 } : [:]
-        return sizes.merging(unmeasured) { size, _ in size }.filter { $0.value > 0 || unmeasured[$0.key] != nil }
+        return (sizes.merging(unmeasured) { size, _ in size }.filter { $0.value > 0 || unmeasured[$0.key] != nil },
+                AppletStorage.bytes(in: AppletStorage.caches(of: root)))
       }.value
-      if current == generation { self.sizes = sizes }
+      guard current == generation else { return }
+      self.sizes = sizes
+      self.cached = cached
     }
   }
 }

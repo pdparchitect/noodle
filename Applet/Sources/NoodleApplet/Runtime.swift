@@ -5,6 +5,7 @@ import AppKit
 import AppletBridge
 import AppletCore
 import NoodletRuntime
+import NoodletWeb
 
 @MainActor final class AppletSession {
   let id = UUID(), package: NoodletPackage, owner: String, log: AppletLog, dataRoot: URL
@@ -740,7 +741,11 @@ import NoodletRuntime
         package: package, dataRoot: session.dataRoot, log: session.log,
         size: session.size, storeID: storeID, foreground: session.mode == "foreground",
         rememberFrame: session.mode != "headless" && request.width == nil && request.height == nil,
-        testClock: session.testClock, secrets: library.secrets, offline: embedded
+        testClock: session.testClock, secrets: library.secrets, offline: embedded,
+        // Its test runs' apart from everything else, as their data is.
+        cache: embedded ? nil : WebNetwork.cache(
+          at: AppletStorage.caches(of: library.root).appendingPathComponent("\(package.key)/\(session.dataRoot.lastPathComponent)"),
+          limit: AppletStorage.cacheLimit(defaults))
       )
       runner.failed = { [weak self, weak session] message in
         guard let session else { return }

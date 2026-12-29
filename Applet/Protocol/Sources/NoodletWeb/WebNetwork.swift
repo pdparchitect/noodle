@@ -21,11 +21,43 @@ import NoodletFormat
   public nonisolated static let responseLimit = 1 << 30
   private var requests: [String: Task<[String: Any], Error>] = [:]
   private let localNetwork: Bool
+  private let cache: URLCache?
   public static let localRefusal = "This noodlet reaches only the public web. To reach this device or its network, declare the local-network permission."
 
   /// `localNetwork` is whether the person allowed the noodlet the local network; without it,
-  /// requests and the redirects they follow keep to public addresses.
-  public init(localNetwork: Bool = false) { self.localNetwork = localNetwork }
+  /// requests and the redirects they follow keep to public addresses. `cache` keeps what may be used again.
+  public init(localNetwork: Bool = false, cache: URLCache? = nil) {
+    self.localNetwork = localNetwork
+    self.cache = cache
+  }
+  /// How much each noodlet's cache may hold, unless the person says otherwise.
+  public nonisolated static let cacheLimit = 256 << 20
+  /// A noodlet's own cache in `folder`; none, and nothing left there, without a limit. Linux's
+  /// Foundation has not been shown to keep to the same rules, so nothing is kept there.
+  public nonisolated static func cache(at folder: URL, limit: Int = cacheLimit) -> URLCache? {
+    #if canImport(Darwin)
+    guard limit > 0 else {
+      try? FileManager.default.removeItem(at: folder)
+      return nil
+    }
+    return URLCache(memoryCapacity: 0, diskCapacity: limit, directory: folder)
+    #else
+    return nil
+    #endif
+  }
+  /// The cache `request` may use, set to follow the page's `cache` setting as a browser does. Only
+  /// what is asked without credentials is kept, so an unknown header, which may carry one, keeps nothing.
+  private func cache(for request: inout URLRequest, mode: String) throws -> URLCache? {
+    let policies: [String: URLRequest.CachePolicy] = [
+      "default": .useProtocolCachePolicy, "no-store": .reloadIgnoringLocalCacheData, "reload": .reloadIgnoringLocalCacheData,
+      "no-cache": .reloadRevalidatingCacheData, "force-cache": .returnCacheDataElseLoad, "only-if-cached": .returnCacheDataDontLoad,
+    ]
+    guard let policy = policies[mode] else { throw AppletError("Invalid cache mode.") }
+    let plain = (request.allHTTPHeaderFields ?? [:]).keys.allSatisfy { ["accept", "accept-language"].contains($0.lowercased()) }
+    guard let cache, mode != "no-store", request.httpMethod == "GET", plain else { return nil }
+    request.cachePolicy = policy
+    return cache
+  }
   public func cancel(_ id: String) { requests[id]?.cancel() }
   public func stop() {
     for task in requests.values { task.cancel() }
@@ -35,7 +67,8 @@ import NoodletFormat
     guard let id = body["id"] as? String, id.count <= 100,
       requests[id] == nil, requests.count < 8
     else { throw AppletError("A noodlet supports up to eight concurrent web requests.") }
-    let request = try Self.request(body)
+    var request = try Self.request(body)
+    let cache = try cache(for: &request, mode: body["cache"] as? String ?? "default")
     let mode = body["redirect"] as? String ?? "follow"
     guard ["follow", "error", "manual"].contains(mode) else {
       throw AppletError("Invalid redirect mode.")
@@ -44,11 +77,16 @@ import NoodletFormat
       switch await Task.detached(operation: { Self.isPublic(host: host) }).value {
       case true?: break
       case false?: throw AppletError(Self.localRefusal)
-      case nil: throw AppletError("Could not find \(host.prefix(100)).")
+      case nil:
+        // Offline, what the page is happy to have from the cache still comes from there.
+        guard request.cachePolicy == .returnCacheDataElseLoad, cache?.cachedResponse(for: request) != nil else {
+          throw AppletError("Could not find \(host.prefix(100)).")
+        }
+        request.cachePolicy = .returnCacheDataDontLoad
       }
     }
     let localNetwork = localNetwork
-    let task = Task { try await Self.perform(request, redirect: mode, localNetwork: localNetwork) }
+    let task = Task { [request] in try await Self.perform(request, redirect: mode, localNetwork: localNetwork, cache: cache) }
     requests[id] = task
     defer { requests.removeValue(forKey: id) }
     return try await withTaskCancellationHandler {
@@ -146,12 +184,12 @@ import NoodletFormat
     }
   }
 
-  private static func perform(_ request: URLRequest, redirect: String, localNetwork: Bool) async throws -> [String: Any]
+  private static func perform(_ request: URLRequest, redirect: String, localNetwork: Bool, cache: URLCache?) async throws -> [String: Any]
   {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.httpCookieStorage = nil
     configuration.urlCredentialStorage = nil
-    configuration.urlCache = nil
+    configuration.urlCache = cache
     configuration.timeoutIntervalForResource = 600
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("NoodletResponse-\(UUID().uuidString)")
     let download = ResponseFile(file, redirect: RedirectPolicy(mode: redirect, localNetwork: localNetwork))
@@ -235,6 +273,17 @@ final class ResponseFile: NSObject, URLSessionDataDelegate, @unchecked Sendable 
       self.handle = handle
     }
     completionHandler(.allow)
+  }
+
+  /// A failure is not kept, or a page that prefers the cache would never get past it.
+  func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, willCacheResponse proposed: CachedURLResponse,
+                  completionHandler: @escaping (CachedURLResponse?) -> Void) {
+    guard (proposed.response as? HTTPURLResponse)?.statusCode == 200 else { return completionHandler(nil) }
+    // The system keeps it by where a redirect led; the page asks for it by where it started.
+    if let asked = dataTask.originalRequest, asked.cachePolicy == .returnCacheDataElseLoad, asked.url != proposed.response.url {
+      session.configuration.urlCache?.storeCachedResponse(proposed, for: asked)
+    }
+    completionHandler(proposed)
   }
 
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {

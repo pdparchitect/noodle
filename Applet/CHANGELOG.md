@@ -6,6 +6,7 @@
 
 - When you install a noodlet from GitHub, turn on Add to Applications to give it an app of its own at the same time. It then opens in that app.
 - Share a published noodlet on X again: right-click it, or open the File menu while its window is open, and choose Share on X. Nothing is posted until you send it.
+- Noodlets keep what they download from the web and use it again, so covers and pages they showed before come up faster. Each noodlet has a cache of its own, up to 256 MB, apart from what it saves. Change the limit, turn it off or clear it in Settings → Storage. Bots know how to use it; ask your bot to update a noodlet it has already made.
 - Drag the cards in Pinned into the order you want. The menu bar and the Dock menu list them in the same order.
 
 ### Changed
@@ -18,6 +19,10 @@
 - The library lists the noodlets made or changed last first, instead of by name.
 - Recent in the sidebar is now called Recently Opened.
 - A noodlet’s install page has a new look and says what the noodlet will ask to use. If Noodle Applet isn’t on your Mac, it helps you get it first, then install the noodlet.
+
+### Fixed
+
+- Settings no longer freezes when you open it, change tabs or have noodlets running. With many noodlets it could stop for seconds at a time.
 
 ## [0.36.1] - 2026-12-29
 

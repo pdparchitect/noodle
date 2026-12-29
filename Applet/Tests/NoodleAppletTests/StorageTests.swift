@@ -95,4 +95,45 @@ final class StorageTests: XCTestCase {
         await usage.refresh(root: root, defaults: defaults, websiteData: nil).value
         XCTAssertEqual(usage.sizes, ["files": 3, "web": 0, "salted": 0])
     }
+
+    /// What noodlets downloaded is counted and cleared apart from what they saved, and goes with the noodlet.
+    @MainActor func testCachesAreApartFromSavedData() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "StorageTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let caches = AppletStorage.caches(of: root)
+        func write(_ folder: URL, _ count: Int) throws {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(count: count).write(to: folder.appendingPathComponent("file"))
+        }
+        try write(root.appendingPathComponent("Data/a"), 3)
+        for (key, count) in [("a", 5), ("b", 7), ("open", 11)] { try write(caches.appendingPathComponent("\(key)/User"), count) }
+        let usage = AppletStorageUsage()
+        await usage.refresh(root: root, defaults: defaults).value
+        XCTAssertEqual(usage.sizes, ["a": 3])
+        XCTAssertEqual(usage.cached, 23)
+
+        await AppletStorage.remove("a", root: root, defaults: defaults)
+        await usage.refresh(root: root, defaults: defaults).value
+        XCTAssertEqual(usage.cached, 18)
+
+        await AppletStorage.clearCaches(root: root, keeping: ["open"])
+        await usage.refresh(root: root, defaults: defaults).value
+        XCTAssertEqual(usage.cached, 11, "One that is open keeps its own")
+    }
+
+    func testTheCacheLimitIsThePersonsOwn() {
+        let suite = "StorageTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertEqual(AppletStorage.cacheLimit(defaults), 256 << 20)
+        defaults.set(1024, forKey: AppletStorage.cacheLimitKey)
+        XCTAssertEqual(AppletStorage.cacheLimit(defaults), 1 << 30)
+        defaults.set(0, forKey: AppletStorage.cacheLimitKey)
+        XCTAssertEqual(AppletStorage.cacheLimit(defaults), 0)
+    }
 }

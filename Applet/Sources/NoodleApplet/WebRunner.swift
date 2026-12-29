@@ -44,7 +44,7 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate, NoodletCastT
   init(
     package: NoodletPackage, dataRoot: URL, log: AppletLog, size: CGSize, storeID: UUID,
     foreground: Bool = false, rememberFrame: Bool = true, testClock: Bool = false,
-    secrets: AppletSecrets = .shared, offline: Bool = false
+    secrets: AppletSecrets = .shared, offline: Bool = false, cache: URLCache? = nil
   ) {
     self.package = package
     self.foreground = foreground
@@ -58,7 +58,7 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate, NoodletCastT
       dataStore: WKWebsiteDataStore(forIdentifier: storeID), frame: CGRect(origin: .zero, size: size),
       features: (offline ? ["window"] : ["files", "window"]) + (AppletFormat.embeddedScheme == nil ? ["menu"] : []),
       // The person agreed to what the manifest declares before this page loaded.
-      localNetwork: package.manifest.permissions?.contains("local-network") == true, offline: offline,
+      localNetwork: package.manifest.permissions?.contains("local-network") == true, offline: offline, cache: cache,
       log: { [log] in log.append($0, $1) }
     ) { configuration in
       configuration.preferences.inactiveSchedulingPolicy = .none
