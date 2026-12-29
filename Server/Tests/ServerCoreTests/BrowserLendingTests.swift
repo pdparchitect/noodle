@@ -75,8 +75,10 @@ import XCTest
         defer { withExtendedLifetime(server) {} }
         let access = HubAccess(url: root.appendingPathComponent("access.json"))
         let ada = try access.addUser(named: "Ada")
-        // root answers as nobody this test runs as.
-        let browsers = ServerBrowsers.make(.init(socket: socket, account: "root"), root: root.appendingPathComponent("Hub"), access: access,
+        // An account this test doesn't run as, which CI's root is.
+        let other = try XCTUnwrap(getpwnam("nobody"))
+        try XCTSkipIf(other.pointee.pw_uid == getuid(), "This runs as nobody")
+        let browsers = ServerBrowsers.make(.init(socket: socket, account: "nobody"), root: root.appendingPathComponent("Hub"), access: access,
                                            tools: ToolProviderRegistry(), assignments: ToolAssignmentStore())
         do {
             _ = try await browsers.create(BrowserDraft(name: "Research"), for: ada)
