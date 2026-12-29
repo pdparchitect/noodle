@@ -125,11 +125,13 @@ import XCTest
         XCTAssertNil(try guests().browserLimit, "Taken out of the file, any number")
     }
 
-    func testComputersAndNoodletsFollowTheFile() throws {
+    func testComputersBrowsersAndNoodletsFollowTheFile() throws {
         let access = access()
         func family() throws -> HubPlan { try XCTUnwrap(access.plans.first { $0.name == "Family" }) }
         try apply(ServerConfiguration(yaml: """
         computers:
+          enabled: false
+        browsers:
           enabled: false
         applets:
           enabled: false
@@ -137,15 +139,21 @@ import XCTest
           Family:
             computers:
               enabled: false
+            browsers:
+              enabled: false
             applets:
               enabled: false
         """), to: access)
         XCTAssertFalse(access.offersComputers)
+        XCTAssertFalse(access.offersBrowsers)
+        XCTAssertFalse(try family().offersBrowsers)
         XCTAssertFalse(access.offersNoodlets)
         XCTAssertFalse(try family().offersComputers)
         XCTAssertFalse(try family().offersNoodlets)
-        try apply(ServerConfiguration(yaml: "computers: {}\napplets: {}\nplans:\n  Family: {}\n"), to: access)
+        try apply(ServerConfiguration(yaml: "computers: {}\nbrowsers: {}\napplets: {}\nplans:\n  Family: {}\n"), to: access)
         XCTAssertTrue(access.offersComputers, "Taken out of the file, they are back")
+        XCTAssertTrue(access.offersBrowsers)
+        XCTAssertTrue(try family().offersBrowsers)
         XCTAssertTrue(access.offersNoodlets)
         XCTAssertTrue(try family().offersComputers)
         XCTAssertTrue(try family().offersNoodlets)

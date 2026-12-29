@@ -5,17 +5,17 @@ import Foundation
 @testable import HubCore
 import XCTest
 
-/// Whoever runs a Hub can leave computers or noodlets out, for everyone or for the people on a plan, and bring them
+/// Whoever runs a Hub can leave computers, browsers or noodlets out, for everyone or for the people on a plan, and bring them
 /// back, without losing what else they set for them.
 @MainActor final class HubOffersTests: XCTestCase {
-    func testAPlanOrTheWholeHubCanLeaveOutComputersAndNoodlets() throws {
+    func testAPlanOrTheWholeHubCanLeaveOutComputersBrowsersAndNoodlets() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("noodle-hub-offers-\(UUID()).json")
         addTeardownBlock { try? FileManager.default.removeItem(at: url) }
         let access = HubAccess(url: url)
         let ada = try access.addUser(named: "Ada")
         let bot = UUID()
         access.setOwner(ada, ofBot: bot)
-        for (offer, many) in [(HubOffer.computers, "computers"), (.noodlets, "noodlets")] {
+        for (offer, many) in [(HubOffer.computers, "computers"), (.browsers, "browsers"), (.noodlets, "noodlets")] {
             XCTAssertTrue(access.offers(offer, to: ada), "\(many): offered until someone decides otherwise")
             XCTAssertNoThrow(try access.checkOffers(offer, to: ada))
             access.setOffers(offer, false, in: access.plans[0])
@@ -40,12 +40,14 @@ import XCTest
 
         let family = try access.addPlan(named: "Family")
         access.setOffers(.computers, false, in: family)
+        access.setOffers(.browsers, false, in: family)
         let copy = try access.duplicate(family)
         XCTAssertFalse(copy.offersComputers)
+        XCTAssertFalse(copy.offersBrowsers)
         XCTAssertTrue(copy.offersNoodlets)
         let old = #"{"id":"00000000-0000-0000-0000-00000000000A","name":"Family","harnesses":[]}"#
         let plan = try JSONDecoder().decode(HubPlan.self, from: Data(old.utf8))
-        XCTAssertTrue(plan.offersComputers && plan.offersNoodlets, "Plans from before include both")
+        XCTAssertTrue(plan.offersComputers && plan.offersBrowsers && plan.offersNoodlets, "Plans from before include them all")
     }
 
     func testThePersonalMacsOwnerKeepsEverything() throws {
@@ -54,7 +56,9 @@ import XCTest
         let access = HubAccess(url: url, personal: true)
         access.setOffers(.computers, false, in: access.plans[0])
         access.setOffers(.noodlets, false)
+        access.setOffers(.browsers, false)
         XCTAssertTrue(access.offers(.computers, to: access.users[0]))
+        XCTAssertTrue(access.offers(.browsers, to: access.users[0]))
         XCTAssertTrue(access.offers(.noodlets, to: access.users[0]))
     }
 }

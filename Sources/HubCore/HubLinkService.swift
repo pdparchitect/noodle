@@ -116,7 +116,7 @@ import ProductIdentity
     @ObservationIgnored private var pushedApprovals: [UUID: Set<UUID>] = [:]
     /// Live views open on each conversation, whose they are and which card they show, to close when someone
     /// loses it, or the Hub or their plan stops offering it, and to sign in only to what is watched.
-    @ObservationIgnored private var surfaces: [UUID: [(user: UUID, attachment: UUID, offer: HubOffer?, stream: any LinkServerStream)]] = [:]
+    @ObservationIgnored private var surfaces: [UUID: [(user: UUID, attachment: UUID, offer: HubOffer, stream: any LinkServerStream)]] = [:]
     /// The screens and shells people have open in their own computers, with no card.
     @ObservationIgnored private var ownViews: [(user: UUID, stream: any LinkServerStream)] = []
     private static let noNoodlets = "This Noodle Hub doesn’t run noodlets for you. Run it on your device instead."
@@ -466,8 +466,8 @@ import ProductIdentity
                         return (try await applets.liveView(AppletRequest(.surfaceStream, sessionID: session)), started.controls)
                     }
                 }
-                let offer: HubOffer? = switch link {
-                case .browser: nil
+                let offer: HubOffer = switch link {
+                case .browser: .browsers
                 case .computer: .computers
                 case .noodlet: .noodlets
                 }
@@ -543,7 +543,7 @@ import ProductIdentity
     /// Tells admins' devices when the users change, however they change, including on the Hub.
     private func watchUsers() {
         withObservationTracking {
-            _ = (access.users, access.devices, access.plans, access.streamsNoodlets as Bool, access.offersComputers, access.offersNoodlets)
+            _ = (access.users, access.devices, access.plans, access.streamsNoodlets as Bool, access.offersComputers, access.offersBrowsers, access.offersNoodlets)
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
@@ -559,11 +559,11 @@ import ProductIdentity
         }
     }
 
-    /// Ends what people have open here once the Hub or their plan stops offering it: a computer's screen or shell, or a
-    /// noodlet run on the Hub. Their other live views stay.
+    /// Ends what people have open here once the Hub or their plan stops offering it: a computer's screen or shell, a
+    /// browser's tab, or a noodlet run on the Hub.
     private func closeRefused() {
         for (conversation, open) in surfaces {
-            for view in open { if let offer = view.offer { closeIfRefused(view.stream, offer, for: view.user) } }
+            for view in open { closeIfRefused(view.stream, view.offer, for: view.user) }
             surfaces[conversation] = open.filter { !$0.stream.isClosed }
         }
         for view in ownViews { closeIfRefused(view.stream, .computers, for: view.user) }
@@ -1389,6 +1389,7 @@ import ProductIdentity
                           opensComputerTerminals: computers != nil, opensComputerSurfaces: computers != nil,
                           streamsNoodlets: user.map(access.streamsNoodlets) ?? true,
                           offersComputers: user.map { access.offers(.computers, to: $0) } ?? true,
+                          offersBrowsers: user.map { access.offers(.browsers, to: $0) } ?? true,
                           offersNoodlets: user.map { access.offers(.noodlets, to: $0) } ?? true)
     }
 

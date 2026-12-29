@@ -43,7 +43,8 @@ import XCTest
         access.setBrowserLimit(1, in: access.plans[0])
         let bot = UUID()
         access.setOwner(ada, ofBot: bot)
-        let browsers = HubBrowsers(root: root, access: access, tools: ToolProviderRegistry(), assignments: ToolAssignmentStore(),
+        let handed = ToolAssignmentStore()
+        let browsers = HubBrowsers(root: root, access: access, tools: ToolProviderRegistry(), assignments: handed,
                                    stagingRoot: { root }, call: { try provider.call($0) }, openSurface: { try provider.watch($0) })
         var notes: [UUID] = []
         browsers.onNote = { bot, _ in notes.append(bot) }
@@ -61,6 +62,25 @@ import XCTest
         do { _ = try await browsers.openSurface(browser: made.id, tab: UUID(), for: ada); XCTFail("Nobody was there") }
         catch { XCTAssertEqual(error.localizedDescription, "Nobody is there.") }
         XCTAssertEqual(provider.watched, [made.id])
+
+        // Left out of Ada's plan: her devices list none, she can't use it, and her bot loses it until it is back.
+        XCTAssertEqual(handed.assignments(for: bot).ids("browser"), [made.id.uuidString])
+        access.setOffers(.browsers, false, in: access.plans[0])
+        // The switch is heard on the main actor's next turn.
+        for _ in 0..<100 where !handed.assignments(for: bot).ids("browser").isEmpty { await Task.yield() }
+        XCTAssertEqual(handed.assignments(for: bot).ids("browser"), [], "Her bot's browser tool loses it")
+        XCTAssertEqual(browsers.link(for: ada), [])
+        XCTAssertEqual(browsers.assigned(to: bot, for: ada), [])
+        do { _ = try await browsers.openSurface(browser: made.id, tab: UUID(), for: ada); XCTFail("Watched a browser her plan leaves out") }
+        catch { XCTAssertEqual(error.localizedDescription, "Your plan does not include browsers.") }
+        do { _ = try await browsers.create(BrowserDraft(name: "Another"), for: ada); XCTFail("Made a browser her plan leaves out") }
+        catch { XCTAssertEqual(error.localizedDescription, "Your plan does not include browsers.") }
+        XCTAssertThrowsError(try browsers.assign([made.id], to: bot, for: ada))
+        access.setOffers(.browsers, true, in: access.plans[0])
+        for _ in 0..<100 where handed.assignments(for: bot).ids("browser").isEmpty { await Task.yield() }
+        XCTAssertEqual(handed.assignments(for: bot).ids("browser"), [made.id.uuidString])
+        XCTAssertEqual(browsers.assigned(to: bot, for: ada), [made.id], "Back, as it was")
+        XCTAssertEqual(browsers.browsers(for: ada).map(\.id), [made.id], "Her browser waited for her")
 
         try await browsers.delete(made.id, for: ada)
         XCTAssertEqual(browsers.assigned(to: bot, for: ada), [])

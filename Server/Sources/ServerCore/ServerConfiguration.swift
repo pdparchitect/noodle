@@ -76,11 +76,17 @@ public struct ServerConfiguration: Equatable, Sendable {
         }
     }
 
-    /// How many browsers each person on a plan keeps; nil for any.
+    /// Whether the people on a plan keep browsers, and how many; nil for any.
     public struct BrowserAllowance: Equatable, Sendable {
+        /// Whether the plan includes browsers at all; nil leaves it to `browsers`. Off, people keep their browsers
+        /// for when it is back but neither they nor their bots can use them.
+        public var enabled: Bool?
         public var limit: Int?
 
-        public init(limit: Int? = nil) { self.limit = limit }
+        public init(enabled: Bool? = nil, limit: Int? = nil) {
+            self.enabled = enabled
+            self.limit = limit
+        }
     }
 
     /// Where Noodle Computer on this machine, ncomputerd, lends its computers: the socket it answers, and the account
@@ -239,8 +245,9 @@ public struct ServerConfiguration: Equatable, Sendable {
             return applets
         }
         browsers = try settings["browsers"].map { node in
-            let settings = try Self.settings(node, at: "browsers", known: ["socket", "account"])
+            let settings = try Self.settings(node, at: "browsers", known: ["enabled", "socket", "account"])
             var browsers = Browsers()
+            if let enabled = settings["enabled"] { browsers.enabled = try Self.flag(enabled, at: "browsers.enabled") }
             if let socket = settings["socket"] { browsers.socket = URL(fileURLWithPath: try Self.text(socket, at: "browsers.socket")) }
             if let account = settings["account"] { browsers.account = try Self.text(account, at: "browsers.account") }
             return browsers
@@ -289,8 +296,9 @@ public struct ServerConfiguration: Equatable, Sendable {
                                                    runsOnHub: try applets["run-on-hub"].map { try Self.flag($0, at: "\(path).applets.run-on-hub") })
                         },
                         browsers: try plan["browsers"].map { node in
-                            let browsers = try Self.settings(node, at: "\(path).browsers", known: ["limit"])
-                            return BrowserAllowance(limit: try browsers["limit"].map { limit in
+                            let browsers = try Self.settings(node, at: "\(path).browsers", known: ["enabled", "limit"])
+                            return BrowserAllowance(enabled: try browsers["enabled"].map { try Self.flag($0, at: "\(path).browsers.enabled") },
+                                                    limit: try browsers["limit"].map { limit in
                                 guard let count = limit.int, count > 0 else { throw ServerConfigurationError("\(path).browsers.limit: expected a number above 0.") }
                                 return count
                             })
@@ -304,10 +312,13 @@ public struct ServerConfiguration: Equatable, Sendable {
     /// Where Noodle Browser on this machine, nbrowserd, runs the browsers the server lends: the socket it answers, and the
     /// account it runs as, which alone the server trusts to answer there.
     public struct Browsers: Equatable, Sendable {
+        /// Whether anyone keeps browsers here; off, nobody does, whatever their plan says, until it is on again.
+        public var enabled: Bool
         public var socket: URL
         public var account: String
 
-        public init(socket: URL = URL(fileURLWithPath: "/run/nbrowserd/nbrowserd.sock"), account: String = "nbrowserd") {
+        public init(enabled: Bool = true, socket: URL = URL(fileURLWithPath: "/run/nbrowserd/nbrowserd.sock"), account: String = "nbrowserd") {
+            self.enabled = enabled
             self.socket = socket
             self.account = account
         }
@@ -350,6 +361,11 @@ public struct ServerConfiguration: Equatable, Sendable {
         if computers?.enabled == false {
             for plan in plans where plan.computers?.enabled == true {
                 problems.append("plans.\(plan.name).computers.enabled: the server turns computers off for everyone in computers.enabled, which a plan can only narrow.")
+            }
+        }
+        if browsers?.enabled == false {
+            for plan in plans where plan.browsers?.enabled == true {
+                problems.append("plans.\(plan.name).browsers.enabled: the server turns browsers off for everyone in browsers.enabled, which a plan can only narrow.")
             }
         }
         if applets?.enabled == false {

@@ -18,6 +18,7 @@ import NoodleCore
             for name in names { ids[provider, default: [:]][name] = try logins.login(provider, profile: name).id }
         }
         access.setOffers(.computers, configuration.computers?.enabled ?? true)
+        access.setOffers(.browsers, configuration.browsers?.enabled ?? true)
         access.setOffers(.noodlets, configuration.applets?.enabled ?? true)
         access.setStreamsNoodlets(configuration.applets?.runsOnHub ?? true)
         for plan in configuration.plans {
@@ -49,6 +50,7 @@ import NoodleCore
             access.setComputerTypes(plan.computers?.types.map(Set.init), in: record)
             access.setBrowserLimit(plan.browsers?.limit, in: record)
             access.setOffers(.computers, plan.computers?.enabled ?? true, in: record)
+            access.setOffers(.browsers, plan.browsers?.enabled ?? true, in: record)
             access.setOffers(.noodlets, plan.applets?.enabled ?? true, in: record)
             access.setStreamsNoodlets(plan.applets?.runsOnHub ?? true, in: record)
         }
