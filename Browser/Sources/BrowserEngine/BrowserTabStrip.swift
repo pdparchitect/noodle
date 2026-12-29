@@ -3,16 +3,11 @@
 
 import AppKit
 import BrowserBridge
+import BrowserService
 import SwiftUI
 
 private let browserTabCornerRadius: CGFloat = 7
 private let browserTabInset: CGFloat = 8
-
-/// What can be clicked in a tab strip, and in the navigation row a live view adds below it.
-public enum BrowserTabStripTarget: Hashable {
-    case tab(UUID), close(UUID), newTab
-    case back, forward, reload, address
-}
 
 /// A browser's tabs, as its window shows them above the page and as a live view of it does.
 /// `layout` hears where each target sits, for a strip drawn somewhere nobody clicks it directly.

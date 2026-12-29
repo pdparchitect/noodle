@@ -2,11 +2,23 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import BrowserBridge
-import AppKit
-import Combine
 import Foundation
+#if canImport(AppKit)
+import AppKit
 import ImageIO
+#endif
 @_exported import NoodleWallpaperCore
+
+// The Mac's windows watch the library; elsewhere nobody does, and there is no Combine.
+#if canImport(Combine)
+import Combine
+#else
+public protocol ObservableObject: AnyObject {}
+@propertyWrapper public struct Published<Value> {
+    public var wrappedValue: Value
+    public init(wrappedValue: Value) { self.wrappedValue = wrappedValue }
+}
+#endif
 
 public struct BrowserProfile: Codable, Identifiable, Equatable, Sendable {
     public var id: UUID
@@ -39,6 +51,7 @@ public struct BrowserProfile: Codable, Identifiable, Equatable, Sendable {
     }
     public var remote: RemoteBrowser { .init(id: id, name: name, description: description, symbol: symbol, colour: colour, icon: catalogueIcon, muted: muted, paused: paused, tabCount: tabs.count, owner: hubOwner) }
     private var catalogueIcon: Data? {
+        #if canImport(AppKit)
         guard let iconImage, let source = CGImageSourceCreateWithData(iconImage as CFData, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -48,6 +61,10 @@ public struct BrowserProfile: Codable, Identifiable, Equatable, Sendable {
               let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]),
               data.count <= 65_536 else { return nil }
         return data
+        #else
+        // Only people at the Mac give a browser a picture of its own.
+        return nil
+        #endif
     }
 }
 
@@ -231,11 +248,16 @@ public struct BrowserProfile: Codable, Identifiable, Equatable, Sendable {
         guard pendingWrite != nil else { return }
         do { try commit(profiles) } catch { pendingWrite = nil; failure = error.localizedDescription }
     }
+    #if canImport(Darwin)
+    private static let archiveOptions: Data.WritingOptions = [.atomic, .completeFileProtectionUnlessOpen]
+    #else
+    private static let archiveOptions: Data.WritingOptions = .atomic
+    #endif
     private func commit(_ profiles: [BrowserProfile]) throws {
         guard readable else { throw BrowserError(failure ?? "The browser library could not be read.") }
         let data = try JSONEncoder().encode(Archive(profiles: profiles))
         guard data.count <= 16 * 1_048_576 else { throw BrowserError("Browser library is full.") }
-        try data.write(to: root.appendingPathComponent("browsers.json"), options: [.atomic, .completeFileProtectionUnlessOpen])
+        try data.write(to: root.appendingPathComponent("browsers.json"), options: Self.archiveOptions)
         self.profiles = profiles
         pendingWrite?.cancel(); pendingWrite = nil
     }

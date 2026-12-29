@@ -182,9 +182,10 @@ let package = Package(
                                                 // Names people, bots and computers are found by, one rule everywhere.
                                                 .product(name: "ComputerBridge", package: "Bridge")]),
         /// What a Hub lends through companions on the same machine: computers, from Noodle Computer on a Mac or
-        /// ncomputerd on Linux, and the applet tool, from Noodle Applet or nappletd.
-        .target(name: "HubCompanions", dependencies: ["HubCore", "NoodleCore", "NoodleComputerTools", "NoodleAppletTools",
+        /// ncomputerd on Linux, the applet tool, from Noodle Applet or nappletd, and browsers, from Noodle Browser.
+        .target(name: "HubCompanions", dependencies: ["HubCore", "NoodleCore", "NoodleComputerTools", "NoodleAppletTools", "NoodleBrowserTools",
                                                      .product(name: "ComputerBridge", package: "Bridge"),
+                                                     .product(name: "BrowserBridge", package: "BrowserProtocol"),
                                                      .product(name: "HubLink", package: "HubLink")]),
         /// HubCore on a Mac: with Noodle Computer, Browser and Applet, image generation, calls and CloudKit.
         .target(name: "HubMac", dependencies: ["HubCore", "HubCompanions", "NoodleCore", "NoodleRuntime", "NoodleVoicePeer", "NoodleToolConnections", "NoodleAppletTools", "NoodleComputerTools", "NoodleBrowserTools", "NoodleImagesTools",
@@ -232,6 +233,8 @@ let package = Package(
         /// NoodleCore's tests that also run on Linux.
         .testTarget(name: "NoodleCorePortableTests", dependencies: ["NoodleCore", .target(name: "CLinuxSandbox", condition: .when(platforms: [.linux])), .target(name: "CSQLite", condition: .when(platforms: [.linux, .windows])), .product(name: "ProductIdentity", package: "Product")]),
         .testTarget(name: "HubCorePortableTests", dependencies: ["HubCore", "NoodleCore", "NoodleRuntime", "NoodleToolConnections", .product(name: "HubWire", package: "HubLink")]),
+        /// What a Hub lends, tested on Linux too.
+        .testTarget(name: "HubCompanionsTests", dependencies: ["HubCompanions", "HubCore", "NoodleCore", .product(name: "BrowserBridge", package: "BrowserProtocol")]),
         /// The tool connections' tests that also run on Linux.
         .testTarget(name: "NoodleToolConnectionsPortableTests", dependencies: ["NoodleToolConnections", "NoodleCore"]),
         .testTarget(
@@ -289,7 +292,7 @@ var linux: Set<String> = ["CSQLite", "CWindowsTrust", "CPictures", "NoodleCore",
 var linuxProducts: Set<String> = ["NoodleCore", "NoodleToolConnections", "NoodleAgentBridge", "NoodleRuntime", "NoodleHarnessExecution", "HubCore"]
 #if os(Linux)
 // On Linux a Hub lends computers too, from ncomputerd, and runs bots' noodlets, in nappletd.
-linux.formUnion(["NoodleComputerTools", "NoodleAppletTools", "HubCompanions"])
+linux.formUnion(["NoodleComputerTools", "NoodleAppletTools", "NoodleBrowserTools", "HubCompanions", "HubCompanionsTests"])
 linuxProducts.insert("HubCompanions")
 #endif
 package.targets.removeAll { !linux.contains($0.name) }

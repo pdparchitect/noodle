@@ -3,19 +3,22 @@
 
 import AppKit
 import BrowserBridge
+import BrowserService
 import ImageIO
 import ProductIdentity
 import WebKit
 
 /// Each tab has an app-owned rendering surface. Events go directly to this view,
 /// never to the system event stream or another application's window.
-@MainActor public final class BrowserTab: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+@MainActor public final class BrowserTab: NSObject, ObservableObject, BrowserEngineTab, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     public let id: UUID
     public let browserID: UUID
     public let web: WKWebView
     public let pointer: BrowserPointer
     public let surface: BrowserSurfacePanel
     weak var runtime: BrowserRuntime?
+    public var dispatcher: BrowserDispatcher? { runtime?.dispatcher }
+    public var page = BrowserPageState()
     @Published public var info: BrowserTabInfo
     @Published public var dialog: BrowserDialog? { didSet { restoreSurface() } }
     /// Shown in place of a page that could not load or whose process stopped.
@@ -28,8 +31,9 @@ import WebKit
     private var replyToDialog: ((Bool, String?) -> Void)?
     private var observations: [NSKeyValueObservation] = []
     public private(set) var frames: [String: WKFrameInfo] = [:]
-    var webMCPAllowed = true
-    var webMCPFramePolicies: [String: Bool] = [:]
+    public var pageFrames: [String: BrowserFrame] {
+        frames.mapValues { BrowserFrame(isMain: $0.isMainFrame, url: $0.request.url?.absoluteString ?? "", handle: $0) }
+    }
     private var upload: (id: UUID, urls: [URL], provided: Bool, origin: String, mainFrame: Bool, continuation: CheckedContinuation<Void, Error>)? {
         didSet { restoreSurface() }
     }
@@ -37,22 +41,16 @@ import WebKit
     /// Native input must keep its window across the JavaScript calls that locate its target.
     private var surfaceUsers = 0 { didSet { restoreSurface() } }
     private var stopped = false
-    private var finishedDocument = false
-    private var visitID: UUID?
-    private var visitedURL: String?
-    private var visitedTitle: String?
+    public var isStopped: Bool { stopped }
     private var humanInput = false
     /// The last click or key came from someone watching live, who may be on another device.
     private var viewerInput = false
     static let liveViewUploadNote = "Files can't be uploaded from a live view. Upload them in \(BrowserBuildIdentity.current.appName) on its Mac, or ask the bot."
-    /// When a person, a bot or someone watching live last used the page, to the moment.
-    var lastActive = Date()
     /// Waiting on a dialog, an upload or a page call, or being watched; stopping the page would lose that.
-    var mustKeepRunning: Bool { dialog != nil || upload != nil || !operations.isEmpty || watched }
+    public var mustKeepRunning: Bool { dialog != nil || upload != nil || !operations.isEmpty || watched }
     /// Where a person watching remotely clicks and types.
     private var surfaceInjector: SurfaceEventInjector?
     private var inputMonitor: Any?
-    private var inputGeneration = 0
     static let controlWorld = WKContentWorld.world(name: "NoodleBrowserControl")
     /// Sites serve their full pages only to browsers they recognise, so tabs name the Safari of
     /// this macOS, whose version has matched the system's since macOS 26.
@@ -65,7 +63,7 @@ import WebKit
         self.id = info.id; self.browserID = browserID; self.info = info; self.runtime = runtime
         let config = configuration ?? WKWebViewConfiguration()
         config.userContentController = WKUserContentController()
-        BrowserWebMCP.install(into: config.userContentController)
+        config.userContentController.addUserScript(WKUserScript(source: BrowserWebMCP.source, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
         config.websiteDataStore = WKWebsiteDataStore(forIdentifier: browserID)
         // Out of sight, pages slow down as in Safari; dozens of tabs at full speed made the whole browser sluggish.
         config.preferences.inactiveSchedulingPolicy = .throttle
@@ -96,7 +94,7 @@ import WebKit
                 self.humanInput = true; self.viewerInput = false
                 used = true
             }
-            if used { self.runtime?.touch(browserID: self.browserID, tabID: self.id) }
+            if used { self.dispatcher?.touch(browserID: self.browserID, tabID: self.id) }
             return event
         }
         web.allowsBackForwardNavigationGestures = true
@@ -114,29 +112,22 @@ import WebKit
         info.title = web.title?.isEmpty == false ? web.title! : (web.url?.host ?? "New Tab")
         info.loading = web.isLoading
         restoreSurface()
-        runtime?.saveTab(self)
-        // URL observation also catches History API and fragment navigation after
-        // the document finishes; title changes update that visit, not a new row.
-        if finishedDocument && !web.isLoading { recordHistory() }
+        pageChanged()
     }
-    private func recordHistory() {
-        guard !stopped, let runtime else { return }
-        do {
-            if visitedURL != info.url {
-                visitID = try runtime.library.recordVisit(browserID, url: info.url, title: info.title)
-                visitedURL = info.url; visitedTitle = info.title
-            } else if visitedTitle != info.title, let visitID {
-                try runtime.library.updateHistoryTitle(browserID, visit: visitID, title: info.title)
-                visitedTitle = info.title
-            }
-        } catch { runtime.failure = error.localizedDescription }
-    }
-    func beginAgentInteraction() { humanInput = false; viewerInput = false }
-    func resetPointer() { inputGeneration += 1; pointer.reset() }
+    public func beginAgentInteraction() { humanInput = false; viewerInput = false }
+    public func beginInput() { surfaceUsers += 1 }
+    public func endInput() { surfaceUsers -= 1 }
+    public var pointerState: BrowserPointerState { pointer.state }
+    public func movePointer(to point: CGPoint) throws { try pointer.move(to: point) }
+    public func pressPointer(count: Int) throws { try pointer.down(count: count) }
+    public func releasePointer(count: Int) throws { try pointer.up(count: count) }
+    public func clearPointer() { pointer.reset() }
+    public var zoom: Double { web.pageZoom }
+    public var isShown: Bool { web.window != nil && web.window !== surface && web.window?.isVisible == true }
     /// Muting is WebKit's own page mute, as in Safari: media elements and Web Audio in every frame
     /// go silent but keep playing, so pages that decode video, such as an upload making its cover,
     /// keep working. Pages are not told; WebKit has no public call for this, so it is looked up.
-    func mute(_ muted: Bool) {
+    public func mute(_ muted: Bool) {
         let selector = NSSelectorFromString("_setPageMuted:")
         typealias PageMuted = @convention(c) (AnyObject, Selector, UInt) -> Void
         guard let method = class_getInstanceMethod(WKWebView.self, selector) else {
@@ -150,7 +141,7 @@ import WebKit
     /// Nobody used the page for a while, so its video and audio are suspended where they are, and
     /// pick up from there when it is used again. Out of sight, a page still runs its players' scripts
     /// at full speed, which kept some busy for hours after a bot left them.
-    var mediaResting = false {
+    public var mediaResting = false {
         didSet { if mediaResting != oldValue { suspendMedia() } }
     }
     private func suspendMedia() {
@@ -221,17 +212,17 @@ import WebKit
     /// seen, which WebKit only does for a window on screen: out of sight, a page gets no animation
     /// frames, and sites that wait for one before showing anything stay empty. A tab not in a
     /// browser window has its own panel put there, transparent, at the back and taking no clicks.
-    var watched = false {
+    public var watched = false {
         didSet { restoreSurface() }
     }
     /// A bot used the tab lately, so the page draws as if the bot were looking at it.
-    private(set) var attended = false {
+    public private(set) var attended = false {
         didSet { if attended != oldValue { restoreSurface() } }
     }
     private var attention: Task<Void, Never>?
     /// A bot used the tab: it draws as if seen until `span` passes without the bot using it again.
     /// Then its view leaves the window, keeping the document alive while WebKit can release rendering resources.
-    func attend(for span: Duration) {
+    public func attend(for span: Duration) {
         guard !stopped else { return }
         attention?.cancel()
         attended = true
@@ -264,7 +255,15 @@ import WebKit
         info.error = nil; failure = nil
         web.load(URLRequest(url: url))
     }
-    func stop() {
+    public func goBack() { web.goBack() }
+    public func goForward() { web.goForward() }
+    public func reload() { web.reload() }
+    public func stopLoading() { web.stopLoading() }
+    public var history: Any? {
+        get { web.interactionState }
+        set { web.interactionState = newValue }
+    }
+    public func stop() {
         resetPointer()
         stopped = true
         faviconTask?.cancel()
@@ -283,28 +282,24 @@ import WebKit
         frames[key] = message.frameInfo
     }
     public func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        webMCPAllowed = false; webMCPFramePolicies.removeAll()
-        resetPointer()
-        finishedDocument = false; visitID = nil; visitedURL = nil; visitedTitle = nil
-        frames.removeAll(); info.error = nil; failure = nil; update()
+        frames.removeAll(); failure = nil; pageStarted(); update()
         if dialog != nil { answerDialog(accept: false, text: nil) }
     }
     public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        // The page and what a person filled in it are gone; a fill meant for it must not land on the next.
-        signIn = nil; signInFilled = [:]; botScriptedDocument = false
+        page.committed()
         if webView.url?.host != faviconSite { favicon = nil; faviconURL = nil; faviconSite = nil }
     }
-    public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finishedDocument = true; update(); findFavicon() }
+    public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { page.finishedLoading(); update(); findFavicon() }
     private func findFavicon() {
-        guard let page = web.url else { return }
+        guard let address = web.url else { return }
         faviconTask?.cancel()
         faviconTask = Task { [weak self] in
             guard let self else { return }
             let links = (try? await web.callAsyncJavaScript(BrowserFavicon.script, contentWorld: Self.controlWorld)) as? [[String: String]]
-            guard let url = BrowserFavicon.choose(links ?? [], page: page), url != faviconURL else { return }
+            guard let url = BrowserFavicon.choose(links ?? [], page: address), url != faviconURL else { return }
             let image = await BrowserFavicon.load(url)
-            guard !Task.isCancelled, !stopped, web.url?.host == page.host else { return }
-            favicon = image; faviconURL = url; faviconSite = page.host
+            guard !Task.isCancelled, !stopped, web.url?.host == address.host else { return }
+            favicon = image; faviconURL = url; faviconSite = address.host
         }
     }
     public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
@@ -319,7 +314,7 @@ import WebKit
         case (NSURLErrorDomain, NSURLErrorCancelled), ("WebKitErrorDomain", 102), ("WebKitErrorDomain", 204): return false
         default: break
         }
-        info.error = error.localizedDescription; info.loading = false; runtime?.saveTab(self)
+        info.error = error.localizedDescription; info.loading = false; dispatcher?.saveTab(self)
         return true
     }
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
@@ -328,50 +323,29 @@ import WebKit
         failure = .stopped
         let pending = operations.values; operations.removeAll(); pending.forEach { $0() }
     }
-    /// Page-initiated loads never reach local files or other applications.
-    nonisolated static func permitsNavigation(_ url: URL) -> Bool {
-        ["http", "https", "about", "blob", "data"].contains(url.scheme?.lowercased() ?? "")
-    }
     public func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url, Self.permitsNavigation(url) else {
-            info.error = "This link requires an external application."; runtime?.saveTab(self)
+            info.error = "This link requires an external application."; dispatcher?.saveTab(self)
             decisionHandler(.cancel); return
         }
         decisionHandler(navigationAction.shouldPerformDownload ? .download : .allow)
     }
     public func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-        let permitted = BrowserWebMCP.permits(navigationResponse.response)
-        if navigationResponse.isForMainFrame { webMCPAllowed = permitted }
-        if let url = navigationResponse.response.url, webMCPFramePolicies.count < 512 {
-            webMCPFramePolicies[url.absoluteString.components(separatedBy: "#")[0]] = permitted
-        }
-        let disposition = (navigationResponse.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
-        decisionHandler(!navigationResponse.canShowMIMEType || disposition.lowercased().hasPrefix("attachment") ? .download : .allow)
+        page.received(navigationResponse.response, isMain: navigationResponse.isForMainFrame)
+        decisionHandler(Self.downloads(navigationResponse.response, canShow: navigationResponse.canShowMIMEType) ? .download : .allow)
     }
     public func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { runtime?.receive(download, browserID: browserID) }
     public func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { runtime?.receive(download, browserID: browserID) }
     public func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         // WebKit requires this exact configuration to preserve window.opener and
         // OAuth popup relationships. The popup remains in the same profile.
-        do {
-            // A tab a bot's page opens, such as Apply on a job listing, is the bot's to close.
-            let popup = try runtime?.makeTab(browserID: browserID, configuration: configuration, openedBy: info.openedBy)
-            // A sign-in window that a bot's page opens is the bot's to finish.
-            if attended, let popup, let runtime { popup.attend(for: runtime.agentAttention) }
-            return popup?.web
+        guard let runtime else { return nil }
+        // Only a person who just clicked or typed in the tab in a shown browser window is alerted.
+        // Otherwise it is a bot's page, also when the browser window shows the bot's tab.
+        let popup = runtime.dispatcher.popup(from: self, seen: humanInput && isShown) { info in
+            BrowserTab(browserID: self.browserID, info: info, runtime: runtime, configuration: configuration)
         }
-        catch {
-            // Only a person who just clicked or typed in the tab in a shown browser window is alerted.
-            // Otherwise it is a bot's page, also when the browser window shows the bot's tab, and the
-            // bot finds out from its tab.
-            guard let runtime else { return nil }
-            if humanInput, let window = web.window, window !== surface, window.isVisible {
-                runtime.failure = error.localizedDescription; return nil
-            }
-            let full = (try? runtime.library.profile(browserID).tabs.count >= BrowserLimits.tabs) == true
-            info.error = full ? BrowserRuntime.botTabLimit : error.localizedDescription; runtime.saveTab(self)
-            return nil
-        }
+        return (popup as? BrowserTab)?.web
     }
     public func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) { decisionHandler(.deny) }
     public func webViewDidClose(_ webView: WKWebView) { try? runtime?.closeTab(browserID: browserID, tabID: id) }
@@ -392,7 +366,7 @@ import WebKit
             completionHandler(nil)
             // A picker here could open where nobody is, so a live view says why the upload did nothing.
             info.error = viewerInput ? Self.liveViewUploadNote : "Use the upload command to provide files."
-            runtime?.saveTab(self); return
+            dispatcher?.saveTab(self); return
         }
         humanInput = false
         let panel = NSOpenPanel(); panel.allowsMultipleSelection = parameters.allowsMultipleSelection
@@ -414,7 +388,7 @@ import WebKit
     private func finishUpload(_ result: Result<Void, Error>) {
         let pending = upload; upload = nil; pending?.continuation.resume(with: result)
     }
-    func attach(_ urls: [URL], target: String, frame: String?) async throws {
+    public func attach(_ urls: [URL], target: String, frame: String?) async throws {
         guard upload == nil else { throw BrowserError("An upload is already pending.") }
         let selectedFrame: WKFrameInfo?
         if let frame, frame != "main" { selectedFrame = frames[frame] } else { selectedFrame = frames["main"] }
@@ -426,7 +400,7 @@ import WebKit
             Task { [weak self] in
                 guard let self else { return }
                 do {
-                    _ = try await self.evaluate("const e=document.querySelector(target); if(!e || e.tagName !== 'INPUT' || e.type !== 'file') throw Error('Target must be a file input'); return await new Promise((resolve,reject)=>{const timer=setTimeout(()=>{e.removeEventListener('change',changed,true);reject(Error('Upload selection did not complete'))},8000);function changed(){clearTimeout(timer);resolve(true)}e.addEventListener('change',changed,{once:true,capture:true});e.click()});", arguments: ["target": target], frame: frame, world: Self.controlWorld)
+                    _ = try await self.evaluate("const e=document.querySelector(target); if(!e || e.tagName !== 'INPUT' || e.type !== 'file') throw Error('Target must be a file input'); return await new Promise((resolve,reject)=>{const timer=setTimeout(()=>{e.removeEventListener('change',changed,true);reject(Error('Upload selection did not complete'))},8000);function changed(){clearTimeout(timer);resolve(true)}e.addEventListener('change',changed,{once:true,capture:true});e.click()});", arguments: ["target": target], frame: frame, world: .control)
                     guard self.upload?.id == uploadID else { return }
                     self.finishUpload(.success(()))
                 } catch { if self.upload?.id == uploadID { self.finishUpload(.failure(error)) } }
@@ -447,21 +421,11 @@ import WebKit
     }
     public func answerDialog(accept: Bool, text: String?) { let reply = replyToDialog; replyToDialog = nil; dialog = nil; reply?(accept, text) }
 
-    public func evaluate(_ source: String, arguments: [String: Any] = [:], frame: String? = nil, world: WKContentWorld? = nil) async throws -> Any? {
-        if dialog != nil { throw BrowserError("A page dialog is pending. Use dialog before continuing.") }
-        var selected: WKFrameInfo?
-        if let frame, frame != "main" {
-            guard let value = frames[frame] else { throw BrowserError("Frame is no longer available. Inspect the page again.") }
-            selected = value
-        }
-        return try await evaluate(source, arguments: arguments, in: selected, world: world)
-    }
-    /// Runs in `frame` itself, the main frame when nil, whether or not it is still registered.
-    private func evaluate(_ source: String, arguments: [String: Any], in frame: WKFrameInfo?, world: WKContentWorld?,
-                          limit: Duration = .seconds(20)) async throws -> Any? {
+    public func run(_ source: String, arguments: [String: Any], in frame: BrowserFrame?, world: BrowserScriptWorld, limit: Duration) async throws -> Any? {
         do {
             return try await bounded(limit: limit) { finish in
-                self.web.callAsyncJavaScript(source, arguments: arguments, in: frame, in: world ?? .page, completionHandler: finish)
+                self.web.callAsyncJavaScript(source, arguments: arguments, in: frame?.handle as? WKFrameInfo,
+                                             in: world == .control ? Self.controlWorld : .page, completionHandler: finish)
             }
         } catch { throw Self.scriptError(error) }
     }
@@ -473,151 +437,6 @@ import WebKit
               let message = error.userInfo["WKJavaScriptExceptionMessage"] as? String, !message.isEmpty else { return error }
         // A plain Error puts "Error: " before its message; a TypeError and the like keep their name.
         return BrowserError(message.hasPrefix("Error: ") ? String(message.dropFirst(7)) : message)
-    }
-    public func inspect(frame: String?) async throws -> String {
-        let url = BrowserResources.bundle.url(forResource: "Resources", withExtension: nil)!.appendingPathComponent("Inspect.js")
-        let source = try String(contentsOf: url, encoding: .utf8)
-        let value = try await evaluate(source, frame: frame, world: Self.controlWorld)
-        var result = value as? [String: Any] ?? [:]
-        result["frames"] = frames.map { ["id": $0.key, "url": $0.value.request.url?.absoluteString ?? "", "main": $0.value.isMainFrame] as [String: Any] }
-        return String(decoding: try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]), as: UTF8.self)
-    }
-    /// The sign-in form last found for someone watching live: the token a fill must name, and the frame
-    /// and origin it is in, nil being the main frame. Its fields stay in the control world of that frame,
-    /// where the page cannot reach them.
-    private var signIn: (token: UUID, frame: WKFrameInfo?, origin: String)?
-    /// Frames where a person's password went in, by their key, emptied when the last viewer leaves.
-    private var signInFilled: [String: WKFrameInfo?] = [:]
-    var hasSignInToClear: Bool { !signInFilled.isEmpty }
-    /// A bot ran its own script in this page, which could have left listeners behind to read what a person
-    /// types; nobody is offered to sign in to it until it loads again.
-    var botScriptedDocument = false
-    static let signInChanged = "The page changed. Try again."
-    static let signInDialog = "The page is showing a dialog. Answer it, then try again."
-    static let signInBotScripted = "A bot ran scripts on this page. Reload it, then try again."
-    /// How long one frame may take to say what sign-in fields it has.
-    static let signInFrameLimit = Duration.seconds(2)
-
-    private func signInScript(_ mode: String, in frame: WKFrameInfo?, token: UUID = UUID(), origin: String = "",
-                              entered: [String: String] = [:], submit: Bool = false,
-                              limit: Duration = .seconds(20)) async throws -> Any? {
-        if dialog != nil { throw BrowserError(Self.signInDialog) }
-        let url = BrowserResources.bundle.url(forResource: "Resources", withExtension: nil)!.appendingPathComponent("SignIn.js")
-        return try await evaluate(try String(contentsOf: url, encoding: .utf8),
-                                  arguments: ["mode": mode, "token": token.uuidString, "expectedOrigin": origin, "entered": entered, "submit": submit],
-                                  in: frame, world: Self.controlWorld, limit: limit)
-    }
-
-    /// Looks once, in the page and each of its frames at the same time, for the form a person would sign in
-    /// with: the one holding the focused field, or else the likeliest. Nothing keeps watching the page afterwards.
-    func findSignIn() async throws -> BrowserSignInForm {
-        if botScriptedDocument { throw BrowserError(Self.signInBotScripted) }
-        if dialog != nil { throw BrowserError(Self.signInDialog) }
-        let token = UUID()
-        // A frame registers again each time its document starts, so the same one can be listed more than once.
-        var seen = Set<ObjectIdentifier>()
-        let others = frames.filter { $0.key != "main" }.sorted { $0.key < $1.key }.map(\.value)
-            .filter { seen.insert(ObjectIdentifier($0)).inserted }
-        let candidates: [WKFrameInfo?] = [nil] + others.map { Optional($0) }
-        var answers = [[String: Any]?](repeating: nil, count: candidates.count)
-        await withTaskGroup(of: (Int, [String: Any]?).self) { group in
-            for (index, frame) in candidates.enumerated() {
-                group.addTask { @MainActor in
-                    // A frame that has gone or does not answer in time has no form to offer.
-                    (index, try? await self.signInScript("find", in: frame, token: token, limit: Self.signInFrameLimit) as? [String: Any])
-                }
-            }
-            for await (index, answer) in group { answers[index] = answer }
-        }
-        var best: (frame: WKFrameInfo?, origin: String, score: Double, fields: [BrowserSignInField])?
-        var pageOrigin: String?
-        var documents = Set<String>()
-        for (index, found) in answers.enumerated() {
-            guard let found else { continue }
-            let origin = found["origin"] as? String ?? "null"
-            if index == 0 { pageOrigin = origin }
-            // Two registrations of one document answer alike; the first stands for both.
-            if let document = found["document"] as? String, !documents.insert(document).inserted { continue }
-            let score = (found["score"] as? NSNumber)?.doubleValue ?? 0
-            let fields = (found["fields"] as? [[String: Any]] ?? []).compactMap { field -> BrowserSignInField? in
-                guard let kind = (field["kind"] as? String).flatMap(BrowserSignInField.Kind.init(rawValue:)) else { return nil }
-                let label = (field["label"] as? String).map { String($0.prefix(60)) }
-                return BrowserSignInField(kind: kind, label: label?.isEmpty == false ? label : nil, length: (field["length"] as? NSNumber)?.intValue)
-            }
-            guard score > 0, !fields.isEmpty, score > best?.score ?? 0 else { continue }
-            best = (candidates[index], origin, score, fields)
-        }
-        guard let best else { throw BrowserError("No sign-in fields were found on this page.") }
-        signIn = (token, best.frame, best.origin)
-        let site = URL(string: best.origin), page = URL(string: pageOrigin ?? "") ?? web.url
-        return BrowserSignInForm(token: token, host: site?.host ?? "", pageHost: page?.host ?? "", secure: site?.scheme == "https",
-                                 crossOrigin: best.origin != pageOrigin || best.origin == "null", fields: best.fields)
-    }
-
-    /// Fills the form `findSignIn` found with what a person typed or picked, then submits it if they asked.
-    /// The values go straight into the page and are kept nowhere. Returns whether the form was submitted.
-    func fillSignIn(_ values: BrowserSignInValues) async throws -> Bool {
-        guard let found = signIn, found.token == values.token else { throw BrowserError(Self.signInChanged) }
-        if botScriptedDocument { signIn = nil; throw BrowserError(Self.signInBotScripted) }
-        var entered: [String: String] = [:]
-        for (key, value) in [("username", values.username), ("password", values.password), ("newPassword", values.newPassword),
-                             ("oneTimeCode", values.oneTimeCode)] {
-            if let value, !value.isEmpty { entered[key] = value }
-        }
-        // Noted before filling, so a password that went in before something failed is still emptied later.
-        if entered["password"] != nil || entered["newPassword"] != nil {
-            signInFilled[found.frame.map { "\(ObjectIdentifier($0))" } ?? "main"] = .some(found.frame)
-        }
-        do {
-            let result = try await signInScript("fill", in: found.frame, token: found.token, origin: found.origin, entered: entered,
-                                                submit: values.submit) as? [String: Any]
-            return result?["submitted"] as? Bool ?? false
-        } catch let error as BrowserError where error.message == Self.signInDialog {
-            throw error
-        } catch {
-            signIn = nil
-            throw BrowserError(Self.signInChanged)
-        }
-    }
-
-    /// Empties the password fields a person filled, so whoever uses the page next, a bot included, cannot read
-    /// them. A dialog the page shows is dismissed first, since the page runs nothing while it waits on one.
-    /// Returns false while a filled field may still hold its password; those frames stay listed.
-    func clearSignIn() async -> Bool {
-        signIn = nil
-        for (key, frame) in signInFilled {
-            if dialog != nil { answerDialog(accept: false, text: nil) }
-            do {
-                _ = try await signInScript("clear", in: frame)
-                signInFilled.removeValue(forKey: key)
-            } catch {}
-        }
-        return signInFilled.isEmpty
-    }
-
-    func move(target: String?, x: Double?, y: Double?, frame: String?) async throws {
-        surfaceUsers += 1; defer { surfaceUsers -= 1 }
-        let generation = inputGeneration
-        var point: CGPoint
-        if let target {
-            let url = BrowserResources.bundle.url(forResource: "Resources", withExtension: nil)!.appendingPathComponent("PointerTarget.js")
-            let source = try String(contentsOf: url, encoding: .utf8)
-            guard let result = try await evaluate(source, arguments: ["target": target], frame: frame, world: Self.controlWorld) as? [String: Double],
-                  let px = result["x"], let py = result["y"] else { throw BrowserError("Could not resolve the mouse target.") }
-            point = CGPoint(x: px * web.pageZoom, y: py * web.pageZoom)
-        } else if let x, let y { point = CGPoint(x: x, y: y) }
-        else if let current = pointer.position { point = current }
-        else { throw BrowserError("Specify --target or --x and --y, or move the mouse first.") }
-        guard !stopped, generation == inputGeneration else { throw BrowserError("Page or pointer control changed. Inspect the page before retrying.") }
-        guard (try runtime?.library.profile(browserID).paused) == false else { throw BrowserError("Agent control is paused for this browser.") }
-        if dialog != nil { throw BrowserError("A page dialog is pending. Use dialog before continuing.") }
-        try pointer.move(to: point)
-    }
-    public func click(target: String?, x: Double?, y: Double?, frame: String?, count: Int = 1) async throws {
-        surfaceUsers += 1; defer { surfaceUsers -= 1 }
-        guard !pointer.pressed else { throw BrowserError("Mouse is already pressed.") }
-        try await move(target: target, x: x, y: y, frame: frame)
-        for number in 1...count { try pointer.down(count: number); try pointer.up(count: number) }
     }
     public func press(_ key: String) throws {
         surfaceUsers += 1; defer { surfaceUsers -= 1 }
@@ -653,7 +472,7 @@ import WebKit
 
     /// What a person watching remotely did, as real events in the tab, the same way Noodle
     /// Computer and Noodle Applet take it.
-    func apply(_ input: SurfaceInput) throws {
+    public func apply(_ input: SurfaceInput) throws {
         surfaceUsers += 1; defer { surfaceUsers -= 1 }
         humanInput = false; viewerInput = true
         if surfaceInjector == nil { surfaceInjector = SurfaceEventInjector(view: web) }
@@ -671,6 +490,15 @@ import WebKit
         }
         guard let tiff = pointer.annotate(image, state: pointerState, viewport: viewport).tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff), let png = bitmap.representation(using: .png, properties: [:]) else { throw BrowserError("Could not encode screenshot.") }
         return png
+    }
+    public func preview(of snapshot: Data) throws -> Data? {
+        guard let source = CGImageSourceCreateWithData(snapshot as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: 1280,
+                kCGImageSourceCreateThumbnailWithTransform: true
+              ] as CFDictionary) else { return nil }
+        return NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.6])
     }
     private func bounded<T>(limit: Duration = .seconds(20), _ start: (@escaping @MainActor @Sendable (Result<T, Error>) -> Void) -> Void) async throws -> T {
         guard !stopped else { throw BrowserError("Tab is closed.") }

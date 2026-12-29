@@ -1,17 +1,24 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-// The companion apps run on a Mac.
-#if os(macOS)
+// A provider and its clients on one machine: the Mac's signed apps, or Linux accounts the kernel names.
+#if os(macOS) || os(Linux)
+#if canImport(Darwin)
 import Darwin
-import Foundation
 import Security
+#else
+import Glibc
+#endif
+import Foundation
 
 public enum BrowserConnection {
     public static var providerID: String { BrowserBuildIdentity.current.providerID }
     public static var clientIDs: [String] { BrowserBuildIdentity.current.clientIDs }
     public static let maxFrame = 32 * 1_048_576
+}
 
+#if os(macOS)
+extension BrowserConnection {
     public static func socketURL(bundle: Bundle = .main) throws -> URL {
         guard let identity = BrowserBuildIdentity.identify(bundle.bundleIdentifier),
               let group = bundle.object(forInfoDictionaryKey: "NoodleBrowserGroup") as? String else {
@@ -31,35 +38,6 @@ public enum BrowserConnection {
             throw BrowserError("Browser integration requires a team-signed build.")
         }
         return team
-    }
-    /// Runs `connect` or `bind` on the connection's address, sized to its path rather than to
-    /// `sockaddr_un`: a long home folder name outgrows its 104 bytes, and Darwin takes up to 255.
-    static func withAddress(
-        _ url: URL, _ body: (UnsafePointer<sockaddr>, socklen_t) -> Int32
-    ) throws -> Int32 {
-        let path = Array(url.path.utf8) + [0]
-        let offset = MemoryLayout<sockaddr_un>.offset(of: \.sun_path)!
-        guard offset + path.count <= SOCK_MAXADDRLEN else {
-            throw BrowserError("Browser connection path is too long.")
-        }
-        var address = [UInt8](
-            repeating: 0, count: max(offset + path.count, MemoryLayout<sockaddr_un>.size))
-        address[0] = UInt8(address.count)
-        address[1] = UInt8(AF_UNIX)
-        address.replaceSubrange(offset..<offset + path.count, with: path)
-        return address.withUnsafeBufferPointer {
-            $0.baseAddress!.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                body($0, socklen_t(address.count))
-            }
-        }
-    }
-    static func configure(_ fd: Int32, seconds: Int = 10) {
-        var timeout = timeval(tv_sec: seconds, tv_usec: 0)
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-        var enabled: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size))
-        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
     }
     /// Authenticate the kernel's peer audit token, not a claimed PID or JSON identity.
     static func authenticate(_ fd: Int32, team: String, identifiers: [String]) throws -> String {
@@ -96,13 +74,103 @@ public enum BrowserConnection {
         }
         throw BrowserError("The peer is not an authorized Noodle application (\(lastStatus)).")
     }
+    public static func call(_ request: BrowserRequest, socket url: URL, team: String,
+                            providerID: String = providerID) async throws -> BrowserResponse {
+        try await call(request, socket: url) { try authenticate($0, team: team, identifiers: [providerID]) }
+    }
+    /// Opens a live view of a tab, as `openSurface(_:socket:authenticate:)` does, from the signed provider.
+    public static func openSurface(_ request: BrowserRequest, socket url: URL, team: String,
+                                   providerID: String = providerID) async throws -> SurfaceSocket {
+        try await openSurface(request, socket: url) { try authenticate($0, team: team, identifiers: [providerID]) }
+    }
+}
+
+extension BrowserConnectionServer {
+    public convenience init(
+        socket url: URL, team: String, clientIDs: [String] = BrowserConnection.clientIDs,
+        handler: @escaping @Sendable (BrowserRequest, String) async -> BrowserResponse,
+        surface: (@Sendable (BrowserRequest, String, SurfaceSocket) async -> BrowserResponse)? = nil
+    ) throws {
+        try self.init(
+            socket: url, authenticate: { try BrowserConnection.authenticate($0, team: team, identifiers: clientIDs) },
+            handler: handler, surface: surface)
+    }
+}
+#endif
+
+#if os(Linux)
+extension BrowserConnection {
+    /// Names the account at the other end of `fd` as the kernel saw it connect, when it is one of `users`.
+    /// The same check serves both ends: a provider admits its clients, and a client sends nothing to a
+    /// socket another account answers.
+    public static func authenticatePeer(_ fd: Int32, users: Set<uid_t>) throws -> String {
+        guard let account = LocalPeer.account(of: fd) else { throw BrowserError("Cannot authenticate the browser connection.") }
+        guard users.contains(account) else { throw BrowserError("This account may not use the browser provider.") }
+        return "uid:\(account)"
+    }
+}
+#endif
+
+private func streamSocket() -> Int32 {
+    #if canImport(Darwin)
+    socket(AF_UNIX, SOCK_STREAM, 0)
+    #else
+    socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+    #endif
+}
+
+extension BrowserConnection {
+    #if canImport(Darwin)
+    /// Runs `connect` or `bind` on the connection's address, sized to its path rather than to
+    /// `sockaddr_un`: a long home folder name outgrows its 104 bytes, and Darwin takes up to 255.
+    static func withAddress(
+        _ url: URL, _ body: (UnsafePointer<sockaddr>, socklen_t) -> Int32
+    ) throws -> Int32 {
+        let path = Array(url.path.utf8) + [0]
+        let offset = MemoryLayout<sockaddr_un>.offset(of: \.sun_path)!
+        guard offset + path.count <= SOCK_MAXADDRLEN else {
+            throw BrowserError("Browser connection path is too long.")
+        }
+        var address = [UInt8](
+            repeating: 0, count: max(offset + path.count, MemoryLayout<sockaddr_un>.size))
+        address[0] = UInt8(address.count)
+        address[1] = UInt8(AF_UNIX)
+        address.replaceSubrange(offset..<offset + path.count, with: path)
+        return address.withUnsafeBufferPointer {
+            $0.baseAddress!.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                body($0, socklen_t(address.count))
+            }
+        }
+    }
+    #else
+    /// Runs `connect` or `bind` on the connection's address. Linux takes no path longer than `sun_path`.
+    static func withAddress(_ url: URL, _ body: (UnsafePointer<sockaddr>, socklen_t) -> Int32) throws -> Int32 {
+        var address = sockaddr_un()
+        let path = Array(url.path.utf8)
+        guard path.count < MemoryLayout.size(ofValue: address.sun_path) else { throw BrowserError("Browser connection path is too long.") }
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path) }
+        return withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { body($0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+    }
+    #endif
+    static func configure(_ fd: Int32, seconds: Int = 10) {
+        var timeout = timeval(tv_sec: seconds, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        #if canImport(Darwin)
+        var enabled: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size))
+        #endif
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+    }
     static func read(_ fd: Int32, count: Int) throws -> Data {
         var data = Data(count: count)
         try data.withUnsafeMutableBytes { buffer in
             var offset = 0
             while offset < count {
-                let received = Darwin.read(
-                    fd, buffer.baseAddress!.advanced(by: offset), count - offset)
+                let received = recv(fd, buffer.baseAddress!.advanced(by: offset), count - offset, 0)
                 if received < 0 && errno == EINTR { continue }
                 guard received > 0 else {
                     throw BrowserError(
@@ -128,31 +196,40 @@ public enum BrowserConnection {
         var count = UInt32(data.count).bigEndian
         var packet = withUnsafeBytes(of: &count) { Data($0) }
         packet.append(data)
+        #if canImport(Darwin)
+        let flags: Int32 = 0
+        #else
+        // A caller gone mid-answer must not end the provider.
+        let flags = Int32(MSG_NOSIGNAL)
+        #endif
         try packet.withUnsafeBytes { buffer in
             var offset = 0
             while offset < buffer.count {
-                let written = Darwin.write(
-                    fd, buffer.baseAddress!.advanced(by: offset), buffer.count - offset)
+                #if canImport(Darwin)
+                let written = Darwin.send(fd, buffer.baseAddress!.advanced(by: offset), buffer.count - offset, flags)
+                #else
+                let written = Glibc.send(fd, buffer.baseAddress!.advanced(by: offset), buffer.count - offset, flags)
+                #endif
                 if written < 0 && errno == EINTR { continue }
                 guard written > 0 else { throw BrowserError("Browser connection write failed.") }
                 offset += written
             }
         }
     }
+    /// Asks the provider at `url`, once `authenticate` accepts whoever answers there.
     public static func call(
-        _ request: BrowserRequest, socket url: URL, team: String,
-        providerID: String = providerID
+        _ request: BrowserRequest, socket url: URL, authenticate: @escaping @Sendable (Int32) throws -> String
     ) async throws -> BrowserResponse {
         try request.validate()
         return try await Task.detached(priority: .userInitiated) {
-            let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+            let fd = streamSocket()
             guard fd >= 0 else { throw BrowserError("Cannot open browser connection.") }
-            defer { Darwin.close(fd) }
+            defer { close(fd) }
             configure(fd, seconds: request.operation.timeout)
-            guard try withAddress(url, { Darwin.connect(fd, $0, $1) }) == 0 else {
+            guard try withAddress(url, { connect(fd, $0, $1) }) == 0 else {
                 throw BrowserError("Browser is unavailable.", unavailable: true)
             }
-            _ = try authenticate(fd, team: team, identifiers: [providerID])
+            _ = try authenticate(fd)
             do { try send(JSONEncoder().encode(request), fd) } catch {
                 if let reply = try? JSONDecoder().decode(BrowserResponse.self, from: receive(fd)),
                     let message = reply.error
@@ -168,25 +245,24 @@ public enum BrowserConnection {
     /// Opens a live view of a tab: once the browser agrees, the connection carries its video down
     /// and the viewer's controls up until either side closes it.
     public static func openSurface(
-        _ request: BrowserRequest, socket url: URL, team: String,
-        providerID: String = providerID
+        _ request: BrowserRequest, socket url: URL, authenticate: @escaping @Sendable (Int32) throws -> String
     ) async throws -> SurfaceSocket {
         try request.validate()
         return try await Task.detached(priority: .userInitiated) {
-            let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+            let fd = streamSocket()
             guard fd >= 0 else { throw BrowserError("Cannot open browser connection.") }
             do {
                 configure(fd, seconds: request.operation.timeout)
-                guard try withAddress(url, { Darwin.connect(fd, $0, $1) }) == 0 else {
+                guard try withAddress(url, { connect(fd, $0, $1) }) == 0 else {
                     throw BrowserError("Browser is unavailable.", unavailable: true)
                 }
-                _ = try authenticate(fd, team: team, identifiers: [providerID])
+                _ = try authenticate(fd)
                 try send(JSONEncoder().encode(request), fd)
                 let reply = try JSONDecoder().decode(BrowserResponse.self, from: receive(fd))
                 if let message = reply.error { throw BrowserError(message) }
                 return SurfaceSocket(fd: fd)
             } catch {
-                Darwin.close(fd)
+                close(fd)
                 throw error
             }
         }.value
@@ -197,18 +273,10 @@ public final class BrowserConnectionServer: @unchecked Sendable {
     private var source: DispatchSourceRead?
     private let permits = DispatchSemaphore(value: 4)
     private let url: URL
-    public convenience init(
-        socket url: URL, team: String, clientIDs: [String] = BrowserConnection.clientIDs,
-        handler: @escaping @Sendable (BrowserRequest, String) async -> BrowserResponse,
-        surface: (@Sendable (BrowserRequest, String, SurfaceSocket) async -> BrowserResponse)? = nil
-    ) throws {
-        try self.init(
-            socket: url, authenticate: { try BrowserConnection.authenticate($0, team: team, identifiers: clientIDs) },
-            handler: handler, surface: surface)
-    }
-    /// `authenticate` names the app at the other end of a socket, so tests can stand in for a signed one.
-    init(
-        socket url: URL, authenticate: @escaping @Sendable (Int32) throws -> String,
+    /// `authenticate` names the caller at the other end of a socket, or refuses it: the Mac checks its signed
+    /// apps, Linux the account. `permissions` are the socket's own, wider where another account may connect.
+    public init(
+        socket url: URL, permissions: mode_t = 0o600, authenticate: @escaping @Sendable (Int32) throws -> String,
         handler: @escaping @Sendable (BrowserRequest, String) async -> BrowserResponse,
         surface: (@Sendable (BrowserRequest, String, SurfaceSocket) async -> BrowserResponse)? = nil
     ) throws {
@@ -218,23 +286,23 @@ public final class BrowserConnectionServer: @unchecked Sendable {
             guard info.st_mode & S_IFMT == S_IFSOCK, info.st_uid == getuid() else {
                 throw BrowserError("Unsafe browser connection path.")
             }
-            let probe = socket(AF_UNIX, SOCK_STREAM, 0)
+            let probe = streamSocket()
             guard probe >= 0 else { throw BrowserError("Cannot inspect browser connection.") }
             let active =
-                (try? BrowserConnection.withAddress(url, { Darwin.connect(probe, $0, $1) })) == 0
-            Darwin.close(probe)
+                (try? BrowserConnection.withAddress(url, { connect(probe, $0, $1) })) == 0
+            close(probe)
             guard !active else { throw BrowserError("A browser provider is already running.") }
             guard unlink(url.path) == 0 else {
                 throw BrowserError("Cannot replace stale browser connection.")
             }
         }
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        let fd = streamSocket()
         guard fd >= 0 else { throw BrowserError("Cannot create browser connection.") }
         BrowserConnection.configure(fd)
-        guard (try? BrowserConnection.withAddress(url, { Darwin.bind(fd, $0, $1) })) == 0,
-            chmod(url.path, 0o600) == 0, Darwin.listen(fd, 16) == 0
+        guard (try? BrowserConnection.withAddress(url, { bind(fd, $0, $1) })) == 0,
+            chmod(url.path, permissions) == 0, listen(fd, 16) == 0
         else {
-            Darwin.close(fd)
+            close(fd)
             throw BrowserError("Cannot register the browser provider (\(errno)).")
         }
         _ = fcntl(fd, F_SETFL, O_NONBLOCK)
@@ -242,10 +310,10 @@ public final class BrowserConnectionServer: @unchecked Sendable {
             fileDescriptor: fd, queue: .global(qos: .userInitiated))
         let permits = self.permits
         source.setEventHandler {
-            let peer = Darwin.accept(fd, nil, nil)
+            let peer = accept(fd, nil, nil)
             guard peer >= 0 else { return }
             guard permits.wait(timeout: .now()) == .success else {
-                Darwin.close(peer)
+                close(peer)
                 return
             }
             // Darwin inherits the listener's O_NONBLOCK. Each accepted socket is
@@ -265,7 +333,7 @@ public final class BrowserConnectionServer: @unchecked Sendable {
                     try? BrowserConnection.send(
                         JSONEncoder().encode(BrowserResponse(error: error.localizedDescription)),
                         peer)
-                    Darwin.close(peer)
+                    close(peer)
                     permits.signal()
                     return
                 }
@@ -290,7 +358,7 @@ public final class BrowserConnectionServer: @unchecked Sendable {
             }
         }
         source.setCancelHandler {
-            Darwin.close(fd)
+            close(fd)
             unlink(url.path)
         }
         self.source = source
@@ -309,7 +377,7 @@ private final class PendingReply: @unchecked Sendable {
     init(_ peer: Int32) {
         self.peer = peer
         watch = DispatchSource.makeReadSource(fileDescriptor: peer, queue: .global(qos: .utility))
-        watch.setCancelHandler { Darwin.close(peer) }
+        watch.setCancelHandler { close(peer) }
         // Holds the reply until cancelled, which releases this handler.
         watch.setEventHandler { self.finish(nil) }
         watch.resume()

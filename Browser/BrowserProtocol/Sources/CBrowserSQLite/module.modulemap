@@ -1,0 +1,3 @@
+module CBrowserSQLite [system] {
+    header "CBrowserSQLite.h"
+}

@@ -283,7 +283,7 @@ let project = Project(
                 .package(product: "ComputerEngine"),
                 .package(product: "ComputerCore"),
                 .package(product: "BrowserEngine"),
-                .package(product: "BrowserCore"),
+                .package(product: "BrowserService"),
                 .package(product: "BrowserBridge"),
                 .package(product: "BrowserExternal"),
                 .package(product: "NoodleBrowserTools"),

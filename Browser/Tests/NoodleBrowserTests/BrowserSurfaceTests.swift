@@ -3,7 +3,7 @@
 
 import AppKit
 import BrowserBridge
-import BrowserCore
+@testable import BrowserService
 @testable import BrowserEngine
 @testable import NoodleBrowser
 import XCTest
@@ -88,10 +88,10 @@ final class BrowserSurfaceTests: XCTestCase {
         var popup = BrowserRequest(.eval, browserID: browser, tabID: tab.id); popup.text = "return window.open('about:blank') !== null;"
         let popped = try await runtime.perform(popup); sample()
         XCTAssertEqual(popped.text, "true")
-        step = "a live view starting"; runtime.showWatchedTab(browser, watched: true); sample()
-        step = "a live view ending"; runtime.showWatchedTab(browser, watched: false); sample()
+        step = "a live view starting"; runtime.dispatcher.showWatchedTab(browser, watched: true); sample()
+        step = "a live view ending"; runtime.dispatcher.showWatchedTab(browser, watched: false); sample()
 
-        step = "the bot using the tab again"; runtime.agentAttention = .milliseconds(200)
+        step = "the bot using the tab again"; runtime.dispatcher.agentAttention = .milliseconds(200)
         var use = BrowserRequest(.eval, browserID: browser, tabID: tab.id); use.text = "return true;"
         _ = try await runtime.perform(use); sample()
         step = "the bot stopping"

@@ -2,17 +2,17 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
-@testable import BrowserEngine
-@testable import NoodleBrowser
+@testable import BrowserService
 import XCTest
 
 final class BrowserResourcesTests: XCTestCase {
+    #if os(macOS)
     func testPackagedAppUsesItsOwnResourcesForBothSwiftPMBundleLayouts() throws {
         for resourcePath in ["Resources", "Contents/Resources/Resources"] {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             defer { try? FileManager.default.removeItem(at: root) }
             let app = root.appendingPathComponent("Relocated Browser.app")
-            let bundle = app.appendingPathComponent("Contents/Resources/NoodleBrowser_BrowserEngine.bundle")
+            let bundle = app.appendingPathComponent("Contents/Resources/BrowserProtocol_BrowserService.bundle")
             let resources = bundle.appendingPathComponent(resourcePath)
             try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
             let info: [String: Any] = ["CFBundleIdentifier": "test.browser.resources", "CFBundlePackageType": "APPL", "LSUIElement": true]
@@ -34,6 +34,7 @@ final class BrowserResourcesTests: XCTestCase {
             }
         }
     }
+    #endif
 
     func testPackageTestsCanLoadAllBrowserScripts() throws {
         let scripts = try XCTUnwrap(BrowserResources.bundle.url(forResource: "Resources", withExtension: nil))

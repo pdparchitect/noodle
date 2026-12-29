@@ -8,8 +8,8 @@ import HubLink
 import NoodleBrowserTools
 import NoodleCore
 
-/// The browsers people keep through the Hub, in Noodle Browser on the Hub's Mac. Each belongs
-/// to the user it was made for and reaches a bot only when that user assigns it.
+/// The browsers people keep through the Hub, in Noodle Browser on the Hub's Mac or a server's own browsers.
+/// Each belongs to the user it was made for and reaches a bot only when that user assigns it.
 @MainActor public final class HubBrowsers {
     /// Called after grants change, so bots' skills follow.
     public var onAssignmentsChange: (() -> Void)?
@@ -25,16 +25,27 @@ import NoodleCore
     /// Browsers being made for each user, which count towards their plan's limit already.
     private var making: [UUID: Int] = [:]
 
+    #if os(macOS)
     /// `surface` opens a live view of a tab; by default in Noodle Browser on this Mac.
+    public convenience init(root: URL, access: HubAccess, tools: ToolProviderRegistry, assignments: ToolAssignmentStore,
+                            stagingRoot: @escaping @Sendable () throws -> URL = BrowserToolProvider.liveStagingRoot,
+                            call: @escaping BrowserToolProvider.Transport,
+                            surface: (@Sendable (BrowserRequest) async throws -> SurfaceSocket)? = nil) {
+        self.init(root: root, access: access, tools: tools, assignments: assignments, stagingRoot: stagingRoot, call: call,
+                  openSurface: surface ?? { try await BrowserConnection.openSurface($0, socket: BrowserConnection.socketURL(), team: BrowserConnection.signingTeam()) })
+    }
+    #endif
+
+    /// `stagingRoot` is where files pass between bots and the browsers, which the provider reads too;
+    /// `openSurface` opens a live view of a tab.
     public init(root: URL, access: HubAccess, tools: ToolProviderRegistry, assignments: ToolAssignmentStore,
-                stagingRoot: @escaping @Sendable () throws -> URL = BrowserToolProvider.liveStagingRoot,
-                call: @escaping BrowserToolProvider.Transport,
-                surface: (@Sendable (BrowserRequest) async throws -> SurfaceSocket)? = nil) {
+                stagingRoot: @escaping @Sendable () throws -> URL, call: @escaping BrowserToolProvider.Transport,
+                openSurface: @escaping @Sendable (BrowserRequest) async throws -> SurfaceSocket) {
         self.root = root
         self.access = access
         self.assignments = assignments
         self.call = call
-        self.surface = surface ?? { try await BrowserConnection.openSurface($0, socket: BrowserConnection.socketURL(), team: BrowserConnection.signingTeam()) }
+        self.surface = openSurface
         registry = (try? BrowserAssignments.load(root: root)) ?? BrowserAssignments()
         try? tools.register(BrowserToolProvider(stagingRoot: stagingRoot, transport: call))
         publish()

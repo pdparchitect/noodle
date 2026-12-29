@@ -3,7 +3,7 @@
 
 import AppKit
 import BrowserBridge
-import BrowserCore
+@testable import BrowserService
 import WebKit
 @testable import BrowserEngine
 @testable import NoodleBrowser
@@ -15,7 +15,7 @@ final class BrowserIdleSurfaceTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = BrowserLibrary(root: root), runtime = BrowserRuntime(library: library)
         defer { runtime.shutdown() }
-        XCTAssertEqual(runtime.agentAttention, .seconds(300))
+        XCTAssertEqual(runtime.dispatcher.agentAttention, .seconds(300))
         let tab = try runtime.makeTab(browserID: library.create(name: "Work").id), size = tab.web.frame.size
         tab.attend(for: .seconds(300))
         XCTAssertTrue(tab.web.window === tab.surface)

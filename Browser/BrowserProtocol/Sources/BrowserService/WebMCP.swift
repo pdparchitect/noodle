@@ -3,27 +3,22 @@
 
 import BrowserBridge
 import Foundation
-import WebKit
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
-/// The page runtime exposes website tools only. It has no native message handler,
-/// filesystem access, agent credentials, or way to invoke the Browser broker.
-@MainActor enum BrowserWebMCP {
-    static let source: String = {
-        guard let url = BrowserResources.bundle.url(forResource: "Resources", withExtension: nil)?.appendingPathComponent("WebMCP.js"),
-              let source = try? String(contentsOf: url, encoding: .utf8) else {
-            preconditionFailure("Missing bundled WebMCP runtime")
-        }
+/// The tools a website offers through WebMCP. The page runtime exposes website tools only: it has no native
+/// message handler, filesystem access, agent credentials, or way to invoke the Browser broker.
+public enum BrowserWebMCP {
+    /// Runs among the page's own scripts at the start of every document, in every frame.
+    public static let source: String = {
+        guard let source = try? BrowserResources.script("WebMCP") else { preconditionFailure("Missing bundled WebMCP runtime") }
         return source
     }()
 
-    static func install(into controller: WKUserContentController) {
-        controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart,
-            forMainFrameOnly: false, in: .page))
-    }
-
     /// WebKit does not yet enforce the draft `tools` policy. Honor explicit
     /// response opt-outs at our native discovery/execution boundary as well.
-    static func permits(_ response: URLResponse) -> Bool {
+    public static func permits(_ response: URLResponse) -> Bool {
         guard let response = response as? HTTPURLResponse else { return false }
         if response.value(forHTTPHeaderField: "Origin-Agent-Cluster")?.trimmingCharacters(in: .whitespaces) == "?0" { return false }
         guard let policy = response.value(forHTTPHeaderField: "Permissions-Policy") else { return true }
@@ -45,14 +40,14 @@ import WebKit
     }
 }
 
-extension BrowserTab {
+extension BrowserEngineTab {
     func webMCP(_ request: BrowserRequest) async throws -> String {
         let frame = request.frame ?? "main"
-        guard webMCPAllowed, frame == "main" || frames[frame] != nil else {
+        guard page.webMCPAllowed, frame == "main" || pageFrames[frame] != nil else {
             throw BrowserError("WebMCP is disabled by this document's policy, or the frame is no longer available.")
         }
-        if let info = frames[frame], let url = info.request.url {
-            guard webMCPFramePolicies[url.absoluteString.components(separatedBy: "#")[0]] != false else {
+        if let url = pageFrames[frame]?.url, !url.isEmpty {
+            guard page.webMCPFramePolicies[url.components(separatedBy: "#")[0]] != false else {
                 throw BrowserError("WebMCP is disabled by the frame's response policy.")
             }
         }
