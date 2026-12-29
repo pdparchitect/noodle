@@ -36,6 +36,27 @@ import SwiftUI
   }
 }
 
+extension NoodletPage {
+  /// The menu items marked for the Dock as the page has them now, for the noodlet's own app; nil without any.
+  public func dockMenu() -> NSMenu? {
+    let items = menus.flatMap(\.items).compactMap { if case .item(let item) = $0, item.dock == true { item } else { nil } }
+    guard !items.isEmpty else { return nil }
+    let menu = NSMenu()
+    menu.autoenablesItems = false
+    for item in items {
+      let entry = menu.addItem(withTitle: item.title, action: #selector(chooseInDock), keyEquivalent: "")
+      entry.target = self
+      entry.representedObject = item.id
+      entry.state = item.checked == true ? .on : .off
+      entry.isEnabled = item.enabled != false
+    }
+    return menu
+  }
+  @objc private func chooseInDock(_ sender: NSMenuItem) {
+    if let id = sender.representedObject as? String { choose(id) }
+  }
+}
+
 private struct NoodletMenuItem: View {
   let item: NoodletMenu.Item
   let choose: () -> Void

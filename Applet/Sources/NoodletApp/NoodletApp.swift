@@ -54,6 +54,9 @@ private struct NoodletAppCommands: Commands {
     return true
   }
 
+  /// The noodlet's own items, above the ones macOS adds. Choosing one leaves the window as it is.
+  func applicationDockMenu(_ sender: NSApplication) -> NSMenu? { run.page?.dockMenu() }
+
   func applicationWillTerminate(_ notification: Notification) { run.stop() }
 
   private func fail(_ message: String) {
