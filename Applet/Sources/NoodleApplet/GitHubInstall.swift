@@ -245,6 +245,8 @@ struct NoodletInstallSheet: View {
         if let package = download?.package,
            let picture = (try? NoodletPath.child("preview.png", in: package.url)).flatMap(NSImage.init(contentsOf:)) {
           Color.clear.overlay { Image(nsImage: picture).resizable().aspectRatio(contentMode: .fill) }
+        } else if let package = download?.package {
+          NoodletIcon(package.manifest, package: package.url, size: 88).shadow(color: .black.opacity(0.25), radius: 8, y: 3)
         }
       }.frame(height: 220).clipped()
       VStack(alignment: .leading, spacing: 16) {
@@ -263,7 +265,9 @@ struct NoodletInstallSheet: View {
         }
         VStack(spacing: 0) {
           row("From") {
-            Link("github.com/" + source.name, destination: source.page(at: download?.commit)).lineLimit(1).truncationMode(.middle)
+            Link(destination: source.page(at: download?.commit)) {
+              Text("github.com/\(source.owner)/\(source.repository)").lineLimit(1).truncationMode(.tail)
+            }.help(source.page(at: download?.commit).absoluteString)
           }
           row("Version") { Text(version) }
           row("Can use") { Text(download == nil ? "" : "Internet") }
