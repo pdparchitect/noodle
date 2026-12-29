@@ -6,6 +6,7 @@ import Foundation
 import NoodleCore
 import NoodleRuntime
 import NoodleRuntimeSettings
+import NoodleSettingsUI
 import SwiftUI
 
 /// The welcome's steps, in every app: choose an account, get it ready, meet the team it made. The app says which

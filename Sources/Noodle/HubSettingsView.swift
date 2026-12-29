@@ -8,6 +8,7 @@ import HubMac
 import NoodleCore
 import NoodleHubClient
 import NoodleRuntimeSettings
+import NoodleSettingsUI
 import SwiftUI
 import UniformTypeIdentifiers
 import NoodleWallpaper

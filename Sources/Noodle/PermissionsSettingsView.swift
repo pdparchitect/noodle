@@ -6,6 +6,7 @@ import ApplicationServices
 import AVFoundation
 import CoreGraphics
 import Observation
+import NoodleSettingsUI
 import SwiftUI
 import UserNotifications
 import NoodleRuntimeSettings

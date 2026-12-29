@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import AppKit
+import AppletBridge
 import AppletCore
 import SwiftUI
 import NoodleSettingsUI
 
-enum AppletSettingsTab: Hashable { case general, permissions, secrets, publishing, storage, updates }
+enum AppletSettingsTab: Hashable { case general, permissions, secrets, publishing, storage, companions, updates }
 
 struct AppletSettingsView: View {
     @ObservedObject var background: AppletBackgroundStore
@@ -37,6 +38,11 @@ struct AppletSettingsView: View {
                 .settingsContentSize(width: 580)
                 .tabItem { Label("Storage", systemImage: "internaldrive") }
                 .tag(AppletSettingsTab.storage)
+            ParentAppsSettingsView(noodle: AppletBuildIdentity.current.noodleID, hub: AppletBuildIdentity.current.hubID,
+                                   noodleSummary: "Bots that make noodlets for you, and get more done on your Mac.")
+                .settingsContentSize(width: 580)
+                .tabItem { Label("Companions", systemImage: "square.stack.3d.up") }
+                .tag(AppletSettingsTab.companions)
             AppletUpdatesSettingsView()
                 .settingsContentSize(width: 580)
                 .tabItem { Label("Update", systemImage: "arrow.triangle.2.circlepath") }

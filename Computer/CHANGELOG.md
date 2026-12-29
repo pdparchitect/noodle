@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Settings has a Companions tab for Noodle and Noodle Hub, where you can install or open them.
+
 ### Changed
 
 - Search in Files is the system’s own search field. It stays open while it has text in it.

@@ -3,6 +3,7 @@
 
 import HubCore
 import HubLink
+import NoodleSettingsUI
 import SwiftUI
 
 /// Whether a Hub's devices can reach it, near and away from home, and the addresses invitations

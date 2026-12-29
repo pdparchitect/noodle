@@ -3,6 +3,7 @@
 
 import AppKit
 import Combine
+import ComputerBridge
 import ComputerEngine
 import Sparkle
 import SwiftUI
@@ -62,7 +63,7 @@ struct ComputerCheckForUpdatesButton: View {
     }
 }
 
-enum ComputerSettingsTab: Hashable { case general, storage, external, updates }
+enum ComputerSettingsTab: Hashable { case general, storage, external, companions, updates }
 
 struct ComputerSettingsView: View {
     @State private var selection: ComputerSettingsTab = .general
@@ -79,6 +80,11 @@ struct ComputerSettingsView: View {
             ComputerExternalSettingsView()
                 .tabItem { Label("Agents", systemImage: "point.3.connected.trianglepath.dotted") }
                 .tag(ComputerSettingsTab.external)
+            ParentAppsSettingsView(noodle: ComputerBuildIdentity.current.noodleIDs[0], hub: ComputerBuildIdentity.current.hubID,
+                                   noodleSummary: "Bots that work on your computers for you, and get more done on your Mac.")
+                .settingsContentSize(width: 580)
+                .tabItem { Label("Companions", systemImage: "square.stack.3d.up") }
+                .tag(ComputerSettingsTab.companions)
             ComputerUpdatesSettingsView()
                 .settingsContentSize(width: 580)
                 .tabItem { Label("Update", systemImage: "arrow.triangle.2.circlepath") }

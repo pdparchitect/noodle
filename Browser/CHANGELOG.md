@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Settings has a Companions tab for Noodle and Noodle Hub, where you can install or open them.
+
 ## [0.23.4] - 2026-12-28
 
 ### Changed

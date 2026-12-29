@@ -10,7 +10,7 @@ import NoodleExternalToolsUI
 import NoodleSettingsUI
 import SwiftUI
 
-enum BrowserSettingsTab: Hashable { case general, external, updates }
+enum BrowserSettingsTab: Hashable { case general, external, companions, updates }
 
 struct BrowserSettingsView: View {
     @State private var selection: BrowserSettingsTab
@@ -34,6 +34,10 @@ struct BrowserSettingsView: View {
                     .settingsContentSize(width: 580)
                     .tabItem { Label("Agents", systemImage: "point.3.connected.trianglepath.dotted") }.tag(BrowserSettingsTab.external)
             }
+            ParentAppsSettingsView(noodle: BrowserBuildIdentity.current.noodleID, hub: BrowserBuildIdentity.current.hubID,
+                                   noodleSummary: "Bots that use your browsers for you, and get more done on your Mac.")
+                .settingsContentSize(width: 580)
+                .tabItem { Label("Companions", systemImage: "square.stack.3d.up") }.tag(BrowserSettingsTab.companions)
             BrowserUpdatesSettingsView()
                 .settingsContentSize(width: 580)
                 .tabItem { Label("Update", systemImage: "arrow.triangle.2.circlepath") }.tag(BrowserSettingsTab.updates)
