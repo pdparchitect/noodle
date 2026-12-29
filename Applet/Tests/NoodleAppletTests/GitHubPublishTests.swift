@@ -10,7 +10,7 @@ import XCTest
 
 /// Publishing a noodlet to GitHub: what goes, what never does, and what happens when either side has changed.
 @MainActor final class GitHubPublishTests: XCTestCase {
-    private var root: URL!, defaults: UserDefaults!, suite = "", library: AppletLibrary!, github: StandInRepo!, publisher: NoodletPublisher!, package: NoodletPackage!
+    private var root: URL!, defaults: UserDefaults!, suite = "", library: AppletLibrary!, github: StandInRepo!, publisher: NoodletPublisher!, package: NoodletPackage!, opened: [URL] = []
     private let key = "ghp_" + String(repeating: "a1B2", count: 9)
 
     override func setUp() async throws {
@@ -21,7 +21,8 @@ import XCTest
         github = StandInRepo()
         let keychain = MemorySecrets()
         try keychain.save(["login": "mossy-games", "token": "old", "refresh": "r1", "expires": "0"], account: "github")
-        publisher = NoodletPublisher(library: library, github: GitHubAccount(storage: keychain, send: github.send, pause: { _ in }), pause: { _ in })
+        publisher = NoodletPublisher(library: library, github: GitHubAccount(storage: keychain, send: github.send, pause: { _ in }), pause: { _ in },
+                                    open: { [unowned self] in opened.append($0) })
         package = try NoodletPackage.install([
             "noodlet.json": Data(#"{"version":1,"title":"Mossy *Path*","runtime":"html","entry":"index.html","summary":"Hop home.","extra":7}"#.utf8),
             "index.html": Data("<p>One".utf8), "art/moss.svg": Data("<svg/>".utf8),
@@ -40,8 +41,8 @@ import XCTest
         guard case .ready(let review) = publisher.state else { XCTFail("\(publisher.state)", file: file, line: line); throw CancellationError() }
         return review
     }
-    private func publish(note: String = "", picture: Bool = false) async {
-        publisher.publish(name: "mossy-path", note: note, picture: picture)
+    private func publish(note: String = "", picture: Bool = false, post: Bool = false) async {
+        publisher.publish(name: "mossy-path", note: note, picture: picture, post: post)
         await publisher.work?.value
     }
     private var readme: String { String(decoding: github.files["README.md"] ?? Data(), as: UTF8.self) }
@@ -176,6 +177,54 @@ import XCTest
                        "# Path\n[Install](https://get.usenoodle.app/mossy-games/mossy-path)")
         let again = try await review()
         XCTAssertTrue(again.changes.isEmpty, "\(again.changes)")
+    }
+
+    /// The words and the link of the last post drafted.
+    private func draft() throws -> [String] {
+        let page = try XCTUnwrap(opened.last), parts = try XCTUnwrap(URLComponents(url: page, resolvingAgainstBaseURL: false))
+        XCTAssertTrue(page.absoluteString.hasPrefix("https://x.com/intent/post?"))
+        XCTAssertFalse(page.absoluteString.contains("+"), "X reads one as a space")
+        XCTAssertEqual(parts.queryItems?.map(\.name), ["text", "url"], "No hashtags")
+        return parts.queryItems?.compactMap(\.value) ?? []
+    }
+
+    func testDraftsAPostOnlyOncePublishedAndWhenWanted() async throws {
+        let link = "https://get.usenoodle.app/mossy-games/mossy-path"
+        _ = try await review()
+        github.beforeMove = { [github] in github?.advance() }
+        await publish(post: true)
+        XCTAssertNotNil(publisher.problem)
+        XCTAssertEqual(opened, [], "Nothing to post about when it failed")
+        github.beforeMove = nil
+
+        _ = try await review()
+        await publish(post: true)
+        XCTAssertEqual(try draft(), ["I made Mossy *Path* with Noodle. Hop home.", link])
+
+        try write("<p>Two", "index.html")
+        _ = try await review()
+        await publish(note: "Fog + rain & frogs", post: true)
+        XCTAssertEqual(try draft(), ["New version of Mossy *Path*, made with Noodle: Fog + rain & frogs", link])
+
+        try write("<p>Three", "index.html")
+        _ = try await review()
+        await publish(post: true)
+        XCTAssertEqual(try draft(), ["New version of Mossy *Path*, made with Noodle.", link])
+
+        try write("<p>Four", "index.html")
+        _ = try await review()
+        await publish()
+        XCTAssertEqual(opened.count, 3, "Turned off")
+    }
+
+    func testAPostFitsAndSaysWhenItBeganAsSomeoneElses() throws {
+        let link = URL(string: "https://get.usenoodle.app/a/b")!
+        func words(_ post: NoodletPost) -> String { URLComponents(url: post.page, resolvingAgainstBaseURL: false)?.queryItems?.first?.value ?? "" }
+        XCTAssertEqual(words(NoodletPost(title: "Path", about: "", isNew: true, original: "someone/path", link: link)),
+                       "I made my own version of Path with Noodle.")
+        let long = words(NoodletPost(title: "Path", about: String(repeating: "word ", count: 90), isNew: true, original: nil, link: link))
+        XCTAssertLessThanOrEqual(long.count, 256, "X counts a link as 23 of its 280")
+        XCTAssertTrue(long.hasSuffix("word…"), long)
     }
 
     func testPublishesWithoutTagsWhenGitHubRefusesThem() async throws {

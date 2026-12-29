@@ -92,6 +92,8 @@ struct PublishedFile: Sendable {
   struct Review {
     /// Where it is published already; nil the first time.
     let target: GitHubNoodlet?
+    /// Never published, though a repo may have been made for it.
+    let isNew: Bool
     let head: String?
     let files: [PublishedFile]
     let changes: [Change]
@@ -119,11 +121,14 @@ struct PublishedFile: Sendable {
   private(set) var work: Task<Void, Never>?
   private let library: AppletLibrary
   private let pause: GitHubAccount.Pause
+  private let open: @MainActor (URL) -> Void
 
-  init(library: AppletLibrary, github: GitHubAccount, pause: @escaping GitHubAccount.Pause = { try await Task.sleep(for: .seconds($0)) }) {
+  init(library: AppletLibrary, github: GitHubAccount, pause: @escaping GitHubAccount.Pause = { try await Task.sleep(for: .seconds($0)) },
+       open: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }) {
     self.library = library
     self.github = github
     self.pause = pause
+    self.open = open
   }
 
   func items(for entry: LibraryEntry) -> NoodletPublishItems {
@@ -183,15 +188,21 @@ struct PublishedFile: Sendable {
     }
   }
 
-  /// `name` is for a new repo, and `note` says what is new in one that is there.
-  func publish(name: String, note: String, picture: Bool) {
+  /// `name` is for a new repo, and `note` says what is new in one that is there. `post` drafts a post on X once it is published.
+  func publish(name: String, note: String, picture: Bool, post: Bool) {
     guard let entry, case .ready(let review) = state else { return }
     problem = nil
     state = .publishing(0)
     work = Task {
       do {
         let target = try await publish(entry.package, review, name: name, note: note, picture: picture)
-        if !Task.isCancelled { state = .published(target) }
+        guard !Task.isCancelled else { return }
+        state = .published(target)
+        if post {
+          let manifest = entry.package.manifest, isNew = review.isNew
+          open(NoodletPost(title: manifest.title, about: isNew ? manifest.summary ?? "" : note, isNew: isNew,
+                           original: review.original?.name, link: target.installPage).page)
+        }
       } catch {
         guard !Task.isCancelled else { return }
         problem = error.localizedDescription
@@ -220,7 +231,7 @@ struct PublishedFile: Sendable {
       let original = own(package) == nil ? package.manifest.source.flatMap(GitHubNoodlet.init) : nil
       let readme = NoodletReadme(package, own: words, there: nil, picture: shown, original: original)
       let place = GitHubNoodlet(owner: github.login ?? "", repository: Self.suggestedName(package.manifest.title), folder: nil)
-      return Review(target: nil, head: nil, files: files, changes: Self.changes(Self.going(files, readme, to: place, picture: true), [:]),
+      return Review(target: nil, isNew: true, head: nil, files: files, changes: Self.changes(Self.going(files, readme, to: place, picture: true), [:]),
                     movedOn: false, original: original, picture: ownPicture ? nil : picture, readme: readme)
     }
     let isNew = Self.isNew(head.files)
@@ -234,7 +245,7 @@ struct PublishedFile: Sendable {
       try target.record(head.commit, content: digest, in: package.url)
       await findChanges()
     }
-    return Review(target: target, head: head.commit, files: files, changes: changes,
+    return Review(target: target, isNew: isNew, head: head.commit, files: files, changes: changes,
                   movedOn: head.commit != source.commit, original: nil,
                   picture: !ownPicture && (readme?.hasNewPicture ?? isNew) ? picture : nil, readme: readme)
   }
@@ -413,6 +424,36 @@ struct PublishedFile: Sendable {
   }
 }
 
+/// A post about a noodlet just published, for the person to change and send on X, or not.
+struct NoodletPost {
+  /// Whether publishing suggests one, on until turned off in Settings.
+  static let key = "AppletSuggestsPost"
+  /// X takes 280 characters, and counts any link as 23 after a space.
+  private static let limit = 256
+
+  let title: String
+  /// What it does when it is new, else what is new in it.
+  let about: String
+  let isNew: Bool
+  /// The noodlet someone else published that it started as.
+  let original: String?
+  let link: URL
+
+  var page: URL {
+    let about = about.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    var text = isNew ? "I made \(original == nil ? "" : "my own version of ")\(title) with Noodle" : "New version of \(title), made with Noodle"
+    text += about.isEmpty ? "." : (isNew ? ". " : ": ") + about
+    if text.count > Self.limit {
+      let start = text.prefix(Self.limit - 1)
+      text = (start.lastIndex(of: " ").map { start[..<$0] } ?? start) + "…"
+    }
+    var page = URLComponents(string: "https://x.com/intent/post")!
+    page.queryItems = [URLQueryItem(name: "text", value: text), URLQueryItem(name: "url", value: link.absoluteString)]
+    page.percentEncodedQuery = page.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+    return page.url!
+  }
+}
+
 /// Asks before publishing: where it goes, and every file that becomes public.
 struct NoodletPublishSheet: View {
   @ObservedObject var publisher: NoodletPublisher
@@ -421,6 +462,8 @@ struct NoodletPublishSheet: View {
   @State private var name = ""
   @State private var note = ""
   @State private var picture = true
+  @AppStorage(NoodletPost.key) private var suggestsPost = true
+  @State private var post = true
   @State private var filesHeight: CGFloat = 34
 
   var body: some View {
@@ -522,10 +565,11 @@ struct NoodletPublishSheet: View {
     }
     if !keys.isEmpty { warning("Anyone could copy a password or key once it’s published.") }
     if let original = review.original { warning("This came from \(original.name). Check that its licence lets you share it.") }
+    if suggestsPost, !review.changes.isEmpty { Toggle("Draft a post on X", isOn: $post) }
     if let problem = publisher.problem { Text(problem).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
     buttons {
       if !review.changes.isEmpty {
-        Button(keys.isEmpty && !review.movedOn ? "Publish" : "Publish Anyway") { publisher.publish(name: name, note: note, picture: picture) }
+        Button(keys.isEmpty && !review.movedOn ? "Publish" : "Publish Anyway") { publisher.publish(name: name, note: note, picture: picture, post: suggestsPost && post) }
           .buttonStyle(.borderedProminent)
       }
     }

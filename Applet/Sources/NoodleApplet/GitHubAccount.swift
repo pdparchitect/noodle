@@ -181,15 +181,19 @@ import SwiftUI
 /// The platforms noodlets can be published to, and the account connected to each.
 struct AppletPublishingSettingsView: View {
   @ObservedObject var github: GitHubAccount
+  @AppStorage(NoodletPost.key) private var suggestsPost = true
 
   var body: some View {
     SettingsListPanel(empty: "", isEmpty: false) {
-      SettingsListRow(title: "GitHub", detail: github.login ?? "Not connected", divider: false) {
+      SettingsListRow(title: "GitHub", detail: github.login ?? "Not connected") {
         if github.login == nil {
           Button("Connect…") { github.connect() }
         } else {
           Button("Disconnect") { github.disconnect() }
         }
+      }
+      SettingsListRow(title: "Draft a Post on X", detail: "After publishing a noodlet", divider: false) {
+        Toggle("Draft a Post on X", isOn: $suggestsPost).labelsHidden().toggleStyle(.switch)
       }
     }
     .sheet(isPresented: Binding(get: { github.step != nil }, set: { if !$0 { github.cancel() } })) {
