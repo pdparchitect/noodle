@@ -21,6 +21,7 @@
 
 ### Fixed
 
+- A noodlet that names the same permission twice opens and asks once. It used to quit Applet, and every open noodlet with it.
 - A noodlet’s symbol sits in the middle of its icon. It was slightly off, most often to the left.
 - A noodlet still playing on a TV when you quit opens next time where its window was on the Mac, not where it was on the TV.
 
