@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Noodlets can be installed from a public GitHub repo, or from a folder in one, with a link. Applet shows what the noodlet is, where it comes from and what it can use, and adds it only when you choose Install. It is a copy of your own, with its own data, and never updates by itself.
+
 ## [0.35.0] - 2026-12-28
 
 ### Added

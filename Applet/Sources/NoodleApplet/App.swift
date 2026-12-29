@@ -25,7 +25,8 @@ struct NoodleAppletApp: App {
 
   var body: some Scene {
     Window(AppletBuildIdentity.current.appName, id: "library") {
-      LibraryView(library: delegate.library, runtime: delegate.runtime, installedApps: delegate.installedApps, background: delegate.background)
+      LibraryView(library: delegate.library, runtime: delegate.runtime, installedApps: delegate.installedApps, background: delegate.background,
+                  installer: delegate.installer)
         .companionSettingsAccess()
         .handlesExternalEvents(preferring: [], allowing: [])
         .frame(minWidth: 850, minHeight: 580)
@@ -142,6 +143,7 @@ private struct AppletMenu: View {
   lazy var runtime = AppletRuntime(library: library)
   private lazy var spotlight = AppletSpotlight(library: library)
   lazy var installedApps = InstalledApps(library: library)
+  lazy var installer = NoodletInstaller(library: library)
   private var openedExternalItem = false
   private let launchLog = ProductLog(.applet, .lifecycle)
 
@@ -304,7 +306,10 @@ private struct AppletMenu: View {
         continue
       }
       do {
-        if NoodletLink.id(in: url) != nil {
+        if let noodlet = GitHubNoodlet(link: url) {
+          reopenLibrary()
+          installer.ask(noodlet)
+        } else if NoodletLink.id(in: url) != nil {
           try openNoodlet(NoodletLink.requireID(in: url))
         } else if url.isFileURL {
           try library.grant(url)
@@ -348,6 +353,7 @@ private struct LibraryView: View {
   @ObservedObject var runtime: AppletRuntime
   let installedApps: InstalledApps
   @ObservedObject var background: AppletBackgroundStore
+  @ObservedObject var installer: NoodletInstaller
   @State private var search = ""
   @Environment(\.colorScheme) private var colorScheme
   @State private var selection: LibraryFilter? = .section(.all)
@@ -477,6 +483,9 @@ private struct LibraryView: View {
     .onChange(of: space) { if person != nil { selection = .section(.all) } }
     .onAppear { columnVisibility = sidebarVisible ? .all : .detailOnly }
     .onChange(of: columnVisibility) { _, value in sidebarVisible = value != .detailOnly }
+    .sheet(isPresented: Binding(get: { installer.source != nil }, set: { if !$0 { installer.cancel() } })) {
+      if let source = installer.source { NoodletInstallSheet(installer: installer, source: source, open: runtime.open) }
+    }
     .alert(
       AppletBuildIdentity.current.appName,
       isPresented: Binding(

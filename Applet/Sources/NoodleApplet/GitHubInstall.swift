@@ -1,0 +1,310 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+import AppletBridge
+import AppletCore
+import Foundation
+import NoodleSettingsUI
+import NoodletRuntime
+import SwiftUI
+
+/// A noodlet in a public GitHub repo: at its top, or in one of its folders.
+struct GitHubNoodlet: Equatable, Sendable {
+  let owner: String
+  let repository: String
+  let folder: String?
+
+  static let maximumSize = 200 * 1_048_576
+  static let maximumFiles = 2_000
+
+  /// A web address answered with its content and status.
+  typealias Fetch = @Sendable (URL) async throws -> (Data, Int)
+
+  /// A copy fetched and checked, not yet in the library.
+  struct Download: Sendable {
+    let package: NoodletPackage
+    let commit: String
+    let date: Date?
+  }
+
+  init(owner: String, repository: String, folder: String?) {
+    self.owner = owner
+    self.repository = repository
+    self.folder = folder
+  }
+
+  /// The noodlet `noodlet://install?repo=owner/name&folder=path` asks to install; nil for any other link.
+  init?(link: URL) {
+    guard link.scheme?.lowercased() == AppletBuildIdentity.current.urlScheme,
+          let parts = URLComponents(url: link, resolvingAgainstBaseURL: false),
+          parts.host == "install", parts.user == nil, parts.port == nil, ["", "/"].contains(parts.path), parts.fragment == nil,
+          let items = parts.queryItems, Set(items.map(\.name)).count == items.count,
+          items.allSatisfy({ ["repo", "folder"].contains($0.name) }),
+          let repo = items.first(where: { $0.name == "repo" })?.value
+    else { return nil }
+    let names = repo.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+    // GitHub's own rules for the names of accounts and repos.
+    guard names.count == 2,
+          names[0].range(of: "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$", options: .regularExpression) != nil,
+          names[1].range(of: "^[A-Za-z0-9._-]{1,100}$", options: .regularExpression) != nil, ![".", ".."].contains(names[1])
+    else { return nil }
+    let folder = items.first { $0.name == "folder" }?.value
+    if let folder { guard (try? NoodletPath.validate(folder)) != nil else { return nil } }
+    self.init(owner: names[0], repository: names[1], folder: folder)
+  }
+
+  /// Its page on GitHub, at `commit` when given.
+  func page(at commit: String? = nil) -> URL {
+    let repo = URL(string: "https://github.com/\(owner)/\(repository)")!
+    guard commit != nil || folder != nil else { return repo }
+    let tree = repo.appendingPathComponent("tree/\(commit ?? "HEAD")")
+    return folder.map { tree.appendingPathComponent($0) } ?? tree
+  }
+  var name: String { "\(owner)/\(repository)" + (folder.map { "/" + $0 } ?? "") }
+
+  /// Fetches the newest version into a package in `stage`, checked as any other. Everything comes from one commit,
+  /// and its size is known before any file is fetched. Nothing in it runs.
+  func download(into stage: URL, fetch: @escaping Fetch, progress: @escaping @MainActor (Double) -> Void = { _ in }) async throws -> Download {
+    struct Commit: Decodable {
+      struct Details: Decodable { struct Person: Decodable { let date: String? }; let committer: Person? }
+      let sha: String
+      let commit: Details
+    }
+    struct Tree: Decodable {
+      struct Item: Decodable { let path: String, mode: String, type: String; let size: Int? }
+      let tree: [Item]
+      let truncated: Bool
+    }
+    let api = "https://api.github.com/repos/\(owner)/\(repository)"
+    let head = try JSONDecoder().decode(Commit.self, from: try await Self.get(URL(string: api + "/commits/HEAD")!, fetch))
+    guard head.sha.count >= 40, head.sha.allSatisfy(\.isHexDigit) else { throw AppletError("GitHub sent an answer Applet can’t read.") }
+    let tree = try JSONDecoder().decode(Tree.self, from: try await Self.get(URL(string: api + "/git/trees/\(head.sha)?recursive=1")!, fetch))
+    guard !tree.truncated else { throw AppletError("\(name) is too large to install from.") }
+
+    let prefix = folder.map { $0 + "/" } ?? ""
+    // As in any package, hidden files and folders are not part of it.
+    let files = tree.tree.filter { $0.type == "blob" && $0.path.hasPrefix(prefix) }
+      .map { (name: String($0.path.dropFirst(prefix.count)), item: $0) }
+      .filter { !$0.name.split(separator: "/").contains { $0.hasPrefix(".") } }
+    guard files.contains(where: { $0.name == AppletFormat.manifest }) else {
+      throw AppletError("There is no \(AppletFormat.noun) in \(name).")
+    }
+    let total = files.reduce(0) { $0 + ($1.item.size ?? 0) }
+    guard files.count <= Self.maximumFiles, total <= Self.maximumSize else {
+      throw AppletError("This \(AppletFormat.noun) is too large to install: at most \(Self.maximumFiles) files and \(Self.maximumSize / 1_048_576) MB.")
+    }
+    let url = stage.appendingPathComponent("\(AppletFormat.title).\(AppletBuildIdentity.current.fileExtension)")
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    let raw = URL(string: "https://raw.githubusercontent.com/\(owner)/\(repository)/\(head.sha)")!
+    func save(_ file: (name: String, item: Tree.Item)) async throws -> Int {
+      guard file.item.mode != "120000" else { throw AppletError("\(file.name) is a link, which a \(AppletFormat.noun) can’t have.") }
+      let target = try NoodletPath.child(file.name, in: url)
+      let data = try await Self.get(raw.appendingPathComponent(file.item.path), fetch)
+      guard !data.starts(with: Data("version https://git-lfs.github.com/spec/".utf8)) else {
+        throw AppletError("\(file.name) is kept in Git LFS, which Applet can’t install from.")
+      }
+      guard file.item.size == nil || file.item.size == data.count else { throw AppletError("\(file.name) didn’t arrive whole. Try again.") }
+      try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try data.write(to: target)
+      return data.count
+    }
+    try await withThrowingTaskGroup(of: Int.self) { group in
+      var left = files[...], arrived = 0
+      for _ in 0..<6 { if let file = left.popFirst() { group.addTask { try await save(file) } } }
+      while let count = try await group.next() {
+        arrived += count
+        await progress(total == 0 ? 1 : Double(arrived) / Double(total))
+        if let file = left.popFirst() { group.addTask { try await save(file) } }
+      }
+    }
+    try record(head.sha, in: url)
+    return Download(package: try NoodletPackage(url: url), commit: head.sha,
+                    date: head.commit.committer?.date.flatMap { try? Date($0, strategy: .iso8601) })
+  }
+
+  /// Notes in the manifest where the copy came from, for its bot to compare with later. Nothing acts on it.
+  private func record(_ commit: String, in package: URL) throws {
+    let file = package.appendingPathComponent(AppletFormat.manifest)
+    guard var manifest = try? JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any] else {
+      throw AppletError("\(AppletFormat.manifest) in \(name) can’t be read.")
+    }
+    var source = ["repository": "https://github.com/\(owner)/\(repository)", "commit": commit]
+    source["folder"] = folder
+    manifest["source"] = source
+    try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]).write(to: file)
+  }
+
+  private static func get(_ url: URL, _ fetch: Fetch) async throws -> Data {
+    let (data, status) = try await fetch(url)
+    switch status {
+    case 200: return data
+    case 404, 409: throw AppletError("GitHub has nothing to install there. The repo may be private, empty or gone.")
+    case 403, 429: throw AppletError("GitHub is limiting how much this Mac can ask for. Try again later.")
+    default: throw AppletError("GitHub couldn’t answer (\(status)). Try again later.")
+    }
+  }
+
+  /// Asks GitHub itself, as nobody: no account, cookies or cache.
+  static let web: Fetch = { [session = URLSession(configuration: .ephemeral)] url in
+    let (data, response) = try await session.data(from: url)
+    return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+  }
+}
+
+/// Installs a noodlet a link asked for, once the person agrees: until then it is a checked download outside the library.
+@MainActor final class NoodletInstaller: ObservableObject {
+  enum State {
+    case loading(Double)
+    case ready(GitHubNoodlet.Download)
+    case failed(String)
+  }
+  /// What the person is being asked about; nil when nothing is.
+  @Published private(set) var source: GitHubNoodlet?
+  @Published private(set) var state = State.loading(0)
+  private(set) var loading: Task<Void, Never>?
+  private let library: AppletLibrary
+  private let fetch: GitHubNoodlet.Fetch
+  private var stage: URL?
+
+  init(library: AppletLibrary, fetch: @escaping GitHubNoodlet.Fetch = GitHubNoodlet.web) {
+    self.library = library
+    self.fetch = fetch
+  }
+
+  func ask(_ source: GitHubNoodlet) {
+    cancel()
+    let stage = FileManager.default.temporaryDirectory.appendingPathComponent("Install-\(UUID().uuidString)", isDirectory: true)
+    self.stage = stage
+    self.source = source
+    state = .loading(0)
+    loading = Task { [weak self, fetch] in
+      let result: State
+      do {
+        result = .ready(try await source.download(into: stage, fetch: fetch) { done in
+          if self?.stage == stage { self?.state = .loading(done) }
+        })
+      } catch { result = .failed(error.localizedDescription) }
+      // Cancelled, or another link took its place.
+      guard let self, self.stage == stage else {
+        try? FileManager.default.removeItem(at: stage)
+        return
+      }
+      self.state = result
+    }
+  }
+
+  func cancel() {
+    loading?.cancel()
+    loading = nil
+    if let stage { try? FileManager.default.removeItem(at: stage) }
+    stage = nil
+    source = nil
+  }
+
+  @discardableResult func install() async throws -> NoodletPackage? {
+    guard case .ready(let download) = state, source != nil else { return nil }
+    let package = try await library.add(download.package)
+    cancel()
+    return package
+  }
+}
+
+/// Asks before installing a noodlet from GitHub: what it is, where it comes from and what it may use.
+struct NoodletInstallSheet: View {
+  @ObservedObject var installer: NoodletInstaller
+  let source: GitHubNoodlet
+  let open: (NoodletPackage) -> Void
+  @State private var installing = false
+  @State private var failure: String?
+
+  private var download: GitHubNoodlet.Download? {
+    if case .ready(let download) = installer.state { return download }
+    return nil
+  }
+  private var problem: String? {
+    if case .failed(let message) = installer.state { return message }
+    return failure
+  }
+  private var version: String {
+    guard let download else { return "" }
+    return ([String(download.commit.prefix(7))] + [download.date?.formatted(date: .abbreviated, time: .omitted)].compactMap { $0 })
+      .joined(separator: ", ")
+  }
+  private var asks: String {
+    guard let download else { return "" }
+    let titles = (download.package.manifest.permissions ?? []).compactMap { NoodletManifest.permissionTitles[$0] }
+    return titles.isEmpty ? "Nothing else" : titles.formatted(.list(type: .and, width: .narrow))
+  }
+
+  var body: some View {
+    let manifest = download?.package.manifest
+    VStack(spacing: 0) {
+      ZStack {
+        LinearGradient(colors: [Color(red: 0.2, green: 0.3, blue: 0.28), Color(red: 0.53, green: 0.61, blue: 0.39)],
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+        if let package = download?.package,
+           let picture = (try? NoodletPath.child("preview.png", in: package.url)).flatMap(NSImage.init(contentsOf:)) {
+          Color.clear.overlay { Image(nsImage: picture).resizable().aspectRatio(contentMode: .fill) }
+        }
+      }.frame(height: 220).clipped()
+      VStack(alignment: .leading, spacing: 16) {
+        HStack(spacing: 12) {
+          Group {
+            if let package = download?.package {
+              NoodletIcon(package.manifest, package: package.url, size: 46)
+            } else {
+              RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.quaternary)
+            }
+          }.frame(width: 46, height: 46)
+          VStack(alignment: .leading, spacing: 2) {
+            Text("Install “\(manifest?.title ?? source.repository)”?").font(.headline).lineLimit(1).truncationMode(.middle)
+            Text(manifest?.summary ?? " ").foregroundStyle(.secondary).lineLimit(1)
+          }
+        }
+        VStack(spacing: 0) {
+          row("From") {
+            Link("github.com/" + source.name, destination: source.page(at: download?.commit)).lineLimit(1).truncationMode(.middle)
+          }
+          row("Version") { Text(version) }
+          row("Can use") { Text(download == nil ? "" : "Internet") }
+          row("Will ask for", last: true) { Text(asks).lineLimit(1) }
+        }.background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
+        Group {
+          if let problem {
+            Text(problem).foregroundStyle(.red)
+          } else if case .loading(let done) = installer.state {
+            ProgressView(value: done)
+          } else {
+            Text("Noodle hasn’t checked this \(AppletFormat.noun). Install it only if you trust who made it.").foregroundStyle(.secondary)
+          }
+        }.font(.callout).frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+        HStack {
+          Spacer()
+          Button("Cancel") { installer.cancel() }.keyboardShortcut(.cancelAction).disabled(installing)
+          // Not the default button: a link that opens this must not be one Return away from installing.
+          Button("Install") {
+            installing = true
+            Task {
+              defer { installing = false }
+              do { if let package = try await installer.install() { open(package) } } catch { failure = error.localizedDescription }
+            }
+          }.disabled(download == nil || installing)
+        }
+      }.padding(20)
+    }
+    .frame(width: 440)
+    .noodleSheetSizing()
+    .interactiveDismissDisabled(installing)
+  }
+
+  private func row(_ title: String, last: Bool = false, @ViewBuilder value: () -> some View) -> some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 16) {
+        Text(title)
+        Spacer(minLength: 0)
+        value().foregroundStyle(.secondary)
+      }.padding(.horizontal, 12).frame(height: 34)
+      if !last { Divider().padding(.leading, 12) }
+    }
+  }
+}
