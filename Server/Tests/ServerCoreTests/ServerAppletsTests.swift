@@ -5,6 +5,11 @@
 import AppletService
 import Foundation
 import Glibc
+import HubCore
+import HubWire
+import NoodleCore
+import NoodleRuntime
+import NoodleToolConnections
 @testable import ServerCore
 import XCTest
 
@@ -104,5 +109,50 @@ private final class Heard: @unchecked Sendable {
     private var heard: [String] = []
     func add(_ line: String) { lock.withLock { heard.append(line) } }
     var lines: [String] { lock.withLock { heard } }
+}
+
+extension ServerAppletsTests {
+    /// Stands in for nappletd: which bots it was told may use the applet tool.
+    private final class Runner: HubNoodletRunning {
+        var granted: Set<UUID> = []
+        func start(agents: [AgentRecord]) { granted = Set(agents.map(\.id)) }
+        func hasPreview(_ url: URL) async -> Bool { false }
+        func companion(_ request: AppletRequest) async throws -> AppletResponse { throw LinkError("Not here.") }
+        func liveView(_ request: AppletRequest) async throws -> any HubLiveView { throw LinkError("Not here.") }
+    }
+
+    /// A bot has the applet tool only while its owner's plan, and the server, include noodlets.
+    func testOnlyBotsWhoseOwnersHaveNoodletsGetTheAppletTool() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodlets-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let repository = WorkspaceRepository(rootURL: root)
+        try repository.prepare()
+        let alice = try repository.createAgent(named: "Alice").agent, bert = try repository.createAgent(named: "Bert").agent
+        let access = HubAccess(url: root.appendingPathComponent("access.json"))
+        let ada = try access.addUser(named: "Ada"), bob = try access.addUser(named: "Bob")
+        let family = try access.addPlan(named: "Family")
+        access.move(bob, to: family)
+        access.setOwner(ada, ofBot: alice.id)
+        access.setOwner(bob, ofBot: bert.id)
+        let runner = Runner()
+        let bots = HubBots(repository: repository, runtime: AgentRuntimeCoordinator(discovery: HarnessDiscovery(fixed: [:]), harnesses: HarnessSelection()),
+                           access: access, connections: HubConnections(root: root, access: access, service: ToolConnectionService(namespace: "test"),
+                                                                       tools: ToolProviderRegistry(), assignments: ToolAssignmentStore()),
+                           computers: nil, browsers: nil, applets: runner, uploads: root.appendingPathComponent("Uploads"),
+                           readMarks: root.appendingPathComponent("read.json"), pins: nil, notifications: nil)
+        try bots.start()
+        defer { bots.stop() }
+        XCTAssertEqual(runner.granted, [alice.id, bert.id])
+        access.setOffers(.noodlets, false, in: family)
+        for _ in 0..<1000 where runner.granted.count != 1 { await Task.yield() }
+        XCTAssertEqual(runner.granted, [alice.id], "Bob's plan leaves noodlets out")
+        access.setOffers(.noodlets, false)
+        for _ in 0..<1000 where !runner.granted.isEmpty { await Task.yield() }
+        XCTAssertEqual(runner.granted, [], "The server leaves them out for everyone")
+        access.setOffers(.noodlets, true)
+        access.setOffers(.noodlets, true, in: family)
+        for _ in 0..<1000 where runner.granted.count != 2 { await Task.yield() }
+        XCTAssertEqual(runner.granted, [alice.id, bert.id])
+    }
 }
 #endif
