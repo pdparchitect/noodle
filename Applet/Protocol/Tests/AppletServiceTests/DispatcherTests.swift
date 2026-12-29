@@ -31,8 +31,12 @@ import XCTest
     func show() { setMuted(false); isShown = true }
     func hide() { setMuted(true); isShown = false }
     func makeWay() { madeWay = true }
+    /// Stuck in its script: what it is asked waits until it is let go.
+    var frozen = false { didSet { if !frozen { waiting.forEach { $0.resume() }; waiting = [] } } }
+    private var waiting: [CheckedContinuation<Void, Never>] = []
     func evaluate(_ source: String) async throws -> String {
         evaluated.append(source)
+        if frozen { await withCheckedContinuation { waiting.append($0) } }
         return "42"
     }
     func picture(width: Int?) async throws -> NoodletPicture {
@@ -61,6 +65,18 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
     func accounts() throws -> [String] { lock.withLock { Array(items.keys) } }
 }
 
+/// A recording that films nothing, of a page that froze.
+@MainActor private final class StandInRecording: NoodletRecording {
+    let url = URL(fileURLWithPath: "/tmp/x.mp4")
+    let isCut = true
+    let freezes: String? = "It froze."
+    func start(picture: @escaping @MainActor () async throws -> NoodletPicture, duration: Double, take: PageTake?) {}
+    func played() async {}
+    func appendAudio(_ samples: [Int16], at: Double) {}
+    func finish() async throws {}
+    func cancel() {}
+}
+
 /// How any host answers Applet requests, on an engine of its own.
 @MainActor final class DispatcherTests: XCTestCase {
     private let hub = "uid:900", bot = "4c1c0e4e-6a0a-4a8e-9b51-5e0c1c1a3f00", other = "9d0e5b1a-0000-4000-8000-000000000001"
@@ -74,12 +90,13 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
 
     override func tearDown() async throws { try? FileManager.default.removeItem(at: root) }
 
-    private func dispatcher(permissions: [String]? = nil) throws -> AppletDispatcher {
+    private func dispatcher(permissions: [String]? = nil, recording: StandInRecording? = nil) throws -> AppletDispatcher {
         let library = try BotLibrary(root: root.appendingPathComponent("Applet"), folders: [BotFolder(url: agents, isHub: true)],
                                      secrets: AppletSecrets(storage: MemorySecrets()))
         return AppletDispatcher(library: library, engine: engine, callers: .init(hub: hub),
                                 authorize: { $0.manifest.permissions?.isEmpty == false ? "Servers give noodlets no permissions." : nil },
-                                permissions: { _ in nil }, capabilities: ["inspect", "eval"])
+                                permissions: { _ in nil }, recorder: recording.map { recording in { _, _, _ in recording } },
+                                capabilities: ["inspect", "eval"])
     }
 
     /// A noodlet in `owner`'s workspace.
@@ -279,6 +296,67 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
         record.owner = bot
         let refused = await dispatcher.perform(record, caller: hub)
         XCTAssertEqual(refused.errorCode, "unsupported-operation")
+    }
+
+    /// Freezes the session's page `times` times, four seconds apart, on a clock of the test's own.
+    private func freeze(_ session: NoodletSession, _ page: StandInPage, times: Int) async throws {
+        session.watching?.cancel()
+        for _ in 0..<100 where session.responsiveness.asked != nil { await Task.yield() }
+        let start = ContinuousClock.now + .seconds(3600)
+        for time in 0..<times {
+            let asked = start + .seconds(time * 4)
+            page.frozen = true
+            session.check(at: asked)
+            for second in 1...3 { session.check(at: asked + .seconds(second)) }
+            page.frozen = false
+            for _ in 0..<1000 where session.responsiveness.asked != nil { await Task.yield() }
+            XCTAssertNil(session.responsiveness.asked)
+        }
+    }
+
+    /// A noodlet running unseen for a bot that freezes over and over is stopped, and the bot is told why.
+    func testAHeadlessNoodletThatKeepsFreezingIsStopped() async throws {
+        let dispatcher = try dispatcher()
+        let opened = await open(dispatcher, try noodlet())
+        let session = try XCTUnwrap(dispatcher.sessions[try XCTUnwrap(opened.sessionID)]), page = engine.pages[0]
+        try await freeze(session, page, times: 4)
+        XCTAssertEqual(session.state, "running")
+        try await freeze(session, page, times: 5)
+        XCTAssertEqual(session.state, "failed")
+        XCTAssertTrue(page.stopped)
+        var eval = AppletRequest(.eval, sessionID: session.id)
+        eval.owner = bot
+        let refused = await dispatcher.perform(eval, caller: hub)
+        XCTAssertEqual(refused.errorCode, "session-not-running")
+        XCTAssertTrue(refused.error?.contains("froze") == true, refused.error ?? "Nothing said")
+    }
+
+    /// One on the person's own data may hold what they have not saved, so it is left running.
+    func testABackgroundNoodletThatKeepsFreezingIsLeftRunning() async throws {
+        let dispatcher = try dispatcher()
+        var request = AppletRequest(.open)
+        request.path = try noodlet().path
+        request.owner = bot
+        request.mode = "background"
+        let opened = await dispatcher.perform(request, caller: hub)
+        let session = try XCTUnwrap(dispatcher.sessions[try XCTUnwrap(opened.sessionID)])
+        XCTAssertNil(session.watching)
+    }
+
+    /// A recording is never cut off for freezing; the bot hears of it with the video instead.
+    func testARecordingGoesOnThroughFreezesAndSaysSo() async throws {
+        let recording = StandInRecording(), dispatcher = try dispatcher(recording: recording)
+        let opened = await open(dispatcher, try noodlet())
+        let session = try XCTUnwrap(dispatcher.sessions[try XCTUnwrap(opened.sessionID)])
+        var record = AppletRequest(.recordStart, sessionID: session.id)
+        record.owner = bot
+        let started = await dispatcher.perform(record, caller: hub)
+        XCTAssertNil(started.error)
+        try await freeze(session, engine.pages[0], times: 6)
+        XCTAssertEqual(session.state, "running")
+        record.operation = .recordStop
+        let stopped = await dispatcher.perform(record, caller: hub)
+        XCTAssertEqual(stopped.text, "\(AppletOperation.cutRecording) It froze.")
     }
 
     /// A noodlet the person has in front of them stays up until its next version has taken its place.

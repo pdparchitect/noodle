@@ -136,6 +136,7 @@ extension SurfaceStreamer: @retroactive NoodletLiveView {}
       let whole = !Task.isCancelled
       do {
         try await recording.finish()
+        if let freezes = recording.freezes { session?.log.append("recording", freezes) }
         if whole, !Task.isCancelled { try await AppletVideoWriter.clip(of: raw, to: clip) }
       } catch { session?.log.append("recording", "No video of what it showed when presented: \(error.localizedDescription)") }
       try? FileManager.default.removeItem(at: raw)

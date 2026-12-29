@@ -44,6 +44,29 @@ extension NoodletVideoWriter {
     private var sound: [Int16] = []
     private var limit = 0
     public private(set) var isCut = false
+    /// A picture that takes this long counts as a freeze.
+    var freeze = Duration.seconds(1)
+    /// How many pictures did, the longest of them, and where in the video the first is.
+    private var frozen: (count: Int, longest: Duration, first: Int64)?
+    /// Filmed on the page's own clock.
+    private var isFilmed = false
+
+    public var freezes: String? {
+        guard let frozen else { return nil }
+        return """
+            The \(AppletFormat.noun) froze \(frozen.count == 1 ? "once" : "\(frozen.count) times") while it was filmed, for \
+            \(frozen.count == 1 ? "" : "up to ")\(frozen.longest.spoken), first at \
+            \(Duration.seconds(Double(frozen.first) / Double(Self.framesPerSecond)).spoken) into the video. \
+            \(isFilmed ? "Motion is still smooth, but its sound may be out of step." : "The picture stands still there.") \
+            Do heavy work before filming, keep each draw short, and film it again.
+            """
+    }
+
+    /// Counts the picture at `slot` as a freeze if it took too long.
+    private func took(_ time: Duration, at slot: Int64) {
+        guard time >= freeze else { return }
+        frozen = ((frozen?.count ?? 0) + 1, max(frozen?.longest ?? .zero, time), frozen?.first ?? slot)
+    }
 
     public init(url: URL, film: NoodletFilm?, writer: any NoodletVideoWriter) {
         self.url = url
@@ -64,6 +87,7 @@ extension NoodletVideoWriter {
         started = ContinuousClock.now
         task = Task { [weak self, film] in
             if let film, await film.begin(Self.framesPerSecond) {
+                self?.isFilmed = true
                 await self?.film(film, picture: picture, duration: duration, take: take)
                 await film.end()
             } else {
@@ -96,14 +120,18 @@ extension NoodletVideoWriter {
         var slot: Int64 = 0
         while !Task.isCancelled, slot < last {
             do {
+                var began = clock.now
                 if slot > 0 {
                     let wait = Self.wait(before: slot, elapsed: Self.seconds(clock.now - start))
                     if wait > 0 { try await Task.sleep(for: .seconds(wait)) }
+                    began = clock.now
                     try await film.advance()
                 } else {
                     try await take?.begin()
                 }
-                try await append(try await picture(), at: slot, patient: true)
+                let shown = try await picture()
+                took(clock.now - began, at: slot)
+                try await append(shown, at: slot, patient: true)
                 slot += 1
                 if try await take?.isOver() == true { isCut = false; break }
             } catch is CancellationError { break } catch {
@@ -121,8 +149,11 @@ extension NoodletVideoWriter {
         var slot: Int64 = 0
         while !Task.isCancelled, slot < last {
             do {
+                let began = clock.now
                 if slot == 0 { try await take?.begin() }
-                try await append(try await picture(), at: slot, patient: false)
+                let shown = try await picture()
+                took(clock.now - began, at: slot)
+                try await append(shown, at: slot, patient: false)
                 if try await take?.isOver() == true { isCut = false; break }
                 let elapsed = Self.seconds(clock.now - start)
                 slot = Self.slot(after: slot, elapsed: elapsed)

@@ -428,6 +428,15 @@ public enum AppletGuidance {
         foreground: a background page is shown and unmuted, while a headless session,
         which cannot gain user data after launch, is closed and started again. Expect
         session-not-running after that and open the noodlet again.
+        All apps share one graphics chip, and a draw that has started cannot be interrupted, so a
+        page that draws for seconds at a time freezes the user's whole Mac, even from out of
+        sight. Keep each GPU draw under about 8 ms: split heavy ones into small tiles with
+        scissor, one sample a draw, send one, wait for it to finish, and leave a gap before the
+        next. Do not queue a whole pass, and call readPixels once, at the end. Break up long
+        scripts too. Never use a hidden noodlet to render for minutes on end. A headless session
+        that stops answering 5 times in 30 seconds is stopped, and its failure says so. A
+        recording is never stopped for it, but freezes can show in the video or put its sound out
+        of step: do heavy work before filming, and film again when record or logs say it froze.
         Hidden pages may pause RAF and visibility-gated games. Check rendering diagnostics
         and actual captured pixels; running does not imply visual readiness. For explicit
         synthetic RAF tests use open --mode headless --test-clock, then step --frames 60.

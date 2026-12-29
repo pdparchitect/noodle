@@ -341,6 +341,11 @@ final class WebRunner: NSObject, NoodletEnginePage, NoodletPageHost, NSWindowDel
   /// What a person watching remotely did, as real events in the page.
   func deliver(_ input: SurfaceInput) async throws { try injector.deliver(input) }
   func evaluate(_ source: String) async throws -> String { try await page.evaluate(source) }
+  func answer() async {
+    await withCheckedContinuation { done in
+      web.evaluateJavaScript("0", in: nil, in: .defaultClient) { _ in done.resume() }
+    }
+  }
   /// A key the controller holds or lets go, as the key events a keyboard gives the page.
   private func press(_ change: GamepadKeyChange) {
     guard let script = PageKeys.script(for: .hold(key: change.key, pressed: change.pressed)) else { return }

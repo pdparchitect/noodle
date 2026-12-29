@@ -402,7 +402,7 @@ import NoodletWeb
                     throw AppletError("A person is using this \(AppletFormat.noun) right now. Try again when they're done.", code: "session-busy")
                 }
                 guard session.state == "running" else {
-                    throw AppletError("Session \(session.id) (\(session.mode)) is \(session.state).", code: "session-not-running")
+                    throw session.notRunning
                 }
                 if request.operation == .step, !session.testClock {
                     throw AppletError("step requires an HTML session opened with --mode headless --test-clock.", code: "unsupported-operation")
@@ -442,7 +442,9 @@ import NoodletWeb
         var response = status(session)
         response.artifactID = register(recording.url, owner: owner)
         response.mediaType = "video/mp4"
-        if recording.isCut { response.text = AppletOperation.cutRecording }
+        if let freezes = recording.freezes { session.log.append("recording", freezes) }
+        let notes = [recording.isCut ? AppletOperation.cutRecording : nil, recording.freezes].compactMap { $0 }
+        if !notes.isEmpty { response.text = notes.joined(separator: " ") }
         return response
     }
 
@@ -610,6 +612,7 @@ import NoodletWeb
             try await page.load(replacing: old)
             session.state = "running"
             log.append("lifecycle", "Ready.")
+            session.watchForFreezes()
             if foreground { library.remember(package) }
             changed?()
             return status(session)
@@ -645,7 +648,7 @@ import NoodletWeb
 
     private func show(_ session: NoodletSession) throws {
         guard session.state == "running" else {
-            throw AppletError("Session \(session.id) (\(session.mode)) is \(session.state).", code: "session-not-running")
+            throw session.notRunning
         }
         session.page?.show()
         session.mode = "foreground"

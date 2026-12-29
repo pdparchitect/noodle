@@ -351,4 +351,12 @@ final class MemoryStore: NoodletStore, @unchecked Sendable {
         state.asked = nil
         XCTAssertNil(state.notice(at: start + .seconds(9)))
     }
+
+    /// Five freezes within 30 seconds are too many; the same five spread out are not.
+    nonisolated func testAPageThatKeepsFreezingFreezesTooOften() {
+        let start = ContinuousClock.now
+        var often = NoodletFreezes(), seldom = NoodletFreezes()
+        XCTAssertEqual((0..<5).map { often.again(at: start + .seconds($0 * 4)) }, [false, false, false, false, true])
+        XCTAssertEqual((0..<5).map { seldom.again(at: start + .seconds($0 * 10)) }, [false, false, false, false, false])
+    }
 }

@@ -73,6 +73,27 @@ import XCTest
         }
     }
 
+    /// Whoever asked for a video hears that the page froze while it was filmed, and what that did to the video.
+    func testARecordingSaysWhenThePageFroze() async throws {
+        func record(filmed: Bool, freeze: Duration) async throws -> String? {
+            let film = filmed ? NoodletFilm(begin: { _ in true }, advance: {}, end: {}) : nil
+            let recorder = NoodletRecorder(url: URL(fileURLWithPath: "/tmp/x.mp4"), film: film, writer: StandInWriter())
+            recorder.freeze = freeze
+            recorder.start(picture: { self.picture }, duration: 0.1, take: nil)
+            await recorder.played()
+            try await recorder.finish()
+            return recorder.freezes
+        }
+        // Every picture takes longer than no time at all, and none takes an hour.
+        let filmed = try await record(filmed: true, freeze: .zero), live = try await record(filmed: false, freeze: .zero)
+        XCTAssertTrue(filmed?.contains("froze") == true && filmed?.contains("sound") == true, filmed ?? "Nothing said")
+        XCTAssertTrue(live?.contains("froze") == true && live?.contains("picture stands still") == true, live ?? "Nothing said")
+        for filmed in [true, false] {
+            let steady = try await record(filmed: filmed, freeze: .seconds(3600))
+            XCTAssertNil(steady)
+        }
+    }
+
     /// Sound goes where it was heard, however late it arrives, with silence before it and nothing past the picture.
     func testSoundIsPlacedWhereItWasHeardAndCutToThePicture() async throws {
         let writer = StandInWriter()

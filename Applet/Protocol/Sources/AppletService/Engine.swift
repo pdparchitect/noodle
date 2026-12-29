@@ -56,6 +56,9 @@ public struct NoodletPageSetup {
     func load() async throws
     /// Runs `source` as the body of an async function in the page, answering with its JSON result.
     func evaluate(_ source: String) async throws -> String
+    /// Returns as soon as the page is free to answer. One that keeps freezing answers a script's promise only after
+    /// its next freeze, so an engine that can ask without one does.
+    func answer() async
     /// What the page shows, with its latest changes drawn; `width` pixels wide, or at its own size.
     func picture(width: Int?) async throws -> NoodletPicture
     /// A pointer, secondary click or scroll from a person watching live, as real events. Keys and
@@ -93,6 +96,7 @@ extension NoodletEnginePage {
     }
     public var closed: (() -> Void)? { get { nil } set {} }
     public var isShown: Bool { false }
+    public func answer() async { _ = try? await evaluate("return 0") }
     public var screenFrame: CGRect? { nil }
     public var windowFrame: CGRect? { nil }
     public func show() { setMuted(false) }
