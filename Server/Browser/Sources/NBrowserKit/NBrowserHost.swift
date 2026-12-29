@@ -21,7 +21,7 @@ import SurfaceEncoding
     /// What each browser's live view does with what its viewers do, while it is watched.
     private var controls: [UUID: BrowserLiveControls] = [:]
 
-    /// `transfers` is where files pass between nbrowserd and noodled, which both read; `webkit` is the WebKit beside
+    /// `transfers` is nbrowserd's own folder, where files its clients hand over with transfers wait; `webkit` is the WebKit beside
     /// nbrowserd, if it carries one.
     public init(data: URL, transfers: URL, engine: (any BrowserEngine)? = nil, webkit: URL? = nil, localNetwork: Bool = false,
                 openH264: OpenH264? = nil) throws {

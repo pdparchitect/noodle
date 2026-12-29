@@ -181,21 +181,39 @@ extension BrowserConnection {
         }
         return data
     }
-    static func receive(_ fd: Int32) throws -> Data {
-        let header = try read(fd, count: 4)
-        let count = header.reduce(0) { ($0 << 8) | Int($1) }
-        guard count > 0, count <= maxFrame else {
-            throw BrowserError("Invalid browser message size.")
+    static func receive(_ fd: Int32) throws -> Data { try receiveHandingOver(fd).0 }
+    /// A message, and the file a client attached to it, as with a transfer's on Linux.
+    static func receiveHandingOver(_ fd: Int32) throws -> (Data, Int32?) {
+        #if os(Linux)
+        guard var (header, file) = LocalPeer.receive(4, from: fd) else {
+            throw BrowserError("Browser disconnected or timed out. Check its state before retrying.")
         }
-        return try read(fd, count: count)
+        do { if header.count < 4 { header += try read(fd, count: 4 - header.count) } } catch { if let file { close(file) }; throw error }
+        #else
+        let header = try read(fd, count: 4), file: Int32? = nil
+        #endif
+        let count = header.reduce(0) { ($0 << 8) | Int($1) }
+        do {
+            guard count > 0, count <= maxFrame else { throw BrowserError("Invalid browser message size.") }
+            return (try read(fd, count: count), file)
+        } catch {
+            if let file { close(file) }
+            throw error
+        }
     }
-    static func send(_ data: Data, _ fd: Int32) throws {
+    static func send(_ data: Data, _ fd: Int32, attaching file: Int32? = nil) throws {
         guard !data.isEmpty, data.count <= maxFrame else {
             throw BrowserError("Browser response is too large.")
         }
         var count = UInt32(data.count).bigEndian
         var packet = withUnsafeBytes(of: &count) { Data($0) }
         packet.append(data)
+        #if os(Linux)
+        if let file {
+            guard let sent = LocalPeer.send(packet, on: fd, attaching: file) else { throw BrowserError("Browser connection write failed.") }
+            packet = packet.dropFirst(sent)
+        }
+        #endif
         #if canImport(Darwin)
         let flags: Int32 = 0
         #else
@@ -216,9 +234,12 @@ extension BrowserConnection {
             }
         }
     }
-    /// Asks the provider at `url`, once `authenticate` accepts whoever answers there.
+    /// Asks the provider at `url`, once `authenticate` accepts whoever answers there. On Linux, a file transfer
+    /// staged in the caller's own folder `staging` hands its file over on the connection, for a provider that runs
+    /// as another account; without `staging` the provider looks in the folder both share.
     public static func call(
-        _ request: BrowserRequest, socket url: URL, authenticate: @escaping @Sendable (Int32) throws -> String
+        _ request: BrowserRequest, socket url: URL, staging: URL? = nil,
+        authenticate: @escaping @Sendable (Int32) throws -> String
     ) async throws -> BrowserResponse {
         try request.validate()
         return try await Task.detached(priority: .userInitiated) {
@@ -230,7 +251,13 @@ extension BrowserConnection {
                 throw BrowserError("Browser is unavailable.", unavailable: true)
             }
             _ = try authenticate(fd)
-            do { try send(JSONEncoder().encode(request), fd) } catch {
+            #if os(Linux)
+            let file = try handover(for: request, staging: staging)
+            #else
+            let file: Int32? = nil
+            #endif
+            defer { if let file { close(file) } }
+            do { try send(JSONEncoder().encode(request), fd, attaching: file) } catch {
                 if let reply = try? JSONDecoder().decode(BrowserResponse.self, from: receive(fd)),
                     let message = reply.error
                 {
@@ -275,8 +302,11 @@ public final class BrowserConnectionServer: @unchecked Sendable {
     private let url: URL
     /// `authenticate` names the caller at the other end of a socket, or refuses it: the Mac checks its signed
     /// apps, Linux the account. `permissions` are the socket's own, wider where another account may connect.
+    /// `transfers` is the provider's own staging folder, where a file a client hands over with its transfer is put
+    /// for `handler` to find, on Linux.
     public init(
-        socket url: URL, permissions: mode_t = 0o600, authenticate: @escaping @Sendable (Int32) throws -> String,
+        socket url: URL, permissions: mode_t = 0o600, transfers: URL? = nil,
+        authenticate: @escaping @Sendable (Int32) throws -> String,
         handler: @escaping @Sendable (BrowserRequest, String) async -> BrowserResponse,
         surface: (@Sendable (BrowserRequest, String, SurfaceSocket) async -> BrowserResponse)? = nil
     ) throws {
@@ -325,11 +355,15 @@ public final class BrowserConnectionServer: @unchecked Sendable {
                 // The limit covers only checking the caller and reading its request, which hold this
                 // thread; the work then waits without one, however long a page takes to answer.
                 let identity: String, request: BrowserRequest
+                var file: Int32?
                 do {
                     identity = try authenticate(peer)
-                    request = try BrowserRequest.read(BrowserConnection.receive(peer))
+                    let message: Data
+                    (message, file) = try BrowserConnection.receiveHandingOver(peer)
+                    request = try BrowserRequest.read(message)
                     try request.validate()
                 } catch {
+                    if let file { close(file) }
                     try? BrowserConnection.send(
                         JSONEncoder().encode(BrowserResponse(error: error.localizedDescription)),
                         peer)
@@ -339,6 +373,7 @@ public final class BrowserConnectionServer: @unchecked Sendable {
                 }
                 permits.signal()
                 if request.operation == .surfaceStream {
+                    if let file { close(file) }
                     // The answer goes first; then the socket belongs to the live view.
                     let socket = SurfaceSocket(fd: peer, held: true)
                     Task {
@@ -352,7 +387,11 @@ public final class BrowserConnectionServer: @unchecked Sendable {
                 }
                 let reply = PendingReply(peer)
                 Task {
+                    #if os(Linux)
+                    let response = await BrowserConnection.answer(request, file: file, transfers: transfers) { await handler(request, identity) }
+                    #else
                     let response = await handler(request, identity)
+                    #endif
                     reply.finish((try? JSONEncoder().encode(response)) ?? Data())
                 }
             }

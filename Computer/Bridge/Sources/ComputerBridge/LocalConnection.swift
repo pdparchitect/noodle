@@ -143,7 +143,9 @@ public enum ComputerConnection {
     /// A message, and the file a client attached to it, as with a transfer's on Linux.
     static func receiveHandingOver(_ fd: Int32) throws -> (Data, Int32?) {
         #if os(Linux)
-        var (header, file) = try TransferHandover.receive(4, from: fd)
+        guard var (header, file) = LocalPeer.receive(4, from: fd) else {
+            throw ComputerBridgeError("Computer disconnected or timed out. Check its state before retrying.")
+        }
         do { if header.count < 4 { header += try read(fd, count: 4 - header.count) } } catch { if let file { close(file) }; throw error }
         #else
         let header = try read(fd, count: 4), file: Int32? = nil
@@ -163,7 +165,13 @@ public enum ComputerConnection {
         var packet = withUnsafeBytes(of: &count) { Data($0) }
         packet.append(data)
         #if os(Linux)
-        let first = try file.map { try TransferHandover.send(packet, on: fd, attaching: $0) } ?? 0
+        var first = 0
+        if let file {
+            guard let sent = LocalPeer.send(packet, on: fd, attaching: file) else {
+                throw ComputerBridgeError("Computer disconnected or timed out. Check its state before retrying.")
+            }
+            first = sent
+        }
         #else
         let first = 0
         #endif
@@ -209,7 +217,7 @@ public enum ComputerConnection {
             }
             _ = try authenticate(fd)
             #if os(Linux)
-            let file = try TransferHandover.open(for: request, staging: staging)
+            let file = try handover(for: request, staging: staging)
             #else
             let file: Int32? = nil
             #endif
@@ -337,7 +345,7 @@ public final class ComputerConnectionServer: @unchecked Sendable {
                 let reply = PendingReply(peer)
                 Task {
                     #if os(Linux)
-                    let response = await TransferHandover.answer(request, file: file, transfers: transfers) { await handler(request, identity) }
+                    let response = await ComputerConnection.answer(request, file: file, transfers: transfers) { await handler(request, identity) }
                     #else
                     let response = await handler(request, identity)
                     #endif
