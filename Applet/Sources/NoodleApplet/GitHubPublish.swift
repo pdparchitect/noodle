@@ -296,6 +296,8 @@ private struct IgnoredFiles {
   }
 
   func clip(of entry: LibraryEntry) -> URL { library.clip(of: entry.id) }
+  func thumbnail(of entry: LibraryEntry) -> URL { library.thumbnail(of: entry) }
+  func copyPreview(_ file: URL, of entry: LibraryEntry) { library.copyPreview(file, of: entry) }
 
   /// `name` is for a new repo, and `note` says what is new in one that is there. `post` drafts a post on X once it is published.
   func publish(name: String, note: String, picture: Bool, clip: Bool, post: Bool) {
@@ -624,6 +626,7 @@ struct NoodletPublishSheet: View {
   @AppStorage(NoodletPost.key) private var suggestsPost = true
   @State private var post = true
   @State private var filesHeight: CGFloat = 34
+  @State private var copied = false
 
   var body: some View {
     if github.login == nil {
@@ -660,6 +663,7 @@ struct NoodletPublishSheet: View {
       }
     case .published(let target):
       heading("“\(entry.title)” Is Published", target.page().absoluteString.replacingOccurrences(of: "https://", with: ""))
+      preview
       HStack {
         Button("Show on GitHub") { NSWorkspace.shared.open(target.page()) }
         Spacer()
@@ -671,6 +675,52 @@ struct NoodletPublishSheet: View {
       }
     case .ready(let review):
       ready(review)
+    }
+  }
+
+  /// Its video, or its picture when it has none, to copy into a post about it.
+  @ViewBuilder private var preview: some View {
+    let picture = publisher.thumbnail(of: entry), clip = publisher.clip(of: entry)
+    let image = NSImage(contentsOf: picture), hasClip = FileManager.default.fileExists(atPath: clip.path)
+    if image != nil || hasClip {
+      // The shape of its window, unless that is very tall or wide.
+      let shape = image.map { min(max($0.size.width / max($0.size.height, 1), 1.25), 2) } ?? 1.6
+      Color.clear.aspectRatio(shape, contentMode: .fit)
+        .overlay {
+          if hasClip { ClipView(url: clip) } else if let image { Image(nsImage: image).resizable().aspectRatio(contentMode: .fill) }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.12)))
+        .overlay(alignment: .bottomTrailing) {
+          HStack(spacing: 0) {
+            Button { copy(hasClip ? clip : picture) } label: {
+              HStack(spacing: 5) {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc").frame(width: 14)
+                Text("Copy")
+              }.padding(.leading, 10).padding(.trailing, hasClip && image != nil ? 8 : 11).frame(height: 26).contentShape(Rectangle())
+            }.help(hasClip ? "Copy Video" : "Copy Image")
+            if hasClip, image != nil {
+              Rectangle().fill(.white.opacity(0.25)).frame(width: 1, height: 14)
+              Menu {
+                Button("Copy Video") { copy(clip) }
+                Button("Copy Image") { copy(picture) }
+              } label: {
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).frame(width: 26, height: 26).contentShape(Rectangle())
+              }.menuStyle(.button).menuIndicator(.hidden).fixedSize().accessibilityLabel("More to Copy")
+            }
+          }
+          .buttonStyle(.plain).font(.system(size: 12, weight: .medium)).foregroundStyle(.white)
+          .background(.black.opacity(0.55), in: Capsule())
+          .padding(10)
+        }
+    }
+  }
+  private func copy(_ file: URL) {
+    publisher.copyPreview(file, of: entry)
+    copied = true
+    Task {
+      try? await Task.sleep(for: .seconds(1.5))
+      copied = false
     }
   }
 
