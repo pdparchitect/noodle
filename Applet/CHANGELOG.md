@@ -15,6 +15,7 @@
 - When you publish and only the noodlet’s GitHub page changed, the draft post on X no longer calls it a new version.
 - The library lists the noodlets made or changed last first, instead of by name.
 - Recent in the sidebar is now called Recently Opened.
+- A noodlet’s install page has a new look and says what the noodlet will ask to use. If Noodle Applet isn’t on your Mac, it helps you get it first, then install the noodlet.
 
 ## [0.36.1] - 2026-12-29
 

@@ -15,7 +15,7 @@ origin and could set cookies for `.usenoodle.app`. That is fine today, because n
 Push uses cookies. If usenoodle.app ever does, move this page to a separate registrable domain.
 
 The same Worker answers https://get.usenoodle.app, the page a noodlet's Install button on GitHub opens.
-`GET /OWNER/REPO[/FOLDER]` shows the noodlet there and links to Applet; `GET /button.svg` is the button.
+`GET /github/OWNER/REPO[/FOLDER]` shows the noodlet there, and helps someone without Applet get it first; `GET /button.svg` is the button.
 To stop showing an owner or a repo, add it to `BLOCKED` in `src/get.ts` and deploy.
 
 ## URL contract

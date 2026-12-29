@@ -38,6 +38,34 @@ test('shows a noodlet with its picture and the link Applet installs from', async
   assert.ok(!/ style=| on[a-z]+=/.test(body), 'nothing inline the policy would stop')
 })
 
+test('says what a noodlet is and will ask for, and shows it as its window looks', async () => {
+  const shown = async (values) => (await get('/github/a/b', { 'a/b/HEAD/noodlet.json': manifest(values), 'a/b/HEAD/preview.png': 'png' })).body
+  const plain = await shown({})
+  assert.ok(plain.includes('<small>Will ask for</small><b>Nothing</b>') && !plain.includes('<small>Category</small>'))
+  assert.ok(plain.includes('<div class="bar"><i></i>Mossy Path</div>'))
+  assert.ok(plain.includes('id="summary">A noodlet by a on GitHub.</p>'), 'a line of ours when it has none')
+  const game = await shown({ category: 'games', permissions: ['camera', 'local-network', '<b>'], window: { titlebar: 'tall' } })
+  assert.ok(game.includes('aria-label="Camera"') && game.includes('aria-label="Local Network"') && !game.includes('aria-label="Microphone"') && !game.includes('<b><b>') && game.includes('<small>Category</small><b>Games</b>'))
+  assert.ok(!game.includes('class="bar"') && game.includes('<div class="window"><i></i>'))
+  assert.ok(!(await shown({ window: { titlebar: 'none' } })).includes('<i></i>'))
+  assert.ok(!(await shown({ category: '<script>', permissions: 'camera', window: 7 })).includes('<small>Category</small>'))
+})
+
+test('uses its own icon, else the one Applet published', async () => {
+  const icons = async (...names) => (await get('/github/a/b', Object.fromEntries([['a/b/HEAD/noodlet.json', manifest()], ...names.map((name) => [`a/b/HEAD/${name}`, 'png'])]))).body
+  assert.ok((await icons('icon.png', '.github/icon.png')).includes(`src="${RAW}a/b/HEAD/icon.png"`))
+  assert.ok((await icons('.github/icon.png')).includes(`src="${RAW}a/b/HEAD/.github/icon.png"`))
+  assert.ok(!(await icons()).includes('icon.png"'))
+})
+
+test('offers Applet first to someone without it, then the noodlet again', async () => {
+  const { body } = await get('/github/a/b', { 'a/b/HEAD/noodlet.json': manifest() })
+  const popup = body.slice(body.indexOf('<dialog'), body.indexOf('</dialog>'))
+  assert.ok(popup.includes('Mossy Path needs Noodle Applet') && popup.includes('Noodle-Applet-arm64.dmg'))
+  assert.equal(body.match(/class="button install" href="noodlet:\/\/install\?repo=a\/b"/g).length, 2)
+  assert.ok(!(await get('/github/a/none')).body.includes('<dialog'))
+})
+
 test('finds a noodlet in a folder, whatever its name', async () => {
   const { status, body } = await get('/github/a/b/games/Path%20%26%20One/', { 'a/b/HEAD/games/Path%20%26%20One/noodlet.json': manifest() })
   assert.equal(status, 200)

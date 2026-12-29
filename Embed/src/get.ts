@@ -21,36 +21,115 @@ const DOWNLOAD = 'https://github.com/pdparchitect/noodle/releases/download/apple
 // Owners ("someone") and repos ("someone/thing") whose noodlets are not shown, in lower case.
 export const BLOCKED = new Set<string>([])
 
-// On a phone, which cannot install one, the page offers to send its own link to a Mac instead.
+// Each permission and category as Applet shows it. Applet refuses a noodlet that names any other.
+const PERMISSIONS: Record<string, { name: string, icon: string }> = {
+  microphone: { name: 'Microphone', icon: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/>' },
+  camera: { name: 'Camera', icon: '<rect x="2.5" y="6" width="13" height="12" rx="3"/><path d="M15.5 10.8l6-3.3v9l-6-3.3"/>' },
+  'speech-recognition': { name: 'Speech Recognition', icon: '<path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3"/>' },
+  'screen-capture': { name: 'Screen Recording', icon: '<rect x="2.5" y="4" width="19" height="13" rx="2.5"/><path d="M8.5 20.5h7"/><circle cx="12" cy="10.5" r="2.5" fill="currentColor"/>' },
+  'local-network': { name: 'Local Network', icon: '<circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="18.5" r="2.5"/><circle cx="19" cy="18.5" r="2.5"/><path d="M12 7.5V12M5 16v-4h14v4"/>' },
+  bluetooth: { name: 'Bluetooth', icon: '<path d="M7 7.5l10 9-5 4.5V3l5 4.5-10 9"/>' },
+}
+const CATEGORIES = ['Games', 'Productivity', 'Utilities', 'Developer', 'Data', 'Creativity', 'Media', 'Writing', 'Learning', 'Lifestyle']
+
+// On a phone, which cannot install one, the page offers to send its own link to a Mac instead. On a Mac no browser
+// says whether Applet is there, but opening it takes the focus from the page: when nothing does, it is probably missing.
 export const SCRIPT = `(() => {
-  if (!navigator.share || !matchMedia('(pointer: coarse)').matches) return;
-  document.documentElement.classList.add('phone');
-  document.getElementById('send').addEventListener('click', () => {
-    navigator.share({ title: document.title, url: location.href }).catch(() => {});
-  });
+  const at = (id) => document.getElementById(id);
+  const summary = at('summary'), more = at('more');
+  const fit = () => { more.hidden = summary.scrollHeight <= summary.clientHeight + 1; };
+  fit();
+  addEventListener('resize', fit);
+  more.addEventListener('click', () => { summary.className += ' whole'; fit(); });
+  if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+    document.documentElement.classList.add('phone');
+    at('send').addEventListener('click', () => {
+      navigator.share({ title: document.title, url: location.href }).catch(() => {});
+    });
+    return;
+  }
+  const popup = at('popup'), steps = popup.querySelectorAll('li');
+  let waiting;
+  const opened = () => { clearTimeout(waiting); popup.close(); };
+  document.querySelectorAll('.install').forEach((link) => link.addEventListener('click', () => {
+    clearTimeout(waiting);
+    addEventListener('blur', opened, { once: true });
+    waiting = setTimeout(() => {
+      removeEventListener('blur', opened);
+      if (popup.open) at('retry').hidden = false; else popup.showModal();
+    }, 2500);
+  }));
+  at('get').addEventListener('click', (event) => { event.preventDefault(); popup.showModal(); });
+  at('download').addEventListener('click', () => { steps[0].className = 'done'; steps[1].className = steps[2].className = 'now'; });
+  at('close').addEventListener('click', () => popup.close());
+  popup.addEventListener('click', (event) => { if (event.target === popup) popup.close(); });
 })();`
 
-export const STYLE = `:root{color-scheme:light dark;--bg:#fcfcfd;--ink:#1c1e22;--gray:#676c75;--line:#0001;--blue:#08f}
-@media (prefers-color-scheme:dark){:root{--bg:#131519;--ink:#f3f4f6;--gray:#a3a8b2;--line:#fff2}.logo{filter:invert(1)}}
+export const STYLE = `:root{color-scheme:light dark;--bg:#fbfbfd;--ink:#1d1d1f;--gray:#6e6e73;--line:#e3e3e7;--card:#fff;--soft:#0000000a;--blue:#0a7cff;--shade:#0003}
+@media (prefers-color-scheme:dark){:root{--bg:#0e0f12;--ink:#f5f5f7;--gray:#a1a1a8;--line:#2b2c30;--card:#1c1d21;--soft:#ffffff10;--blue:#2b8cff;--shade:#000a}.logo{filter:invert(1)}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.47 -apple-system,system-ui,"Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased}
 a{color:var(--blue);text-decoration:none}
-header{display:flex;align-items:center;justify-content:space-between;height:48px;padding:0 24px;border-bottom:1px solid var(--line);font-size:12px}
-header a{color:var(--gray)}
-.logo{display:block;width:22px;height:22px}
-main{max-width:868px;margin:0 auto;padding:44px 24px;text-align:center}
-.icon{display:block;width:84px;height:84px;margin:0 auto 18px;border-radius:23%}
-h1{margin:0;font-size:clamp(32px,6vw,48px);line-height:1.1;font-weight:600;overflow-wrap:anywhere}
 p{margin:0;overflow-wrap:anywhere}
-.summary{margin-top:12px;font-size:21px;line-height:1.38}
-.by,.note{margin-top:8px;font-size:14px;color:var(--gray)}
-.actions{display:flex;flex-wrap:wrap;gap:16px 26px;align-items:center;justify-content:center;margin:26px 0 12px}
-.button{border:0;border-radius:99px;padding:11px 24px;background:var(--blue);color:#fff;font:inherit;line-height:1.18;cursor:pointer}
-.shot{display:block;width:100%;margin-top:38px;border-radius:14px;box-shadow:0 0 0 1px var(--line),0 30px 70px -20px #0006}
-.on-phone,.phone .on-mac{display:none}.phone .on-phone{display:flex}.phone p.on-phone{display:block}`
+header{display:flex;align-items:center;justify-content:space-between;padding:18px 28px;font-size:13px;font-weight:500}
+header a{display:flex;align-items:center;gap:9px;color:var(--gray)}
+header a:hover{color:var(--ink)}
+.logo{display:block;width:20px;height:20px}
+main{max-width:1020px;margin:0 auto;padding:46px 28px 90px}
+.about{display:flex;gap:34px}
+.about>div{min-width:0}
+.icon{display:block;flex:none;width:174px;height:174px;border-radius:22.5%;object-fit:cover;box-shadow:0 0 0 1px var(--line),0 14px 34px -10px var(--shade)}
+h1{margin:0;font-size:clamp(34px,5vw,50px);line-height:1.06;font-weight:700;letter-spacing:-.025em;overflow-wrap:anywhere;text-wrap:balance}
+.summary{max-width:640px;margin-top:8px;font-size:18px;line-height:1.4;color:var(--gray);text-wrap:pretty}
+.said{position:relative;max-width:640px}
+.said .summary{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.said .whole{display:block}
+#more{position:absolute;right:0;bottom:0;border:0;padding:0 0 0 56px;background:linear-gradient(90deg,#0000,var(--bg) 44px);color:var(--blue);font:inherit;font-size:18px;line-height:1.4;cursor:pointer}
+.note{font-size:13px;color:var(--gray)}
+.actions{display:flex;flex-wrap:wrap;gap:12px 18px;align-items:center;margin-top:16px}
+.button{display:inline-block;border:0;border-radius:99px;padding:13px 26px;background:var(--blue);color:#fff;font:inherit;font-weight:600;line-height:1.2;cursor:pointer;transition:transform .15s,filter .15s}
+.button:hover{filter:brightness(1.08)}.button:active{transform:scale(.97)}
+.button:focus-visible,#close:focus-visible{outline:3px solid color-mix(in srgb,var(--blue) 45%,transparent);outline-offset:2px}
+.facts{display:flex;flex-wrap:wrap;gap:1px;margin-top:42px;border:solid var(--line);border-width:1px 0;background:var(--line)}
+.facts div{flex:1 1 140px;padding:18px 12px;background:var(--bg);text-align:center;overflow-wrap:anywhere}
+.facts small{display:block;margin-bottom:3px;font-size:12px;color:var(--gray)}
+.facts b{display:block;font-size:16px;line-height:1.3;font-weight:600}
+.facts b:has(.ask){white-space:nowrap}
+.ask{position:relative;display:inline-block;margin:0 7px;vertical-align:top;outline:0}
+.ask svg{display:block;width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.ask::after{content:attr(aria-label);position:absolute;z-index:2;left:50%;top:calc(100% + 9px);padding:5px 10px;border-radius:8px;background:var(--ink);color:var(--bg);font-size:13px;font-weight:500;white-space:nowrap;pointer-events:none;opacity:0;transform:translate(-50%,-4px);transition:opacity .12s,transform .12s}
+.ask:hover,.ask:focus-visible{color:var(--blue)}
+.ask:hover::after,.ask:focus::after{opacity:1;transform:translate(-50%,0)}
+.window{position:relative;margin-top:34px;border-radius:14px;overflow:hidden;background:var(--card);box-shadow:0 0 0 1px var(--line),0 50px 90px -30px var(--shade),0 18px 40px -20px var(--shade)}
+.window img{display:block;width:100%}
+.window i{position:absolute;left:0;top:0;width:80px;height:40px;background:radial-gradient(circle at 20px 20px,#ff5f57 5.6px,#0000 6px),radial-gradient(circle at 40px 20px,#febc2e 5.6px,#0000 6px),radial-gradient(circle at 60px 20px,#28c840 5.6px,#0000 6px)}
+.bar{height:40px;padding:0 90px;font-size:13px;font-weight:600;line-height:40px;text-align:center;color:var(--gray);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sorry{text-align:center}.sorry .summary{margin-inline:auto}
+dialog{width:min(440px,calc(100vw - 32px));padding:34px 30px 26px;border:0;border-radius:26px;background:var(--card);color:var(--ink);text-align:center;box-shadow:0 0 0 1px var(--line),0 50px 120px -20px #000b}
+dialog::backdrop{background:#0007;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+#close{position:absolute;right:14px;top:14px;width:30px;height:30px;padding:0;border:0;border-radius:50%;background:var(--soft);color:var(--gray);font:17px/30px system-ui;cursor:pointer}
+.pair{display:flex;justify-content:center;align-items:center;margin-bottom:22px}
+.pair .applet{position:relative;z-index:1;width:88px;height:88px;margin-right:-14px;border-radius:22.5%;transform:rotate(-5deg);box-shadow:0 10px 24px -8px #0008}
+.pair .icon{width:80px;height:80px;transform:rotate(7deg);box-shadow:0 10px 24px -8px #0008}
+h2{margin:0 0 8px;font-size:25px;line-height:1.15;letter-spacing:-.015em;overflow-wrap:anywhere}
+.why{font-size:15px;line-height:1.42;color:var(--gray)}
+ol{margin:24px 0 18px;padding:0;list-style:none;counter-reset:step;border-radius:16px;background:var(--soft);text-align:left}
+li{display:flex;align-items:center;gap:13px;min-height:60px;padding:11px 14px;font-size:15px;line-height:1.3;color:var(--gray)}
+li+li{border-top:1px solid #8883}
+li::before{counter-increment:step;content:counter(step);flex:none;width:25px;border-radius:50%;background:var(--soft);font-size:13px;font-weight:600;line-height:25px;text-align:center}
+li div{flex:1;min-width:0;overflow-wrap:anywhere}
+li small{display:block;font-size:13px;color:var(--gray)}
+li .button{flex:none;padding:8px 15px;font-size:14px}
+li:not(.now) .button{background:var(--soft);color:var(--ink)}
+li.now{color:var(--ink)}li.now::before{background:var(--blue);color:#fff}
+li.done::before{content:"\\2713";background:#30b158;color:#fff}
+#retry{margin-bottom:8px;color:var(--ink)}
+.on-phone,.phone .on-mac{display:none}.phone .on-phone{display:flex}
+@media (max-width:700px){main{padding-top:24px}.about{flex-direction:column;gap:22px}.about .icon{width:112px;height:112px}.said .summary{-webkit-line-clamp:4}}
+@media (prefers-reduced-motion:no-preference){dialog[open]{animation:rise .42s cubic-bezier(.2,1.1,.3,1)}@keyframes rise{from{opacity:0;transform:translateY(26px) scale(.96)}}}`
 
 type Noodlet = { owner: string, repo: string, folder: string }
-type Manifest = { title: string, summary: string, color: string }
+type Manifest = { title: string, summary: string, color: string, category: string | undefined, permissions: string[], titlebar: 'visible' | 'over' | 'none' }
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>
 
 const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
@@ -78,10 +157,16 @@ async function manifest(base: string, fetcher: Fetch): Promise<Manifest | undefi
   let value: unknown
   try { value = JSON.parse(text) } catch { return undefined }
   if (typeof value !== 'object' || value === null) return undefined
-  const { title, summary, color } = value as Record<string, unknown>
+  const { title, summary, color, category, permissions, window } = value as Record<string, unknown>
   const name = line(title, 200)
   if (!name) return undefined
-  return { title: name, summary: line(summary, 300), color: typeof color === 'string' && COLOUR.test(color) ? color : '#2f6d4c' }
+  const bar = (window as { titlebar?: unknown } | null | undefined)?.titlebar
+  return {
+    title: name, summary: line(summary, 300), color: typeof color === 'string' && COLOUR.test(color) ? color : '#2f6d4c',
+    category: CATEGORIES.find((known) => known.toLowerCase() === category),
+    permissions: Object.keys(PERMISSIONS).filter((known) => Array.isArray(permissions) && permissions.includes(known)),
+    titlebar: bar === 'none' ? 'none' : bar === false || bar === 'tall' ? 'over' : 'visible',
+  }
 }
 
 // Cloudflare keeps GitHub's answers a few minutes, so a page many people open asks GitHub seldom.
@@ -103,7 +188,7 @@ function document(title: string, head: string, body: string): string {
 ${head}<style>${STYLE}</style>
 </head>
 <body>
-<header><a href="https://usenoodle.app/" aria-label="Noodle"><img class="logo" src="https://usenoodle.app/assets/symbol-noodle.svg" alt=""></a><a href="${APPLET}">Noodle Applet</a></header>
+<header><a href="https://usenoodle.app/" aria-label="Noodle"><img class="logo" src="https://usenoodle.app/assets/symbol-noodle.svg" alt="">Noodle</a><a id="get" href="${APPLET}">Get Noodle Applet</a></header>
 <main>
 ${body}
 </main>
@@ -120,8 +205,14 @@ function page(noodlet: Noodlet, about: Manifest, icon: string | undefined, previ
   const query = `repo=${encodeURIComponent(owner)}/${encodeURIComponent(repo)}` + (folder ? `&folder=${encodeURIComponent(folder)}` : '')
   const source = `https://github.com/${owner}/${repo}` + (folder ? `/tree/HEAD/${path(folder)}` : '')
   const letter = escape([...about.title][0]!.toUpperCase())
-  const drawn = `<svg class="icon" viewBox="0 0 84 84" aria-hidden="true"><rect width="84" height="84" fill="${about.color}"/>`
+  const picked = icon ? `<img class="icon" src="${escape(icon)}" alt="">` : `<svg class="icon" viewBox="0 0 84 84" aria-hidden="true"><rect width="84" height="84" fill="${about.color}"/>`
     + `<text x="42" y="57" fill="#fff" font-size="44" font-weight="600" text-anchor="middle">${letter}</text></svg>`
+  const install = (label: string) => `<a class="button install" href="${escape(`noodlet://install?${query}`)}">${label}</a>`
+  const fact = (name: string, value: string) => `<div><small>${name}</small><b>${value}</b></div>`
+  // Named when pointed at, or reached with the keyboard.
+  const ask = (permission: string) => `<span class="ask" role="img" tabindex="0" aria-label="${PERMISSIONS[permission]!.name}"><svg viewBox="0 0 24 24" aria-hidden="true">${PERMISSIONS[permission]!.icon}</svg></span>`
+  // The window buttons sit where Applet has them: in a bar with its title, over the noodlet, or nowhere.
+  const bar = about.titlebar === 'visible' ? `<div class="bar"><i></i>${title}</div>` : about.titlebar === 'over' ? '<i></i>' : ''
   return document(`${title} - Noodle Applet`, `<meta name="description" content="${description}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Noodle Applet">
@@ -130,14 +221,27 @@ function page(noodlet: Noodlet, about: Manifest, icon: string | undefined, previ
 <meta property="og:description" content="${description}">
 <meta property="og:image" content="${picture}">
 <meta name="twitter:card" content="summary_large_image">
-`, `${icon ? `<img class="icon" src="${escape(icon)}" alt="">` : drawn}
+`, `<div class="about">${picked}<div>
 <h1>${title}</h1>
-${summary ? `<p class="summary">${summary}</p>\n` : ''}<p class="by">By <a href="${escape(source)}" rel="nofollow">${owner}</a> on GitHub</p>
-<div class="actions on-mac"><a class="button" href="${escape(`noodlet://install?${query}`)}">Install in Noodle Applet</a><a href="${DOWNLOAD}">Get Noodle Applet</a></div>
-<p class="note on-mac">Free. Needs a Mac with macOS 15 or later.</p>
-<div class="actions on-phone"><button class="button" id="send" type="button">Send Link to My Mac</button></div>
-<p class="note on-phone">Noodlets from GitHub install on a Mac.</p>
-${preview ? `<img class="shot" src="${escape(preview)}" alt="">\n` : ''}<script>${SCRIPT}</script>`)
+<div class="said"><p class="summary" id="summary">${description}</p><button id="more" type="button" hidden>More</button></div>
+<div class="actions on-mac">${install('Install in Noodle Applet')}<span class="note">Free, for Mac</span></div>
+<div class="actions on-phone"><button class="button" id="send" type="button">Send Link to My Mac</button><span class="note">Noodlets from GitHub install on a Mac.</span></div>
+</div></div>
+<div class="facts">${fact('Made by', `<a href="${escape(source)}" rel="nofollow">${owner}</a>`)}${about.category ? fact('Category', about.category) : ''}${fact('Will ask for', about.permissions.map(ask).join('') || 'Nothing')}</div>
+${preview ? `<div class="window">${bar}<img src="${escape(preview)}" alt=""></div>\n` : ''}<dialog id="popup" aria-labelledby="needs">
+<button id="close" type="button" aria-label="Close">×</button>
+<div class="pair"><svg class="applet" viewBox="0 0 88 88" aria-hidden="true"><rect width="88" height="88" fill="#08f"/><svg x="13" y="13" width="62" height="62" viewBox="204 193 846 846"><path fill="#fdfbd6" fill-rule="evenodd" d="${SYMBOL}"/></svg></svg>${picked}</div>
+<h2 id="needs">${title} needs Noodle Applet</h2>
+<p class="why">It’s the free app noodlets run in. Get it once and any noodlet installs with a click.</p>
+<ol>
+<li class="now"><div>Download Noodle Applet</div><a class="button" id="download" href="${DOWNLOAD}" autofocus>Download</a></li>
+<li><div>Open it<small>Drag it to Applications first</small></div></li>
+<li><div>Install <b>${title}</b></div>${install('Install')}</li>
+</ol>
+<p class="note" id="retry" hidden>Nothing opened. Check that Noodle Applet is in Applications and open it once, then try again.</p>
+<p class="note">Free. Needs a Mac with Apple silicon and macOS 15 or later.</p>
+</dialog>
+<script>${SCRIPT}</script>`)
 }
 
 const SYMBOL = 'M337.40,277.40 C350.12,276.24 363.21,277.00 376.00,277.00 C398.33,277.00 420.67,277.00 443.00,277.00 C511.00,277.00 579.00,277.00 647.00,277.00 C707.33,277.00 767.67,277.00 828.00,277.00 C860.95,277.00 895.20,274.42 927.90,278.10 C965.52,282.34 1001.73,310.64 1016.99,345.01 C1023.45,359.55 1026.90,375.23 1027.99,391.01 C1029.99,420.03 1028.00,449.91 1028.00,479.00 C1028.00,537.67 1028.00,596.33 1028.00,655.00 C1028.00,698.67 1028.00,742.33 1028.00,786.00 C1028.00,810.72 1029.81,836.28 1026.78,860.78 C1020.07,914.85 971.08,957.00 917.00,957.00 C745.67,957.01 574.33,957.00 403.00,957.00 C385.67,957.00 368.33,957.00 351.00,957.00 C339.40,957.00 327.67,957.66 316.22,955.78 C264.06,947.21 229.49,899.38 226.01,848.99 C225.28,838.44 226.00,827.58 226.00,817.00 C226.00,795.33 226.00,773.67 226.00,752.00 C226.00,687.33 226.00,622.67 226.00,558.00 C226.00,519.33 226.00,480.67 226.00,442.00 C226.00,419.32 224.01,395.55 228.22,373.22 C238.23,320.12 284.68,282.19 337.40,277.40 Z M290.40,850.60 C294.72,878.52 318.54,898.46 346.10,900.90 C362.15,902.31 378.89,901.00 395.00,901.00 C427.00,901.00 459.00,901.00 491.00,901.00 C588.33,901.00 685.67,901.00 783.00,901.00 C817.00,901.00 851.00,901.00 885.00,901.00 C904.63,901.00 925.84,902.32 942.18,889.18 C952.90,880.55 961.90,867.68 963.78,853.78 C964.94,845.11 964.00,835.75 964.00,827.00 C964.00,813.67 964.00,800.33 964.00,787.00 C964.00,712.67 964.00,638.33 964.00,564.00 C964.00,541.67 964.00,519.33 964.00,497.00 C964.00,490.33 964.00,483.67 964.00,477.00 C964.00,474.45 964.77,470.46 963.95,468.05 C963.71,467.35 963.44,466.48 963.22,465.78 C957.19,463.85 949.40,465.00 943.00,465.00 C930.00,465.00 917.00,465.00 904.00,465.00 C860.00,465.00 816.00,465.00 772.00,465.00 C661.67,465.00 551.33,465.00 441.00,465.00 C407.33,465.00 373.67,465.00 340.00,465.00 C330.00,465.00 320.00,465.00 310.00,465.00 C303.28,465.00 296.41,464.59 290.38,466.38 C290.39,552.84 290.00,639.47 290.00,726.00 C290.00,753.33 290.00,780.67 290.00,808.00 C290.00,821.82 288.29,836.95 290.40,850.60 Z M290.78,434.22 C514.40,434.67 738.80,434.92 962.62,434.62 C964.71,429.06 964.00,422.28 964.00,416.00 C964.00,405.89 964.91,395.27 963.78,385.22 C961.55,365.50 946.66,348.66 928.99,341.01 C913.94,334.49 896.03,337.00 880.00,337.00 C849.33,337.00 818.67,337.00 788.00,337.00 C679.00,337.00 570.00,337.00 461.00,337.00 C430.33,337.00 399.67,337.00 369.00,337.00 C349.14,337.00 329.06,335.56 312.40,348.40 C284.99,369.53 290.27,404.01 290.78,434.22 Z M606.40,504.40 C613.14,503.79 619.37,504.39 626.04,504.96 C638.07,505.99 649.87,507.02 661.60,510.40 C699.79,521.39 733.15,545.39 752.97,580.03 C766.98,604.50 772.63,632.36 774.96,660.04 C775.73,669.22 775.00,678.78 775.00,688.00 C775.00,707.00 775.00,726.00 775.00,745.00 C775.00,756.40 772.29,771.93 780.83,781.17 C796.56,798.19 818.65,784.84 837.10,783.10 C867.57,780.23 884.22,817.14 862.69,838.69 C848.17,853.23 824.48,857.16 805.04,859.04 C787.73,860.71 770.15,860.09 753.43,854.57 C724.29,844.97 705.47,818.23 700.22,788.78 C697.48,773.37 698.00,757.64 698.00,742.00 C698.00,721.67 698.00,701.33 698.00,681.00 C698.00,671.53 698.82,661.63 697.78,652.22 C694.51,622.79 676.27,597.12 650.00,584.00 C640.83,579.42 631.32,577.13 621.22,575.78 C607.98,573.99 594.24,575.56 581.40,579.40 C551.37,588.37 528.62,612.94 521.22,643.22 C516.64,661.95 519.00,682.82 519.00,702.00 C519.00,726.33 519.00,750.67 519.00,775.00 C519.00,797.88 524.57,828.78 506.57,846.57 C486.03,866.87 449.69,856.13 442.41,828.59 C439.59,817.93 441.00,805.95 441.00,795.00 C441.00,775.00 441.00,755.00 441.00,735.00 C441.00,717.33 441.00,699.67 441.00,682.00 C441.00,665.87 440.77,650.03 444.21,634.21 C451.08,602.64 467.21,570.41 492.28,549.28 C510.63,533.81 530.66,522.53 553.13,514.13 C570.20,507.75 588.52,506.02 606.40,504.40 Z M355.41,361.41 C369.74,358.53 383.73,366.37 387.19,380.81 C390.21,393.46 381.25,409.56 367.77,411.77 C354.23,414.00 339.33,407.11 336.41,392.59 C333.76,379.37 341.47,364.22 355.41,361.41 Z M440.41,361.41 C454.56,358.57 468.54,367.39 471.39,381.61 C473.47,392.03 468.38,403.78 458.97,408.97 C447.05,415.56 431.79,412.43 424.41,400.59 C415.37,386.10 422.98,364.92 440.41,361.41 Z'
@@ -172,7 +276,7 @@ async function answer(method: string, status: number, body: string, cache: strin
 }
 
 function sorry(method: string, status: number, title: string, text: string): Promise<Response> {
-  return answer(method, status, document(title, '', `<h1>${title}</h1>\n<p class="summary">${text}</p>`), status === 404 ? 'public, max-age=60' : 'no-store')
+  return answer(method, status, document(title, '', `<div class="sorry"><h1>${title}</h1>\n<p class="summary">${text}</p></div>`), status === 404 ? 'public, max-age=60' : 'no-store')
 }
 
 export async function handleGet(request: Request, fetcher: Fetch = (url, init) => fetch(url, init)): Promise<Response> {
@@ -192,7 +296,8 @@ export async function handleGet(request: Request, fetcher: Fetch = (url, init) =
     return sorry(method, 503, 'GitHub Isn’t Answering', 'Try again in a few minutes.')
   }
   if (!about) return missing()
-  const [icon, preview] = await Promise.all(['icon.png', 'preview.png'].map(async (name) =>
+  // Applet publishes the icon it draws under .github, for a noodlet without one of its own.
+  const [own, published, preview] = await Promise.all(['icon.png', '.github/icon.png', 'preview.png'].map(async (name) =>
     await exists(`${base}/${name}`, fetcher) ? `${base}/${name}` : undefined))
-  return answer(method, 200, page(noodlet, about, icon, preview, `${url.origin}/github/${path(owner, repo, folder)}`), 'public, max-age=300')
+  return answer(method, 200, page(noodlet, about, own ?? published, preview, `${url.origin}/github/${path(owner, repo, folder)}`), 'public, max-age=300')
 }
