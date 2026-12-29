@@ -67,8 +67,7 @@ struct HubComputerPlace: Hashable {
 
     func title(of part: HubComputerPart) -> String {
         switch part {
-        // A card can show a terminal its bot opened, on a computer with no screen.
-        case .live: card != nil && computer()?.hasDesktop == false ? "Live" : "Desktop"
+        case .live: HubComputerPart.liveTitle(hasDesktop: computer()?.hasDesktop)
         case .files: "Files"
         case .terminal: "Terminal"
         }

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The live view of a computer without a screen, opened from a bot’s card, is called Bot’s Terminal rather than Live.
+
 ## [0.69.0] - 2026-12-28
 
 ### Added

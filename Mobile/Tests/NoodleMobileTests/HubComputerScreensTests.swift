@@ -43,7 +43,7 @@ import UIKit
         #expect(ComputerPart.offered(computer(hasDesktop: false), on: full, fromCard: true) == [.desktop, .files, .terminal])
         #expect(ComputerPart.offered(nil, on: full, fromCard: true) == [.desktop], "Someone else's, from a shared bot")
         #expect(ComputerPart.offered(computer(hasDesktop: true), on: nil, fromCard: true) == [.desktop])
-        #expect(ComputerPart.desktop.title(hasDesktop: false) == "Live")
+        #expect(ComputerPart.desktop.title(hasDesktop: false) == "Bot’s Terminal")
         #expect(ComputerPart.desktop.title(hasDesktop: true) == "Desktop")
         #expect(ComputerPart.desktop.title(hasDesktop: nil) == "Desktop")
     }

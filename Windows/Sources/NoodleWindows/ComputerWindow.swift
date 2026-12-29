@@ -157,7 +157,7 @@ import WinUI
         }
         let offered = HubComputerPart.offered(card: card != nil, kept: kept, status: status)
         let live: SelectorBarItem = Xaml.find(root, "DesktopItem")
-        live.text = kept?.hasDesktop == false ? "Live" : "Desktop"
+        live.text = HubComputerPart.liveTitle(hasDesktop: kept?.hasDesktop)
         live.visibility = offered.contains(.live) || part == .live ? .visible : .collapsed
         (Xaml.find(root, "FilesItem") as SelectorBarItem).visibility = offered.contains(.files) || files != nil ? .visible : .collapsed
         (Xaml.find(root, "TerminalItem") as SelectorBarItem).visibility = offered.contains(.terminal) || terminal != nil ? .visible : .collapsed

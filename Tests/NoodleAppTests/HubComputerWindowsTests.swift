@@ -45,14 +45,14 @@ import XCTest
     func testTheSwitchNamesThePartsAndShowsTheOneChosen() {
         let model = self.model(card: card, computer(desktop: false), status: { [status = status()] in status })
         let control = HubComputerSwitch(model: model)
-        XCTAssertEqual((0..<control.segmentCount).map { control.label(forSegment: $0) }, ["Live", "Files", "Terminal"])
+        XCTAssertEqual((0..<control.segmentCount).map { control.label(forSegment: $0) }, ["Bot’s Terminal", "Files", "Terminal"])
         XCTAssertFalse(control.isHidden)
         XCTAssertEqual(control.selectedSegment, 0)
         control.choose(1)
         control.update()
         XCTAssertEqual(model.part, .files)
         XCTAssertEqual(control.selectedSegment, 1)
-        XCTAssertEqual(model.title(of: .live), "Live")
+        XCTAssertEqual(model.title(of: .live), "Bot’s Terminal")
 
         let listed = self.model(card: nil, computer(desktop: false), status: { [status = status()] in status })
         XCTAssertEqual(listed.part, .files, "Without a screen the list opens its files")

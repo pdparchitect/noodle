@@ -18,10 +18,9 @@ enum ComputerPart: Hashable {
         return parts
     }
 
-    /// A card of a computer without a desktop shows the bot's terminal, so there the first part is only live.
     func title(hasDesktop: Bool?) -> String {
         switch self {
-        case .desktop: hasDesktop == false ? "Live" : "Desktop"
+        case .desktop: HubComputerPart.liveTitle(hasDesktop: hasDesktop)
         case .files: "Files"
         case .terminal: "Terminal"
         }

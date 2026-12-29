@@ -8,6 +8,10 @@ import Observation
 public enum HubComputerPart: CaseIterable, Sendable {
     case live, files, terminal
 
+    /// What the live view is called. On a computer without a screen a card shows the terminal its bot opened, which is not
+    /// the person's own.
+    public static func liveTitle(hasDesktop: Bool?) -> String { hasDesktop == false ? "Bot’s Terminal" : "Desktop" }
+
     /// What can be shown of a computer: live from a `card` a bot shared, or from the person's own list when it has a desktop
     /// and the Hub opens it without a card; its files and a terminal only when it is the person's (`kept`), since a shared
     /// bot's card may show someone else's.
