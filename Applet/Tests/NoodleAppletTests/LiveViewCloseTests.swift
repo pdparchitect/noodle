@@ -6,6 +6,7 @@ import AppletBridge
 import AppletCore
 import Darwin
 import Surface
+import NoodletRuntime
 import SwiftUI
 import WebKit
 import XCTest

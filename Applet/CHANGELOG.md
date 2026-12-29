@@ -11,6 +11,7 @@
 - Noodlets can be installed from a public GitHub repo, or from a folder in one, with a link. Applet shows what the noodlet is, where it comes from and what it can use, and adds it only when you choose Install. It is a copy of your own, with its own data, and never updates by itself.
 - Apps in the sidebar lists the noodlets you added to Applications.
 - Right-click a noodlet’s own app in the Dock for commands of its own, such as Play or Next in a player, even while its window is closed. Ask your bot to add them.
+- A noodlet’s own app can play full screen on a TV or another display, as Applet’s windows can: choose File > Play On in it.
 
 ### Changed
 
@@ -20,6 +21,7 @@
 ### Fixed
 
 - A noodlet’s symbol sits in the middle of its icon. It was slightly off, most often to the left.
+- A noodlet still playing on a TV when you quit opens next time where its window was on the Mac, not where it was on the TV.
 
 ## [0.35.0] - 2026-12-28
 

@@ -28,11 +28,15 @@ private struct NoodletAppCommands: Commands {
   var body: some Commands {
     // SwiftUI brings a Close only with windows of its own.
     CommandGroup(replacing: .newItem) {
+      if let cast = run.cast {
+        NoodletCastMenu(target: cast)
+        Divider()
+      }
       Button("Close") { NSApp.keyWindow?.performClose(nil) }.keyboardShortcut("w")
     }
     NoodletMenuCommands(run.page)
     CommandGroup(after: .windowSize) {
-      if let mini = run.mini, mini.available { NoodletMiniToggle(mini) }
+      if let mini = run.mini, mini.available { NoodletMiniToggle(mini, enabled: run.cast?.isCasting != true) }
     }
   }
 }
@@ -88,6 +92,7 @@ private struct AppletStore: NoodletStore {
   private(set) var page: NoodletPage?
   private var window: NSWindow?
   private(set) var mini: NoodletMini?
+  private(set) var cast: NoodletCast?
   private var actions: NoodletWindowActions?
   private let gamepad = HardwareGamepad()
   private let provider = AppletProvider(missing: "Install \(AppletBuildIdentity.current.appName) to open \(NoodletAppRun.name).")
@@ -136,7 +141,14 @@ private struct AppletStore: NoodletStore {
       page?.tellMini(mini)
     }
     self.mini = mini
-    actions = NoodletWindowActions(window, mini: mini)
+    let cast = NoodletCast(window, mini: mini)
+    cast.changed = { [weak self] in self?.objectWillChange.send() }
+    self.cast = cast
+    // Play On lists the displays, and AirPlay adds and removes a TV while the noodlet runs.
+    NotificationCenter.default.addObserver(
+      forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+    ) { [weak self] _ in MainActor.assumeIsolated { self?.objectWillChange.send() } }
+    actions = NoodletWindowActions(window, mini: mini, casting: { [cast] in cast.isCasting })
     window.title = page.manifest.title
     if options.background != .opaque { _ = page.seeThrough() }
     WindowPresentation.apply(options, to: window, content: page.web, size: size, key: key, remember: true)
@@ -169,6 +181,8 @@ private struct AppletStore: NoodletStore {
     page?.tellHidden(false)
     window?.makeKeyAndOrderFront(nil)
   }
+
+  func windowDidFailToEnterFullScreen(_ window: NSWindow) { cast?.bringBack() }
 
   func perform(_ operation: String, body: [String: Any]) async throws -> Any {
     guard let actions else { throw NoodletPage.unknownOperation }

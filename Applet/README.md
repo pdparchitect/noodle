@@ -109,8 +109,8 @@ A noodlet can play full screen on another display, such as an Apple TV or a
 TV that supports AirPlay. First add the TV as a separate display: choose
 **File → Play On → Add TV or Display**, then pick the TV from the add menu in
 Displays settings. Then, with the noodlet in front, choose the TV from
-**File → Play On**. You can also right-click a running noodlet's card in the
-library. To end it, choose **Bring Back to This Mac** or leave full screen.
+**File → Play On**, in Applet or in the noodlet's own app. You can also right-click a
+running noodlet's card in the library. To end it, choose **Bring Back to This Mac** or leave full screen.
 Keyboards, mice and trackpads stay connected to the Mac.
 
 A noodlet whose window can be resized fills the TV. One made at a fixed size,
