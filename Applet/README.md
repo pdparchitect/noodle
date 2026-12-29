@@ -36,6 +36,23 @@ Each noodlet has an icon: a symbol on a colour, or one drawn for it. Ask your bo
 
 Applet can also sit in the menu bar. Turn this on in the General settings.
 
+## Install noodlets from GitHub
+
+Choose **Install in Noodle Applet** in a noodlet's README on GitHub, then **Install** on the page
+it opens. Applet shows what the noodlet is, who it is from and what it will ask to use, and adds it
+only when you agree. Noodle does not check these noodlets, so install only from people you trust.
+You get a copy of your own that never changes by itself.
+
+To offer one of yours, put its files at the top of a public repo, or in a folder of one, and add this
+to the README with your own names. Leave out `/FOLDER` when it is at the top:
+
+```markdown
+[![Install in Noodle Applet](https://get.usenoodle.app/button.svg)](https://get.usenoodle.app/OWNER/REPO/FOLDER)
+```
+
+Include a picture named `preview.png` to show on the page and wherever the link is shared. A noodlet can
+have up to 2,000 files and 200 MB. Files kept in Git LFS can't be installed.
+
 ## Open noodlets from anywhere
 
 Press **⌘Space** and type a noodlet's name to open it from Spotlight. Right-click Applet
