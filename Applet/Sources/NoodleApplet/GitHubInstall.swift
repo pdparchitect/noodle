@@ -292,7 +292,7 @@ struct NoodletInstallSheet: View {
               defer { installing = false }
               do { if let package = try await installer.install() { open(package) } } catch { failure = error.localizedDescription }
             }
-          }.disabled(download == nil || installing)
+          }.buttonStyle(.borderedProminent).disabled(download == nil || installing)
         }
       }.padding(20)
     }
