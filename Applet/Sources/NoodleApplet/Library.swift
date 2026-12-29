@@ -122,6 +122,9 @@ struct HubPerson: Hashable, Identifiable, Decodable {
   @Published var hub: [String]
   /// Those with an app of their own in Applications.
   @Published var installed: Set<String> = []
+  func appCommand(for entry: LibraryEntry) -> String {
+    installed.contains(entry.id) ? "Remove from Applications" : "Add to Applications"
+  }
   /// Whose bot made each of Noodle Hub's noodlets, where the Hub names them.
   @Published private(set) var hubOwners: [String: HubPerson] = [:]
   private let defaults: UserDefaults

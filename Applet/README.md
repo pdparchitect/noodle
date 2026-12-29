@@ -89,10 +89,10 @@ Noodlets you hide are left out, and so are those made by Noodle Hub's bots.
 
 ### Make a noodlet an app
 
-Right-click a noodlet, such as a player or a game, and choose **Add to Applications**. It gets
-its own app in the Applications folder of your home folder, with its own name, icon and place
-in the Dock. The app follows the noodlet when your bot changes it, and saves to the same data.
-It needs Noodle Applet installed.
+Right-click a noodlet, such as a player or a game, and choose **Add to Applications**, or
+choose it from the File menu while the noodlet is open. It gets its own app in the Applications
+folder of your home folder, with its own name, icon and place in the Dock. The app follows the
+noodlet when your bot changes it, and saves to the same data. It needs Noodle Applet installed.
 
 Right-click the app in the Dock for the noodlet's own commands, such as Play or Next in a
 player, without bringing its window to the front. Your bot chooses which ones appear there.

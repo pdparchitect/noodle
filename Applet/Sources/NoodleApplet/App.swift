@@ -62,7 +62,7 @@ struct NoodleAppletApp: App {
         Divider()
         IssueReportButtons(area: "Noodle Applet")
       }
-      AppletFileCommands(delegate: delegate, runtime: delegate.runtime)
+      AppletFileCommands(delegate: delegate, runtime: delegate.runtime, library: delegate.library)
       AppletSpaceCommands(library: delegate.library)
     }
     Settings {
@@ -568,16 +568,8 @@ private struct LibraryView: View {
     if !library.hub.contains(entry.id) { card.publishing = publisher.items }
     return card
   }
-  private func install(_ entry: LibraryEntry, _ wanted: Bool) {
-    Task {
-      do {
-        if wanted {
-          NSWorkspace.shared.activateFileViewerSelecting([try await installedApps.add(entry)])
-        } else {
-          try await installedApps.remove(entry)
-        }
-      } catch { library.error = error.localizedDescription }
-    }
+  private func install(_ entry: LibraryEntry) {
+    Task { do { try await installedApps.toggle(entry) } catch { library.error = error.localizedDescription } }
   }
   /// SwiftUI places its own sidebar toggle last in the sidebar's toolbar section, so
   /// while the sidebar is open it declares the toggle itself to let Open Noodlet
@@ -628,6 +620,7 @@ private struct LibraryView: View {
 @MainActor private struct AppletFileCommands: Commands {
   let delegate: AppletDelegate
   @ObservedObject var runtime: AppletRuntime
+  @ObservedObject var library: AppletLibrary
   @Environment(\.openWindow) private var openWindow
   var body: some Commands {
     let action = openWindow
@@ -641,6 +634,13 @@ private struct LibraryView: View {
         Divider()
         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([package.url]) }
         if let target = runtime.castTarget(for: package.key) { NoodletCastMenu(target: target) }
+        if let entry = library.entries.first(where: { $0.id == package.key }) {
+          Divider()
+          Button(library.appCommand(for: entry)) {
+            // The library's window, which shows its errors, may be closed.
+            Task { do { try await delegate.installedApps.toggle(entry) } catch { NSAlert(error: error).runModal() } }
+          }
+        }
       }
     }
     NoodletMenuCommands(runtime.frontRunner?.page)

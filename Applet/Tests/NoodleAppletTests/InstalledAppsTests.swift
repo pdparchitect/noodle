@@ -98,6 +98,26 @@ import XCTest
         XCTAssertEqual(maker.made, 2)
     }
 
+    /// The one command in a card's menu and in the File menu of the noodlet's own window.
+    func testTheMenusCommandAddsTheAppAndThenRemovesIt() async throws {
+        let entry = try write(NoodletManifest(title: "Chess")), id = try library.linkID(for: entry.package)
+        let apps = InstalledApps(library: library, maker: maker)
+        var shown: [String] = []
+        apps.reveal = { shown.append($0.lastPathComponent) }
+        XCTAssertEqual(library.appCommand(for: entry), "Add to Applications")
+        try await apps.toggle(entry)
+        XCTAssertEqual(library.appCommand(for: entry), "Remove from Applications")
+        XCTAssertEqual(shown, ["Chess.app"])
+
+        maker.running = [id]
+        do { try await apps.toggle(entry); XCTFail("Removed an open app") } catch {}
+        XCTAssertEqual(library.installed, [entry.id])
+        maker.running = []
+        try await apps.toggle(entry)
+        XCTAssertEqual(library.appCommand(for: entry), "Add to Applications")
+        XCTAssertEqual(shown, ["Chess.app"])
+    }
+
     func testAnAppThePersonDeletedIsNotMadeAgain() async throws {
         let entry = try write(NoodletManifest(title: "Chess")), apps = InstalledApps(library: library, maker: maker)
         _ = try await apps.add(entry)

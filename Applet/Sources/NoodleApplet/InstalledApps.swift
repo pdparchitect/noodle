@@ -29,6 +29,8 @@ import ProductIdentity
   /// Each change waits for the one before it.
   private var last: Task<Void, Never>?
   private let log = ProductLog(.applet, .lifecycle)
+  /// Shows a new app in Finder. Replaced in tests.
+  var reveal: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
 
   init(library: AppletLibrary, maker: (any NoodletAppMaker)? = nil) {
     self.library = library
@@ -63,6 +65,11 @@ import ProductIdentity
       try await self.maker.remove(id)
       try self.record(nil, for: id)
     }
+  }
+
+  /// What `AppletLibrary.appCommand` names: adds the noodlet's app and shows it in Finder, or removes the one it has.
+  func toggle(_ entry: LibraryEntry) async throws {
+    if library.installed.contains(entry.id) { try await remove(entry) } else { reveal(try await add(entry)) }
   }
 
   /// Brings every app up to date with its noodlet.

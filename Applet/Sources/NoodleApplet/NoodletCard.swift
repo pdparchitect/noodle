@@ -16,7 +16,7 @@ struct NoodletCard: View {
   var remove: ((LibraryEntry) -> Void)? = nil
   var trash: ((LibraryEntry) -> Void)? = nil
   /// Gives the noodlet an app of its own, or takes it away.
-  var install: ((LibraryEntry, Bool) -> Void)? = nil
+  var install: ((LibraryEntry) -> Void)? = nil
   /// The items for publishing it, where it can be.
   var publishing: ((LibraryEntry) -> NoodletPublishItems)? = nil
   /// Only where a list of hidden noodlets can bring one back.
@@ -98,8 +98,7 @@ struct NoodletCard: View {
       if hides { Button(library.hidden.contains(entry.id) ? "Unhide" : "Hide") { library.hide(entry.id) } }
       if let install {
         Divider()
-        let installed = library.installed.contains(entry.id)
-        Button(installed ? "Remove from Applications" : "Add to Applications") { install(entry, !installed) }
+        Button(library.appCommand(for: entry)) { install(entry) }
       }
       if let publishing {
         Divider()
