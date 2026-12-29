@@ -51,6 +51,10 @@ GitHub to keep the whole page as you wrote it.
 After you or your bot change the noodlet, choose **Publish Changes…** to send what is new. **Changed**
 in the sidebar lists every noodlet that has some. Your bots can't publish, and never see your GitHub sign-in.
 
+After you publish, Applet opens X in your browser with a post about the noodlet and its install link, for
+you to change and send, or close. Turn off **Draft a post on X** when you publish to skip it once, or turn
+it off for good in **Settings → Publishing**.
+
 ## Open noodlets from anywhere
 
 Press **⌘Space** and type a noodlet's name to open it from Spotlight. Right-click Applet
