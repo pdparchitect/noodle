@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A Windows or macOS computer's live view no longer stops loading for good after another computer starts while it is open. Its files and terminal kept working; only the picture stopped until the other computer was stopped.
+
 ## [0.18.0] - 2026-12-28
 
 ### Added

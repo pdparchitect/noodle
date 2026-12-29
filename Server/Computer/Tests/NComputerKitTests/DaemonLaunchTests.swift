@@ -18,6 +18,22 @@ final class DaemonLaunchTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: log, encoding: .utf8), "starting\n")
     }
 
+    /// A connection open while QEMU starts, as to another computer's monitor for a screenshot, closes when ncomputerd
+    /// closes it: a QEMU left holding a copy kept that monitor's one connection taken, and its live view stopped.
+    func testWhatStaysRunningHoldsNoneOfNcomputerdsConnections() async throws {
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent("daemon-\(UUID().uuidString).log")
+        defer { try? FileManager.default.removeItem(at: log) }
+        var ends: [Int32] = [0, 0]
+        XCTAssertEqual(socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0, &ends), 0)
+        defer { close(ends[1]) }
+        try await QEMUWindows.startInBackground("sh", ["-c", "sleep 5 & exit 0"], log: log)
+        close(ends[0])
+        var timeout = timeval(tv_sec: 2, tv_usec: 0)
+        setsockopt(ends[1], SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        var byte: UInt8 = 0
+        XCTAssertEqual(read(ends[1], &byte, 1), 0, "The program left running still holds the connection")
+    }
+
     func testOneThatFailsSaysWhatItSaid() async throws {
         let log = FileManager.default.temporaryDirectory.appendingPathComponent("daemon-\(UUID().uuidString).log")
         defer { try? FileManager.default.removeItem(at: log) }

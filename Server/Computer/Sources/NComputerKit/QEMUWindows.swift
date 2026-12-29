@@ -479,6 +479,9 @@ import Glibc
             posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
             posix_spawn_file_actions_adddup2(&actions, fd, 1)
             posix_spawn_file_actions_adddup2(&actions, fd, 2)
+            // Nothing else ncomputerd has open: a QEMU that kept a copy of a connection made meanwhile, as to another
+            // computer's monitor for a screenshot, would hold that monitor's one connection for as long as it runs.
+            posix_spawn_file_actions_addclosefrom_np(&actions, 3)
             let words = ([path] + arguments).map { strdup($0) }
             defer { words.forEach { free($0) } }
             var argv = words + [nil]
