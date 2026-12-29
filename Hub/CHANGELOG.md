@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- Turn computers or noodlets off, for everyone in Settings > Plans or for one plan in its editor. With computers off, people keep theirs for later, but neither they nor their bots can use them. With noodlets off, bots make none and people can’t open any. Anything of the kind they have open closes.
+
+### Fixed
+
+- Turning off Run on Hub, for everyone or for a plan, also closes the noodlets people are watching on this Mac. They stayed open until each person closed them.
+- The Hub opens again by itself when macOS closes it, as it can when the disk runs low, so bots and devices are not left offline. It stays closed when you quit it. This goes with Open at Login; macOS may say that Noodle Hub can run in the background.
+
 ## [0.75.0] - 2026-12-29
 
 ### Added

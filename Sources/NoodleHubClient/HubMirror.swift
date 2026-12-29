@@ -931,12 +931,18 @@ import Observation
         return made
     }
 
-    /// Whether `link` may still open: not when its computer or browser is known to be gone from the Hub.
+    /// Whether the Hub and the person's plan include computers; one from before it could say includes them.
+    public var offersComputers: Bool { pairing.status?.offersComputers != false }
+    /// Whether the Hub and the person's plan include noodlets; one from before it could say includes them.
+    public var offersNoodlets: Bool { pairing.status?.offersNoodlets != false }
+
+    /// Whether `link` may still open: not when its computer or browser is known to be gone from the Hub, or the Hub
+    /// leaves out what it is.
     public func offers(_ link: CompanionLink) -> Bool {
         switch link {
-        case .computer(let id, _, _): keptComputers.mayHave(id)
+        case .computer(let id, _, _): offersComputers && keptComputers.mayHave(id)
         case .browser(let id, _): keptBrowsers.mayHave(id)
-        case .noodlet: true
+        case .noodlet: offersNoodlets
         }
     }
 

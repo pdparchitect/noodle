@@ -207,8 +207,18 @@ struct HubPlansSettingsView: View {
                 Text("Plans")
             }
             Section {
-                Toggle("Allow Run on Hub", isOn: Binding(get: { access.streamsNoodlets }, set: { access.setStreamsNoodlets($0) }))
+                Toggle("Allow Computers", isOn: Binding(get: { access.offersComputers }, set: { access.setOffers(.computers, $0) }))
+                    .help("People can keep computers on this Mac and give them to their bots. Turned off, they keep the ones they have for later.")
+            } header: {
+                Text("Computers")
+            }
+            Section {
+                Toggle("Allow Noodlets", isOn: Binding(get: { access.offersNoodlets }, set: { access.setOffers(.noodlets, $0) }))
+                    .help("People’s bots can make noodlets, and people can open them.")
+                Toggle("Allow Run on Hub", isOn: Binding(get: { access.offersNoodlets && access.streamsNoodlets },
+                                                         set: { access.setStreamsNoodlets($0) }))
                     .help("People can run noodlets on this Mac and watch them live.")
+                    .disabled(!access.offersNoodlets)
             } header: {
                 Text("Noodlets")
             }
@@ -433,14 +443,22 @@ struct HubPlanEditor: View {
     /// How many computers and browsers each user on the plan may keep, and tokens their bots may use, blank for any number.
     private func limitList(_ plan: HubPlan) -> some View {
         VStack(spacing: 0) {
-            limitRow("Computers per user", limit: plan.computerLimit) { access.setComputerLimit($0, in: plan) }
+            switchRow("Computers", hub: access.offersComputers, plan: plan.offersComputers) { access.setOffers(.computers, $0, in: plan) }
             Divider()
-            computerTypesRow(plan)
+            Group {
+                limitRow("Computers per user", limit: plan.computerLimit) { access.setComputerLimit($0, in: plan) }
+                Divider()
+                computerTypesRow(plan)
+            }
+            .disabled(!access.offersComputers || !plan.offersComputers)
             limitRow("Browsers per user", limit: plan.browserLimit) { access.setBrowserLimit($0, in: plan) }
             Divider()
             tokenLimitRow(plan)
             Divider()
-            runOnHubRow(plan)
+            switchRow("Noodlets", hub: access.offersNoodlets, plan: plan.offersNoodlets) { access.setOffers(.noodlets, $0, in: plan) }
+            Divider()
+            switchRow("Run on Hub", hub: access.offersNoodlets && access.streamsNoodlets, plan: plan.streamsNoodlets,
+                      needs: plan.offersNoodlets) { access.setStreamsNoodlets($0, in: plan) }
         }
         .planPanel()
     }
@@ -465,16 +483,16 @@ struct HubPlanEditor: View {
         }
     }
 
-    /// Whether the plan's users may run noodlets on this Mac, which the Hub can refuse everyone.
-    private func runOnHubRow(_ plan: HubPlan) -> some View {
+    /// Something the plan gives its users, which the Hub can refuse everyone. It shows off while the Hub does, or while
+    /// what it `needs` of the plan is off, and what was chosen is kept.
+    private func switchRow(_ title: String, hub: Bool, plan: Bool, needs: Bool = true, set: @escaping (Bool) -> Void) -> some View {
         HStack {
-            Text("Run on Hub")
-            if !access.streamsNoodlets { Text("Off for everyone").font(.caption).foregroundStyle(.secondary) }
+            Text(title)
+            if !hub { Text("Off for everyone").font(.caption).foregroundStyle(.secondary) }
             Spacer()
-            Toggle("Run on Hub", isOn: Binding(get: { access.streamsNoodlets && plan.streamsNoodlets },
-                                                set: { access.setStreamsNoodlets($0, in: plan) }))
+            Toggle(title, isOn: Binding(get: { hub && needs && plan }, set: set))
                 .labelsHidden().toggleStyle(.switch).controlSize(.mini)
-                .disabled(!access.streamsNoodlets)
+                .disabled(!hub || !needs)
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
     }

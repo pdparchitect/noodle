@@ -115,8 +115,11 @@ import ProductIdentity
     /// Each user's calls held for them, as last pushed. Those already waiting when the Hub starts were pushed before.
     @ObservationIgnored private var pushedApprovals: [UUID: Set<UUID>] = [:]
     /// Live views open on each conversation, whose they are and which card they show, to close when someone
-    /// loses it and to sign in only to what is watched.
-    @ObservationIgnored private var surfaces: [UUID: [(user: UUID, attachment: UUID, stream: any LinkServerStream)]] = [:]
+    /// loses it, or the Hub or their plan stops offering it, and to sign in only to what is watched.
+    @ObservationIgnored private var surfaces: [UUID: [(user: UUID, attachment: UUID, offer: HubOffer?, stream: any LinkServerStream)]] = [:]
+    /// The screens and shells people have open in their own computers, with no card.
+    @ObservationIgnored private var ownViews: [(user: UUID, stream: any LinkServerStream)] = []
+    private static let noNoodlets = "This Noodle Hub doesn’t run noodlets for you. Run it on your device instead."
 
     private struct Settings: Codable {
         var manualAddress: String
@@ -401,6 +404,8 @@ import ProductIdentity
                 // goes wrong comes down it.
                 return .stream { stream in
                     Task { @MainActor in
+                        self.ownViews.removeAll { $0.stream.isClosed }
+                        self.ownViews.append((user.id, stream))
                         stream.send(LinkProtocol.encode(LinkEvent.surfaceOpened(sessionID: UUID())))
                         do { try await own.view(computers, user).relay(to: stream) }
                         catch {
@@ -436,8 +441,9 @@ import ProductIdentity
                     let computers = try hubComputers()
                     open = { (try await computers.liveView(computer: computer, terminal: terminal, bot: bot, for: user), nil) }
                 case .noodlet(let noodlet):
+                    try access.checkOffers(.noodlets, to: user)
                     guard access.streamsNoodlets(for: user) else {
-                        throw LinkError("This Noodle Hub doesn’t run noodlets for you. Run it on your device instead.")
+                        throw LinkError(Self.noNoodlets)
                     }
                     // Asked for the bot that shared it, Applet checks it is the bot's as it starts it.
                     guard let applets = try hubBots().applets else { throw LinkError("This Noodle Hub does not run noodlets.") }
@@ -460,10 +466,15 @@ import ProductIdentity
                         return (try await applets.liveView(AppletRequest(.surfaceStream, sessionID: session)), started.controls)
                     }
                 }
+                let offer: HubOffer? = switch link {
+                case .browser: nil
+                case .computer: .computers
+                case .noodlet: .noodlets
+                }
                 return .stream { stream in
                     Task { @MainActor in
                         self.surfaces[conversationID, default: []].removeAll { $0.stream.isClosed }
-                        self.surfaces[conversationID, default: []].append((user.id, attachmentID, stream))
+                        self.surfaces[conversationID, default: []].append((user.id, attachmentID, offer, stream))
                         stream.send(LinkProtocol.encode(LinkEvent.surfaceOpened(sessionID: UUID())))
                         do {
                             let (view, controls) = try await open()
@@ -531,9 +542,12 @@ import ProductIdentity
 
     /// Tells admins' devices when the users change, however they change, including on the Hub.
     private func watchUsers() {
-        withObservationTracking { _ = (access.users, access.devices, access.plans) } onChange: { [weak self] in
+        withObservationTracking {
+            _ = (access.users, access.devices, access.plans, access.streamsNoodlets as Bool, access.offersComputers, access.offersNoodlets)
+        } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
+                self.closeRefused()
                 let seen = UsersSeen(self.access)
                 if seen != self.usersSeen {
                     self.updateGate()
@@ -543,6 +557,29 @@ import ProductIdentity
                 self.watchUsers()
             }
         }
+    }
+
+    /// Ends what people have open here once the Hub or their plan stops offering it: a computer's screen or shell, or a
+    /// noodlet run on the Hub. Their other live views stay.
+    private func closeRefused() {
+        for (conversation, open) in surfaces {
+            for view in open { if let offer = view.offer { closeIfRefused(view.stream, offer, for: view.user) } }
+            surfaces[conversation] = open.filter { !$0.stream.isClosed }
+        }
+        for view in ownViews { closeIfRefused(view.stream, .computers, for: view.user) }
+        ownViews.removeAll { $0.stream.isClosed }
+    }
+
+    private func closeIfRefused(_ stream: any LinkServerStream, _ offer: HubOffer, for id: UUID) {
+        guard !stream.isClosed, let user = access.users.first(where: { $0.id == id }) else { return }
+        let reason: String
+        do {
+            try access.checkOffers(offer, to: user)
+            guard offer == .noodlets, !access.streamsNoodlets(for: user) else { return }
+            reason = Self.noNoodlets
+        } catch { reason = error.localizedDescription }
+        stream.send(LinkProtocol.encode(LinkEvent.surfaceFailed(reason: reason)))
+        stream.close()
     }
 
     private func watchDevices() {
@@ -1088,13 +1125,15 @@ import ProductIdentity
             guard case (.noodlet(let noodlet), let bot) = try await hubBots().companionLink(attachmentID, in: conversationID, for: user) else {
                 throw LinkError("That is not a noodlet.")
             }
-            return .noodlet(try await hubNoodlets().open(noodlet, of: bot, in: conversationID, for: user.id,
-                                                         packed: !waitsWhilePacking))
+            return .noodlet(try await hubNoodlets(for: user).open(noodlet, of: bot, in: conversationID, for: user.id,
+                                                                  packed: !waitsWhilePacking))
         case .noodletArchive(let grant, let offset):
-            let (data, total) = try await hubNoodlets().archive(grant, from: offset, for: try user(key).id)
+            let user = try user(key)
+            let (data, total) = try await hubNoodlets(for: user).archive(grant, from: offset, for: user.id)
             return .chunk(data: data, total: total)
         case .noodletCall(let piece):
-            return try await hubNoodlets().call(piece, for: try user(key).id).map(LinkResponse.noodletAnswer) ?? .done
+            let user = try user(key)
+            return try await hubNoodlets(for: user).call(piece, for: user.id).map(LinkResponse.noodletAnswer) ?? .done
         case .host(let request):
             return try host(request, from: key)
         case .hubSharing(let botID):
@@ -1171,8 +1210,10 @@ import ProductIdentity
         return (hubSharing, shareOnHub)
     }
 
-    private func hubNoodlets() throws -> HubNoodlets {
+    /// What runs noodlets on the user's devices, while the Hub and their plan include them.
+    private func hubNoodlets(for user: HubUser) throws -> HubNoodlets {
         guard let noodlets else { throw LinkError(bots == nil ? "This Noodle Hub does not keep bots." : "This Noodle Hub does not run noodlets.") }
+        try access.checkOffers(.noodlets, to: user)
         return noodlets
     }
 
@@ -1346,7 +1387,9 @@ import ProductIdentity
                           suspendsBots: bots != nil, stopsBots: bots != nil, hostsGroupMembers: !access.isPersonal && bots != nil,
                           showsActivity: bots != nil, browsesComputerFiles: computers != nil,
                           opensComputerTerminals: computers != nil, opensComputerSurfaces: computers != nil,
-                          streamsNoodlets: user.map(access.streamsNoodlets) ?? true)
+                          streamsNoodlets: user.map(access.streamsNoodlets) ?? true,
+                          offersComputers: user.map { access.offers(.computers, to: $0) } ?? true,
+                          offersNoodlets: user.map { access.offers(.noodlets, to: $0) } ?? true)
     }
 
     /// Desktop settings and explicit server bindings use the same lease implementation.

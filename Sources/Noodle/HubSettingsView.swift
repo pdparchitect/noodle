@@ -418,7 +418,9 @@ private struct HubCompanionsSheet: View {
     private func load() async {
         defer { loading = false }
         var listed: [Kind] = [], failure: Error?
-        do { try await mirror.refreshComputers(); listed.append(.computers) } catch { failure = error }
+        if mirror.offersComputers {
+            do { try await mirror.refreshComputers(); listed.append(.computers) } catch { failure = error }
+        }
         do { try await mirror.refreshBrowsers(); listed.append(.browsers) } catch { failure = failure ?? error }
         self.listed = listed
         if let first = listed.first, !listed.contains(kind) { kind = first }

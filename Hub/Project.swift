@@ -32,6 +32,13 @@ let embedHelpers: TargetScript = .post(script: """
     codesign --force --options runtime "$HUB_CODESIGN_TIMESTAMP" --sign "$EXPANDED_CODE_SIGN_IDENTITY" "$helpers/messenger"
     codesign --force --options runtime "$HUB_CODESIGN_TIMESTAMP" --sign "$EXPANDED_CODE_SIGN_IDENTITY" \
         --identifier "$HUB_APP_BUNDLE_ID.apple-agent" "$helpers/NoodleAppleAgent"
+    # The login agent that opens the Hub again when macOS ends it. The Hub is sandboxed, so it must be too.
+    ditto "$BUILT_PRODUCTS_DIR/HubKeeper" "$helpers/HubKeeper"
+    codesign --force --options runtime "$HUB_CODESIGN_TIMESTAMP" --sign "$EXPANDED_CODE_SIGN_IDENTITY" \
+        --identifier com.pdparchitect.noodle.hub.keeper --entitlements "$SRCROOT/Support/HubKeeper.entitlements" "$helpers/HubKeeper"
+    agents="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchAgents"
+    mkdir -p "$agents"
+    cp "$SRCROOT/Support/com.pdparchitect.noodle.hub.keeper.plist" "$agents/"
     for bundle in mlx-swift_Cmlx swift-transformers_Hub swift-crypto_Crypto; do
         if [ -d "$BUILT_PRODUCTS_DIR/$bundle.bundle" ]; then
             rm -rf "$helpers/$bundle.bundle"
@@ -154,6 +161,7 @@ let project = Project(
                 .package(product: "Sparkle"),
                 .target(name: "NoodleAgentHost"),
                 .target(name: "messenger"),
+                .target(name: "HubKeeper"),
                 .target(name: "NoodleAppleAgent"),
             ],
             settings: .settings(base: signing.merging([
@@ -204,6 +212,12 @@ let project = Project(
         ),
         helper("messenger", sources: ["../Sources/NoodleMessenger/**"], bundleID: "messenger",
                dependencies: [.package(product: "NoodleCore"), .package(product: "NoodleToolScripting")]),
+        // Its Info.plist is linked in: a sandboxed tool needs an identifier of its own.
+        helper("HubKeeper", sources: ["Sources/HubKeeper/**"], bundleID: "HubKeeper",
+               dependencies: [.package(product: "NoodleLaunchChecks")],
+               settings: [
+                   "OTHER_LDFLAGS": "$(inherited) -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker $(SRCROOT)/Support/HubKeeper-Info.plist",
+               ]),
         // The Agent Host applies this helper's own Seatbelt policy before exec.
         // Its Info.plist is linked in as the root package does: an Info.plist Xcode builds itself would
         // make it add an application identifier entitlement, which the harness must not carry.

@@ -559,6 +559,22 @@ plans:
       types: [windows, shell]
 ```
 
+To turn computers off for everyone, for a while or for good, add `enabled: false` under
+`computers:`; to leave them out of one plan, add it under that plan's `computers:` instead.
+People keep their computers for when they're back, but meanwhile neither they nor their bots can
+use them. A plan can't turn computers on when the server has them off.
+
+```
+computers:
+  enabled: false
+  socket: /run/ncomputerd/ncomputerd.sock
+
+plans:
+  Guests:
+    computers:
+      enabled: false
+```
+
 ### macOS computers
 
 On an Apple silicon Mac running [Asahi Linux](https://asahilinux.org), the arm64 download also runs
@@ -659,6 +675,20 @@ plans:
 
 A plan can't allow it when the server doesn't. Bots still build and test their own noodlets on the
 server either way.
+
+To turn noodlets off altogether, for everyone or for the people on a plan, add `enabled: false`
+under `applets:` instead. Bots then make no noodlets, and the server runs none for those people.
+A plan can't turn noodlets on when the server has them off.
+
+```
+applets:
+  enabled: false
+
+plans:
+  Guests:
+    applets:
+      enabled: false
+```
 
 When someone watches a noodlet live, or a bot records one, nappletd uses OpenH264 Video Codec
 provided by Cisco Systems, Inc., which it downloads from Cisco the first time, as Noodle Server

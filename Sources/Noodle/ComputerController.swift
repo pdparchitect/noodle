@@ -471,7 +471,7 @@ struct HubComputerPicker: View {
 
     var body: some View {
         CompanionAssignmentPicker(title: "Computers", noun: "computer", symbol: "desktopcomputer",
-            items: mirror.computers.map {
+            items: (mirror.offersComputers ? mirror.computers : []).map {
                 CompanionAssignmentItem(id: $0.id, name: $0.name, state: $0.state, symbol: $0.symbol, colour: $0.colour,
                                         icon: $0.icon, detail: $0.description)
             }, selectedIDs: $selectedIDs,
@@ -479,7 +479,8 @@ struct HubComputerPicker: View {
                 Image(systemName: "desktopcomputer").font(.largeTitle)
                 Text("No computers on this Hub")
             }.foregroundStyle(.secondary).frame(maxWidth: .infinity),
-            openLibraryButton: EmptyView(), notice: EmptyView(), failure: failure, onNew: { creating = true },
+            openLibraryButton: EmptyView(), notice: EmptyView(), failure: failure,
+            onNew: mirror.offersComputers ? { creating = true } : nil,
             onDelete: { item in
                 failure = nil
                 Task {

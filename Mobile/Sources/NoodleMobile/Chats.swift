@@ -281,6 +281,10 @@ private extension Spaces {
     var canAnnotate: Bool { pairing.status?.keepsAnnotations == true }
     /// Whether the Hub lets the person run noodlets on it and watch them live.
     var streamsNoodlets: Bool { pairing.status?.streamsNoodlets != false }
+    /// Whether the Hub and the person's plan include computers; a Hub from before it could say includes them.
+    var offersComputers: Bool { pairing.status?.offersComputers != false }
+    /// Whether the Hub and the person's plan include noodlets; a Hub from before it could say includes them.
+    var offersNoodlets: Bool { pairing.status?.offersNoodlets != false }
 
     /// Whether the live stream from the Hub is open.
     private(set) var isConnected = false
@@ -4824,7 +4828,9 @@ struct AgentEditor: View {
                         NavigationLink("Tools") {
                             HubToolsScreen(chats: chats, agent: agent, kind: .connection, imageGeneration: $draft.imageGeneration)
                         }
-                        NavigationLink("Computers") { HubToolsScreen(chats: chats, agent: agent, kind: .computer) }
+                        if chats.offersComputers {
+                            NavigationLink("Computers") { HubToolsScreen(chats: chats, agent: agent, kind: .computer) }
+                        }
                         NavigationLink("Browsers") { HubToolsScreen(chats: chats, agent: agent, kind: .browser) }
                     }
                     // Someone's own Mac is only theirs; its bots are shared through the Hubs it joined.

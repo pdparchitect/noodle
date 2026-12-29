@@ -101,6 +101,67 @@ import XCTest
     }
     #endif
 
+    #if os(Linux)
+    /// A device of someone whose plan leaves computers and noodlets out is told so, lists no computers and is refused
+    /// a new one, though the server lends computers and runs noodlets for others.
+    func testADeviceIsToldWhatItsPlanLeavesOut() async throws {
+        let root = URL(fileURLWithPath: "/tmp/noodled-\(UUID().uuidString.prefix(8))")
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let socket = root.appendingPathComponent("c.sock")
+        let provider = try ComputerConnectionServer(socket: socket, authenticate: { try ComputerConnection.authenticatePeer($0, users: [getuid()]) }) { request, _ in
+            var response = ComputerResponse()
+            response.capabilities = ComputerCapabilities()
+            if request.operation == .templates { response.templates = [.init(id: "shell", name: "Shell", description: "Alpine", symbol: "terminal")] }
+            return response
+        }
+        addTeardownBlock { withExtendedLifetime(provider) {} }
+        let account = try XCTUnwrap(getpwuid(getuid())).pointee.pw_name.map { String(cString: $0) } ?? ""
+        var configuration = try ServerConfiguration(yaml: """
+        data: \(root.appendingPathComponent("Data").path)
+        computers:
+          socket: \(socket.path)
+          account: \(account)
+        applets:
+          socket: \(root.appendingPathComponent("a.sock").path)
+          account: \(account)
+        plans:
+          Guests:
+            computers:
+              enabled: false
+            applets:
+              enabled: false
+        """)
+        configuration.port = 0
+        let hub = try ServerHub(configuration: configuration, listen: QUICListener.listen(certificates: root.appendingPathComponent("Certificates")))
+        try hub.add("Ada")
+        try hub.add("Gus", plan: "Guests")
+        try await hub.start()
+        addTeardownBlock { await MainActor.run { hub.stop() } }
+        guard case .listening = hub.link.state else { throw XCTSkip("Could not listen: \(hub.link.state)") }
+
+        for (name, included) in [("Ada", true), ("Gus", false)] {
+            let user = try XCTUnwrap(hub.access.users.first { $0.name == name })
+            let device = HubPairing(directory: root.appendingPathComponent("Device-\(name)"), deviceName: "Mac")
+            await device.join(try hub.link.invite(user).url().absoluteString)
+            XCTAssertNil(device.error)
+            guard case .status(let status) = try await device.request(.status) else { return XCTFail("no status") }
+            XCTAssertEqual(status.offersComputers, included, name)
+            XCTAssertEqual(status.offersNoodlets, included, name)
+            XCTAssertEqual(status.streamsNoodlets, included, name)
+            guard case .computers(let computers) = try await device.request(.computers) else { return XCTFail("no computers") }
+            XCTAssertEqual(computers, [])
+            do {
+                guard case .computerTemplates(let templates) = try await device.request(.computerTemplates) else { return XCTFail("no templates") }
+                XCTAssertTrue(included, "\(name) was offered \(templates)")
+            } catch {
+                XCTAssertFalse(included, "\(name): \(error)")
+                XCTAssertEqual(error.localizedDescription, "Your plan does not include computers.")
+            }
+        }
+    }
+    #endif
+
     func testCorruptIdentityStopsTheHubBeforeOpeningAListener() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

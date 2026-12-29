@@ -22,6 +22,9 @@ Computer types in the plan's editor limits the kinds of computer its users can m
 as Shell only; computers they already have keep working.
 Run on Hub in the plan's editor decides whether its users can run noodlets on this Mac and watch
 them live, or only on their own devices. Allow Run on Hub under Plans turns it off for everyone.
+Computers and Noodlets, in the same places, leave either out altogether; people keep their
+computers for when they are back.
+Turning it off also ends any noodlet they are watching here.
 Turn on Suspended in a user’s actions menu to stop their bots and block their devices
 without deleting their data. Turn it off to restore access with the same plan and paired devices.
 

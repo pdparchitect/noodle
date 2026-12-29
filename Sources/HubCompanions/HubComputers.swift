@@ -7,6 +7,7 @@ import HubCore
 import HubLink
 import NoodleComputerTools
 import NoodleCore
+import Observation
 
 /// The computers people keep through the Hub, in Noodle Computer on the Hub's Mac or ncomputerd on Linux.
 /// Each belongs to the user it was made for and reaches a bot only when that user assigns it.
@@ -28,6 +29,8 @@ import NoodleCore
     private var transfers: [FileTransfer.Key: FileTransfer] = [:]
     private let surface: @Sendable (ComputerRequest) async throws -> SurfaceSocket
     private var registry: ComputerAssignments
+    /// What bots were last handed, which leaves out the computers of people without computers.
+    private var published: [UUID: Set<String>] = [:]
     /// Computers being made for each user, which count towards their plan's limit already.
     private var making: [UUID: Int] = [:]
 
@@ -56,15 +59,17 @@ import NoodleCore
         registry = (try? ComputerAssignments.load(root: root)) ?? ComputerAssignments()
         try? tools.register(ComputerToolProvider(stagingRoot: stagingRoot, transport: call))
         publish()
+        watchOffers()
     }
 
     public func computers(for user: HubUser) -> [RemoteComputer] {
         registry.computers.filter { access.owner(ofComputer: $0.id) == user.id }
     }
 
-    /// The user's computers as their devices see them.
+    /// The user's computers as their devices see them: none while the Hub or their plan leaves computers out.
     public func link(for user: HubUser) -> [LinkComputer] {
-        computers(for: user).map { link($0, for: user) }
+        guard access.offers(.computers, to: user) else { return [] }
+        return computers(for: user).map { link($0, for: user) }
     }
 
     public func link(_ computer: RemoteComputer, for user: HubUser) -> LinkComputer {
@@ -84,6 +89,7 @@ import NoodleCore
 
     /// The kinds of computer the user may make: those Noodle Computer can make that their plan includes.
     public func templates(for user: HubUser) async throws -> [ComputerTemplateSummary] {
+        try access.checkOffers(.computers, to: user)
         let offered = try await templates()
         guard access.computerTypes(for: user) != nil else { return offered }
         let allowed = offered.filter { access.allowsComputerType($0.id, for: user) }
@@ -93,6 +99,7 @@ import NoodleCore
 
     /// Makes a computer for the user. It reaches no bot until assigned.
     public func create(_ draft: ComputerDraft, for user: HubUser) async throws -> RemoteComputer {
+        try access.checkOffers(.computers, to: user)
         // Whatever the device offered: one from before plans chose kinds offers every kind.
         guard access.allowsComputerType(draft.template, for: user) else { throw LinkError("Your plan does not include this kind of computer.") }
         if let limit = access.computerLimit(for: user), computers(for: user).count + making[user.id, default: 0] >= limit {
@@ -279,6 +286,7 @@ import NoodleCore
     /// Replaces which of the user's computers one of their bots may use.
     public func assign(_ ids: Set<UUID>, to bot: UUID, for user: HubUser) throws {
         guard access.canAssignTools(to: bot, for: user) else { throw LinkError("Choose one of your bots that runs here.") }
+        try access.checkOffers(.computers, to: user)
         for id in ids { try owned(id, by: user) }
         let taken = registry.assigned(to: bot).subtracting(ids)
         let before = registry
@@ -304,7 +312,7 @@ import NoodleCore
     }
 
     public func assigned(to bot: UUID, for user: HubUser) -> Set<UUID> {
-        access.canAssignTools(to: bot, for: user) ? registry.assigned(to: bot) : []
+        access.canAssignTools(to: bot, for: user) && access.offers(.computers, to: user) ? registry.assigned(to: bot) : []
     }
 
     /// Ends a bot's terminals on a computer it just lost, as when the broker catches a revoked call.
@@ -462,6 +470,7 @@ import NoodleCore
     }
 
     private func owned(_ id: UUID, by user: HubUser) throws {
+        try access.checkOffers(.computers, to: user)
         guard access.owner(ofComputer: id) == user.id, registry.computers.contains(where: { $0.id == id }) else {
             throw LinkError("That computer is not yours or no longer exists.")
         }
@@ -473,9 +482,29 @@ import NoodleCore
         }
     }
 
+    /// Hands bots the computers they were given, except those of people the Hub or their plan leaves computers out for,
+    /// whose computers wait for them to be back; ends the terminals of bots that just lost one so.
     private func publish() {
-        assignments.replace("computer", with: registry.toolAssignments(readable: true))
+        let granted = registry.toolAssignments(readable: true).filter { access.offers(.computers, toBot: $0.key) }
+        let withheld = registry.toolAssignments(readable: true).filter { granted[$0.key] == nil }
+        for (bot, ids) in withheld where published[bot] != nil { revoke(Set(ids.compactMap(UUID.init(uuidString:))), from: bot) }
+        published = granted
+        assignments.replace("computer", with: granted)
         onAssignmentsChange?()
+    }
+
+    /// Publishes again whenever who has computers may have changed: the Hub's or a plan's choice, someone's plan, or a
+    /// bot's owner.
+    private func watchOffers() {
+        withObservationTracking { _ = (access.offersComputers, access.plans, access.users, access.botOwners) } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                if self.registry.toolAssignments(readable: true).filter({ self.access.offers(.computers, toBot: $0.key) }) != self.published {
+                    self.publish()
+                }
+                self.watchOffers()
+            }
+        }
     }
 }
 

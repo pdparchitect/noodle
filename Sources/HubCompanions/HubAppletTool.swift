@@ -33,8 +33,10 @@ import NoodleToolConnections
         bots?.synchronizeToolSkills()
     }
 
-    /// Asks each bot to close a session it opened and then left running unused.
+    /// Asks each bot to close a session it opened and then left running unused, unless it has lost the tool to do so.
     public func wake(_ notices: [AppletIdleNotice]) {
-        for notice in notices { runtime.wake(notice.agentID, note: notice.note, repository: repository) }
+        for notice in notices where !assignments.assignments(for: notice.agentID).ids(AppletToolGrant.kind).isEmpty {
+            runtime.wake(notice.agentID, note: notice.note, repository: repository)
+        }
     }
 }
