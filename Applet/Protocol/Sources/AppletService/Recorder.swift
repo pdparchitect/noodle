@@ -36,8 +36,9 @@ extension NoodletVideoWriter {
     private var started: ContinuousClock.Instant?
     private var duration = 0.0
     private var frames: Int64 = 0
-    /// The frame after the last one filmed, which is how long the picture lasts.
+    /// Where the picture ends, as far as it is filmed.
     private var end: Int64 = 0
+    private var latest: Int64?
     private var failure: Error?
     private var sound: [Int16] = []
     private var limit = 0
@@ -116,7 +117,14 @@ extension NoodletVideoWriter {
     private func append(_ picture: NoodletPicture, at slot: Int64, patient: Bool) async throws {
         guard try await writer.append(picture, at: slot, patient: patient) else { return }
         frames += 1
-        end = slot + 1
+        end = Self.end(of: slot, after: latest)
+        latest = slot
+    }
+
+    /// Where the picture ends when `slot` is its last frame, `previous` being the one before: a video's last frame lasts
+    /// as long as the one before it did, so a recording at a few frames a second does not lose its last sound.
+    nonisolated static func end(of slot: Int64, after previous: Int64?) -> Int64 {
+        slot + max(1, previous.map { slot - $0 } ?? 1)
     }
 
     /// How long to wait before filming `slot`, `elapsed` seconds into the recording, so the page's clock never runs

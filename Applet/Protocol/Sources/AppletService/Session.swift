@@ -22,7 +22,7 @@ import NoodletWeb
     public internal(set) var page: (any NoodletEnginePage)?
     var recording: (any NoodletRecording)? { didSet { updateWatched() } }
     /// The live view, and while one is watched bots cannot drive this session.
-    var liveView: (any NoodletLiveView)? { didSet { updateWatched() } }
+    public internal(set) var liveView: (any NoodletLiveView)? { didSet { updateWatched() } }
     /// Where the page's sound goes while a recording listens, and when it was heard.
     var soundSink: (([Int16], Double) -> Void)?
     /// Set when Noodle opened it from a conversation, which its annotations go to.

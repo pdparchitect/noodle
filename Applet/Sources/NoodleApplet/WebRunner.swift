@@ -138,12 +138,18 @@ final class WebRunner: NSObject, NoodletEnginePage, NoodletPageHost, NSWindowDel
     return WindowPlace(
       frame: mini.normalFrame ?? window.frame, focused: NSApp.isActive && window.isKeyWindow, window: window.windowNumber)
   }
+  /// Where the window was, and whether it had the keyboard, when its next version was asked for: by the time that one
+  /// is ready the person may have closed it, or answered a permission prompt.
+  private var left: WindowPlace?
   /// The new window remembers where the user puts it from now on.
-  func makeWay() { window.setFrameAutosaveName("") }
+  func makeWay() {
+    left = place
+    window.setFrameAutosaveName("")
+  }
   func load() async throws { try await load(replacing: nil) }
   /// A page taking another's place comes up once it has loaded, over the one it replaces.
   func load(replacing old: (any NoodletEnginePage)?) async throws {
-    let place = (old as? WebRunner)?.place
+    let place = (old as? WebRunner)?.left
     setMuted(!foreground)
     if foreground, let place {
       // WebKit draws only a window on screen, so the page loads hidden behind the one it replaces.

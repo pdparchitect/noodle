@@ -76,6 +76,8 @@ extension SurfaceStreamer: @retroactive NoodletLiveView {}
     }
     dispatcher.changed = { [weak self] in self?.objectWillChange.send() }
     dispatcher.prepared = { [weak self] session in
+      // Someone may have started watching before the page was there.
+      if let streamer = session.liveView as? SurfaceStreamer { Self.passNotices(of: session, to: streamer) }
       session.web?.castChanged = { self?.objectWillChange.send() }
       session.web?.annotate = { [weak session] event in session.map { Self.annotate(event, in: $0) } ?? false }
     }
@@ -106,11 +108,14 @@ extension SurfaceStreamer: @retroactive NoodletLiveView {}
       try await dispatcher.deliver(input, to: session)
     })
     streamer.watchingChanged = { [weak session] _ in session?.watchingChanged() }
-    if let activity = session.web?.page.activity {
-      streamer.notice = activity.notice
-      activity.noticeChanged = { [weak streamer] in streamer?.notice = $0 }
-    }
+    passNotices(of: session, to: streamer)
     return streamer
+  }
+  /// Shows whoever watches live what the page's window says of it, such as that it is not responding.
+  private static func passNotices(of session: NoodletSession, to streamer: SurfaceStreamer) {
+    guard let activity = session.web?.page.activity else { return }
+    streamer.notice = activity.notice
+    activity.noticeChanged = { [weak streamer] in streamer?.notice = $0 }
   }
   /// Tells Noodle that a key pressed in the noodlet asks it to annotate, if it does.
   private static func annotate(_ event: NSEvent, in session: NoodletSession) -> Bool {
