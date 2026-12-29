@@ -262,14 +262,31 @@ import WebKit
     let capture = root.appendingPathComponent("stepped.png")
     let shot = try await call(["screenshot", "--output", capture.path] + exact)
     try require(shot.rendering?.synthetic == true && shot.rendering?.animationFrameCount == 60, "Capture lost synthetic diagnostics")
-    let bitmap = NSBitmapImageRep(data: try Data(contentsOf: capture))!
-    var red = 0, green = 0
-    for y in stride(from: 0, to: bitmap.pixelsHigh, by: 4) {
-      for x in stride(from: 0, to: bitmap.pixelsWide, by: 4) {
-        guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
-        if color.redComponent > 0.8 && color.greenComponent < 0.2 { red += 1 }
-        if color.greenComponent > 0.8 && color.redComponent < 0.2 { green += 1 }
+    func drawn(in capture: URL) throws -> (red: Int, green: Int) {
+      let bitmap = NSBitmapImageRep(data: try Data(contentsOf: capture))!
+      var red = 0, green = 0
+      for y in stride(from: 0, to: bitmap.pixelsHigh, by: 4) {
+        for x in stride(from: 0, to: bitmap.pixelsWide, by: 4) {
+          guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+          if color.redComponent > 0.8 && color.greenComponent < 0.2 { red += 1 }
+          if color.greenComponent > 0.8 && color.redComponent < 0.2 { green += 1 }
+        }
       }
+      return (red, green)
+    }
+    let (red, green) = try drawn(in: capture)
+    if red <= 500 || green <= 500 {
+      // Now and then the WebGL part is missing: say how the picture was taken, and whether a later one has it.
+      if let web = runtime.sessions[open.sessionID!]?.web, let (data, _) = try? web.log.read(offset: 0) {
+        for line in String(decoding: data, as: UTF8.self).split(separator: "\n") where line.contains("\"rendering\"") {
+          print("INFO \(line)")
+        }
+      }
+      try await Task.sleep(for: .seconds(1))
+      let later = root.appendingPathComponent("stepped-later.png")
+      _ = try await call(["screenshot", "--output", later.path] + exact)
+      let again = try drawn(in: later)
+      print("INFO a second later: red \(again.red), green \(again.green)")
     }
     try require(red > 500 && green > 500, "Captured image lacks rendered Canvas/WebGL pixels: \(red)/\(green)")
     let afterShot = try await value(["eval", "--text", "return {frames:framesSeen};"] + exact)
