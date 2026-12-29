@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import BrowserBridge
-import BrowserCore
+@testable import BrowserService
 @testable import BrowserEngine
 @testable import NoodleBrowser
 import XCTest
@@ -76,25 +76,6 @@ import XCTest
         throw XCTSkip("the strip never laid out")
     }
 
-    /// Typing in a live view's address bar replaces the address, as selecting it first would;
-    /// Return goes there and Escape leaves it as it was.
-    func testTheAddressBarTakesTypingAndGoesOnReturn() {
-        var draft = BrowserAddressDraft(address: "https://example.com")
-        XCTAssertNil(draft.take(.text("news")))
-        XCTAssertNil(draft.take(.text(".ycombinator.com")))
-        XCTAssertEqual(draft.text, "news.ycombinator.com")
-        XCTAssertNil(draft.take(.key(.backspace)))
-        XCTAssertEqual(draft.text, "news.ycombinator.co")
-        XCTAssertEqual(draft.take(.key(.enter)), .go("news.ycombinator.co"))
-
-        var cleared = BrowserAddressDraft(address: "https://example.com")
-        XCTAssertNil(cleared.take(.key(.backspace)))
-        XCTAssertEqual(cleared.text, "", "the first backspace kept the old address")
-        XCTAssertEqual(BrowserAddressDraft(address: "about:blank").text, "", "a new tab showed about:blank to type over")
-        var left = BrowserAddressDraft(address: "https://example.com")
-        XCTAssertEqual(left.take(.key(.escape)), .cancel)
-        XCTAssertEqual(left.take(.key(.enter)), .go("https://example.com"), "Return on an untouched address stayed put")
-    }
 
     /// Someone watching from another device who clicks a page's upload button gets no file picker
     /// on this Mac, where nobody may be to close it, and the live view says why.

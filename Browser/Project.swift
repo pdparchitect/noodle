@@ -102,7 +102,7 @@ let project = Project(
             scripts: [embedCommandLineTool, trimSparkle],
             dependencies: [
                 .target(name: "noodle-browser"),
-                .package(product: "BrowserCore"),
+                .package(product: "BrowserService"),
                 .package(product: "BrowserEngine"),
                 .package(product: "BrowserBridge"),
                 .package(product: "BrowserExternal"),

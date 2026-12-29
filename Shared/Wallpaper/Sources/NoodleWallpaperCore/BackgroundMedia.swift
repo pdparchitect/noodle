@@ -1,11 +1,12 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+import Foundation
 #if canImport(AVFoundation)
 import AVFoundation
-import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+#endif
 
 /// Owns an immutable temporary copy, so previews and Apply never depend on an
 /// expired picker permission or a subsequently moved original file.
@@ -18,7 +19,10 @@ public final class PreparedBackgroundFile: @unchecked Sendable, Equatable {
         self.url = url; self.kind = kind; self.directory = directory
     }
     deinit { try? FileManager.default.removeItem(at: directory) }
+}
 
+#if canImport(AVFoundation)
+extension PreparedBackgroundFile {
     /// Photos and generated images use the same still-image conversion as Noodle.
     public static func prepare(imageData: Data) throws -> PreparedBackgroundFile {
         let data = try BackgroundMedia.jpegData(from: imageData)

@@ -290,7 +290,7 @@ struct HubBrowserPicker: View {
 
     var body: some View {
         CompanionAssignmentPicker(title: "Browsers", noun: "browser", symbol: "globe",
-            items: mirror.browsers.map {
+            items: (mirror.offersBrowsers ? mirror.browsers : []).map {
                 CompanionAssignmentItem(id: $0.id, name: $0.name, state: $0.paused ? "Paused" : "Ready", symbol: $0.symbol,
                                         colour: $0.colour, icon: $0.icon, detail: $0.description)
             }, selectedIDs: $selectedIDs,
@@ -298,7 +298,8 @@ struct HubBrowserPicker: View {
                 Image(systemName: "globe").font(.largeTitle)
                 Text("No browsers on this Hub")
             }.foregroundStyle(.secondary).frame(maxWidth: .infinity),
-            openLibraryButton: EmptyView(), notice: EmptyView(), failure: failure, onNew: { creating = true },
+            openLibraryButton: EmptyView(), notice: EmptyView(), failure: failure,
+            onNew: mirror.offersBrowsers ? { creating = true } : nil,
             onDelete: { item in
                 failure = nil
                 Task {

@@ -2,11 +2,23 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import BrowserBridge
-import AppKit
-import Combine
 import Foundation
+#if canImport(AppKit)
+import AppKit
 import ImageIO
+#endif
 @_exported import NoodleWallpaperCore
+
+// The Mac's windows watch the library; elsewhere nobody does, and there is no Combine.
+#if canImport(Combine)
+import Combine
+#else
+public protocol ObservableObject: AnyObject {}
+@propertyWrapper public struct Published<Value> {
+    public var wrappedValue: Value
+    public init(wrappedValue: Value) { self.wrappedValue = wrappedValue }
+}
+#endif
 
 public struct BrowserProfile: Codable, Identifiable, Equatable, Sendable {
     public var id: UUID
@@ -39,6 +51,7 @@ public struct BrowserProfile: Codable, Identifiable, Equatable, Sendable {
     }
     public var remote: RemoteBrowser { .init(id: id, name: name, description: description, symbol: symbol, colour: colour, icon: catalogueIcon, muted: muted, paused: paused, tabCount: tabs.count, owner: hubOwner) }
     private var catalogueIcon: Data? {
+        #if canImport(AppKit)
         guard let iconImage, let source = CGImageSourceCreateWithData(iconImage as CFData, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -48,6 +61,10 @@ public struct BrowserProfile: Codable, Identifiable, Equatable, Sendable {
               let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]),
               data.count <= 65_536 else { return nil }
         return data
+        #else
+        // Only people at the Mac give a browser a picture of its own.
+        return nil
+        #endif
     }
 }
 
@@ -74,7 +91,7 @@ public struct BrowserProfile: Codable, Identifiable, Equatable, Sendable {
             let archiveURL = self.root.appendingPathComponent("browsers.json")
             if FileManager.default.fileExists(atPath: archiveURL.path) {
                 let data = try Data(contentsOf: archiveURL)
-                guard data.count <= 16 * 1_048_576 else { throw BrowserError("Browser library is too large.") }
+                guard data.count <= Self.archiveLimit else { throw BrowserError("Browser library is too large.") }
                 let archive = try JSONDecoder().decode(Archive.self, from: data)
                 guard archive.version == 1, archive.profiles.count <= 1000,
                       Set(archive.profiles.map(\.id)).count == archive.profiles.count else { throw BrowserError("Unsupported or invalid browser library.") }
@@ -125,6 +142,7 @@ public struct BrowserProfile: Codable, Identifiable, Equatable, Sendable {
         guard new ? previous == nil : previous != nil else { throw BrowserError("This browser no longer exists.") }
         var profile = profile
         profile.description = description?.isEmpty == false ? description : nil
+        profile.tabs = profile.tabs.map(Self.kept)
         var imported: URL?
         do {
             if let file = backgroundFile {
@@ -185,12 +203,12 @@ public struct BrowserProfile: Codable, Identifiable, Equatable, Sendable {
         _ = try profile(id)
         // Internal pages, downloads and URLs containing credentials are not history.
         guard (try? BrowserRequest.navigationURL(url)) != nil else { return nil }
-        let visit = try records(id).record(url: url, title: title)
+        let visit = try records(id).record(url: url, title: String(title.prefix(1_000)))
         recordsRevision &+= 1
         return visit
     }
     public func updateHistoryTitle(_ id: UUID, visit: UUID, title: String) throws {
-        try records(id).updateHistoryTitle(visit, title: title); recordsRevision &+= 1
+        try records(id).updateHistoryTitle(visit, title: String(title.prefix(1_000))); recordsRevision &+= 1
     }
     public func clearHistory(_ id: UUID) throws {
         try records(id).clearHistory(); recordsRevision &+= 1
@@ -217,7 +235,9 @@ public struct BrowserProfile: Codable, Identifiable, Equatable, Sendable {
     /// they show at once and reach disk together a moment later, or with the next save.
     public func updateTab(_ tab: BrowserTabInfo, browserID: UUID) {
         guard readable, let p = profiles.firstIndex(where: { $0.id == browserID }),
-              let t = profiles[p].tabs.firstIndex(where: { $0.id == tab.id }), profiles[p].tabs[t] != tab else { return }
+              let t = profiles[p].tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        let tab = Self.kept(tab)
+        guard profiles[p].tabs[t] != tab else { return }
         profiles[p].tabs[t] = tab
         guard pendingWrite == nil else { return }
         pendingWrite = Task { [weak self] in
@@ -231,13 +251,41 @@ public struct BrowserProfile: Codable, Identifiable, Equatable, Sendable {
         guard pendingWrite != nil else { return }
         do { try commit(profiles) } catch { pendingWrite = nil; failure = error.localizedDescription }
     }
+    #if canImport(Darwin)
+    private static let archiveOptions: Data.WritingOptions = [.atomic, .completeFileProtectionUnlessOpen]
+    #else
+    private static let archiveOptions: Data.WritingOptions = .atomic
+    #endif
     private func commit(_ profiles: [BrowserProfile]) throws {
         guard readable else { throw BrowserError(failure ?? "The browser library could not be read.") }
-        let data = try JSONEncoder().encode(Archive(profiles: profiles))
-        guard data.count <= 16 * 1_048_576 else { throw BrowserError("Browser library is full.") }
-        try data.write(to: root.appendingPathComponent("browsers.json"), options: [.atomic, .completeFileProtectionUnlessOpen])
+        var data = try JSONEncoder().encode(Archive(profiles: profiles))
+        if data.count > Self.archiveLimit {
+            // Every browser shares the file, so too many long addresses keep only their sites rather than stop it saving.
+            let shorter = profiles.map { profile in
+                var profile = profile
+                profile.tabs = profile.tabs.map { var tab = $0; tab.url = Self.site(of: tab.url); tab.title = String(tab.title.prefix(80)); return tab }
+                return profile
+            }
+            data = try JSONEncoder().encode(Archive(profiles: shorter))
+        }
+        guard data.count <= Self.archiveLimit else { throw BrowserError("Browser library is full.") }
+        try data.write(to: root.appendingPathComponent("browsers.json"), options: Self.archiveOptions)
         self.profiles = profiles
         pendingWrite?.cancel(); pendingWrite = nil
+    }
+    private static let archiveLimit = 16 * 1_048_576
+    /// A tab as the library keeps it: what a page calls itself, shortened, and an address too long to keep reduced to its site.
+    static func kept(_ tab: BrowserTabInfo) -> BrowserTabInfo {
+        var tab = tab
+        if tab.title.count > 1_000 { tab.title = String(tab.title.prefix(1_000)) }
+        if tab.url.utf8.count > 8_192 { tab.url = site(of: tab.url) }
+        if let error = tab.error, error.count > 1_000 { tab.error = String(error.prefix(1_000)) }
+        return tab
+    }
+    private static func site(of address: String) -> String {
+        guard let url = URL(string: String(address.prefix(8_192))), let scheme = url.scheme, let host = url.host, !host.isEmpty,
+              ["http", "https"].contains(scheme) else { return "about:blank" }
+        return "\(scheme)://\(host)" + (url.port.map { ":\($0)" } ?? "")
     }
     public func directory(_ id: UUID, category: String) throws -> URL {
         _ = try profile(id)

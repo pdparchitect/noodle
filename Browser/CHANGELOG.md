@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A tab left waiting on a page’s alert closes once nobody has used it for a while, as other tabs do, and such tabs no longer keep more pages running than a browser otherwise does.
+- Very long page titles and addresses are shortened when saved, so they can’t stop a browser saving its tabs.
+
 ## [0.24.0] - 2026-12-29
 
 ### Added

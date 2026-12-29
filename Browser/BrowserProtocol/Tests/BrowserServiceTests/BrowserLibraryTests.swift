@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import BrowserBridge
-import BrowserCore
+import BrowserService
 import XCTest
+#if canImport(AppKit)
 import AppKit
+#endif
 
 final class BrowserLibraryTests: XCTestCase {
     /// Whom Noodle Hub keeps a browser for travels in its list, never in a card anyone in a conversation can read.
@@ -32,6 +34,24 @@ final class BrowserLibraryTests: XCTestCase {
         request.owner = BrowserOwner(id: UUID(), name: "Ada")
         XCTAssertNoThrow(try request.validate())
         XCTAssertEqual(try BrowserRequest.read(JSONEncoder().encode(request)).owner, request.owner)
+    }
+
+    /// What a page says about itself is kept short, so no website can fill the library that every browser shares.
+    @MainActor func testAPagesTitleAndAddressCannotFillTheLibrary() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("browser-library-\(UUID())")
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let library = BrowserLibrary(root: root)
+        var profile = try library.create(name: "Work")
+        let tab = BrowserTabInfo()
+        profile.tabs.append(tab)
+        try library.update(profile)
+        let huge = String(repeating: "x", count: 20 * 1_048_576)
+        library.updateTab(BrowserTabInfo(id: tab.id, title: huge, url: "https://example.com/" + huge), browserID: profile.id)
+        library.flush()
+        XCTAssertNoThrow(try library.create(name: "Another"), "Browsers can still be made")
+        let kept = try XCTUnwrap(BrowserLibrary(root: root).profile(profile.id).tabs.first)
+        XCTAssertLessThanOrEqual(kept.title.count, 1_000)
+        XCTAssertEqual(kept.url, "https://example.com", "An address too long to keep goes back to its site")
     }
 
     @MainActor func testTheHubsBrowsersAreGroupedByPerson() {
@@ -64,6 +84,8 @@ final class BrowserLibraryTests: XCTestCase {
         XCTAssertThrowsError(try BrowserReference.decode(JSONEncoder().encode(reference)))
         XCTAssertThrowsError(try BrowserReference.decode(Data(repeating: 0, count: BrowserReference.maximumBytes + 1)))
     }
+    // Draws its icon with AppKit, so it runs on a Mac only.
+    #if canImport(AppKit)
     @MainActor func testPerBrowserBackgroundPersistenceAndReplacement() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -115,6 +137,9 @@ final class BrowserLibraryTests: XCTestCase {
         XCTAssertNil(try BrowserLibrary(root: root).profile(a.id).iconImage)
         XCTAssertEqual(restored.nextBrowserName, "Browser 3")
     }
+    #endif
+    // Finds and opens the app through AppKit, so it runs on a Mac only.
+    #if os(macOS)
     func testDevelopmentAndProductionDiscoveryNeverCrossesChannels() throws {
         let dev = URL(fileURLWithPath: "/test/Noodle Browser Dev.app"), normal = URL(fileURLWithPath: "/test/Noodle Browser.app")
         let identifiers = [dev: BrowserBuildIdentity.development.providerID, normal: BrowserBuildIdentity.production.providerID]
@@ -132,6 +157,7 @@ final class BrowserLibraryTests: XCTestCase {
         let loose = URL(fileURLWithPath: "/tmp/Loose.appex")
         XCTAssertEqual(BrowserApplication.containingApplication(of: loose).path, loose.path, "an extension outside an app is left alone")
     }
+    #endif
     func testOnlyNoodleItsBrowserToolExtensionAndNoodleHubAreSocketClientsPerChannel() {
         XCTAssertEqual(BrowserBuildIdentity.production.clientIDs,
                        ["com.pdparchitect.noodle", "com.pdparchitect.noodle.tools.browser", "com.pdparchitect.noodle.hub"])
@@ -313,9 +339,12 @@ final class BrowserLibraryTests: XCTestCase {
         var response = BrowserResponse(); response.pointer = .init(x: 42, y: 80, visible: true, pressed: true)
         XCTAssertEqual(try JSONDecoder().decode(BrowserResponse.self, from: JSONEncoder().encode(response)).pointer, response.pointer)
     }
+    // Finds and opens the app through AppKit, so it runs on a Mac only.
+    #if os(macOS)
     func testUpdateCheckURLStaysInItsBuildChannelAndIsNotABrowserLink() {
         XCTAssertEqual(BrowserLaunch.updateCheckURL(for: .production).absoluteString, "noodlebrowser://updates/check")
         XCTAssertEqual(BrowserLaunch.updateCheckURL(for: .development).absoluteString, "noodlebrowser-dev://updates/check")
         XCTAssertNil(BrowserLaunch.updateCheckURL(for: .production).host.flatMap(UUID.init(uuidString:)))
     }
+    #endif
 }

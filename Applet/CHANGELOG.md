@@ -16,6 +16,7 @@
 
 ### Fixed
 
+- A noodlet kept off your local network is kept off it however a local address is written.
 - Settings no longer calls a noodlet Removed Noodlet when a bot has only tested it. It shows its name and icon, and you can open it.
 
 ## [0.37.0] - 2026-12-29

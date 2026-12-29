@@ -1,6 +1,6 @@
 # Noodle Server
 
-[![macOS 26 arm64](https://img.shields.io/badge/macOS_26-arm64-0A84FF?logo=apple&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-macos-arm64.zip) [![Linux arm64](https://img.shields.io/badge/Linux-arm64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-linux-arm64.tar.gz) [![Linux x86_64](https://img.shields.io/badge/Linux-x86__64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-linux-x86_64.tar.gz) [![Computer for Linux arm64](https://img.shields.io/badge/Computer_for_Linux-arm64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Computer-linux-arm64.tar.gz) [![Computer for Linux x86_64](https://img.shields.io/badge/Computer_for_Linux-x86__64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Computer-linux-x86_64.tar.gz) [![Applet for Linux arm64](https://img.shields.io/badge/Applet_for_Linux-arm64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Applet-linux-arm64.tar.gz) [![Applet for Linux x86_64](https://img.shields.io/badge/Applet_for_Linux-x86__64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Applet-linux-x86_64.tar.gz) [![Windows (Alpha) arm64](https://img.shields.io/badge/Windows_%28Alpha%29-arm64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-windows-arm64.zip) [![Windows (Alpha) x86_64](https://img.shields.io/badge/Windows_%28Alpha%29-x86__64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-windows-x86_64.zip)
+[![macOS 26 arm64](https://img.shields.io/badge/macOS_26-arm64-0A84FF?logo=apple&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-macos-arm64.zip) [![Linux arm64](https://img.shields.io/badge/Linux-arm64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-linux-arm64.tar.gz) [![Linux x86_64](https://img.shields.io/badge/Linux-x86__64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-linux-x86_64.tar.gz) [![Computer for Linux arm64](https://img.shields.io/badge/Computer_for_Linux-arm64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Computer-linux-arm64.tar.gz) [![Computer for Linux x86_64](https://img.shields.io/badge/Computer_for_Linux-x86__64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Computer-linux-x86_64.tar.gz) [![Applet for Linux arm64](https://img.shields.io/badge/Applet_for_Linux-arm64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Applet-linux-arm64.tar.gz) [![Applet for Linux x86_64](https://img.shields.io/badge/Applet_for_Linux-x86__64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Applet-linux-x86_64.tar.gz) [![Browser for Linux arm64](https://img.shields.io/badge/Browser_for_Linux-arm64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Browser-linux-arm64.tar.gz) [![Browser for Linux x86_64](https://img.shields.io/badge/Browser_for_Linux-x86__64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Browser-linux-x86_64.tar.gz) [![Windows (Alpha) arm64](https://img.shields.io/badge/Windows_%28Alpha%29-arm64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-windows-arm64.zip) [![Windows (Alpha) x86_64](https://img.shields.io/badge/Windows_%28Alpha%29-x86__64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-windows-x86_64.zip)
 
 Noodle Server is [Noodle Hub](../Hub/README.md) without its window, for Linux, the Mac and
 Windows. It is the same Hub that runs in a Mac's menu bar, but you set it up in one file and run it
@@ -699,6 +699,81 @@ them otherwise as before:
 ```
 openh264: false
 ```
+
+## Browsers
+
+Noodle Server Browser is a download of its own, for Linux on
+[arm64](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Browser-linux-arm64.tar.gz)
+or [x86_64](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Browser-linux-x86_64.tar.gz),
+released with Noodle Server. It keeps the browsers people make in Noodle and lend to their bots,
+as Noodle Browser does for Noodle Hub on a Mac, with their sign-ins, history and downloads, and
+people can watch a browser live from Noodle.
+
+It brings the web engine its pages run in. These steps are for Ubuntu 24.04; elsewhere, install the
+same packages. Install the few things it uses from the system:
+
+```
+sudo apt install curl libcurl4t64 bzip2 bubblewrap libegl1 libgl1 libgles2 libegl-mesa0 \
+  libgl1-mesa-dri libgbm1 fonts-dejavu-core fontconfig-config
+```
+
+Give it an account of its own and put it in place. It works only from `/usr/local/lib/nbrowserd`:
+
+```
+tar xzf Noodle-Server-Browser-linux-*.tar.gz
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin nbrowserd
+sudo rm -rf /usr/local/lib/nbrowserd && sudo cp -r nbrowserd /usr/local/lib/
+sudo ln -sf /usr/local/lib/nbrowserd/nbrowserd /usr/local/bin/
+sudo install -D -m 644 nbrowserd/nbrowserd.yaml /etc/nbrowserd/nbrowserd.yaml
+sudo install -m 644 nbrowserd/nbrowserd.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now nbrowserd
+```
+
+To update, run the same commands from the new download, except the one that installs the
+configuration, then restart it with `sudo systemctl restart nbrowserd`. Open tabs close; browsers
+keep their sign-ins, history and downloads.
+
+Tell Noodle Server where it is, in `/etc/noodled/noodled.yaml`, and restart Noodle Server:
+
+```
+browsers:
+  socket: /run/nbrowserd/nbrowserd.sock
+```
+
+To limit how many browsers each person on a plan keeps:
+
+```
+plans:
+  Guests:
+    browsers:
+      limit: 2
+```
+
+To turn browsers off, for everyone or for the people on a plan, add `enabled: false` under
+`browsers:`. People keep their browsers for when they are back, but meanwhile neither they nor
+their bots can use them. A plan can't turn browsers on when the server has them off.
+
+```
+browsers:
+  enabled: false
+
+plans:
+  Guests:
+    browsers:
+      enabled: false
+```
+
+Pages in its browsers reach the internet, but not the server itself or its local network. To let
+them, set this in `/etc/nbrowserd/nbrowserd.yaml` and restart nbrowserd:
+
+```
+local-network: true
+```
+
+When someone watches a browser live, nbrowserd uses OpenH264 Video Codec provided by Cisco
+Systems, Inc., which it downloads from Cisco the first time, as Noodle Server Computer does. To keep
+it from downloading or using the codec, set `openh264: false` there too; browsers then show no live
+view, and bots use them otherwise as before.
 
 ## On a Mac
 

@@ -342,6 +342,9 @@ jobs:
           lfs: true
       - name: Test Browser
         run: swift test --disable-sandbox --package-path Browser --scratch-path .build/browser
+      # What every host shares, with the tests that need a Mac, which the Linux job leaves out.
+      - name: Test what browser hosts share
+        run: swift test --disable-sandbox --package-path Browser/BrowserProtocol --scratch-path .build/browser-protocol
 
   test-hub:
     needs: [versions]
@@ -449,7 +452,7 @@ jobs:
     needs: [versions]
     if: contains(fromJSON(needs.versions.outputs.suites), 'server-linux')
     # Noodle Server on Linux and what it builds on: the wire, NoodleCore and NoodleToolConnections, the computer packages
-    # ncomputerd shares with Noodle Computer, live views' encoding and Applet's protocol, with the tests that run there.
+    # ncomputerd shares with Noodle Computer, live views' encoding, and Applet's and Browser's protocols, with the tests that run there.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # The toolchain image Noodle Push builds with.
@@ -489,6 +492,8 @@ jobs:
         run: swift test --package-path Shared/SurfaceEncoding --scratch-path .build/linux-surface-encoding --force-resolved-versions
       - name: Test Applet's connection and the noodlet service nappletd and noodled share, on Linux
         run: swift test --package-path Applet/Protocol --scratch-path .build/linux-applet-protocol --force-resolved-versions
+      - name: Test Browser's connection and the service that answers every browser request, on Linux
+        run: swift test --package-path Browser/BrowserProtocol --scratch-path .build/linux-browser-protocol --force-resolved-versions
       - name: Test ncomputerd, Noodle Server Computer on Linux
         run: swift test --package-path Server/Computer --scratch-path .build/linux-computer-linux --force-resolved-versions
       - name: Test Noodle Server

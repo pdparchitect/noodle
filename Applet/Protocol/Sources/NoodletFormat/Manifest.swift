@@ -143,14 +143,24 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
   /// on, for one not allowed local-network. They match the address as written, after WebKit
   /// writes an IPv4 address the usual way; a name for a local address gets past them.
   public static let localNetworkRules: String = {
+    let rules = localNetworkPatterns.map { ["trigger": ["url-filter": $0], "action": ["type": "block"]] }
+    return String(decoding: try! JSONSerialization.data(withJSONObject: rules), as: UTF8.self)
+  }()
+  /// Whether `url` is on this machine or its local network, as the rules have it.
+  public static func isLocalNetwork(_ url: String) -> Bool {
+    let url = url.lowercased()
+    return localNetworkFilters.contains { $0.firstMatch(in: url, range: NSRange(url.startIndex..., in: url)) != nil }
+  }
+  private static let localNetworkFilters = localNetworkPatterns.map { try! NSRegularExpression(pattern: $0) }
+  private static let localNetworkPatterns: [String] = {
     let hosts = [
-      "localhost[:/]", "[^/]*\\.localhost[:/]", "[^/]*\\.local[:/]", "[^/]*@", "\\[",
+      // A name may end in a dot and still be the same name.
+      "localhost\\.?[:/]", "[^/]*\\.localhost\\.?[:/]", "[^/]*\\.local\\.?[:/]", "[^/]*@", "\\[",
       "127\\.", "10\\.", "0\\.", "192\\.168\\.", "169\\.254\\.", "172\\.1[6-9]\\.", "172\\.2[0-9]\\.", "172\\.3[01]\\.",
       "100\\.6[4-9]\\.", "100\\.[7-9][0-9]\\.", "100\\.1[01][0-9]\\.", "100\\.12[0-7]\\.", "198\\.1[89]\\.",
       "22[4-9]\\.", "2[3-5][0-9]\\.",
     ]
-    let rules = hosts.map { ["trigger": ["url-filter": "^[a-z]+://" + $0], "action": ["type": "block"]] }
-    return String(decoding: try! JSONSerialization.data(withJSONObject: rules), as: UTF8.self)
+    return hosts.map { "^[a-z]+://" + $0 }
   }()
   public init(
     title: String, runtime: String = "html", entry: String = "index.html",

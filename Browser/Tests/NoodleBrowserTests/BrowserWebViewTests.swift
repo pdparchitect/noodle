@@ -3,7 +3,7 @@
 
 import AppKit
 import BrowserBridge
-import BrowserCore
+@testable import BrowserService
 import SwiftUI
 @testable import BrowserEngine
 @testable import NoodleBrowser
@@ -123,7 +123,7 @@ final class BrowserWebViewTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = BrowserLibrary(root: root), runtime = BrowserRuntime(library: library)
         defer { runtime.shutdown() }
-        runtime.agentAttention = .milliseconds(300)
+        runtime.dispatcher.agentAttention = .milliseconds(300)
         let browser = try library.create(name: "Work").id
         let opened = try await runtime.perform(.init(.open, browserID: browser))
         let tabID = try XCTUnwrap(opened.tabID)
@@ -144,14 +144,14 @@ final class BrowserWebViewTests: XCTestCase {
         let rested = try await becomes("hidden")
         XCTAssertTrue(rested, "the page still counts as seen after the bot stopped using it")
 
-        runtime.agentAttention = .seconds(300)
+        runtime.dispatcher.agentAttention = .seconds(300)
         var use = BrowserRequest(.eval, browserID: browser, tabID: tabID); use.text = "return true;"
         _ = try await runtime.perform(use)
         XCTAssertTrue(tab.attended)
         let drawing = try await becomes("visible")
         XCTAssertTrue(drawing, "a tab the bot used again stayed out of sight")
         let seen = try runtime.makeTab(browserID: browser)
-        runtime.showWatchedTab(browser, watched: true)
+        runtime.dispatcher.showWatchedTab(browser, watched: true)
         XCTAssertFalse(tab.attended, "a bot's tab kept drawing while a person watched another")
         XCTAssertFalse(tab.surface.isVisible)
         XCTAssertTrue(seen.watched)

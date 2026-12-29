@@ -3,7 +3,7 @@
 
 import AppKit
 import BrowserBridge
-import BrowserCore
+import BrowserService
 import BrowserEngine
 import SwiftUI
 
@@ -58,7 +58,7 @@ enum BrowserDetailMode: String, CaseIterable, Identifiable {
     func navigate(_ value: String, newTab: Bool = false) {
         guard let selection else { return }
         do {
-            let url = try BrowserRuntime.addressURL(value, searchEngine: defaults?.string(forKey: "BrowserSearchEngine") ?? "duckduckgo")
+            let url = try BrowserDispatcher.addressURL(value, searchEngine: defaults?.string(forKey: "BrowserSearchEngine") ?? "duckduckgo")
             let tab = try newTab ? runtime.makeTab(browserID: selection) : (currentTab ?? runtime.makeTab(browserID: selection))
             selectTab(tab.id); tab.navigate(url)
         } catch { runtime.failure = error.localizedDescription }

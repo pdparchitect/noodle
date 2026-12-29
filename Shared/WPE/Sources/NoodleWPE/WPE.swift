@@ -1,0 +1,111 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+@_exported import CNoodleWPE
+import Foundation
+
+/// WPE WebKit as every Server host starts it, and the calls into its pages they all make.
+public enum WPEWebKit {
+    /// Starts WebKit, once, with `scheme` as its pages' own if there is one. `webkit` is the WebKit the host carries,
+    /// used with what it carries when it is there; `data` is where WebKit may keep what it learns about it.
+    public static func start(scheme: String?, webkit: URL?, data: URL) {
+        // A server has nobody to hear a page; sound still reaches a recording, which taps it in the page.
+        setenv("GST_PLUGIN_FEATURE_RANK", "fakeaudiosink:MAX", 0)
+        // Before WebKit starts, so its helper processes inherit them.
+        if let webkit { for (name, value) in environment(webkit: webkit, data: data) { setenv(name, value, 1) } }
+        if let scheme { nw_start(scheme) } else { nw_start(nil) }
+    }
+
+    /// What has a carried WebKit play media only through the GStreamer plugins it carries and fetch only through its TLS
+    /// module, never mixing in the system's; nothing when there is none, and the system's WebKit is used as it is.
+    public static func environment(webkit: URL, data: URL) -> [String: String] {
+        let plugins = webkit.appendingPathComponent("lib/gstreamer-1.0")
+        guard FileManager.default.fileExists(atPath: plugins.path) else { return [:] }
+        return [
+            "GST_PLUGIN_SYSTEM_PATH_1_0": plugins.path,
+            "GST_PLUGIN_PATH_1_0": "",
+            "GST_PLUGIN_SCANNER": webkit.appendingPathComponent("libexec/gst-plugin-scanner").path,
+            "GST_REGISTRY_1_0": data.appendingPathComponent("gstreamer-registry.bin").path,
+            "GIO_MODULE_DIR": webkit.appendingPathComponent("lib/gio/modules").path,
+        ]
+    }
+
+    /// Runs `body` as an async function's in `page`, in `world` or the page's own, answering with its value as JSON.
+    public static func evaluate(_ page: OpaquePointer, _ body: String, world: String? = nil) async throws -> String {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
+            let call = Unmanaged.passRetained(WPECall(continuation)).toOpaque()
+            withOptionalCString(world) { world in
+                nw_page_evaluate(page, body, world, call) { call, json, error in
+                    let box = Unmanaged<WPECall<CheckedContinuation<String, Error>>>.fromOpaque(call!).takeRetainedValue()
+                    if let json { box.value.resume(returning: String(cString: json)) }
+                    else { box.value.resume(throwing: WPEError(error.map { String(cString: $0) } ?? "The script failed.")) }
+                }
+            }
+        }
+    }
+
+    /// What `page` shows, as WebKit pictures it: premultiplied BGRA rows of `stride` bytes.
+    public static func picture(_ page: OpaquePointer) async throws -> WPEPicture {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<WPEPicture, Error>) in
+            let call = Unmanaged.passRetained(WPECall(continuation)).toOpaque()
+            nw_page_picture(page, call) { call, width, height, stride, bytes, length, error in
+                let box = Unmanaged<WPECall<CheckedContinuation<WPEPicture, Error>>>.fromOpaque(call!).takeRetainedValue()
+                guard let bytes, width > 0, height > 0, length >= Int(stride) * Int(height) else {
+                    box.value.resume(throwing: WPEError(error.map { String(cString: $0) } ?? "The page could not be pictured."))
+                    return
+                }
+                box.value.resume(returning: WPEPicture(width: Int(width), height: Int(height), stride: Int(stride),
+                                                       pixels: Data(bytes: bytes, count: length)))
+            }
+        }
+    }
+}
+
+/// A page's picture: premultiplied BGRA, which is Cairo's 32-bit ARGB on the little-endian machines servers run.
+public struct WPEPicture: Sendable {
+    public let width: Int
+    public let height: Int
+    public let stride: Int
+    public var pixels: Data
+
+    public init(width: Int, height: Int, stride: Int, pixels: Data) {
+        self.width = width; self.height = height; self.stride = stride; self.pixels = pixels
+    }
+
+    /// As a PNG.
+    public func png() throws -> Data {
+        var out: UnsafeMutablePointer<UInt8>?
+        var length = 0
+        let made = pixels.withUnsafeBytes { bytes in
+            nw_png(bytes.bindMemory(to: UInt8.self).baseAddress, Int32(width), Int32(height), Int32(stride), &out, &length)
+        }
+        guard made, let out else { throw WPEError("The picture could not be encoded.") }
+        defer { nw_free(out) }
+        return Data(bytes: out, count: length)
+    }
+}
+
+public struct WPEError: LocalizedError, Sendable {
+    public let message: String
+    public init(_ message: String) { self.message = message }
+    public var errorDescription: String? { message }
+}
+
+/// A value carried through C and back.
+public final class WPECall<Value>: @unchecked Sendable {
+    public let value: Value
+    public init(_ value: Value) { self.value = value }
+}
+
+/// `strings` as C strings for the length of `body`.
+public func withCStrings<T>(_ strings: [String], _ body: (UnsafeBufferPointer<UnsafePointer<CChar>?>) -> T) -> T {
+    let copies = strings.map { strdup($0) }
+    defer { copies.forEach { free($0) } }
+    let pointers = copies.map { UnsafePointer($0) }
+    return pointers.withUnsafeBufferPointer(body)
+}
+
+public func withOptionalCString<T>(_ string: String?, _ body: (UnsafePointer<CChar>?) -> T) -> T {
+    guard let string else { return body(nil) }
+    return string.withCString(body)
+}
