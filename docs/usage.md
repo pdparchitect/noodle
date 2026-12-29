@@ -181,7 +181,7 @@ the bot. A bot suspended until a set time keeps its tasks listed.
 
 Text supports Markdown. Switching chats keeps each chat's unsent draft.
 Notifications open the matching conversation; a blue dot and the Dock badge mark
-unread chats.
+unread chats. Noodle also notifies you when your Mac is nearly out of disk space.
 
 ## Tools and computers
 
