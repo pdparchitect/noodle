@@ -233,6 +233,72 @@ import XCTest
         XCTAssertEqual(github.files["index.html"], Data("<p>Theirs".utf8))
     }
 
+    /// Publishes, asking to cancel when GitHub is asked for `step`.
+    private func publish(cancellingAt step: String) async -> Bool {
+        var could = false
+        github.asked = { [unowned self] path in
+            guard path.hasSuffix(step) else { return }
+            github.asked = nil
+            could = publisher.canCancel
+            publisher.cancel()
+        }
+        publisher.publish(name: "mossy-path", note: "", picture: false, clip: false, post: true)
+        await publisher.work?.value
+        github.asked = nil
+        return could
+    }
+
+    func testCancellingLeavesWhatIsPublishedAsItWas() async throws {
+        _ = try await review()
+        await publish()
+        try write("<p>Two", "index.html")
+        for step in ["/git/blobs", "/git/trees", "/git/commits"] {
+            _ = try await review()
+            let before = (github.files, github.commits, source)
+            let could = await publish(cancellingAt: step)
+            XCTAssertTrue(could, step)
+            XCTAssertNil(publisher.entry, step)
+            XCTAssertNil(publisher.problem, step)
+            XCTAssertEqual(github.files, before.0, step)
+            XCTAssertEqual(github.commits, before.1, step)
+            XCTAssertEqual(source, before.2, step)
+            XCTAssertEqual(opened, [], step)
+        }
+        XCTAssertEqual(publisher.changed, [package.key], "Still there to publish")
+        _ = try await review()
+        await publish()
+        XCTAssertEqual(github.files["index.html"], Data("<p>Two".utf8))
+    }
+
+    /// A repo Applet didn't note would stand in the way of the next try.
+    func testCancellingTheFirstTimeGoesOnWithTheSameRepoLater() async throws {
+        _ = try await review()
+        let could = await publish(cancellingAt: "/git/blobs")
+        XCTAssertTrue(could)
+        XCTAssertNil(publisher.entry)
+        XCTAssertEqual(source?.repository, "https://github.com/mossy-games/mossy-path")
+        XCTAssertEqual(publisher.published, [])
+        XCTAssertEqual(publisher.items(for: try XCTUnwrap(library.entries.first))?.title, "Publish Changes…", "The library knows of it")
+        _ = try await review()
+        await publish()
+        XCTAssertNil(publisher.problem)
+        XCTAssertEqual(github.files["index.html"], Data("<p>One".utf8))
+    }
+
+    /// Stopped while GitHub makes the repo or takes the new version, Applet wouldn't know whether it did.
+    func testCannotCancelWhatGitHubMayHaveDone() async throws {
+        for step in ["/user/repos", "/git/refs/heads/main"] {
+            _ = try await review()
+            let could = await publish(cancellingAt: step)
+            XCTAssertFalse(could, step)
+            guard case .published = publisher.state else { return XCTFail("\(step) \(publisher.state)") }
+            XCTAssertEqual(source?.commit, github.head, step)
+            XCTAssertTrue(publisher.canCancel, step)
+            try write("<p>Two", "index.html")
+        }
+        XCTAssertEqual(github.files["index.html"], Data("<p>Two".utf8))
+    }
+
     func testANoodletFromSomeoneElseGetsARepoOfItsOwn() async throws {
         try GitHubNoodlet(owner: "someone", repository: "path", folder: nil).record("abc", content: nil, in: package.url)
         library.scan()
@@ -685,6 +751,8 @@ private final class StandInRepo: @unchecked Sendable {
     private let lock = NSRecursiveLock()
     var files: [String: Data] = [:]
     var beforeMove: (() -> Void)?
+    /// Told of each change asked for, before it is made.
+    var asked: (@MainActor (String) -> Void)?
     var refusesTopics = false
     private(set) var homepage = "", topics: [String] = []
     private(set) var messages: [String] = [], writes: [String] = [], blobs = 0, made = 0, renewals = 0, commits = 0
@@ -696,6 +764,7 @@ private final class StandInRepo: @unchecked Sendable {
 
     var send: GitHubAccount.Send {
         { request in
+            if request.httpMethod != "GET", let path = request.url?.path { await self.asked?(path) }
             let (answer, status) = self.lock.withLock { self.answer(request) }
             return (try JSONSerialization.data(withJSONObject: answer), status)
         }

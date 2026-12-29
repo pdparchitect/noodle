@@ -191,6 +191,8 @@ private struct IgnoredFiles {
   /// What is being published; nil when nothing is.
   @Published private(set) var entry: LibraryEntry?
   @Published private(set) var state = State.checking
+  /// Whether publishing can still stop with nothing of the noodlet on GitHub changed.
+  @Published private(set) var canCancel = true
   /// Why the last try failed, with the review still there to change.
   @Published private(set) var problem: String?
   /// The published noodlets whose files have changed since, by their library keys.
@@ -274,6 +276,11 @@ private struct IgnoredFiles {
     if github.login == nil { github.cancel() }
   }
 
+  /// Stops publishing, leaving what is on GitHub as it was.
+  func cancel() {
+    if canCancel { close() }
+  }
+
   /// Compares the noodlet with what GitHub has, sending nothing.
   func check() {
     guard let entry else { return }
@@ -295,7 +302,9 @@ private struct IgnoredFiles {
     guard let entry, case .ready(let review) = state else { return }
     problem = nil
     state = .publishing(0)
+    canCancel = true
     work = Task {
+      defer { if !Task.isCancelled { canCancel = true } }
       do {
         let target = try await publish(entry.package, review, name: name, note: note, picture: picture, clip: clip)
         guard !Task.isCancelled else { return }
@@ -309,10 +318,10 @@ private struct IgnoredFiles {
                            original: review.original?.name, link: target.installPage).page)
         }
       } catch {
-        guard !Task.isCancelled else { return }
-        problem = error.localizedDescription
+        if !Task.isCancelled { problem = error.localizedDescription }
         library.scan()
         await findChanges()
+        guard !Task.isCancelled else { return }
         // A repo may have been made before it failed; the next try goes on with that one.
         if let made = try? await self.review(entry), !Task.isCancelled { state = .ready(made) } else if !Task.isCancelled { state = .ready(review) }
       }
@@ -442,6 +451,8 @@ private struct IgnoredFiles {
       guard let now = try await self.head(of: known), now.commit == review.head else { throw Self.movedOn }
       (target, head) = (known, now)
     } else {
+      // Stopped before it is noted, the repo would stand in the way of the next try.
+      canCancel = false
       target = try await create(name, for: package.manifest)
       var made: Head?
       // GitHub takes a moment to fill a new repo.
@@ -452,6 +463,7 @@ private struct IgnoredFiles {
       guard let made else { throw Self.unclear }
       // From here on a failed try goes on with this repo instead of making another.
       try target.record(made.commit, content: "", original: review.original, in: package.url)
+      canCancel = true
       head = made
     }
     // A README it came with installs this copy, not the one it was made from.
@@ -496,6 +508,7 @@ private struct IgnoredFiles {
         }
         try await add(change.file, data)
       }
+      try Task.checkCancellation()
       state = .publishing(Double(index + 1) / Double(changes.count + 1))
     }
     if review.misplaced != nil { items.append(["path": prefix + "preview.png", "mode": "100644", "type": "blob", "sha": NSNull()]) }
@@ -515,6 +528,8 @@ private struct IgnoredFiles {
     try Self.accept(committed)
     guard let sha = commit["sha"] as? String else { throw Self.unclear }
     try Task.checkCancellation()
+    // Stopped from here on, no one would know whether GitHub took it.
+    canCancel = false
     // Never forced: GitHub refuses it when the branch has moved since.
     let (_, moved) = try await github.call("PATCH", repo + "/git/refs/heads/" + head.branch, ["sha": sha, "force": false])
     guard moved != 422 else { throw Self.movedOn }
@@ -639,7 +654,10 @@ struct NoodletPublishSheet: View {
       buttons { Button("Try Again") { publisher.check() }.keyboardShortcut(.defaultAction) }
     case .publishing(let done):
       heading("Publishing “\(entry.title)”", "Sending it to GitHub…")
-      ProgressView(value: done)
+      HStack(spacing: 12) {
+        ProgressView(value: done)
+        Button("Cancel") { publisher.cancel() }.buttonStyle(.accentLink).keyboardShortcut(.cancelAction).disabled(!publisher.canCancel)
+      }
     case .published(let target):
       heading("“\(entry.title)” Is Published", target.page().absoluteString.replacingOccurrences(of: "https://", with: ""))
       HStack {
