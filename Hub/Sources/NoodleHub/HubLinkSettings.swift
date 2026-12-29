@@ -28,7 +28,7 @@ struct HubNetworkSettingsView: View {
                     Toggle("Open at Login", isOn: Binding(
                         get: { opensAtLogin == .enabled || opensAtLogin == .requiresApproval },
                         set: { setOpensAtLogin($0) }))
-                        .help("Opens the Hub in the menu bar when you log in, so devices can reach it after the Mac restarts")
+                        .help("Opens the Hub in the menu bar when you log in, so devices can reach it after the Mac restarts, and again if macOS closes it")
                     if opensAtLogin == .requiresApproval {
                         LabeledContent("Needs approval in Login Items") {
                             Button("Open System Settings") { SMAppService.openSystemSettingsLoginItems() }
@@ -54,5 +54,6 @@ struct HubNetworkSettingsView: View {
                                               message: error.localizedDescription)
         }
         opensAtLogin = SMAppService.mainApp.status
+        HubKeeper.follow(opensAtLogin: opensAtLogin == .enabled)
     }
 }

@@ -10,6 +10,8 @@
 		<string>$(TeamIdentifierPrefix)com.pdparchitect.noodle.computers$(HUB_COMPANION_SUFFIX)</string>
 		<string>$(TeamIdentifierPrefix)com.pdparchitect.noodle.browsers$(HUB_COMPANION_SUFFIX)</string>
 		<string>$(TeamIdentifierPrefix)com.pdparchitect.noodle.applets$(HUB_COMPANION_SUFFIX)</string>
+		<!-- Shared with the helper that opens the Hub again. -->
+		<string>$(TeamIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	</array>
 	<key>com.apple.security.network.client</key>
 	<true/>
