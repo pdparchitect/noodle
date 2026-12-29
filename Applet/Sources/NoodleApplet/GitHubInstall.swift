@@ -152,7 +152,7 @@ struct GitHubNoodlet: Equatable, Sendable {
     guard var manifest = try? JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any] else {
       throw AppletError("\(AppletFormat.manifest) in \(name) can’t be read.")
     }
-    var source = ["repository": "https://github.com/\(owner)/\(repository)", "commit": commit]
+    var source: [String: Any] = ["repository": "https://github.com/\(owner)/\(repository)", "commit": commit, "page": NoodletReadme.format]
     source["folder"] = folder
     source["content"] = content
     source["startedAs"] = original?.name

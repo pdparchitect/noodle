@@ -11,6 +11,9 @@ import SwiftUI
 /// itself, between marks, and every publish renews them; what is between and around them is the noodlet's or the person's.
 @MainActor struct NoodletReadme {
   static let name = "README.md", iconName = ".github/icon.png", bannerName = ".github/banner.png"
+  /// Raise this when what Applet writes changes and the pages already on GitHub need it too, as when the install link
+  /// moves. Every noodlet published before then is listed under Changed until it is published again.
+  nonisolated static let format = 1
 
   /// What the pictures in the repo were drawn from, kept in the README: two drawings of the same are never the same file.
   /// `words` tells one version of the noodlet's own README from another, so a page changed on GitHub stays until that does.

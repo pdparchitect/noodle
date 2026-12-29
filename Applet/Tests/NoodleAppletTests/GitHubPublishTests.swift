@@ -382,6 +382,59 @@ import XCTest
         XCTAssertTrue(publisher.published.isEmpty, "No account to publish with")
     }
 
+    /// A noodlet's page is written when it is published, so a new way of writing it reaches GitHub only by publishing again.
+    func testANewKindOfPageIsAChangeToPublish() async throws {
+        _ = try await review()
+        await publish()
+        XCTAssertEqual(source?.page, NoodletReadme.format)
+        XCTAssertTrue(publisher.changed.isEmpty, "Just published")
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: package.url.appendingPathComponent("noodlet.json"))) as? [String: Any])
+        var published = try XCTUnwrap(fields["source"] as? [String: Any])
+        published["page"] = nil
+        fields["source"] = published
+        try JSONSerialization.data(withJSONObject: fields).write(to: package.url.appendingPathComponent("noodlet.json"))
+        github.files["README.md"] = Data(readme.replacingOccurrences(of: "app/github/", with: "app/").utf8)
+        library.scan()
+        await publisher.findChanges()
+        XCTAssertEqual(publisher.changed, [package.key], "Its own files are the same")
+        let review = try await review()
+        XCTAssertEqual(review.changes.map(\.file), ["README.md"])
+        await publish()
+        XCTAssertTrue(readme.contains("app/github/mossy-games/mossy-path"))
+        XCTAssertTrue(publisher.changed.isEmpty)
+        // One whose page is already right needs only a look.
+        published["commit"] = github.head
+        fields["source"] = published
+        try JSONSerialization.data(withJSONObject: fields).write(to: package.url.appendingPathComponent("noodlet.json"))
+        await publisher.findChanges()
+        XCTAssertEqual(publisher.changed, [package.key])
+        let again = try await self.review()
+        XCTAssertTrue(again.changes.isEmpty)
+        XCTAssertTrue(publisher.changed.isEmpty)
+    }
+
+    /// When this fails, the page Applet writes has changed. If published noodlets need the new one, raise
+    /// `NoodletReadme.format`, which lists them all under Changed. Then put the new digest here.
+    func testThePageIsTheOneItsFormatStandsFor() async throws {
+        _ = try await review()
+        await publish()
+        XCTAssertEqual("\(NoodletReadme.format) \(NoodletPackage.digest(Data(readme.utf8)).prefix(12))", "1 dcbe149a015e")
+    }
+
+    func testSharesAPublishedNoodletAgain() async throws {
+        XCTAssertNil(publisher.items(for: try XCTUnwrap(library.entries.first))?.share, "Nothing to link to")
+        github.beforeMove = { [github] in github?.advance() }
+        _ = try await review()
+        await publish()
+        XCTAssertNil(publisher.items(for: try XCTUnwrap(library.entries.first))?.share, "A repo made for it is not a noodlet in it")
+        github.beforeMove = nil
+        _ = try await review()
+        await publish()
+        XCTAssertEqual(opened, [])
+        try XCTUnwrap(publisher.items(for: try XCTUnwrap(library.entries.first))?.share)()
+        XCTAssertEqual(try draft(), ["Mossy *Path*, made with Noodle: Hop home.", "https://get.usenoodle.app/github/mossy-games/mossy-path"])
+    }
+
     func testFindsKeysAndLeavesOrdinaryCodeAlone() {
         for bad in ["\n\nlet a = \"\(key)\"", "\n\n-----BEGIN RSA PRIVATE KEY-----", "\n\napiKey: 'abcdefghijkl123'", "\n\nAKIA" + String(repeating: "Z", count: 16)] {
             XCTAssertEqual(PublishedFile.keyLine(in: Data(bad.utf8)), 3, bad)

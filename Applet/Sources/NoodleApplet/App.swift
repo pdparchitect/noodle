@@ -326,7 +326,7 @@ private struct AppletMenu: View {
 
 private enum LibrarySection: String, CaseIterable, Identifiable {
   case all = "All"
-  case recent = "Recent"
+  case recent = "Recently Opened"
   case pinned = "Pinned"
   case running = "Running"
   case hidden = "Hidden"
@@ -402,6 +402,18 @@ private struct LibraryView: View {
   /// How many published noodlets have changes to publish; a Hub's noodlets are never published here.
   private var changes: Int { space == .hub ? 0 : publisher.changed.subtracting(library.hidden).count }
 
+  private var movePin: ((String, String) -> Void)? {
+    section == .pinned ? { library.movePin($0, to: $1) } : nil
+  }
+  private var emptyTitle: String {
+    switch section {
+    case .pinned: "No pinned noodlets"
+    case .recent: "No recently opened noodlets"
+    case .hidden: "No hidden noodlets"
+    case .running: "No running noodlets"
+    default: "No noodlets"
+    }
+  }
   /// Apps, Published and Changed are there only while they have something in them.
   private var sections: [LibrarySection] {
     LibrarySection.allCases.filter {
@@ -415,7 +427,8 @@ private struct LibraryView: View {
   }
 
   private var entries: [LibraryEntry] {
-    let matches = library.entries.filter {
+    // Pinned ones are in the person's own order.
+    let matches = (section == .pinned ? library.menuPinned : library.newest).filter {
       library.hub.contains($0.id) == (space == .hub)
         && (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search))
         // Running lists every noodlet that is up, even hidden, so each can be stopped.
@@ -471,14 +484,7 @@ private struct LibraryView: View {
       .toolbar { sidebarToolbar }
     } detail: {
       ScrollView {
-        LazyVGrid(
-          columns: [GridItem(.adaptive(minimum: 220, maximum: 400), spacing: 18)],
-          spacing: 22
-        ) {
-          ForEach(entries) { entry in
-            card(entry)
-          }
-        }.padding(20)
+        NoodletGrid(entries: entries, move: movePin, card: card).padding(20)
       }
       .overlay {
         if entries.isEmpty {
@@ -486,13 +492,7 @@ private struct LibraryView: View {
             ContentUnavailableView.search(text: search)
           } else {
             ContentUnavailableView(
-              section == .pinned
-                ? "No pinned noodlets"
-                : section == .recent
-                  ? "No recent noodlets"
-                  : section == .hidden
-                    ? "No hidden noodlets"
-                    : section == .running ? "No running noodlets" : "No noodlets",
+              emptyTitle,
               systemImage: section?.symbol ?? "square.grid.2x2")
           }
         }
@@ -661,7 +661,7 @@ private struct LibraryView: View {
               // The library's window asks what to publish.
               delegate.reopenLibrary()
               items.publish()
-            }, installPage: items.installPage, page: items.page))
+            }, installPage: items.installPage, share: items.share, page: items.page))
           }
         }
       }

@@ -5,6 +5,7 @@ import AppletBridge
 import AppletCore
 import Combine
 import NoodleSettingsUI
+import SwiftUI
 import XCTest
 
 @testable import NoodleApplet
@@ -364,6 +365,91 @@ final class LibraryTests: XCTestCase {
     }
 
     /// Moving a noodlet to the Trash also deletes what it saved, its secrets, permissions and thumbnail.
+    @MainActor private func threeNoodlets() throws -> (library: AppletLibrary, packages: [NoodletPackage], defaults: UserDefaults) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "AppletLibraryTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: root)
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+        }
+        let library = AppletLibrary(root: root, defaults: defaults, installExamples: false, watchChanges: false)
+        let packages = try ["A", "B", "C"].enumerated().map { index, name in
+            let package = try NoodletPackage.install([
+                "noodlet.json": Data(#"{"version":1,"title":"\#(name)","runtime":"html","entry":"index.html"}"#.utf8),
+                "index.html": Data("<title>Test</title>".utf8), "art/one.svg": Data("<svg/>".utf8),
+            ], to: library.documents.appendingPathComponent("\(name).noodlet"))
+            for file in try package.names() { try date(package.url.appendingPathComponent(file), 1000 + Double(index)) }
+            return package
+        }
+        library.scan()
+        return (library, packages, defaults)
+    }
+    private func date(_ file: URL, _ seconds: Double) throws {
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: seconds)], ofItemAtPath: file.path)
+    }
+
+    @MainActor func testTheNewestNoodletsComeFirst() throws {
+        let (library, packages, _) = try threeNoodlets()
+        XCTAssertEqual(library.newest.map(\.title), ["C", "B", "A"])
+        try date(packages[0].url.appendingPathComponent("art/one.svg"), 2000)
+        library.scan()
+        XCTAssertEqual(library.newest.map(\.title), ["A", "C", "B"], "Any of its files counts")
+        library.remember(packages[1])
+        XCTAssertEqual(library.newest.map(\.title), ["A", "C", "B"], "Opening one is not a change to it")
+    }
+
+    @MainActor func testPinnedNoodletsKeepTheOrderTheyAreDraggedInto() throws {
+        let (library, packages, defaults) = try threeNoodlets(), keys = packages.map(\.key)
+        for key in keys { library.pin(key) }
+        library.movePin(keys[0], to: keys[2])
+        XCTAssertEqual(library.menuPinned.map(\.title), ["B", "C", "A"])
+        library.movePin(keys[2], to: keys[1])
+        XCTAssertEqual(library.menuPinned.map(\.title), ["C", "B", "A"])
+        library.movePin("gone", to: keys[1])
+        library.movePin(keys[1], to: "gone")
+        XCTAssertEqual(defaults.stringArray(forKey: "pinned"), [keys[2], keys[1], keys[0]])
+    }
+
+    @MainActor func testDraggingACardMovesItWithoutOpeningIt() throws {
+        let (library, packages, _) = try threeNoodlets(), keys = packages.map(\.key)
+        for key in keys { library.pin(key) }
+        var opened: [String] = []
+        struct Host: View {
+            @ObservedObject var library: AppletLibrary
+            let open: (String) -> Void
+            var body: some View {
+                NoodletGrid(entries: library.menuPinned, move: { library.movePin($0, to: $1) }) { entry in
+                    Button { open(entry.title) } label: { Color.gray.frame(height: 200) }.buttonStyle(.plain)
+                }.frame(width: 696, height: 200)
+            }
+        }
+        // A window that isn't key keeps the click for itself.
+        final class KeyWindow: NSWindow { override var isKeyWindow: Bool { true }; override var canBecomeKey: Bool { true } }
+        final class FirstMouse<Content: View>: NSHostingView<Content> { override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true } }
+        let window = KeyWindow(contentRect: NSRect(x: -9000, y: -9000, width: 696, height: 200), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = FirstMouse(rootView: Host(library: library) { opened.append($0) })
+        window.alphaValue = 0
+        window.orderFrontRegardless()
+        window.contentView?.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        defer { window.close() }
+        func send(_ type: NSEvent.EventType, _ x: CGFloat) throws {
+            window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: 100), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+        }
+        try send(.leftMouseDown, 110)
+        try send(.leftMouseUp, 110)
+        XCTAssertEqual(opened, ["A"], "A click still opens it")
+        try send(.leftMouseDown, 110)
+        for x in stride(from: CGFloat(130), through: 590, by: 20) { try send(.leftMouseDragged, x) }
+        try send(.leftMouseUp, 590)
+        XCTAssertEqual(library.menuPinned.map(\.title), ["B", "C", "A"])
+        XCTAssertEqual(opened, ["A"], "Dragging opens nothing")
+    }
+
     /// Only categories holding a visible noodlet are listed, in the fixed category order.
     @MainActor func testCategoriesListOnlyThoseWithVisibleNoodlets() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

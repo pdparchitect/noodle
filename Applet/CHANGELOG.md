@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Added
+
+- Share a published noodlet on X again: right-click it, or open the File menu while its window is open, and choose Share on X. Nothing is posted until you send it.
+- Drag the cards in Pinned into the order you want. The menu bar and the Dock menu list them in the same order.
+
+### Changed
+
+- When a new version of Applet writes a published noodlet’s GitHub page differently, the noodlet is listed under Changed until you publish it again, even if the noodlet is the same. After this update, that includes every noodlet you have published; if its page is already up to date, choosing Publish Changes clears it.
+- The library lists the noodlets made or changed last first, instead of by name.
+- Recent in the sidebar is now called Recently Opened.
+
 ## [0.36.1] - 2026-12-29
 
 ### Added

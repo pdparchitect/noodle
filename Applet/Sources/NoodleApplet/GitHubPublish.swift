@@ -139,7 +139,14 @@ struct PublishedFile: Sendable {
     guard let target = own(entry.package) else {
       return NoodletPublishItems(title: "Publish to GitHub…", publish: { self.ask(entry) })
     }
-    return NoodletPublishItems(title: "Publish Changes…", publish: { self.ask(entry) }, installPage: target.installPage, page: target.page())
+    return NoodletPublishItems(title: "Publish Changes…", publish: { self.ask(entry) }, installPage: target.installPage,
+                               share: isPublished(entry.package) ? { self.share(entry, at: target.installPage) } : nil, page: target.page())
+  }
+
+  /// Drafts a post about one that is published already.
+  private func share(_ entry: LibraryEntry, at link: URL) {
+    let manifest = entry.package.manifest
+    open(NoodletPost(title: manifest.title, about: manifest.summary ?? "", isNew: nil, original: nil, link: link).page)
   }
 
   /// Looks for the published noodlets, and which have changes to publish. It asks GitHub nothing, and reads only what was touched
@@ -156,14 +163,13 @@ struct PublishedFile: Sendable {
         }
         if let known, known.files == files { return known }
         guard let content = package.manifest.source?.content, let now = try? PublishedFile.all(in: package) else { return (files, false) }
-        return (files, PublishedFile.digest(now) != content)
+        return (files, package.manifest.source?.page != NoodletReadme.format || PublishedFile.digest(now) != content)
       }.value
     }
     looked = found
     let changed = Set(found.filter(\.value.changed).keys)
     if self.changed != changed { self.changed = changed }
-    // A repo made by a try that failed has nothing of the noodlet in it yet.
-    let published = Set(library.entries.filter { found[$0.id] != nil && $0.package.manifest.source?.content != "" }.map(\.id))
+    let published = Set(library.entries.filter { !library.hub.contains($0.id) && isPublished($0.package) }.map(\.id))
     if self.published != published { self.published = published }
   }
 
@@ -221,6 +227,9 @@ struct PublishedFile: Sendable {
     }
   }
 
+  /// A repo made by a try that failed has nothing of the noodlet in it yet.
+  private func isPublished(_ package: NoodletPackage) -> Bool { own(package) != nil && package.manifest.source?.content != "" }
+
   /// The person's own repo a noodlet is published to.
   private func own(_ package: NoodletPackage) -> GitHubNoodlet? {
     package.manifest.source.flatMap(GitHubNoodlet.init).flatMap { $0.owner.caseInsensitiveCompare(github.login ?? "") == .orderedSame ? $0 : nil }
@@ -248,7 +257,7 @@ struct PublishedFile: Sendable {
     // Without Applet's marks the page there is the person's, unless the noodlet has a whole one of its own.
     let theirs = readme == nil && there != nil && words?.contains("https://get.usenoodle.app/") != true
     let changes = Self.changes(Self.going(files, readme, to: target, picture: true, without: theirs), head.files), digest = PublishedFile.digest(files)
-    if changes.isEmpty, head.commit != source.commit || digest != source.content {
+    if changes.isEmpty, head.commit != source.commit || digest != source.content || source.page != NoodletReadme.format {
       // It matches after all, as when the same change was made on another Mac.
       try target.record(head.commit, content: digest, in: package.url)
       await findChanges()
@@ -440,17 +449,22 @@ struct NoodletPost {
   private static let limit = 256
 
   let title: String
-  /// What it does when it is new, else what is new in it.
+  /// What is new in a new version of it, else what it does.
   let about: String
-  let isNew: Bool
+  /// Nil when nothing was just published, and it is only shared.
+  let isNew: Bool?
   /// The noodlet someone else published that it started as.
   let original: String?
   let link: URL
 
   var page: URL {
     let about = about.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-    var text = isNew ? "I made \(original == nil ? "" : "my own version of ")\(title) with Noodle" : "New version of \(title), made with Noodle"
-    text += about.isEmpty ? "." : (isNew ? ". " : ": ") + about
+    var text = switch isNew {
+    case true?: "I made \(original == nil ? "" : "my own version of ")\(title) with Noodle"
+    case false?: "New version of \(title), made with Noodle"
+    case nil: "\(title), made with Noodle"
+    }
+    text += about.isEmpty ? "." : (isNew == true ? ". " : ": ") + about
     if text.count > Self.limit {
       let start = text.prefix(Self.limit - 1)
       text = (start.lastIndex(of: " ").map { start[..<$0] } ?? start) + "…"

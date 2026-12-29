@@ -113,11 +113,55 @@ struct NoodletCard: View {
   }
 }
 
+/// The library's cards. With `move`, dragging a card to another's place asks to move it there.
+struct NoodletGrid<Card: View>: View {
+  let entries: [LibraryEntry]
+  var move: ((String, String) -> Void)?
+  @ViewBuilder let card: (LibraryEntry) -> Card
+  @State private var frames: [String: CGRect] = [:]
+  /// The card being dragged, where in it the pointer took hold, and where the pointer is.
+  @State private var dragged: (id: String, grip: CGPoint, pointer: CGPoint)?
+
+  var body: some View {
+    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 400), spacing: 18)], spacing: 22) {
+      ForEach(entries) { entry in
+        card(entry)
+          .offset(offset(of: entry.id))
+          .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { frames[entry.id] = $0 }
+          // The one in hand stays under the pointer while the others make room.
+          .transaction { if dragged?.id == entry.id { $0.animation = nil } }
+          .zIndex(dragged?.id == entry.id ? 1 : 0)
+          // A press that moves is a drag, not a click on the card.
+          .highPriorityGesture(drag(entry.id), including: move == nil ? .subviews : .all)
+      }
+    }.coordinateSpace(.named(Self.space))
+  }
+
+  private static var space: String { "cards" }
+  private func offset(of id: String) -> CGSize {
+    guard let dragged, dragged.id == id, let frame = frames[id] else { return .zero }
+    return CGSize(width: dragged.pointer.x - dragged.grip.x - frame.minX, height: dragged.pointer.y - dragged.grip.y - frame.minY)
+  }
+  private func drag(_ id: String) -> some Gesture {
+    DragGesture(minimumDistance: 6, coordinateSpace: .named(Self.space))
+      .onChanged { value in
+        guard let frame = frames[id] else { return }
+        let grip = dragged?.grip ?? CGPoint(x: value.startLocation.x - frame.minX, y: value.startLocation.y - frame.minY)
+        dragged = (id, grip, value.location)
+        if let place = entries.first(where: { $0.id != id && frames[$0.id]?.contains(value.location) == true }) {
+          withAnimation(.snappy) { move?(id, place.id) }
+        }
+      }
+      .onEnded { _ in withAnimation(.snappy) { dragged = nil } }
+  }
+}
+
 /// What a menu offers for publishing a noodlet; the pages are there once it is published.
 struct NoodletPublishItems {
   let title: String
   let publish: () -> Void
   var installPage: URL?
+  var share: (() -> Void)?
   var page: URL?
 }
 
@@ -132,6 +176,7 @@ struct NoodletPublishMenu: View {
         NSPasteboard.general.setString(page.absoluteString, forType: .string)
       }
     }
+    if let share = items.share { Button("Share on X") { share() } }
     if let page = items.page { Button("Show on GitHub") { NSWorkspace.shared.open(page) } }
   }
 }

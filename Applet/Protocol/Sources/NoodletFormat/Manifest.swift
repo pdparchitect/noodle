@@ -31,6 +31,8 @@ public struct NoodletSource: Codable, Sendable, Equatable {
   public var content: String?
   /// Someone else's noodlet this one started as, `owner/name/folder`, until its first publish has gone through.
   public var startedAs: String?
+  /// Which kind of page Applet had written for it, to tell when a newer one is waiting to be published.
+  public var page: Int?
   public init(repository: String, commit: String, folder: String? = nil, content: String? = nil) {
     self.repository = repository
     self.commit = commit

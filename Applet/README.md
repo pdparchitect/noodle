@@ -16,8 +16,9 @@ needs it or you open it yourself.
 
 ## The library
 
-Opening Noodle Applet shows your library of noodlets. The **All**, **Recent**,
-**Pinned** and **Hidden** tabs sort them. When noodlets say what kind they are,
+Opening Noodle Applet shows your library of noodlets. The **All**, **Recently
+Opened**, **Pinned** and **Hidden** tabs sort them, with those made or changed last
+first. Drag the cards in **Pinned** into the order you want. When noodlets say what kind they are,
 such as games or productivity, a **Categories** section lists each kind that has
 one. Right-click a noodlet's card to pin it,
 hide it, or reveal its files in Finder. A noodlet a bot makes appears in the
@@ -73,12 +74,14 @@ GitHub. Each publish updates only the parts marked as written by Noodle Applet, 
 noodlet's own README changes; delete those marks on GitHub to keep the whole page as you wrote it.
 
 After you or your bot change the noodlet, choose **Publish Changes…** to send what is new. **Published**
-in the sidebar lists the noodlets you published, and **Changed** those that have something new to send.
-Your bots can't publish, and never see your GitHub sign-in.
+in the sidebar lists the noodlets you published, and **Changed** those that have something new to send,
+or whose page on GitHub a newer Applet would write differently. Your bots can't publish, and never see
+your GitHub sign-in.
 
 After you publish, Applet opens X in your browser with a post about the noodlet and its install link, for
 you to change and send, or close. Turn off **Draft a post on X** when you publish to skip it once, or turn
-it off for good in **Settings → Publishing**.
+it off for good in **Settings → Publishing**. To post about it again, right-click it and choose
+**Share on X**.
 
 ## Open noodlets from anywhere
 

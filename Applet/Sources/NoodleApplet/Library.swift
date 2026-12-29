@@ -13,18 +13,26 @@ struct LibraryEntry: Identifiable, Equatable {
   let id: String
   let package: NoodletPackage
   var title: String { package.manifest.title }
+  /// When any of its files last changed.
+  let modified: Date
   private let previews: [PreviewStamp]
 
   init(package: NoodletPackage, thumbnails: URL) {
     self.package = package
     id = package.key
+    let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey]
+    let files = FileManager.default.enumerator(at: package.url, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles)
+    modified = files?.compactMap { file -> Date? in
+      guard let values = try? (file as? URL)?.resourceValues(forKeys: keys), values.isRegularFile == true else { return nil }
+      return values.contentModificationDate
+    }.max() ?? .distantPast
     previews = [thumbnails.appendingPathComponent("\(id).png"),
                 package.url.appendingPathComponent("preview.png"),
                 package.url.appendingPathComponent("icon.png")].map(PreviewStamp.init)
   }
 
   static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.id == rhs.id && lhs.package.manifest == rhs.package.manifest && lhs.previews == rhs.previews
+    lhs.id == rhs.id && lhs.package.manifest == rhs.package.manifest && lhs.modified == rhs.modified && lhs.previews == rhs.previews
   }
 
   /// Capture metadata now; comparing live computed revisions would reread every
@@ -461,7 +469,9 @@ struct HubPerson: Hashable, Identifiable, Decodable {
     icons[entry.id] = (entry, image)
     return image
   }
-  /// Pinned noodlets for the menu bar, in pin order.
+  /// The noodlets whose files were made or changed last, first.
+  var newest: [LibraryEntry] { entries.sorted { $0.modified > $1.modified } }
+  /// Pinned noodlets, in the person's own order.
   var menuPinned: [LibraryEntry] {
     pinned.filter { !hidden.contains($0) }.compactMap { key in entries.first { $0.id == key } }
   }
@@ -561,6 +571,12 @@ struct HubPerson: Hashable, Identifiable, Decodable {
   }
   func pin(_ key: String) {
     if pinned.contains(key) { pinned.removeAll { $0 == key } } else { pinned.append(key) }
+    defaults.set(pinned, forKey: "pinned")
+  }
+  /// Moves a pinned noodlet to where another one is.
+  func movePin(_ key: String, to other: String) {
+    guard key != other, let from = pinned.firstIndex(of: key), let to = pinned.firstIndex(of: other) else { return }
+    pinned.insert(pinned.remove(at: from), at: to)
     defaults.set(pinned, forKey: "pinned")
   }
   func grant(_ url: URL) throws {
