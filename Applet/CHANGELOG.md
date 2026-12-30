@@ -6,6 +6,7 @@
 
 - The sound in a recording of a noodlet that draws slowly lasts to the end. It could jump back, and stop before the picture did.
 - When GitHub refuses a file while you publish a noodlet, Applet names the file, its size and GitHub’s reason. It only said that GitHub couldn’t answer.
+- Applet says a file is too large for GitHub before you publish, not after uploading for a while. The most is 40 MB for each file, and bots now know to compress or split larger ones.
 
 ## [0.39.0] - 2026-12-30
 

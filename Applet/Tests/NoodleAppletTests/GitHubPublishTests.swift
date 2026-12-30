@@ -332,6 +332,19 @@ import XCTest
         XCTAssertEqual(github.files["index.html"], Data("<p>Theirs".utf8))
     }
 
+    func testAFileGitHubWouldRefuseIsCaughtBeforeAnythingIsSent() async throws {
+        let file = package.url.appendingPathComponent("pak0.pak")
+        try Data().write(to: file)
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.truncate(atOffset: 40 * 1_048_576 + 1)
+        try handle.close()
+        publisher.ask(try XCTUnwrap(library.entries.first))
+        await publisher.work?.value
+        guard case .failed(let message) = publisher.state else { return XCTFail("\(publisher.state)") }
+        XCTAssertEqual("\(message)", "pak0.pak is larger than 40 MB, the most GitHub takes for one file. Ask your bot to compress or split it.")
+        XCTAssertTrue(github.writes.isEmpty)
+    }
+
     func testSaysWhichFileGitHubRefusedAndWhy() async throws {
         try write("huge", "pak0.pak")
         _ = try await review()
@@ -872,9 +885,9 @@ private final class StandInRepo: @unchecked Sendable {
     private var stored: [String: Data] = [:], trees: [String: [String: Data]] = [:], pending: [String: (String, String, String)] = [:]
     var head: String { String(format: "%040d", commits) }
 
-    /// Someone else's commit.
     /// A file it won't take, and what it answers.
     var refusal: (Data, [String: Any], Int)?
+    /// Someone else's commit.
     func advance() { lock.withLock { commits += 1; messages.append("Theirs") } }
 
     var send: GitHubAccount.Send {
