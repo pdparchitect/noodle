@@ -9,7 +9,7 @@ import Observation
 /// This Mac's copy of the bots it keeps on one Noodle Hub. The Hub runs the bots and holds
 /// their conversations; the copy lets Noodle show and send like any other bot. Message IDs
 /// are the Hub's, so nothing is doubled however often the two are compared.
-@MainActor @Observable public final class HubMirror {
+@MainActor @Observable public final class HubMirror: HubPins {
     /// One bot on the Hub and its local stand-in.
     struct Entry: Codable, Equatable {
         var remote: UUID
@@ -645,41 +645,11 @@ import Observation
         onChange?()
     }
 
-    /// What its user pinned in this Hub's space, by its ID on the Hub, in order: conversations, noodlets, computers and
-    /// browsers.
-    public var pins: [UUID] { pinDates.sorted { $0.value < $1.value }.map(\.key) }
-
-    private var pinDates: [UUID: Date] {
+    /// When its user pinned each thing in this Hub's space, by its ID on the Hub.
+    public var pinDates: [UUID: Date] {
         let dates = entries.map { ($0.remoteConversation, $0.pinnedAt) } + groups.map { ($0.remote, $0.pinnedAt) }
             + computers.map { ($0.id, $0.pinnedAt) } + browsers.map { ($0.id, $0.pinnedAt) } + library.noodlets.map { ($0.id, $0.pinnedAt) }
         return Dictionary(dates.compactMap { id, date in date.map { (id, $0) } }) { first, _ in first }
-    }
-
-    /// Pins or unpins something on the Hub, by its ID there, for every device of its user. It shows here at once,
-    /// and goes back when the Hub refuses.
-    public func setPinned(_ pinned: Bool, _ id: UUID) async throws {
-        let before = pinDates[id]
-        guard (before != nil) != pinned else { return }
-        setPinnedAt(pinned ? Date() : nil, remote: id)
-        do {
-            _ = try await pairing.request(.pin(LinkPin(conversationID: id, pinned: pinned)))
-        } catch {
-            setPinnedAt(before, remote: id)
-            throw error
-        }
-    }
-
-    /// Puts the pins shown in this order on the Hub, for every device of its user. It shows here at once, and goes back
-    /// when the Hub refuses.
-    public func arrangePins(_ shown: [UUID]) async throws {
-        let order = PinOrder.arranged(pins, as: shown), before = pinDates
-        for (id, date) in PinOrder.dates(before, as: order) { setPinnedAt(date, remote: id) }
-        do {
-            _ = try await pairing.request(.arrangePins(order))
-        } catch {
-            for (id, date) in before { setPinnedAt(date, remote: id) }
-            throw error
-        }
     }
 
     /// Whether the Hub can mute groups; an older one cannot.
@@ -732,7 +702,7 @@ import Observation
         onNotificationsChanged?(groups[index].conversation)
     }
 
-    private func setPinnedAt(_ date: Date?, remote id: UUID) {
+    public func setPinnedAt(_ date: Date?, of id: UUID) {
         if let index = entries.firstIndex(where: { $0.remoteConversation == id }), entries[index].pinnedAt != date {
             entries[index].pinnedAt = date
             save()
@@ -1118,7 +1088,7 @@ import Observation
                     case .readChanged(let id, let upTo):
                         if let thread = thread(remote: id) { onRead?(thread.local, upTo) }
                     case .pinChanged(let id, let pinnedAt):
-                        setPinnedAt(pinnedAt, remote: id)
+                        setPinnedAt(pinnedAt, of: id)
                     case .notificationsChanged(let id, let level):
                         setNotifications(level, remote: id)
                     case .groupNotificationsChanged(let level):
@@ -1230,7 +1200,7 @@ import Observation
             }
             if let entry = groups.first(where: { $0.remote == group.id }) {
                 if try apply(group, to: entry) { changed = true }
-                setPinnedAt(group.pinnedAt, remote: group.id)
+                setPinnedAt(group.pinnedAt, of: group.id)
                 setNotifications(group.notifications, remote: group.id)
             } else {
                 _ = try adopt(group, filling: true)

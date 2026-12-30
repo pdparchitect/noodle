@@ -875,10 +875,7 @@ final class NoodleStore {
                 members: conversation.kind == .group ? participants(for: conversation).map(\.displayName) : [])
         })
         var result = SidebarSearch(bots: sections.bots.compactMap { byID[$0] }, groups: sections.groups.compactMap { byID[$0] })
-        let named = library.filter { search.matches($0.title) }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-        result.library = [("Noodlets", .noodlet), ("Computers", .computer), ("Browsers", .browser)].map { (title: String, kind: LibraryListing.Kind) in
-            (title, named.filter { $0.kind == kind })
-        }.filter { !$0.items.isEmpty }
+        result.library = LibrarySection.found(search, in: library)
         guard let found = mentions.matches(for: search) else {
             result.isFindingMentions = true
             return result

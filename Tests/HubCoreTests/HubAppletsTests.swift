@@ -190,6 +190,44 @@ import XCTest
         XCTAssertEqual(left, [])
     }
 
+    /// Someone a bot is shared with has in their Library the noodlets it shared with them, not the others it made, for as
+    /// long as it is shared with them, and is not told when its owner opened one.
+    func testNoodletsABotSharedWithSomeoneAreInTheirLibrary() async throws {
+        let f = try await fixture()
+        let bot = try f.hub.bots.create(LinkBotDraft(name: "Alfred", provider: "claude-code"), for: f.ada)
+        let grace = try f.hub.access.addUser(named: "Grace")
+        _ = try f.hub.bots.share(bot.id, with: [grace.id], for: f.ada)
+        let graces = try XCTUnwrap(try f.hub.bots.bots(for: grace).first)
+        let device = HubPairing(directory: f.root.appendingPathComponent("Grace"), deviceName: "Grace")
+        await device.join(try f.link.invite(grace).url().absoluteString)
+        var shared = try item("Shared", by: bot.id)
+        shared.openedAt = Date(timeIntervalSince1970: 100)
+        let kept = try item("Kept", by: bot.id), typed = try item("Typed", by: bot.id)
+        f.applet.items = [shared, kept, typed]
+        for item in f.applet.items { f.applet.sources[item.noodletID!] = folder(of: bot, f).appendingPathComponent("Counter.noodlet").path }
+        _ = try post(shared.noodletID!, in: graces, byBot: true, hub: f.hub)
+        _ = try post(typed.noodletID!, in: graces, byBot: false, hub: f.hub)
+
+        guard case .noodlets(let listed) = try await device.request(.noodlets) else { return XCTFail("no noodlets") }
+        XCTAssertEqual(listed.map(\.id), [shared.noodletID!])
+        XCTAssertEqual(listed.first?.botID, bot.id)
+        XCTAssertNil(listed.first?.openedAt)
+        guard case .picture(let picture) = try await device.request(.picture(.noodlet(shared.noodletID!))) else { return XCTFail("no picture") }
+        XCTAssertEqual(picture, Data("picture".utf8))
+        do { _ = try await device.request(.ownNoodlet(id: kept.noodletID!)); XCTFail("opened what was not shared") } catch {}
+        guard case .noodlet(let readied) = try await device.request(.ownNoodlet(id: shared.noodletID!)) else { return XCTFail("not readied") }
+        _ = try await device.request(.noodletArchive(grant: readied.grant, offset: 0))
+        XCTAssertEqual(f.applet.openedByPeople, [])
+        let (channel, _) = try await device.firstSurfacePackets(.openOwn(.noodlet(shared.noodletID!)))
+
+        _ = try f.hub.bots.share(bot.id, with: [], for: f.ada)
+        let closed = await ends(channel)
+        XCTAssertTrue(closed)
+        do { _ = try await device.request(.noodletArchive(grant: readied.grant, offset: 0)); XCTFail("still answered") } catch {}
+        guard case .noodlets(let left) = try await device.request(.noodlets) else { return XCTFail("no noodlets") }
+        XCTAssertEqual(left, [])
+    }
+
     /// The Hub keeps what someone pinned in its space, noodlets among their bots and in their order, for all their devices;
     /// nobody pins what is not theirs.
     func testNoodletsArePinnedAmongTheBots() async throws {
@@ -227,6 +265,12 @@ import XCTest
         try await library.refresh()
         XCTAssertEqual(library.noodlets.map(\.botID), [alfred.id])
         XCTAssertEqual(library.listings(computers: [], browsers: []) { $0 }.map(\.title), ["Mine"])
+        var chess = try item("Chess", by: alfred.id), keys = try item("Keys", by: alfred.id)
+        chess.manifest?.category = "games"
+        keys.manifest?.controls = Gamepad(buttons: [Gamepad.Button(key: "space")])
+        f.applet.items += [chess, keys]
+        try await library.refresh()
+        XCTAssertEqual(library.listings(computers: [], browsers: []) { $0 }.filter(\.isGame).map(\.title), ["Chess", "Keys"])
         XCTAssertEqual(HubLibrary(pairing: f.device).noodlets, library.noodlets, "Kept for when the Hub is away")
         f.hub.access.setOffers(.noodlets, false)
         try await library.refresh()

@@ -6,6 +6,12 @@ import Foundation
 import HubWire
 import NoodleRuntime
 
+/// A noodlet a bot shared with someone posted to them, and the card it did so with, which opens it.
+struct HubSharedNoodlet {
+    let bot: UUID
+    let card: LinkSource
+}
+
 /// The noodlets of the Hub's people: which are whose, and those run on a person's own device. The Hub hands out their
 /// files and answers their pages' calls on data and secrets, which stay with Noodle Applet on this Mac.
 /// Each opening gets a grant only its user's devices can use, for as long as they keep using it.
@@ -28,23 +34,27 @@ import NoodleRuntime
     static let lifetime: TimeInterval = 12 * 3600
     private let applets: any HubNoodletRunning
     private let access: HubAccess
+    /// What bots shared with a user posted in their conversations with them.
+    private let shared: (HubUser) -> [UUID: HubSharedNoodlet]
     private let now: () -> Date
     private var grants: [UUID: Grant] = [:]
     /// Calls arriving in pieces, by their id, until the last piece.
     private var pending: [UUID: (grant: UUID, data: Data, started: Date)] = [:]
 
-    init(applets: any HubNoodletRunning, access: HubAccess, now: @escaping () -> Date) {
+    init(applets: any HubNoodletRunning, access: HubAccess, shared: @escaping (HubUser) -> [UUID: HubSharedNoodlet], now: @escaping () -> Date) {
         self.applets = applets
         self.access = access
+        self.shared = shared
         self.now = now
     }
 
     /// The user's own: those their bots made. On a person's own Mac also what no bot made, but nothing of a bot their
-    /// devices do not see.
+    /// devices do not see. Of a bot shared with them, only those it posted to them.
     private func items(of user: HubUser) async throws -> [AppletItem] {
-        try await applets.listedNoodlets().filter { item in
+        let listed = try await applets.listedNoodlets(), shared = shared(user)
+        return listed.filter { item in
             guard let bot = item.bot.flatMap(UUID.init(uuidString:)) else { return access.isPersonal && item.bot == nil }
-            return owns(bot, user)
+            return owns(bot, user) || item.noodletID.flatMap { shared[$0] }?.bot == bot
         }
     }
 
@@ -62,8 +72,10 @@ import NoodleRuntime
     func list(for user: HubUser) async throws -> [LinkKeptNoodlet] {
         try await items(of: user).compactMap { item in
             guard let id = item.noodletID, let manifest = item.manifest else { return nil }
-            return LinkKeptNoodlet(id: id, manifest: try JSONEncoder().encode(manifest), botID: item.bot.flatMap(UUID.init(uuidString:)),
-                                   openedAt: item.openedAt, pictureRevision: item.pictureRevision, clipRevision: item.clipRevision)
+            let bot = item.bot.flatMap(UUID.init(uuidString:))
+            // When its owner opened it is not theirs to know.
+            return LinkKeptNoodlet(id: id, manifest: try JSONEncoder().encode(manifest), botID: bot,
+                                   openedAt: keeps(noodletOf: bot, for: user) ? item.openedAt : nil, pictureRevision: item.pictureRevision, clipRevision: item.clipRevision)
         }
     }
 

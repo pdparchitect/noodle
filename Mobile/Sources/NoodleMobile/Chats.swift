@@ -72,12 +72,16 @@ struct ChatsCache: Codable, Sendable {
     var conversations: [UUID: [LinkMessage]]
     var read: [UUID: Int]
     var start: [UUID: Int]?
+    var computers: [LinkComputer]?
+    var browsers: [LinkBrowser]?
 
     /// Apply only this window's edits to the shared copy. Messages and their paging positions belong together.
     func applyingChanges(since previous: ChatsCache, to latest: ChatsCache) -> ChatsCache {
         var result = latest
         if agents != previous.agents { result.agents = agents }
         if groups != previous.groups { result.groups = groups }
+        if computers != previous.computers { result.computers = computers }
+        if browsers != previous.browsers { result.browsers = browsers }
         for id in Set(previous.conversations.keys).union(conversations.keys)
         where previous.conversations[id] != conversations[id] || previous.read[id] != read[id] || previous.start?[id] != start?[id] {
             result.conversations[id] = conversations[id]
@@ -207,8 +211,10 @@ private extension Spaces {
 }
 
 /// The bots and groups this phone's user keeps on the Hub and their conversations, kept current from the Hub's events.
-@MainActor @Observable final class HubChats {
+@MainActor @Observable final class HubChats: HubPins {
     let pairing: HubPairing
+    /// The person's own noodlets there.
+    let library: HubLibrary
     @ObservationIgnored let linkPreviews: LinkPreviews
     private(set) var agents: [LinkBot] = [] { didSet { indexThreads() } }
     private(set) var groups: [LinkGroup] = [] { didSet { indexThreads() } }
@@ -314,6 +320,7 @@ private extension Spaces {
          pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
          backoff: HubBackoff = HubBackoff(), spaceList: SpaceList = .phone) {
         self.pairing = pairing
+        library = HubLibrary(pairing: pairing)
         self.spaceList = spaceList
         self.networkChanges = networkChanges
         self.pause = pause
@@ -330,6 +337,8 @@ private extension Spaces {
             conversations = cache.conversations
             read = cache.read
             start = cache.start ?? [:]
+            computers = pairing.keptPictures(cache.computers ?? [])
+            browsers = pairing.keptPictures(cache.browsers ?? [])
             isLoaded = true
         }
         try? refreshUnsent()
@@ -712,8 +721,9 @@ private extension Spaces {
     func flushCache() { cacheFile.flush() }
 
     /// Cheap enough for every change: the file is written a moment later, once for a burst, off the main thread.
-    private func saveCache() {
-        let snapshot = ChatsCache(agents: agents, groups: groups, conversations: conversations, read: read, start: start)
+    func saveCache() {
+        let snapshot = ChatsCache(agents: agents, groups: groups, conversations: conversations, read: read, start: start,
+                                  computers: computers.map(\.withoutPicture), browsers: browsers.map(\.withoutPicture))
         cacheFile.save(snapshot, since: previousCache, writer: cacheWriter)
         previousCache = snapshot
         let targets = shareTargets
@@ -842,28 +852,22 @@ private extension Spaces {
 
     /// All's pin, or with `onHub` the one the Hub keeps for all the user's devices.
     func isPinned(_ conversation: some HubConversation, onHub: Bool = false) -> Bool {
-        onHub ? hubPin(of: conversation.conversationID) != nil : allPins.contains(spaceMember(of: conversation))
+        onHub ? pinDates[conversation.conversationID] != nil : allPins.contains(spaceMember(of: conversation))
     }
 
-    /// Pins or unpins on the Hub, for every device. It shows at once, and goes back when the Hub refuses.
-    func toggleHubPin(_ conversation: some HubConversation) async throws {
-        let id = conversation.conversationID, before = hubPin(of: id)
-        setHubPin(before == nil ? Date() : nil, of: id)
-        do {
-            _ = try await pairing.request(.pin(LinkPin(conversationID: id, pinned: before == nil)))
-        } catch {
-            setHubPin(before, of: id)
-            throw error
-        }
+    /// When the person pinned each thing in the Hub's own space, by its ID there.
+    var pinDates: [UUID: Date] {
+        let dates = agents.map { ($0.conversationID, $0.pinnedAt) } + groups.map { ($0.id, $0.pinnedAt) }
+            + computers.map { ($0.id, $0.pinnedAt) } + browsers.map { ($0.id, $0.pinnedAt) } + library.noodlets.map { ($0.id, $0.pinnedAt) }
+        return Dictionary(dates.compactMap { id, date in date.map { (id, $0) } }) { first, _ in first }
     }
 
-    func hubPin(of conversationID: UUID) -> Date? {
-        agents.first { $0.conversationID == conversationID }?.pinnedAt ?? groups.first { $0.id == conversationID }?.pinnedAt
-    }
-
-    private func setHubPin(_ date: Date?, of conversationID: UUID) {
-        if let index = agents.firstIndex(where: { $0.conversationID == conversationID }) { agents[index].pinnedAt = date }
-        if let index = groups.firstIndex(where: { $0.id == conversationID }) { groups[index].pinnedAt = date }
+    func setPinnedAt(_ date: Date?, of id: UUID) {
+        if let index = agents.firstIndex(where: { $0.conversationID == id }) { agents[index].pinnedAt = date }
+        if let index = groups.firstIndex(where: { $0.id == id }) { groups[index].pinnedAt = date }
+        if let index = computers.firstIndex(where: { $0.id == id }) { computers[index].pinnedAt = date }
+        if let index = browsers.firstIndex(where: { $0.id == id }) { browsers[index].pinnedAt = date }
+        library.setPinnedAt(date, of: id)
         saveCache()
     }
 
@@ -872,7 +876,8 @@ private extension Spaces {
 
     /// What the Hub keeps pinned in its own space, in order.
     var hubPins: [CustomSpace.Member] {
-        threads.compactMap { thread in hubPin(of: thread.conversationID).map { ($0, spaceMember(of: thread)) } }.sorted { $0.0 < $1.0 }.map(\.1)
+        let hub = CurrentHub.space(of: pairing)
+        return pins.map { CustomSpace.Member(hub: hub, id: $0) }
     }
 
     /// Pins or unpins in All, for all the person's devices.
@@ -881,6 +886,8 @@ private extension Spaces {
     }
 
     /// What this phone had pinned while All's pins were each device's own.
+    // TODO(Mobile 0.73.0): remove with firstPins being set in AgentsView and the end of
+    // HubChatsTests.pinnedAgentsComeFirstAndStayPinned. The App Store has no milestones: kept for three releases from 0.70.0.
     var pinsFromBefore: [CustomSpace.Member] {
         let ids = (try? JSONDecoder().decode([UUID].self, from: Data(contentsOf: pairing.directory.appendingPathComponent("pins.json")))) ?? []
         return ids.compactMap { id in threads.first { $0.id == id } }.sorted { recency(of: $0) > recency(of: $1) }.map(spaceMember(of:))
@@ -1317,6 +1324,7 @@ private extension Spaces {
         case .surfaceOpened, .surfaceFailed, .surfaceControls:
             return
         case .noodletsChanged:
+            try await library.refresh()
             return
         case .usersChanged:
             usersChanges += 1
@@ -1325,7 +1333,7 @@ private extension Spaces {
             noteRead(id, upTo: upTo)
             return
         case .pinChanged(let id, let pinnedAt):
-            setHubPin(pinnedAt, of: id)
+            setPinnedAt(pinnedAt, of: id)
             return
         case .notificationsChanged(let id, let level):
             setNotifications(level, of: id)
@@ -1384,6 +1392,7 @@ private extension Spaces {
         for thread in threads { if let upTo = thread.readUpTo { noteRead(thread.conversationID, upTo: upTo) } }
         // Chats work even when the Hub cannot list tools.
         try? await loadTools()
+        try? await library.refresh()
         if !isLoaded { isLoaded = true }
         if error != failure?.localizedDescription { error = failure?.localizedDescription }
         saveCache()
@@ -2124,6 +2133,10 @@ struct AgentsView: View {
     @State private var approvalProblem: String?
     @State private var showsAllTasks = false
     @State private var showingConsole = false
+    @State private var showingLibrary = false
+    @State private var arrangingPins = false
+    /// Something pinned or found from the Library, open over the whole screen.
+    @State private var openingItem: LibraryItem?
     @State private var creating = false
     @State private var creatingGroup = false
     @State private var search = ""
@@ -2278,13 +2291,16 @@ struct AgentsView: View {
         var search: ConversationSearch?
         var bots: [Row] = []
         var groups: [Row] = []
-        var pinned: [Row] = []
+        /// What the Library has by that name, each kind under its title.
+        var library: [(title: String, items: [LibraryItem])] = []
+        var pinned: [HomePin<Row>] = []
         var unread: [Row] = []
         var rest: [Row] = []
 
         var searching: Bool { search != nil }
         /// Top to bottom, as Next and Previous Conversation go through them.
-        var order: [ChatLink] { (searching ? bots + groups : pinned + unread + rest).map(\.id) }
+        var order: [ChatLink] { (searching ? bots + groups : pinnedRows + unread + rest).map(\.id) }
+        var pinnedRows: [Row] { pinned.compactMap { if case .conversation(_, let row) = $0 { row } else { nil } } }
     }
 
     private func listing(_ rows: [Row]) -> Listing {
@@ -2295,11 +2311,13 @@ struct AgentsView: View {
             let sections = search.sections(newest.map { $0.chats.searchCandidate($0.thread, id: $0.id) })
             listing.bots = sections.bots.compactMap { byID[$0] }
             listing.groups = sections.groups.compactMap { byID[$0] }
+            let items = libraryItems, known = Dictionary(items.map { ($0.id, $0) }) { first, _ in first }
+            listing.library = LibrarySection.found(search, in: items.map(\.listing)).map { ($0.title, $0.items.compactMap { known[$0.pin] }) }
             return listing
         }
-        // As in Messages: pinned bots in circles above the rest.
+        // As in Messages: pins in circles above the rest.
+        listing.pinned = pinned(rows)
         let isPinned = isPinned
-        listing.pinned = rows.filter(isPinned)
         let others = rows.filter { !isPinned($0) }
         let order = ConversationOrder(rawValue: conversationOrder) ?? .standard
         let isUnread = { (row: Row) in row.chats.countsAsUnread(row.thread) }
@@ -2308,6 +2326,13 @@ struct AgentsView: View {
         listing.rest = order.arranged(others.filter { row in !unread.contains { $0.id == row.id } }, isUnread: isUnread)
         return listing
     }
+
+    private func pinned(_ rows: [Row]) -> [HomePin<Row>] {
+        HomePin.resolved(HubChats.pins(in: spaces, of: chats), rows: rows.map { ($0.chats.spaceMember(of: $0.thread), $0) }, library: libraryItems)
+    }
+
+    /// What the shown space holds of the Library.
+    private var libraryItems: [LibraryItem] { HubChats.library(in: spaces, of: chats) }
 
     private func recency(_ row: Row) -> Date {
         row.chats.latestMessage(of: row.thread)?.createdAt ?? row.thread.createdAt
@@ -2400,7 +2425,7 @@ struct AgentsView: View {
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 8)
                         }
-                        if layout.pinsInList { iconSection(unread.isEmpty && rest.isEmpty ? nil : "Pinned", pinned) }
+                        if layout.pinsInList { pinnedIcons(unread.isEmpty && rest.isEmpty ? nil : "Pinned", pinned) }
                         if unread.isEmpty {
                             iconSection(nil, rest)
                         } else {
@@ -2423,12 +2448,16 @@ struct AgentsView: View {
                     if !tasks.isEmpty { Section("Tasks") { taskRows(tasks) } }
                     if !pinned.isEmpty, layout.pinsInList {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 16) {
-                            ForEach(pinned) { row in
+                            ForEach(pinned) { pin in
                                 // A menu held on each circle: context menus in one list row all lift the row
                                 // and show the first circle's menu, whichever was pressed.
-                                Menu { menu(for: row) } label: {
-                                    PinnedAgent(chats: row.chats, thread: row.thread, unread: row.chats.isUnread(row.thread))
-                                } primaryAction: { navigation.open(row.id, in: layout) }
+                                Menu { menu(for: pin) } label: {
+                                    switch pin {
+                                    case .conversation(_, let row):
+                                        PinnedAgent(chats: row.chats, thread: row.thread, unread: row.chats.isUnread(row.thread))
+                                    case .item(let item): PinnedItem(item: item)
+                                    }
+                                } primaryAction: { open(pin) }
                                 .buttonStyle(.plain)
                                 .menuIndicator(.hidden)
                                 .hoverEffect(.lift)
@@ -2436,7 +2465,7 @@ struct AgentsView: View {
                         }
                         .padding(.vertical, 8)
                         // Room above the first row for its bubbles.
-                        .padding(.top, pinned.prefix(3).contains { $0.chats.note(for: $0.thread) != nil } ? 8 : 0)
+                        .padding(.top, listing.pinned.prefix(3).contains { if case .conversation(_, let row) = $0 { row.chats.note(for: row.thread) != nil } else { false } } ? 8 : 0)
                         .listRowSeparator(.hidden)
                     }
                     if unread.isEmpty {
@@ -2458,6 +2487,16 @@ struct AgentsView: View {
                 List {
                     if !listing.bots.isEmpty { Section("Bots") { agentRows(listing.bots) } }
                     if !listing.groups.isEmpty { Section("Groups") { agentRows(listing.groups) } }
+                    ForEach(listing.library, id: \.title) { kind in
+                        Section(kind.title) {
+                            ForEach(kind.items) { item in
+                                Button { openingItem = item } label: { LibraryRow(item: item) }
+                                    .buttonStyle(.plain)
+                                    .hoverEffect(.highlight)
+                                    .contextMenu { menu(for: item) }
+                            }
+                        }
+                    }
                     if let mentions, !mentions.shown.isEmpty {
                         Section("Messages") {
                             ForEach(mentions.shown) { mention in
@@ -2488,7 +2527,7 @@ struct AgentsView: View {
         .searchField(text: $search, focus: $searchFocused)
         .task(id: search) { await findMentions(rows) }
         .overlay {
-            if searching && listing.bots.isEmpty && listing.groups.isEmpty && mentions?.shown.isEmpty == true && !rows.isEmpty {
+            if searching && listing.bots.isEmpty && listing.groups.isEmpty && listing.library.isEmpty && mentions?.shown.isEmpty == true && !rows.isEmpty {
                 ContentUnavailableView.search(text: search)
             } else if rows.isEmpty {
                 if chats.isEmpty || chats.contains(where: { !$0.isLoaded && $0.error == nil }) {
@@ -2544,14 +2583,18 @@ struct AgentsView: View {
             if #available(iOS 27.1, *) {
                 if !layout.pinsInList, !pinned.isEmpty {
                     ToolbarItemGroup(placement: .topBarTrailing) {
-                        ForEach(pinned) { row in
-                            Menu { menu(for: row) } label: {
+                        ForEach(pinned) { pin in
+                            Menu { menu(for: pin) } label: {
                                 Label {
-                                    Text(row.thread.name)
+                                    Text(title(of: pin))
                                 } icon: {
-                                    BarPin(chats: row.chats, thread: row.thread, unread: row.chats.isUnread(row.thread))
+                                    switch pin {
+                                    case .conversation(_, let row):
+                                        BarPin(chats: row.chats, thread: row.thread, unread: row.chats.isUnread(row.thread))
+                                    case .item(let item): LibraryIcon(item: item, size: BarPin.size)
+                                    }
                                 }
-                            } primaryAction: { navigation.open(row.id, in: layout) }
+                            } primaryAction: { open(pin) }
                             .menuIndicator(.hidden)
                         }
                     }
@@ -2594,6 +2637,22 @@ struct AgentsView: View {
             }
             .approvalProblem($approvalProblem)
             .fullScreenCover(isPresented: $showingConsole) { ConsoleView(hubs: chats) }
+            .fullScreenCover(item: $openingItem) { LibraryItemScreen(item: $0, beside: libraryItems) }
+            .sheet(isPresented: $showingLibrary) {
+                LibraryScreen(title: spaces.shown == .all ? "Library" : "\(spaceTitle) Library", items: libraryItems,
+                              isLoaded: chats.allSatisfy(\.isLoaded), pins: pinActions) {
+                    for hub in chats { try? await hub.library.refresh() }
+                }
+            }
+            .sheet(isPresented: $arrangingPins) {
+                PinArranger(pins: pinned(rows).map { pin in
+                    switch pin {
+                    case .conversation(let id, let row):
+                        PinArranger.Pin(id: id, title: row.thread.name, icon: AnyView(ThreadAvatar(chats: row.chats, thread: row.thread, size: 32)))
+                    case .item(let item): PinArranger.Pin(id: item.id, title: item.listing.title, icon: AnyView(LibraryIcon(item: item, size: 32)))
+                    }
+                }, arrange: arrangePins).formSheetSizing()
+            }
             // On the Hub whose space is shown, so the new bot or group shows there; its Hub picker still offers the others.
             .sheet(isPresented: $creating) {
                 if let hub = spaceChats ?? chats.first { AgentEditor(chats: hub, agent: nil, hubs: chats, created: joinShownSpace).formSheetSizing() }
@@ -2631,9 +2690,11 @@ struct AgentsView: View {
         }
     }
 
+    private var spaceTitle: String { spaceCommands.first(where: \.isShown)?.title ?? "All" }
+
     private var spaceMenu: some View {
         let commands = spaceCommands
-        let title = commands.first(where: \.isShown)?.title ?? "All"
+        let title = spaceTitle
         let ticked = Binding(get: {
             let current = spaces
             return current.stored(current.shown) ?? ""
@@ -2718,30 +2779,54 @@ struct AgentsView: View {
     @ViewBuilder
     private func iconSection(_ title: String?, _ rows: [Row]) -> some View {
         if !rows.isEmpty {
-            let detail = ConversationRowDetail(rawValue: rowDetail) ?? .standard
-            if let title {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, 8)
-                    .padding(.top, 12)
-                    .accessibilityAddTraits(.isHeader)
-            }
+            iconTitle(title)
+            ConversationIconGrid { ForEach(rows) { icon($0) } }
+                .padding(.vertical, 4)
+        }
+    }
+
+    @ViewBuilder
+    private func pinnedIcons(_ title: String?, _ pins: [HomePin<Row>]) -> some View {
+        if !pins.isEmpty {
+            iconTitle(title)
             ConversationIconGrid {
-                ForEach(rows) { row in
-                    Button { navigation.open(row.id, in: layout) } label: {
-                        AgentIcon(chats: row.chats, thread: row.thread,
-                                  line: row.chats.line(for: row.thread, showing: detail),
-                                  unread: row.chats.isUnread(row.thread), muted: row.chats.isMuted(row.thread),
-                                  selected: layout == .split && navigation.selection == row.id)
+                ForEach(pins) { pin in
+                    switch pin {
+                    case .conversation(_, let row): icon(row)
+                    case .item(let item):
+                        Button { openingItem = item } label: { LibraryTile(item: item) }
+                            .buttonStyle(.plain)
+                            .hoverEffect(.lift)
+                            .contextMenu { menu(for: item) }
                     }
-                    .buttonStyle(.plain)
-                    .hoverEffect(.lift)
-                    .contextMenu { menu(for: row) } preview: { ConversationPeek(chats: row.chats, thread: row.thread) }
                 }
             }
             .padding(.vertical, 4)
         }
+    }
+
+    @ViewBuilder
+    private func iconTitle(_ title: String?) -> some View {
+        if let title {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.leading, 8)
+                .padding(.top, 12)
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private func icon(_ row: Row) -> some View {
+        Button { navigation.open(row.id, in: layout) } label: {
+            AgentIcon(chats: row.chats, thread: row.thread,
+                      line: row.chats.line(for: row.thread, showing: ConversationRowDetail(rawValue: rowDetail) ?? .standard),
+                      unread: row.chats.isUnread(row.thread), muted: row.chats.isMuted(row.thread),
+                      selected: layout == .split && navigation.selection == row.id)
+        }
+        .buttonStyle(.plain)
+        .hoverEffect(.lift)
+        .contextMenu { menu(for: row) } preview: { ConversationPeek(chats: row.chats, thread: row.thread) }
     }
 
     /// The shown space's held calls, never cut short, then how many wait in others, which shows All, and the tools approved
@@ -2809,16 +2894,60 @@ struct AgentsView: View {
         return { pins.contains($0.chats.spaceMember(of: $0.thread)) }
     }
 
-    private func togglePin(_ row: Row) {
-        guard spaceChats != nil else {
-            let pinned = isPinned(row)
-            changeSpaces { try spaceList.setPinned(!pinned, row.chats.spaceMember(of: row.thread), in: customSpace?.id ?? CustomSpace.allID) }
-            return
-        }
+    private func togglePin(_ row: Row) { setPinned(!isPinned(row), row.chats.spaceMember(of: row.thread)) }
+
+    /// Pins in the shown space, last.
+    private func setPinned(_ pinned: Bool, _ pin: CustomSpace.Member) {
+        changePins { try spaceList.setPinned(pinned, pin, in: $0) } onHub: { try await $0.setPinned(pinned, pin.id) }
+    }
+
+    private func arrangePins(_ shown: [CustomSpace.Member]) {
+        changePins { try spaceList.arrangePins(shown, in: $0) } onHub: { try await $0.arrangePins(shown.map(\.id)) }
+    }
+
+    /// A Hub's space keeps its pins on that Hub; All and the person's own spaces keep theirs in iCloud.
+    private func changePins(_ inSpace: (UUID) throws -> Void, onHub: @escaping (HubChats) async throws -> Void) {
+        guard let hub = spaceChats else { return changeSpaces { try inSpace(customSpace?.id ?? CustomSpace.allID) } ?? () }
         Task {
-            do { try await row.chats.toggleHubPin(row.thread) }
-            catch { row.chats.error = error.localizedDescription }
+            do { try await onHub(hub) } catch { hub.error = error.localizedDescription }
         }
+    }
+
+    private var pinActions: PinActions {
+        let pins = Set(HubChats.pins(in: spaces, of: chats))
+        return PinActions(isPinned: pins.contains, setPinned: setPinned)
+    }
+
+    private func open(_ pin: HomePin<Row>) {
+        switch pin {
+        case .conversation(_, let row): navigation.open(row.id, in: layout)
+        case .item(let item): openingItem = item
+        }
+    }
+
+    private func title(of pin: HomePin<Row>) -> String {
+        switch pin {
+        case .conversation(_, let row): row.thread.name
+        case .item(let item): item.listing.title
+        }
+    }
+
+    @ViewBuilder
+    private func menu(for pin: HomePin<Row>) -> some View {
+        switch pin {
+        case .conversation(_, let row): menu(for: row)
+        case .item(let item): menu(for: item)
+        }
+    }
+
+    @ViewBuilder
+    private func menu(for item: LibraryItem) -> some View {
+        LibraryMenu(item: item, pins: pinActions) { openingItem = item }
+        if pinActions.isPinned(item.id) { arrangePinsButton }
+    }
+
+    private var arrangePinsButton: some View {
+        Button { arrangingPins = true } label: { Label("Arrange Pins…", systemImage: "arrow.up.arrow.down") }
     }
 
     /// A conversation's touch-and-hold menu, the same for its row and its pinned circle.
@@ -2826,6 +2955,7 @@ struct AgentsView: View {
     private func menu(for row: Row) -> some View {
         if isPinned(row) {
             Button { togglePin(row) } label: { Label("Unpin", systemImage: "pin.slash.fill") }
+            arrangePinsButton
         } else {
             Button { togglePin(row) } label: { Label("Pin", systemImage: "pin.fill") }
         }
@@ -2957,6 +3087,7 @@ struct AgentsView: View {
         case .createGroup: creatingGroup = true
         case .profiles: showingProfile = true
         case .settings: showingSettings = true
+        case .library: showingLibrary = true
         case .console: showingConsole = true
         case nil: break
         }
@@ -3018,12 +3149,13 @@ extension EnvironmentValues {
 
 /// The rarely used actions, behind the list's … button.
 enum MoreChoice: CaseIterable {
-    case createBot, createGroup, console, profiles, settings
+    case createBot, createGroup, library, console, profiles, settings
 
     var title: String {
         switch self {
         case .createBot: "New Bot"
         case .createGroup: "New Group"
+        case .library: "Library"
         case .console: "Play"
         case .profiles: "Hubs"
         case .settings: "Settings"
@@ -3034,14 +3166,15 @@ enum MoreChoice: CaseIterable {
         switch self {
         case .createBot: "person.badge.plus"
         case .createGroup: "person.2"
+        case .library: "square.grid.2x2"
         case .console: "gamecontroller"
         case .profiles: "server.rack"
         case .settings: "gear"
         }
     }
 
-    /// The menu's groups, a line between each: making bots and groups, playing, then the Hubs and Settings.
-    static let sections: [[MoreChoice]] = [[.createBot, .createGroup], [.console], [.profiles, .settings]]
+    /// The menu's groups, a line between each: making bots and groups, the Library and playing, then the Hubs and Settings.
+    static let sections: [[MoreChoice]] = [[.createBot, .createGroup], [.library, .console], [.profiles, .settings]]
 
     /// On a phone they are in a short sheet from the bottom; on iPad and the unfolded iPhone Duo, in a menu
     /// from the button, as on the Mac.
@@ -3060,7 +3193,7 @@ struct MoreSheet: View {
         .controlSize(.large)
         .padding(24)
         .centredInSheet()
-        .presentationDetents([.height(356)])
+        .presentationDetents([.height(418)])
         .shortSheetSizing()
         .presentationDragIndicator(.visible)
     }
@@ -3266,6 +3399,38 @@ private struct PinnedAgent: View {
         }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
+    }
+}
+
+/// Something pinned from the Library, among those circles.
+private struct PinnedItem: View {
+    let item: LibraryItem
+
+    var body: some View {
+        VStack(spacing: 6) {
+            LibraryIcon(item: item, size: 76)
+            Text(item.listing.title).font(.caption).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
+    }
+}
+
+/// Something pinned from the Library in the icon view.
+private struct LibraryTile: View {
+    let item: LibraryItem
+
+    var body: some View {
+        VStack(spacing: 4) {
+            LibraryIcon(item: item, size: 60).padding(.top, 4)
+            Text(item.listing.title).font(.footnote.weight(.semibold)).lineLimit(1)
+            Text(item.line).font(.caption2).foregroundStyle(.secondary).lineLimit(2, reservesSpace: true)
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -4001,16 +4166,18 @@ struct ChatView: View {
             .presentationBackground(.clear)
         }
         .fullScreenCover(item: $watching) { attachment in
-            if attachment.liveKind == .noodlet {
-                NoodletPlayer(chats: chats, thread: thread,
-                              choices: chats.shared(in: messages)
-                                  .filter { $0.liveKind == .noodlet },
-                              playing: attachment, requested: watchingAt)
-            } else if let computer = attachment.computerID {
-                ComputerScreen(chats: chats, id: computer, name: attachment.card?.title ?? "Computer",
-                               card: ComputerScreen.Card(thread: thread, attachment: attachment, annotating: annotating(in: thread)))
-            } else {
-                LiveSurfaceScreen(chats: chats, thread: thread, attachment: attachment, annotating: annotating(in: thread))
+            if let item = attachment.live(in: thread) {
+                if item.kind == .noodlet {
+                    let shared = chats.shared(in: messages).filter { $0.liveKind == .noodlet }
+                    NoodletPlayer(chats: chats, choices: shared.compactMap { $0.live(in: thread) }, playing: item, requested: watchingAt) { choice in
+                        guard let card = shared.first(where: { $0.live(in: thread)?.id == choice.id }) else { return choice }
+                        return await chats.sharedAttachment(card, in: thread).live(in: thread) ?? choice
+                    }
+                } else if let computer = attachment.computerID {
+                    ComputerScreen(chats: chats, id: computer, name: attachment.card?.title ?? "Computer", card: item, annotating: annotating(in: thread))
+                } else {
+                    LiveSurfaceScreen(chats: chats, item: item, annotating: annotating(in: thread))
+                }
             }
         }
         return withComments(presenting, in: thread)

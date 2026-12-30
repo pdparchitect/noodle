@@ -13,6 +13,8 @@ public struct LibraryListing: Identifiable, Hashable, Sendable {
     public var detail: String?
     /// A noodlet's category, as its manifest names it.
     public var category: String?
+    /// A noodlet played as a game: in that category, or with keys of its own.
+    public var isGame: Bool
     /// The key of the Hub that keeps it; nil for this device's own.
     public var hub: String?
     /// The bots that made it or that it is assigned to, as this device knows them.
@@ -22,13 +24,14 @@ public struct LibraryListing: Identifiable, Hashable, Sendable {
     /// How the spaces it is pinned in name it.
     public var pin: CustomSpace.Member { CustomSpace.Member(hub: hub, id: id) }
 
-    public init(id: UUID, kind: Kind, title: String, detail: String? = nil, category: String? = nil, hub: String? = nil,
+    public init(id: UUID, kind: Kind, title: String, detail: String? = nil, category: String? = nil, isGame: Bool = false, hub: String? = nil,
                 bots: Set<UUID> = [], openedAt: Date? = nil) {
         self.id = id
         self.kind = kind
         self.title = title
         self.detail = detail
         self.category = category
+        self.isGame = isGame
         self.hub = hub
         self.bots = bots
         self.openedAt = openedAt
@@ -66,6 +69,13 @@ public enum LibrarySection: Hashable, Sendable {
             + (categories + [other]).map { (.category($0), titled(grouped[$0] ?? [])) }
             + [(.computers, titled(items.filter { $0.kind == .computer })), (.browsers, titled(items.filter { $0.kind == .browser }))]
         return shelves.filter { !$0.1.isEmpty }.map { (section: $0.0, items: $0.1) }
+    }
+
+    /// What a search finds by name, each kind that has any under its title.
+    public static func found(_ search: ConversationSearch, in items: [LibraryListing]) -> [(title: String, items: [LibraryListing])] {
+        let named = items.filter { search.matches($0.title) }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        let kinds: [(String, LibraryListing.Kind)] = [("Noodlets", .noodlet), ("Computers", .computer), ("Browsers", .browser)]
+        return kinds.map { title, kind in (title: title, items: named.filter { $0.kind == kind }) }.filter { !$0.items.isEmpty }
     }
 }
 

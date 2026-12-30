@@ -22,14 +22,19 @@ extension HubChats {
 
     func loadComputers() async throws {
         guard case .computers(let listed) = try await pairing.request(.computers) else { throw LinkError("The Hub sent an unexpected answer.") }
-        if computers != listed { computers = listed }
+        let kept = pairing.keptPictures(listed)
+        if computers != kept { computers = kept; saveCache() }
         keptComputers.listed(listed.map(\.id))
+        // Their icons come after them, each fetched once.
+        Task { await pairing.fetchPictures(listed); if computers.map(\.id) == listed.map(\.id) { computers = pairing.keptPictures(computers) } }
     }
 
     func loadBrowsers() async throws {
         guard case .browsers(let listed) = try await pairing.request(.browsers) else { throw LinkError("The Hub sent an unexpected answer.") }
-        if browsers != listed { browsers = listed }
+        let kept = pairing.keptPictures(listed)
+        if browsers != kept { browsers = kept; saveCache() }
         keptBrowsers.listed(listed.map(\.id))
+        Task { await pairing.fetchPictures(listed); if browsers.map(\.id) == listed.map(\.id) { browsers = pairing.keptPictures(browsers) } }
     }
 
     /// What was shared in a conversation and can still be opened, newest first: a computer or browser leaves when it is
@@ -951,18 +956,35 @@ struct LiveStill {
     }
 }
 
-/// A link a bot shared to a browser tab, computer or noodlet, shown live and usable from the phone; or one of the
-/// person's computers, with no conversation around it.
+/// A browser tab, computer or noodlet to open: from a card a bot shared, or as the person's own.
+struct LiveItem: Identifiable, Equatable {
+    let source: LinkSource
+    let kind: LinkAttachment.LiveKind
+    var title: String
+    var symbol: String
+    var image: Data?
+
+    var id: LinkSource { source }
+}
+
+extension LinkAttachment {
+    /// What its card opens; nil for what is not live.
+    func live(in conversation: some HubConversation) -> LiveItem? {
+        liveKind.map {
+            LiveItem(source: .card(conversationID: conversation.conversationID, attachmentID: id), kind: $0,
+                     title: liveTitle, symbol: liveSymbol, image: card?.image)
+        }
+    }
+}
+
+/// A browser tab, computer or noodlet, shown live and usable from the phone.
 struct LiveSurfaceScreen: View {
     let chats: HubChats
-    let thread: HubThread?
-    let attachment: LinkAttachment?
+    let item: LiveItem
     /// How a comment on what shows is kept. Nil offers no Mark Up.
     var annotating: Annotating?
     /// For a noodlet this phone can run itself, switches to running it here.
     var runHere: (() -> Void)?
-    /// The computer to show when there is no card.
-    var computer: LinkComputer?
     /// In place of the title, the switch to the computer's other parts.
     var partSwitch: ComputerPartSwitch?
     @Environment(\.dismiss) private var dismiss
@@ -1028,7 +1050,7 @@ struct LiveSurfaceScreen: View {
             }
             Button("Keyboard", systemImage: "keyboard") { feed.toggleKeyboard() }
         }
-        if attachment?.liveKind == .browser, chats.signsInToBrowsers, showing {
+        if item.kind == .browser, chats.signsInToBrowsers, showing {
             Button("Sign In…", systemImage: "key", action: findSignIn).disabled(findingSignIn)
         }
         if let runHere { Button("Run on \(UIDevice.current.model)", systemImage: ThisDevice.symbol(), action: runHere) }
@@ -1036,11 +1058,11 @@ struct LiveSurfaceScreen: View {
 
     /// As in a file's preview: it freezes what shows to drag a box on, and its menu comments on the whole.
     @ViewBuilder private var markUp: some View {
-        if annotating != nil, let attachment, showing, !onTV {
+        if annotating != nil, case .card(_, let card) = item.source, showing, !onTV {
             MarkUpMenu(isOn: still != nil) {
                 still = nil
                 commented = false
-                commenting = AnnotationRequest(sourceAttachmentID: attachment.id, sourceFilename: title)
+                commenting = AnnotationRequest(sourceAttachmentID: card, sourceFilename: item.title)
             } toggle: {
                 toggleMarkUp()
             }
@@ -1052,14 +1074,6 @@ struct LiveSurfaceScreen: View {
     @ViewBuilder private var buttons: some View {
         if still == nil { inputButtons }
         markUp
-    }
-
-    private var title: String { attachment?.card?.title ?? computer?.name ?? "Live" }
-
-    /// How the Hub knows what is shown.
-    private var source: LinkSource? {
-        if let attachment, let thread { return .card(conversationID: thread.conversationID, attachmentID: attachment.id) }
-        return computer.map { .own(.computer($0.id)) }
     }
 
     private func toggleMarkUp() {
@@ -1081,9 +1095,9 @@ struct LiveSurfaceScreen: View {
     /// The bot gets the whole surface with the box on it, also when only a part showed.
     private func comment(on region: LinkAnnotation.Region, of still: LiveStill) {
         let region = AnnotationNotes.region(region, onPart: still.part)
-        guard let attachment else { return }
+        guard case .card(_, let card) = item.source else { return }
         commented = false
-        commenting = AnnotationRequest(sourceAttachmentID: attachment.id, sourceFilename: title, region: region,
+        commenting = AnnotationRequest(sourceAttachmentID: card, sourceFilename: item.title, region: region,
                                        markedPNG: AnnotationNotes.markedPNG(still.whole, region: region))
     }
 
@@ -1125,7 +1139,7 @@ struct LiveSurfaceScreen: View {
                     .buttonStyle(.glass).padding(.horizontal, 12)
                 }
             }
-            .navigationTitle(title)
+            .navigationTitle(item.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(fullScreen ? .hidden : .visible, for: .navigationBar)
             .statusBarHidden(fullScreen)
@@ -1143,8 +1157,8 @@ struct LiveSurfaceScreen: View {
         }
         .tvConnectionAlert(isPresented: $connectingTV)
         .sheet(isPresented: Binding(get: { signInForm != nil }, set: { if !$0 { signInForm = nil } })) {
-            if let form = signInForm, let source {
-                BrowserSignInSheet(form: form) { try await chats.pairing.fillSignIn($0, form: form, for: source) }
+            if let form = signInForm {
+                BrowserSignInSheet(form: form) { try await chats.pairing.fillSignIn($0, form: form, for: item.source) }
             }
         }
         .alert("Can't Sign In", isPresented: Binding(get: { signInProblem != nil }, set: { if !$0 { signInProblem = nil } })) {
@@ -1178,11 +1192,10 @@ struct LiveSurfaceScreen: View {
 
     /// Asks the Hub, once, for the sign-in fields of the page shown.
     private func findSignIn() {
-        guard let source else { return }
         findingSignIn = true
         Task {
             defer { findingSignIn = false }
-            do { signInForm = try await chats.pairing.signInForm(source) }
+            do { signInForm = try await chats.pairing.signInForm(item.source) }
             catch { signInProblem = error.localizedDescription }
         }
     }
@@ -1190,12 +1203,11 @@ struct LiveSurfaceScreen: View {
     private func follow() async {
         feed.onFirstPicture = { showing = true }
         do {
-            guard let source else { throw LinkError("The computer is no longer on the Hub.") }
-            let channel = try await chats.pairing.open(source)
+            let channel = try await chats.pairing.open(item.source)
             self.channel = channel
             defer { channel.cancel() }
             // A noodlet with no keys still gets the View button's menu.
-            if attachment?.liveKind == .noodlet {
+            if item.kind == .noodlet {
                 hardware.attach(Gamepad(), onKey: hold)
                 gameMenu.follow(hardware: hardware, menu: { noodletMenu }, close: close)
             }

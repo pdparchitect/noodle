@@ -38,4 +38,12 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(titles(own.id.uuidString, [ada]), ["Ada's"])
         XCTAssertEqual(titles(own.id.uuidString), [])
     }
+
+    func testASearchFindsEachKindByName() {
+        let items = [noodlet("Snake"), noodlet("Notes"), LibraryListing(id: UUID(), kind: .browser, title: "Snake Shop"),
+                     LibraryListing(id: UUID(), kind: .computer, title: "Linux")]
+        let found = LibrarySection.found(ConversationSearch("snake")!, in: items)
+        XCTAssertEqual(found.map(\.title), ["Noodlets", "Browsers"])
+        XCTAssertEqual(found.map { $0.items.map(\.title) }, [["Snake"], ["Snake Shop"]])
+    }
 }

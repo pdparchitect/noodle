@@ -149,7 +149,7 @@ import ProductIdentity
         self.computers = computers
         self.browsers = browsers
         noodlets = bots.flatMap { bots in
-            bots.applets.map { HubNoodlets(applets: $0, access: access, now: now) }
+            bots.applets.map { HubNoodlets(applets: $0, access: access, shared: bots.sharedNoodlets(with:), now: now) }
         }
         self.port = port
         self.listen = listen
@@ -392,7 +392,7 @@ import ProductIdentity
         }
         if let source {
             do {
-                let user = try user(key)
+                let user = try user(key), source = card(for: source, of: user)
                 var (offer, open) = try await live(source, for: user)
                 if case .openComputerTerminal(let terminal) = request {
                     let computers = try hubComputers()
@@ -434,6 +434,13 @@ import ProductIdentity
             response = .failure(error.localizedDescription)
         }
         return .response(LinkProtocol.encode(response))
+    }
+
+    /// A noodlet in the user's Library that a bot shared with them opens through the card it posted, so it closes once the
+    /// bot is no longer shared with them.
+    private func card(for source: LinkSource, of user: HubUser) -> LinkSource {
+        guard case .own(.noodlet(let id)) = source else { return source }
+        return bots?.sharedNoodlets(with: user)[id]?.card ?? source
     }
 
     /// What `source` opens live, once it is known to be the user's. Starting a computer or a noodlet can outlast a request,
@@ -1138,6 +1145,9 @@ import ProductIdentity
             return .noodlet(opened)
         case .ownNoodlet(let id):
             let user = try user(key), noodlets = try hubNoodlets(for: user)
+            if case .card(let conversationID, let attachmentID) = card(for: .own(.noodlet(id)), of: user) {
+                return try await handle(.noodlet(conversationID: conversationID, attachmentID: attachmentID), from: key, waitsWhilePacking: waitsWhilePacking)
+            }
             let bot = try await noodlets.maker(of: id, for: user)
             let opened = try await noodlets.open(id, of: bot, for: user) { noodlets.keeps(noodletOf: bot, for: user) }
             push(.noodletsChanged, to: user.id)

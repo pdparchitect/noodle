@@ -8,6 +8,8 @@ import Observation
 /// The person's own noodlets on a Hub, as this device last heard of them, kept for when the Hub is out of reach.
 @MainActor @Observable public final class HubLibrary {
     public private(set) var noodlets: [LinkKeptNoodlet]
+    /// What each noodlet's manifest says, read once.
+    @ObservationIgnored private var about: [UUID: NoodletAbout] = [:]
     @ObservationIgnored private let pairing: HubPairing
     private var url: URL { pairing.directory.appendingPathComponent("noodlets.json") }
 
@@ -15,6 +17,7 @@ import Observation
         self.pairing = pairing
         noodlets = (try? JSONDecoder().decode([LinkKeptNoodlet].self,
                                               from: Data(contentsOf: pairing.directory.appendingPathComponent("noodlets.json")))) ?? []
+        about = Self.about(noodlets)
     }
 
     /// Asks the Hub for them again. A Hub from before it listed them has none.
@@ -32,6 +35,7 @@ import Observation
 
     private func keep(_ listed: [LinkKeptNoodlet]) {
         guard listed != noodlets else { return }
+        about = Self.about(listed)
         noodlets = listed
         try? JSONEncoder().encode(listed).write(to: url, options: .atomic)
     }
@@ -66,8 +70,9 @@ import Observation
         var items: [LibraryListing] = []
         if status?.offersNoodlets != false {
             items += noodlets.map { noodlet in
-                let about = try? JSONDecoder().decode(NoodletAbout.self, from: noodlet.manifest)
-                return LibraryListing(id: noodlet.id, kind: .noodlet, title: about?.title ?? "Noodlet", category: about?.category, hub: key,
+                let about = about[noodlet.id]
+                return LibraryListing(id: noodlet.id, kind: .noodlet, title: about?.title ?? "Noodlet", category: about?.category,
+                                      isGame: about.map { $0.category == "games" || $0.controls != nil } ?? false, hub: key,
                                       bots: Set([noodlet.botID.flatMap(bots)].compactMap { $0 }), openedAt: noodlet.openedAt)
             }
         }
@@ -87,8 +92,16 @@ import Observation
 
     /// What the Library says of a noodlet, from its manifest.
     private struct NoodletAbout: Decodable {
+        struct Controls: Decodable {}
         var title: String
         var category: String?
+        var controls: Controls?
+    }
+
+    private static func about(_ noodlets: [LinkKeptNoodlet]) -> [UUID: NoodletAbout] {
+        Dictionary(noodlets.compactMap { noodlet in
+            (try? JSONDecoder().decode(NoodletAbout.self, from: noodlet.manifest)).map { (noodlet.id, $0) }
+        }) { first, _ in first }
     }
 }
 

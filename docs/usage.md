@@ -260,6 +260,11 @@ order you want. Pins belong to the space you pin in. Pins in All and in the spac
 follow you through iCloud to your other Macs and your iPhone. Pins in a Hub's space are kept
 on the Hub, for all your devices. Pins in this Mac's space stay on this Mac, and devices that
 use this Mac as a Hub show them in its space.
+On the iPhone, touch and hold a pin and choose **Arrange Pins…**.
+
+The **Library** holds your noodlets, computers and browsers, from this Mac and your Hubs,
+for the space you're in. On the Mac, choose **View → Sidebar → Show Library**; on the
+iPhone, choose **Library** from the **…** menu.
 
 ## Share a bot on this Mac through a Hub
 

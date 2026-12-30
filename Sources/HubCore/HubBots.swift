@@ -2504,6 +2504,25 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         return (link, bot.id)
     }
 
+    /// The noodlets bots shared with the user posted in their conversations with them, by ID.
+    func sharedNoodlets(with user: HubUser) -> [UUID: HubSharedNoodlet] {
+        guard let conversations = try? repository.loadConversations(), conversations.contains(where: { $0.guest?.id == user.id }),
+              let agents = try? repository.loadAgents() else { return [:] }
+        var found: [UUID: HubSharedNoodlet] = [:]
+        for conversation in conversations where conversation.guest?.id == user.id && isReadable(conversation, by: user, among: agents, conversations: conversations) {
+            guard let links = try? attachments(in: conversation.id).filter({ $0.value.companion?.isNoodlet == true }), !links.isEmpty,
+                  let messages = try? repository.loadMessages(conversationID: conversation.id) else { continue }
+            for message in messages {
+                guard case .agent(let bot) = message.author else { continue }
+                for id in message.attachmentIDs ?? [] {
+                    guard case .noodlet(let noodlet)? = links[id]?.companion else { continue }
+                    found[noodlet] = HubSharedNoodlet(bot: bot, card: .card(conversationID: conversation.id, attachmentID: id))
+                }
+            }
+        }
+        return found
+    }
+
     /// The latest picture of what a link points at, by the same rule as opening it: a noodlet's
     /// from Noodle Applet, anything else the one its card carries.
     public func picture(of attachmentID: UUID, in conversationID: UUID, for user: HubUser) async throws -> Data? {

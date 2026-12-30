@@ -249,7 +249,8 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     /// Opens something of this user's own live, as `openSurface` does what a card shows, with no card and as the person
     /// rather than a bot. `hasLibrary` knows it and the requests for the noodlets a card did not bring.
     case openOwn(LinkItem)
-    /// The noodlets this user's bots made, as far as a bot presented them or a person opened them.
+    /// The noodlets this user's bots made, as far as a bot presented them or a person opened them, and those a bot shared
+    /// with them posted to them.
     case noodlets
     /// A piece of the preview video of one of this user's noodlets, from `offset`. Answers with a chunk.
     case noodletClip(id: UUID, offset: Int)
@@ -713,14 +714,14 @@ public enum LinkSource: Hashable, Sendable {
     }
 }
 
-/// A noodlet one of a person's bots made, as their Hub lists it.
+/// A noodlet one of a person's bots made, or a bot shared with them posted to them, as their Hub lists it.
 public struct LinkKeptNoodlet: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     /// Its noodlet.json, which says its title, category and icon.
     public var manifest: Data
     /// The bot that made it; nil on a person's own Mac for one no bot did.
     public var botID: UUID?
-    /// When a person last opened it, on any device.
+    /// When a person last opened it, on any device; nil for one of a bot shared with them.
     public var openedAt: Date?
     /// What changes whenever its preview picture does, which `picture` gives; nil without one.
     public var pictureRevision: String?

@@ -213,8 +213,8 @@ import Testing
         #expect(MoreChoice.inMenu(.split))
         #expect(!MoreChoice.inMenu(.stack))
         #expect(!MoreChoice.inMenu(.stackBesideBar))
-        #expect(MoreChoice.allCases.map(\.title) == ["New Bot", "New Group", "Play", "Hubs", "Settings"])
-        #expect(MoreChoice.allCases.map(\.systemImage) == ["person.badge.plus", "person.2", "gamecontroller", "server.rack", "gear"])
+        #expect(MoreChoice.allCases.map(\.title) == ["New Bot", "New Group", "Library", "Play", "Hubs", "Settings"])
+        #expect(MoreChoice.allCases.map(\.systemImage) == ["person.badge.plus", "person.2", "square.grid.2x2", "gamecontroller", "server.rack", "gear"])
         // The menu's groups hold each action once, in the same order.
         #expect(MoreChoice.sections.flatMap { $0 } == MoreChoice.allCases)
     }
