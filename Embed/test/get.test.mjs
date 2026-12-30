@@ -173,7 +173,7 @@ test('gives a noodlet that plays in the page the window to itself, with Install 
 })
 
 test('shows a phone the picture of a noodlet that plays in the page, and no way to play it', () => {
-  for (const shot of [{ play: async () => { shot.played = true } }, {}, null]) {
+  for (const shot of [{ async play() { this.played = true } }, {}, null]) {
     const added = [], classes = [], theatre = { removed: false, remove() { this.removed = true }, querySelector: (it) => it === '.shot' ? shot : assert.fail(it) }
     const parts = { theatre, summary: {}, more: { addEventListener() {} }, send: { addEventListener() {} } }
     const document = {
