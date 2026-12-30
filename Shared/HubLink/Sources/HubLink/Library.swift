@@ -71,6 +71,24 @@ public enum LibrarySection: Hashable, Sendable {
         return shelves.filter { !$0.1.isEmpty }.map { (section: $0.0, items: $0.1) }
     }
 
+    /// What is in a row, in a line: the names, those opened last first.
+    public static func names(of items: [LibraryListing], limit: Int = 6) -> String {
+        items.enumerated().sorted { one, other in
+            let (first, second) = (one.element.openedAt ?? .distantPast, other.element.openedAt ?? .distantPast)
+            return first == second ? one.offset < other.offset : first > second
+        }.prefix(limit).map(\.element.title).joined(separator: ", ")
+    }
+
+    /// How many the row holds, as "59 noodlets".
+    public func counted(_ count: Int) -> String {
+        let noun = switch self {
+        case .recent, .category: "noodlet"
+        case .computers: "computer"
+        case .browsers: "browser"
+        }
+        return "\(count) \(noun)\(count == 1 ? "" : "s")"
+    }
+
     /// What a search finds by name, each kind that has any under its title; `noodlets` is what the app calls those.
     public static func found(_ search: ConversationSearch, in items: [LibraryListing], noodlets: String = "Noodlets") -> [(title: String, items: [LibraryListing])] {
         let named = items.filter { search.matches($0.title) }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }

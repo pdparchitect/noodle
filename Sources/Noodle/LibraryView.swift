@@ -27,56 +27,55 @@ extension LibrarySection {
     }
 }
 
-/// The Library at the foot of the sidebar when View › Sidebar › Show Library is on: one line for each category of
-/// noodlets, then computers and browsers, each opening its page in the main window.
+/// The Library at the foot of the sidebar when View › Sidebar › Show Library is on: each category of noodlets, then
+/// computers and browsers, drawn like the bots and groups above and opening its page in the main window.
 struct SidebarLibrary: View {
     static let key = "sidebarShowsLibrary"
     @Environment(NoodleStore.self) private var store
-    /// In a list, a section; in the icon grid, the same lines under a title.
+    /// In a list, a section of rows; in the icon grid, pictures under a title.
     let inList: Bool
 
     var body: some View {
         let shelves = LibrarySection.shelves(in: store)
         if !shelves.isEmpty {
-            if inList {
-                Section("Library") {
-                    ForEach(shelves, id: \.section) { shelf in
-                        row(shelf.section, count: shelf.items.count).tag(SidebarSelection.library(shelf.section))
-                    }
-                }
-            } else {
-                SidebarGridHeading(title: "Library")
-                VStack(spacing: 0) {
-                    ForEach(shelves, id: \.section) { shelf in
-                        let selected = store.libraryShown == shelf.section
-                        Button { store.showLibrary(shelf.section) } label: {
-                            row(shelf.section, count: shelf.items.count)
-                                .padding(.horizontal, 6)
-                                .background(Color.accentColor.opacity(selected ? 0.18 : 0), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                .contentShape(Rectangle())
+            SidebarSection(title: "Library", icons: !inList) {
+                ForEach(shelves, id: \.section) { shelf in
+                    let section = shelf.section, count = shelf.items.count
+                    if inList {
+                        SidebarItemRow(title: section.title, detail: LibrarySection.names(of: shelf.items), timestamp: "\(count)") {
+                            LibrarySectionIcon(section: section, size: $0)
+                        }
+                        .sidebarItemInsets()
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(section.title)
+                        .accessibilityValue(section.counted(count))
+                        .tag(SidebarSelection.library(section))
+                    } else {
+                        let selected = store.libraryShown == section
+                        Button { store.showLibrary(section) } label: {
+                            SidebarItemTile(title: section.title, detail: section.counted(count), selected: selected) {
+                                LibrarySectionIcon(section: section, size: $0)
+                            }
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
-                .padding(.vertical, 2)
             }
         }
     }
+}
 
-    private func row(_ section: LibrarySection, count: Int) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: section.symbol).font(.system(size: 13)).foregroundStyle(.secondary).frame(width: 20)
-                .accessibilityHidden(true)
-            Text(section.title).font(.system(size: 13)).lineLimit(1)
-            Spacer(minLength: 4)
-            Text("\(count)").font(.system(size: 11.5)).monospacedDigit().foregroundStyle(.secondary)
-        }
-        // A list adds its own space around each row.
-        .frame(height: inList ? 18 : 24)
-        .listRowInsets(EdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 10))
-        .listRowSeparator(.hidden)
-        .accessibilityElement(children: .combine)
+/// A row's symbol, grey on a quiet circle the size of the pictures bots and groups have.
+struct LibrarySectionIcon: View {
+    let section: LibrarySection
+    let size: CGFloat
+
+    var body: some View {
+        Image(systemName: section.symbol).font(.system(size: size * 0.4)).foregroundStyle(Color.primary.opacity(0.72))
+            .frame(width: size, height: size)
+            .background(Color.primary.opacity(0.09), in: Circle())
+            .accessibilityHidden(true)
     }
 }
 
