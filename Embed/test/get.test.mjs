@@ -163,6 +163,15 @@ test('offers to play a noodlet that says it runs on the web, and only that', asy
   assert.ok((await get('/github/a/b', web())).headers.get('content-security-policy').includes("frame-src 'self'"))
 })
 
+test('gives a noodlet that plays in the page the window to itself, with Install at hand', async () => {
+  const { body } = await get('/github/a/b', web({}, { 'a/b/HEAD/preview.png': 'png' }))
+  const theatre = body.slice(body.indexOf('<section id="theatre"'), body.indexOf('</section>'))
+  assert.ok(body.indexOf('</main>') < body.indexOf('<section id="theatre"') && theatre.includes('class="button play"') && theatre.includes('href="noodlet://install?repo=a/b"'))
+  assert.equal(body.match(/class="shot"/g).length, 1)
+  assert.ok(!/ style=| on[a-z]+=/.test(body), 'nothing inline the policy would stop')
+  assert.ok(!(await get('/github/a/b', { 'a/b/HEAD/noodlet.json': manifest() })).body.includes('<section'))
+})
+
 test('lets a noodlet that plays in the page read game controllers', () => {
   // Without the stars WebKit throws from getGamepads() in the sandboxed frame, and a game that asks each frame stays black.
   assert.ok(Get.SCRIPT.includes("frame.allow = 'autoplay *; gamepad *'"))

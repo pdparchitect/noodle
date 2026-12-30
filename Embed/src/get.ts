@@ -50,21 +50,40 @@ export const SCRIPT = `(() => {
   fit();
   addEventListener('resize', fit);
   more.addEventListener('click', () => { summary.className += ' whole'; fit(); });
-  const play = document.querySelector('.play');
-  if (play) play.addEventListener('click', () => {
-    const frame = document.createElement('iframe'), { width, height } = play.dataset;
-    frame.className = 'live';
-    frame.title = document.title;
-    frame.sandbox = 'allow-scripts allow-pointer-lock';
-    // The sandbox leaves the frame without an origin of its own, so WebKit grants these only when any origin may have them.
-    frame.allow = 'autoplay *; gamepad *';
-    frame.style.maxWidth = width + 'px';
-    frame.style.aspectRatio = width + ' / ' + height;
-    // Its keys are its own from the start.
-    frame.addEventListener('load', () => frame.focus());
-    frame.src = play.dataset.play;
-    play.parentElement.replaceWith(frame);
-  });
+  const theatre = at('theatre');
+  if (theatre) {
+    const main = document.querySelector('main'), glow = at('glow'), screen = at('screen'), full = at('full'), play = theatre.querySelector('.play');
+    const { width, height } = play.dataset;
+    const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+    screen.style.setProperty('--shape', width / height);
+    // At the top of the page it is as wide as the rest; scrolled to, it has the window to itself.
+    const grow = () => {
+      const near = Math.min(1, Math.max(0, scrollY / theatre.offsetTop)), column = main.clientWidth - 56;
+      const small = Math.min(1, column / screen.offsetWidth), scale = small + (1 - small) * near;
+      screen.style.transform = 'translateY(' + (16 - screen.offsetTop) * (1 - near) + 'px) scale(' + scale + ')';
+      glow.style.opacity = near * near;
+      main.style.opacity = 1 - Math.min(1, near * 1.5);
+      theatre.classList.toggle('near', near > 0.8);
+    };
+    grow();
+    addEventListener('scroll', grow, { passive: true });
+    new ResizeObserver(grow).observe(main);
+    new ResizeObserver(grow).observe(screen);
+    play.addEventListener('click', () => {
+      const frame = document.createElement('iframe');
+      frame.title = document.title;
+      frame.sandbox = 'allow-scripts allow-pointer-lock';
+      // The sandbox leaves the frame without an origin of its own, so WebKit grants these only when any origin may have them.
+      frame.allow = 'autoplay *; gamepad *';
+      // Its keys are its own from the start.
+      frame.addEventListener('load', () => frame.focus({ preventScroll: true }));
+      frame.src = play.dataset.play;
+      screen.replaceChildren(frame);
+      full.hidden = !document.fullscreenEnabled;
+      theatre.scrollIntoView({ behavior });
+    });
+    full.addEventListener('click', () => { screen.requestFullscreen().then(() => screen.firstChild.focus(), () => {}); });
+  }
   if (navigator.share && matchMedia('(pointer: coarse)').matches) {
     document.documentElement.classList.add('phone');
     at('send').addEventListener('click', () => {
@@ -124,11 +143,25 @@ h1{margin:0;font-size:clamp(34px,5vw,50px);line-height:1.06;font-weight:700;lett
 .ask::after{content:attr(aria-label);position:absolute;z-index:2;left:50%;top:calc(100% + 9px);padding:5px 10px;border-radius:8px;background:var(--ink);color:var(--bg);font-size:13px;font-weight:500;white-space:nowrap;pointer-events:none;opacity:0;transform:translate(-50%,-4px);transition:opacity .12s,transform .12s}
 .ask:hover,.ask:focus-visible{color:var(--blue)}
 .ask:hover::after,.ask:focus::after{opacity:1;transform:translate(-50%,0)}
-.stage{position:relative;margin-top:34px}
-.stage .shot{margin-top:0}
-.bare{height:320px;border-radius:14px;background:var(--soft)}
 .play{position:absolute;inset:0;width:fit-content;height:fit-content;margin:auto;padding:17px 40px;font-size:21px;box-shadow:0 14px 40px -8px #000a}
-.live{display:block;width:100%;max-height:85vh;margin:34px auto 0;border:0;border-radius:14px;background:#fff;color-scheme:light;box-shadow:0 0 0 1px var(--line),0 50px 90px -30px var(--shade)}
+main:has(+#theatre){padding-bottom:18px}
+#theatre{position:relative;display:flex;align-items:center;justify-content:center;height:100vh;height:100svh;padding:96px 16px;overflow:clip}
+#screen{position:relative;flex:none;--wide:round(down,min(100vw - 32px,(100vh - 192px)*var(--shape,1.4)),2px);width:var(--wide);height:round(down,var(--wide)/var(--shape,1.4),2px);border-radius:16px;overflow:hidden;background:#000;transform-origin:top;box-shadow:0 0 0 1px #ffffff1a,0 40px 120px -20px #000c}
+#screen .shot{height:100%;margin:0;border-radius:0;object-fit:contain;box-shadow:none}
+#screen iframe{display:block;width:100%;height:100%;border:0;background:#fff;color-scheme:light}
+#screen:fullscreen{width:100%;height:100%;border-radius:0;transform:none!important}
+#glow{position:fixed;z-index:-1;inset:0;overflow:hidden;background:#08090b;opacity:0;pointer-events:none}
+#glow img{position:absolute;inset:-10%;width:120%;height:120%;object-fit:cover;filter:blur(70px) saturate(1.5) brightness(.5)}
+#pill{position:absolute;bottom:23px;left:50%;display:flex;align-items:center;gap:10px;max-width:calc(100vw - 32px);padding:8px;border-radius:99px;background:#1a1b1f;color:#f5f5f7;box-shadow:0 0 0 1px #ffffff1f,0 14px 40px #0009;transform:translate(-50%,24px);opacity:0;visibility:hidden;transition:opacity .3s,transform .45s cubic-bezier(.2,1.1,.3,1),visibility .3s}
+.near #pill{transform:translate(-50%,0);opacity:1;visibility:visible}
+#pill .icon{width:34px;height:34px;margin-left:4px;box-shadow:none}
+#pill b{min-width:0;margin-right:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:600}
+#pill .install{flex:none;padding:8px 17px;font-size:14px}
+.round{flex:none;display:grid;place-items:center;width:34px;height:34px;padding:0;border:0;border-radius:50%;background:#ffffff1c;color:#ddd;cursor:pointer}
+.round:hover{background:#ffffff30;color:#fff}.round:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.round svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+[hidden]{display:none!important}
+.phone #pill .install{display:none}
 .shot{display:block;width:100%;margin-top:34px;border-radius:14px;box-shadow:0 0 0 1px var(--line),0 50px 90px -30px var(--shade),0 18px 40px -20px var(--shade)}
 .sorry{text-align:center}.sorry .summary{margin-inline:auto}
 dialog{width:min(440px,calc(100vw - 32px));padding:34px 30px 26px;border:0;border-radius:26px;background:var(--card);color:var(--ink);text-align:center;box-shadow:0 0 0 1px var(--line),0 50px 120px -20px #000b}
@@ -343,7 +376,7 @@ async function part(request: Request, url: string, name: string, own: string, or
   })
 }
 
-function document(title: string, head: string, body: string): string {
+function document(title: string, head: string, body: string, below = ''): string {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -359,7 +392,7 @@ ${head}<style>${STYLE}</style>
 <main>
 ${body}
 </main>
-</body>
+${below}</body>
 </html>
 `
 }
@@ -411,6 +444,12 @@ function page(noodlet: Noodlet, about: Manifest, icon: string | undefined, previ
   const install = (label: string) => `<a class="button install" href="${escape(`noodlet://install?${query}`)}">${label}</a>`
   const shot = clip ? film(clip, preview, 'shot') : preview ? `<img class="shot" src="${escape(preview)}" alt="">` : ''
   const play = (web: Web) => `<button class="button play" type="button" data-play="${escape(`/play/github/${path(owner, repo, folder)}/-/${path(web.entry)}`)}" data-width="${web.width}" data-height="${web.height}">${about.category === 'Games' ? 'Play' : 'Try It'}</button>`
+  // Where it plays, the last thing on the page and as tall as the window.
+  const theatre = (web: Web) => `<section id="theatre" aria-label="${title}"><div id="glow">${preview ?? icon ? `<img src="${escape((preview ?? icon)!)}" alt="">` : ''}</div>
+<div id="screen">${shot}${play(web)}</div>
+<div id="pill">${picked}<b>${title}</b>${install('Install')}<button class="round" id="full" type="button" aria-label="Full Screen" title="Full Screen" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5l-4.5 4.5M6.5 13.5h-4v-4M2.5 13.5l4.5-4.5"/></svg></button></div>
+</section>
+`
   const fact = (name: string, value: string) => `<div><small>${name}</small><b>${value}</b></div>`
   // Named when pointed at, or reached with the keyboard.
   const ask = (permission: string) => `<span class="ask" role="img" tabindex="0" aria-label="${PERMISSIONS[permission]!.name}"><svg viewBox="0 0 24 24" aria-hidden="true">${PERMISSIONS[permission]!.icon}</svg></span>`
@@ -429,7 +468,7 @@ function page(noodlet: Noodlet, about: Manifest, icon: string | undefined, previ
 <div class="actions on-phone"><button class="button" id="send" type="button">Send Link to My Mac</button><span class="note">Noodlets from GitHub install on a Mac.</span></div>
 </div></div>
 <div class="facts">${fact('Made by', `<a href="${escape(source)}" rel="nofollow">${owner}</a>`)}${about.category ? fact('Category', about.category) : ''}${fact('Will ask for', about.permissions.map(ask).join('') || 'Nothing')}</div>
-${about.web ? `<div class="stage${shot ? '' : ' bare'}">${shot}${play(about.web)}</div>\n` : shot && `${shot}\n`}<dialog id="popup" aria-labelledby="needs">
+${about.web ? '' : shot}`, `${about.web ? theatre(about.web) : ''}<dialog id="popup" aria-labelledby="needs">
 <button id="close" type="button" aria-label="Close">×</button>
 <div class="pair"><svg class="applet" viewBox="0 0 88 88" aria-hidden="true"><rect width="88" height="88" fill="#08f"/><svg x="13" y="13" width="62" height="62" viewBox="204 193 846 846"><path fill="#fdfbd6" fill-rule="evenodd" d="${SYMBOL}"/></svg></svg>${picked}</div>
 <h2 id="needs">${title} needs Noodle Applet</h2>
@@ -442,7 +481,8 @@ ${about.web ? `<div class="stage${shot ? '' : ' bare'}">${shot}${play(about.web)
 <p class="note" id="retry" hidden>Nothing opened. Check that Noodle Applet is in Applications and open it once, then try again.</p>
 <p class="note">Free. Needs a Mac with Apple silicon and macOS 15 or later.</p>
 </dialog>
-<script>${SCRIPT}</script>`)
+<script>${SCRIPT}</script>
+`)
 }
 
 const SYMBOL = 'M337.40,277.40 C350.12,276.24 363.21,277.00 376.00,277.00 C398.33,277.00 420.67,277.00 443.00,277.00 C511.00,277.00 579.00,277.00 647.00,277.00 C707.33,277.00 767.67,277.00 828.00,277.00 C860.95,277.00 895.20,274.42 927.90,278.10 C965.52,282.34 1001.73,310.64 1016.99,345.01 C1023.45,359.55 1026.90,375.23 1027.99,391.01 C1029.99,420.03 1028.00,449.91 1028.00,479.00 C1028.00,537.67 1028.00,596.33 1028.00,655.00 C1028.00,698.67 1028.00,742.33 1028.00,786.00 C1028.00,810.72 1029.81,836.28 1026.78,860.78 C1020.07,914.85 971.08,957.00 917.00,957.00 C745.67,957.01 574.33,957.00 403.00,957.00 C385.67,957.00 368.33,957.00 351.00,957.00 C339.40,957.00 327.67,957.66 316.22,955.78 C264.06,947.21 229.49,899.38 226.01,848.99 C225.28,838.44 226.00,827.58 226.00,817.00 C226.00,795.33 226.00,773.67 226.00,752.00 C226.00,687.33 226.00,622.67 226.00,558.00 C226.00,519.33 226.00,480.67 226.00,442.00 C226.00,419.32 224.01,395.55 228.22,373.22 C238.23,320.12 284.68,282.19 337.40,277.40 Z M290.40,850.60 C294.72,878.52 318.54,898.46 346.10,900.90 C362.15,902.31 378.89,901.00 395.00,901.00 C427.00,901.00 459.00,901.00 491.00,901.00 C588.33,901.00 685.67,901.00 783.00,901.00 C817.00,901.00 851.00,901.00 885.00,901.00 C904.63,901.00 925.84,902.32 942.18,889.18 C952.90,880.55 961.90,867.68 963.78,853.78 C964.94,845.11 964.00,835.75 964.00,827.00 C964.00,813.67 964.00,800.33 964.00,787.00 C964.00,712.67 964.00,638.33 964.00,564.00 C964.00,541.67 964.00,519.33 964.00,497.00 C964.00,490.33 964.00,483.67 964.00,477.00 C964.00,474.45 964.77,470.46 963.95,468.05 C963.71,467.35 963.44,466.48 963.22,465.78 C957.19,463.85 949.40,465.00 943.00,465.00 C930.00,465.00 917.00,465.00 904.00,465.00 C860.00,465.00 816.00,465.00 772.00,465.00 C661.67,465.00 551.33,465.00 441.00,465.00 C407.33,465.00 373.67,465.00 340.00,465.00 C330.00,465.00 320.00,465.00 310.00,465.00 C303.28,465.00 296.41,464.59 290.38,466.38 C290.39,552.84 290.00,639.47 290.00,726.00 C290.00,753.33 290.00,780.67 290.00,808.00 C290.00,821.82 288.29,836.95 290.40,850.60 Z M290.78,434.22 C514.40,434.67 738.80,434.92 962.62,434.62 C964.71,429.06 964.00,422.28 964.00,416.00 C964.00,405.89 964.91,395.27 963.78,385.22 C961.55,365.50 946.66,348.66 928.99,341.01 C913.94,334.49 896.03,337.00 880.00,337.00 C849.33,337.00 818.67,337.00 788.00,337.00 C679.00,337.00 570.00,337.00 461.00,337.00 C430.33,337.00 399.67,337.00 369.00,337.00 C349.14,337.00 329.06,335.56 312.40,348.40 C284.99,369.53 290.27,404.01 290.78,434.22 Z M606.40,504.40 C613.14,503.79 619.37,504.39 626.04,504.96 C638.07,505.99 649.87,507.02 661.60,510.40 C699.79,521.39 733.15,545.39 752.97,580.03 C766.98,604.50 772.63,632.36 774.96,660.04 C775.73,669.22 775.00,678.78 775.00,688.00 C775.00,707.00 775.00,726.00 775.00,745.00 C775.00,756.40 772.29,771.93 780.83,781.17 C796.56,798.19 818.65,784.84 837.10,783.10 C867.57,780.23 884.22,817.14 862.69,838.69 C848.17,853.23 824.48,857.16 805.04,859.04 C787.73,860.71 770.15,860.09 753.43,854.57 C724.29,844.97 705.47,818.23 700.22,788.78 C697.48,773.37 698.00,757.64 698.00,742.00 C698.00,721.67 698.00,701.33 698.00,681.00 C698.00,671.53 698.82,661.63 697.78,652.22 C694.51,622.79 676.27,597.12 650.00,584.00 C640.83,579.42 631.32,577.13 621.22,575.78 C607.98,573.99 594.24,575.56 581.40,579.40 C551.37,588.37 528.62,612.94 521.22,643.22 C516.64,661.95 519.00,682.82 519.00,702.00 C519.00,726.33 519.00,750.67 519.00,775.00 C519.00,797.88 524.57,828.78 506.57,846.57 C486.03,866.87 449.69,856.13 442.41,828.59 C439.59,817.93 441.00,805.95 441.00,795.00 C441.00,775.00 441.00,755.00 441.00,735.00 C441.00,717.33 441.00,699.67 441.00,682.00 C441.00,665.87 440.77,650.03 444.21,634.21 C451.08,602.64 467.21,570.41 492.28,549.28 C510.63,533.81 530.66,522.53 553.13,514.13 C570.20,507.75 588.52,506.02 606.40,504.40 Z M355.41,361.41 C369.74,358.53 383.73,366.37 387.19,380.81 C390.21,393.46 381.25,409.56 367.77,411.77 C354.23,414.00 339.33,407.11 336.41,392.59 C333.76,379.37 341.47,364.22 355.41,361.41 Z M440.41,361.41 C454.56,358.57 468.54,367.39 471.39,381.61 C473.47,392.03 468.38,403.78 458.97,408.97 C447.05,415.56 431.79,412.43 424.41,400.59 C415.37,386.10 422.98,364.92 440.41,361.41 Z'
