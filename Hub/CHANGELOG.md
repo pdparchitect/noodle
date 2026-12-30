@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.78.0] - 2026-12-30
+
 ### Added
 
 - People can pin their noodlets, computers and browsers beside their bots and groups in the Hub’s space, and put their pins in the order they want. Both are the same on all their devices.
