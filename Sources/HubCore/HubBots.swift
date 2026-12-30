@@ -2678,6 +2678,11 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     public func share(_ draft: LinkShareDraft, for user: HubUser) throws {
         try checkDecides(draft.botID, user)
         defer { shareUploads = shareUploads.filter { $0.value.user != user.id } }
+        // Sent again because the answer got lost: it is shared already.
+        if draft.answering == nil, try repository.loadConversations().contains(where: { conversation in
+            try conversation.participantIDs == [draft.botID] && conversation.kind == .direct && conversation.guest == nil &&
+                repository.loadMessages(conversationID: conversation.id).contains { $0.id == draft.messageID && $0.share != nil }
+        }) { return }
         let contents = try draft.items.map { item -> PrivateShareContent in
             if let secret = item.secret { return PrivateShareContent(name: item.name, secret: secret) }
             guard let id = item.upload, let upload = shareUploads[id], upload.user == user.id else { throw LinkError("A file has not reached the Hub yet.") }
