@@ -646,6 +646,28 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(Set(AppletStorage.stores(defaults: defaults).keys), [kept, "busy"])
     }
 
+    /// What a noodlet on a disconnected drive saved waits for it, whenever the library tidies up.
+    @MainActor func testDataOfNoodletsOnADisconnectedDriveStays() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "AppletLibraryTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
+        let path = "/Volumes/\(UUID().uuidString)/Moss.noodlet", key = NoodletPackage.digest(Data(path.utf8)), id = UUID()
+        for key in [key, "gone"] {
+            let folder = root.appendingPathComponent("Data/\(key)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data([1]).write(to: folder.appendingPathComponent("file"))
+        }
+        try JSONSerialization.data(withJSONObject: [["id": id.uuidString, "path": path, "bookmark": ""]])
+            .write(to: root.appendingPathComponent("NoodletLinks.json"))
+        let library = botLibrary(root: root, defaults: defaults)
+
+        for _ in 1...2 { await library.removeOrphanedData { [] } }
+
+        XCTAssertEqual(Array(AppletStorage.sizes(root: root).keys), [key])
+        XCTAssertTrue(library.knows(id), "Nor does its own app go")
+    }
+
     /// What a bot's test runs saved goes at launch, unless a person has opened the noodlet; nothing else does.
     @MainActor func testLaunchRemovesTestDataOfNoodletsNobodyOpened() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

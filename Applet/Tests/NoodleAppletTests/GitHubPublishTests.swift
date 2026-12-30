@@ -139,6 +139,29 @@ import XCTest
         XCTAssertEqual(again.changes.map { "\($0.file) \($0.kind.rawValue)" }, ["art/moss.svg Removed"])
     }
 
+    /// What people add on GitHub stays, but a file of the noodlet's own that it ignores goes, whatever it is called.
+    func testAnIgnoredFileGoesFromTheRepoWhateverItsName() async throws {
+        try add("CHANGELOG.md", "readme-internal.txt", "notices/draft.txt")
+        _ = try await review()
+        await publish()
+        XCTAssertTrue(Set(github.files.keys).isSuperset(of: ["CHANGELOG.md", "readme-internal.txt", "notices/draft.txt"]), "\(github.files.keys)")
+        github.files["LICENSE"] = Data("Mine".utf8)
+
+        try write("CHANGELOG.md\nreadme-internal.txt\nnotices/\n", ".gitignore")
+        let again = try await review()
+        XCTAssertEqual(again.changes.map { "\($0.file) \($0.kind.rawValue)" }, ["CHANGELOG.md Removed", "notices/draft.txt Removed", "readme-internal.txt Removed"])
+        await publish()
+        XCTAssertTrue(Set(github.files.keys).isDisjoint(with: ["CHANGELOG.md", "readme-internal.txt", "notices/draft.txt"]), "\(github.files.keys)")
+        XCTAssertTrue(Set(github.files.keys).isSuperset(of: ["LICENSE", "README.md"]), "\(github.files.keys)")
+    }
+
+    /// Mac apps often save an accent apart from its letter, and people type them as one: Git on a Mac takes both for the same.
+    func testIgnoresNamesHoweverTheirAccentsAreWritten() throws {
+        try add("re\u{301}sume\u{301}.txt", "caf\u{e9}/menu.txt")
+        try write("r\u{e9}sum\u{e9}.txt\ncafe\u{301}/\n", ".gitignore")
+        XCTAssertEqual(try going(), ["art/moss.svg", "index.html", "noodlet.json"])
+    }
+
     func testIgnoresAsGitDoes() throws {
         try FileManager.default.removeItem(at: package.url.appendingPathComponent("art"))
         let files = ["a.log", "keep.log", "deep/a.log", "deep/er/b.txt", "deep/er/c.md", "dist/x.js", "src/dist/y.js", "#odd", "file1", "filex", "one.TMP"]

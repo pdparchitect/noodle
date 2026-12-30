@@ -71,6 +71,25 @@ final class NoodletRegistryTests: XCTestCase {
         #endif
     }
 
+    /// A disconnected drive takes its packages along, and brings them back: their links wait for it.
+    func testPackagesOnADisconnectedDriveAreAwayNotGone() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("registry.json")
+        let away = UUID(), gone = UUID(), path = "/Volumes/\(UUID().uuidString)/Moss.noodlet"
+        try JSONSerialization.data(withJSONObject: [
+            ["id": away.uuidString, "path": path, "bookmark": ""],
+            ["id": gone.uuidString, "path": root.appendingPathComponent("Gone.noodlet").path, "bookmark": ""],
+        ]).write(to: file)
+        let registry = try NoodletRegistry(file: file)
+        XCTAssertEqual(registry.packages(), [], "Neither can be opened now")
+        XCTAssertEqual(registry.away.map(\.path), [path])
+        XCTAssertTrue(registry.isAway(away))
+        XCTAssertFalse(registry.isAway(gone))
+        XCTAssertEqual(try NoodletRegistry(file: file).away.map(\.path), [path], "Kept until it is back")
+    }
+
     func testLinksAreStrictAndCannotCombineIDWithAnotherTarget() throws {
         let id = UUID(), url = NoodletLink.url(for: UUID())
         XCTAssertEqual(NoodletLink.id(in: NoodletLink.url(for: id)), id)
