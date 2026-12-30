@@ -42,7 +42,7 @@ const PERMISSIONS: Record<string, { name: string, icon: string }> = {
 const CATEGORIES = ['Games', 'Productivity', 'Utilities', 'Developer', 'Data', 'Creativity', 'Media', 'Writing', 'Learning', 'Lifestyle']
 
 // On a phone, which cannot install one, the page offers to send its own link to a Mac instead, and shows the noodlet's
-// picture rather than a way to play it: most are made for a keyboard or a mouse (#788). On a Mac no browser
+// picture rather than a way to play it, unless it says it works by touch: most are made for a keyboard or a mouse. On a Mac no browser
 // says whether Applet is there, but opening it takes the focus from the page: when nothing does, it is probably missing.
 export const SCRIPT = `(() => {
   const at = (id) => document.getElementById(id);
@@ -52,7 +52,7 @@ export const SCRIPT = `(() => {
   addEventListener('resize', fit);
   more.addEventListener('click', () => { summary.className += ' whole'; fit(); });
   const phone = navigator.share && matchMedia('(pointer: coarse)').matches, theatre = at('theatre');
-  if (theatre && phone) {
+  if (theatre && phone && !theatre.classList.contains('touch')) {
     const shot = theatre.querySelector('.shot');
     theatre.remove();
     if (shot) {
@@ -156,7 +156,7 @@ h1{margin:0;font-size:clamp(34px,5vw,50px);line-height:1.06;font-weight:700;lett
 .play{position:absolute;inset:0;width:fit-content;height:fit-content;margin:auto;padding:17px 40px;font-size:21px;box-shadow:0 14px 40px -8px #000a}
 main:has(+#theatre){padding-bottom:18px}
 #theatre{position:relative;display:flex;align-items:center;justify-content:center;height:100vh;height:100svh;padding:96px 16px;overflow:clip}
-#screen{position:relative;flex:none;--wide:round(down,min(100vw - 32px,(100vh - 192px)*var(--shape,1.4)),2px);width:var(--wide);height:round(down,var(--wide)/var(--shape,1.4),2px);border-radius:16px;overflow:hidden;background:#000;transform-origin:top;box-shadow:0 0 0 1px #ffffff1a,0 40px 120px -20px #000c}
+#screen{position:relative;flex:none;--wide:round(down,min(100vw - 32px,(100svh - 192px)*var(--shape,1.4)),2px);width:var(--wide);height:round(down,var(--wide)/var(--shape,1.4),2px);border-radius:16px;overflow:hidden;background:#000;transform-origin:top;box-shadow:0 0 0 1px #ffffff1a,0 40px 120px -20px #000c}
 #screen .shot{height:100%;margin:0;border-radius:0;object-fit:contain;box-shadow:none}
 #screen iframe{display:block;width:100%;height:100%;border:0;background:#fff;color-scheme:light}
 #screen:fullscreen{width:100%;height:100%;border-radius:0;transform:none!important}
@@ -171,6 +171,7 @@ main:has(+#theatre){padding-bottom:18px}
 .round:hover{background:#ffffff30;color:#fff}.round:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
 .round svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 [hidden]{display:none!important}
+.phone #pill .install{display:none}
 .shot{display:block;width:100%;margin-top:34px;border-radius:14px;box-shadow:0 0 0 1px var(--line),0 50px 90px -30px var(--shade),0 18px 40px -20px var(--shade)}
 .sorry{text-align:center}.sorry .summary{margin-inline:auto}
 dialog{width:min(440px,calc(100vw - 32px));padding:34px 30px 26px;border:0;border-radius:26px;background:var(--card);color:var(--ink);text-align:center;box-shadow:0 0 0 1px var(--line),0 50px 120px -20px #000b}
@@ -217,8 +218,8 @@ const X = 'https://x.com https://*.x.com https://twitter.com https://*.twitter.c
 
 type Noodlet = { owner: string, repo: string, folder: string }
 type Manifest = { title: string, summary: string, color: string, category: string | undefined, permissions: string[], web: Web | undefined }
-/** What the page plays, and the size of its window. */
-type Web = { entry: string, width: number, height: number }
+/** What the page plays, the size of its window, and whether it says it works by touch. */
+type Web = { entry: string, width: number, height: number, touch: boolean }
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>
 
 const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
@@ -241,12 +242,12 @@ const isInside = (parts: string[]) => parts.every((part) => part && !part.starts
 
 /** How a noodlet runs on the web, when it says it does and asks for nothing a browser cannot give. */
 function web(manifest: Record<string, unknown>): Web | undefined {
-  const { web, runtime, entry, permissions, window } = manifest
+  const { web, runtime, entry, permissions, window, touch } = manifest
   if (web !== true || runtime !== 'html' || typeof entry !== 'string' || !entry.endsWith('.html') || !isInside(entry.split('/'))) return undefined
   if (permissions != null && !(Array.isArray(permissions) && permissions.length === 0)) return undefined
   const size = (window ?? {}) as Record<string, unknown>
   const length = (value: unknown, usual: number) => typeof value === 'number' ? Math.round(Math.min(Math.max(value, 200), 4096)) : usual
-  return { entry, width: length(size.width, 900), height: length(size.height, 640) }
+  return { entry, width: length(size.width, 900), height: length(size.height, 640), touch: touch === true }
 }
 
 /** Its manifest as GitHub has it now; undefined when there is no noodlet there. Throws when GitHub cannot say. */
@@ -454,7 +455,7 @@ function page(noodlet: Noodlet, about: Manifest, icon: string | undefined, previ
   const shot = clip ? film(clip, preview, 'shot') : preview ? `<img class="shot" src="${escape(preview)}" alt="">` : ''
   const play = (web: Web) => `<button class="button play" type="button" data-play="${escape(`/play/github/${path(owner, repo, folder)}/-/${path(web.entry)}`)}" data-width="${web.width}" data-height="${web.height}">${about.category === 'Games' ? 'Play' : 'Try It'}</button>`
   // Where it plays, the last thing on the page and as tall as the window.
-  const theatre = (web: Web) => `<section id="theatre" aria-label="${title}"><div id="glow">${preview ?? icon ? `<img src="${escape((preview ?? icon)!)}" alt="">` : ''}</div>
+  const theatre = (web: Web) => `<section id="theatre"${web.touch ? ' class="touch"' : ''} aria-label="${title}"><div id="glow">${preview ?? icon ? `<img src="${escape((preview ?? icon)!)}" alt="">` : ''}</div>
 <div id="screen">${shot}${play(web)}</div>
 <div id="pill">${picked}<b>${title}</b>${install('Install')}<button class="round" id="full" type="button" aria-label="Full Screen" title="Full Screen" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5l-4.5 4.5M6.5 13.5h-4v-4M2.5 13.5l4.5-4.5"/></svg></button></div>
 </section>

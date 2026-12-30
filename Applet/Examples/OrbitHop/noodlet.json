@@ -9,6 +9,7 @@
   "category": "games",
   "layout": "adaptive",
   "web": true,
+  "touch": true,
   "display": "fullscreen",
   "orientation": "portrait",
   "backgroundColor": "#0d0b24",

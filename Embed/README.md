@@ -21,7 +21,7 @@ Its picture is the noodlet's `preview.png`, or else `.github/preview.png`, where
 A noodlet with a clip at `.github/preview.mp4`, up to 5 MB and not in Git LFS, plays it there. Its link is
 shared with its picture either way.
 A noodlet whose `noodlet.json` has `"web": true` can be played on the page, in a sandboxed frame. A phone or tablet
-shows its picture instead, as most noodlets are made for a keyboard or a mouse. Its files come
+shows its picture instead, as most noodlets are made for a keyboard or a mouse, unless it also has `"touch": true`. Its files come
 from GitHub through `GET /play/github/OWNER/REPO[/FOLDER]/-/FILE`, which sends anyone who opens it directly to
 the install page.
 To stop showing an owner or a repo, add it to `BLOCKED` in `src/get.ts` and deploy.
