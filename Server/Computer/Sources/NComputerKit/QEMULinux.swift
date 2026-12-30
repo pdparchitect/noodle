@@ -56,7 +56,8 @@ import Glibc
         let base = UbuntuBase.current(in: data)
         try await ensure(base, firmware: firmware, guest: guest, progress: progress)
         progress("Setting up Ubuntu")
-        let machine = UbuntuMachine(folder: folder, id: computer.id, firmware: firmware, cpus: computer.cpuCount, memoryGiB: computer.memoryGiB)
+        var machine = UbuntuMachine(folder: folder, id: computer.id, firmware: firmware, cpus: computer.cpuCount, memoryGiB: computer.memoryGiB)
+        machine.network = computer.networkEnabled
         try FileManager.default.createDirectory(at: machine.run, withIntermediateDirectories: true)
         // The computer's own files skip a copy-on-write file system's copying.
         _ = try? await QEMUWindows.run("chattr", ["+C", folder.path])
@@ -131,7 +132,9 @@ import Glibc
         guard let name, FileManager.default.fileExists(atPath: UbuntuBase(folder: linux.appendingPathComponent(name)).disk.path) else {
             throw ComputerError("The Ubuntu this computer was made from is gone. Delete the computer and make it again.")
         }
-        return UbuntuMachine(folder: folder, id: computer.id, firmware: firmware, cpus: computer.cpuCount, memoryGiB: computer.memoryGiB)
+        var machine = UbuntuMachine(folder: folder, id: computer.id, firmware: firmware, cpus: computer.cpuCount, memoryGiB: computer.memoryGiB)
+        machine.network = computer.networkEnabled
+        return machine
     }
 
     private func launch(_ machine: UbuntuMachine) async throws {

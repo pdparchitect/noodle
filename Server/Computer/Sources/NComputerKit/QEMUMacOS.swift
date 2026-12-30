@@ -154,7 +154,9 @@ import Glibc
         guard let base, let identity = base.identity else {
             throw ComputerError("The macOS this computer was made from is gone. Delete the computer and make it again.")
         }
-        return MacOSMachine(folder: folder, id: computer.id, base: base, identity: identity, cpus: computer.cpuCount, memoryGiB: computer.memoryGiB)
+        var machine = MacOSMachine(folder: folder, id: computer.id, base: base, identity: identity, cpus: computer.cpuCount, memoryGiB: computer.memoryGiB)
+        machine.network = computer.networkEnabled
+        return machine
     }
 
     private func launch(_ machine: MacOSMachine, runtime: MacOSRuntime) async throws {

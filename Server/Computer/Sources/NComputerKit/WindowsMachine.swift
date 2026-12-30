@@ -135,6 +135,8 @@ public struct WindowsMachine: Equatable, Sendable {
     public var memoryGiB: Int
     public var displayMode: WindowsDisplayMode?
     public var architecture: WindowsArchitecture
+    /// Off, the computer has no network card, rather than none named, which would have QEMU add its own.
+    public var network = true
 
     public init(folder: URL, firmware: WindowsFirmware, cpus: Int, memoryGiB: Int, displayMode: WindowsDisplayMode? = nil,
                 architecture: WindowsArchitecture = .current) {
@@ -213,7 +215,7 @@ public struct WindowsMachine: Equatable, Sendable {
             "-device", "virtio-serial-pci,id=serial0",
             "-chardev", "socket,id=agent,path=\(agentSocket.path),server=on,wait=off",
             "-device", "virtserialport,bus=serial0.0,chardev=agent,name=org.noodle.agent",
-            "-nic", "user,model=virtio-net-pci",
+            "-nic", network ? "user,model=virtio-net-pci" : "none",
             "-qmp", "unix:\(monitor.path),server=on,wait=off",
             "-pidfile", processFile.path,
             "-display", "none", "-daemonize",
