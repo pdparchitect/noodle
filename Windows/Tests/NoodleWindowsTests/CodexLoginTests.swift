@@ -16,15 +16,10 @@ struct CodexLoginTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
-    private static func native(_ url: URL) -> String { url.withUnsafeFileSystemRepresentation { String(cString: $0!) } }
-
     /// A stand-in Codex renews the login while it answers, as Codex does once the login is due: the login keeps the
     /// renewal, whose refresh token is now the only one that works. The stand-in is built by .NET's own C# compiler.
     @Test func whatCodexRenewsWhileItIsAskedStaysInTheLogin() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
-        let system = ProcessInfo.processInfo.environment["SystemRoot"] ?? #"C:\Windows"#
-        let compiler = try #require([#"\Microsoft.NET\Framework64\v4.0.30319\csc.exe"#, #"\Microsoft.NET\Framework\v4.0.30319\csc.exe"#]
-            .map { system + $0 }.first { FileManager.default.fileExists(atPath: $0) }, "Windows has .NET's C# compiler")
         let renewed = #"{"tokens":{"access_token":"new","refresh_token":"next","id_token":"i"}}"#
         let source = folder.appendingPathComponent("codex.cs"), program = folder.appendingPathComponent("codex.exe")
         try Data("""
@@ -45,12 +40,7 @@ struct CodexLoginTests {
             return 0;
         } }
         """.utf8).write(to: source)
-        let csc = Process()
-        csc.executableURL = URL(fileURLWithPath: compiler)
-        csc.arguments = ["/nologo", "/out:" + Self.native(program), Self.native(source)]
-        try csc.run()
-        await csc.ended()
-        try #require(csc.terminationStatus == 0)
+        try await compileStandIn(source, to: program)
 
         let profiles = HarnessProfileStore(root: folder.appendingPathComponent("Workspace", isDirectory: true))
         let login = try profiles.defaultProfile(.codex)
