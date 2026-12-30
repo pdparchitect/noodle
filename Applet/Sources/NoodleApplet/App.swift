@@ -162,6 +162,11 @@ private struct AppletMenu: View {
   func applicationDidFinishLaunching(_ notification: Notification) {
     WindowFocusGuard.shared.start()
     OrphanedSheetSweeper.shared.start()
+    // Kept in the Dock by one noodlet alone, Applet shows that noodlet's icon there.
+    CompanionAppVisibility.shared.windowIcon = { [runtime] windows in
+      guard windows.count == 1, let package = runtime.package(showing: windows.first) else { return nil }
+      return NoodletIcon.file(package.manifest, package: package.url).flatMap(NSImage.init(data:))
+    }
     CompanionAppVisibility.shared.start(permitsDock: !AppletLaunchCheck.isVerificationRun)
     let defaultLaunch = notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool == true
     launchLog.notice("Provider launched; default app launch: \(defaultLaunch)")
@@ -247,8 +252,16 @@ private struct AppletMenu: View {
   }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
     launchLog.notice("Received app reopen event")
+    // With only open noodlets keeping Applet in the Dock, its icon stands for them, so a click brings them back.
+    // Opening Applet itself, as from Finder, still shows the library.
+    if CompanionAppVisibility.shared.isInDockForWindows, Self.isFromDock(NSAppleEventManager.shared().currentAppleEvent) { return true }
     reopenLibrary()
     return true
+  }
+
+  private static func isFromDock(_ event: NSAppleEventDescriptor?) -> Bool {
+    guard let sender = event?.attributeDescriptor(forKeyword: AEKeyword(keySenderPIDAttr))?.int32Value else { return false }
+    return NSRunningApplication(processIdentifier: sender)?.bundleIdentifier == "com.apple.dock"
   }
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

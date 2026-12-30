@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- With Show in Dock off, Noodle Browser is now in the Dock while its window is open, so it has its menu bar and is in the app switcher like any other app. It leaves the Dock when you close it.
+
 ### Fixed
 
 - A browser Noodle Hub keeps for nobody any more, such as after its person was removed, stays out of your own in Noodle’s new Library.
