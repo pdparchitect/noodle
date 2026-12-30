@@ -172,6 +172,22 @@ test('gives a noodlet that plays in the page the window to itself, with Install 
   assert.ok(!(await get('/github/a/b', { 'a/b/HEAD/noodlet.json': manifest() })).body.includes('<section'))
 })
 
+test('shows a phone the picture of a noodlet that plays in the page, and no way to play it', () => {
+  for (const shot of [{ play: async () => { shot.played = true } }, {}, null]) {
+    const added = [], classes = [], theatre = { removed: false, remove() { this.removed = true }, querySelector: (it) => it === '.shot' ? shot : assert.fail(it) }
+    const parts = { theatre, summary: {}, more: { addEventListener() {} }, send: { addEventListener() {} } }
+    const document = {
+      getElementById: (id) => parts[id] ?? assert.fail(id), querySelector: (it) => it === 'main' ? { append: (it) => added.push(it) } : assert.fail(it),
+      documentElement: { classList: { add: (it) => classes.push(it) } },
+    }
+    new Function('document', 'navigator', 'matchMedia', 'addEventListener', Get.SCRIPT)(document, { share() {} }, () => ({ matches: true }), () => {})
+    assert.ok(theatre.removed)
+    assert.deepEqual(added, shot ? [shot] : [])
+    assert.deepEqual(classes, ['phone'])
+    if (shot?.play) assert.ok(shot.played)
+  }
+})
+
 test('lets a noodlet that plays in the page read game controllers', () => {
   // Without the stars WebKit throws from getGamepads() in the sandboxed frame, and a game that asks each frame stays black.
   assert.ok(Get.SCRIPT.includes("frame.allow = 'autoplay *; gamepad *'"))
