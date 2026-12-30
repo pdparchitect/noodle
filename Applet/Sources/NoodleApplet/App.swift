@@ -697,7 +697,7 @@ private struct LibraryView: View {
               // The library's window asks what to publish.
               delegate.reopenLibrary()
               items.publish()
-            }, installPage: items.installPage, share: items.share, page: items.page))
+            }, isPrivate: items.isPrivate, togglePrivate: items.togglePrivate, installPage: items.installPage, share: items.share, page: items.page))
           }
         }
       }

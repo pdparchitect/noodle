@@ -242,6 +242,9 @@ struct NoodletGrid<Card: View>: View {
 struct NoodletPublishItems {
   let title: String
   let publish: () -> Void
+  /// A private one still offers publishing, which then says it can't be.
+  let isPrivate: Bool
+  let togglePrivate: () throws -> Void
   var installPage: URL?
   var share: (() -> Void)?
   var page: URL?
@@ -260,6 +263,9 @@ struct NoodletPublishMenu: View {
     }
     if let share = items.share { Button("Share on X") { share() } }
     if let page = items.page { Button("Show on GitHub") { NSWorkspace.shared.open(page) } }
+    Toggle("Private", isOn: Binding(get: { items.isPrivate }, set: { _ in
+      do { try items.togglePrivate() } catch { NSAlert(error: error).runModal() }
+    }))
   }
 }
 

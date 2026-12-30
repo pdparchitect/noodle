@@ -79,6 +79,11 @@ while it is open, and choose **Publish to GitHub…**. Applet shows the page it 
 that will go public, warns about anything that looks like a password or key, and publishes only when you
 choose **Publish**. What the noodlet has saved, its secrets and its hidden files never go.
 
+To keep a noodlet from being published at all, right-click it and choose **Private**, or ask your bot to
+mark it. Use it for personal noodlets and ones with other people's work in them, such as a game's disc
+image. **Publish to GitHub…** then says it can't be published. Marking one you published before doesn't
+remove it from GitHub; delete its repo there.
+
 To leave out more, such as notes or the originals of its artwork, name the files in a `.gitignore` in the
 noodlet's folder, or in its `noodlet.json`, or ask your bot to:
 
