@@ -193,9 +193,12 @@ enum AgentPickerLayout {
     private var monitors: [Any] = []
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private let actions: [KeyBinding.Modifiers: @MainActor () -> Void]
+    private let inputCount: @MainActor () -> Int
+    private static let presses: [CGEventType] = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
 
-    init(actions: [KeyBinding.Modifiers: @MainActor () -> Void]) {
+    init(actions: [KeyBinding.Modifiers: @MainActor () -> Void], inputCount: (@MainActor () -> Int)? = nil) {
         self.actions = actions
+        self.inputCount = inputCount ?? { Self.systemInputCount() }
         install()
         let reinstall: @Sendable (Notification) -> Void = { [weak self] _ in
             // A new grant takes a moment to apply.
@@ -211,30 +214,29 @@ enum AgentPickerLayout {
 
     private func install() {
         monitors.forEach(NSEvent.removeMonitor); monitors = []
-        if let global = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged, handler: { [weak self] in self?.handle($0) }) {
+        let events: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] in self?.handle($0) }) {
             monitors.append(global)
         }
-        if let local = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged, handler: { [weak self] in self?.handle($0); return $0 }) {
+        if let local = NSEvent.addLocalMonitorForEvents(matching: events, handler: { [weak self] in self?.handle($0); return $0 }) {
             monitors.append(local)
         }
     }
 
-    private func handle(_ event: NSEvent) {
-        guard let modifier = detector.update(held: KeyBinding.Modifiers(event.modifierFlags), lastInput: Self.lastInput(),
+    func handle(_ event: NSEvent) {
+        guard event.type == .flagsChanged else { detector.input(); return }
+        guard let modifier = detector.update(held: KeyBinding.Modifiers(event.modifierFlags), inputCount: inputCount(),
                                              at: event.timestamp) else { return }
         actions[modifier]?()
     }
 
-    /// When a key or mouse button was last pressed in any app, on the clock of an event's timestamp: only when, never which.
-    /// The later of what the hardware and the session say, as a key a system shortcut or another app took may reach only one.
-    private static func lastInput() -> TimeInterval {
-        let now = ProcessInfo.processInfo.systemUptime
-        let since = [CGEventSourceStateID.hidSystemState, .combinedSessionState].flatMap { state in
-            [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].map {
-                CGEventSource.secondsSinceLastEventType(state, eventType: $0)
-            }
+    /// How many keys and mouse buttons have been pressed in any app: only how many, never which. The system also says how
+    /// long ago the last was, but half a second too long, which puts the C of ⌘C before its ⌘.
+    /// Hardware and session together, as a key a system shortcut or another app took may reach only one.
+    private static func systemInputCount() -> Int {
+        [CGEventSourceStateID.hidSystemState, .combinedSessionState].reduce(0) { total, state in
+            presses.reduce(total) { $0 + Int(CGEventSource.counterForEventType(state, eventType: $1)) }
         }
-        return now - (since.min() ?? .infinity)
     }
 
     func stop() {
