@@ -66,7 +66,7 @@ public enum ComputerOperation: String, Codable, Sendable {
     case idle
     /// The caller's own open terminals on a computer, so a bot can find and close ones it lost.
     case terminalList
-    /// The provider's administrator moving a Linux computer to its image's current version, keeping people's files.
+    /// The provider's administrator moving a container to its image's current version, keeping people's files.
     case updateImage
     /// A person browsing a computer's files, as Noodle Computer's Files does on the Mac: a folder's entries, and a
     /// change to one: making a folder, renaming or moving, removing, or copying a file.

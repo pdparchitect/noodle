@@ -4,7 +4,7 @@
 
 import PackageDescription
 
-// Linux computers' images and disks, and their clients' shells, the same in Noodle Computer on the Mac and ncomputerd
+// Containers' images and disks, and their clients' shells, the same in Noodle Computer on the Mac and ncomputerd
 // on Linux.
 let package = Package(
     name: "ComputerContainers",

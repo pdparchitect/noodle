@@ -41,7 +41,7 @@ public struct ComputerClient: Sendable {
 
     #if os(macOS)
     public static let instructions = """
-        Noodle Computer runs Linux computers, this Mac's own Local Mac account, Windows computers and servers reached over SSH. \
+        Noodle Computer runs containers, this Mac's own Local Mac account, Windows computers and servers reached over SSH. \
         This app sees only computers it created or a person lent it. Start with list. template and create make a container; \
         every other kind has to be lent, so use borrow to ask the person for one of theirs. update and delete work only on \
         computers this app created. Pass computer as a name or ID; it may be left out when there is only one. start a stopped \

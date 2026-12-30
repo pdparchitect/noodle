@@ -27,7 +27,7 @@ public struct GatewayPolicy: Equatable, Sendable {
         self.denied = denied
     }
 
-    /// Where Linux computers install software from, open behind every gateway.
+    /// Where containers install software from, open behind every gateway.
     // TODO: http.kali.org redirects to mirrors around the world, which are not listed; pin the Kali images to
     // kali.download, or list the mirrors. Other package sources (Go, RubyGems, GitHub) are left out on purpose.
     public static let packageSources: [Rule] = [

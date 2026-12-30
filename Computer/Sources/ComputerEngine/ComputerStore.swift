@@ -256,7 +256,7 @@ public enum ComputerDisplayMode: String {
     /// The wallpaper an embedded app applies to its Linux desktop guests.
     public var desktopWallpaper: URL?
 
-    /// Where a Linux computer's network goes when it starts; NAT when nil. A host app sets it to put computers
+    /// Where a container's network goes when it starts; NAT when nil. A host app sets it to put computers
     /// behind a gateway.
     public var network: (@MainActor (ComputerSession) async throws -> ComputerNetwork)?
     /// The startup disk and images, shared with gateways.

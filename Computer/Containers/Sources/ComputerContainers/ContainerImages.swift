@@ -9,7 +9,7 @@ import ContainerizationExtras
 import ContainerizationOCI
 import Foundation
 
-/// A Linux computer's image and disks, as Noodle Computer makes them on the Mac and ncomputerd on Linux: the startup
+/// A container's image and disks, as Noodle Computer makes them on the Mac and ncomputerd on Linux: the startup
 /// disk every computer boots from, the image's read-only base, the computer's writable disk over it, and the
 /// overlay that joins them inside the computer.
 public enum ContainerImages {
@@ -91,7 +91,7 @@ public enum ContainerImages {
         }
     }
 
-    /// The startup disk every Linux computer and gateway boots from, downloaded once into `cache`.
+    /// The startup disk every container and gateway boots from, downloaded once into `cache`.
     public static func prepareInitDisk(cache: URL, store: ImageStore,
                                 status: @escaping @Sendable (String, TransferProgress?) async -> Void) async throws {
         let initDisk = initDisk(in: cache)

@@ -36,7 +36,7 @@ import SurfaceWire
     private var installing: [UUID: String] = [:]
     /// Computers whose installation failed, with why.
     private var failed: [UUID: String] = [:]
-    /// Linux computers moving to their image's current version now, with what they are doing.
+    /// Containers moving to their image's current version now, with what they are doing.
     private var updating: [UUID: String] = [:]
     /// The account ncomputerd runs as, which only its administrator uses, as with ncomputerctl.
     private let administrator = "uid:\(getuid())"
@@ -166,7 +166,7 @@ import SurfaceWire
     static let agentTemplates: [(kind: ComputerKind, template: ComputerTemplateSummary)] =
         [(.windows, windowsTemplate), (.macOS, macOSTemplate), (.linux, linuxTemplate)]
 
-    /// The Linux computers clients make here: the Mac's own catalogue, its Desktop and Shell.
+    /// The containers clients make here: the Mac's own catalogue, its Desktop and Shell.
     static var containerTemplates: [ComputerTemplate] { ContainerRegistry.bundled.templates }
 
     /// What this provider does, so a client asks only for that.
@@ -530,13 +530,13 @@ import SurfaceWire
 
     // MARK: Image updates
 
-    /// Where a Linux computer is marked as having a newer image, beside its disks, so ncomputerctl lists it too.
+    /// Where a container is marked as having a newer image, beside its disks, so ncomputerctl lists it too.
     private func updateMark(of id: UUID) -> URL { library.directory(for: id).appendingPathComponent("image-update-available") }
 
-    /// Whether a newer image was found for the Linux computer `id` and it has not moved to it yet.
+    /// Whether a newer image was found for the container `id` and it has not moved to it yet.
     public func imageUpdateAvailable(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: updateMark(of: id).path) }
 
-    /// Marks the Linux computers whose registry has a newer image, as Noodle Computer checks on the Mac. One that
+    /// Marks the containers whose registry has a newer image, as Noodle Computer checks on the Mac. One that
     /// cannot be checked now keeps its mark.
     public func checkImageUpdates() async {
         guard let containers else { return }
@@ -554,11 +554,11 @@ import SurfaceWire
         }
     }
 
-    /// Moves a Linux computer to its image's current version as the Mac's Update does: stopped meanwhile, then
+    /// Moves a container to its image's current version as the Mac's Update does: stopped meanwhile, then
     /// running again if it ran. What happened, for whoever asked; a failure leaves the computer as it was.
     private func updateImage(_ computer: Computer) async throws -> String {
         let id = computer.id
-        guard computer.kind == .container, let containers else { throw ComputerBridgeError("Only Linux computers' images update.") }
+        guard computer.kind == .container, let containers else { throw ComputerBridgeError("Only containers' images update.") }
         guard updating[id] == nil else { throw ComputerBridgeError("This computer is updating its image already.") }
         updating[id] = "Checking for a new image…"
         defer { updating[id] = nil }
@@ -599,7 +599,7 @@ import SurfaceWire
         try library.load().filter { $0.kind == .ssh || agentHost(for: $0.kind) != nil || ($0.kind == .container && containers != nil) }
     }
 
-    /// A Linux computer from the Mac's catalogue for whoever asked, listed once its image is downloaded and its disks
+    /// A container from the Mac's catalogue for whoever asked, listed once its image is downloaded and its disks
     /// made, as Noodle Computer makes them for its clients.
     private func makeContainer(_ draft: ComputerDraft?) async throws -> Computer {
         guard let draft, let template = Self.containerTemplates.first(where: { $0.id == draft.template }), let containers else {
@@ -708,7 +708,7 @@ import SurfaceWire
         if let run = runs[computer.id] { return run }
         if agentHost(for: computer.kind) != nil { return try await startAgentComputer(computer) }
         if computer.kind == .container {
-            guard let containers else { throw ComputerBridgeError("This Noodle Computer does not run Linux computers.") }
+            guard let containers else { throw ComputerBridgeError("This Noodle Computer does not run containers.") }
             guard updating[computer.id] == nil else { throw ComputerBridgeError("This computer is updating its image. Try again when it finishes.") }
             let run = try await containers.start(computer, in: library.directory(for: computer.id))
             if let running = runs[computer.id] {
@@ -869,7 +869,7 @@ import SurfaceWire
     func apply(_ input: SurfaceInput) async throws
 }
 
-/// What updating a Linux computer's image did.
+/// What updating a container's image did.
 public enum ImageUpdate: Sendable, CustomStringConvertible {
     case alreadyCurrent
     /// Moved to the image's current version, keeping the computer's writable layer.

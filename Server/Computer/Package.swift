@@ -15,7 +15,7 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../../Computer/Core"),
-        // Linux computers' images, disks and shells, as the Mac makes them.
+        // Containers' images, disks and shells, as the Mac makes them.
         .package(path: "../../Computer/Containers"),
         .package(path: "../../Computer/Bridge"),
         .package(path: "../../Shared/ExternalTools"),
