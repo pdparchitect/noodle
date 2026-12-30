@@ -89,7 +89,7 @@ private struct CommandPalettePresenter: ViewModifier {
 }
 
 /// A search field over a list of what it finds. The arrow keys move through the list, Return chooses and Escape closes.
-private struct CommandPaletteSheet: View {
+struct CommandPaletteSheet: View {
     let items: [CommandPaletteItem]
     let choose: (CommandPaletteItem) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -103,9 +103,14 @@ private struct CommandPaletteSheet: View {
         return CommandPalette.results(entries, for: text).compactMap { byID[$0.id] }
     }
 
+    private var current: CommandPaletteItem? {
+        let results = results
+        return results.first { $0.id == selection } ?? results.first
+    }
+
     var body: some View {
         let results = results
-        let current = results.first { $0.id == selection } ?? results.first
+        let current = current
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").font(.system(size: 16)).foregroundStyle(.secondary)
@@ -113,9 +118,9 @@ private struct CommandPaletteSheet: View {
                     .textFieldStyle(.plain)
                     .font(.title3)
                     .focused($focused)
-                    .onSubmit { if let current { choose(current) } }
-                    .onKeyPress(.upArrow) { move(-1, in: results, from: current); return .handled }
-                    .onKeyPress(.downArrow) { move(1, in: results, from: current); return .handled }
+                    .onSubmit { if let current = self.current { choose(current) } }
+                    .onKeyPress(.upArrow) { move(-1); return .handled }
+                    .onKeyPress(.downArrow) { move(1); return .handled }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
@@ -172,7 +177,10 @@ private struct CommandPaletteSheet: View {
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 
-    private func move(_ step: Int, in results: [CommandPaletteItem], from current: CommandPaletteItem?) {
+    /// From the selection as it is now, not as last drawn: SwiftUI gives every repeat of a held key to the handler of its
+    /// first press.
+    private func move(_ step: Int) {
+        let results = results, current = current
         guard !results.isEmpty else { return }
         let index = current.flatMap { item in results.firstIndex { $0.id == item.id } } ?? 0
         selection = results[min(max(index + step, 0), results.count - 1)].id

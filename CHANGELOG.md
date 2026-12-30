@@ -9,6 +9,7 @@ All notable changes to Noodle are documented here, following
 ### Fixed
 
 - ⌘C followed quickly by ⌘V no longer opens Choose Conversation with Context. Its double tap, of whichever modifier you chose in Settings › Keybindings, counts only when no other key or mouse button is pressed with it or in between.
+- Holding ↑ or ↓ in the command palette (⌘K) moves through the whole list, not by one row.
 
 ## [0.116.1] - 2026-12-30
 

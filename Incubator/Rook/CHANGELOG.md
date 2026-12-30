@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Holding ↑ or ↓ in the command palette (⌘K) moves through the whole list, not by one row.
+
 ## [0.18.5] - 2026-12-29
 
 ### Changed
