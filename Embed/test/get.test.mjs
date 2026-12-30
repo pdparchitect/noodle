@@ -174,7 +174,7 @@ test('gives a noodlet that plays in the page the window to itself, with Install 
 
 test('shows a phone the picture of a noodlet that plays in the page, and no way to play it', () => {
   for (const shot of [{ async play() { this.played = true } }, {}, null]) {
-    const added = [], classes = [], theatre = { removed: false, remove() { this.removed = true }, querySelector: (it) => it === '.shot' ? shot : assert.fail(it) }
+    const added = [], classes = [], theatre = { classList: { contains: () => false }, removed: false, remove() { this.removed = true }, querySelector: (it) => it === '.shot' ? shot : assert.fail(it) }
     const parts = { theatre, summary: {}, more: { addEventListener() {} }, send: { addEventListener() {} } }
     const document = {
       getElementById: (id) => parts[id] ?? assert.fail(id), querySelector: (it) => it === 'main' ? { append: (it) => added.push(it) } : assert.fail(it),
@@ -186,6 +186,13 @@ test('shows a phone the picture of a noodlet that plays in the page, and no way 
     assert.deepEqual(classes, ['phone'])
     if (shot?.play) assert.ok(shot.played)
   }
+})
+
+test('leaves a phone the way to play a noodlet that says it works by touch', async () => {
+  const theatre = async (values) => /<section id="theatre"[^>]*>/.exec((await get('/github/a/b', web(values))).body)[0]
+  assert.ok((await theatre({ touch: true })).includes(' class="touch"'))
+  for (const not of [{}, { touch: false }, { touch: 'yes' }]) assert.ok(!(await theatre(not)).includes('class='), JSON.stringify(not))
+  assert.ok(Get.SCRIPT.includes("theatre && phone && !theatre.classList.contains('touch')"))
 })
 
 test('keeps a double tap from zooming the page, and leaves pinching to zoom', async () => {

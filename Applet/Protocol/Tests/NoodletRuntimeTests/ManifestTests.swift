@@ -133,6 +133,8 @@ final class ManifestTests: XCTestCase {
             XCTAssertTrue("\($0.localizedDescription)".contains("web"), "\($0)")
         }
         XCTAssertNoThrow(try manifest(#","web":false,"permissions":["camera"]"#))
+        XCTAssertEqual(try manifest(#","web":true,"touch":true"#).touch, true)
+        XCTAssertNil(played.touch, "Nothing says it works by touch")
         XCTAssertFalse(String(decoding: try JSONEncoder().encode(try manifest("")), as: UTF8.self).contains("web"))
     }
 

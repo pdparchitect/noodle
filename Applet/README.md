@@ -65,7 +65,8 @@ Include a picture named `preview.png` to show on the page and wherever the link 
 `.github/preview.png` to keep it out of the noodlet's own files. A short video at `.github/preview.mp4`,
 up to 5 MB, plays on the page in its place. With
 `"web": true` in its `noodlet.json`, people can try it on the page before they install it: use this only for
-a noodlet that needs nothing but its own files and an ordinary browser. Its button can then be
+a noodlet that needs nothing but its own files and an ordinary browser. Phones and tablets show its picture
+instead, unless it also has `"touch": true`, for one where everything works by touch. Its button can then be
 `button-play.svg`, **Play in Browser**, or `button-try.svg`, **Try in Browser**. A noodlet can
 have up to 2,000 files and 200 MB. Files kept in Git LFS can't be installed.
 
