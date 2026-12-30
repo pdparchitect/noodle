@@ -10,6 +10,8 @@ All notable changes to Noodle are documented here, following
 
 - Typing no longer stalls when a bot on a Noodle Hub changes its status or its tasks. Noodle read every conversation again each time; it now updates only that bot, and reads only the conversations that changed.
 - A message that arrives just as a Hub’s bots or groups change shows as unread and notifies you, as any other does.
+- Noodle no longer reads the whole conversation of every bot you share on a Noodle Hub each second. It reads one only when it changes, without holding up the window, and picks up messages and reactions with far less reading after your Mac was away.
+- A file you send a bot no longer takes its space on disk a second time, or is written a second time, until the bot changes its copy.
 
 ## [0.117.0] - 2026-12-30
 

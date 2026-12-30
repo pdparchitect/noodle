@@ -1006,7 +1006,7 @@ import Observation
             try? await library.refresh()
             for thread in threads { try await syncMessages(thread.remote) }
             // Files earlier versions downloaded with every message go too, past the limit.
-            dropOldFiles()
+            await dropOldFiles()
             try await sendPending()
             try await sendOwnReplies()
             try await sendOwnReactionsAndEffects()
@@ -1085,7 +1085,7 @@ import Observation
                         if try ownAgents().contains(where: { $0.id == bot }) { onNote?(bot, note) }
                     case .messageChanged(let message):
                         // A call's card is copied again; otherwise a reaction changed.
-                        if message.call != nil { try await syncMessages(message.conversationID) } else { try copyReactions(of: message) }
+                        if message.call != nil { try await syncMessages(message.conversationID) } else { try await copyReactions(of: message) }
                     case .usersChanged:
                         usersChanges += 1
                     case .effectWaiting(let id):
@@ -1251,7 +1251,7 @@ import Observation
     /// This Mac's user read a conversation here, up to its latest message the Hub has; their other devices show it read.
     public func markRead(conversation id: UUID) async {
         guard let thread = thread(local: id),
-              let latest = try? repository.loadMessages(conversationID: id)
+              let latest = try? await repository.readMessages(conversationID: id)
                 .last(where: { $0.author != .user || $0.delivery != .queued || acknowledged.contains($0.id) }) else { return }
         do {
             _ = try await pairing.request(.markRead(LinkReadMark(conversationID: thread.remote, messageID: latest.id)))
@@ -1333,7 +1333,7 @@ import Observation
         // The transcript is read and the page written off the main actor, once per page: a long history is thousands
         // of messages, and each read or write is the whole transcript.
         let repository = repository, local = thread.local
-        var known = Set(try await Task.detached { try repository.loadMessages(conversationID: local) }.value.map(\.id))
+        var known = Set(try await repository.readMessages(conversationID: local).map(\.id))
         var copies: [ChatMessage] = []
         var delivered: Set<UUID> = []
         var latest: Date?
@@ -1398,7 +1398,9 @@ import Observation
             if copy.author == .user || copy.author == .system { arrived.append(copy) }
         }
         if !copies.isEmpty { try await Task.detached { [copies] in try repository.append(contentsOf: copies) }.value }
-        if !delivered.isEmpty { try repository.markDelivered(conversationID: thread.local, messageIDs: delivered) }
+        if !delivered.isEmpty {
+            try await Task.detached { [delivered] in try repository.markDelivered(conversationID: local, messageIDs: delivered) }.value
+        }
         if let latest, var conversation = try repository.loadConversations().first(where: { $0.id == thread.local }) {
             conversation.updatedAt = max(conversation.updatedAt, latest)
             try repository.updateConversation(conversation)
@@ -1437,7 +1439,7 @@ import Observation
             // In a group kept here, only what the person wrote since the Hub's bots joined.
             let keptFrom = keeps(thread.local) ? groups.first { $0.conversation == thread.local }?.keptFrom ?? 0 : nil
             let keptSent = groups.first { $0.conversation == thread.local }?.sentUpTo ?? .distantPast
-            let waiting = try newMessages(in: thread.local).filter { message in
+            let waiting = try await newMessages(in: thread.local).filter { message in
                 guard message.author == .user, !acknowledged.contains(message.id) else { return false }
                 if keptFrom != nil { return message.createdAt >= keptSent }
                 return message.delivery == .queued || sentUpTo.map { message.createdAt >= $0 } == true
@@ -1476,7 +1478,7 @@ import Observation
             guard !members.isEmpty, let entry = groups.first(where: { $0.conversation == thread.local }) else { continue }
             // The Hub takes nothing from an archived bot; what it wrote meanwhile goes once it is back.
             let running = Set(try repository.loadAgents().filter { members.contains($0.id) && $0.archivedAt == nil }.map(\.id))
-            let replies = try newMessages(in: thread.local).filter { message in
+            let replies = try await newMessages(in: thread.local).filter { message in
                 guard case .agent(let author) = message.author, running.contains(author) else { return false }
                 // Times are kept to the second; the Hub keeps a reply once however often it goes.
                 return !acknowledged.contains(message.id) && message.createdAt >= (entry.repliedUpTo ?? .distantPast)
@@ -1500,7 +1502,7 @@ import Observation
         for thread in threads {
             let members = Set(ownMembers(of: thread, among: copies))
             guard !members.isEmpty, let entry = groups.first(where: { $0.conversation == thread.local }) else { continue }
-            let changes = try repository.loadMessages(conversationID: thread.local).flatMap { $0.reactionChanges ?? [] }
+            let changes = try await repository.readMessages(conversationID: thread.local).flatMap { $0.reactionChanges ?? [] }
                 .filter { change in
                     guard case .agent(let author) = change.author else { return false }
                     return members.contains(author) && change.sequence > entry.reactionsSent ?? 0
@@ -1569,7 +1571,7 @@ import Observation
         for thread in threads {
             guard !ownMembers(of: thread, among: copies).isEmpty, let entry = groups.first(where: { $0.conversation == thread.local }) else { continue }
             // Times are kept to the second; marking one taken again changes nothing.
-            let taken = try newMessages(in: thread.local).filter {
+            let taken = try await newMessages(in: thread.local).filter {
                 $0.author == .user && $0.delivery == .delivered && $0.createdAt >= entry.deliveredUpTo ?? .distantPast
             }
             guard let latest = taken.map(\.createdAt).max() else { continue }
@@ -1580,9 +1582,9 @@ import Observation
 
     /// Makes a message's reactions here the Hub's: the person's, from any of their devices, and the Hub's bots' on their
     /// stand-ins. This Mac's own bots' reactions are made here.
-    private func copyReactions(of message: LinkMessage) throws {
+    private func copyReactions(of message: LinkMessage) async throws {
         guard let thread = thread(remote: message.conversationID),
-              let copy = try repository.loadMessages(conversationID: thread.local).first(where: { $0.id == message.id }) else { return }
+              let copy = try await repository.readMessages(conversationID: thread.local).first(where: { $0.id == message.id }) else { return }
         struct Reaction: Hashable { let author: MessageAuthor, emoji: String }
         let standIns = localAgentIDs
         let wanted = Set(message.reactions.compactMap { reaction -> Reaction? in
@@ -1601,16 +1603,20 @@ import Observation
             case .system: nil
             }
         })
-        for reaction in wanted.symmetricDifference(present) {
-            _ = try repository.setReaction(conversationID: thread.local, messageID: message.id, author: reaction.author,
-                                           emoji: reaction.emoji, present: wanted.contains(reaction))
-        }
+        let changed = wanted.symmetricDifference(present).map { (author: $0.author, emoji: $0.emoji, present: wanted.contains($0)) }
+        guard !changed.isEmpty else { return }
+        try await Task.detached { [repository] in
+            for reaction in changed {
+                _ = try repository.setReaction(conversationID: thread.local, messageID: message.id, author: reaction.author,
+                                               emoji: reaction.emoji, present: reaction.present)
+            }
+        }.value
     }
 
     /// A conversation's messages that go to the Hub: all of a group kept on the Hub, and those of a group kept here
     /// since the Hub's copy began.
-    private func newMessages(in local: UUID) throws -> ArraySlice<ChatMessage> {
-        let messages = try repository.loadMessages(conversationID: local)
+    private func newMessages(in local: UUID) async throws -> ArraySlice<ChatMessage> {
+        let messages = try await repository.readMessages(conversationID: local)
         guard keeps(local), let from = groups.first(where: { $0.conversation == local })?.keptFrom else { return messages[...] }
         return messages.dropFirst(from)
     }
@@ -1681,7 +1687,7 @@ import Observation
                                     byteCount: Int(attachment.byteCount))
         let kept = try await pairing.cachedFile(remote, from: thread.remote, savingTo: url)
         downloads += 1
-        dropOldFiles(keeping: attachment.id, in: attachment.conversationID)
+        await dropOldFiles(keeping: attachment.id, in: attachment.conversationID)
         return kept
     }
 
@@ -1709,26 +1715,30 @@ import Observation
 
     /// Drops the least recently opened files downloaded from the Hub past the limit; they come down
     /// again when opened. Files of messages the bot has not taken yet, and those still being written, stay.
-    public func dropOldFiles(over limit: Int64 = HubMirror.keptFilesLimit, keeping kept: UUID? = nil, in conversationID: UUID? = nil) {
-        var files: [(url: URL, size: Int64, used: Date, keep: Bool)] = []
-        for thread in threads {
-            guard let messages = try? repository.loadMessages(conversationID: thread.local),
-                  let attachments = try? repository.loadAttachments(conversationID: thread.local) else { continue }
-            let waiting = Set(messages.filter { $0.author == .user && $0.delivery == .queued }.flatMap { $0.attachmentIDs ?? [] })
-            let sent = Set(messages.flatMap { $0.attachmentIDs ?? [] }).subtracting(waiting)
-            for attachment in attachments where sent.contains(attachment.id) && Self.comesWhenOpened(attachment) {
-                let url = repository.attachmentFileURL(attachment)
-                guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
-                      let size = values.fileSize else { continue }
-                let keep = attachment.id == kept && (conversationID == nil || conversationID == thread.local)
-                files.append((url, Int64(size), values.contentModificationDate ?? .distantPast, keep))
+    public func dropOldFiles(over limit: Int64 = HubMirror.keptFilesLimit, keeping kept: UUID? = nil, in conversationID: UUID? = nil) async {
+        // Off the main actor: it reads every transcript the Hub keeps.
+        let repository = repository, conversations = threads.map(\.local)
+        await Task.detached {
+            var files: [(url: URL, size: Int64, used: Date, keep: Bool)] = []
+            for conversation in conversations {
+                guard let messages = try? repository.loadMessages(conversationID: conversation),
+                      let attachments = try? repository.loadAttachments(conversationID: conversation) else { continue }
+                let waiting = Set(messages.filter { $0.author == .user && $0.delivery == .queued }.flatMap { $0.attachmentIDs ?? [] })
+                let sent = Set(messages.flatMap { $0.attachmentIDs ?? [] }).subtracting(waiting)
+                for attachment in attachments where sent.contains(attachment.id) && Self.comesWhenOpened(attachment) {
+                    let url = repository.attachmentFileURL(attachment)
+                    guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+                          let size = values.fileSize else { continue }
+                    let keep = attachment.id == kept && (conversationID == nil || conversationID == conversation)
+                    files.append((url, Int64(size), values.contentModificationDate ?? .distantPast, keep))
+                }
             }
-        }
-        HubPairing.trimCachedFiles(files, over: limit)
+            HubPairing.trimCachedFiles(files, over: limit)
+        }.value
     }
 
     /// Files, not links, voice messages or comments on files, which come with their messages.
-    private static func comesWhenOpened(_ attachment: ConversationAttachment) -> Bool {
+    private nonisolated static func comesWhenOpened(_ attachment: ConversationAttachment) -> Bool {
         attachment.url == nil && attachment.voice == nil && attachment.annotation == nil
     }
 

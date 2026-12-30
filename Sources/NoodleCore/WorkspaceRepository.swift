@@ -102,6 +102,7 @@ public struct WorkspaceRepository: Sendable {
     let agentRecords = FileRecordCache<AgentRecord>()
     let conversationRecords = FileRecordCache<BotConversation>()
     let attachmentRecords = FileRecordCache<ConversationAttachment>()
+    let transcriptReads = TranscriptReads()
 
     public init(rootURL: URL, launcherExecutableURL: URL? = nil) {
         self.rootURL = AgentStorageLayout.canonicalURL(rootURL)
@@ -2239,7 +2240,19 @@ public struct WorkspaceRepository: Sendable {
     public func loadMessages(conversationID: UUID) throws -> [ChatMessage] {
         let file = conversationDirectory(id: conversationID).appendingPathComponent("messages.json")
         guard FileManager.default.fileExists(atPath: file.path) else { return [] }
+        transcriptReads.add()
         return try read([ChatMessage].self, from: file)
+    }
+
+    /// The same, away from the main thread: a long history takes a while to read, and each read is all of it.
+    public func readMessages(conversationID: UUID) async throws -> [ChatMessage] {
+        try await Task.detached { try loadMessages(conversationID: conversationID) }.value
+    }
+
+    /// Changes whenever a conversation's messages do, without reading them. Nil while it has none.
+    public func messagesStamp(conversationID: UUID) -> [Int64]? {
+        FileRecordCache<ChatMessage>.stamp(directories: [], files: [
+            conversationDirectory(id: conversationID).appendingPathComponent("messages.json").path])
     }
 
     private func validatedName(_ rawName: String) throws -> String {
@@ -2312,6 +2325,20 @@ private struct ConversationReadState: Codable {
         version = 1
         self.unreadConversationIDs = unreadConversationIDs
         self.mentionedConversationIDs = mentionedConversationIDs.isEmpty ? nil : mentionedConversationIDs
+    }
+}
+
+/// How often whole transcripts were read, and how often on the main thread, for tests.
+final class TranscriptReads: @unchecked Sendable {
+    private let lock = NSLock()
+    private var counts = (all: 0, main: 0)
+
+    var all: Int { lock.withLock { counts.all } }
+    var onMainThread: Int { lock.withLock { counts.main } }
+
+    func add() {
+        let main = Thread.isMainThread
+        lock.withLock { counts.all += 1; if main { counts.main += 1 } }
     }
 }
 

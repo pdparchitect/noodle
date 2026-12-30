@@ -7,7 +7,7 @@ import Foundation
 import HubCore
 import HubLink
 import HubMac
-import NoodleCore
+@testable import NoodleCore
 import NoodleHubClient
 import Observation
 import XCTest
@@ -344,6 +344,29 @@ import XCTest
         let local = try XCTUnwrap(mirror.localAgentIDs.first)
         XCTAssertEqual(mirror.phase(ofAgent: local), f.hub.runtime.snapshot(for: remote.id).phase)
         XCTAssertNil(mirror.phase(ofAgent: UUID()), "a bot not on the Hub had a phase")
+    }
+
+    /// Transcripts are read whole, so following a Hub reads none on the main thread, which draws the windows.
+    func testFollowingAHubReadsNoTranscriptOnTheMainThread() async throws {
+        let f = try await fixture()
+        let mirror = f.mirror()
+        let agent = try await mirror.createBot(LinkBotDraft(name: "Alfred", provider: "claude-code", backstory: "A butler."))
+        await mirror.sync()
+        let here = try conversation(of: agent.id, in: f.local)
+        let remote = try XCTUnwrap(f.hub.repository.loadAgents().first)
+        let there = try conversation(of: remote.id, in: f.hub.repository)
+        let sent = ChatMessage(conversationID: here.id, author: .user, body: "Hello", delivery: .queued)
+        try f.local.append(sent)
+        let main = f.local.transcriptReads.onMainThread
+        await mirror.pushPending()
+        _ = try f.hub.repository.latestMessages(for: remote.id)
+        _ = try f.hub.repository.sendAgentMessage(agentID: remote.id, conversationID: there.id, body: "Good evening.")
+        await mirror.sync()
+        await mirror.markRead(conversation: here.id)
+        XCTAssertEqual(f.local.transcriptReads.onMainThread, main)
+        let messages = try f.local.loadMessages(conversationID: here.id)
+        XCTAssertEqual(messages.map(\.body), ["Hello", "Good evening."])
+        XCTAssertEqual(messages.first?.delivery, .delivered)
     }
 
     /// Bots set their status all day; the app hears which bot it was, and does not read everything again.
@@ -769,7 +792,7 @@ import XCTest
         // Opened again, the first is now the most recent.
         _ = try await mirror.file(for: one)
 
-        mirror.dropOldFiles(over: 2000)
+        await mirror.dropOldFiles(over: 2000)
         XCTAssertTrue(mirror.isOnHubOnly(two))
         XCTAssertFalse(mirror.isOnHubOnly(one))
         XCTAssertFalse(mirror.isOnHubOnly(three))
@@ -779,7 +802,7 @@ import XCTest
         XCTAssertEqual(try Data(contentsOf: again), Data(repeating: 1, count: 1000))
     }
 
-    func testOpenedFileCountsTowardsTheMirrorCacheLimit() throws {
+    func testOpenedFileCountsTowardsTheMirrorCacheLimit() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         let repository = WorkspaceRepository(rootURL: folder)
@@ -795,7 +818,7 @@ import XCTest
         try JSONSerialization.data(withJSONObject: [entry]).write(to: folder.appendingPathComponent("mirror.json"))
         let mirror = HubMirror(pairing: HubPairing(directory: folder, deviceName: "Mac"), repository: repository, directory: folder)
         XCTAssertEqual(mirror.localConversationIDs, [room])
-        mirror.dropOldFiles(over: 100, keeping: files[1].id)
+        await mirror.dropOldFiles(over: 100, keeping: files[1].id)
         XCTAssertTrue(mirror.isOnHubOnly(files[0]))
         XCTAssertEqual(try Data(contentsOf: repository.attachmentFileURL(files[1])), Data(repeating: 7, count: 100))
     }

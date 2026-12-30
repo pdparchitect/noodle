@@ -228,11 +228,21 @@ public final class WorkspaceMailbox: @unchecked Sendable {
         var original = stat(), present = stat()
         if fstat(input, &original) == 0, fstatat(descriptor, name, &present, AT_SYMLINK_NOFOLLOW) == 0,
            present.st_mode & S_IFMT == S_IFREG, present.st_nlink == 1, present.st_size == original.st_size { return }
-        try copy(from: input, named: name)
+        try copy(from: input, named: name, cloning: true)
     }
 
-    private func copy(from input: Int32, named name: String) throws {
+    private func copy(from input: Int32, named name: String, cloning: Bool = false) throws {
         let temporary = "." + UUID().uuidString.lowercased()
+        #if canImport(Darwin)
+        // A clone shares the source's blocks, so nothing is written and no space taken until one of them changes.
+        // Another volume, or one that cannot clone, gets a full copy below.
+        if cloning, fclonefileat(input, descriptor, temporary, UInt32(CLONE_NOOWNERCOPY)) == 0 {
+            defer { unlinkat(descriptor, temporary, 0) }
+            guard fchmodat(descriptor, temporary, 0o600, AT_SYMLINK_NOFOLLOW) == 0,
+                  renameat(descriptor, temporary, descriptor, name) == 0 else { throw Self.invalid() }
+            return
+        }
+        #endif
         let output = openat(descriptor, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard output >= 0 else { throw Self.invalid() }
         defer { close(output); unlinkat(descriptor, temporary, 0) }

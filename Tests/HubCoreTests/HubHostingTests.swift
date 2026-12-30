@@ -5,7 +5,7 @@ import Foundation
 import HubCore
 import HubLink
 import HubMac
-import NoodleCore
+@testable import NoodleCore
 import NoodleHubClient
 import XCTest
 
@@ -201,6 +201,49 @@ import XCTest
         seen = try await messages(in: graces.conversationID, of: f.gracesPhone)
         XCTAssertEqual(seen.first?.reactions, [])
         XCTAssertEqual(try f.local.loadMessages(conversationID: graces.conversationID).first { $0.id == reply.id }?.reactions?.count, 1)
+    }
+
+    /// A step runs each second; with nothing new here or on the Hub it reads no transcript, also while a message waits for the bot.
+    func testAStepWithNothingNewReadsNoTranscript() async throws {
+        let f = try await fixture()
+        let hosting = f.hosting()
+        try await hosting.share(f.alfred, with: [f.grace.id])
+        await hosting.sync()
+        guard let graces = try await bots(of: f.gracesPhone).first else { return XCTFail("not shared") }
+        _ = try await send("Hello", to: graces.conversationID, from: f.gracesPhone)
+        await hosting.sync()
+        await hosting.step()
+        let reads = f.local.transcriptReads.all
+        for _ in 0..<3 { await hosting.step() }
+        XCTAssertEqual(f.local.transcriptReads.all, reads)
+
+        // What the bot does next still goes, and that it took the message.
+        _ = try f.local.latestMessages(for: f.alfred.id)
+        _ = try f.local.sendAgentMessage(agentID: f.alfred.id, conversationID: graces.conversationID, body: "Good evening.")
+        await hosting.step()
+        let seen = try await messages(in: graces.conversationID, of: f.gracesPhone)
+        XCTAssertEqual(seen.map(\.body), ["Hello", "Good evening."])
+        XCTAssertEqual(seen.first?.delivered, true)
+    }
+
+    /// Each read is the whole transcript, so a page of messages takes as many reads as one message, none on the main thread.
+    func testAPageOfMessagesIsReadOnceOffTheMainThread() async throws {
+        let f = try await fixture()
+        let hosting = f.hosting()
+        try await hosting.share(f.alfred, with: [f.grace.id])
+        await hosting.sync()
+        guard let graces = try await bots(of: f.gracesPhone).first else { return XCTFail("not shared") }
+        func readsSyncing(_ count: Int) async throws -> Int {
+            for index in 0..<count { _ = try await send("Message \(index)", to: graces.conversationID, from: f.gracesPhone) }
+            let all = f.local.transcriptReads.all, main = f.local.transcriptReads.onMainThread
+            await hosting.sync()
+            XCTAssertEqual(f.local.transcriptReads.onMainThread, main)
+            return f.local.transcriptReads.all - all
+        }
+        let one = try await readsSyncing(1)
+        let many = try await readsSyncing(12)
+        XCTAssertEqual(many, one)
+        XCTAssertEqual(try f.local.loadMessages(conversationID: graces.conversationID).count, 13)
     }
 
     /// A chat effect the bot sends in Grace's conversation here waits on the Hub until she sees it, once.

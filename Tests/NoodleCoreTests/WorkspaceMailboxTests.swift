@@ -29,6 +29,37 @@ final class WorkspaceMailboxTests: XCTestCase {
         XCTAssertEqual(Set(try folder.names()), ["empty", "link", "dangling"])
     }
 
+    /// Every file a bot is sent is copied into its workspace, so a copy shares the original's blocks and writes none.
+    func testACopiedFileSharesItsBlocksAndIsTheBotsOwn() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let source = root.appendingPathComponent("original"), contents = Data((0..<262_144).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        try contents.write(to: source)
+        XCTAssertEqual(chmod(source.path, 0o444), 0)
+        let folder = try WorkspaceMailbox(workspace: root, path: "own", create: true)
+        try folder.copyUnlessPresent(from: source, named: "copy")
+
+        func firstBlock(_ url: URL) throws -> off_t {
+            let file = open(url.path, O_RDONLY)
+            defer { close(file) }
+            XCTAssertEqual(fsync(file), 0)
+            var place = log2phys(l2p_flags: 0, l2p_contigbytes: 4096, l2p_devoffset: 0)
+            guard fcntl(file, F_LOG2PHYS_EXT, &place) != -1 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            return place.l2p_devoffset
+        }
+        let copy = root.appendingPathComponent("own/copy")
+        XCTAssertEqual(try firstBlock(copy), try firstBlock(source))
+        var info = stat()
+        XCTAssertEqual(lstat(copy.path, &info), 0)
+        XCTAssertEqual(info.st_mode & 0o7777, 0o600)
+        XCTAssertEqual(try folder.names(), ["copy"])
+
+        // What the bot changes in its copy stays there.
+        try Data("changed".utf8).write(to: copy)
+        XCTAssertEqual(try Data(contentsOf: source), contents)
+    }
+
     func testConcurrentExclusiveWritesPublishOneCompleteFile() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
