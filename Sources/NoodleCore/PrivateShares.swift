@@ -302,8 +302,9 @@ public final class PrivateShares: @unchecked Sendable {
     /// Ends what is due, across the bots. Cheap until something is; the app's Messenger broker calls it all the time.
     public func endExpired(now: Date = Date()) {
         guard lock.withLock({ now >= nextSweep }) else { return }
-        guard let agents = try? repository.loadAgents() else { return }
-        let known = Set(agents.map(\.id))
+        guard let bots = try? repository.loadAgentsSettingAside() else { return }
+        // A bot that cannot be loaded for now keeps what was shared with it, as it keeps everything else.
+        let known = Set(bots.agents.map(\.id) + bots.setAside.compactMap(\.id))
         let kept = ((try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [])
             .compactMap { url in UUID(uuidString: url.lastPathComponent) }
         lock.withLock { nextSweep = now.addingTimeInterval(60) }
@@ -316,6 +317,16 @@ public final class PrivateShares: @unchecked Sendable {
             }
             if changed == true { onChanged?(id) }
         }
+    }
+
+    /// Deletes everything shared with a bot and all it asked for, such as when it is given to someone else.
+    public func forget(_ agentID: UUID) throws {
+        try lock.withLock {
+            ShareFiles.removeAll(workspace: repository.directory(forAgentID: agentID))
+            guard FileManager.default.fileExists(atPath: directory(agentID).path) else { return }
+            try FileManager.default.removeItem(at: directory(agentID))
+        }
+        onChanged?(agentID)
     }
 
     // MARK: Storage
@@ -563,6 +574,11 @@ enum ShareFiles {
         guard let folder = try? WorkspaceMailbox(workspace: workspace, path: path) else { return }
         if let command { return folder.removeTree(share.uuidString + "-" + command.uuidString) }
         for name in (try? folder.names()) ?? [] where name.hasPrefix(share.uuidString) { folder.removeTree(name) }
+    }
+
+    static func removeAll(workspace: URL) {
+        guard let folder = try? WorkspaceMailbox(workspace: workspace, path: path) else { return }
+        for name in (try? folder.names()) ?? [] { folder.removeTree(name) }
     }
 }
 

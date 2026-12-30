@@ -66,13 +66,14 @@ public enum NoodleExport {
     static let agentFolder = "agent"
     static let conversationFolder = "conversation"
 
-    /// Paths in a bot's folder that stay behind: the runtime's state, the harness's home and scratch files, the bridges
-    /// and locks of a running bot, and the instructions Noodle writes again.
+    /// Paths in a bot's folder that stay behind: the runtime's state, the harness's home and scratch files, what its
+    /// person shared privately and it has open, the bridges and locks of a running bot, and the instructions Noodle
+    /// writes again.
     static func staysBehind(_ path: String) -> Bool {
         let name = (path as NSString).lastPathComponent
         if name == ".DS_Store" || name.hasSuffix(".lock") { return true }
         return ["runtime", "skills.sha256", "workspace/AGENTS.md", "workspace/CLAUDE.md", "workspace/.agents",
-                "workspace/.noodle/home", "workspace/.noodle/tmp", "workspace/.noodle/messenger-bridge",
+                "workspace/.noodle/home", "workspace/.noodle/tmp", "workspace/" + ShareFiles.path, "workspace/.noodle/messenger-bridge",
                 "workspace/.noodle/tool-bridge"].contains(path)
     }
 

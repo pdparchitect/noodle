@@ -54,6 +54,16 @@ import XCTest
         XCTAssertEqual(f.bots.shares.shares(of: f.agent.id).first?.state, .shared)
     }
 
+    /// The new owner never gets what the old one shared, nor a request meant for them.
+    func testABotGivenToSomeoneElseLeavesItsSharesBehind() throws {
+        let f = try fixture(), bea = HubUser(name: "Bea")
+        try f.bots.share(LinkShareDraft(botID: f.agent.id, items: [.init(name: "KEY", secret: "s3cret-88")], expiry: .untilRemoved), for: f.owner)
+        _ = try f.bots.shares.request([("Token", .secret)], reason: "To deploy", by: f.agent.id)
+        _ = try f.bots.adminTransfer(f.agent, to: bea, with: try f.bots.adminDraft(of: f.agent))
+        XCTAssertTrue(f.bots.shares.shares(of: f.agent.id).isEmpty)
+        XCTAssertEqual(try f.bots.bots(for: bea).first?.shares.count, 0)
+    }
+
     func testFilesTooLargeAreRefusedAndForgotten() throws {
         let f = try fixture(), upload = UUID()
         let piece = Data(count: PrivateShareLimits.bytes)
