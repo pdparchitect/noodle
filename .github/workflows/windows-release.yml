@@ -4,7 +4,7 @@ on:
   workflow_call:
     secrets:
       WINSPARKLE_PRIVATE_KEY:
-        required: false
+        required: true
   # To build the ZIPs on a branch, as artifacts only, before a release depends on them.
   workflow_dispatch:
 
@@ -55,6 +55,7 @@ jobs:
     needs: build
     if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
+    environment: windows-release
     steps:
       - uses: actions/checkout@v6
         with:
@@ -69,11 +70,7 @@ jobs:
           WINSPARKLE_PRIVATE_KEY: ${{ secrets.WINSPARKLE_PRIVATE_KEY }}
         run: |
           set -euo pipefail
-          # Until the key and the app's public key both exist, the release goes out without the Windows feed.
-          if [ -z "${WINSPARKLE_PRIVATE_KEY:-}" ] || grep -q 'static let publicKey = ""' Windows/Sources/NoodleWindows/Updater.swift; then
-            echo "::warning::No Windows update key yet; this release has no appcast-windows.xml."
-            exit 0
-          fi
+          : "${WINSPARKLE_PRIVATE_KEY:?Missing WINSPARKLE_PRIVATE_KEY secret}"
           umask 077
           key="$RUNNER_TEMP/winsparkle.key"
           trap 'rm -f "$key"' EXIT
@@ -84,5 +81,5 @@ jobs:
         with:
           name: windows-feed
           path: dist/appcast-windows.xml
-          if-no-files-found: ignore
+          if-no-files-found: error
           retention-days: 7

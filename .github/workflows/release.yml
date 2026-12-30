@@ -250,6 +250,7 @@ jobs:
     needs: [versions]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && contains(fromJSON(needs.versions.outputs.suites), 'applet-rendering')
     runs-on: macos-26
+    environment: mac-release
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
@@ -923,6 +924,7 @@ jobs:
       always() && !cancelled() && needs.tag.result == 'success' &&
       needs.versions.outputs.mobile == 'true'
     runs-on: macos-26
+    environment: ios-release
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
@@ -971,9 +973,7 @@ jobs:
           pattern: windows-release-*
           path: dist
           merge-multiple: true
-      # Only once the Windows update key exists; until then the release goes out without the Windows feed.
       - uses: actions/download-artifact@v7
-        continue-on-error: true
         with:
           name: windows-feed
           path: dist
@@ -992,8 +992,7 @@ jobs:
           sha256sum -c Noodle-windows-arm64.msi.sha256
           sha256sum -c Noodle-windows-x86_64.msi.sha256
           cd ..
-          feed=()
-          if [ -s dist/appcast-windows.xml ]; then feed=(dist/appcast-windows.xml); fi
+          test -s dist/appcast-windows.xml
           # Existing releases (including drafts) require recovery, never replacement.
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release $tag exists; inspect it before retrying." >&2
@@ -1006,7 +1005,7 @@ jobs:
             dist/Noodle-windows-x86_64.zip dist/Noodle-windows-x86_64.zip.sha256 \
             dist/Noodle-windows-arm64.msi dist/Noodle-windows-arm64.msi.sha256 \
             dist/Noodle-windows-x86_64.msi dist/Noodle-windows-x86_64.msi.sha256 \
-            ${feed[@]+"${feed[@]}"} \
+            dist/appcast-windows.xml \
             --draft --verify-tag --notes-file dist/release-notes.md --title "Noodle $version"
           gh release edit "$tag" --draft=false --latest
 

@@ -25,9 +25,9 @@ esac
 if [[ "${CI:-}" == true && "$(id -u)" == 0 ]]; then
     apt-get update
     DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends
-    # WebKit's headers include xkbcommon's, which its pkg-config files don't name; and the graphics libraries the
-    # program loads, which a server has of its own and the check below needs to start it.
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libxkbcommon-dev libgbm1 libegl1 libgl1
+    # WebKit's headers include xkbcommon's, which its pkg-config files don't name; libpng, which Shared/WPE writes
+    # pictures with; and the graphics libraries the program loads, which a server has of its own and the check below needs to start it.
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libxkbcommon-dev libpng-dev libgbm1 libegl1 libgl1
 fi
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
