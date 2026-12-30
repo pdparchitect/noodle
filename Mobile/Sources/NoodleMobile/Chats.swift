@@ -1124,6 +1124,18 @@ private extension Spaces {
 
     func latestMessage(of conversation: some HubConversation) -> LinkMessage? { messages(of: conversation).last }
 
+    func canPoke(_ thread: HubThread) -> Bool {
+        Poke.isOffered(lastMessage: latestMessage(of: thread)?.body, unavailable: composerUnavailableReason(thread) != nil)
+    }
+
+    /// Asks a bot, or a group, how it is getting on, without opening the conversation.
+    func poke(_ thread: HubThread) {
+        guard canPoke(thread) else { return }
+        Task {
+            do { try await send(Poke.message, to: thread) } catch { self.error = error.localizedDescription }
+        }
+    }
+
     /// The line under a name in the list, as the person chose, the same as on the Mac.
     func line(for thread: HubThread, showing detail: ConversationRowDetail) -> String {
         detail.line(isGroup: thread.group != nil, about: thread.about, status: thread.bot?.status, messages: messages(of: thread),
@@ -2988,6 +3000,9 @@ struct AgentsView: View {
     /// A conversation's touch-and-hold menu, the same for its row and its pinned circle.
     @ViewBuilder
     private func menu(for row: Row) -> some View {
+        if row.chats.canPoke(row.thread) {
+            Button { row.chats.poke(row.thread) } label: { Label(Poke.title, systemImage: Poke.symbol) }
+        }
         if isPinned(row) {
             Button { togglePin(row) } label: { Label("Unpin", systemImage: "pin.slash.fill") }
             arrangePinsButton

@@ -2538,6 +2538,16 @@ final class NoodleStore {
         return message
     }
 
+    func canPoke(_ conversation: BotConversation) -> Bool {
+        Poke.isOffered(lastMessage: messagesByConversation[conversation.id]?.last?.body, unavailable: composerUnavailableReason(for: conversation) != nil)
+    }
+
+    /// Asks a bot, or a group, how it is getting on, without opening the conversation.
+    func poke(_ conversation: BotConversation) {
+        guard canPoke(conversation) else { return }
+        do { try sendCommand(Poke.message, to: conversation.id) } catch { errorMessage = error.localizedDescription }
+    }
+
     /// Sends a message from outside the conversation, such as a Shortcut's. Its files are copied into the
     /// conversation as dropped ones are, but go with this message alone: what is being written there stays as it is.
     @discardableResult
