@@ -352,6 +352,8 @@ private enum LibrarySection: String, CaseIterable, Identifiable {
   case published = "Published"
   /// Published, with changes since.
   case changed = "Changed"
+  /// Marked private, so they can't be published.
+  case privates = "Private"
   var id: Self { self }
   var symbol: String {
     switch self {
@@ -363,6 +365,7 @@ private enum LibrarySection: String, CaseIterable, Identifiable {
     case .apps: "app"
     case .published: "globe"
     case .changed: "square.and.arrow.up"
+    case .privates: "lock"
     }
   }
 }
@@ -419,6 +422,11 @@ private struct LibraryView: View {
     }
   }
   private var hasPublished: Bool { space != .hub && !publisher.published.isSubset(of: library.hidden) }
+  private var hasPrivate: Bool {
+    library.entries.contains {
+      $0.package.manifest.isPrivate == true && !library.hidden.contains($0.id) && library.hub.contains($0.id) == (space == .hub)
+    }
+  }
   /// How many published noodlets have changes to publish; a Hub's noodlets are never published here.
   private var changes: Int { space == .hub ? 0 : publisher.changed.subtracting(library.hidden).count }
 
@@ -434,13 +442,14 @@ private struct LibraryView: View {
     default: "No noodlets"
     }
   }
-  /// Apps, Published and Changed are there only while they have something in them.
+  /// Apps, Published, Changed and Private are there only while they have something in them.
   private var sections: [LibrarySection] {
     LibrarySection.allCases.filter {
       switch $0 {
       case .apps: hasApps
       case .published: hasPublished
       case .changed: changes > 0
+      case .privates: hasPrivate
       default: true
       }
     }
@@ -458,6 +467,7 @@ private struct LibraryView: View {
         && (section != .apps || library.installed.contains($0.id))
         && (section != .published || publisher.published.contains($0.id))
         && (section != .changed || publisher.changed.contains($0.id))
+        && (section != .privates || $0.package.manifest.isPrivate == true)
         && (section != .recent || library.recent.contains($0.id))
         && (category == nil || $0.package.manifest.category == category)
         && (person == nil || library.hubOwners[$0.id] == person)

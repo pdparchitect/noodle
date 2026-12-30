@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
+- The Library has a Private category for noodlets marked private.
 - Poke a bot to hear how it is getting on: right-click it, or a group, in the sidebar and choose **Poke**. It answers in a few lines, without you typing anything.
 - A computer’s card in the Library shows what was last on its screen, also while the computer is off. For one kept on a Hub, the Hub needs its next version too.
 - Right-click a bot’s icon while you edit the bot to copy it or save it as a PNG. In the Bot Icon window you can paste a picture there too.

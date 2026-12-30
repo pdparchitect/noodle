@@ -55,4 +55,14 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(LibrarySection.category("games").counted(59), "59 noodlets")
         XCTAssertEqual(LibrarySection.computers.counted(1), "1 computer")
     }
+
+    /// Private noodlets have a row of their own and stay in their category; without any the row is gone.
+    func testPrivateNoodletsHaveARow() {
+        let diary = LibraryListing(id: UUID(), kind: .noodlet, title: "Diary", category: "writing", isPrivate: true)
+        let shelves = LibrarySection.shelves([noodlet("Snake", "games"), diary], categories: ["games", "writing"])
+        XCTAssertEqual(shelves.map(\.section), [.category("games"), .category("writing"), .privates])
+        XCTAssertEqual(shelves.last?.items, [diary])
+        XCTAssertEqual(LibrarySection.privates.counted(1), "1 noodlet")
+        XCTAssertFalse(LibrarySection.shelves([noodlet("Snake", "games")], categories: ["games"]).contains { $0.section == .privates })
+    }
 }

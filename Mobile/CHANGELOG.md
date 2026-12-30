@@ -4,6 +4,7 @@
 
 ### Added
 
+- The Library has a Private category for noodlets marked private.
 - Poke a bot to hear how it is getting on: touch and hold it, or a group, and choose Poke. It answers in a few lines, without you typing anything.
 - Show the Library among your chats: turn on Show Library in Settings → Conversation List, and each category of noodlets, your computers and your browsers come under your bots and groups, as icons or rows.
 - A computer’s card in the Library shows what was last on its screen, also while the computer is off. The Hub needs its next version too.

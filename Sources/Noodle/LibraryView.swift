@@ -18,6 +18,7 @@ extension LibrarySection {
         case .category(let name): NoodletManifest.symbol(forCategory: name)
         case .computers: "desktopcomputer"
         case .browsers: "globe"
+        case .privates: "lock"
         }
     }
 
