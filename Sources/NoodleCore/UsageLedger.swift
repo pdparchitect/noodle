@@ -59,9 +59,12 @@ public struct UsageSample: Hashable, Sendable {
     public var owner: UUID?
     /// The login the bot ran on: one of its harness's profiles, or the default one's ID.
     public var profile: UUID?
+    /// Set when this stands for a task the bot completed rather than a model call; its tokens are then none.
+    public var taskID: UUID?
 
     public init(date: Date, agentID: UUID, agentName: String, harness: String, model: String,
-                tokens: UsageTokens, costUSD: Double?, session: String? = nil, owner: UUID? = nil, profile: UUID? = nil) {
+                tokens: UsageTokens, costUSD: Double?, session: String? = nil, owner: UUID? = nil, profile: UUID? = nil,
+                taskID: UUID? = nil) {
         self.date = date
         self.agentID = agentID
         self.agentName = agentName
@@ -72,6 +75,7 @@ public struct UsageSample: Hashable, Sendable {
         self.session = session
         self.owner = owner
         self.profile = profile
+        self.taskID = taskID
     }
 }
 
@@ -99,6 +103,8 @@ public struct UsageDay: Hashable, Sendable {
     public var owner: UUID?
     /// The login it ran on; nil in records from before profiles were kept.
     public var profile: UUID?
+    /// Tasks completed; nil on days from before tasks were kept.
+    public var tasks: Int?
 }
 
 /// Append-only history that outlives the agents it describes.
@@ -131,7 +137,7 @@ public final class UsageLedger: @unchecked Sendable {
                     cache_write INTEGER NOT NULL, reasoning INTEGER NOT NULL, cost_usd REAL);
                 CREATE INDEX IF NOT EXISTS usage_time ON usage(time);
                 """)
-            for column in ["session", "owner", "profile"] {
+            for column in ["session", "owner", "profile", "task"] {
                 if try !withStatement("SELECT 1 FROM pragma_table_info('usage') WHERE name = '\(column)'", { sqlite3_step($0) == SQLITE_ROW }) {
                     try execute("ALTER TABLE usage ADD COLUMN \(column) TEXT")
                 }
@@ -139,6 +145,7 @@ public final class UsageLedger: @unchecked Sendable {
             try execute("CREATE INDEX IF NOT EXISTS usage_session ON usage(session)")
             try execute("CREATE INDEX IF NOT EXISTS usage_owner ON usage(owner, time)")
             try execute("CREATE INDEX IF NOT EXISTS usage_agent ON usage(agent_id, time)")
+            try execute("CREATE UNIQUE INDEX IF NOT EXISTS usage_task ON usage(task) WHERE task IS NOT NULL")
         } catch {
             sqlite3_close(db)
             throw error
@@ -147,10 +154,15 @@ public final class UsageLedger: @unchecked Sendable {
 
     deinit { sqlite3_close(db) }
 
-    public func record(_ sample: UsageSample) throws {
-        try withStatement("""
-            INSERT INTO usage (time, agent_id, agent_name, harness, model, input, output, cache_read, cache_write, reasoning, cost_usd, session, owner, profile)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    /// Returns whether it was new: a task counts once, when first completed. A task counts under the model its bot last
+    /// used on the same login, as harnesses name models their own way.
+    @discardableResult
+    public func record(_ sample: UsageSample) throws -> Bool {
+        var sample = sample
+        if sample.taskID != nil, let model = try lastModel(like: sample) { sample.model = model }
+        return try withStatement("""
+            INSERT OR IGNORE INTO usage (time, agent_id, agent_name, harness, model, input, output, cache_read, cache_write, reasoning, cost_usd, session, owner, profile, task)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """) { statement in
             sqlite3_bind_double(statement, 1, sample.date.timeIntervalSince1970)
             bind(sample.agentID.uuidString, to: statement, at: 2)
@@ -165,7 +177,20 @@ public final class UsageLedger: @unchecked Sendable {
             if let session = sample.session { bind(session, to: statement, at: 12) } else { sqlite3_bind_null(statement, 12) }
             if let owner = sample.owner { bind(owner.uuidString, to: statement, at: 13) } else { sqlite3_bind_null(statement, 13) }
             if let profile = sample.profile { bind(profile.uuidString, to: statement, at: 14) } else { sqlite3_bind_null(statement, 14) }
+            if let task = sample.taskID { bind(task.uuidString, to: statement, at: 15) } else { sqlite3_bind_null(statement, 15) }
             guard sqlite3_step(statement) == SQLITE_DONE else { throw UsageLedgerError("Could not save usage: \(reason).") }
+            return sqlite3_changes(db) > 0
+        }
+    }
+
+    private func lastModel(like sample: UsageSample) throws -> String? {
+        try withStatement("""
+            SELECT model FROM usage WHERE agent_id = ? AND harness = ? AND profile IS ? AND task IS NULL ORDER BY time DESC LIMIT 1
+            """) { statement in
+            bind(sample.agentID.uuidString, to: statement, at: 1)
+            bind(sample.harness, to: statement, at: 2)
+            if let profile = sample.profile { bind(profile.uuidString, to: statement, at: 3) } else { sqlite3_bind_null(statement, 3) }
+            return sqlite3_step(statement) == SQLITE_ROW ? text(statement, 0) : nil
         }
     }
 
@@ -178,9 +203,9 @@ public final class UsageLedger: @unchecked Sendable {
         struct Key: Hashable { var day: Date; var agent: UUID; var harness, model: String; var owner, profile: UUID? }
         // An equality predicate lets SQLite use the agent-and-time index for a single bot.
         let agentFilter = agentID == nil ? "" : "AND agent_id = ?"
-        let quarters: [(Key, UsageTokens, Double?)] = try withStatement("""
+        let quarters: [(Key, UsageTokens, Double?, Int)] = try withStatement("""
             SELECT CAST(time / 900 AS INTEGER) AS quarter, agent_id, harness, model,
-                   SUM(input), SUM(output), SUM(cache_read), SUM(cache_write), SUM(reasoning), SUM(cost_usd), owner, profile
+                   SUM(input), SUM(output), SUM(cache_read), SUM(cache_write), SUM(reasoning), SUM(cost_usd), owner, profile, COUNT(task)
             FROM usage
             WHERE time >= ? AND time < ? \(agentFilter)
             GROUP BY quarter, agent_id, harness, model, owner, profile
@@ -190,7 +215,7 @@ public final class UsageLedger: @unchecked Sendable {
             if let agentID {
                 bind(agentID.uuidString, to: statement, at: 3)
             }
-            var rows: [(Key, UsageTokens, Double?)] = []
+            var rows: [(Key, UsageTokens, Double?, Int)] = []
             while sqlite3_step(statement) == SQLITE_ROW {
                 guard let agentID = UUID(uuidString: text(statement, 1)) else { continue }
                 let quarter = Date(timeIntervalSince1970: Double(sqlite3_column_int64(statement, 0)) * 900)
@@ -200,14 +225,18 @@ public final class UsageLedger: @unchecked Sendable {
                 let cost = sqlite3_column_type(statement, 9) == SQLITE_NULL ? nil : sqlite3_column_double(statement, 9)
                 rows.append((Key(day: Calendar.current.startOfDay(for: quarter), agent: agentID, harness: text(statement, 2),
                                  model: text(statement, 3), owner: UUID(uuidString: text(statement, 10)),
-                                 profile: UUID(uuidString: text(statement, 11))), tokens, cost))
+                                 profile: UUID(uuidString: text(statement, 11))), tokens, cost, Int(sqlite3_column_int64(statement, 12))))
             }
             return rows
         }
-        var totals: [Key: (tokens: UsageTokens, cost: Double?)] = [:]
-        for (key, tokens, cost) in quarters {
+        var totals: [Key: (tokens: UsageTokens, cost: Double?, tasks: Int)] = [:]
+        for (key, tokens, cost, tasks) in quarters {
             let sum = totals[key]
-            totals[key] = ((sum?.tokens ?? UsageTokens()) + tokens, sum?.cost.map { $0 + (cost ?? 0) } ?? cost)
+            totals[key] = ((sum?.tokens ?? UsageTokens()) + tokens, sum?.cost.map { $0 + (cost ?? 0) } ?? cost, (sum?.tasks ?? 0) + tasks)
+        }
+        let firstTask: Date? = try withStatement("SELECT MIN(time) FROM usage WHERE task IS NOT NULL") { statement in
+            guard sqlite3_step(statement) == SQLITE_ROW, sqlite3_column_type(statement, 0) != SQLITE_NULL else { return nil }
+            return Calendar.current.startOfDay(for: Date(timeIntervalSince1970: sqlite3_column_double(statement, 0)))
         }
         var names: [UUID: String] = [:]
         for agent in Set(totals.keys.map(\.agent)) {
@@ -218,7 +247,8 @@ public final class UsageLedger: @unchecked Sendable {
         }
         return totals.map { key, total in
             UsageDay(day: key.day, agentID: key.agent, agentName: names[key.agent] ?? "", harness: key.harness, model: key.model,
-                     tokens: total.tokens, costUSD: total.cost, owner: key.owner, profile: key.profile)
+                     tokens: total.tokens, costUSD: total.cost, owner: key.owner, profile: key.profile,
+                     tasks: firstTask.map { key.day >= $0 } == true ? total.tasks : nil)
         }.sorted { ($0.day, $0.agentID.uuidString, $0.harness, $0.model) < ($1.day, $1.agentID.uuidString, $1.harness, $1.model) }
     }
 
@@ -253,7 +283,7 @@ public final class UsageLedger: @unchecked Sendable {
 
     private func spending(where column: String, is id: UUID, after start: Date) throws -> [UsageSpend] {
         try withStatement("""
-            SELECT time, input + cache_write + output FROM usage WHERE \(column) = ? AND time > ? ORDER BY time
+            SELECT time, input + cache_write + output FROM usage WHERE \(column) = ? AND time > ? AND task IS NULL ORDER BY time
             """) { statement in
             bind(id.uuidString, to: statement, at: 1)
             sqlite3_bind_double(statement, 2, start.timeIntervalSince1970)

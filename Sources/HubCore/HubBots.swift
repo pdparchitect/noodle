@@ -179,7 +179,13 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             Task { @MainActor in guard let self else { return }; self.runtime.refreshWakes(for: id, repository: self.repository) }
         }
         messenger.onCallRequested = { [weak self] id in Task { @MainActor in self?.ringCall(of: id) } }
-        messenger.onTasksChanged = { [weak self] id in Task { @MainActor in self?.tasksChanged(of: id) } }
+        messenger.onTasksChanged = { [weak self] id in
+            Task { @MainActor in
+                guard let self else { return }
+                self.runtime.recordFinishedTasks(of: id, repository: self.repository)
+                self.tasksChanged(of: id)
+            }
+        }
         messenger.onApprovalsChanged = { [weak self] id in Task { @MainActor in self?.approvalsChanged(of: id) } }
         messenger.onGroupMembersChanged = { [weak self] before, after, _ in
             Task { @MainActor in self?.leadChangedMembers(from: before, to: after) }
@@ -3179,8 +3185,8 @@ extension HubBots {
             return .init(person: user.name, plan: access.plans.first { $0.id == user.plan }?.name ?? "Default", used: used.tokens,
                          limit: used.limit.tokens, period: used.limit.periodName, heldUntil: tokenLimits.holds[user.id])
         }
-        return LinkUsageSummary(from: query.from, to: query.to, by: query.by, tokens: tokens(report.tokens), cost: report.cost,
-                                rows: report.rows.map { .init(name: $0.group, tokens: tokens($0.tokens), cost: $0.cost, share: report.share(of: $0)) },
+        return LinkUsageSummary(from: query.from, to: query.to, by: query.by, tokens: tokens(report.tokens), cost: report.cost, tasks: report.tasks,
+                                rows: report.rows.map { .init(name: $0.group, tokens: tokens($0.tokens), cost: $0.cost, tasks: $0.tasks, share: report.share(of: $0)) },
                                 limits: limits)
     }
 }

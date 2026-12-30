@@ -8,6 +8,7 @@
 - Pin computers, browsers and applet categories beside your Investigations, agents and groups: right-click one in the sidebar and choose Pin.
 - Drag your pins in the sidebar to put them in the order you want, in the list or as icons.
 - Computers, browsers and applets are in the sidebar’s search by name, and applets are in the command palette (⌘K) too.
+- Usage has a **Tasks** measure: how many tasks your agents completed over the period, counted once each from this version on, with the average tokens and cost per task.
 
 ### Fixed
 

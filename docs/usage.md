@@ -126,6 +126,11 @@ History is kept across restarts and after a bot is deleted. Claude Code, Codex,
 Grok Build, FX, OpenCode, Copilot and Devin report tokens; only Claude Code reports cost. Muse,
 Antigravity and Apple Intelligence are not counted yet.
 
+Switch the measure to **Tasks** to see how many tasks your bots completed, and
+the average tokens and cost per task. The average divides all of a bot's usage by
+its completed tasks, including work that was never a task. A task counts once,
+even if the bot reopens it, and dropped tasks don't count.
+
 Switch the measure to **Disk** to see how much space Noodle takes, by kind or by
 bot. Once a day, Noodle deletes the sessions a bot's harness has not used for a
 week, including those left behind by a harness the bot used before, and the

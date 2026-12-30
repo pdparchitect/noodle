@@ -67,7 +67,7 @@ public struct UsageReport: Sendable {
     }
 
     public enum Metric: String, CaseIterable, Identifiable, Sendable {
-        case tokens = "Tokens", cost = "Cost", disk = "Disk"
+        case tokens = "Tokens", cost = "Cost", tasks = "Tasks", disk = "Disk"
         public var id: Self { self }
     }
 
@@ -82,6 +82,11 @@ public struct UsageReport: Sendable {
         public let group: String
         public let tokens: UsageTokens
         public let cost: Double?
+        /// Tasks completed.
+        public let tasks: Int
+        /// What a completed task took on average, from the days that kept tasks; nil without any.
+        public let tokensPerTask: Int?
+        public let costPerTask: Double?
         /// The bot, when grouped by bot.
         public var agentID: UUID?
         public var id: String { group }
@@ -98,6 +103,10 @@ public struct UsageReport: Sendable {
     public let bars: [Bar]
     public let tokens: UsageTokens
     public let cost: Double?
+    /// Tasks completed, and what one took on average, as in a row.
+    public let tasks: Int
+    public let tokensPerTask: Int?
+    public let costPerTask: Double?
     public let cacheHitRate: Double
     public let dailyAverage: Double
 
@@ -128,6 +137,8 @@ public struct UsageReport: Sendable {
         self.metric = metric
         let days = days.filter { day in
             guard range.contains(day.day) else { return false }
+            // A harness that reports no usage completes tasks too, which are no row of tokens or cost.
+            if metric != .tasks, day.tasks ?? 0 > 0, day.tokens.total == 0, day.costUSD == nil { return false }
             return switch user {
             case nil: true
             case .user(let id): people.owner(of: day) == id
@@ -162,18 +173,21 @@ public struct UsageReport: Sendable {
             case .model: day.model.isEmpty ? "Default Model" : day.model
             }
         }
-        func value(_ tokens: UsageTokens, _ cost: Double?) -> Double {
-            metric == .cost ? cost ?? 0 : Double(tokens.total)
-        }
         func sumCost(_ days: [UsageDay]) -> Double? {
             let costs = days.compactMap(\.costUSD)
             return costs.isEmpty ? nil : costs.reduce(0, +)
         }
-        rows = Dictionary(grouping: days, by: group).map { group, days in
-            Row(group: group, tokens: days.reduce(UsageTokens()) { $0 + $1.tokens }, cost: sumCost(days),
-                agentID: grouping == .agent ? days.first?.agentID : nil)
+        func sum(_ days: [UsageDay], group: String = "", agentID: UUID? = nil) -> Row {
+            let tasks = days.reduce(0) { $0 + ($1.tasks ?? 0) }
+            let kept = days.filter { $0.tasks != nil }
+            return Row(group: group, tokens: days.reduce(UsageTokens()) { $0 + $1.tokens }, cost: sumCost(days), tasks: tasks,
+                       tokensPerTask: tasks > 0 ? kept.reduce(0) { $0 + $1.tokens.total } / tasks : nil,
+                       costPerTask: tasks > 0 ? sumCost(kept).map { $0 / Double(tasks) } : nil, agentID: agentID)
         }
-        .sorted { (value($0.tokens, $0.cost), $1.group) > (value($1.tokens, $1.cost), $0.group) }
+        rows = Dictionary(grouping: days, by: group).map { group, days in
+            sum(days, group: group, agentID: grouping == .agent ? days.first?.agentID : nil)
+        }
+        .sorted { (Self.value(of: $0, metric), $1.group) > (Self.value(of: $1, metric), $0.group) }
         // Hues go in name order so a new period or measure does not repaint a
         // group just because its rank changed.
         let named = rows.prefix(Self.colorCount).map(\.group).sorted()
@@ -182,24 +196,29 @@ public struct UsageReport: Sendable {
         for day in days {
             let bucket = calendar.dateInterval(of: bucket, for: day.day)?.start ?? day.day
             let name = named.contains(group(day)) ? group(day) : Self.otherGroup
-            sums[bucket, default: [:]][name, default: 0] += value(day.tokens, day.costUSD)
+            sums[bucket, default: [:]][name, default: 0] += Self.value(of: sum([day]), metric)
         }
         let order = groups
         bars = sums.flatMap { bucket, values in values.map { Bar(bucket: bucket, group: $0.key, value: $0.value) } }
             .sorted { ($0.bucket, order.firstIndex(of: $0.group) ?? 0) < ($1.bucket, order.firstIndex(of: $1.group) ?? 0) }
-        tokens = days.reduce(UsageTokens()) { $0 + $1.tokens }
-        cost = sumCost(days)
+        let total = sum(days)
+        (tokens, cost) = (total.tokens, total.cost)
+        (tasks, tokensPerTask, costPerTask) = (total.tasks, total.tokensPerTask, total.costPerTask)
         cacheHitRate = tokens.promptTotal > 0 ? Double(tokens.cacheRead) / Double(tokens.promptTotal) : 0
         let dayCount = max(1, calendar.dateComponents([.day], from: range.lowerBound, to: range.upperBound).day ?? 1)
-        dailyAverage = value(tokens, cost) / Double(dayCount)
+        dailyAverage = Self.value(of: total, metric) / Double(dayCount)
     }
 
     public func share(of row: Row) -> Double? {
-        let total = rows.reduce(0) { $0 + value(of: $1) }
-        return total > 0 ? value(of: row) / total : nil
+        let total = rows.reduce(0) { $0 + Self.value(of: $1, metric) }
+        return total > 0 ? Self.value(of: row, metric) / total : nil
     }
 
-    private func value(of row: Row) -> Double {
-        metric == .cost ? row.cost ?? 0 : Double(row.tokens.total)
+    private static func value(of row: Row, _ metric: Metric) -> Double {
+        switch metric {
+        case .cost: row.cost ?? 0
+        case .tasks: Double(row.tasks)
+        case .tokens, .disk: Double(row.tokens.total)
+        }
     }
 }

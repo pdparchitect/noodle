@@ -293,7 +293,7 @@ public final class AgentRuntimeCoordinator {
             self.snapshots[id] = .init(agentID: id, phase: .failed, detail: "The previous runtime could not be stopped. Use Kick to retry.")
         }
     }
-    /// Receives what each model call cost. Nothing is kept here.
+    /// Receives what each model call cost, and each task a bot completed. Nothing is kept here.
     @ObservationIgnored public var onUsage: (@MainActor (UsageSample) -> Void)?
     /// How much of each signed-in account's plan limits is used, as the harnesses last reported.
     public let subscriptionUsage: SubscriptionUsageStore
@@ -1402,6 +1402,18 @@ public final class AgentRuntimeCoordinator {
                 model: reading.model.isEmpty ? agent.modelIdentifier ?? "" : reading.model,
                 tokens: reading.tokens, costUSD: reading.costUSD, session: reading.session,
                 profile: profile ?? HarnessProfileStore.defaultID(provider)))
+        }
+    }
+
+    /// Reports the tasks a bot has done, for hosts to call when one of its tasks changes. The ledger counts each once,
+    /// under the login the bot runs on now.
+    public func recordFinishedTasks(of agentID: UUID, repository: WorkspaceRepository) {
+        guard let onUsage, let agent = try? repository.loadAgents().first(where: { $0.id == agentID }),
+              let login = runningLogin(for: agent, repository: repository) else { return }
+        for task in (try? repository.loadTasks(agentID: agentID)) ?? [] where task.state == .done {
+            onUsage(UsageSample(date: task.updatedAt, agentID: agentID, agentName: agent.displayName, harness: login.provider.rawValue,
+                model: agent.modelIdentifier ?? "", tokens: UsageTokens(), costUSD: nil,
+                profile: login.profile ?? HarnessProfileStore.defaultID(login.provider), taskID: task.id))
         }
     }
 

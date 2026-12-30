@@ -132,10 +132,11 @@ import WinUI
 
     private func show(_ usage: LinkUsageSummary) {
         summary.text = "\(Self.tokens(usage.tokens.total)) tokens" + (usage.cost.map { " · \(Self.cost($0))" } ?? "")
+            + (LinkUsageSummary.shown(tasks: usage.tasks).map { " · \($0)" } ?? "")
         rows.children.clear()
         if usage.rows.isEmpty { rows.children.append(Self.text("Nothing used in this period.", secondary: true)) }
         for row in usage.rows {
-            let parts = [row.name, "\(Self.tokens(row.tokens.total)) tokens", row.cost.map(Self.cost),
+            let parts = [row.name, "\(Self.tokens(row.tokens.total)) tokens", row.cost.map(Self.cost), LinkUsageSummary.shown(tasks: row.tasks),
                          row.share.map { String(format: "%.0f%%", $0 * 100) }]
             rows.children.append(Self.text(parts.compactMap { $0 }.joined(separator: " · ")))
         }
