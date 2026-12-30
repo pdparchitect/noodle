@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test from 'node:test'
+import vm from 'node:vm'
 import worker from '../src/index.ts'
 import * as Get from '../src/get.ts'
 import { BLOCKED, SCRIPT, STYLE, handleGet } from '../src/get.ts'
@@ -195,9 +196,47 @@ test('leaves a phone the way to play a noodlet that says it works by touch', asy
   assert.ok(Get.SCRIPT.includes("theatre && phone && !theatre.classList.contains('touch')"))
 })
 
+test('listens for touches around the frame, without which an iPhone gives the noodlet none', () => {
+  assert.ok(Get.SCRIPT.includes("screen.addEventListener('touchstart', () => {}, { passive: false })"))
+})
+
 test('keeps a double tap from zooming the page, and leaves pinching to zoom', async () => {
   assert.ok(Get.STYLE.includes('html{touch-action:manipulation}'))
   assert.ok(!/user-scalable|maximum-scale/.test((await get('/github/a/b', web())).body))
+})
+
+test('makes the second of two quick taps a click where a noodlet wants no zoom, and nothing else', () => {
+  const heard = {}, sent = []
+  class Element {
+    constructor(touchAction, field = false) { Object.assign(this, { touchAction, field, parentElement: null }) }
+    closest() { return this.field ? this : null }
+    dispatchEvent(event) { sent.push(event) }
+  }
+  class MouseEvent { constructor(type, values) { Object.assign(this, { type, ...values }) } }
+  const inside = { Element, MouseEvent, fetch: () => {}, getComputedStyle: (part) => part, addEventListener: (type, listener) => { heard[type] = listener }, navigator: {}, document: {}, location: { href: ORIGIN } }
+  vm.runInNewContext(Get.STAND_IN, Object.assign(inside, { window: inside, self: inside, globalThis: inside }))
+  const tap = (target, timeStamp, { x = 50, to = x, prevented = '' } = {}) => {
+    let stopped = false
+    sent.length = 0
+    const touch = (type, clientX, time) => ({ target, timeStamp: time, cancelable: true, defaultPrevented: prevented === type, touches: type === 'touchstart' ? [{}] : [], changedTouches: [{ clientX, clientY: 60 }], preventDefault: () => { stopped = true } })
+    heard.touchstart(touch('touchstart', x, timeStamp))
+    heard.touchend(touch('touchend', to, timeStamp + 50))
+    return [stopped, ...sent.map((event) => `${event.type} ${event.clientX},${event.clientY}`)]
+  }
+  const game = new Element('none'), page = new Element('auto'), part = new Element('auto')
+  part.parentElement = game
+  const click = [true, 'mousedown 50,60', 'mouseup 50,60', 'click 50,60'], left = [false]
+  assert.deepEqual(tap(game, 1000), left)
+  assert.deepEqual(tap(game, 1200), click)
+  assert.deepEqual(tap(part, 1400), click)
+  assert.deepEqual(tap(game, 1600, { x: 200 }), left, 'one somewhere else')
+  assert.deepEqual(tap(game, 1800, { x: 200, to: 300 }), [true], 'a swipe')
+  assert.deepEqual(tap(game, 2000), left, 'the tap after a swipe')
+  assert.deepEqual(tap(game, 2200, { prevented: 'touchstart' }), left, 'one the noodlet handled')
+  assert.deepEqual(tap(game, 2400, { prevented: 'touchend' }), [true], 'one the noodlet wants no click for')
+  assert.deepEqual(tap(game, 3000), left, 'a slow one')
+  assert.deepEqual(tap(page, 3200), left, 'where zooming is wanted')
+  assert.deepEqual(tap(new Element('none', true), 3400), left, 'a text field')
 })
 
 test('lets a noodlet that plays in the page read game controllers', () => {
