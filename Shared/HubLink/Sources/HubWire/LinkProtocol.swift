@@ -1249,10 +1249,13 @@ public struct LinkComputer: Codable, Equatable, Identifiable, Sendable {
     public var botIDs: [UUID]
     /// Whether it has a screen to watch, rather than terminals alone; nil from a Hub that does not say.
     public var hasDesktop: Bool?
+    /// The release of its system it runs, as Ubuntu 24.04; nil for a kind without releases or from a Hub that does not say.
+    public var release: String?
 
     public init(id: UUID, name: String, description: String? = nil, kind: String, state: String, symbol: String,
-                colour: Int = 0, icon: Data? = nil, botIDs: [UUID] = [], hasDesktop: Bool? = nil) {
+                colour: Int = 0, icon: Data? = nil, botIDs: [UUID] = [], hasDesktop: Bool? = nil, release: String? = nil) {
         self.hasDesktop = hasDesktop
+        self.release = release
         self.id = id
         self.name = name
         self.description = description
@@ -1292,18 +1295,25 @@ private enum LinkDeletion {
     }
 }
 
-/// A kind of computer the Hub can make.
+/// A kind of computer the Hub can make, in one release of its system. A kind with several releases has a template for
+/// each, with the same `kind`, so a device offers the kind once with a choice of its releases.
 public struct LinkComputerTemplate: Codable, Equatable, Identifiable, Sendable {
     public var id: String
     public var name: String
     public var description: String
     public var symbol: String
+    /// Its system's family, as Linux; nil for a kind without releases or from a Hub that does not say.
+    public var kind: String?
+    /// The release of the system it installs, as Ubuntu 24.04.
+    public var release: String?
 
-    public init(id: String, name: String, description: String, symbol: String) {
+    public init(id: String, name: String, description: String, symbol: String, kind: String? = nil, release: String? = nil) {
         self.id = id
         self.name = name
         self.description = description
         self.symbol = symbol
+        self.kind = kind
+        self.release = release
     }
 }
 

@@ -37,6 +37,14 @@ struct UbuntuBase: Equatable, Sendable {
     static let version = 1
     /// Its disk's size: room for the desktop. Each computer's disk is larger.
     static let diskGiB = 32
+    /// The free space making one takes: the image, the base as the desktop fills it, and some to spare.
+    static let roomGiB = 16
+
+    /// Says how much room making a base takes when `available` bytes are not enough.
+    static func checkRoom(available: Int64) throws {
+        guard available < Int64(roomGiB) << 30 else { return }
+        throw ComputerError("Setting up Ubuntu needs \(roomGiB) GB free where Noodle Computer keeps its computers, and there are \(available >> 30) GB.")
+    }
 
     let folder: URL
 
@@ -66,7 +74,7 @@ struct UbuntuBase: Equatable, Sendable {
 
 /// An Ubuntu computer under QEMU and KVM, in its own folder: `disk.qcow2`, thin over its base's; `efivars.fd`, its copy
 /// of the firmware's variables; `seed.iso`, what cloud-init reads at its first start; and while it runs, `run`, with
-/// QEMU's monitor, the agent's socket, its console and process id. Noodle's agent in it is reached through the
+/// QEMU's monitor, the agent's socket and its process id, and the base's console while it is made. Noodle's agent in it is reached through the
 /// virtio-serial port org.noodle.agent, as Windows' is.
 struct UbuntuMachine: Sendable {
     let folder: URL
@@ -75,6 +83,9 @@ struct UbuntuMachine: Sendable {
     let cpus: Int
     let memoryGiB: Int
     var architecture: WindowsArchitecture = .current
+    /// Whether its console is written to `console`: only the base's, while it is made, for whoever looks into a setup
+    /// that failed. A computer's could grow without end, on the server's disk rather than its own.
+    var keepsConsole = false
 
     var disk: URL { folder.appendingPathComponent("disk.qcow2") }
     var variables: URL { folder.appendingPathComponent("efivars.fd") }
@@ -110,7 +121,7 @@ struct UbuntuMachine: Sendable {
             "-chardev", "socket,id=agent,path=\(agentSocket.path),server=on,wait=off",
             "-device", "virtserialport,bus=serial0.0,chardev=agent,name=org.noodle.agent",
             "-nic", "user,model=virtio-net-pci",
-            "-serial", "file:\(console.path)",
+            "-serial", keepsConsole ? "file:\(console.path)" : "none",
             "-qmp", "unix:\(monitor.path),server=on,wait=off",
             "-pidfile", processFile.path,
             "-display", "none",
@@ -122,7 +133,8 @@ struct UbuntuMachine: Sendable {
 
 /// What makes Ubuntu set itself up with no one there: cloud-init's files, on a disc labelled cidata. The base's install
 /// the desktop and the account, run the agent's setup.sh from the same disc, and restart into the desktop, where the
-/// agent says hello; each computer's give it a name and an identity of its own.
+/// agent says hello, or turn it off if the setup failed, so ncomputerd hears at once; each computer's give it a name
+/// and an identity of its own.
 enum UbuntuSetup {
     /// The account bots work as, as on Noodle Computer's other systems.
     static let account = "agent"
@@ -146,11 +158,12 @@ enum UbuntuSetup {
         package_update: true
         package_upgrade: true
         packages: [ubuntu-desktop-minimal]
+        # Restarted only once the setup worked: cloud-init restarting regardless would win over turning it off.
         runcmd:
-          - [sh, -c, "mkdir -p /run/noodle && mount -o ro /dev/disk/by-label/cidata /run/noodle && sh /run/noodle/setup.sh"]
+          - [sh, -c, "mkdir -p /run/noodle && mount -o ro /dev/disk/by-label/cidata /run/noodle && sh /run/noodle/setup.sh && touch /run/noodle-ready || poweroff"]
         power_state:
           mode: reboot
-          condition: true
+          condition: test -f /run/noodle-ready
 
         """
     }

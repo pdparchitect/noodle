@@ -39,7 +39,7 @@ service on a server (socket `/run/ncomputerd/ncomputerd.sock`) or a `systemctl -
 desktop. Everything on Linux is a client of that daemon: noodled, the `ncomputerctl` command for its
 administrator, `ncomputer` for people and agents and, one day, a Linux app. `ncomputer` is one client on every
 system: what it does is `ComputerClient` in `Bridge`, and only how it reaches its provider differs; the Mac's
-`noodle-computer` becomes it (#436). A Linux UI never hosts the engine itself. Linux computers run on QEMU/KVM only; there is no Docker or Podman kind.
+`noodle-computer` becomes it (#436). A Linux UI never hosts the engine itself. Computers on Linux run on KVM only; there is no Docker or Podman kind.
 noodled and ncomputerd are separate archives and services of Noodle Server: noodled never installs
 ncomputerd, it only connects to its socket when `noodled.yaml` has a `computers:` section.
 
@@ -51,7 +51,7 @@ Where the code goes:
 - `Core`: what a computer is, and the pieces both hosts run. It must build and pass its tests on
   Linux, and CI's test-server-linux job runs them. Put Apple frameworks behind `canImport` and keep
   anything only the Mac needs out of it.
-- `Containers`: Linux computers' images, disks and overlay, and clients' shells in them, on Containerization. Both
+- `Containers`: containers' images, disks and overlay, and clients' shells in them, on Containerization. Both
   hosts build on it, and it pins the same Containerization (a fork until #397 is done).
 - `Sources/ComputerEngine`: the Mac's kinds (Virtualization, Containerization, Local Mac) and its
   provider. It stays Mac-only.
@@ -75,7 +75,7 @@ The sharing is staged, so the Mac app's core changes only when someone can check
    `DesktopSurface` folds onto it in stage 3. Computers without a screen are not shown live: people open a terminal.
    Windows is shown live too, which the Mac does only in its own window: QEMU's monitor writes its screen out
    and types and points through its USB keyboard and tablet (`QEMUScreen`), with no VNC.
-   Linux computers' images are checked every 12 hours, as on the Mac, and `ncomputerctl update` takes a newer one
+   Containers' images are checked every 12 hours, as on the Mac, and `ncomputerctl update` takes a newer one
    through the Bridge's `updateImage`, which only ncomputerd's own account may send until #400 opens it to owners.
    Files move between accounts: noodled stages in its own folder and hands each file to ncomputerd on its
    request's connection (`TransferHandover`, Linux only), where the Mac's apps share a staging folder.

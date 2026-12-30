@@ -21,6 +21,12 @@ import Glibc
 
     public init(data: URL, guest: URL? = UbuntuGuestFiles.current, screens: URL? = nil) {
         self.data = data; self.guest = guest; self.screens = screens
+        // A base left being made when ncomputerd stopped is turned off rather than left holding its memory; the next
+        // Linux computer made starts it again.
+        Task { @MainActor [weak self] in
+            guard let self, self.making == nil else { return }
+            await self.turnOff(self.linux.appendingPathComponent("making"))
+        }
     }
 
     /// How long a start waits for the agent, and a stop for Ubuntu to shut down: shorter than a client waits for either,
@@ -71,9 +77,6 @@ import Glibc
 
     public func awaitInstallation(in folder: URL) async throws -> WindowsAgent {
         guard let firmware = WindowsFirmware.find(data: data) else { throw ComputerError(unavailable() ?? "Linux cannot run here.") }
-        // A base this ncomputerd is not making, left by one that stopped while it made it, is turned off rather than left
-        // holding its memory.
-        if making == nil, isRunning(in: linux.appendingPathComponent("making")) { await turnOff(linux.appendingPathComponent("making")) }
         return try await reach(UbuntuMachine(folder: folder, id: UUID(), firmware: firmware, cpus: 1, memoryGiB: 1), within: Self.firstStartWait)
     }
 
@@ -164,19 +167,21 @@ import Glibc
         throw ComputerError("Ubuntu is running, but Noodle's agent in it did not answer. If it only just started, try again in a minute; otherwise stop the computer and start it again.")
     }
 
-    private func shutDown(_ pid: Int32, agent: WindowsAgent?, monitor: URL) async {
+    /// Whether Ubuntu shut down by itself, rather than had its machine turned off.
+    @discardableResult private func shutDown(_ pid: Int32, agent: WindowsAgent?, monitor: URL) async -> Bool {
         if let agent {
             // The answer may not come before Ubuntu goes, so it is not waited for.
             Task { _ = try? await agent.call(20) }
             let gone = await Self.ends(pid, within: Self.shutdownWait)
             agent.disconnected("Ubuntu shut down.")
-            if gone { return }
+            if gone { return true }
         }
         try? await QEMUMonitor.send(monitor, "system_powerdown")
-        if await Self.ends(pid, within: .seconds(60)) { return }
+        if await Self.ends(pid, within: .seconds(60)) { return true }
         try? await QEMUMonitor.send(monitor, "quit")
         try? await Task.sleep(for: .seconds(2))
         if kill(pid, 0) == 0 { kill(pid, SIGKILL) }
+        return false
     }
 
     private func turnOff(_ folder: URL) async {
@@ -229,39 +234,49 @@ import Glibc
     }
 
     private func make(_ base: UbuntuBase, firmware: WindowsFirmware, guest: URL, progress: @escaping @MainActor (String) -> Void) async throws {
+        if let free = (try? FileManager.default.attributesOfFileSystem(forPath: data.path))?[.systemFreeSize] as? NSNumber {
+            try UbuntuBase.checkRoom(available: free.int64Value)
+        }
         let image = try await download(progress: progress)
         progress("Installing Ubuntu")
         let staging = linux.appendingPathComponent("making", isDirectory: true)
         // One left making the base when ncomputerd stopped is turned off: this one starts again.
         await turnOff(staging)
         try? FileManager.default.removeItem(at: staging)
-        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
-        let machine = UbuntuMachine(folder: staging, id: UUID(), firmware: firmware,
+        var machine = UbuntuMachine(folder: staging, id: UUID(), firmware: firmware,
                                     cpus: min(4, max(2, ProcessInfo.processInfo.activeProcessorCount)), memoryGiB: 4)
-        try FileManager.default.createDirectory(at: machine.run, withIntermediateDirectories: true)
-        _ = try? await QEMUWindows.run("chattr", ["+C", staging.path])
-        try FileManager.default.copyItem(at: firmware.variables, to: machine.variables)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: machine.variables.path)
-        try await QEMUWindows.run("qemu-img", ["convert", "-q", "-O", "qcow2", image.path, machine.disk.path])
-        try await QEMUWindows.run("qemu-img", ["resize", "-q", machine.disk.path, "\(UbuntuBase.diskGiB)G"])
+        machine.keepsConsole = true
         let password = QEMUWindows.password()
-        try await Self.seedDisc(machine.seed, in: machine.run, userData: UbuntuSetup.baseUserData(password: password),
-                                metaData: UbuntuSetup.metaData(instance: "noodle-base-\(UbuntuBase.version)", hostname: "ubuntu"),
-                                files: UbuntuGuestFiles.names.map { guest.appendingPathComponent($0) })
-        try await launch(machine)
         do {
-            // The desktop's packages come from Ubuntu's archive, then it restarts into the desktop.
-            let agent = try await reach(machine, within: .seconds(90 * 60))
+            try FileManager.default.createDirectory(at: machine.run, withIntermediateDirectories: true)
+            _ = try? await QEMUWindows.run("chattr", ["+C", staging.path])
+            try FileManager.default.copyItem(at: firmware.variables, to: machine.variables)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: machine.variables.path)
+            try await QEMUWindows.run("qemu-img", ["convert", "-q", "-O", "qcow2", image.path, machine.disk.path])
+            try await QEMUWindows.run("qemu-img", ["resize", "-q", machine.disk.path, "\(UbuntuBase.diskGiB)G"])
+            try await Self.seedDisc(machine.seed, in: machine.run, userData: UbuntuSetup.baseUserData(password: password),
+                                    metaData: UbuntuSetup.metaData(instance: "noodle-base-\(UbuntuBase.version)", hostname: "ubuntu"),
+                                    files: UbuntuGuestFiles.names.map { guest.appendingPathComponent($0) })
+            try await launch(machine)
+            // The desktop's packages come from Ubuntu's archive, then it restarts into the desktop; a setup that failed
+            // turns it off instead.
+            let agent: WindowsAgent
+            do { agent = try await reach(machine, within: .seconds(90 * 60)) } catch {
+                guard isRunning(in: staging) else { throw ComputerError("Ubuntu's setup failed and it turned itself off; ncomputerd's log shows the end of its console.") }
+                throw error
+            }
             progress("Finishing Ubuntu")
             let (said, status) = try await agent.run("sudo -n cloud-init clean --logs --machine-id")
             guard status == 0 else { throw ComputerError("Ubuntu's setup could not be finished: \(said.trimmingCharacters(in: .whitespacesAndNewlines))") }
             guard let pid = Self.running(machine.processFile) else { throw ComputerError("Ubuntu stopped before it was set up.") }
-            await shutDown(pid, agent: agent, monitor: machine.monitor)
+            // One turned off rather than shut down may not have written all its disk, so it is not kept.
+            guard await shutDown(pid, agent: agent, monitor: machine.monitor) else { throw ComputerError("Ubuntu did not shut down after its setup, so it was not kept.") }
         } catch {
-            // What its console said last, for whoever looks into it.
+            // What its console said last, for whoever looks into it; then nothing of it is left taking space.
             let console = (try? String(contentsOf: machine.console, encoding: .utf8)) ?? ""
             print("ncomputerd: Ubuntu's setup stopped; its console last said:\n\(console.suffix(2000))")
             await turnOff(staging)
+            try? FileManager.default.removeItem(at: staging)
             throw error
         }
         try? FileManager.default.removeItem(at: base.folder)
@@ -286,6 +301,8 @@ import Glibc
         guard let expected = UbuntuRelease.sum(of: name, in: sums) else { throw ComputerError("Canonical's list of Ubuntu images has no \(name).") }
         // Downloaded to a name of its own, which becomes the image's once it is checked.
         let partial = downloads.appendingPathComponent(name + ".unchecked")
+        // One left unchecked by an ncomputerd that stopped would block the download's own from taking its name.
+        try? FileManager.default.removeItem(at: partial)
         try await QEMUWindows.download(UbuntuRelease.folder.appendingPathComponent(name), to: partial, size: nil) { _ in }
         progress("Checking the Ubuntu download")
         let sum = String(decoding: try await QEMUWindows.output("sha256sum", [partial.path]), as: UTF8.self).prefix(64)

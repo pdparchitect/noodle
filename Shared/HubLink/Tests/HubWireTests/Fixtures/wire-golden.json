@@ -119,6 +119,7 @@
         "id" : "00000000-0000-0000-0000-0000000000A0",
         "kind" : "linux",
         "name" : "Box",
+        "release" : "Ubuntu 24.04",
         "state" : "running",
         "symbol" : "desktopcomputer"
       },
@@ -2692,6 +2693,7 @@
         "id" : "00000000-0000-0000-0000-0000000000A0",
         "kind" : "linux",
         "name" : "Box",
+        "release" : "Ubuntu 24.04",
         "state" : "running",
         "symbol" : "desktopcomputer"
       }
@@ -2728,6 +2730,7 @@
           "id" : "00000000-0000-0000-0000-0000000000A0",
           "kind" : "linux",
           "name" : "Box",
+          "release" : "Ubuntu 24.04",
           "state" : "running",
           "symbol" : "desktopcomputer"
         },
@@ -2749,9 +2752,17 @@
     "computerTemplates" : {
       "_0" : [
         {
-          "description" : "A Linux computer",
-          "id" : "linux",
+          "description" : "Ubuntu with its desktop",
+          "id" : "ubuntu-24.04",
+          "kind" : "Linux",
           "name" : "Linux",
+          "release" : "Ubuntu 24.04",
+          "symbol" : "terminal"
+        },
+        {
+          "description" : "A container",
+          "id" : "shell",
+          "name" : "Shell",
           "symbol" : "terminal"
         }
       ]

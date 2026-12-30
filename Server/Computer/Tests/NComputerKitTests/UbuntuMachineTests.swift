@@ -84,6 +84,35 @@ final class UbuntuMachineTests: XCTestCase {
         XCTAssertTrue(data.contains("mode: reboot"), data)
     }
 
+    /// A setup that fails, as when Ubuntu's archive cannot be reached, turns the base off, so ncomputerd hears at once
+    /// rather than wait the hour and a half a desktop may take to install. Only one that worked restarts it: cloud-init
+    /// restarting it regardless would win over turning it off, and the restarted base never sets up again.
+    func testAFailedSetupTurnsTheBaseOff() {
+        let data = UbuntuSetup.baseUserData(password: "Nd-secret")
+        XCTAssertTrue(data.contains("sh /run/noodle/setup.sh && touch /run/noodle-ready || poweroff"), data)
+        XCTAssertTrue(data.contains("condition: test -f /run/noodle-ready"), data)
+        XCTAssertFalse(data.contains("condition: true"), data)
+    }
+
+    /// Only the base's console is kept, for whoever looks into a setup that failed: a computer's could grow to fill the
+    /// server's disk, outside its own.
+    func testOnlyTheBaseKeepsItsConsole() {
+        let computer = machine().arguments(seed: nil, virtioGPU: true).joined(separator: " ")
+        XCTAssertTrue(computer.contains("-serial none"), computer)
+        var making = machine()
+        making.keepsConsole = true
+        XCTAssertTrue(making.arguments(seed: nil, virtioGPU: true).joined(separator: " ").contains("-serial file:/data/Computers/A/run/console.log"))
+    }
+
+    /// Making the base needs room for the image, the desktop and the base itself, and says so before it starts.
+    func testMakingTheBaseNeedsRoom() throws {
+        XCTAssertNoThrow(try UbuntuBase.checkRoom(available: Int64(UbuntuBase.roomGiB) << 30))
+        XCTAssertThrowsError(try UbuntuBase.checkRoom(available: 5 << 30)) { error in
+            XCTAssertEqual(error.localizedDescription,
+                           "Setting up Ubuntu needs \(UbuntuBase.roomGiB) GB free where Noodle Computer keeps its computers, and there are 5 GB.")
+        }
+    }
+
     func testABaseIsTheReleasesAndCurrentOnlyOnceFinished() throws {
         let data = FileManager.default.temporaryDirectory.appendingPathComponent("ubuntu-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: data) }

@@ -6,7 +6,7 @@ order: 0
 # Setting up Rook
 
 This guide is for whoever prepares Rook for a team. Rook needs no accounts in
-the systems it tests: its agents work from Linux computers on the Mac itself,
+the systems it tests: its agents work from containers on the Mac itself,
 and each Mission's computers reach only that Mission's scope.
 
 ## What to prepare

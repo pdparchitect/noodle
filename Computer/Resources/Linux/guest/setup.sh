@@ -52,17 +52,22 @@ disable-lock-screen=true
 [org/gnome/settings-daemon/plugins/power]
 sleep-inactive-ac-type='nothing'
 sleep-inactive-battery-type='nothing'
+
+[com/ubuntu/update-notifier]
+no-show-notifications=true
+hide-reboot-notification=true
+show-apport-crashes=false
 EOF
 dconf update
 
 # Updates are the account's to run: nothing installs them behind its back, holding the package manager while a bot
-# wants it, or asks about them on the desktop.
+# wants it, or asks about them on the desktop, which the notices above keep quiet; removing the notifier would take
+# the desktop's own package with it.
 cat > /etc/apt/apt.conf.d/99noodle <<EOF
 APT::Periodic::Update-Package-Lists "0";
 APT::Periodic::Unattended-Upgrade "0";
 EOF
 systemctl disable apt-daily.timer apt-daily-upgrade.timer
-apt-get remove -y update-notifier || true
 snap refresh --hold || true
 
 echo "Done. Noodle's agent runs at the next sign-in."

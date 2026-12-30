@@ -79,7 +79,7 @@ import Observation
         }
         return LinkComputer(id: computer.id, name: computer.name, description: computer.description, kind: computer.kind,
                             state: computer.state, symbol: computer.symbol, colour: computer.colour, icon: computer.icon,
-                            botIDs: bots.sorted { $0.uuidString < $1.uuidString }, hasDesktop: computer.hasWebDisplay)
+                            botIDs: bots.sorted { $0.uuidString < $1.uuidString }, hasDesktop: computer.hasWebDisplay, release: computer.release)
     }
 
     /// The kinds of computer Noodle Computer on this Mac can make.
@@ -566,7 +566,7 @@ extension ComputerDraft {
 
 extension HubComputers: HubComputing {
     public func linkTemplates(for user: HubUser) async throws -> [LinkComputerTemplate] {
-        try await templates(for: user).map { LinkComputerTemplate(id: $0.id, name: $0.name, description: $0.description, symbol: $0.symbol) }
+        try await templates(for: user).map { LinkComputerTemplate(id: $0.id, name: $0.name, description: $0.description, symbol: $0.symbol, kind: $0.kind, release: $0.release) }
     }
 
     public func create(_ draft: LinkComputerDraft, for user: HubUser) async throws -> LinkComputer {

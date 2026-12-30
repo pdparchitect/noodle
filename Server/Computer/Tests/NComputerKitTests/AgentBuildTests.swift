@@ -5,7 +5,8 @@ import Foundation
 import XCTest
 
 /// Noodle's agent for macOS and Linux computers is one file no package builds: a Noodle Server release compiles it
-/// for Linux on the runner this package is tested on, with that machine's own Swift, as it does for macOS on a Mac.
+/// for Linux on the runner this package is tested on, with that machine's own Swift and its standard library built in,
+/// as here, and for macOS on a Mac.
 final class AgentBuildTests: XCTestCase {
     func testTheAgentBuildsForLinux() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -16,7 +17,7 @@ final class AgentBuildTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: output) }
         let compiler = Process(), said = Pipe()
         compiler.executableURL = URL(fileURLWithPath: swiftc)
-        compiler.arguments = ["-o", output.path, root.appendingPathComponent("Computer/Resources/Agent/NoodleAgent.swift").path]
+        compiler.arguments = ["-O", "-static-stdlib", "-o", output.path, root.appendingPathComponent("Computer/Resources/Agent/NoodleAgent.swift").path]
         compiler.standardError = said
         compiler.standardOutput = said
         try compiler.run()
