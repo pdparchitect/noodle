@@ -312,16 +312,16 @@ struct HubPerson: Hashable, Identifiable, Decodable {
   }
   /// Deletes what noodlets Applet no longer knows saved, as when one was deleted or moved outside
   /// Applet, or removed from the library. Nothing goes when the library could not read everywhere,
-  /// nor for noodlets `inUse`.
+  /// nor for noodlets `inUse` or on a drive that is not connected.
   func removeOrphanedData(keeping inUse: () -> Set<String>) async {
-    guard links != nil else { return }
-    let places = forget(), known = links?.packages() ?? [], walk = walk, root = root
+    guard let links else { return }
+    let places = forget(), known = links.packages(), walk = walk, root = root
     let listed = known.filter { !unlisted.contains(NoodletPackage.digest(Data($0.path.utf8))) }
     let thumbnails = root.appendingPathComponent("Thumbnails", isDirectory: true)
     let found = await Task.detached { walk(places, listed, thumbnails) }.value
     apply(found.entries)
     guard found.complete else { return }
-    let kept = Set(known.map { NoodletPackage.digest(Data($0.path.utf8)) })
+    let kept = Set((known + links.away).map { NoodletPackage.digest(Data($0.path.utf8)) })
     let data = root.appendingPathComponent("Data")
     let saved = await Task.detached { (try? FileManager.default.contentsOfDirectory(atPath: data.path)) ?? [] }.value
     // Checked again before each one: a noodlet opened meanwhile keeps its data.
@@ -422,8 +422,9 @@ struct HubPerson: Hashable, Identifiable, Decodable {
         userInfo: [NSLocalizedDescriptionKey: "\(AppletFormat.title) link registry is unavailable."]) }
     return try links.id(for: package.url)
   }
-  /// Whether the noodlet is still somewhere on this Mac; one that cannot be told is taken to be.
-  func knows(_ id: UUID) -> Bool { links.map { $0.resolve(id) != nil } ?? true }
+  /// Whether the noodlet is still somewhere on this Mac or on a drive that is not connected now; one that cannot be told
+  /// is taken to be.
+  func knows(_ id: UUID) -> Bool { links.map { $0.resolve(id) != nil || $0.isAway(id) } ?? true }
   func package(for id: UUID) throws -> NoodletPackage {
     guard let url = links?.resolve(id) else { throw NSError(domain: "NoodletRegistry", code: 2,
         userInfo: [NSLocalizedDescriptionKey: "This \(AppletFormat.noun) is no longer available."]) }

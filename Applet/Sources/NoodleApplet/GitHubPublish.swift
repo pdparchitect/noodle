@@ -37,6 +37,11 @@ struct PublishedFile: Sendable {
     return names.filter { needed.contains($0) || !ignored.contains($0) }
   }
 
+  /// The files of `package` it ignores, all but its README and picture, which its page on GitHub may show.
+  static func ignored(in package: NoodletPackage) throws -> Set<String> {
+    Set(try package.names()).subtracting(try names(in: package)).subtracting([NoodletReadme.name, "preview.png"])
+  }
+
   /// Every file of `package` that would go, each read alone.
   static func all(in package: NoodletPackage) throws -> [PublishedFile] {
     let names = try names(in: package)
@@ -111,7 +116,8 @@ private struct IgnoredFiles {
   }
 
   private mutating func add(_ lines: [String], in folder: String) {
-    for var line in lines where !line.hasPrefix("#") {
+    // An accent may be written with its letter or apart from it.
+    for var line in lines.map(\.precomposedStringWithCanonicalMapping) where !line.hasPrefix("#") {
       while line.hasSuffix(" "), !line.hasSuffix("\\ ") { line.removeLast() }
       let keeps = line.hasPrefix("!")
       if keeps { line.removeFirst() }
@@ -120,13 +126,13 @@ private struct IgnoredFiles {
       guard !line.isEmpty else { continue }
       // One without a slash matches at any depth.
       let pattern = (line.contains("/") ? [] : ["**"]) + line.split(separator: "/").map(String.init)
-      rules.append(Rule(folder: folder.split(separator: "/").map(String.init), pattern: pattern, onlyFolders: onlyFolders, keeps: keeps))
+      rules.append(Rule(folder: folder.precomposedStringWithCanonicalMapping.split(separator: "/").map(String.init), pattern: pattern, onlyFolders: onlyFolders, keeps: keeps))
     }
   }
 
   /// Whether it, or a folder it is in, is ignored. Nothing in an ignored folder can be kept.
   func contains(_ name: String) -> Bool {
-    let path = name.split(separator: "/").map(String.init)
+    let path = name.precomposedStringWithCanonicalMapping.split(separator: "/").map(String.init)
     return path.indices.contains { end in
       let rule = rules.last { rule in
         (!rule.onlyFolders || end < path.count - 1) && end >= rule.folder.count && path.starts(with: rule.folder)
@@ -168,6 +174,8 @@ private struct IgnoredFiles {
     let head: String?
     let files: [PublishedFile]
     let changes: [Change]
+    /// The noodlet's own files that don't go, as it ignores them.
+    var ignored: Set<String> = []
     /// The repo has moved on since this copy last matched it.
     let movedOn: Bool
     /// Someone else's it was installed from.
@@ -341,7 +349,7 @@ private struct IgnoredFiles {
   private func review(_ entry: LibraryEntry) async throws -> Review {
     // Read again: its bot may have changed it since the library looked.
     let package = try NoodletPackage(url: entry.package.url)
-    let files = try await Task.detached { try PublishedFile.all(in: package) }.value
+    let (files, ignored) = try await Task.detached { (try PublishedFile.all(in: package), try PublishedFile.ignored(in: package)) }.value
     let ownPicture = files.contains { $0.name == "preview.png" }, picture = try? Data(contentsOf: library.thumbnail(of: entry))
     let words = files.contains { $0.name == NoodletReadme.name } ? String(decoding: try PublishedFile.content(of: NoodletReadme.name, in: package), as: UTF8.self) : nil
     // Its own picture is one of its files, whatever the library shows.
@@ -366,14 +374,14 @@ private struct IgnoredFiles {
     let readme = NoodletReadme(package, own: words, there: there, picture: shown, kept: kept, original: original)
     // Without Applet's marks the page there is the person's, unless the noodlet has a whole one of its own.
     let theirs = readme == nil && there != nil && words?.contains("https://get.usenoodle.app/") != true
-    let changes = Self.changes(Self.going(files, readme, to: target, picture: true, without: theirs), head.files), digest = PublishedFile.digest(files)
+    let changes = Self.changes(Self.going(files, readme, to: target, picture: true, without: theirs), head.files, ignored: ignored), digest = PublishedFile.digest(files)
     if changes.isEmpty, head.commit != source.commit || digest != source.content || source.page != NoodletReadme.format {
       // It matches after all, as when the same change was made on another Mac.
       try target.record(head.commit, content: digest, in: package.url)
       await findChanges()
     }
     let filmed = Self.change(film, there: head.hidden[Self.clipName])
-    return Review(target: target, isNew: isNew, head: head.commit, files: files, changes: changes + moved + filmed,
+    return Review(target: target, isNew: isNew, head: head.commit, files: files, changes: changes + moved + filmed, ignored: ignored,
                   movedOn: head.commit != source.commit, original: original,
                   picture: !ownPicture && (readme?.hasNewPicture ?? isNew) ? picture : nil, misplaced: misplaced, clip: filmed.isEmpty ? nil : film, readme: readme)
   }
@@ -406,11 +414,11 @@ private struct IgnoredFiles {
   /// A repo Applet has made but not yet filled holds only the README GitHub starts it with.
   private static func isNew(_ there: [String: String]) -> Bool { Set(there.keys) == ["README.md"] }
 
-  private static func changes(_ files: [PublishedFile], _ there: [String: String]) -> [Change] {
+  private static func changes(_ files: [PublishedFile], _ there: [String: String], ignored: Set<String> = []) -> [Change] {
     let names = Set(files.map(\.name))
-    // What people keep beside a noodlet's own files stays, a picture for its page among it.
+    // What people keep beside a noodlet's own files stays, a picture for its page among it, but not one it now ignores.
     let kept = ["readme", "license", "licence", "copying", "notice", "changelog", "contributing", "preview.png"]
-    let removed = there.keys.filter { name in !names.contains(name) && !kept.contains { name.lowercased().hasPrefix($0) } }
+    let removed = there.keys.filter { name in !names.contains(name) && (ignored.contains(name) || !kept.contains { name.lowercased().hasPrefix($0) }) }
     return files.filter { there[$0.name] != $0.sha }
       .map { Change(file: $0.name, kind: there[$0.name] == nil ? .added : .changed, size: $0.size, keyLine: $0.keyLine) }
       + removed.sorted().map { Change(file: $0, kind: .removed, size: 0, keyLine: nil) }
@@ -486,7 +494,7 @@ private struct IgnoredFiles {
       items.append(["path": prefix + name, "mode": "100644", "type": "blob", "sha": sha])
     }
     let theirs = review.readme == nil && !review.changes.contains { $0.file == NoodletReadme.name }
-    let changes = Self.changes(Self.going(files, review.readme, to: target, picture: picture, without: theirs), head.files), reviewed = Dictionary(uniqueKeysWithValues: files.map { ($0.name, $0.sha) })
+    let changes = Self.changes(Self.going(files, review.readme, to: target, picture: picture, without: theirs), head.files, ignored: review.ignored), reviewed = Dictionary(uniqueKeysWithValues: files.map { ($0.name, $0.sha) })
     for (index, change) in changes.enumerated() {
       try Task.checkCancellation()
       if change.kind == .removed {

@@ -6,7 +6,7 @@ import Foundation
 /// Link identity is independent of a running session and never written into authored packages. A Mac
 /// follows a moved package by its bookmark; Linux has no bookmarks, so there a link follows its path alone.
 public final class NoodletRegistry {
-    private struct Entry: Codable {
+    private struct Entry: Codable, Equatable {
         var id: UUID
         var path: String
         var bookmark: Data
@@ -54,25 +54,31 @@ public final class NoodletRegistry {
     }
 
     /// Every linked package where it is now: its stored path while that exists, else where its
-    /// bookmark leads, in which case the link follows it there. A package found nowhere is forgotten.
+    /// bookmark leads, in which case the link follows it there. A package found nowhere is forgotten, unless it is `away`.
     public func packages() -> [URL] {
-        var found: [URL] = [], changed = false
+        let previous = entries
+        var found: [URL] = []
         entries = entries.filter { entry in
-            if FileManager.default.fileExists(atPath: entry.path) {
-                found.append(URL(fileURLWithPath: entry.path))
-                return true
-            }
-            changed = true
-            return false
+            guard FileManager.default.fileExists(atPath: entry.path) else { return false }
+            found.append(URL(fileURLWithPath: entry.path))
+            return true
         } + entries.compactMap { entry -> Entry? in
-            guard !FileManager.default.fileExists(atPath: entry.path), let url = resolved(entry),
-                  let bookmark = try? Self.bookmark(url)
-            else { return nil }
+            guard !FileManager.default.fileExists(atPath: entry.path) else { return nil }
+            guard let url = resolved(entry), let bookmark = try? Self.bookmark(url) else { return Self.isAway(entry) ? entry : nil }
             found.append(url)
             return Entry(id: entry.id, path: url.path, bookmark: bookmark)
         }
-        if changed { try? persist() }
+        if entries != previous { try? persist() }
         return found
+    }
+
+    /// Where the packages on drives that are not connected now were, and will be once they are.
+    public var away: [URL] { entries.filter(Self.isAway).map { URL(fileURLWithPath: $0.path) } }
+    /// Whether the package is on a drive that is not connected now.
+    public func isAway(_ id: UUID) -> Bool { entries.contains { $0.id == id && Self.isAway($0) } }
+    private static func isAway(_ entry: Entry) -> Bool {
+        let parts = URL(fileURLWithPath: entry.path).pathComponents
+        return parts.count > 3 && parts[1] == "Volumes" && !FileManager.default.fileExists(atPath: "/Volumes/" + parts[2])
     }
 
     /// Forgets the link of the package at `package`; links already shared to it stop opening it.
