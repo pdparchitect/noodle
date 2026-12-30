@@ -20,19 +20,17 @@
   <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png" />
   <link rel="stylesheet" href="styles.css" />
 </head>
-<body>
+<body class="home">
   <a class="skip" href="#main">Skip to content</a>
 
   <header class="nav">
     <div class="wrap nav-in">
       <a class="logo" href="#top" aria-label="Noodle home"><img src="assets/symbol-noodle.svg" alt="Noodle" width="22" height="22" /></a>
       <nav aria-label="Primary">
-        <a href="#groups">Groups</a>
-        <a href="#mobile">Mobile</a>
-        <a href="#computer">Computer</a>
-        <a href="#browser">Browser</a>
-        <a href="#applet">Applet</a>
-        <a href="#hub">Hub</a>
+        <a href="computer/">Computer</a>
+        <a href="browser/">Browser</a>
+        <a href="applet/">Applet</a>
+        <a href="office/">AI office</a>
         <a href="#privacy">Privacy</a>
         <a href="https://github.com/pdparchitect/noodle/blob/main/docs/README.md">Docs</a>
       </nav>
@@ -55,127 +53,78 @@
             <path d="M3192,624.5 L3755,624.5 C3755,469.03 3628.97,343 3473.5,343 C3318.03,343 3192,469.03 3192,624.5 C3192,779.97 3318.03,906 3473.5,906 C3569.89,906 3614.25,877.85 3681.81,821.55"/>
           </svg>
         </h1>
-        <p class="what">Personal AI agents that get things done on your Mac. Add a Hub to share subscriptions and local models with your household or team.</p>
+        <p class="what">Personal AI agents that get things done on your Mac.</p>
         <div class="ctas">
           <a class="btn" href="https://github.com/pdparchitect/noodle/releases/download/suite-latest/Noodle-Installer.pkg">Download for Mac</a>
           <a class="link" href="#download">See all apps <span aria-hidden="true">›</span></a>
         </div>
         <p class="req">Free and source available.</p>
       </div>
-      <div class="wrap">
-        <figure class="hero-shot stage stage-hero tone-wall">
-          <img class="win" src="assets/screenshot-chloe.avif" srcset="assets/screenshot-chloe-small.avif 900w, assets/screenshot-chloe.avif 1242w" sizes="(max-width: 1124px) calc(75vw - 33px), 810px" width="1242" height="862" fetchpriority="high" alt="Noodle on a Mac: Chloe, a personal assistant agent, sends the morning brief. Three things need you today, she has booked the trattoria for Saturday, and two things are waiting on your yes." />
-          <img class="phone" src="assets/mobile-chats.avif" srcset="assets/mobile-chats-small.avif 400w, assets/mobile-chats.avif 600w" sizes="(max-width: 1124px) calc(17vw - 8px), 184px" width="600" height="1202" decoding="async" alt="Noodle Mobile on an iPhone, listing your agents and groups with their latest messages." />
+      <figure class="hero-shot show">
+          <img class="win" src="assets/screenshot-chloe.avif" srcset="assets/screenshot-chloe-small.avif 900w, assets/screenshot-chloe.avif 1242w" sizes="(max-width: 1224px) 93vw, 1100px" width="1242" height="862" fetchpriority="high" alt="Noodle on a Mac: Chloe, a personal assistant agent, sends the morning brief. Three things need you today, she has booked the trattoria for Saturday, and two things are waiting on your yes." />
+          <img class="phone" src="assets/mobile-chats.avif" srcset="assets/mobile-chats-small.avif 400w, assets/mobile-chats.avif 600w" sizes="(max-width: 1224px) 25vw, 218px" width="600" height="1202" decoding="async" alt="Noodle Mobile on an iPhone, listing your agents and groups with their latest messages." />
         </figure>
-      </div>
     </section>
-    <section class="facts">
-      <div class="wrap facts-grid">
-        <div><h3>Agents with a job</h3><p>Each agent has a name, a backstory that sets its role, and its own workspace. It remembers the work you've done together.</p></div>
-        <div><h3>Better together</h3><p>Put several agents in a group with a shared goal. They read each other's messages and split the work between them.</p></div>
-        <div><h3>Yours to keep, and to share</h3><p>Agents run on your own devices, on the AI accounts you already have. Share them with family and friends through your own Hub.</p></div>
-      </div>
-    </section>
-    <section class="feature" id="groups">
-      <div class="wrap narrow">
+    <section class="say"><div class="wrap"><p><b>Each agent has a name, a job and its own workspace.</b> It remembers the work you’ve done together, and runs on the AI accounts you already have.</p></div></section>
+    <section class="story" id="agents">
+      <svg class="noodle" aria-hidden="true"><path/><path/><path/></svg>
+      <div>
+        <p class="ask">Can the three of you get the newsletter ready for tomorrow?</p>
         <h2>One conversation, several agents.</h2>
-        <p class="lead">Start a group, add the agents you need and give them a goal. They work in the same thread, and you step in whenever you like.</p>
+        <p class="lead">Start a group, add the agents you need and give them a goal. They read each other’s messages, split the work, and you step in whenever you like.</p>
       </div>
-      <div class="wrap">
-        <figure class="shot stage stage-one tone-clay"><img class="win" src="assets/screenshot-group-chat.avif" srcset="assets/screenshot-group-chat-small.avif 900w, assets/screenshot-group-chat.avif 1240w" sizes="(max-width: 1124px) calc(76vw - 33px), 818px" width="1240" height="860" loading="lazy" decoding="async" alt="The Morning crew group chat in Noodle: Ada, Clara and Milo research, write and illustrate a newsletter together, with the generated cover in the conversation." /></figure>
+      <figure><img class="win" src="assets/screenshot-group-chat.avif" srcset="assets/screenshot-group-chat-small.avif 900w, assets/screenshot-group-chat.avif 1240w" sizes="(max-width: 1000px) calc(100vw - 44px), (max-width: 1448px) 63vw, 885px" width="1240" height="860" decoding="async" alt="The Morning crew group chat in Noodle: Ada, Clara and Milo research, write and illustrate a newsletter together, with the generated cover in the conversation." loading="lazy" /></figure>
+      <div>
+        <p class="ask">Sort these scans and put the totals in a spreadsheet.</p>
+        <h2>A computer for every agent.</h2>
+        <p class="lead">Give an agent its own desktop that runs privately on your Mac. It installs what it needs, and everything is still there tomorrow.</p>
+        <p class="meta"><a href="computer/">Noodle Computer <span aria-hidden="true">›</span></a></p>
       </div>
+      <figure><img class="win" src="assets/screenshot-computer.avif" srcset="assets/screenshot-computer-small.avif 960w, assets/screenshot-computer.avif 1454w" sizes="(max-width: 1000px) calc(100vw - 44px), (max-width: 1448px) 63vw, 885px" width="1454" height="946" decoding="async" alt="Noodle Computer showing an agent's own Linux desktop, with a terminal open in its workspace." loading="lazy" /></figure>
+      <div>
+        <p class="ask">Download last month’s invoices from the supplier’s site.</p>
+        <h2>Signed in, so they don’t have to ask.</h2>
+        <p class="lead">Sign in to the sites you use and hand the browser to an agent. It works in the background and sends what it finds back to your chat.</p>
+        <p class="meta"><a href="browser/">Noodle Browser <span aria-hidden="true">›</span></a></p>
+      </div>
+      <figure><img class="win" src="assets/screenshot-browser.avif" srcset="assets/screenshot-browser-small.avif 864w, assets/screenshot-browser.avif 1528w" sizes="(max-width: 1000px) calc(100vw - 44px), (max-width: 1448px) 63vw, 885px" width="1528" height="1106" decoding="async" alt="Noodle Browser with chatbotkit.com open in a tab." loading="lazy" /></figure>
     </section>
-    <section class="feature alt" id="mobile">
-      <div class="wrap narrow">
-        <img class="feat-icon" src="assets/symbol-noodle.svg" alt="" width="48" height="48" />
+    <section class="wall" id="applet">
+      <div class="wrap narrow" style="max-width:900px">
+        <p class="ask">Make me a racing game with tiny cars on the breakfast table.</p>
+        <h2>Describe it.<br>Your agents build it.</h2>
+        <p class="lead">Games, scientific tools, dashboards, complete websites. Agents made every one of these.</p>
+        <p class="meta"><a href="applet/">Noodle Applet <span aria-hidden="true">›</span></a></p>
+      </div>
+      <div class="row"><img src="assets/applet-tabletop-turbo.avif" srcset="assets/applet-tabletop-turbo-small.avif 720w, assets/applet-tabletop-turbo.avif 1442w" sizes="(max-width: 734px) 240px, 448px" alt="Tabletop Turbo, a racing game" decoding="async" loading="lazy" /><img src="assets/game-dungeon.avif" srcset="assets/game-dungeon-small.avif 600w, assets/game-dungeon.avif 1000w" sizes="(max-width: 734px) 240px, 448px" alt="A dungeon crawler" decoding="async" loading="lazy" /><img src="assets/applet-molecule-bench.avif" srcset="assets/applet-molecule-bench-small.avif 960w, assets/applet-molecule-bench.avif 1524w" sizes="(max-width: 734px) 240px, 448px" alt="Molecule Bench, a protein viewer" decoding="async" loading="lazy" /><img src="assets/game-farm.avif" srcset="assets/game-farm-small.avif 648w, assets/game-farm.avif 1000w" sizes="(max-width: 734px) 240px, 448px" alt="A farming game" decoding="async" loading="lazy" /><img src="assets/game-pod-rush.avif" srcset="assets/game-pod-rush-small.avif 1148w, assets/game-pod-rush.avif 1400w" sizes="(max-width: 734px) 240px, 448px" alt="A desert racer" decoding="async" loading="lazy" /><img src="assets/applet-tabletop-turbo.avif" srcset="assets/applet-tabletop-turbo-small.avif 720w, assets/applet-tabletop-turbo.avif 1442w" sizes="(max-width: 734px) 240px, 448px" alt="" aria-hidden="true" decoding="async" loading="lazy" /><img src="assets/game-dungeon.avif" srcset="assets/game-dungeon-small.avif 600w, assets/game-dungeon.avif 1000w" sizes="(max-width: 734px) 240px, 448px" alt="" aria-hidden="true" decoding="async" loading="lazy" /><img src="assets/applet-molecule-bench.avif" srcset="assets/applet-molecule-bench-small.avif 960w, assets/applet-molecule-bench.avif 1524w" sizes="(max-width: 734px) 240px, 448px" alt="" aria-hidden="true" decoding="async" loading="lazy" /><img src="assets/game-farm.avif" srcset="assets/game-farm-small.avif 648w, assets/game-farm.avif 1000w" sizes="(max-width: 734px) 240px, 448px" alt="" aria-hidden="true" decoding="async" loading="lazy" /><img src="assets/game-pod-rush.avif" srcset="assets/game-pod-rush-small.avif 1148w, assets/game-pod-rush.avif 1400w" sizes="(max-width: 734px) 240px, 448px" alt="" aria-hidden="true" decoding="async" loading="lazy" /></div>
+      <div class="row"><img src="assets/applet-tiny-empires.avif" srcset="assets/applet-tiny-empires-small.avif 600w, assets/applet-tiny-empires.avif 1444w" sizes="(max-width: 734px) 240px, 448px" alt="Tiny Empires, a strategy game" decoding="async" loading="lazy" /><img src="assets/game-portals.avif" alt="A portal puzzle" decoding="async" loading="lazy" /><img src="assets/game-mossy-path.avif" alt="The Mossy Path, a platformer" decoding="async" loading="lazy" /><img src="assets/game-chess.avif" alt="Chess" decoding="async" loading="lazy" /><img src="assets/game-two-player.avif" alt="A game for two" decoding="async" loading="lazy" /><img src="assets/game-bubble-buddies.avif" srcset="assets/game-bubble-buddies-small.avif 600w, assets/game-bubble-buddies.avif 1000w" sizes="(max-width: 734px) 240px, 448px" alt="Bubble Buddies, an arcade game" decoding="async" loading="lazy" /><img src="assets/applet-tiny-empires.avif" srcset="assets/applet-tiny-empires-small.avif 600w, assets/applet-tiny-empires.avif 1444w" sizes="(max-width: 734px) 240px, 448px" alt="" aria-hidden="true" decoding="async" loading="lazy" /><img src="assets/game-portals.avif" alt="" aria-hidden="true" decoding="async" loading="lazy" /><img src="assets/game-mossy-path.avif" alt="" aria-hidden="true" decoding="async" loading="lazy" /><img src="assets/game-chess.avif" alt="" aria-hidden="true" decoding="async" loading="lazy" /><img src="assets/game-two-player.avif" alt="" aria-hidden="true" decoding="async" loading="lazy" /><img src="assets/game-bubble-buddies.avif" srcset="assets/game-bubble-buddies-small.avif 600w, assets/game-bubble-buddies.avif 1000w" sizes="(max-width: 734px) 240px, 448px" alt="" aria-hidden="true" decoding="async" loading="lazy" /></div>
+    </section>
+    <section class="board" id="everywhere">
+      <div class="tile w7 tint" id="mobile">
         <p class="app-name">Noodle Mobile</p>
         <h2>Your agents, in your pocket.</h2>
-        <p class="lead">Pair your iPhone with your Mac or a Hub and talk to your agents anywhere. Start bots, give them tools and play the games they build.</p>
-        <p class="meta"><a href="https://testflight.apple.com/join/wYKkNSP9">Join the beta on TestFlight <span aria-hidden="true">›</span></a></p>
+        <p>Pair your iPhone with your Mac or a Hub and talk to your agents anywhere.</p>
+        <p class="meta"><a href="https://testflight.apple.com/join/wYKkNSP9">Join the beta <span aria-hidden="true">›</span></a></p>
+        <div class="phones"><img src="assets/mobile-chats.avif" srcset="assets/mobile-chats-small.avif 400w, assets/mobile-chats.avif 600w" sizes="(max-width: 1000px) 33vw, 205px" alt="Agents and groups on iPhone." loading="lazy" decoding="async" /><img src="assets/mobile-group.avif" srcset="assets/mobile-group-small.avif 400w, assets/mobile-group.avif 600w" sizes="(max-width: 1000px) 33vw, 205px" alt="A group on iPhone where an agent shared a game." loading="lazy" decoding="async" /><img src="assets/mobile-game.avif" srcset="assets/mobile-game-small.avif 400w, assets/mobile-game.avif 600w" sizes="(max-width: 1000px) 33vw, 205px" alt="Castle Road, a game an agent built, played on iPhone." loading="lazy" decoding="async" /></div>
       </div>
-      <div class="wrap">
-        <figure class="shot stage stage-phones tone-heather">
-          <img class="phone" src="assets/mobile-chats.avif" srcset="assets/mobile-chats-small.avif 400w, assets/mobile-chats.avif 600w" sizes="(max-width: 734px) calc(23vw - 10px), (max-width: 1124px) calc(18vw - 8px), 195px" width="600" height="1202" loading="lazy" decoding="async" alt="Noodle Mobile listing your agents and groups with their latest messages." />
-          <img class="phone" src="assets/mobile-new-bot.avif" width="600" height="1202" loading="lazy" decoding="async" alt="Creating a new bot on iPhone: face, name, harness and image generation." />
-          <img class="phone" src="assets/mobile-group.avif" srcset="assets/mobile-group-small.avif 400w, assets/mobile-group.avif 600w" sizes="(max-width: 734px) calc(23vw - 10px), (max-width: 1124px) calc(18vw - 8px), 195px" width="600" height="1202" loading="lazy" decoding="async" alt="The Mini Games group on iPhone, where an agent has shared Bomb Party, a game it built, as a card in the conversation." />
-          <img class="phone" src="assets/mobile-shared.avif" srcset="assets/mobile-shared-small.avif 400w, assets/mobile-shared.avif 600w" sizes="(max-width: 734px) calc(23vw - 10px), (max-width: 1124px) calc(18vw - 8px), 195px" width="600" height="1202" loading="lazy" decoding="async" alt="Shared noodlets on iPhone: Deadeye Dusters, Wonky Links, Tabletop Turbo, Bomb Party and other games agents built." />
-        </figure>
+      <div class="tile w5" id="ai">
+        <h2>Bring the AI you already use.</h2>
+        <p>Connect the accounts you already pay for, or run a free model on your Mac, and mix them in the same group.</p>
+        <ul class="harness"><li><img src="assets/harness-claude.svg" alt="" />Claude Code</li><li><img src="assets/harness-codex.svg" alt="" />Codex</li><li><img src="assets/harness-grok.svg" alt="" />Grok Build</li><li><img src="assets/harness-muse.svg" alt="" />Muse Code</li><li><img src="assets/harness-antigravity.svg" alt="" />Antigravity</li><li><img src="assets/harness-opencode.svg" alt="" />OpenCode</li><li><img src="assets/harness-fx.svg" alt="" />FX</li><li>Local models</li></ul>
       </div>
-    </section>
-    <section class="feature" id="computer">
-      <div class="wrap narrow">
-        <img class="feat-icon" src="assets/symbol-computer.svg" alt="" width="48" height="48" />
-        <p class="app-name">Noodle Computer</p>
-        <h2>A computer for every agent.</h2>
-        <p class="lead">Give an agent its own desktop that runs privately on your Mac. It can open documents, work with files and install what it needs, and everything is still there tomorrow. You can open the same desktop at any time.</p>
-        <p class="meta"><a href="computer/">Learn more <span aria-hidden="true">›</span></a><a href="https://github.com/pdparchitect/noodle/releases/download/computer-latest/Noodle-Computer-arm64.dmg">Download Noodle Computer <span aria-hidden="true">›</span></a></p>
-      </div>
-      <div class="wrap">
-        <figure class="shot stage stage-one tone-graphite"><img class="win" src="assets/screenshot-computer.avif" srcset="assets/screenshot-computer-small.avif 960w, assets/screenshot-computer.avif 1454w" sizes="(max-width: 1124px) calc(81vw - 35px), 872px" width="1454" height="946" loading="lazy" decoding="async" alt="Noodle Computer showing an agent's own Linux desktop, with a terminal open in its workspace." /></figure>
-      </div>
-    </section>
-    <section class="feature alt" id="browser">
-      <div class="wrap narrow">
-        <img class="feat-icon" src="assets/symbol-browser.svg" alt="" width="48" height="48" />
-        <p class="app-name">Noodle Browser</p>
-        <h2>Signed in, so they don't have to ask.</h2>
-        <p class="lead">Create a browser, sign in to the sites you use and hand it to an agent. It works in those pages in the background and sends what it finds back to your chat. Pause it whenever you want to take over.</p>
-        <p class="meta"><a href="browser/">Learn more <span aria-hidden="true">›</span></a><a href="https://github.com/pdparchitect/noodle/releases/download/browser-latest/Noodle-Browser-arm64.dmg">Download Noodle Browser <span aria-hidden="true">›</span></a></p>
-      </div>
-      <div class="wrap">
-        <figure class="shot stage stage-one tone-stone"><img class="win" src="assets/screenshot-browser.avif" srcset="assets/screenshot-browser-small.avif 864w, assets/screenshot-browser.avif 1528w" sizes="(max-width: 1124px) calc(73vw - 32px), 784px" width="1528" height="1106" loading="lazy" decoding="async" alt="Noodle Browser with chatbotkit.com open in a tab." /></figure>
-      </div>
-    </section>
-    <section class="feature" id="applet">
-      <div class="wrap narrow">
-        <img class="feat-icon" src="assets/symbol-applet.svg" alt="" width="48" height="48" />
-        <p class="app-name">Noodle Applet</p>
-        <h2>Describe it. Your agents build it.</h2>
-        <p class="lead">Scientific tools, business dashboards, complete websites: whatever software you need, your agents build it. Applet opens it in its own window straight from the conversation, and it remembers its data between uses.</p>
-        <p class="meta"><a href="applet/">Learn more <span aria-hidden="true">›</span></a><a href="https://github.com/pdparchitect/noodle/releases/download/applet-latest/Noodle-Applet-arm64.dmg">Download Noodle Applet <span aria-hidden="true">›</span></a></p>
-      </div>
-      <div class="wrap">
-        <figure class="shot stage stage-applets tone-sage">
-          <img class="win back" src="assets/applet-molecule-bench.avif" srcset="assets/applet-molecule-bench-small.avif 960w, assets/applet-molecule-bench.avif 1524w" sizes="(max-width: 1124px) calc(54vw - 24px), 584px" width="1524" height="996" loading="lazy" decoding="async" alt="Molecule Bench, a protein viewer an agent built, open in Noodle Applet." />
-          <img class="win right" src="assets/applet-tabletop-turbo.avif" srcset="assets/applet-tabletop-turbo-small.avif 720w, assets/applet-tabletop-turbo.avif 1442w" sizes="(max-width: 1124px) calc(50vw - 22px), 540px" width="1442" height="934" loading="lazy" decoding="async" alt="Tabletop Turbo, a racing game with tiny cars on a breakfast table that an agent built, open in Noodle Applet." />
-          <img class="win front" src="assets/applet-castle-road.avif" srcset="assets/applet-castle-road-small.avif 332w, assets/applet-castle-road.avif 664w" sizes="(max-width: 1124px) calc(21vw - 9px), 227px" width="664" height="996" loading="lazy" decoding="async" alt="Castle Road, a first-person game an agent built, open in Noodle Applet." />
-        </figure>
-      </div>
-    </section>
-    <section class="feature alt" id="hub">
-      <div class="wrap narrow">
-        <img class="feat-icon" src="assets/symbol-hub.svg" alt="" width="48" height="48" />
+      <div class="tile w5 hub mist" id="hub">
         <p class="app-name">Noodle Hub</p>
         <h2>Share your AI with the people you choose.</h2>
-        <p class="lead">Run the Hub on an always-on Mac and invite family or friends. Their bots use the subscriptions you lend them without ever holding your sign-ins.</p>
+        <p>Invite family or friends. Their agents use the subscriptions you lend them, without ever holding your sign-ins.</p>
         <p class="meta"><a href="https://github.com/pdparchitect/noodle/releases/download/suite-latest/Noodle-Hub-Installer.pkg">Download Noodle Hub <span aria-hidden="true">›</span></a></p>
+        <img src="assets/screenshot-hub.avif" alt="Noodle Hub settings, with the people invited to it." loading="lazy" decoding="async" />
       </div>
-      <div class="wrap">
-        <figure class="shot stage stage-one tone-mist"><img class="win" src="assets/screenshot-hub.avif" width="682" height="672" loading="lazy" decoding="async" alt="Noodle Hub settings: the users invited to the Hub and the devices each one has paired." /></figure>
-      </div>
-    </section>
-        <section class="feature" id="office">
-      <div class="wrap narrow">
-        <img class="feat-icon" src="assets/symbol-noodle.svg" alt="" width="48" height="48" />
+      <div class="tile w7 office slate" id="office">
         <p class="app-name">The AI office</p>
-        <h2>Your team's AI office, on one Mac.</h2>
-        <p class="lead">Install the Suite on one Mac in the office. Everyone's agents run there, with their computers, browsers and tools, and your team works with them from their own Mac and iPhone.</p>
-        <p class="meta"><a href="office/">Learn more <span aria-hidden="true">›</span></a><a href="https://github.com/pdparchitect/noodle/releases/download/suite-latest/Noodle-Suite-Installer.pkg">Download the Suite <span aria-hidden="true">›</span></a></p>
-      </div>
-      <div class="wrap">
-        <figure class="shot stage stage-diagram tone-heather"><img src="assets/office-diagram.svg" width="1280" height="800" loading="lazy" decoding="async" alt="One office Mac in the middle, linked to four team Macs and two iPhones around it." /></figure>
-      </div>
-    </section>
-    <section class="feature split" id="ai">
-      <div class="wrap split-grid">
-        <div>
-          <h2>Bring the AI you already use.</h2>
-          <p class="lead">Noodle doesn't sell you a model. Connect the accounts you already pay for, or run a free model on your Mac, and mix them in the same group.</p>
-          <ul class="providers">
-            <li><img src="assets/harness-codex.svg" alt="" />OpenAI Codex</li><li><img src="assets/harness-claude.svg" alt="" />Claude Code</li><li><img src="assets/harness-grok.svg" alt="" />Grok Build</li><li><img src="assets/harness-muse.svg" alt="" />Muse Code</li><li><img src="assets/harness-fx.svg" alt="" />FX</li><li><img src="assets/harness-opencode.svg" alt="" />OpenCode</li><li><img src="assets/harness-antigravity.svg" alt="" />Antigravity</li><li>MonoCode</li><li>Apple Intelligence</li><li>Local models</li>
-          </ul>
-        </div>
-        <figure class="shot stage stage-one tall"><img class="win" src="assets/screenshot-harness.avif" width="742" height="628" loading="lazy" decoding="async" alt="Settings, Harness: Codex, Claude Code, Muse Code, Grok Build and FX, each signed in." /></figure>
+        <h2>Your team’s AI office, on one Mac.</h2>
+        <p>Everyone’s agents run on one Mac in the office, and your team works with them from their own Mac and iPhone.</p>
+        <p class="meta"><a href="office/">Learn more <span aria-hidden="true">›</span></a></p>
+        <img src="assets/office-diagram.svg" alt="One office Mac linked to the team’s Macs and iPhones." />
       </div>
     </section>
     <section class="privacy" id="privacy">
@@ -186,26 +135,22 @@
       <div class="wrap priv-grid">
         <div><h3>Your files, your call</h3><p>Each agent works in its own folder until you share more.</p></div>
         <div><h3>On-device voice</h3><p>Dictation and transcription happen entirely on your Mac.</p></div>
-        <div><h3>Source available</h3><p>Every line of code is public. Noodle is under the Functional Source License, and each version becomes Apache 2.0 two years after its release.</p></div>
+        <div><h3>Source available</h3><p>Every line of code is public, for anyone to read.</p></div>
         <div><h3>No new account</h3><p>Noodle uses the AI accounts you already have. No sign-up.</p></div>
       </div>
     </section>
     <section class="download" id="download">
       <div class="wrap narrow">
-        <h2>Download Noodle.</h2>
-        <p class="lead">Start with Noodle, or choose companion apps with the Noodle Suite Installer. Noodle Mobile is in beta on TestFlight. Everything is free.</p>
+        <h2>Say hello to your first agent.</h2>
+        <p class="lead">Noodle is free. Start with the app, or install everything at once.</p>
+        <div class="get"><a class="btn" href="https://github.com/pdparchitect/noodle/releases/download/suite-latest/Noodle-Installer.pkg">Download Noodle</a><a class="btn soft" href="https://github.com/pdparchitect/noodle/releases/download/suite-latest/Noodle-Suite-Installer.pkg">Download the Suite</a></div>
       </div>
-      <div class="wrap dl-grid">
-        <a class="dl" href="https://github.com/pdparchitect/noodle/releases/download/suite-latest/Noodle-Installer.pkg"><img src="assets/symbol-noodle-card.svg" alt="" /><b>Noodle</b><span>Personal AI agents that get things done.</span><em>Download</em></a>
-        <a class="dl" href="https://github.com/pdparchitect/noodle/releases/download/computer-latest/Noodle-Computer-arm64.dmg"><img src="assets/symbol-computer.svg" alt="" /><b>Noodle Computer</b><span>Private computers for you and your agents.</span><em>Download</em></a>
-        <a class="dl" href="https://github.com/pdparchitect/noodle/releases/download/browser-latest/Noodle-Browser-arm64.dmg"><img src="assets/symbol-browser.svg" alt="" /><b>Noodle Browser</b><span>Signed-in browsers you hand to your agents.</span><em>Download</em></a>
-        <a class="dl" href="https://github.com/pdparchitect/noodle/releases/download/applet-latest/Noodle-Applet-arm64.dmg"><img src="assets/symbol-applet.svg" alt="" /><b>Noodle Applet</b><span>Runs the tools and apps your agents build.</span><em>Download</em></a>
-        <a class="dl" href="https://github.com/pdparchitect/noodle/releases/download/suite-latest/Noodle-Hub-Installer.pkg"><img src="assets/symbol-hub.svg" alt="" /><b>Noodle Hub</b><span>Share your AI accounts with people you invite.</span><em>Download</em></a>
-        <a class="dl" href="https://testflight.apple.com/join/wYKkNSP9"><img src="assets/symbol-noodle-card.svg" alt="" /><b>Noodle Mobile</b><span>Your agents on iPhone and iPad.</span><em>Join the beta</em></a>
-      </div>
-      <div class="wrap suite-row">
-        <a class="btn" href="https://github.com/pdparchitect/noodle/releases/download/suite-latest/Noodle-Suite-Installer.pkg">Download the Suite</a>
-        <p>Noodle and your choice of companion apps.</p>
+      <div class="apps">
+        <a href="https://github.com/pdparchitect/noodle/releases/download/computer-latest/Noodle-Computer-arm64.dmg"><img src="assets/symbol-computer.svg" alt="" /><b>Computer</b><span>Download</span></a>
+        <a href="https://github.com/pdparchitect/noodle/releases/download/browser-latest/Noodle-Browser-arm64.dmg"><img src="assets/symbol-browser.svg" alt="" /><b>Browser</b><span>Download</span></a>
+        <a href="https://github.com/pdparchitect/noodle/releases/download/applet-latest/Noodle-Applet-arm64.dmg"><img src="assets/symbol-applet.svg" alt="" /><b>Applet</b><span>Download</span></a>
+        <a href="https://github.com/pdparchitect/noodle/releases/download/suite-latest/Noodle-Hub-Installer.pkg"><img src="assets/symbol-hub.svg" alt="" /><b>Hub</b><span>Download</span></a>
+        <a href="https://testflight.apple.com/join/wYKkNSP9"><img src="assets/symbol-noodle-card.svg" alt="" /><b>Mobile</b><span>Join the beta</span></a>
       </div>
     </section>
   </main>
