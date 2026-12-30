@@ -8,6 +8,8 @@ import { BLOCKED, SCRIPT, STYLE, handleGet } from '../src/get.ts'
 
 const ORIGIN = 'https://get.usenoodle.app'
 const RAW = 'https://raw.githubusercontent.com/'
+const REFS = 'https://github.com/a/b.git/info/refs?service=git-upload-pack'
+const COMMIT = '9cce260e0f7f82b821bac374242e3fb14e810eb8'
 const hash = (text) => `'sha256-${createHash('sha256').update(text).digest('base64')}'`
 
 /** The page for `path`, with GitHub holding `files` and nothing sent anywhere. */
@@ -15,6 +17,7 @@ async function get(path, files = {}, { method = 'GET', status = 404 } = {}) {
   const asked = []
   const response = await handleGet(new Request(ORIGIN + path, { method }), async (url) => {
     asked.push(url)
+    if (url === REFS) return new Response(files.refs ?? '', { status: files.refs === undefined ? status : 200 })
     assert.ok(url.startsWith(RAW), url)
     const file = files[url.slice(RAW.length)]
     return new Response(file ?? '', { status: file === undefined ? status : 200 })
@@ -152,7 +155,7 @@ async function play(path, files, dest = 'iframe', headers = {}) {
 }
 
 test('offers to play a noodlet that says it runs on the web, and only that', async () => {
-  const button = /<button class="button play" type="button" data-play="([^"]+)" data-width="(\d+)" data-height="(\d+)">([^<]+)</
+  const button = /<button class="button play" type="button" data-play="([^"]+)" data-width="(\d+)" data-height="(\d+)"[^>]*>([^<]+)</
   const shown = async (values, files) => button.exec((await get('/github/a/b', web(values, files))).body)?.slice(1)
   assert.deepEqual(await shown({ category: 'games', window: { width: 480, height: 720 } }), ['/play/github/a/b/-/index.html', '480', '720', 'Play'])
   assert.deepEqual(await shown({ entry: 'app/main page.html' }), ['/play/github/a/b/-/app/main%20page.html', '900', '640', 'Try It'])
@@ -264,6 +267,156 @@ test('plays a noodlet closed off from everything but its own files', async () =>
   assert.equal(art.headers.get('access-control-allow-origin'), '*')
   assert.ok(art.headers.get('content-security-policy').startsWith('sandbox'))
   assert.equal(await art.text(), '<svg/>')
+})
+
+/** The addresses the page plays from, and the policy it goes with. */
+async function played(files) {
+  const { body, headers, asked } = await get('/github/a/b', files)
+  const [, entry, assets] = /data-play="([^"]+)"[^>]* data-assets="([^"]*)"/.exec(body)
+  return { entry, assets: JSON.parse(assets.replace(/&#(\d+);/g, (_, code) => String.fromCharCode(code))), policy: headers.get('content-security-policy'), asked }
+}
+const refs = `001e# service=git-upload-pack\n000001ab${COMMIT} HEAD\0multi_ack agent=git/github\n003d${'1'.repeat(40)} refs/heads/a\n0000`
+
+test('lists the files a noodlet cannot start without, and none outside it', async () => {
+  const base = `${ORIGIN}/play/github/a/b/-/`
+  const { assets, policy } = await played(web({ assets: ['data/pak 0.pak', 'b.wasm', 'b.wasm', '../x', '.env', '/etc', 7, 'a"<.js'] }))
+  assert.deepEqual(assets, [`${base}data/pak%200.pak`, `${base}b.wasm`, `${base}a%22%3C.js`])
+  assert.ok(policy.includes("connect-src 'self'"))
+  for (const none of [undefined, 'b.wasm', null, {}]) assert.deepEqual((await played(web({ assets: none }))).assets, [], JSON.stringify(none))
+})
+
+test('plays the commit a repo is at, whose files are kept for good', async () => {
+  const { entry, assets } = await played(web({ assets: ['b.wasm'] }, { refs }))
+  assert.equal(entry, `/play/${COMMIT}/github/a/b/-/index.html`)
+  assert.deepEqual(assets, [`${ORIGIN}/play/${COMMIT}/github/a/b/-/b.wasm`])
+  // GitHub not saying which, it plays what is there now.
+  assert.equal((await played(web({}, { refs: 'moved' }))).entry, '/play/github/a/b/-/index.html')
+  assert.ok(!(await get('/github/a/b', { 'a/b/HEAD/noodlet.json': manifest(), refs })).asked.includes(REFS), 'nothing to play')
+
+  const fixed = Object.fromEntries(Object.entries(web({}, { 'a/b/HEAD/b.pak': 'pak' })).map(([name, file]) => [name.replace('HEAD', COMMIT), file]))
+  const pak = await play(`/play/${COMMIT}/github/a/b/-/b.pak`, fixed, 'empty')
+  assert.equal(await pak.text(), 'pak')
+  assert.equal(pak.headers.get('cache-control'), 'public, max-age=31536000, immutable')
+  assert.equal((await play('/play/github/a/b/-/b.pak', web({}, { 'a/b/HEAD/b.pak': 'pak' }), 'empty')).headers.get('cache-control'), 'public, max-age=300')
+  assert.equal((await play(`/play/${COMMIT}/github/a/b/-/none.pak`, fixed, 'empty')).headers.get('cache-control'), 'no-store')
+  // What is put in the page may change with the Worker.
+  const page = await play(`/play/${COMMIT}/github/a/b/-/index.html`, fixed)
+  assert.equal(page.headers.get('cache-control'), 'public, max-age=300')
+  assert.ok(page.headers.get('content-security-policy').includes(`connect-src ${ORIGIN}/play/${COMMIT}/github/a/b/-/ `))
+  assert.equal((await play('/play/abc123/github/a/b/-/b.pak', fixed, 'empty')).status, 404)
+})
+
+test('has Cloudflare keep every kind of file, a commit\u2019s for good', async () => {
+  for (const [version, seconds] of [['', 300], [`/${COMMIT}`, 31_536_000]]) {
+    const asked = []
+    await handleGet(new Request(`${ORIGIN}/play${version}/github/a/b/-/b.pak`), async (url, init) => {
+      asked.push(init.cf)
+      return new Response(url.endsWith('.json') ? manifest({ web: true }) : 'pak')
+    })
+    assert.equal(asked.length, 2)
+    for (const cf of asked) assert.deepEqual(cf, { cacheEverything: true, cacheTtlByStatus: { '200-299': seconds, '404': 60 } })
+  }
+})
+
+test('says the size of a file only when that is what arrives', async () => {
+  const size = async (headers) => (await handleGet(new Request(`${ORIGIN}/play/github/a/b/-/b.pak`), async (url) =>
+    url.endsWith('.json') ? new Response(manifest({ web: true })) : new Response('pak', { headers }))).headers.get('content-length')
+  assert.equal(await size({ 'Content-Length': '3' }), '3')
+  assert.equal(await size({ 'Content-Length': '2', 'Content-Encoding': 'gzip' }), null)
+})
+
+/** The page's script with a noodlet to play, whose downloads `answer` gives. */
+function theatre(assets, answer) {
+  const made = () => {
+    const heard = {}
+    return { heard, hidden: false, dataset: {}, style: { setProperty() {} }, classList: { toggle() {}, add() {} }, addEventListener: (name, then) => { heard[name] = then },
+             querySelectorAll: () => [], scrollIntoView() {}, focus() {}, children: [], append(it) { this.children.push(it) } }
+  }
+  const parts = {}, at = (id) => parts[id] ??= made(), heard = {}
+  const play = made(), frame = { ...made(), contentWindow: { sent: [], postMessage(...it) { this.sent.push(it) } } }
+  play.dataset = { play: '/play/x/-/index.html', width: '900', height: '640', assets: JSON.stringify(assets) }
+  at('theatre').querySelector = (it) => it === '.play' ? play : null
+  at('popup').querySelectorAll = () => [made(), made(), made()]
+  const document = { title: 'Mossy Path', fullscreenEnabled: true, getElementById: at, querySelector: () => at('main'), querySelectorAll: () => [], createElement: () => frame }
+  new Function('document', 'navigator', 'matchMedia', 'addEventListener', 'ResizeObserver', 'scrollY', 'fetch', Get.SCRIPT)(
+    document, {}, () => ({ matches: false }), (name, then) => { heard[name] = then }, class { observe() {} }, 0, answer)
+  return { at, play, frame, heard, settle: () => new Promise((done) => setTimeout(done, 10)) }
+}
+
+test('has the files a noodlet lists before it starts, and gives them to it alone', async () => {
+  const waiting = []
+  const { at, play, frame, heard, settle } = theatre(['/a.pak', '/gone.pak'], (url) => new Promise((done) => waiting.push([url, done])))
+  play.heard.click()
+  assert.ok(play.hidden && !at('loading').hidden && at('again').hidden)
+  assert.deepEqual(waiting.map(([url]) => url), ['/a.pak', '/gone.pak'])
+  assert.deepEqual(at('screen').children, [], 'not started')
+  waiting[1][1](new Response('', { status: 404 }))
+  waiting[0][1](new Response('pak', { headers: { 'Content-Length': '3', 'Content-Type': 'application/octet-stream' } }))
+  await settle()
+  assert.equal(at('bar').value, 1)
+  assert.deepEqual(at('screen').children, [frame])
+  assert.ok(!at('loading').hidden && !frame.className, 'unseen until it has loaded')
+  frame.heard.load()
+  assert.ok(at('loading').hidden && frame.className === 'on' && !at('full').hidden)
+
+  const stranger = { postMessage: () => assert.fail('given to a stranger') }
+  heard.message({ source: stranger, data: 'noodlet-assets' })
+  heard.message({ source: frame.contentWindow, data: 'other' })
+  assert.equal(frame.contentWindow.sent.length, 0)
+  heard.message({ source: frame.contentWindow, data: 'noodlet-assets' })
+  const files = frame.contentWindow.sent[0][0].assets
+  assert.deepEqual([...files.keys()], ['/a.pak'])
+  assert.equal(await files.get('/a.pak').text(), 'pak')
+})
+
+test('offers to try again when a file does not arrive, and asks only for what is missing', async () => {
+  const asked = []
+  let up = false
+  const { at, play, frame, settle } = theatre(['/a.pak', '/b.pak'], async (url) => {
+    asked.push(url)
+    return new Response(url, { status: up || url === '/a.pak' ? 200 : 503 })
+  })
+  play.heard.click()
+  await settle()
+  assert.ok(!at('again').hidden && at('bar').hidden)
+  assert.deepEqual(at('screen').children, [])
+  up = true
+  at('again').heard.click()
+  await settle()
+  assert.deepEqual(at('screen').children, [frame])
+  assert.ok(at('again').hidden)
+})
+
+test('starts a noodlet that lists nothing at once', async () => {
+  const { at, play, frame, settle } = theatre([], () => assert.fail('asked for a file'))
+  play.heard.click()
+  await settle()
+  assert.deepEqual(at('screen').children, [frame])
+  assert.equal(at('bar').value, undefined, 'no share of it is known')
+})
+
+test('hands a noodlet its listed files when it fetches them', async () => {
+  const listed = web({ assets: ['b.pak'] })
+  const text = await (await play('/play/github/a/b/-/index.html', listed)).text(), pak = `${ORIGIN}/play/github/a/b/-/b.pak`
+  assert.ok(text.startsWith(`<!DOCTYPE html><script>${Get.HANDED}(["${pak}"])</script><script>${Get.STAND_IN}</script>`))
+  const heard = [], sent = [], real = [], window = {}
+  const fetch = async (url) => { real.push(String(url)); return new Response('real') }
+  const parent = { postMessage: (it) => sent.push(it) }
+  class XHR { open() {} send() {} abort() {} }
+  new Function('window', 'parent', 'document', 'fetch', 'addEventListener', 'removeEventListener', 'XMLHttpRequest', `${Get.HANDED}(["${pak}"])`)(
+    window, parent, { baseURI: `${ORIGIN}/play/github/a/b/-/index.html` }, fetch, (_, then) => heard.push(then), () => {}, XHR)
+  assert.deepEqual(sent, ['noodlet-assets'])
+  const early = window.fetch('b.pak?v=1')
+  heard[0]({ source: {}, data: { assets: new Map([[pak, new Blob(['forged'])]]) }, stopImmediatePropagation() {} })
+  heard[0]({ source: parent, data: { assets: new Map([[pak, new Blob(['pak'], { type: 'application/wasm' })]]) }, stopImmediatePropagation() {} })
+  const response = await early
+  assert.equal(await response.text(), 'pak')
+  assert.equal(response.headers.get('content-type'), 'application/wasm')
+  assert.equal(response.url, pak)
+  assert.deepEqual(real, [])
+  await window.fetch('other.json')
+  await window.fetch('b.pak', { headers: { Range: 'bytes=0-1' } })
+  assert.deepEqual(real, ['other.json', 'b.pak'])
 })
 
 test('is no place to host a page', async () => {

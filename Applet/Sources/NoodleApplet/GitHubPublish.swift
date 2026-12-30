@@ -349,6 +349,9 @@ private struct IgnoredFiles {
     // Read again: its bot may have changed it since the library looked.
     let package = try NoodletPackage(url: entry.package.url)
     let (files, ignored) = try await Task.detached { (try PublishedFile.all(in: package), try PublishedFile.ignored(in: package)) }.value
+    if let missing = package.manifest.assets?.first(where: { asset in !files.contains { $0.name == asset } }) {
+      throw AppletError("\(missing) is listed under assets in noodlet.json, but isn’t one of the files that would be published. Ask your bot to correct the list.")
+    }
     let ownPicture = files.contains { $0.name == "preview.png" }, picture = try? Data(contentsOf: library.thumbnail(of: entry))
     let words = files.contains { $0.name == NoodletReadme.name } ? String(decoding: try PublishedFile.content(of: NoodletReadme.name, in: package), as: UTF8.self) : nil
     // Its own picture is one of its files, whatever the library shows.

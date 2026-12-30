@@ -24,6 +24,8 @@ A noodlet whose `noodlet.json` has `"web": true` can be played on the page, in a
 shows its picture instead, as most noodlets are made for a keyboard or a mouse, unless it also has `"touch": true`. Its files come
 from GitHub through `GET /play/github/OWNER/REPO[/FOLDER]/-/FILE`, which sends anyone who opens it directly to
 the install page.
+The files its `noodlet.json` lists under `assets` are downloaded before it starts. It plays the commit the repo is at,
+`/play/COMMIT/github/…`, so browsers and Cloudflare keep its files until a new version is published.
 To stop showing an owner or a repo, add it to `BLOCKED` in `src/get.ts` and deploy.
 
 ## URL contract
