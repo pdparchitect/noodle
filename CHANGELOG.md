@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- Right-click a bot’s icon while you edit the bot to copy it or save it as a PNG. In the Bot Icon window you can paste a picture there too.
+
 ## [0.117.0] - 2026-12-30
 
 ### Added

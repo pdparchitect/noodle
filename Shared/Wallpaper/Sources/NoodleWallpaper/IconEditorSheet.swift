@@ -15,6 +15,7 @@ public struct IconEditorSheet: View {
     private let symbol: String
     private let symbols: [String]
     private let encoding: IconImageEncoding
+    private let name: String?
     private let avatar: AvatarIdea?
     private let initials: String?
     private let takesPhotos: Bool
@@ -33,9 +34,10 @@ public struct IconEditorSheet: View {
 
     /// With `initials`, a person's: they come first among the symbols, chosen as no symbol. `takesPhotos`
     /// offers the camera, which only a person's picture does. `faces` are ready-made pictures, used as they are.
+    /// `name` is whose icon it is, for a file it is saved as.
     public init(title: String, icon: Binding<IconAppearance>, symbol: String, symbols: [String], encoding: IconImageEncoding,
-                avatar: AvatarIdea? = nil, initials: String? = nil, takesPhotos: Bool = false, faces: [Data] = []) {
-        _icon = icon; self.title = title; self.symbol = symbol; self.symbols = symbols; self.encoding = encoding; self.avatar = avatar
+                name: String? = nil, avatar: AvatarIdea? = nil, initials: String? = nil, takesPhotos: Bool = false, faces: [Data] = []) {
+        _icon = icon; self.title = title; self.symbol = symbol; self.symbols = symbols; self.encoding = encoding; self.name = name; self.avatar = avatar
         self.initials = initials; self.takesPhotos = takesPhotos; self.faces = faces
         _draft = State(initialValue: IconEditorDraft(icon.wrappedValue))
     }
@@ -55,6 +57,8 @@ public struct IconEditorSheet: View {
                         Circle().inset(by: -5)
                             .strokeBorder(isDropTargeted && !isLoadingImage ? Color.accentColor : .clear, lineWidth: 3)
                     }
+                    .contentShape(Circle())
+                    .iconMenu(draft.chosen, symbol: symbol, initials: initials, name: name ?? title, paste: paste)
                     .padding(.top, 4)
                 Picker("Show", selection: $draft.showsPicture) {
                     Text("Picture").tag(true)
@@ -173,6 +177,12 @@ public struct IconEditorSheet: View {
             await load { try await BackgroundDrop.load(provider) { try IconImage.load($0, encoding: encoding) } }
         }
         return true
+    }
+
+    private func paste(_ picture: Data) {
+        guard !isLoadingImage else { return }
+        let encoding = encoding
+        Task { await load { try await Task.detached { try IconImage.prepare(picture, encoding: encoding) }.value } }
     }
 
     private func loadImage(_ url: URL) {
