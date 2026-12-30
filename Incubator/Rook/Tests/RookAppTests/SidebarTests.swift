@@ -33,8 +33,8 @@ import XCTest
         XCTAssertEqual(sections.groups.map(\.id), [team.id])
         XCTAssertEqual(sections.missions.map(\.id), [case1.id])
 
-        model.setPinned(true, conversationID: team.id)
-        model.setPinned(true, conversationID: averyChat.id)
+        model.setPinned(true, team.id)
+        model.setPinned(true, averyChat.id)
         sections = model.sidebarSections(.newestFirst)
         XCTAssertEqual(sections.pinned.map(\.id), [team.id, averyChat.id], "In the order pinned")
         XCTAssertEqual(sections.agents.map(\.id), [blakeChat.id])
@@ -50,8 +50,36 @@ import XCTest
         let reopened = RookModel(root: root, messenger: nil, isScripted: true)
         reopened.start()
         XCTAssertEqual(reopened.sidebarSections(.newestFirst).pinned.map(\.id), [team.id, averyChat.id], "Kept across launches")
-        reopened.setPinned(false, conversationID: team.id)
+        reopened.setPinned(false, team.id)
         XCTAssertFalse(reopened.isPinned(team.id))
+    }
+
+    /// As in Noodle: computers and the rest are pinned beside conversations, in any order, and stay pinned when the
+    /// conversations are read again.
+    func testPinsHoldMoreThanConversationsInAnyOrder() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("RookPins-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = RookModel(root: root, messenger: nil, isScripted: true)
+        model.start()
+        let avery = try model.createAgent(name: "Avery", description: nil, instructions: "", provider: .codex, model: nil)
+        let chat = try XCTUnwrap(model.directConversation(of: avery)).id
+        let team = try model.createGroup(name: "Team", description: nil, members: [avery.id]).id
+        let computer = UUID()
+        for id in [chat, computer, team] { model.setPinned(true, id) }
+        model.refresh()
+        XCTAssertEqual(model.pins, [chat, computer, team])
+
+        model.arrangePins([computer, team, chat])
+        XCTAssertEqual(model.pins, [computer, team, chat])
+        XCTAssertEqual(model.sidebarSections(.newestFirst).pinned.map(\.id), [team, chat])
+        // Archived, it is not among those shown, and keeps its place.
+        model.setGroupArchived(true, id: team)
+        model.arrangePins([chat, computer])
+        model.setGroupArchived(false, id: team)
+
+        let reopened = RookModel(root: root, messenger: nil, isScripted: true)
+        reopened.start()
+        XCTAssertEqual(reopened.pins, [chat, team, computer], "Kept across launches")
     }
 
     func testSearchFindsNamesFirstThenMessages() async throws {

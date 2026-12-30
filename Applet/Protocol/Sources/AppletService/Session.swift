@@ -20,11 +20,18 @@ import NoodletWeb
     var isTest: Bool { dataRoot.lastPathComponent == "Testing" }
     public let size: CGSize
     public internal(set) var page: (any NoodletEnginePage)?
-    var recording: (any NoodletRecording)? { didSet { updateWatched() } }
+    public internal(set) var recording: (any NoodletRecording)? { didSet { updateWatched() } }
+    /// The short video a host films of the noodlet since it was presented.
+    public var previewing: Task<Void, Never>? { didSet { updateWatched() } }
     /// The live view, and while one is watched bots cannot drive this session.
-    var liveView: (any NoodletLiveView)? { didSet { updateWatched() } }
+    public internal(set) var liveView: (any NoodletLiveView)? { didSet { updateWatched() } }
     /// Where the page's sound goes while a recording listens, and when it was heard.
     var soundSink: (([Int16], Double) -> Void)?
+    var responsiveness = NoodletResponsiveness()
+    private var frozen = false
+    private var freezes = NoodletFreezes()
+    /// Asks a headless page every second whether it still answers.
+    private(set) var watching: Task<Void, Never>?
     /// Set when Noodle opened it from a conversation, which its annotations go to.
     public var annotation: AppletAnnotation?
 
@@ -53,8 +60,50 @@ import NoodletWeb
         root.appendingPathComponent("Website/\(package.key)/\(test ? "Testing" : "User")")
     }
 
+    /// Has a headless page that keeps freezing stopped: nobody sees it, and what it does to the graphics chip or a
+    /// processor slows everything else down. One on the person's own data may hold what they have not saved, so it is
+    /// left alone.
+    func watchForFreezes() {
+        guard isTest else { return }
+        responsiveness.began = .now
+        responsiveness.drawn = true
+        watching = Task { [weak self] in
+            while !Task.isCancelled, self?.check(at: .now) != nil { try? await Task.sleep(for: .seconds(1)) }
+        }
+    }
+
+    /// Asks the page a question unless one is still unanswered, and counts it frozen once it leaves that too long.
+    func check(at now: ContinuousClock.Instant) {
+        guard state == "running", let page else { return }
+        guard responsiveness.asked != nil else {
+            responsiveness.asked = now
+            Task { [weak self] in
+                await page.answer()
+                self?.responsiveness.asked = nil
+                self?.frozen = false
+            }
+            return
+        }
+        guard !frozen, responsiveness.notice(at: now) == .notResponding else { return }
+        frozen = true
+        // A recording goes on whatever happens, and says itself that the page froze.
+        guard recording == nil, previewing == nil else { return freezes = NoodletFreezes() }
+        if freezes.again(at: now) {
+            page.failed?("""
+                Stopped: this \(AppletFormat.noun) froze \(NoodletFreezes.limit) times in \(NoodletFreezes.window.components.seconds) seconds, \
+                which can slow down the whole computer. Keep every GPU draw and stretch of script short, wait for each \
+                draw to finish, and leave a gap before the next.
+                """)
+        }
+    }
+
+    /// Why the page can no longer be used, with what ended it.
+    var notRunning: AppletError {
+        AppletError("Session \(id) (\(mode)) is \(state).\(failure.map { " \($0)" } ?? "")", code: "session-not-running")
+    }
+
     private func updateWatched() {
-        page?.watched = recording != nil || liveView?.isWatched == true
+        page?.watched = recording != nil || previewing != nil || liveView?.isWatched == true
     }
 
     /// A live view's viewers came or went.
@@ -62,21 +111,28 @@ import NoodletWeb
 
     /// What the noodlet shows, with its latest changes drawn, `width` pixels wide or at its own size.
     public func picture(width: Int? = nil) async throws -> NoodletPicture {
-        guard state == "running" else {
-            throw AppletError("Session \(id) (\(mode)) is \(state).", code: "session-not-running")
-        }
+        try await runningPage().picture(width: width)
+    }
+
+    /// The page, once it is up.
+    public func runningPage() throws -> any NoodletEnginePage {
+        guard state == "running" else { throw notRunning }
         guard let page else { throw AppletError("The \(AppletFormat.noun) has no running view.") }
-        return try await page.picture(width: width)
+        return page
     }
 
     func evaluate(_ source: String) async throws -> String {
         guard let page else { throw AppletError("No runner is attached.") }
-        return try await page.evaluate(source)
+        do { return try await page.evaluate(source) } catch {
+            // Stopped while it ran the script, it says why rather than only that it stopped.
+            throw state == "failed" ? notRunning : error
+        }
     }
 
     /// How a recording films this noodlet frame by frame on a clock of its own. A test clock
     /// belongs to step, so a noodlet on one is recorded as it runs.
-    func film() -> NoodletFilm? {
+    /// `slowed` times slower than it runs, with every frame still its own.
+    public func film(slowed: Int32 = 1) -> NoodletFilm? {
         guard !testClock else {
             log.append("recording", "Recording in real time: the \(AppletFormat.noun) runs on a test clock.")
             return nil
@@ -85,7 +141,7 @@ import NoodletWeb
             begin: { [weak self] framesPerSecond in
                 guard let self, self.page != nil else { return false }
                 do {
-                    _ = try await self.evaluate("return await window.__noodletAnimation.film.begin(\(framesPerSecond))")
+                    _ = try await self.evaluate("return await window.__noodletAnimation.film.begin(\(framesPerSecond * slowed))")
                     self.log.append("recording", "Filming frame by frame on the \(AppletFormat.noun)'s own clock.")
                     return true
                 } catch {
@@ -123,7 +179,15 @@ import NoodletWeb
         }
     }
 
+    /// Ends the video being filmed since the noodlet was presented, if any, which leaves it without one.
+    public func stopFilming() async {
+        previewing?.cancel()
+        await previewing?.value
+    }
+
     func stop() {
+        watching?.cancel()
+        previewing?.cancel()
         recording?.cancel()
         recording = nil
         page?.stop()
@@ -154,8 +218,15 @@ public struct NoodletFilm {
 /// A recording of a session as a host writes it, as an MP4 with the page's sound.
 @MainActor public protocol NoodletRecording: AnyObject {
     var url: URL { get }
-    /// Starts filming, taking each frame with `picture`, for at most `duration` seconds.
-    func start(picture: @escaping @MainActor () async throws -> NoodletPicture, duration: Double)
+    /// The time ran out before its script did.
+    var isCut: Bool { get }
+    /// What to tell whoever asked for it when the page froze while it was filmed.
+    var freezes: String? { get }
+    /// Starts filming, taking each frame with `picture`, for `duration` seconds, or at most that when `take` says
+    /// when to stop.
+    func start(picture: @escaping @MainActor () async throws -> NoodletPicture, duration: Double, take: PageTake?)
+    /// Waits for it to end by itself: with its script, or once its time is up.
+    func played() async
     /// Interleaved stereo samples the page played, and when it played them.
     func appendAudio(_ samples: [Int16], at: Double)
     func finish() async throws

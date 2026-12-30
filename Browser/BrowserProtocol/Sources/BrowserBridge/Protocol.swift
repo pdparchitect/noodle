@@ -168,6 +168,8 @@ public struct RemoteBrowser: Codable, Identifiable, Hashable, Sendable {
     public var tabCount: Int
     /// Whom Noodle Hub keeps it for, as the Hub last said.
     public var owner: BrowserOwner?
+    /// Whether it is Noodle Hub's, for one of its people or for nobody any more, rather than this Mac's own.
+    public var hub: Bool?
     public init(id: UUID, name: String, description: String? = nil, symbol: String = "globe", colour: Int = 0, icon: Data? = nil, muted: Bool = true, paused: Bool = false, tabCount: Int = 0,
                 owner: BrowserOwner? = nil) {
         self.id = id; self.name = name; self.description = description; self.symbol = symbol; self.colour = colour

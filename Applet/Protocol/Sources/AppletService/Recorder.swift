@@ -2,21 +2,27 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
+import NoodletWeb
 
 /// What a host encodes a recording with: pictures as they are filmed, then the sound once filming ends.
 @MainActor public protocol NoodletVideoWriter: AnyObject {
     /// Encodes `picture` as frame `frame`, at 30 a second. One that is not `patient` may drop it rather than wait for
     /// the encoder, saying false.
     func append(_ picture: NoodletPicture, at frame: Int64, patient: Bool) async throws -> Bool
+    /// Filming has ended: every frame is in, or it failed or was stopped.
+    func filmed()
     /// Adds `sound`, interleaved 16-bit stereo at 48 kHz from the first frame, and writes the file.
     func finish(sound: [Int16]) async throws
     func cancel()
 }
 
+extension NoodletVideoWriter {
+    public func filmed() {}
+}
+
 /// How every host films a noodlet, writing what it films with the host's own encoder. On the page's own clock
 /// (`NoodletFilm`) every frame is filmed, one after another; a page that cannot be filmed so is recorded as it runs.
-/// The page's sound goes where it was heard. Noodle Applet on a Mac still has its own copy of this in its
-/// `AppletRecording`, until it moves onto the shared dispatcher (Applet/AGENTS.md, stage 3; #709).
+/// The page's sound goes where it was heard.
 @MainActor public final class NoodletRecorder: NoodletRecording {
     public nonisolated static let framesPerSecond: Int32 = 30
     public nonisolated static let audioRate = 48000.0
@@ -31,11 +37,36 @@ import Foundation
     private var started: ContinuousClock.Instant?
     private var duration = 0.0
     private var frames: Int64 = 0
-    /// The frame after the last one filmed, which is how long the picture lasts.
+    /// Where the picture ends, as far as it is filmed.
     private var end: Int64 = 0
+    private var latest: Int64?
     private var failure: Error?
     private var sound: [Int16] = []
     private var limit = 0
+    public private(set) var isCut = false
+    /// A picture that takes this long counts as a freeze.
+    var freeze = Duration.seconds(1)
+    /// How many pictures did, the longest of them, and where in the video the first is.
+    private var frozen: (count: Int, longest: Duration, first: Int64)?
+    /// Filmed on the page's own clock.
+    private var isFilmed = false
+
+    public var freezes: String? {
+        guard let frozen else { return nil }
+        return """
+            The \(AppletFormat.noun) froze \(frozen.count == 1 ? "once" : "\(frozen.count) times") while it was filmed, for \
+            \(frozen.count == 1 ? "" : "up to ")\(frozen.longest.spoken), first at \
+            \(Duration.seconds(Double(frozen.first) / Double(Self.framesPerSecond)).spoken) into the video. \
+            \(isFilmed ? "Motion is still smooth, but its sound may be out of step." : "The picture stands still there.") \
+            Do heavy work before filming, keep each draw short, and film it again.
+            """
+    }
+
+    /// Counts the picture at `slot` as a freeze if it took too long.
+    private func took(_ time: Duration, at slot: Int64) {
+        guard time >= freeze else { return }
+        frozen = ((frozen?.count ?? 0) + 1, max(frozen?.longest ?? .zero, time), frozen?.first ?? slot)
+    }
 
     public init(url: URL, film: NoodletFilm?, writer: any NoodletVideoWriter) {
         self.url = url
@@ -49,37 +80,60 @@ import Foundation
         return Int(min(max(pixels * 0.4, 2_000_000), 12_000_000))
     }
 
-    public func start(picture: @escaping @MainActor () async throws -> NoodletPicture, duration: Double) {
+    public func start(picture: @escaping @MainActor () async throws -> NoodletPicture, duration: Double, take: PageTake? = nil) {
+        isCut = take != nil
         limit = Int(((duration + 1) * Self.audioRate).rounded()) * 2
         self.duration = duration
         started = ContinuousClock.now
         task = Task { [weak self, film] in
             if let film, await film.begin(Self.framesPerSecond) {
-                await self?.film(film, picture: picture, duration: duration)
+                self?.isFilmed = true
+                await self?.film(film, picture: picture, duration: duration, take: take)
                 await film.end()
             } else {
-                await self?.live(picture, duration: duration)
+                await self?.live(picture, duration: duration, take: take)
             }
+            self?.writer.filmed()
         }
+    }
+
+    /// Waits for the recording to end by itself: with its script, or once its time is up. A film that fell behind real
+    /// time gets `catchUp` longer.
+    public func played() async {
+        guard let task else { return }
+        let deadline = Task { [duration] in
+            if (try? await Task.sleep(for: .seconds(duration) + Self.catchUp)) != nil { task.cancel() }
+        }
+        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        deadline.cancel()
     }
 
     /// Every frame, one after another: the page's clock moves on exactly one frame, the page draws it, and the picture
     /// goes in at that frame. A page that takes longer to draw than its frames last is slowed down rather than skipped,
     /// so the video stays smooth; one that draws faster waits, so it never runs ahead of real time and its sound stays
     /// with its picture.
-    private func film(_ film: NoodletFilm, picture: @MainActor () async throws -> NoodletPicture, duration: Double) async {
+    private func film(
+        _ film: NoodletFilm, picture: @MainActor () async throws -> NoodletPicture, duration: Double, take: PageTake?
+    ) async {
         let clock = ContinuousClock(), start = clock.now
         let last = Int64((duration * Double(Self.framesPerSecond)).rounded())
         var slot: Int64 = 0
         while !Task.isCancelled, slot < last {
             do {
+                var began = clock.now
                 if slot > 0 {
                     let wait = Self.wait(before: slot, elapsed: Self.seconds(clock.now - start))
                     if wait > 0 { try await Task.sleep(for: .seconds(wait)) }
+                    began = clock.now
                     try await film.advance()
+                } else {
+                    try await take?.begin()
                 }
-                try await append(try await picture(), at: slot, patient: true)
+                let shown = try await picture()
+                took(clock.now - began, at: slot)
+                try await append(shown, at: slot, patient: true)
                 slot += 1
+                if try await take?.isOver() == true { isCut = false; break }
             } catch is CancellationError { break } catch {
                 failure = error
                 break
@@ -88,14 +142,19 @@ import Foundation
     }
 
     /// Whatever the page shows as each slot comes round, for a page that cannot be filmed.
-    private func live(_ picture: @MainActor () async throws -> NoodletPicture, duration: Double) async {
+    private func live(_ picture: @MainActor () async throws -> NoodletPicture, duration: Double, take: PageTake?) async {
         let rate = Double(Self.framesPerSecond)
         let clock = ContinuousClock(), start = clock.now
         let last = Int64((duration * rate).rounded())
         var slot: Int64 = 0
         while !Task.isCancelled, slot < last {
             do {
-                try await append(try await picture(), at: slot, patient: false)
+                let began = clock.now
+                if slot == 0 { try await take?.begin() }
+                let shown = try await picture()
+                took(clock.now - began, at: slot)
+                try await append(shown, at: slot, patient: false)
+                if try await take?.isOver() == true { isCut = false; break }
                 let elapsed = Self.seconds(clock.now - start)
                 slot = Self.slot(after: slot, elapsed: elapsed)
                 let remaining = Double(slot) / rate - elapsed
@@ -110,7 +169,14 @@ import Foundation
     private func append(_ picture: NoodletPicture, at slot: Int64, patient: Bool) async throws {
         guard try await writer.append(picture, at: slot, patient: patient) else { return }
         frames += 1
-        end = slot + 1
+        end = Self.end(of: slot, after: latest)
+        latest = slot
+    }
+
+    /// Where the picture ends when `slot` is its last frame, `previous` being the one before: a video's last frame lasts
+    /// as long as the one before it did, so a recording at a few frames a second does not lose its last sound.
+    nonisolated static func end(of slot: Int64, after previous: Int64?) -> Int64 {
+        slot + max(1, previous.map { slot - $0 } ?? 1)
     }
 
     /// How long to wait before filming `slot`, `elapsed` seconds into the recording, so the page's clock never runs

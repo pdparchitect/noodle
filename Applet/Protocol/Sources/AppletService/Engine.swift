@@ -12,6 +12,7 @@ import NoodletWeb
 
 /// What a page is opened with. Its bridge answers what it asks through `noodle`, given by its script
 /// (`bridge.script(root:)`); `scripts` run in its main page at the start of every document, before it.
+/// An engine whose page has a bridge of its own passes on to `bridge.host` what it does not answer.
 public struct NoodletPageSetup {
     public var package: NoodletPackage
     public var bridge: NoodletBridge
@@ -23,9 +24,13 @@ public struct NoodletPageSetup {
     public var testClock: Bool
     public var scripts: [String]
     public var log: AppletLog
+    /// A test run, whose web storage is kept apart as its data is.
+    public var isTest: Bool
+    /// Whether its window opens where the person last left it, and is remembered: not a test, nor one given a size.
+    public var remembersPlace: Bool
 
     public init(package: NoodletPackage, bridge: NoodletBridge, size: CGSize, websiteData: URL, foreground: Bool,
-                testClock: Bool, scripts: [String], log: AppletLog) {
+                testClock: Bool, scripts: [String], log: AppletLog, isTest: Bool = false, remembersPlace: Bool = false) {
         self.package = package
         self.bridge = bridge
         self.size = size
@@ -34,6 +39,8 @@ public struct NoodletPageSetup {
         self.testClock = testClock
         self.scripts = scripts
         self.log = log
+        self.isTest = isTest
+        self.remembersPlace = remembersPlace
     }
 }
 
@@ -49,6 +56,9 @@ public struct NoodletPageSetup {
     func load() async throws
     /// Runs `source` as the body of an async function in the page, answering with its JSON result.
     func evaluate(_ source: String) async throws -> String
+    /// Returns as soon as the page is free to answer. One that keeps freezing answers a script's promise only after
+    /// its next freeze, so an engine that can ask without one does.
+    func answer() async
     /// What the page shows, with its latest changes drawn; `width` pixels wide, or at its own size.
     func picture(width: Int?) async throws -> NoodletPicture
     /// A pointer, secondary click or scroll from a person watching live, as real events. Keys and
@@ -57,6 +67,62 @@ public struct NoodletPageSetup {
     /// Whether the page can be heard.
     func setMuted(_ muted: Bool)
     func stop()
+
+    // A page in a window on the host's own screen adds these; one that is only watched from elsewhere has the defaults.
+
+    /// What a screenshot saves.
+    func screenshot() async throws -> NoodletScreenshot
+    /// The person closed its window.
+    var closed: (() -> Void)? { get set }
+    /// Whether the person at the host sees it now.
+    var isShown: Bool { get }
+    /// Where the page is on screen, and its window, while it is shown.
+    var screenFrame: CGRect? { get }
+    var windowFrame: CGRect? { get }
+    /// Brings it to the person, heard.
+    func show()
+    /// Takes it out of sight, silent.
+    func hide()
+    /// Its next version is about to open. It stays up until that one has taken its place.
+    func makeWay()
+    /// Loads the entry page, taking the place of `old` once it has.
+    func load(replacing old: (any NoodletEnginePage)?) async throws
+}
+
+extension NoodletEnginePage {
+    public func screenshot() async throws -> NoodletScreenshot {
+        let picture = try await picture(width: nil)
+        return NoodletScreenshot(png: try picture.png(), width: picture.width, height: picture.height)
+    }
+    public var closed: (() -> Void)? { get { nil } set {} }
+    public var isShown: Bool { false }
+    public func answer() async { _ = try? await evaluate("return 0") }
+    public var screenFrame: CGRect? { nil }
+    public var windowFrame: CGRect? { nil }
+    public func show() { setMuted(false) }
+    public func hide() { setMuted(true) }
+    public func makeWay() {}
+    public func load(replacing old: (any NoodletEnginePage)?) async throws { try await load() }
+}
+
+/// A screenshot as a PNG, and its size as the page has it: a denser screen's picture holds more pixels.
+public struct NoodletScreenshot: Sendable {
+    public var png: Data
+    public var width: Int
+    public var height: Int
+
+    public init(png: Data, width: Int, height: Int) {
+        self.png = png
+        self.width = width
+        self.height = height
+    }
+
+    /// A picture given as a PNG, which says its size in its first bytes.
+    init(given png: Data) throws {
+        func number(at offset: Int) -> Int { png.dropFirst(offset).prefix(4).reduce(0) { $0 << 8 | Int($1) } }
+        guard png.count >= 24 else { throw AppletError("The picture could not be read. Use a PNG.") }
+        self.init(png: png, width: number(at: 16), height: number(at: 20))
+    }
 }
 
 /// A picture of a page: `width` by `height` pixels, four bytes each in blue, green, red, alpha order,

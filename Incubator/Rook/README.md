@@ -21,10 +21,10 @@ AI agents work from Kali computers or your SSH servers, with a shared case recor
 Open a Mission and a team of agents works it with you: one leads, the others map the
 target, probe the web app and follow where a finding leads. They record what they find as
 they go, with the evidence behind it, and join the hosts, accounts, credentials and
-artifacts into an attack graph. Give the Mission its own Linux computers or an SSH jump
+artifacts into an attack graph. Give the Mission its own containers or an SSH jump
 box, and follow the work through their terminals, files and desktops. Set its scope and
 rules of engagement; the team is instructed to ask before intrusive steps, and Rook’s
-network access for its Linux computers is limited to that scope, supporting services
+network access for its containers is limited to that scope, supporting services
 and package sources.
 
 Each agent runs on the [harness](https://github.com/pdparchitect/noodle/blob/main/docs/harness-setup.md)
@@ -46,7 +46,7 @@ Mix harnesses across the team and choose a model for each agent.
   <tr>
     <td width="50%" valign="top">
       <img width="100%" alt="An internal pentest in Rook, with an SSH jump box and a separate Linux analysis computer assigned to the Mission." src=".github/readme/computers.png"><br>
-      <b>Computers for the engagement.</b> Work from an SSH jump box and keep collected evidence on a separate Linux computer.
+      <b>Computers for the engagement.</b> Work from an SSH jump box and keep collected evidence on a separate container.
     </td>
     <td width="50%" valign="top">
       <img width="100%" alt="Welcome to Rook: sign in to Codex, Claude or Apple Intelligence to set up your team." src=".github/readme/welcome.png"><br>
@@ -85,7 +85,8 @@ the day-to-day work.
 <summary><b>Missions, groups and agents</b></summary>
 
 The sidebar lists your Missions, most severe first, then your groups and your agents.
-Tasks waiting on you appear by default. In **View → Sidebar**, you can hide tasks, show
+Pin what you use most, computers included, from its menu, and drag
+your pins into the order you want. Tasks waiting on you appear by default. In **View → Sidebar**, you can hide tasks, show
 all open tasks, or include closed Missions. Choose **Show Tools** to see your connections
 with the same rounded icons as on their tool pages.
 
@@ -128,7 +129,7 @@ files, and the microphone (⌘⇧D) turns what you say into text to read over be
 - **Groups** of agents for standing work between Missions.
 - **Kali computers and SSH servers**: assign computers to a Mission for its agents to run
   commands and move files; open their terminals, files or desktops inside Rook.
-- **Enforced network scope** for a Mission’s Linux computers, with target rules, exclusions
+- **Enforced network scope** for a Mission’s containers, with target rules, exclusions
   and separate exceptions for supporting services. SSH servers use their own network access.
 - **Network and DNS logs** that follow the engagement live and stay with its export.
 - **Rules of engagement** in the objective: tell the team what needs your go-ahead.

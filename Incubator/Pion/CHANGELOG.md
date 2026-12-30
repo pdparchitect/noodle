@@ -2,6 +2,38 @@
 
 ## [Unreleased]
 
+### Added
+
+- Send a message from the command palette (⌘K): type @, an agent’s name and your message, such as @James have a look, then Return. It goes to that agent and the conversation opens. # does the same for an Investigation or group.
+- Pin computers, browsers and applet categories beside your Investigations, agents and groups: right-click one in the sidebar and choose Pin.
+- Drag your pins in the sidebar to put them in the order you want, in the list or as icons.
+- Computers, browsers and applets are in the sidebar’s search by name, and applets are in the command palette (⌘K) too.
+- Usage has a **Tasks** measure: how many tasks your agents completed over the period, counted once each from this version on, with the average tokens and cost per task.
+- Share files and secrets, such as an API key, with an agent privately in your own conversation with it: choose **Share Privately…** from the + beside the message field. An agent can ask for them too, and its message has **Share…** and **Decline**. What you share is encrypted, kept out of the conversation and the agent’s workspace, and goes after one use, an hour, a day or when you remove it.
+
+### Changed
+
+- File → New Linux Container is now File → New Container.
+
+### Fixed
+
+- What you pin on this Mac shows at once on the devices that use it as a Hub, and what you pin there shows here.
+- Holding ↑ or ↓ in the command palette (⌘K) moves through the whole list, not by one row.
+
+## [0.28.3] - 2026-12-30
+
+### Fixed
+
+- An applet kept off your local network is kept off it however a local address is written.
+- A browser tab left waiting on a page’s alert closes once nobody has used it for a while, as other tabs do.
+- Very long page titles and addresses are shortened when saved, so they can’t stop a browser saving its tabs.
+
+## [0.28.2] - 2026-12-29
+
+### Changed
+
+- Search in Applets, Assets, Threats and Tasks is a button until you use it, and searches in sheets use the system’s own search field.
+
 ## [0.28.1] - 2026-12-29
 
 ### Changed

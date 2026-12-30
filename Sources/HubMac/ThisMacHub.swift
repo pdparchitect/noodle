@@ -33,8 +33,9 @@ import Observation
     @ObservationIgnored public var onRead: ((_ conversationID: UUID, _ upTo: Date) -> Void)?
     /// Runs when a device changed a conversation's background.
     @ObservationIgnored public var onBackgroundChanged: ((_ conversationID: UUID) -> Void)?
-    /// Runs when the owner pinned or unpinned on one of their devices.
-    @ObservationIgnored public var onPinsEdited: (() -> Void)?
+    /// What the owner pinned on this Mac or, while it serves them, on one of their devices, in order: conversations, and
+    /// anything else the app keeps, by its ID.
+    public private(set) var pins: [UUID] = []
     /// Runs when the owner muted or unmuted a group on one of their devices.
     @ObservationIgnored public var onNotificationsEdited: (() -> Void)?
     /// A bot here's sharing on the Hubs this Mac joined, and sharing it on one, for the owner's phone.
@@ -47,6 +48,8 @@ import Observation
     @ObservationIgnored public var decideApproval: ((_ approval: UUID, _ agent: UUID, _ approve: Bool) async throws -> AgentApproval)?
     /// Approving a tool's calls by a bot here for a while, from the owner's devices. Nil for an app that holds no calls.
     @ObservationIgnored public var approvalGranting: AgentApprovalGranting?
+    /// What the owner shares with the bots here privately, the app's own, so their devices share there too.
+    @ObservationIgnored public var shares: PrivateShares?
 
     @ObservationIgnored private let repository: WorkspaceRepository
     @ObservationIgnored private let runtime: AgentRuntimeCoordinator
@@ -104,6 +107,34 @@ import Observation
     /// Copies of bots kept on joined Hubs, which are those Hubs', not this Mac's.
     public func isHidden(_ bot: UUID) -> Bool { runtime.remoteAgentIDs.contains(bot) }
 
+    /// Reads the pins again, telling the owner's devices of any that changed.
+    public func reloadPins() throws {
+        show(try repository.loadPinnedConversationIDs())
+    }
+
+    /// Pins last, or unpins.
+    public func setPinned(_ pinned: Bool, _ id: UUID) throws {
+        guard pinned != pins.contains(id) else { return }
+        try save(pins.filter { $0 != id } + (pinned ? [id] : []))
+    }
+
+    /// Puts the pins shown in this order; any the app does not show keep their places.
+    public func arrangePins(_ shown: [UUID]) throws {
+        try save(PinOrder.arranged(pins, as: shown))
+    }
+
+    private func save(_ pins: [UUID]) throws {
+        guard pins != self.pins else { return }
+        try repository.savePinnedConversationIDs(pins)
+        show(pins)
+    }
+
+    private func show(_ pins: [UUID]) {
+        guard pins != self.pins else { return }
+        self.pins = pins
+        hub?.pinsChanged()
+    }
+
     /// Shares every bot and group with the owner's devices, or only those chosen; kept while it is off.
     public func setSharing(_ sharing: HubSharing) { hub?.setSharing(sharing) }
 
@@ -128,7 +159,7 @@ import Observation
         if on, hub == nil {
             let hub = PersonalHub(name: name, directory: placement.directory, repository: repository,
                                   runtime: runtime, applets: applets, profiles: profiles, service: service,
-                                  devicesManageTools: devicesManageTools, sharing: sharing, port: placement.port ?? PersonalHub.port,
+                                  devicesManageTools: devicesManageTools, sharing: sharing, shares: shares, port: placement.port ?? PersonalHub.port,
                                   router: placement.router, localEndpoints: placement.localEndpoints)
             // Copies of bots kept on joined Hubs are those Hubs', not this Mac's.
             hub.bots.isHidden = { [weak self] in self?.isHidden($0) ?? true }
@@ -140,7 +171,7 @@ import Observation
             hub.onRead = { [weak self] in self?.onRead?($0, $1) }
             hub.bots.onBackgroundChanged = { [weak self] in self?.onBackgroundChanged?($0) }
             hub.onToolsEdited = { [weak self] in self?.onToolsEdited?() }
-            hub.onPinsEdited = { [weak self] in self?.onPinsEdited?() }
+            hub.onPinsEdited = { [weak self] in try? self?.reloadPins() }
             hub.onNotificationsEdited = { [weak self] in self?.onNotificationsEdited?() }
             hub.link.hubSharing = { [weak self] in try await self?.hubSharing?($0) ?? [] }
             hub.link.shareOnHub = { [weak self] in

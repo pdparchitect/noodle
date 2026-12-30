@@ -4,15 +4,81 @@
 
 ### Added
 
+- Noodle’s new Library lists your noodlets by category, with the ones you opened last first, and plays their preview videos. Those you hide here stay out of it.
+- A noodlet a bot shows you is in the library at once, before you first open it.
+- A noodlet made for touch can be played on its install page from a phone too. Ask your bot to say so in the noodlet, with `"touch": true` beside `"web": true` in its `noodlet.json`. Phones show other noodlets’ pictures instead.
+- A noodlet played in the browser from its install page can download the files it needs before it starts, with a progress bar, and browsers keep them for next time. Ask your bot to list them in one you have already published, then publish the changes.
+- Mark a noodlet as private, so it can’t be published by mistake: right-click it and choose **Private**, or ask your bot to. Choosing Publish to GitHub… then says it can’t be published. Bots mark personal noodlets, and ones with other people’s work in them such as a game’s disc image, themselves.
+
+### Changed
+
+- With Show in Dock off, Noodle Applet is now in the Dock while a noodlet or any other window is open, so it has its menu bar and is in the app switcher like any other app. It leaves the Dock when you close the last one. With one noodlet open, the icon is that noodlet’s own.
+
+## [0.38.0] - 2026-12-30
+
+### Added
+
+- A noodlet can show the files it saves in Finder when you click a button in it, so you can copy files in or out. It only shows them, never opens them. Ask your bot to add this to a noodlet.
+- Rest the pointer on a noodlet in the library to play its preview video, when it has one. It stays still when Reduce Motion is on.
+- Right-click a noodlet in the library and choose Quick Look to see its preview video or image larger, or copy either and paste it into Finder, a message or a document.
+- Once a noodlet is published, its preview video plays there, with a button to copy the video or the preview image into a post about it.
+- The menus a noodlet adds to the menu bar can have submenus, such as Speed in a player. Ask your bot to add one. Versions of Applet before this one can’t open a noodlet that has them.
+- When a noodlet plays music or a video, the Mac’s Now Playing shows the noodlet’s own icon. A noodlet can show the title and cover of what is on instead: ask its bot to add it.
+- You can cancel while a noodlet is being published. What is on GitHub stays as it was.
+- Publishing to GitHub leaves out the files a noodlet’s `.gitignore` names, and any listed under `ignore` in its `noodlet.json`, such as notes or the originals of its artwork. If you published one before, publishing again removes it from the repo.
+
+### Changed
+
+- What a bot’s test runs saved in a noodlet you have never opened is deleted when Applet opens, so it no longer piles up in Settings → Storage. What a noodlet saved any other way stays.
+- Settings → Storage deletes what removed noodlets left behind when you open it, not only when Applet starts.
+- Closing a noodlet’s window in Applet always stops it, so nothing plays on out of sight. To keep a player or timer running with its window closed, add it to Applications: its own app stays in the Dock.
+- In Settings, Publishing comes right after General.
+- Recently Opened in the sidebar is called Recent again.
+- A link to install a noodlet you already have, such as one you published, offers to open it instead of installing a second copy.
+
+### Fixed
+
+- A noodlet kept off your local network is kept off it however a local address is written.
+- What a noodlet on a USB or network drive saved stays while the drive is disconnected, and so does its own app.
+- Settings no longer calls a noodlet Removed Noodlet when a bot has only tested it. It shows its name and icon, and you can open it.
+
+## [0.37.0] - 2026-12-29
+
+### Added
+
+- When you install a noodlet from GitHub, turn on Add to Applications to give it an app of its own at the same time. It then opens in that app.
+- A published noodlet’s link now shows a card with its picture, icon, name and an Install button wherever you share it, such as on X. Clicking the card opens the noodlet’s install page. Noodlets you have already published get one the next time you publish their changes.
+- A noodlet’s install page can play a short, silent video of it. Your bot’s noodlet is filmed in slow motion for 5 seconds when the bot presents it, or the bot can give a picture and a video of its own, such as a poster and a trailer. You see the video before you publish and choose whether to include it.
+- Bots can script what a noodlet does in a video, so every jump, tap and turn lands at the right moment, in trailers and in the video on its install page.
+- Anyone can try a noodlet in their browser from its install page, on any computer or phone, before installing it. Your bot decides which noodlets work there: ask it to make one you have already published playable on the web, then publish the changes.
 - Share a published noodlet on X again: right-click it, or open the File menu while its window is open, and choose Share on X. Nothing is posted until you send it.
+- Noodlets keep what they download from the web and use it again, so covers and pages they showed before come up faster. Each noodlet has a cache of its own, up to 256 MB, apart from what it saves. Change the limit, turn it off or clear it in Settings → Storage. Bots know how to use it; ask your bot to update a noodlet it has already made.
+- Settings has a Companions tab for Noodle and Noodle Hub, where you can install or open them.
 - Drag the cards in Pinned into the order you want. The menu bar and the Dock menu list them in the same order.
 
 ### Changed
 
+- Search in the library is the system’s own search field. It stays open while it has text in it.
+- Noodlets have livelier icons, in four styles: plain, pattern, toy and poster. Each noodlet gets a pattern or a poster from its title, and your bot can choose any of the four. Icons drawn for a noodlet stay as they are.
 - When a new version of Applet writes a published noodlet’s GitHub page differently, the noodlet is listed under Changed until you publish it again, even if the noodlet is the same. After this update, that includes every noodlet you have published; if its page is already up to date, choosing Publish Changes clears it.
+- Publishing puts the picture Applet took of a noodlet in the repo’s `.github` folder, beside its video, instead of among the noodlet’s own files. The next time you publish, one already there moves. A picture your bot made for the noodlet stays where it is.
+- A published noodlet’s GitHub page shows its picture at full width, without a coloured background or window buttons drawn around it, and its description no longer leaves a word or two on a line of their own. The Publish window shows the same.
+- The button on a published noodlet’s GitHub page is blue, so it is easier to see. For a noodlet that works in the browser it says Play in Browser, or Try in Browser if it isn’t a game, and opens the same page, where you can also install it.
 - When you publish and only the noodlet’s GitHub page changed, the draft post on X no longer calls it a new version.
+- Bots now know that a noodlet’s preview can be published, and choose and check the screen it shows before taking it.
+- Permissions, Secrets and Storage in Settings show each noodlet’s icon, and let you open the noodlet or show it in the library. Secrets are listed under the noodlet they belong to.
+- Storage counts everything a noodlet takes, its files, saved data and cache, and lists the largest first.
+- The options in the Publish to GitHub window are switches instead of checkboxes.
 - The library lists the noodlets made or changed last first, instead of by name.
 - Recent in the sidebar is now called Recently Opened.
+- A noodlet a bot is testing out of sight is stopped if it keeps freezing, 5 times in 30 seconds, as this could slow down your whole Mac. The bot is told why and how to fix it. Noodlets running on your own data are left alone, and so are recordings.
+- Bots are told when a noodlet froze while they filmed it, and know to keep heavy drawing short.
+- A noodlet’s install page has a new look and says what the noodlet will ask to use. If Noodle Applet isn’t on your Mac, it helps you get it first, then install the noodlet.
+
+### Fixed
+
+- Scrolling the library is smooth when noodlets have pictures of their windows. It used to stop briefly at each new row.
+- Settings no longer freezes when you open it, change tabs or have noodlets running. With many noodlets it could stop for seconds at a time.
 
 ## [0.36.1] - 2026-12-29
 

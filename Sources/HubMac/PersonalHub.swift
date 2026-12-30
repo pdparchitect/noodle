@@ -47,7 +47,7 @@ import NoodleVoicePeer
     /// devices leave tools, computers and browsers to the app. `sharing` is what they see until the owner chooses.
     public init(name: String, directory: URL, repository: WorkspaceRepository, runtime: AgentRuntimeCoordinator,
                 applets: AppletController, profiles: HarnessProfilesController, service: ToolConnectionService,
-                devicesManageTools: Bool = true, sharing: HubSharing = HubSharing(),
+                devicesManageTools: Bool = true, sharing: HubSharing = HubSharing(), shares: PrivateShares? = nil,
                 computer: ComputerToolProvider.Transport? = nil, browser: BrowserToolProvider.Transport? = nil,
                 port: UInt16 = PersonalHub.port, router: (any RouterPortMapper)? = nil,
                 localEndpoints: @escaping (UInt16) -> [LinkEndpoint] = LinkEndpoint.local(port:)) {
@@ -79,7 +79,7 @@ import NoodleVoicePeer
                                })
         bots = HubBots(repository: repository, runtime: runtime, access: access, connections: connections, computers: computers,
                        browsers: browsers, applets: applets, uploads: directory.appendingPathComponent("Uploads", isDirectory: true),
-                       readMarks: directory.appendingPathComponent("read.json"), pins: nil, notifications: nil)
+                       readMarks: directory.appendingPathComponent("read.json"), pins: nil, notifications: nil, shares: shares)
         // On a Mac a Hub takes calls and makes small pictures of conversation files.
         bots.makeCallPeer = { VoiceCallPeer() }
         bots.makeCallAudio = { peer, send in try HubCallAudio(peer: peer, send: send).receive }

@@ -13,6 +13,8 @@ import Foundation
 public enum AppletOperation: String, Codable, CaseIterable, Sendable {
     case list, info, validate, build, open, status, logs, inspect, eval, click, type, key, scroll, drag
     case screenshot, step
+    /// Films the noodlet while it runs `text`, a script, from its first line to its last.
+    case record
     case recordStart = "record-start"
     case recordStop = "record-stop"
     case show, hide, close, terminate, restart, artifact, present
@@ -23,18 +25,23 @@ public enum AppletOperation: String, Codable, CaseIterable, Sendable {
     case archive
     /// One call of a noodlet's page on another device on the data and secrets it keeps here.
     case store
+    /// Shows the item `text` names in the noodlet's data in this Mac's Finder. Only the noodlet's own app asks.
+    case reveal
     /// The sessions the caller's bots opened and then left running unused, each told once.
     case idle
     public var isSurface: Bool { self == .surfaceStream }
     /// Asked by Noodle and Noodle Hub for a person, never by a bot or the command.
-    public var isAppOnly: Bool { [.surfaceStream, .archive, .store, .idle].contains(self) }
+    public var isAppOnly: Bool { [.surfaceStream, .archive, .store, .reveal, .idle].contains(self) }
     public var timeout: Int {
         switch self {
         case .build, .open, .restart, .archive: return 180
         case .recordStop: return 60
+        case .record: return 120
         default: return 30
         }
     }
+    /// What `record` says when the time ran out before its script did.
+    public static let cutRecording = "The video ends before the script did. It can last 60 seconds, and a noodlet that draws slowly gets 10 more to be filmed."
     public var isFileTransfer: Bool { self == .artifact }
 }
 
@@ -98,12 +105,17 @@ public struct AppletRequest: Codable, Sendable {
     public var duration: Double?
     public var offset: Int?
     public var artifactID: UUID?
+    /// A PNG and an MP4 of the bot's own that `present` shows the noodlet with, in place of what it captures.
+    public var picture: Data?
+    public var video: Data?
     /// What a `store` request asks of the noodlet's data or secrets.
     public var store: NoodletStoreCall?
     /// Given by Noodle when a person opens a noodlet from a conversation.
     public var annotation: AppletAnnotation?
     /// Given when the person agreed to close a bot's test session of the noodlet to open it.
     public var closeTestSession: Bool?
+    /// Given by a Hub when a person opens a noodlet from one of their devices, so it counts as opened.
+    public var forPerson: Bool?
     public init(_ operation: AppletOperation, sessionID: UUID? = nil) {
         self.operation = operation
         self.sessionID = sessionID
@@ -140,7 +152,7 @@ public struct AppletRequest: Codable, Sendable {
             throw AppletError("Use --id without --path or package files.")
         }
         if operation.isSurface, sessionID == nil { throw AppletError("Specify --session.") }
-        if [.archive, .store].contains(operation), noodletID == nil { throw AppletError("Name the \(AppletFormat.noun) by its id.") }
+        if [.archive, .store, .reveal].contains(operation), noodletID == nil { throw AppletError("Name the \(AppletFormat.noun) by its id.") }
         if (operation == .store) != (store != nil) { throw AppletError("Only a store request carries a store call.") }
         if sessionID != nil, [.open, .build, .validate, .list].contains(operation) {
             throw AppletError("This command does not accept --session.")
@@ -179,8 +191,21 @@ public struct AppletRequest: Codable, Sendable {
         guard (text?.utf8.count ?? 0) <= 1_048_576, (offset ?? 0) >= 0 else {
             throw AppletError("Input exceeds its limit.")
         }
+        if operation == .record, text?.isEmpty != false { throw AppletError("record needs a --script to film.") }
+        if operation == .present, text != nil, video != nil { throw AppletError("Use either --script or --video.") }
         if let duration, !(0...60).contains(duration) {
             throw AppletError("Duration must be 0–60 seconds.")
+        }
+        // Together, and as text on the way, they fit one message (`AppletConnection.maxFrame`).
+        if let picture {
+            guard operation == .present, picture.count <= 4 * 1_048_576, picture.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) else {
+                throw AppletError("--picture is only valid with present, and takes a PNG of at most 4 MB.")
+            }
+        }
+        if let video {
+            guard operation == .present, video.count <= 15 * 1_048_576, video.dropFirst(4).starts(with: Data("ftyp".utf8)) else {
+                throw AppletError("--video is only valid with present, and takes an MP4 of at most 15 MB.")
+            }
         }
         if let files {
             guard files.count <= 512, files.values.reduce(0, { $0 + $1.count }) <= 20 * 1_048_576
@@ -278,7 +303,7 @@ public struct AppletRenderingState: Codable, Sendable {
     public var lastAnimationFrameTimestamp: Double?
 }
 
-public struct AppletItem: Codable, Sendable, Identifiable {
+public struct AppletItem: Codable, Sendable, Identifiable, Equatable {
     public var id: String { path }
     public var path: String
     public var noodletID: UUID?
@@ -287,6 +312,16 @@ public struct AppletItem: Codable, Sendable, Identifiable {
     public var runtime: String
     public var sessionID: UUID?
     public var state: String?
+    /// For the host app's own library, never for a bot: what the noodlet says of itself, the bot whose workspace holds
+    /// it, and when a person last opened it.
+    public var manifest: NoodletManifest?
+    public var bot: String?
+    public var openedAt: Date?
+    /// What changes whenever its preview picture does, which `info` gives; none without one.
+    public var pictureRevision: String?
+    /// Its preview video, read as an `artifact`, and what changes whenever the video does; none without one.
+    public var clipID: UUID?
+    public var clipRevision: String?
     public init(
         path: String, title: String, runtime: String, sessionID: UUID? = nil, state: String? = nil
     ) {

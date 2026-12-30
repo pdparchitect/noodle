@@ -240,6 +240,21 @@ const end = () => {
   return true;
 };
 
+// A script that is a whole recording: started with its first frame, and asked after each whether it has ended.
+let taking = null;
+const take = Object.freeze({
+  begin: script => {
+    const mine = taking = {over: false, failed: false, error: null};
+    script().then(() => { mine.over = true; }, error => { mine.over = mine.failed = true; mine.error = error; });
+    return true;
+  },
+  isOver: () => {
+    if (!taking) throw new Error('The page was reloaded before its script ended.');
+    if (taking.failed) throw taking.error;
+    return taking.over;
+  }
+});
+
 let stepping = false;
 const step = async (frames = 1) => {
   if (!synthetic) throw new Error('Open with --mode headless --test-clock before stepping.');
@@ -256,7 +271,7 @@ const step = async (frames = 1) => {
   } finally { stepping = false; }
 };
 Object.defineProperty(window, '__noodletAnimation', {
-  value: Object.freeze({state, step, film: Object.freeze({begin, frame, end})})
+  value: Object.freeze({state, step, take, film: Object.freeze({begin, frame, end})})
 });
 document.addEventListener('readystatechange', report);
 document.addEventListener('visibilitychange', report);

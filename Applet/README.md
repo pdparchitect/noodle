@@ -33,23 +33,26 @@ it in Finder. If you delete it later, it leaves the library too. Press Space on 
 noodlet in Finder for a quick preview; open it in Applet for the full, interactive
 version with its saved data.
 
-Each noodlet has an icon: a symbol on a colour, or one drawn for it. Ask your bot to change it.
+Each noodlet has an icon: a symbol in a colour and a style, or one drawn for it. The styles are plain, pattern,
+toy and poster. Ask your bot to change it.
 
 Applet can also sit in the menu bar. Turn this on in the General settings.
 
 ## Install noodlets from GitHub
 
-Choose **Install in Noodle Applet** in a noodlet's README on GitHub, then **Install** on the page
-it opens. Applet shows what the noodlet is, who it is from and what it will ask to use, and adds it
+Choose **Install in Noodle Applet** in a noodlet's README on GitHub, then **Install in Noodle Applet**
+on the page it opens. If the README says **Play in Browser** or **Try in Browser** instead, that page also
+lets you use the noodlet right there. Applet shows what the noodlet is, who it is from and what it will ask to use, and adds it
 only when you agree. Noodle does not check these noodlets, so install only from people you trust.
-You get a copy of your own that never changes by itself.
+You get a copy of your own that never changes by itself. To also give it
+[an app of its own](#make-a-noodlet-an-app), turn on **Add to Applications** before you install.
 
 Two to try:
 
 | | |
 | --- | --- |
 | **Backdrop** turns a screenshot into a picture worth sharing. | [![Install in Noodle Applet](https://get.usenoodle.app/button.svg)](https://get.usenoodle.app/github/pdparchitect/noodle/Applet/Examples/Backdrop) |
-| **Orbit Hop** is a one-button game of leaping between planets. | [![Install in Noodle Applet](https://get.usenoodle.app/button.svg)](https://get.usenoodle.app/github/pdparchitect/noodle/Applet/Examples/OrbitHop) |
+| **Orbit Hop** is a one-button game of leaping between planets. | [![Play in Browser](https://get.usenoodle.app/button-play.svg)](https://get.usenoodle.app/github/pdparchitect/noodle/Applet/Examples/OrbitHop) |
 
 To offer one of yours, put its files at the top of a public repo, or in a folder of one, and add this
 to the README with your own names. Leave out `/FOLDER` when it is at the top:
@@ -58,7 +61,15 @@ to the README with your own names. Leave out `/FOLDER` when it is at the top:
 [![Install in Noodle Applet](https://get.usenoodle.app/button.svg)](https://get.usenoodle.app/github/OWNER/REPO/FOLDER)
 ```
 
-Include a picture named `preview.png` to show on the page and wherever the link is shared. A noodlet can
+Include a picture named `preview.png` to show on the page and wherever the link is shared, or put it at
+`.github/preview.png` to keep it out of the noodlet's own files. A short video at `.github/preview.mp4`,
+up to 5 MB, plays on the page in its place. With
+`"web": true` in its `noodlet.json`, people can try it on the page before they install it: use this only for
+a noodlet that needs nothing but its own files and an ordinary browser. Phones and tablets show its picture
+instead, unless it also has `"touch": true`, for one where everything works by touch. List the files it can't
+start without under `"assets"`, such as `"assets": ["game.wasm", "data/level1.pak"]`, and the page downloads
+them, with a progress bar, before it starts. Its button can then be
+`button-play.svg`, **Play in Browser**, or `button-try.svg`, **Try in Browser**. A noodlet can
 have up to 2,000 files and 200 MB. Files kept in Git LFS can't be installed.
 
 ## Publish noodlets to GitHub
@@ -67,6 +78,22 @@ Connect your account in **Settings → Publishing**, then right-click a noodlet,
 while it is open, and choose **Publish to GitHub…**. Applet shows the page it will make and every file
 that will go public, warns about anything that looks like a password or key, and publishes only when you
 choose **Publish**. What the noodlet has saved, its secrets and its hidden files never go.
+
+To keep a noodlet from being published at all, right-click it and choose **Private**, or ask your bot to
+mark it. Use it for personal noodlets and ones with other people's work in them, such as a game's disc
+image. **Publish to GitHub…** then says it can't be published. Marking one you published before doesn't
+remove it from GitHub; delete its repo there.
+
+To leave out more, such as notes or the originals of its artwork, name the files in a `.gitignore` in the
+noodlet's folder, or in its `noodlet.json`, or ask your bot to:
+
+```json
+"ignore": ["notes.txt", "art/source/", "*.psd"]
+```
+
+Both take the same patterns, and `noodlet.json` has the last word: `"!dist/"` publishes a folder that
+`.gitignore` leaves out. A file you ignore after publishing it is removed from the repo the next time you
+publish, though the repo's history keeps it.
 
 The page shows the noodlet's icon, a picture of its window, its controls and what it asks to use, with an
 Install button to share. To say more, ask your bot to write a README for the noodlet, or edit the page on
@@ -163,7 +190,9 @@ In Settings:
   so the noodlet asks again.
 - **Secrets** lists the names of keys and tokens each noodlet has saved, never
   their values, and removes them. A noodlet can only reach its own secrets.
-- **Storage** shows each noodlet's saved data and removes it.
+- **Storage** shows how much each noodlet takes, its files, saved data and cache, largest
+  first, and removes its saved data. It also sets how much each
+  noodlet may keep of what it downloads from the web, and clears that.
 
 ## Updates
 

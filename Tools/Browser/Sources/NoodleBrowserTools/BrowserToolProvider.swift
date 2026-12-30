@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import BrowserBridge
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import NoodleCore
 
@@ -118,7 +122,7 @@ public struct BrowserToolProvider: ToolProvider {
                     response = try await transport(request).checked()
                     guard let size = response.byteCount, size >= 0, size <= BrowserTransferFiles.limit else { throw BrowserError("Invalid transferred file size.") }
                     let source = try BrowserTransferFiles.openSource(payload)
-                    defer { Darwin.close(source) }
+                    defer { close(source) }
                     guard try BrowserTransferFiles.copy(source: source, destination: output.handle.fileDescriptor) == size else {
                         throw BrowserError("The transferred file is incomplete.")
                     }
@@ -201,9 +205,9 @@ public struct BrowserToolProvider: ToolProvider {
     }
 
     private static func copy(from source: Int32, toNew url: URL) throws -> Int64 {
-        let destination = Darwin.open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        let destination = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard destination >= 0 else { throw BrowserError("Cannot stage the upload.") }
-        defer { Darwin.close(destination) }
+        defer { close(destination) }
         return try BrowserTransferFiles.copy(source: source, destination: destination)
     }
 }

@@ -7,6 +7,7 @@ import HubLink
 import NoodleCore
 import NoodleRuntime
 import NoodleRuntimeSettings
+import NoodleSettingsUI
 import SwiftUI
 
 /// A bot's avatar in Settings > Bots, opening its profile: whose it is, how it is doing,

@@ -7,6 +7,7 @@ import NoodleCore
 import NoodleHubClient
 import NoodleRuntime
 import NoodleRuntimeSettings
+import NoodleSettingsUI
 
 /// Noodle's Tools tab: the shared list of saved connections, with Calendar, Reminders and Image Generation beside them.
 struct MCPAssignmentPicker: View {
@@ -227,7 +228,7 @@ struct HubConnectionPicker: View {
             !selectedIDs.contains($0.link.id) && SearchQuery.matches(search, [$0.record.name, $0.record.description])
         }
         return VStack(spacing: 10) {
-            TextField("Search connections", text: $search).textFieldStyle(.roundedBorder).autocorrectionDisabled()
+            SearchField("Search connections", text: $search)
             ScrollView {
                 LazyVStack(spacing: 4) {
                     if offersImage {

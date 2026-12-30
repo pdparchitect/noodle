@@ -19,15 +19,26 @@ struct NoodletCard: View {
   var install: ((LibraryEntry) -> Void)? = nil
   /// The items for publishing it, where it can be.
   var publishing: ((LibraryEntry) -> NoodletPublishItems?)? = nil
+  /// Shows its video and picture larger.
+  var quickLook: ((LibraryEntry) -> Void)? = nil
   /// Only where a list of hidden noodlets can bring one back.
   var hides = true
+
+  @State private var picture: CGImage?
+  @State private var unreadable = false
+  @State private var hovered = false
+  /// Whether its video plays in place of its picture.
+  @State private var plays = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private func icon(_ size: CGFloat) -> some View {
     Image(nsImage: library.icon(of: entry) ?? NSImage()).resizable().frame(width: size, height: size).accessibilityHidden(true)
   }
 
   var body: some View {
-    let thumbnail = library.thumbnail(of: entry)
+    let wanted = CardPicture(library.thumbnail(of: entry))
+    // The last one stays until a new one is read.
+    let image = wanted.flatMap { $0.ready ?? picture }
     let running = runtime.isRunning(entry.id)
     return VStack(alignment: .leading, spacing: 0) {
       Button {
@@ -39,11 +50,13 @@ struct NoodletCard: View {
               Color(red: 0.2, green: 0.3, blue: 0.28),
               Color(red: 0.53, green: 0.61, blue: 0.39),
             ], startPoint: .topLeading, endPoint: .bottomTrailing)
-          if let image = NSImage(contentsOf: thumbnail) {
-            NoodletThumbnail(image: image)
-          } else {
+          if let image {
+            NoodletThumbnail(image: Image(decorative: image, scale: 1)).transition(.opacity)
+          } else if wanted == nil || unreadable {
             icon(72).shadow(color: .black.opacity(0.25), radius: 8, y: 3)
           }
+          // Clicks are the card's.
+          if plays { ClipView(url: library.clip(of: entry.id)).allowsHitTesting(false).accessibilityHidden(true) }
           VStack {
             HStack {
               if running {
@@ -84,6 +97,21 @@ struct NoodletCard: View {
     ).clipShape(RoundedRectangle(cornerRadius: 14)).overlay(
       RoundedRectangle(cornerRadius: 14).stroke(.primary.opacity(0.06))
     )
+    .task(id: wanted) {
+      unreadable = false
+      guard let wanted, wanted.ready == nil else { return }
+      let read = await wanted.load()
+      guard !Task.isCancelled else { return }
+      unreadable = read == nil
+      withAnimation(.easeOut(duration: 0.15)) { picture = read }
+    }
+    .onHover { hovered = $0 }
+    .task(id: hovered) {
+      plays = false
+      // Only where the pointer rests, not on every card it crosses.
+      guard hovered, !reduceMotion, (try? await Task.sleep(for: .milliseconds(250))) != nil else { return }
+      plays = FileManager.default.fileExists(atPath: library.clip(of: entry.id).path)
+    }
     .contextMenu {
       Button("Open") { runtime.open(entry.package) }
       if running {
@@ -92,6 +120,13 @@ struct NoodletCard: View {
       if let target = runtime.castTarget(for: entry.id) { NoodletCastMenu(target: target) }
       Button("Reveal Package") {
         NSWorkspace.shared.activateFileViewerSelecting([entry.package.url])
+      }
+      let video = library.clip(of: entry.id), hasVideo = FileManager.default.fileExists(atPath: video.path)
+      if wanted != nil || hasVideo {
+        Divider()
+        if let quickLook { Button("Quick Look") { quickLook(entry) } }
+        if wanted != nil { Button("Copy Preview Image") { library.copyPreview(library.thumbnail(of: entry), of: entry) } }
+        if hasVideo { Button("Copy Preview Video") { library.copyPreview(video, of: entry) } }
       }
       Divider()
       Button(library.pinned.contains(entry.id) ? "Unpin" : "Pin") { library.pin(entry.id) }
@@ -110,6 +145,53 @@ struct NoodletCard: View {
       }
       if let trash { Button("Move to Trash") { trash(entry) }.disabled(running) }
     }
+  }
+}
+
+/// A picture on disk as a card shows it: read off the main thread at the size of a card, decoded, and kept in memory,
+/// so that scrolling never waits for it.
+struct CardPicture: Equatable, Sendable {
+  private let file: URL
+  private let modified: Date
+
+  /// Nil when there is no picture.
+  init?(_ file: URL) {
+    guard let modified = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date else { return nil }
+    self.file = file
+    self.modified = modified
+  }
+
+  /// The largest card, in pixels on a Retina display.
+  private static let card = CGSize(width: 800, height: 320)
+  private static let kept: NSCache<NSString, CGImage> = {
+    let kept = NSCache<NSString, CGImage>()
+    kept.totalCostLimit = 256 << 20
+    return kept
+  }()
+  private var key: NSString { "\(file.path) \(modified.timeIntervalSince1970)" as NSString }
+
+  var ready: CGImage? { Self.kept.object(forKey: key) }
+
+  func load() async -> CGImage? {
+    if let ready { return ready }
+    let file = file
+    let reading = Task.detached(priority: .userInitiated) { Task.isCancelled ? nil : Self.read(file) }
+    guard let image = await withTaskCancellationHandler(operation: { await reading.value }, onCancel: { reading.cancel() }) else { return nil }
+    Self.kept.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
+    return image
+  }
+
+  private static func read(_ file: URL) -> CGImage? {
+    guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+      let width = properties[kCGImagePropertyPixelWidth] as? Double, let height = properties[kCGImagePropertyPixelHeight] as? Double,
+      width > 0, height > 0
+    else { return nil }
+    let scale = min(1, max(card.width / width, card.height / height))
+    return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+      kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceShouldCacheImmediately: true,
+      kCGImageSourceThumbnailMaxPixelSize: (max(width, height) * scale).rounded(),
+    ] as CFDictionary)
   }
 }
 
@@ -160,6 +242,9 @@ struct NoodletGrid<Card: View>: View {
 struct NoodletPublishItems {
   let title: String
   let publish: () -> Void
+  /// A private one still offers publishing, which then says it can't be.
+  let isPrivate: Bool
+  let togglePrivate: () throws -> Void
   var installPage: URL?
   var share: (() -> Void)?
   var page: URL?
@@ -178,6 +263,9 @@ struct NoodletPublishMenu: View {
     }
     if let share = items.share { Button("Share on X") { share() } }
     if let page = items.page { Button("Show on GitHub") { NSWorkspace.shared.open(page) } }
+    Toggle("Private", isOn: Binding(get: { items.isPrivate }, set: { _ in
+      do { try items.togglePrivate() } catch { NSAlert(error: error).runModal() }
+    }))
   }
 }
 
@@ -185,10 +273,10 @@ struct NoodletPublishMenu: View {
 /// tile, so it rides in an overlay: the card takes its width from the grid's column, not from
 /// the preview, and never spills over the card beside it.
 struct NoodletThumbnail: View {
-  let image: NSImage
+  let image: Image
   var body: some View {
     Color.clear.frame(height: 160).overlay {
-      Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+      image.resizable().aspectRatio(contentMode: .fill)
     }.clipped()
   }
 }

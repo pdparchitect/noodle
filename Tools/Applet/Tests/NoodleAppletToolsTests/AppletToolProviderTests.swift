@@ -205,6 +205,44 @@ final class AppletToolProviderTests: XCTestCase {
         } catch {}
     }
 
+    func testPresentSendsThePictureAndVideoItIsGiven() async throws {
+        let bot = try repository.createAgent(named: "Author")
+        let folder = repository.directory(for: bot.agent)
+        let picture = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + Data("poster".utf8), video = Data([0, 0, 0, 24]) + Data("ftypmp42".utf8)
+        try picture.write(to: folder.appendingPathComponent("poster.png"))
+        try video.write(to: folder.appendingPathComponent("trailer.mp4"))
+        try Data("text".utf8).write(to: folder.appendingPathComponent("notes.txt"))
+        let recorder = Recorder()
+        let provider = AppletToolProvider { await recorder.respond($0) }
+        let target = ["session": UUID().uuidString, "conversation": bot.conversation.id.uuidString]
+        _ = try await call("present", target.merging(["picture": "poster.png", "video": "trailer.mp4"]) { $1 }, as: bot.agent, provider: provider)
+        let sent = await recorder.requests
+        XCTAssertEqual(sent.first?.picture, picture)
+        XCTAssertEqual(sent.first?.video, video)
+        let refused = try await call("present", target.merging(["picture": "notes.txt"]) { $1 }, as: bot.agent, provider: provider)
+        XCTAssertEqual(refused["isError"] as? Bool, true)
+        let after = await recorder.requests
+        XCTAssertEqual(after.count, 1, "Nothing is sent that is no picture")
+    }
+
+    func testAScriptIsReadFromTheWorkspace() async throws {
+        let bot = try repository.createAgent(named: "Author")
+        let folder = repository.directory(for: bot.agent), script = "await jump()"
+        try Data(script.utf8).write(to: folder.appendingPathComponent("moves.js"))
+        try (Data([0, 0, 0, 24]) + Data("ftypmp42".utf8)).write(to: folder.appendingPathComponent("trailer.mp4"))
+        let recorder = Recorder()
+        let provider = AppletToolProvider { await recorder.respond($0) }
+        let session = UUID().uuidString
+        _ = try await call("record", ["session": session, "script": "moves.js", "output": "a.mp4"], as: bot.agent, provider: provider)
+        let present = ["session": session, "conversation": bot.conversation.id.uuidString, "script": "moves.js"]
+        _ = try await call("present", present, as: bot.agent, provider: provider)
+        let sent = await recorder.requests
+        XCTAssertEqual(sent.map(\.operation.rawValue), ["record", "present"])
+        XCTAssertEqual(sent.map(\.text), [script, script])
+        let refused = try await call("present", present.merging(["video": "trailer.mp4"]) { $1 }, as: bot.agent, provider: provider)
+        XCTAssertEqual(refused["isError"] as? Bool, true, "A video of its own films nothing")
+    }
+
     /// A capture lands in a new workspace file in one call, read back in pieces as the bot's.
     func testScreenshotSavesTheCaptureToANewFile() async throws {
         let bot = try repository.createAgent(named: "Author").agent

@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import BrowserBridge
-import BrowserCore
+import BrowserService
 import BrowserEngine
+import NoodleSettingsUI
 import SwiftUI
 
 enum BrowserRecordsKind: String, Identifiable { case history = "History", bookmarks = "Bookmarks", downloads = "Downloads"; var id: String { rawValue } }
@@ -28,7 +29,6 @@ struct BrowserRecordsView: View {
     @State private var clearing = false
     @State private var deleting: Deletion?
     @State private var draft: BookmarkDraft?
-    @FocusState private var searching: Bool
     private let pageSize = 50
     /// A delete waiting for confirmation; nothing is removed until the alert's Delete runs `perform`.
     private struct Deletion { let title: String; let message: String; let perform: () throws -> Void }
@@ -59,12 +59,7 @@ struct BrowserRecordsView: View {
                 case .downloads: EmptyView()
                 }
             }.frame(minHeight: 28)
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search", text: $query).textFieldStyle(.plain).focused($searching)
-            }.padding(.horizontal, 12).padding(.vertical, 9)
-                .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .contentShape(Rectangle()).onTapGesture { searching = true }
+            SearchField(text: $query)
             if let failure { Text(failure).font(.caption).foregroundStyle(.red) }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {

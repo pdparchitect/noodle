@@ -4,6 +4,25 @@
 
 ### Added
 
+- People can pin their noodlets, computers and browsers beside their bots and groups in the Hub’s space, and put their pins in the order they want. Both are the same on all their devices.
+- People’s own noodlets, computers and browsers show in Noodle’s Library and open from there, without a card a bot shared. So do the noodlets a bot shared with them sent them, for as long as it is shared with them.
+- Usage has a **Tasks** measure: how many tasks bots completed over the period, by bot, user, harness, profile or model, counted once each from this version on, with the average tokens and cost per task.
+- People can share files and secrets with their bots here privately, and bots can ask for them. The Hub keeps them encrypted, with its key in the Keychain, and deletes them once used, expired or removed.
+
+## [0.77.0] - 2026-12-30
+
+### Added
+
+- Turn browsers off, for everyone in Settings > Plans or for one plan in its editor, as you can computers and noodlets. People keep their browsers for later, but neither they nor their bots can use them, and any browser they’re watching closes. Their bots aren’t reminded about tabs they left open either.
+
+### Fixed
+
+- When you turn computers off and on again, people’s devices list them again without reconnecting. A device that connected while they were off kept an empty list, and saving a bot there could take the bot’s computers away.
+
+## [0.76.0] - 2026-12-29
+
+### Added
+
 - Turn computers or noodlets off, for everyone in Settings > Plans or for one plan in its editor. With computers off, people keep theirs for later, but neither they nor their bots can use them. With noodlets off, bots make none and people can’t open any. Anything of the kind they have open closes.
 
 ### Fixed

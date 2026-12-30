@@ -374,9 +374,34 @@ final class ServerConfigurationTests: XCTestCase {
 
     /// Computers and noodlets each turn off with one line, for the server or a plan, keeping the rest of their settings;
     /// a plan cannot turn on what the server turned off.
-    func testComputersAndNoodletsTurnOffWithOneLine() throws {
-        let defaults = try ServerConfiguration(yaml: "computers: {}\napplets: {}\nplans:\n  Family: {}\n")
+    func testBrowsersComeFromNbrowserdWithALimitPerPlan() throws {
+        let defaults = try ServerConfiguration(yaml: "browsers: {}\n")
+        XCTAssertEqual(defaults.browsers?.socket.path, "/run/nbrowserd/nbrowserd.sock")
+        XCTAssertEqual(defaults.browsers?.account, "nbrowserd")
+        XCTAssertNil(try ServerConfiguration(yaml: "name: Home\n").browsers, "No browsers unless the file asks for them")
+        let set = try ServerConfiguration(yaml: """
+        browsers:
+          socket: /run/b.sock
+          account: browser
+        plans:
+          Guests:
+            browsers:
+              limit: 2
+        """)
+        XCTAssertEqual(set.browsers?.socket.path, "/run/b.sock")
+        XCTAssertEqual(set.browsers?.account, "browser")
+        XCTAssertEqual(set.plans.first?.browsers?.limit, 2)
+        XCTAssertThrowsError(try ServerConfiguration(yaml: "plans:\n  Guests:\n    browsers:\n      limit: 0\n")) {
+            XCTAssertEqual($0.localizedDescription, "plans.Guests.browsers.limit: expected a number above 0.")
+        }
+        XCTAssertThrowsError(try ServerConfiguration(yaml: "browsers:\n  colour: blue\n"))
+    }
+
+    func testComputersBrowsersAndNoodletsTurnOffWithOneLine() throws {
+        let defaults = try ServerConfiguration(yaml: "computers: {}\nbrowsers: {}\napplets: {}\nplans:\n  Family: {}\n")
         XCTAssertEqual(defaults.computers?.enabled, true)
+        XCTAssertEqual(defaults.browsers?.enabled, true)
+        XCTAssertNil(defaults.plans.first?.browsers)
         XCTAssertEqual(defaults.applets?.enabled, true)
         XCTAssertNil(defaults.plans.first?.computers)
         XCTAssertNil(defaults.plans.first?.applets)
@@ -384,6 +409,8 @@ final class ServerConfigurationTests: XCTestCase {
         computers:
           enabled: false
           socket: /run/c.sock
+        browsers:
+          enabled: false
         applets:
           enabled: false
           run-on-hub: false
@@ -392,29 +419,41 @@ final class ServerConfigurationTests: XCTestCase {
             computers:
               enabled: true
               limit: 2
+            browsers:
+              enabled: true
             applets:
               enabled: true
           Guests:
             computers:
               enabled: false
+            browsers:
+              enabled: false
+              limit: 1
             applets:
               enabled: false
               run-on-hub: false
         """)
         XCTAssertEqual(off.computers?.enabled, false)
         XCTAssertEqual(off.computers?.socket.path, "/run/c.sock")
+        XCTAssertEqual(off.browsers?.enabled, false)
         XCTAssertEqual(off.applets?.enabled, false)
         XCTAssertEqual(off.applets?.runsOnHub, false)
         XCTAssertEqual(off.plans.map { $0.computers?.enabled }, [true, false])
+        XCTAssertEqual(off.plans.map { $0.browsers?.enabled }, [true, false])
+        XCTAssertEqual(off.plans.map { $0.browsers?.limit }, [nil, 1])
         XCTAssertEqual(off.plans.first?.computers?.limit, 2)
         XCTAssertEqual(off.plans.map { $0.applets?.enabled }, [true, false])
         XCTAssertEqual(off.plans.map { $0.applets?.runsOnHub }, [nil, false])
         XCTAssertEqual(off.problems().filter { $0.contains("enabled") }, [
             "plans.Family.computers.enabled: the server turns computers off for everyone in computers.enabled, which a plan can only narrow.",
+            "plans.Family.browsers.enabled: the server turns browsers off for everyone in browsers.enabled, which a plan can only narrow.",
             "plans.Family.applets.enabled: the server turns noodlets off for everyone in applets.enabled, which a plan can only narrow."
         ])
         XCTAssertThrowsError(try ServerConfiguration(yaml: "computers:\n  enabled: later\n")) {
             XCTAssertEqual($0.localizedDescription, "computers.enabled: expected true or false.")
+        }
+        XCTAssertThrowsError(try ServerConfiguration(yaml: "browsers:\n  enabled: later\n")) {
+            XCTAssertEqual($0.localizedDescription, "browsers.enabled: expected true or false.")
         }
         XCTAssertThrowsError(try ServerConfiguration(yaml: "plans:\n  Family:\n    applets:\n      enabled: 1\n")) {
             XCTAssertEqual($0.localizedDescription, "plans.Family.applets.enabled: expected true or false.")

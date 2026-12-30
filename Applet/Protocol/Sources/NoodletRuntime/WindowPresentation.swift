@@ -209,6 +209,15 @@ extension WindowPresentation {
     press = nil
   }
 
+  /// Uses up the person's last click in the window, for what a page may do only when they ask. The page cannot make one:
+  /// its own events, and those of a person watching from another device, never come through here.
+  public func takeClick() throws {
+    guard window.isVisible, window.alphaValue > 0, let press, ProcessInfo.processInfo.systemUptime - press.timestamp < 5 else {
+      throw AppletError("Showing a file in Finder needs a click in this \(AppletFormat.noun)'s window.")
+    }
+    self.press = nil
+  }
+
   public func perform(_ operation: String, body: [String: Any]) throws -> Any {
     switch operation {
     case "dragWindow":

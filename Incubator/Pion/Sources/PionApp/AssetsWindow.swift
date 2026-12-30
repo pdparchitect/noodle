@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 import AppKit
+import NoodleSettingsUI
 import PionCore
 import SwiftUI
 
@@ -71,6 +72,7 @@ struct AssetsView: View {
         .frame(minWidth: 900, minHeight: 560)
         .navigationSubtitle(model.subtitle(shown.count == 1 ? "1 asset" : "\(shown.count) assets", in: .assets))
         .searchable(text: $search, placement: .toolbar, prompt: "Search")
+        .foldsToolbarSearch()
         .toolbar { toolbar(selected: shown.first { $0.id == selection }) }
         .sheet(isPresented: Binding(get: { !asking.isEmpty }, set: { if !$0 { asking = [] } })) {
             MessageSheet(model: model, asking: asking)

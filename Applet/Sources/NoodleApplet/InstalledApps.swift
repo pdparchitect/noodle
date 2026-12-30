@@ -32,6 +32,9 @@ import ProductIdentity
   /// Shows a new app in Finder. Replaced in tests.
   var reveal: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
 
+  /// Opens a new app. Replaced in tests.
+  var launch: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+
   init(library: AppletLibrary, maker: (any NoodletAppMaker)? = nil) {
     self.library = library
     self.maker = maker ?? NoodletAppHelper()
@@ -120,9 +123,8 @@ import ProductIdentity
   /// Everything an app is made from.
   private func source(of package: NoodletPackage) -> String {
     let manifest = package.manifest
-    let icon = (try? NoodletPath.child("icon.png", in: package.url)).flatMap { try? Data(contentsOf: $0) }
     let parts = [maker.runner, manifest.title, manifest.category == "games" ? "game" : "", (manifest.permissions ?? []).sorted().joined(separator: ","),
-                 manifest.symbol ?? "", manifest.color ?? "", NoodletPackage.digest(icon ?? Data())]
+                 NoodletIcon.fingerprint(manifest, package: package.url)]
     return NoodletPackage.digest(Data(parts.joined(separator: "\n").utf8))
   }
 

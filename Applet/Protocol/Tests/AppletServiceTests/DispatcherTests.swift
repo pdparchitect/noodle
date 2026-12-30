@@ -15,11 +15,28 @@ import XCTest
     var evaluated: [String] = []
     var delivered: [SurfaceInput] = []
     var stopped = false
+    var closed: (() -> Void)?
+    /// Whether it is in a window the person sees, on a host that has them.
+    var isShown = false
+    var madeWay = false
+    /// The page it took the place of, and whether that one was still up then.
+    var replaced: (page: StandInPage, stopped: Bool)?
     let setup: NoodletPageSetup
     init(_ setup: NoodletPageSetup) { self.setup = setup }
     func load() async throws {}
+    func load(replacing old: (any NoodletEnginePage)?) async throws {
+        replaced = (old as? StandInPage).map { ($0, $0.stopped) }
+        isShown = setup.foreground
+    }
+    func show() { setMuted(false); isShown = true }
+    func hide() { setMuted(true); isShown = false }
+    func makeWay() { madeWay = true }
+    /// Stuck in its script: what it is asked waits until it is let go.
+    var frozen = false { didSet { if !frozen { waiting.forEach { $0.resume() }; waiting = [] } } }
+    private var waiting: [CheckedContinuation<Void, Never>] = []
     func evaluate(_ source: String) async throws -> String {
         evaluated.append(source)
+        if frozen { await withCheckedContinuation { waiting.append($0) } }
         return "42"
     }
     func picture(width: Int?) async throws -> NoodletPicture {
@@ -48,6 +65,18 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
     func accounts() throws -> [String] { lock.withLock { Array(items.keys) } }
 }
 
+/// A recording that films nothing, of a page that froze.
+@MainActor private final class StandInRecording: NoodletRecording {
+    let url = URL(fileURLWithPath: "/tmp/x.mp4")
+    let isCut = true
+    let freezes: String? = "It froze."
+    func start(picture: @escaping @MainActor () async throws -> NoodletPicture, duration: Double, take: PageTake?) {}
+    func played() async {}
+    func appendAudio(_ samples: [Int16], at: Double) {}
+    func finish() async throws {}
+    func cancel() {}
+}
+
 /// How any host answers Applet requests, on an engine of its own.
 @MainActor final class DispatcherTests: XCTestCase {
     private let hub = "uid:900", bot = "4c1c0e4e-6a0a-4a8e-9b51-5e0c1c1a3f00", other = "9d0e5b1a-0000-4000-8000-000000000001"
@@ -61,12 +90,13 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
 
     override func tearDown() async throws { try? FileManager.default.removeItem(at: root) }
 
-    private func dispatcher(permissions: [String]? = nil) throws -> AppletDispatcher {
+    private func dispatcher(permissions: [String]? = nil, recording: StandInRecording? = nil) throws -> AppletDispatcher {
         let library = try BotLibrary(root: root.appendingPathComponent("Applet"), folders: [BotFolder(url: agents, isHub: true)],
                                      secrets: AppletSecrets(storage: MemorySecrets()))
         return AppletDispatcher(library: library, engine: engine, callers: .init(hub: hub),
                                 authorize: { $0.manifest.permissions?.isEmpty == false ? "Servers give noodlets no permissions." : nil },
-                                permissions: { _ in nil }, capabilities: ["inspect", "eval"])
+                                permissions: { _ in nil }, recorder: recording.map { recording in { _, _, _ in recording } },
+                                capabilities: ["inspect", "eval"])
     }
 
     /// A noodlet in `owner`'s workspace.
@@ -133,6 +163,69 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
         XCTAssertEqual(listed.items?.count, 0)
     }
 
+    /// The person's own list says enough to show each noodlet; a bot's does not carry it.
+    func testTheHostsOwnListDescribesEachNoodlet() async throws {
+        let dispatcher = try dispatcher()
+        let opened = await open(dispatcher, try noodlet(manifest: #"{"version":1,"title":"Chess","runtime":"html","entry":"index.html","category":"games"}"#))
+        _ = await dispatcher.perform(AppletRequest(.present, sessionID: opened.sessionID), caller: hub)
+        let own = await dispatcher.perform(AppletRequest(.list), caller: hub)
+        let item = try XCTUnwrap(own.items?.first)
+        XCTAssertNotNil(item.pictureRevision)
+        XCTAssertEqual(item.manifest?.category, "games")
+        XCTAssertEqual(item.bot, bot)
+        var asked = AppletRequest(.list)
+        asked.owner = bot
+        let forBot = await dispatcher.perform(asked, caller: hub)
+        XCTAssertEqual(forBot.items?.count, 1)
+        XCTAssertNil(forBot.items?.first?.manifest)
+        XCTAssertNil(forBot.items?.first?.bot)
+    }
+
+    /// What a bot only tried is nobody's yet: the list holds what a bot presented or a person opened, and says when.
+    func testTheHostsOwnListHoldsWhatWasPresentedOrOpenedByAPerson() async throws {
+        let dispatcher = try dispatcher()
+        dispatcher.now = { Date(timeIntervalSince1970: 1000) }
+        let opened = await open(dispatcher, try noodlet())
+        let tried = await dispatcher.perform(AppletRequest(.list), caller: hub)
+        XCTAssertEqual(tried.items?.count, 0)
+
+        var archive = AppletRequest(.archive)
+        archive.noodletID = opened.noodletID
+        archive.owner = bot
+        _ = await dispatcher.perform(archive, caller: hub)
+        let unasked = await dispatcher.perform(AppletRequest(.list), caller: hub)
+        XCTAssertEqual(unasked.items?.count, 0)
+        archive.forPerson = true
+        _ = await dispatcher.perform(archive, caller: hub)
+        let listed = await dispatcher.perform(AppletRequest(.list), caller: hub)
+        XCTAssertEqual(listed.items?.map(\.noodletID), [opened.noodletID])
+        XCTAssertEqual(listed.items?.first?.openedAt, Date(timeIntervalSince1970: 1000))
+        let kept = try BotLibrary(root: root.appendingPathComponent("Applet"), folders: [], secrets: AppletSecrets(storage: MemorySecrets()))
+        XCTAssertEqual(Array(kept.openedAt.values), [Date(timeIntervalSince1970: 1000)], "Kept past a restart")
+    }
+
+    func testTheHostsOwnListOffersAPreviewVideo() async throws {
+        let dispatcher = try dispatcher()
+        let opened = await open(dispatcher, try noodlet())
+        _ = await dispatcher.perform(AppletRequest(.present, sessionID: opened.sessionID), caller: hub)
+        let silent = await dispatcher.perform(AppletRequest(.list), caller: hub)
+        XCTAssertNil(silent.items?.first?.clipID)
+
+        let key = try XCTUnwrap(dispatcher.library.listed.first?.key), video = Data("video".utf8)
+        let folder = root.appendingPathComponent("Applet/Thumbnails")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try video.write(to: folder.appendingPathComponent("\(key).mp4"))
+        let listed = await dispatcher.perform(AppletRequest(.list), caller: hub)
+        let item = try XCTUnwrap(listed.items?.first)
+        XCTAssertNotNil(item.clipRevision)
+        var read = AppletRequest(.artifact)
+        read.artifactID = try XCTUnwrap(item.clipID)
+        let answered = await dispatcher.perform(read, caller: hub)
+        XCTAssertEqual(answered.data, video)
+        let again = await dispatcher.perform(AppletRequest(.list), caller: hub)
+        XCTAssertEqual(again.items, listed.items, "Nothing changed, so the list is the same")
+    }
+
     func testAScreenshotIsAPNGOfWhatThePageShows() async throws {
         let dispatcher = try dispatcher()
         let opened = await open(dispatcher, try noodlet())
@@ -156,6 +249,25 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
         let preview = await dispatcher.perform(info, caller: hub)
         XCTAssertEqual(preview.data, png)
         XCTAssertNil(preview.previewBookmark, "The Hub gets the picture and no way into the package")
+
+        // One the bot gives takes its place.
+        shot.picture = png + Data([1])
+        let given = await dispatcher.perform(shot, caller: hub)
+        XCTAssertNil(given.error)
+        let own = await dispatcher.perform(info, caller: hub)
+        XCTAssertEqual(own.data, png + Data([1]))
+        shot.picture = Data("not a picture".utf8)
+        let refused = await dispatcher.perform(shot, caller: hub)
+        XCTAssertNotNil(refused.error)
+        shot.picture = nil
+        shot.video = Data("not a video at all".utf8)
+        let unseen = await dispatcher.perform(shot, caller: hub)
+        XCTAssertNotNil(unseen.error)
+        shot.operation = .screenshot
+        shot.video = nil
+        shot.picture = png
+        let misplaced = await dispatcher.perform(shot, caller: hub)
+        XCTAssertNotNil(misplaced.error)
     }
 
     func testAPictureKeepsItsColoursAsAPNG() throws {
@@ -191,6 +303,10 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
             "synthetic": false, "animationFrameCount": 3]])
         XCTAssertEqual(rendering.0 as? Bool, true)
         XCTAssertEqual(engine.pages.first?.rendering?.animationFrameCount, 3)
+        // A malformed state is reported, and never overwrites the last good one.
+        let malformed = await bridge.handle(operation: "rendering", body: ["state": ["mode": "idle"]])
+        XCTAssertNotNil(malformed.1)
+        XCTAssertEqual(engine.pages.first?.rendering?.readyState, "complete")
         let window = await bridge.handle(operation: "window", body: ["action": "zoom"])
         XCTAssertEqual(window.1, "Unknown bridge operation.")
     }
@@ -243,6 +359,123 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
         record.owner = bot
         let refused = await dispatcher.perform(record, caller: hub)
         XCTAssertEqual(refused.errorCode, "unsupported-operation")
+    }
+
+    /// Freezes the session's page `times` times, four seconds apart, on a clock of the test's own.
+    private func freeze(_ session: NoodletSession, _ page: StandInPage, times: Int) async throws {
+        session.watching?.cancel()
+        for _ in 0..<100 where session.responsiveness.asked != nil { await Task.yield() }
+        let start = ContinuousClock.now + .seconds(3600)
+        for time in 0..<times {
+            let asked = start + .seconds(time * 4)
+            page.frozen = true
+            session.check(at: asked)
+            for second in 1...3 { session.check(at: asked + .seconds(second)) }
+            page.frozen = false
+            for _ in 0..<1000 where session.responsiveness.asked != nil { await Task.yield() }
+            XCTAssertNil(session.responsiveness.asked)
+        }
+    }
+
+    /// A noodlet running unseen for a bot that freezes over and over is stopped, and the bot is told why.
+    func testAHeadlessNoodletThatKeepsFreezingIsStopped() async throws {
+        let dispatcher = try dispatcher()
+        let opened = await open(dispatcher, try noodlet())
+        let session = try XCTUnwrap(dispatcher.sessions[try XCTUnwrap(opened.sessionID)]), page = engine.pages[0]
+        try await freeze(session, page, times: 4)
+        XCTAssertEqual(session.state, "running")
+        try await freeze(session, page, times: 5)
+        XCTAssertEqual(session.state, "failed")
+        XCTAssertTrue(page.stopped)
+        var eval = AppletRequest(.eval, sessionID: session.id)
+        eval.owner = bot
+        let refused = await dispatcher.perform(eval, caller: hub)
+        XCTAssertEqual(refused.errorCode, "session-not-running")
+        XCTAssertTrue(refused.error?.contains("froze") == true, refused.error ?? "Nothing said")
+    }
+
+    /// One on the person's own data may hold what they have not saved, so it is left running.
+    func testABackgroundNoodletThatKeepsFreezingIsLeftRunning() async throws {
+        let dispatcher = try dispatcher()
+        var request = AppletRequest(.open)
+        request.path = try noodlet().path
+        request.owner = bot
+        request.mode = "background"
+        let opened = await dispatcher.perform(request, caller: hub)
+        let session = try XCTUnwrap(dispatcher.sessions[try XCTUnwrap(opened.sessionID)])
+        XCTAssertNil(session.watching)
+    }
+
+    /// A recording is never cut off for freezing; the bot hears of it with the video instead.
+    func testARecordingGoesOnThroughFreezesAndSaysSo() async throws {
+        let recording = StandInRecording(), dispatcher = try dispatcher(recording: recording)
+        let opened = await open(dispatcher, try noodlet())
+        let session = try XCTUnwrap(dispatcher.sessions[try XCTUnwrap(opened.sessionID)])
+        var record = AppletRequest(.recordStart, sessionID: session.id)
+        record.owner = bot
+        let started = await dispatcher.perform(record, caller: hub)
+        XCTAssertNil(started.error)
+        try await freeze(session, engine.pages[0], times: 6)
+        XCTAssertEqual(session.state, "running")
+        record.operation = .recordStop
+        let stopped = await dispatcher.perform(record, caller: hub)
+        XCTAssertEqual(stopped.text, "\(AppletOperation.cutRecording) It froze.")
+    }
+
+    /// A noodlet the person has in front of them stays up until its next version has taken its place.
+    func testRestartingANoodletThePersonSeesReplacesItsWindow() async throws {
+        let dispatcher = try dispatcher()
+        var open = AppletRequest(.open)
+        open.path = try noodlet().path
+        open.mode = "foreground"
+        let opened = await dispatcher.perform(open, caller: hub)
+        XCTAssertNil(opened.error)
+        let restarted = await dispatcher.perform(AppletRequest(.restart, sessionID: opened.sessionID), caller: hub)
+        XCTAssertNil(restarted.error)
+        XCTAssertEqual(restarted.mode, "foreground")
+        let (old, new) = (engine.pages[0], engine.pages[1])
+        XCTAssertTrue(old.madeWay)
+        XCTAssertTrue(new.replaced?.page === old)
+        XCTAssertEqual(new.replaced?.stopped, false, "It was gone before the next one came up")
+        XCTAssertTrue(old.stopped)
+
+        // Once the person has closed it, it comes back out of sight.
+        new.isShown = false
+        let again = await dispatcher.perform(AppletRequest(.restart, sessionID: restarted.sessionID), caller: hub)
+        XCTAssertEqual(again.mode, "background")
+        XCTAssertNil(engine.pages[2].replaced)
+    }
+
+    func testClosingItsWindowEndsTheSession() async throws {
+        let dispatcher = try dispatcher()
+        var open = AppletRequest(.open)
+        open.path = try noodlet().path
+        open.mode = "foreground"
+        let opened = await dispatcher.perform(open, caller: hub)
+        var changes = 0
+        dispatcher.changed = { changes += 1 }
+        engine.pages.first?.closed?()
+        XCTAssertEqual(changes, 1)
+        let status = await dispatcher.perform(AppletRequest(.status, sessionID: opened.sessionID), caller: hub)
+        XCTAssertEqual(status.state, "stopped")
+        XCTAssertEqual(status.viewAvailable, false)
+    }
+
+    /// A noodlet's own app is no bot, and uses only its own noodlet.
+    func testAHostMayAllowAnOwnerThatIsNoBotOneNoodlet() async throws {
+        let dispatcher = try dispatcher()
+        let mine = await open(dispatcher, try noodlet()), another = await open(dispatcher, try noodlet("Other"))
+        dispatcher.allows = { owner, noodlet in owner == "app" && noodlet == mine.noodletID }
+        func archive(_ id: UUID?) async -> AppletResponse {
+            var request = AppletRequest(.archive)
+            request.noodletID = id
+            request.owner = "app"
+            return await dispatcher.perform(request, caller: "app")
+        }
+        let given = await archive(mine.noodletID)
+        XCTAssertNil(given.error)
+        let refused = await archive(another.noodletID)
+        XCTAssertEqual(refused.errorCode, "session-unavailable")
     }
 
     /// A bot that leaves a session running unused is asked, through its app, to close it.

@@ -206,7 +206,8 @@ enum LinkWireSamples {
 
     static var fullComputer: LinkComputer {
         var computer = LinkComputer(id: id(0xA0), name: "Box", description: "Linux box", kind: "linux", state: "running",
-                                    symbol: "desktopcomputer", colour: 3, icon: picture, botIDs: [id(0x01)], hasDesktop: true)
+                                    symbol: "desktopcomputer", colour: 3, icon: picture, botIDs: [id(0x01)], hasDesktop: true,
+                                    release: "Ubuntu 24.04", pinnedAt: date(86))
         computer.iconDigest = digest
         return computer
     }
@@ -214,7 +215,7 @@ enum LinkWireSamples {
 
     static var fullBrowser: LinkBrowser {
         var browser = LinkBrowser(id: id(0xB0), name: "Work", description: "Signed in to work", symbol: "briefcase", colour: 5,
-                                  icon: picture, paused: true, botIDs: [id(0x01), id(0x02)])
+                                  icon: picture, paused: true, botIDs: [id(0x01), id(0x02)], pinnedAt: date(87))
         browser.iconDigest = digest
         return browser
     }
@@ -245,8 +246,8 @@ enum LinkWireSamples {
         protocolVersion: 1, canPairDevices: true, isAdmin: true, canShareBots: true, userID: id(0xC0), avatar: avatar,
         imageModel: "flux", keepsAnnotations: true, signsInToBrowsers: true, ringsThroughPush: true, callPushExpiresAt: date(86_400),
         explainsPauses: true, mutesGroups: true, notifiesMentions: true, groupNotifications: .mentions, suspendsBots: true,
-        stopsBots: true, hostsGroupMembers: true, showsActivity: true, browsesComputerFiles: true, opensComputerTerminals: true, opensComputerSurfaces: true,
-        streamsNoodlets: false, offersComputers: false, offersNoodlets: false)
+        stopsBots: true, hostsGroupMembers: true, showsActivity: true, browsesComputerFiles: true, opensComputerTerminals: true, hasLibrary: true,
+        streamsNoodlets: false, offersComputers: false, offersBrowsers: false, offersNoodlets: false)
     static let activity = LinkActivity(lines: [
         HubActivityLine(id: id(0xF5), date: date(30), title: "Running command", detail: "swift test\nBuilding…"),
         HubActivityLine(id: id(0xF6), date: date(31), title: "Reading files", detail: ""),
@@ -327,8 +328,14 @@ enum LinkWireSamples {
             S.request("react", .react(LinkReactionChange(conversationID: id(0x11), messageID: id(0x80), emoji: "👍", present: true))),
             S.request("markRead", .markRead(LinkReadMark(conversationID: id(0x11), messageID: id(0x80)))),
             S.request("pin", .pin(LinkPin(conversationID: id(0x11), pinned: false))),
+            S.request("arrangePins", .arrangePins([id(0x12), id(0x11)])),
             S.request("decideApproval", .decideApproval(LinkApprovalDecision(botID: id(0x01), approvalID: id(0x43), approve: true))),
             S.request("allowApprovals", .allowApprovals(LinkApprovalAllowance(botID: id(0x01), approvalID: id(0x43), seconds: 3600))),
+            S.request("sharePrivately", .sharePrivately(LinkShareDraft(botID: id(0x01), answering: id(0x48), messageID: id(0x49), items: [
+                .init(name: "P12_PASSWORD", secret: "hunter2"), .init(name: "Signing certificate", upload: id(0x4A), filename: "dist.p12"),
+            ], note: "For the build", expiry: .hour))),
+            S.request("uploadShareFile", .uploadShareFile(LinkSharePiece(upload: id(0x4A), offset: 0, data: Data([1, 2, 3])))),
+            S.request("endShare", .endShare(botID: id(0x01), shareID: id(0x48))),
             S.request("stopApprovals", .stopApprovals(LinkApprovalStop(botID: id(0x01), grantID: id(0x47)))),
             S.request("setNotifications", .setNotifications(LinkNotificationsChange(conversationID: id(0x60), notifications: .muted))),
             S.request("setNotifications.default", .setNotifications(LinkNotificationsChange(conversationID: id(0x60),
@@ -362,7 +369,15 @@ enum LinkWireSamples {
                 computerID: id(0xA0), path: "/home/agent/a.txt", offset: 4))),
             S.request("uploadComputerFile", .uploadComputerFile(LinkComputerFilePiece(
                 computerID: id(0xA0), path: "/home/agent/b.txt", size: 8, offset: 4, data: Data([1, 2, 3, 4])))),
-            S.request("openComputerSurface", .openComputerSurface(id: id(0xA0))),
+            S.request("openOwn.computer", .openOwn(.computer(id(0xA0)))),
+            S.request("openOwn.browser", .openOwn(.browser(id(0xB0)))),
+            S.request("openOwn.noodlet", .openOwn(.noodlet(id(0xC0)))),
+            S.request("noodlets", .noodlets),
+            S.request("noodletClip", .noodletClip(id: id(0xC0), offset: 4)),
+            S.request("ownNoodlet", .ownNoodlet(id: id(0xC0))),
+            S.request("ownSignInForm", .ownSignInForm(browserID: id(0xB0))),
+            S.request("picture.noodlet", .picture(.noodlet(id(0xC0)))),
+            S.request("fillSignIn.own", .fillSignIn(LinkSignInFill(source: .own(.browser(id(0xB0))), token: id(0xF0), password: "secret"))),
             S.request("openComputerTerminal", .openComputerTerminal(LinkComputerTerminal(computerID: id(0xA0), columns: 120, rows: 30))),
             S.request("browsers", .browsers),
             S.request("createBrowser", .createBrowser(LinkBrowserDraft(name: "Work", description: "For work", symbol: "briefcase",
@@ -372,10 +387,10 @@ enum LinkWireSamples {
             S.request("assignBrowsers", .assignBrowsers(botID: id(0x01), browserIDs: [])),
             S.request("openSurface", .openSurface(conversationID: id(0x11), attachmentID: id(0x70))),
             S.request("signInForm", .signInForm(conversationID: id(0x11), attachmentID: id(0x70))),
-            S.request("fillSignIn", .fillSignIn(LinkSignInFill(conversationID: id(0x11), attachmentID: id(0x70), token: id(0xF0),
+            S.request("fillSignIn", .fillSignIn(LinkSignInFill(source: .card(conversationID: id(0x11), attachmentID: id(0x70)), token: id(0xF0),
                                                                username: "ada", password: "secret", newPassword: "newer",
                                                                oneTimeCode: "123456", submit: true))),
-            S.request("fillSignIn.minimal", .fillSignIn(LinkSignInFill(conversationID: id(0x11), attachmentID: id(0x70),
+            S.request("fillSignIn.minimal", .fillSignIn(LinkSignInFill(source: .card(conversationID: id(0x11), attachmentID: id(0x70)),
                                                                        token: id(0xF0)))),
             S.request("startCall", .startCall(LinkCallStart(conversationID: id(0x11)))),
             S.request("startCall.answering", .startCall(LinkCallStart(conversationID: id(0x11), answering: id(0xE9)))),
@@ -453,6 +468,11 @@ enum LinkWireSamples {
             S.response("bot", .bot(fullBot)),
             S.response("bot.minimal", .bot(minimalBot)),
             S.response("bot.approvalGrants", .bot(grantingBot)),
+            S.response("bot.shares", .bot(LinkBot(id: id(0x02), conversationID: id(0x12), draft: minimalDraft, createdAt: date(), shares: [
+                LinkShare(id: id(0x48), requested: true, items: [.init(name: "Signing certificate", kind: .file, filename: "dist.p12"),
+                                                                 .init(name: "P12_PASSWORD", kind: .secret)],
+                          note: "To sign the build", state: .shared, once: true, expiresAt: date(3600), createdAt: date()),
+            ]))),
             S.response("groups", .groups([fullGroup, minimalGroup])),
             S.response("group", .group(fullGroup)),
             S.response("group.hosted", .group(hostedGroup)),
@@ -473,8 +493,10 @@ enum LinkWireSamples {
             ])),
             S.response("computers", .computers([fullComputer, minimalComputer])),
             S.response("computer", .computer(fullComputer)),
-            S.response("computerTemplates", .computerTemplates([LinkComputerTemplate(id: "linux", name: "Linux",
-                                                                                     description: "A Linux computer",
+            S.response("computerTemplates", .computerTemplates([LinkComputerTemplate(id: "ubuntu-24.04", name: "Linux",
+                                                                                     description: "Ubuntu with its desktop",
+                                                                                     symbol: "terminal", kind: "Linux", release: "Ubuntu 24.04"),
+                                                                LinkComputerTemplate(id: "shell", name: "Shell", description: "A container",
                                                                                      symbol: "terminal")])),
             S.response("computerFiles", .computerFiles(LinkComputerFolder(path: "/home/agent", files: [
                 LinkComputerFile(name: "a.txt", kind: "file", size: 13, modified: date(60), version: "13:1")]))),
@@ -509,6 +531,10 @@ enum LinkWireSamples {
             S.response("effect", .effect(LinkEffect(id: id(0x89), kind: "confetti"))),
             S.response("effect.none", .effect(nil)),
             S.response("signInForm", .signInForm(signInForm)),
+            S.response("noodlets", .noodlets([
+                LinkKeptNoodlet(id: id(0xC0), manifest: Data("{}".utf8), botID: id(0x01), openedAt: Date(timeIntervalSince1970: 1_700_000_000),
+                                pictureRevision: "10-1", clipRevision: "20-2", pinnedAt: date(88)),
+                LinkKeptNoodlet(id: id(0xC1), manifest: Data("{}".utf8))])),
             S.response("done", .done),
             S.response("failure", .failure("Something went wrong.")),
         ]
@@ -533,6 +559,7 @@ enum LinkWireSamples {
             S.event("computerCreated", .computerCreated(requestID: id(0xA9), computer: fullComputer, error: nil)),
             S.event("computerCreated.failed", .computerCreated(requestID: id(0xA9), computer: nil, error: "No space left.")),
             S.event("browsersChanged", .browsersChanged),
+            S.event("noodletsChanged", .noodletsChanged),
             S.event("surfaceOpened", .surfaceOpened(sessionID: id(0x99))),
             S.event("surfaceFailed", .surfaceFailed(reason: "The noodlet stopped.")),
             S.event("surfaceControls", .surfaceControls(controls: gamepad)),

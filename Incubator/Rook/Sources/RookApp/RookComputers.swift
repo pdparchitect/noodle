@@ -40,7 +40,7 @@ import SwiftUI
         [.network: (ActivityStore(), ActivityWindows()), .dns: (ActivityStore(), ActivityWindows())]
     @ObservationIgnored private var loadedLogs: Set<MissionLogKey> = []
 
-    /// Only Linux computers and SSH: Windows and this Mac need helpers Rook does not carry.
+    /// Only containers and SSH: Windows and this Mac need helpers Rook does not carry.
     static let kinds: Set<ComputerKind> = [.container, .ssh]
 
     init(model: RookModel, root: URL) throws {
@@ -79,7 +79,7 @@ import SwiftUI
 
 // MARK: Gateways
 
-/// Every Linux computer in an open Mission reaches the network only through that Mission's gateway, which lets
+/// Every container in an open Mission reaches the network only through that Mission's gateway, which lets
 /// through its scope, the services opened for it and package sources, and stops and reports the rest. Computers in
 /// no Mission use NAT, as in Noodle Computer.
 extension RookComputers {
@@ -107,7 +107,7 @@ extension RookComputers {
 
     func gatewayRunning(for mission: UUID) -> Bool { runningGateways.contains(mission) }
 
-    /// Asked by the engine as a Linux computer starts.
+    /// Asked by the engine as a container starts.
     fileprivate func network(for session: ComputerSession) async throws -> ComputerNetwork {
         guard session.computer.networkEnabled, let mission = networkMission(for: session.id) else {
             placements[session.id] = nil
@@ -338,12 +338,12 @@ extension EnvironmentValues {
 
 // MARK: Making one
 
-/// What New Computer opens: Noodle Computer's own sheets, a Linux computer from a template or one reached over SSH.
+/// What New Computer opens: Noodle Computer's own sheets, a container from a template or one reached over SSH.
 enum NewComputerKind: String, Identifiable {
     case linux, ssh
     var id: Self { self }
     /// As Noodle Computer names them, but a server reached over SSH is a connection here.
-    var title: String { self == .linux ? "New Linux Container" : "New SSH Connection" }
+    var title: String { self == .linux ? "New Container" : "New SSH Connection" }
 }
 
 /// Shows Noodle Computer's sheet for `kind`, with its download progress, then tells `created` which computer it made.
@@ -370,71 +370,6 @@ struct NewComputerSheet: View {
 // MARK: In the sidebar
 
 /// The sidebar's Computers, below the agents and groups, as agents are listed.
-struct ComputersSidebarSection: View {
-    let computers: RookComputers
-    let model: RookModel
-    let icons: Bool
-    let select: (UUID) -> Void
-    @ObservedObject private var store: ComputerStore
-
-    init(computers: RookComputers, model: RookModel, icons: Bool, select: @escaping (UUID) -> Void) {
-        self.computers = computers
-        self.model = model
-        self.icons = icons
-        self.select = select
-        store = computers.store
-    }
-
-    var body: some View {
-        let sessions = computers.computers
-        if !sessions.isEmpty {
-            if icons {
-                SidebarGridHeading(title: "Computers")
-                ConversationIconGrid { items(sessions) }.padding(.vertical, 4)
-            } else {
-                Section("Computers") { items(sessions) }
-            }
-        }
-    }
-
-    private func items(_ sessions: [ComputerSession]) -> some View {
-        ForEach(sessions) { session in
-            ComputerSidebarItem(store: store, session: session, icons: icons, selected: model.selection == session.id) { select(session.id) }
-                .tag(session.id)
-        }
-    }
-}
-
-private struct ComputerSidebarItem: View {
-    @ObservedObject var store: ComputerStore
-    @ObservedObject var session: ComputerSession
-    let icons: Bool
-    let selected: Bool
-    let select: () -> Void
-    // Says a newer image is ready, as Noodle Computer's library does, in place of the status.
-    private var detail: String { session.offersImageUpgrade && !session.phase.busy ? "Upgrade available" : session.phase.label }
-
-    var body: some View {
-        Group {
-            if icons {
-                Button(action: select) {
-                    SidebarItemTile(title: session.computer.name, detail: detail, tone: AnyShapeStyle(.secondary),
-                                    emphasized: false, selected: selected) { size in ComputerMark(session: session, size: size) }
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .help(session.computer.name)
-            } else {
-                SidebarItemRow(title: session.computer.name, detail: detail, timestamp: "") { size in
-                    ComputerMark(session: session, size: size)
-                }
-                .sidebarItemInsets()
-            }
-        }
-        .modifier(EmbeddedComputerSidebarActions(store: store, session: session))
-    }
-}
-
 // MARK: A Mission's computers
 
 /// Edit Mission's Computers row, beside its team and folders: opens a sheet to choose them.

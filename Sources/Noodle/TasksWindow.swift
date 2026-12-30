@@ -127,6 +127,7 @@ struct TasksView: View {
         .navigationSubtitle(subtitle(sections))
         .searchable(text: $search, placement: .toolbar, prompt: "Search")
         .searchFocused($searchIsFocused)
+        .foldsToolbarSearch()
         .onReceive(NotificationCenter.default.publisher(for: .focusTaskSearch)) { _ in searchIsFocused = true }
         .toolbar { toolbar() }
         .background(TasksWindowProbe())

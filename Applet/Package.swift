@@ -52,7 +52,8 @@ let package = Package(
         .testTarget(
             name: "AppletCoreTests",
             dependencies: ["AppletCore", .product(name: "AppletBridge", package: "Protocol")]),
-        .testTarget(name: "NoodleAppletTests", dependencies: ["NoodleApplet", .product(name: "NoodleLaunchChecks", package: "LaunchChecks"),
+        .testTarget(name: "NoodleAppletTests", dependencies: ["NoodleApplet", .product(name: "AppletService", package: "Protocol"),
+                                                            .product(name: "NoodleLaunchChecks", package: "LaunchChecks"),
                                                             .product(name: "NoodletRuntime", package: "Protocol")], swiftSettings: appSettings),
     ],
     swiftLanguageModes: [.v5]

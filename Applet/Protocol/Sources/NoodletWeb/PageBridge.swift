@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import NoodletFormat
 
 /// What a noodlet's page is given in every web engine: the scripts it starts with, and the answers
@@ -21,21 +24,23 @@ import NoodletFormat
     /// the scripts given to the noodlet's own main page know it. Nil where the engine names the frame.
     public let token: String?
     public private(set) var stopped = false
-    private let store: any NoodletStore
+    /// The noodlet's data and secrets.
+    public let store: any NoodletStore
     private let network: WebNetwork
     private let offline: Bool
     private let log: (String, String) -> Void
 
     /// `localNetwork` is whether the person allowed the noodlet this device and the network it is on,
-    /// as it declared; `features` are what the app adds to those every page has.
-    public init(store: any NoodletStore, features: [String] = [], localNetwork: Bool = false, offline: Bool = false,
+    /// as it declared; `features` are what the app adds to those every page has; `cache` keeps what its
+    /// web requests may use again.
+    public init(store: any NoodletStore, features: [String] = [], localNetwork: Bool = false, offline: Bool = false, cache: URLCache? = nil,
                 responses: NoodletResponses? = nil, tokened: Bool = false, log: @escaping (String, String) -> Void) {
         token = tokened ? UUID().uuidString + UUID().uuidString : nil
         self.store = store
         self.offline = offline
         self.responses = responses ?? NoodletResponses()
         self.log = log
-        network = WebNetwork(localNetwork: localNetwork)
+        network = WebNetwork(localNetwork: localNetwork, cache: cache)
         self.features = offline ? ["storage", "data"] + features : Self.commonFeatures + (localNetwork ? ["local-network"] : []) + features
     }
 

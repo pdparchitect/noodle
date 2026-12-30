@@ -120,6 +120,9 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         guard access.sharing.onlyChosen else { return true }
         return access.sharing.bots(among: (try? repository.loadConversations()) ?? [])?.contains(bot) ?? true
     }
+    /// What owners share with their bots privately. Noodle gives its own when this serves its owner, which then hears
+    /// of changes and wakes the bots; otherwise that is done here.
+    public let shares: PrivateShares
     /// The last seen size and date of each conversation's messages, their count, how many of the person's are delivered,
     /// and the latest reaction change.
     private var transcripts: [UUID: (size: Int, modified: Date, count: Int, delivered: Int, reactions: Int)] = [:]
@@ -143,7 +146,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// How far each conversation's owner has read it, so all their devices agree.
     private let readMarksURL: URL
     private lazy var readMarks: [UUID: Date] = (try? JSONDecoder().decode([UUID: Date].self, from: Data(contentsOf: readMarksURL))) ?? [:]
-    /// When each conversation's owner pinned it, so all their devices show the same pins. Nil for This Mac
+    /// When each conversation's, noodlet's, computer's or browser's owner pinned it, so all their devices show the same pins. Nil for This Mac
     /// as a Hub, whose pins are Noodle's own, in the order they were pinned.
     private let pinsURL: URL?
     private lazy var pins: [UUID: Date] = loadPins()
@@ -160,7 +163,9 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
 
     public init(repository: WorkspaceRepository, runtime: AgentRuntimeCoordinator, access: HubAccess,
                 connections: HubConnections, computers: (any HubComputing)?, browsers: (any HubBrowsing)?,
-                applets: (any HubNoodletRunning)?, uploads: URL, readMarks: URL, pins: URL?, notifications: URL?) {
+                applets: (any HubNoodletRunning)?, uploads: URL, readMarks: URL, pins: URL?, notifications: URL?,
+                shares: PrivateShares? = nil) {
+        self.shares = shares ?? PrivateShares(repository: repository, key: PrivateShares.temporaryKey())
         self.uploads = uploads
         readMarksURL = readMarks
         pinsURL = pins
@@ -179,7 +184,23 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             Task { @MainActor in guard let self else { return }; self.runtime.refreshWakes(for: id, repository: self.repository) }
         }
         messenger.onCallRequested = { [weak self] id in Task { @MainActor in self?.ringCall(of: id) } }
-        messenger.onTasksChanged = { [weak self] id in Task { @MainActor in self?.tasksChanged(of: id) } }
+        messenger.onTasksChanged = { [weak self] id in
+            Task { @MainActor in
+                guard let self else { return }
+                self.runtime.recordFinishedTasks(of: id, repository: self.repository)
+                self.tasksChanged(of: id)
+            }
+        }
+        if self.shares.onChanged == nil {
+            self.shares.onChanged = { [weak self] id in Task { @MainActor in self?.sharesChanged(of: id) } }
+            self.shares.onAnswered = { [weak self] id, share in
+                Task { @MainActor in
+                    guard let self, let note = share.outcomeNote else { return }
+                    self.runtime.wake(id, note: note, repository: self.repository)
+                }
+            }
+        }
+        messenger.shares = self.shares
         messenger.onApprovalsChanged = { [weak self] id in Task { @MainActor in self?.approvalsChanged(of: id) } }
         messenger.onGroupMembersChanged = { [weak self] before, after, _ in
             Task { @MainActor in self?.leadChangedMembers(from: before, to: after) }
@@ -1973,6 +1994,11 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                     for member in conversation.participantIDs where member != author { woken.insert(member) }
                 }
             }
+            // A noodlet a bot shares may be new to its owner's Library.
+            let shared = known.map { messages.dropFirst($0.count).flatMap { $0.attachmentIDs ?? [] } } ?? []
+            if !shared.isEmpty, let files = try? attachments(in: conversation.id), shared.contains(where: { files[$0]?.companion?.isNoodlet == true }) {
+                onChange?(owner, .noodletsChanged)
+            }
             // A bot taking the person's message changes no count, but devices still show it delivered.
             let delivered = messages.filter { $0.author == .user && $0.delivery == .delivered }.count
             transcripts[conversation.id] = (size, modified, messages.count, delivered, latestReaction)
@@ -2120,9 +2146,13 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         try AtomicFile.write(JSONEncoder().encode(readMarks), to: readMarksURL)
     }
 
-    /// Pins or unpins one of the user's conversations and tells their devices. Pinning again keeps its place.
-    public func setPinned(_ pinned: Bool, conversation id: UUID, for user: HubUser) throws {
-        _ = try ownedConversation(id, by: user)
+    /// When its owner pinned it; nil for what is not pinned.
+    public func pinnedAt(_ id: UUID) -> Date? { pins[id] }
+
+    /// Pins or unpins one of the user's conversations, or one of the noodlets, computers and browsers `library` says
+    /// are theirs, and tells their devices. Pinning again keeps its place.
+    public func setPinned(_ pinned: Bool, _ id: UUID, library: Set<UUID> = [], for user: HubUser) throws {
+        if !library.contains(id) { _ = try ownedConversation(id, by: user) }
         guard (pins[id] != nil) != pinned else { return }
         guard pinsURL != nil else {
             var ids = try repository.loadPinnedConversationIDs().filter { $0 != id }
@@ -2135,6 +2165,23 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         pins[id] = pinned ? Date() : nil
         try savePins()
         onChange?(user.id, .pinChanged(conversationID: id, pinnedAt: pins[id]))
+    }
+
+    /// Puts the user's pins in this order and tells their devices each one that moved.
+    public func arrangePins(_ order: [UUID], library: Set<UUID> = [], for user: HubUser) throws {
+        let owned = order.filter { pins[$0] != nil && (library.contains($0) || keeps(conversation: $0, for: user)) }
+        guard pinsURL != nil else {
+            try repository.savePinnedConversationIDs(PinOrder.arranged(try repository.loadPinnedConversationIDs(), as: owned))
+            pinsChanged(for: user)
+            onPinsEdited?()
+            return
+        }
+        let before = pins
+        pins.merge(PinOrder.dates(pins.filter { owned.contains($0.key) }, as: owned)) { $1 }
+        try savePins()
+        for id in owned where before[id] != pins[id] {
+            onChange?(user.id, .pinChanged(conversationID: id, pinnedAt: pins[id]))
+        }
     }
 
     /// Noodle's own pins changed: tells the user's devices each pin that came, went or moved.
@@ -2478,6 +2525,25 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         return (link, bot.id)
     }
 
+    /// The noodlets bots shared with the user posted in their conversations with them, by ID.
+    func sharedNoodlets(with user: HubUser) -> [UUID: HubSharedNoodlet] {
+        guard let conversations = try? repository.loadConversations(), conversations.contains(where: { $0.guest?.id == user.id }),
+              let agents = try? repository.loadAgents() else { return [:] }
+        var found: [UUID: HubSharedNoodlet] = [:]
+        for conversation in conversations where conversation.guest?.id == user.id && isReadable(conversation, by: user, among: agents, conversations: conversations) {
+            guard let links = try? attachments(in: conversation.id).filter({ $0.value.companion?.isNoodlet == true }), !links.isEmpty,
+                  let messages = try? repository.loadMessages(conversationID: conversation.id) else { continue }
+            for message in messages {
+                guard case .agent(let bot) = message.author else { continue }
+                for id in message.attachmentIDs ?? [] {
+                    guard case .noodlet(let noodlet)? = links[id]?.companion else { continue }
+                    found[noodlet] = HubSharedNoodlet(bot: bot, card: .card(conversationID: conversation.id, attachmentID: id))
+                }
+            }
+        }
+        return found
+    }
+
     /// The latest picture of what a link points at, by the same rule as opening it: a noodlet's
     /// from Noodle Applet, anything else the one its card carries.
     public func picture(of attachmentID: UUID, in conversationID: UUID, for user: HubUser) async throws -> Data? {
@@ -2514,6 +2580,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     }
 
     /// A conversation the user has and its bots: one bot's own, a group of theirs, or theirs with a bot shared with them.
+    func keeps(conversation id: UUID, for user: HubUser) -> Bool { (try? ownedConversation(id, by: user)) != nil }
+
     private func ownedConversation(_ id: UUID, by user: HubUser) throws -> (conversation: BotConversation, bots: [AgentRecord]) {
         let agents = try repository.loadAgents()
         guard let conversation = try repository.loadConversations().first(where: { $0.id == id }),
@@ -2587,6 +2655,66 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                        botIDs: conversation.participantIDs, leadID: conversation.lead, keptAs: conversation.keptOn?.conversation)
     }
 
+    /// The files of private shares still arriving, in memory so none is ever written plain. Each is its sender's.
+    private var shareUploads: [UUID: (user: UUID, data: Data, touched: Date)] = [:]
+    static let shareUploadKept: TimeInterval = 600
+
+    /// A piece of a file for a private share.
+    public func receive(_ piece: LinkSharePiece, for user: HubUser, now: Date = Date()) throws {
+        shareUploads = shareUploads.filter { now.timeIntervalSince($0.value.touched) < Self.shareUploadKept }
+        if let upload = shareUploads[piece.upload], upload.user != user.id { throw LinkError("There is no such file.") }
+        var data = piece.offset == 0 ? Data() : shareUploads[piece.upload]?.data ?? Data()
+        guard piece.offset == data.count else { throw LinkError("The file arrived out of order. Share it again.") }
+        let others = shareUploads.filter { $0.key != piece.upload && $0.value.user == user.id }.reduce(0) { $0 + $1.value.data.count }
+        guard others + data.count + piece.data.count <= PrivateShareLimits.bytes else {
+            shareUploads = shareUploads.filter { $0.value.user != user.id }
+            throw LinkError("A private share holds at most \(PrivateShareLimits.bytes / 1_048_576) MB.")
+        }
+        data.append(piece.data)
+        shareUploads[piece.upload] = (user.id, data, now)
+    }
+
+    /// The owner shares with their bot privately, or answers what it asked for. Only a bot kept here takes any.
+    public func share(_ draft: LinkShareDraft, for user: HubUser) throws {
+        try checkDecides(draft.botID, user)
+        defer { shareUploads = shareUploads.filter { $0.value.user != user.id } }
+        let contents = try draft.items.map { item -> PrivateShareContent in
+            if let secret = item.secret { return PrivateShareContent(name: item.name, secret: secret) }
+            guard let id = item.upload, let upload = shareUploads[id], upload.user == user.id else { throw LinkError("A file has not reached the Hub yet.") }
+            return PrivateShareContent(name: item.name, filename: item.filename ?? item.name, data: upload.data)
+        }
+        let expiry = PrivateShare.Expiry(rawValue: draft.expiry.rawValue) ?? .hour
+        do {
+            if let request = draft.answering {
+                try shares.answer(request, of: draft.botID, with: contents, for: expiry)
+            } else {
+                let sent = try shares.share(contents, with: draft.botID, note: draft.note, for: expiry, messageID: draft.messageID)
+                noticeShare(sent.message, of: draft.botID)
+            }
+        } catch let error as PrivateShareError { throw LinkError(error.errorDescription ?? "") }
+    }
+
+    /// Wakes the bot for the message a share was posted with, as for any other.
+    private func noticeShare(_ message: ChatMessage, of agentID: UUID) {
+        if running || watching, let agent = try? repository.loadAgents().first(where: { $0.id == agentID }),
+           let conversation = try? repository.loadConversations().first(where: { $0.id == message.conversationID }) {
+            runtime.notify([agent], in: conversation, body: message.body, repository: repository)
+        }
+        checkForChanges()
+    }
+
+    public func endShare(_ id: UUID, of bot: UUID, for user: HubUser) throws {
+        try checkDecides(bot, user)
+        do { try shares.end(id, of: bot) } catch let error as PrivateShareError { throw LinkError(error.errorDescription ?? "") }
+    }
+
+    /// A bot's private shares changed; its owner's devices list the bots again to see it.
+    public func sharesChanged(of agentID: UUID) { approvalsChanged(of: agentID) }
+
+    private func linkShares(of agent: AgentRecord) -> [LinkShare] {
+        shares.shares(of: agent.id).map { LinkShare($0) }
+    }
+
     private func bot(_ agent: AgentRecord, conversations: [BotConversation]) throws -> LinkBot? {
         let direct = conversations.filter { $0.kind == .direct && $0.participantIDs == [agent.id] }
         guard let conversation = direct.first(where: { $0.guest == nil }) else { return nil }
@@ -2610,7 +2738,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                        approvals: approvals(of: agent, direct: conversation.id, conversations: conversations),
                        approvalGrants: approvalGranting?.running(agent.id)?.map {
                            LinkApprovalGrant(id: $0.id, providerTitle: $0.providerTitle, tool: $0.tool, until: $0.until)
-                       },
+                       }, shares: linkShares(of: agent),
                        statusSetAt: agent.statusSetAt, statusStaleAt: agent.statusStaleAt(after: runtime.heartbeatConfiguration.interval))
     }
 
@@ -2718,7 +2846,16 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         }
         return LinkMessage(id: message.id, conversationID: message.conversationID, author: author, body: message.body,
                            createdAt: message.createdAt, delivered: message.delivery == .delivered, attachments: attachments,
-                           reactions: reactions, call: call, task: message.task.map { LinkTaskReference(id: $0.id, botID: $0.agentID, title: $0.title) })
+                           reactions: reactions, call: call, task: message.task.map { LinkTaskReference(id: $0.id, botID: $0.agentID, title: $0.title) }, share: message.share)
+    }
+}
+
+extension LinkShare {
+    public init(_ share: PrivateShare) {
+        self.init(id: share.id, requested: share.requested, items: share.items.map {
+            Item(name: $0.name, kind: $0.kind == .file ? .file : .secret, filename: $0.filename)
+        }, note: share.note, state: State(rawValue: share.state.rawValue) ?? .expired, once: share.once,
+                  expiresAt: share.expiresAt, createdAt: share.createdAt)
     }
 }
 
@@ -3132,8 +3269,8 @@ extension HubBots {
             return .init(person: user.name, plan: access.plans.first { $0.id == user.plan }?.name ?? "Default", used: used.tokens,
                          limit: used.limit.tokens, period: used.limit.periodName, heldUntil: tokenLimits.holds[user.id])
         }
-        return LinkUsageSummary(from: query.from, to: query.to, by: query.by, tokens: tokens(report.tokens), cost: report.cost,
-                                rows: report.rows.map { .init(name: $0.group, tokens: tokens($0.tokens), cost: $0.cost, share: report.share(of: $0)) },
+        return LinkUsageSummary(from: query.from, to: query.to, by: query.by, tokens: tokens(report.tokens), cost: report.cost, tasks: report.tasks,
+                                rows: report.rows.map { .init(name: $0.group, tokens: tokens($0.tokens), cost: $0.cost, tasks: $0.tasks, share: report.share(of: $0)) },
                                 limits: limits)
     }
 }

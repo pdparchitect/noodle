@@ -5,13 +5,11 @@ import Foundation
 import NoodletWeb
 
 /// Answers every Applet request on a host's own engine and library: who may use which noodlet, its
-/// sessions, their data and secrets, captures, archives and live views. nappletd answers with it.
-///
-/// The Mac's Noodle Applet still answers with its own `AppletRuntime`, until it is folded onto this
-/// one (see Applet/AGENTS.md). Until then a change to how a request is answered goes into both.
+/// sessions, their data and secrets, captures, archives and live views. Noodle Applet on a Mac and
+/// nappletd on a server both answer with it.
 @MainActor public final class AppletDispatcher {
     public let library: any NoodletLibrary
-    public private(set) var sessions: [UUID: NoodletSession] = [:]
+    public internal(set) var sessions: [UUID: NoodletSession] = [:]
     /// Told whenever a session starts, changes or stops.
     public var changed: (() -> Void)?
     public var now: () -> Date = Date.init
@@ -24,10 +22,22 @@ import NoodletWeb
     }
     /// Reads every file of a noodlet for its revision. Replaced in tests.
     public var revision: @Sendable (NoodletPackage) -> String = { $0.revision }
+    /// Why a noodlet may not use the permissions it declares; nil when it may.
+    public var authorize: (NoodletPackage) async -> String?
+    /// Whether an owner that is no bot may use the noodlet with that link, as a noodlet's own app does.
+    public var allows: (_ owner: String, _ noodlet: UUID) -> Bool = { _, _ in false }
+    /// Told of a session whose page is made and not yet loaded, for what the host adds to it.
+    public var prepared: ((NoodletSession) -> Void)?
+    /// The noodlet's preview picture, where the host keeps it apart from the library's thumbnails.
+    public var preview: ((NoodletPackage) -> URL?)?
+    /// Told of a session about to be presented, whose video a host where noodlets are published gives or films.
+    /// Nothing is presented when it throws.
+    public var presenting: ((NoodletSession, AppletRequest) async throws -> Void)?
+    /// Told the picture a session was presented with, its preview from now on.
+    public var presented: ((NoodletSession, Data) throws -> Void)?
 
     private let engine: any NoodletEngine
     private let callers: Callers
-    private let authorize: (NoodletPackage) async -> String?
     private let permissions: (NoodletPackage) -> [String: String]?
     private let recorder: ((URL, CGSize, NoodletFilm?) throws -> any NoodletRecording)?
     private let liveView: ((NoodletSession, AppletDispatcher) -> any NoodletLiveView)?
@@ -92,7 +102,7 @@ import NoodletWeb
             if let id = request.noodletID {
                 let package = try library.package(for: id)
                 named = package
-                guard owner == "local" || belongs(package, owner: owner) else {
+                guard owner == "local" || belongs(package, owner: owner) || allows(owner, id) else {
                     throw AppletError("This \(AppletFormat.noun) is unavailable to this caller.", code: "session-unavailable")
                 }
                 if let sessionID = request.sessionID {
@@ -110,6 +120,7 @@ import NoodletWeb
             // The package whose owner was just checked, not its path resolved again: a link swapped in
             // since would lead to another's files, data and secrets.
             if [.archive, .store].contains(request.operation), let package = named {
+                if request.forPerson == true { library.remember(package, at: now()) }
                 var response = AppletResponse()
                 if let call = request.store {
                     let data = try NoodletSession.dataRoot(of: package, test: false, root: library.root)
@@ -158,9 +169,9 @@ import NoodletWeb
                             includingResourceValuesForKeys: nil, relativeTo: nil)
                     }
                     #endif
-                    let preview = library.root.appendingPathComponent("Thumbnails/\(package.key).png")
-                    if let size = try? preview.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 4 * 1_048_576 {
-                        response.data = try? Data(contentsOf: preview)
+                    if let picture = picture(of: package),
+                       let size = try? picture.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 4 * 1_048_576 {
+                        response.data = try? Data(contentsOf: picture)
                         response.mediaType = "image/png"
                     }
                 }
@@ -192,7 +203,10 @@ import NoodletWeb
             }
             if request.operation == .list {
                 var response = AppletResponse()
-                let packages = owner == "local" ? library.listed : library.packages(madeBy: owner)
+                let own = owner == "local"
+                // Noodle's Library shows the person's own; those of Noodle Hub's people come from the Hub.
+                let left = identity == callers.noodle ? Set(library.hidden + library.hub) : []
+                let packages = own ? library.listed.filter { !left.contains($0.key) } : library.packages(madeBy: owner)
                 response.items = try packages.map { package in
                     let session = preferredSession(sessions.values.filter {
                         $0.package.key == package.key && (owner == "local" || $0.owner == owner)
@@ -201,6 +215,18 @@ import NoodletWeb
                                           sessionID: session?.id, state: session?.state)
                     item.noodletID = try library.linkID(for: package)
                     item.url = item.noodletID.map(NoodletLink.url)
+                    if own {
+                        item.manifest = package.manifest
+                        item.bot = library.owner(of: package.url)
+                        item.openedAt = library.openedAt[package.key]
+                        item.pictureRevision = picture(of: package).flatMap(Self.revision(ofFile:))
+                        let clip = library.root.appendingPathComponent("Thumbnails/\(package.key).mp4")
+                        if let revision = Self.revision(ofFile: clip) {
+                            // One already offered keeps its ID, so an unchanged list stays the same.
+                            item.clipID = artifacts.first { $0.value.url == clip && $0.value.owner == owner }?.key ?? register(clip, owner: owner)
+                            item.clipRevision = revision
+                        }
+                    }
                     return item
                 }
                 if liveView != nil { response.features = [SurfaceSocket.feature] }
@@ -222,6 +248,7 @@ import NoodletWeb
                 let package = try NoodletPackage(url: canonical)
                 if fromHub(identity, path: canonical.path) { library.markHub(package.key) }
                 try library.know(package)
+                if request.operation == .open, request.forPerson == true { library.remember(package, at: now()) }
                 if request.operation == .validate {
                     var response = try packageInfo(package)
                     response.state = "valid"
@@ -304,6 +331,8 @@ import NoodletWeb
                 response.done = ["stopped", "failed", "built"].contains(session.state)
                 return response
             case .close, .terminate:
+                // A bot closes what it presented as soon as it is done with it.
+                if request.operation == .close { await session.previewing?.value }
                 session.stop()
                 changed?()
                 return status(session)
@@ -312,34 +341,56 @@ import NoodletWeb
                 start.mode = request.mode ?? (session.isTest ? "headless" : session.mode)
                 start.testClock = request.testClock ?? (start.mode == "headless" && session.testClock)
                 try validateClock(start)
-                session.stop()
-                _ = status(session)
+                // A noodlet the person is watching stays up until its next version takes its place.
+                let replaced = start.mode == "foreground" && session.page?.isShown == true ? session.page : nil
+                // One the person has closed comes back out of sight: only they bring a noodlet to the front.
+                if replaced == nil, start.mode == "foreground" { start.mode = "background" }
+                func retire() {
+                    session.stop()
+                    _ = status(session)
+                }
+                if let replaced {
+                    session.lock = nil
+                    replaced.makeWay()
+                } else { retire() }
+                defer {
+                    if replaced != nil {
+                        retire()
+                        changed?()
+                    }
+                }
                 start.width = request.width ?? Int(session.size.width)
                 start.height = request.height ?? Int(session.size.height)
                 let restarted = watched(try await launch(
-                    NoodletPackage(url: session.package.url), request: start, owner: session.owner), for: request, from: identity)
+                    NoodletPackage(url: session.package.url), request: start, owner: session.owner, replacing: replaced),
+                    for: request, from: identity)
                 restarted.sessionID.flatMap { sessions[$0] }?.annotation = session.annotation
                 return restarted
             case .show:
                 try show(session)
                 return status(session)
             case .hide:
-                session.page?.setMuted(true)
+                session.page?.hide()
                 session.mode = session.isTest ? "headless" : "background"
                 return status(session)
             case .screenshot, .present:
-                let picture = try await session.picture()
-                let url = try save(picture.png(), session: session, preview: request.operation == .present)
+                let shot: NoodletScreenshot
+                if let given = request.picture { shot = try NoodletScreenshot(given: given) }
+                else { shot = try await session.runningPage().screenshot() }
+                if request.operation == .present { try await presenting?(session, request) }
+                let url = try save(shot.png, session: session, preview: request.operation == .present)
                 var response = status(session)
                 response.artifactID = register(url, owner: owner)
                 response.mediaType = "image/png"
-                response.width = picture.width
-                response.height = picture.height
+                response.width = shot.width
+                response.height = shot.height
                 response.text = session.package.manifest.title
                 return response
-            case .recordStart:
+            case .recordStart, .record:
                 guard let recorder else { throw AppletError("This host cannot record \(AppletFormat.noun)s yet.", code: "unsupported-operation") }
                 guard session.recording == nil else { throw AppletError("Recording is already active.") }
+                let take = request.operation == .record ? try take(request.text ?? "", in: session) : nil
+                await session.stopFilming()
                 let directory = library.root.appendingPathComponent("Captures")
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 let recording = try recorder(directory.appendingPathComponent("\(UUID().uuidString).mp4"), session.size, session.film())
@@ -348,27 +399,26 @@ import NoodletWeb
                 recording.start(picture: { [weak session] in
                     guard let session else { throw AppletError("Session ended.") }
                     return try await session.picture(width: width)
-                }, duration: request.duration ?? 30)
+                }, duration: take == nil ? request.duration ?? 30 : 60, take: take)
                 await session.listen(recording)
                 session.log.append("recording", "Started capture (MP4, 30 fps, with the \(AppletFormat.noun)'s sound).")
+                if take != nil {
+                    await recording.played()
+                    guard session.recording === recording else { throw AppletError("The recording was stopped.") }
+                    return try await finish(recording, in: session, owner: owner)
+                }
                 var response = status(session)
                 response.text = "Recording started. Call record stop to finalize and retrieve the MP4."
                 return response
             case .recordStop:
                 guard let recording = session.recording else { throw AppletError("No recording is active.") }
-                await session.stopListening()
-                session.recording = nil
-                try await recording.finish()
-                var response = status(session)
-                response.artifactID = register(recording.url, owner: owner)
-                response.mediaType = "video/mp4"
-                return response
+                return try await finish(recording, in: session, owner: owner)
             case .inspect, .eval, .click, .type, .key, .scroll, .drag, .step:
                 guard session.liveView?.isWatched != true else {
                     throw AppletError("A person is using this \(AppletFormat.noun) right now. Try again when they're done.", code: "session-busy")
                 }
                 guard session.state == "running" else {
-                    throw AppletError("Session \(session.id) (\(session.mode)) is \(session.state).", code: "session-not-running")
+                    throw session.notRunning
                 }
                 if request.operation == .step, !session.testClock {
                     throw AppletError("step requires an HTML session opened with --mode headless --test-clock.", code: "unsupported-operation")
@@ -393,6 +443,27 @@ import NoodletWeb
         }
     }
 
+    /// The script a recording is of. Nobody's game is played for them while they are at it.
+    public func take(_ script: String, in session: NoodletSession) throws -> PageTake {
+        guard session.liveView?.isWatched != true else {
+            throw AppletError("A person is using this \(AppletFormat.noun) right now. Try again when they're done.", code: "session-busy")
+        }
+        return PageTake(script: script) { try await session.evaluate($0) }
+    }
+
+    private func finish(_ recording: any NoodletRecording, in session: NoodletSession, owner: String) async throws -> AppletResponse {
+        await session.stopListening()
+        session.recording = nil
+        try await recording.finish()
+        var response = status(session)
+        response.artifactID = register(recording.url, owner: owner)
+        response.mediaType = "video/mp4"
+        if let freezes = recording.freezes { session.log.append("recording", freezes) }
+        let notes = [recording.isCut ? AppletOperation.cutRecording : nil, recording.freezes].compactMap { $0 }
+        if !notes.isEmpty { response.text = notes.joined(separator: " ") }
+        return response
+    }
+
     /// What a person watching remotely did, as real events in the noodlet's page.
     public func deliver(_ input: SurfaceInput, to session: NoodletSession) async throws {
         guard session.state == "running", let page = session.page else {
@@ -408,6 +479,15 @@ import NoodletWeb
     /// Whether any session of the noodlet is up.
     public func isRunning(_ key: String) -> Bool {
         sessions.values.contains { $0.package.key == key && $0.isActive }
+    }
+
+    /// Ends the noodlet, wherever it is seen.
+    public func stop(_ key: String) {
+        for session in sessions.values where session.package.key == key && session.isActive {
+            session.stop()
+            _ = status(session)
+        }
+        changed?()
     }
 
     /// Ends every session, as the host stops.
@@ -433,7 +513,8 @@ import NoodletWeb
     private func idleNotices(for caller: String) -> [AppletIdleNotice] {
         idle.due(for: caller, at: now()) { id in
             guard let session = sessions[id], session.isActive else { return nil }
-            return .init(name: session.package.manifest.title, watched: session.liveView?.isWatched == true)
+            return .init(name: session.package.manifest.title,
+                         watched: session.page?.isShown == true || session.liveView?.isWatched == true)
         }
     }
 
@@ -457,6 +538,18 @@ import NoodletWeb
         response.embeds = sites.isEmpty ? nil : sites
         response.state = "available"
         return response
+    }
+
+    /// The noodlet's preview picture, whether or not there is one yet.
+    private func picture(of package: NoodletPackage) -> URL? {
+        preview.map { $0(package) } ?? library.root.appendingPathComponent("Thumbnails/\(package.key).png")
+    }
+
+    /// What changes whenever the file does; nil when there is none.
+    private static func revision(ofFile url: URL) -> String? {
+        guard let file = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+              let size = file.fileSize, let changed = file.contentModificationDate else { return nil }
+        return "\(size)-\(Int(changed.timeIntervalSince1970 * 1000))"
     }
 
     private func belongs(_ package: NoodletPackage, owner: String) -> Bool {
@@ -488,13 +581,15 @@ import NoodletWeb
         }
     }
 
-    private func launch(_ package: NoodletPackage, request: AppletRequest, owner: String) async throws -> AppletResponse {
+    private func launch(_ package: NoodletPackage, request: AppletRequest, owner: String,
+                        replacing old: (any NoodletEnginePage)? = nil) async throws -> AppletResponse {
         try validateClock(request)
         let session = try NoodletSession(
             package: package, owner: owner, mode: request.mode ?? "background",
             size: (package.manifest.window ?? NoodletWindowOptions()).size(width: request.width, height: request.height),
             root: library.root, testClock: request.testClock ?? false, revision: revision)
         sessions[session.id] = session
+        changed?()
         session.annotation = request.annotation
         session.log.append("lifecycle", "Opening \(package.manifest.title) (\(package.manifest.runtime), \(session.mode)).")
         do {
@@ -522,7 +617,8 @@ import NoodletWeb
                 package: package, bridge: bridge, size: session.size,
                 websiteData: NoodletSession.websiteData(of: package, test: session.isTest, root: library.root),
                 foreground: foreground, testClock: session.testClock,
-                scripts: bridge.recordingScripts(testClock: session.testClock), log: log))
+                scripts: bridge.recordingScripts(testClock: session.testClock), log: log, isTest: session.isTest,
+                remembersPlace: !session.isTest && request.width == nil && request.height == nil))
             page.failed = { [weak self, weak session] message in
                 guard let session else { return }
                 session.stop()
@@ -531,13 +627,21 @@ import NoodletWeb
                 _ = self?.status(session)
                 self?.changed?()
             }
+            page.closed = { [weak self, weak session] in
+                guard let session else { return }
+                session.stop()
+                _ = self?.status(session)
+                self?.changed?()
+            }
             session.page = page
+            prepared?(session)
             page.setMuted(!foreground)
             if !foreground { log.append("audio", "Muted: \(AppletFormat.indefinite) makes sound only while it is in the foreground.") }
-            try await page.load()
+            try await page.load(replacing: old)
             session.state = "running"
             log.append("lifecycle", "Ready.")
-            if foreground { library.remember(package) }
+            session.watchForFreezes()
+            if foreground { library.remember(package, at: now()) }
             changed?()
             return status(session)
         } catch {
@@ -572,11 +676,11 @@ import NoodletWeb
 
     private func show(_ session: NoodletSession) throws {
         guard session.state == "running" else {
-            throw AppletError("Session \(session.id) (\(session.mode)) is \(session.state).", code: "session-not-running")
+            throw session.notRunning
         }
-        session.page?.setMuted(false)
+        session.page?.show()
         session.mode = "foreground"
-        library.remember(session.package)
+        library.remember(session.package, at: now())
     }
 
     @discardableResult func status(_ session: NoodletSession) -> AppletResponse {
@@ -588,6 +692,8 @@ import NoodletWeb
         response.dataScope = session.isTest ? "test" : "user"
         response.testClock = session.testClock
         response.viewAvailable = session.state == "running" && session.page != nil
+        response.screenFrame = session.page?.screenFrame
+        response.windowFrame = session.page?.windowFrame
         response.rendering = session.page?.rendering
         response.path = session.package.url.path
         response.capabilities = capabilities
@@ -610,6 +716,7 @@ import NoodletWeb
         let thumbnails = library.root.appendingPathComponent("Thumbnails")
         try FileManager.default.createDirectory(at: thumbnails, withIntermediateDirectories: true)
         try png.write(to: thumbnails.appendingPathComponent("\(session.package.key).png"), options: .atomic)
+        try presented?(session, png)
         changed?()
         return url
     }

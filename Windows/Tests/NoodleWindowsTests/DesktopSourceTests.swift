@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
+import HubClient
 import HubLink
 import NoodleBrand
 import NoodleCore
@@ -466,7 +467,7 @@ struct DesktopSourceTests {
         hub.sections = [ChatSection(title: "Bots", rows: [row(remoteID, 2)])]
         let space = try list.add(named: " Friday ")
         let member = try #require(desktop.shownSpace.member(remoteID))
-        #expect(member == CustomSpace.Member(hub: "home", conversation: uuid))
+        #expect(member == CustomSpace.Member(hub: "home", id: uuid))
         try list.setMember(true, member, of: space.id)
         try list.setMember(true, try #require(desktop.shownSpace.member(id)), of: space.id)
         desktop.choose(.custom(space.id))
@@ -510,11 +511,11 @@ struct DesktopSourceTests {
         let uuid = try #require(UUID(uuidString: id))
         pc.sections = [ChatSection(title: "Bots", rows: [row(id, 1)])]
         var approval = row("approval/1", 1)
-        approval.work = CustomSpace.Member(hub: "home", conversation: uuid)
+        approval.work = CustomSpace.Member(hub: "home", id: uuid)
         hub.sections = [ChatSection(title: "Approvals", rows: [approval]), ChatSection(title: "Bots", rows: [row(remoteID, 2)])]
         hub.spaceHubs = [SpaceHub(key: "home", name: "Home", rows: [uuid: remoteID]), SpaceHub(key: "work", name: "Work", rows: [:])]
         var localTask = row("task/1", 2)
-        localTask.work = CustomSpace.Member(hub: nil, conversation: uuid)
+        localTask.work = CustomSpace.Member(hub: nil, id: uuid)
         pc.tasks = [ListedTask(row: localTask, task: task("Notes", 2).task)]
         desktop.taskFilter = .allOpen
         desktop.choose(.here)
@@ -648,6 +649,10 @@ struct DesktopSourceTests {
     let unreadCount = 1
     func show(_ id: String?) { selected = id }
     func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws { sent.append(id) }
+    var shared: [String] = []
+    func share(_ items: [(name: String, content: ShareContent)], in id: String, answering request: UUID?, note: String?,
+               for expiry: LinkShare.Expiry) async throws { shared.append(id) }
+    func endShare(_ share: UUID, in id: String) async throws { shared.append(id) }
     var loadingHistory = false
     var history: [UUID] = []
     var pages: [[UUID]] = []

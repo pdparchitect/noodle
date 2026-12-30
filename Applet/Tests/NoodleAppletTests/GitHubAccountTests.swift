@@ -29,12 +29,29 @@ final class GitHubAccountTests: XCTestCase {
         XCTAssertEqual(kept["login"], "mossy-games")
         XCTAssertEqual(kept["token"], "ghu_secret")
         XCTAssertEqual(kept["refresh"], "ghr_secret")
-        XCTAssertEqual(GitHubAccount(storage: keychain, send: github.send, pause: github.pause).login, "mossy-games", "Still connected next time")
+        let next = GitHubAccount(storage: keychain, send: github.send, pause: github.pause)
+        await next.reading?.value
+        XCTAssertEqual(next.login, "mossy-games", "Still connected next time")
         XCTAssertTrue(github.requests.filter { $0.url?.host == "github.com" }.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == nil })
 
         account.disconnect()
         XCTAssertNil(account.login)
         XCTAssertTrue(try keychain.load("github").isEmpty)
+    }
+
+    /// macOS may take its time to open the Keychain, or ask the person first, and the app goes on meanwhile.
+    @MainActor func testTheKeychainIsNotWaitedForOnTheMainThread() async throws {
+        final class Watched: AppletSecretStorage, @unchecked Sendable {
+            var onMain: Bool?
+            func load(_ account: String) throws -> [String: String] { onMain = Thread.isMainThread; return ["login": "mossy-games"] }
+            func save(_ values: [String: String], account: String) throws {}
+            func accounts() throws -> [String] { [] }
+        }
+        let keychain = Watched()
+        let account = GitHubAccount(storage: keychain)
+        await account.reading?.value
+        XCTAssertEqual(keychain.onMain, false)
+        XCTAssertEqual(account.login, "mossy-games")
     }
 
     @MainActor func testNothingIsKeptWhenRefusedExpiredOrCancelled() async throws {

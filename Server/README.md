@@ -1,6 +1,6 @@
 # Noodle Server
 
-[![macOS 26 arm64](https://img.shields.io/badge/macOS_26-arm64-0A84FF?logo=apple&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-macos-arm64.zip) [![Linux arm64](https://img.shields.io/badge/Linux-arm64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-linux-arm64.tar.gz) [![Linux x86_64](https://img.shields.io/badge/Linux-x86__64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-linux-x86_64.tar.gz) [![Computer for Linux arm64](https://img.shields.io/badge/Computer_for_Linux-arm64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Computer-linux-arm64.tar.gz) [![Computer for Linux x86_64](https://img.shields.io/badge/Computer_for_Linux-x86__64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Computer-linux-x86_64.tar.gz) [![Applet for Linux arm64](https://img.shields.io/badge/Applet_for_Linux-arm64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Applet-linux-arm64.tar.gz) [![Applet for Linux x86_64](https://img.shields.io/badge/Applet_for_Linux-x86__64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Applet-linux-x86_64.tar.gz) [![Windows (Alpha) arm64](https://img.shields.io/badge/Windows_%28Alpha%29-arm64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-windows-arm64.zip) [![Windows (Alpha) x86_64](https://img.shields.io/badge/Windows_%28Alpha%29-x86__64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-windows-x86_64.zip)
+[![macOS 26 arm64](https://img.shields.io/badge/macOS_26-arm64-0A84FF?logo=apple&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-macos-arm64.zip) [![Linux arm64](https://img.shields.io/badge/Linux-arm64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-linux-arm64.tar.gz) [![Linux x86_64](https://img.shields.io/badge/Linux-x86__64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-linux-x86_64.tar.gz) [![Computer for Linux arm64](https://img.shields.io/badge/Computer_for_Linux-arm64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Computer-linux-arm64.tar.gz) [![Computer for Linux x86_64](https://img.shields.io/badge/Computer_for_Linux-x86__64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Computer-linux-x86_64.tar.gz) [![Applet for Linux arm64](https://img.shields.io/badge/Applet_for_Linux-arm64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Applet-linux-arm64.tar.gz) [![Applet for Linux x86_64](https://img.shields.io/badge/Applet_for_Linux-x86__64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Applet-linux-x86_64.tar.gz) [![Browser for Linux arm64](https://img.shields.io/badge/Browser_for_Linux-arm64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Browser-linux-arm64.tar.gz) [![Browser for Linux x86_64](https://img.shields.io/badge/Browser_for_Linux-x86__64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Browser-linux-x86_64.tar.gz) [![Windows (Alpha) arm64](https://img.shields.io/badge/Windows_%28Alpha%29-arm64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-windows-arm64.zip) [![Windows (Alpha) x86_64](https://img.shields.io/badge/Windows_%28Alpha%29-x86__64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-windows-x86_64.zip)
 
 Noodle Server is [Noodle Hub](../Hub/README.md) without its window, for Linux, the Mac and
 Windows. It is the same Hub that runs in a Mac's menu bar, but you set it up in one file and run it
@@ -480,7 +480,7 @@ sudo -u noodled noodlectl usage --from 2026-11-01 --to 2026-11-30 --person Ada -
 ```
 
 `noodlectl usage` shows the tokens the server's bots used over the last 7 days, and their cost
-where the harness reports it. It's broken down by person, largest first, or by bot, harness, login profile or
+where the harness reports it, and how many tasks they completed. It's broken down by person, largest first, or by bot, harness, login profile or
 model with `--by`. Under it is each person's use of their plan's token limit, and whose bots are
 paused until it resets. `--period day` and `--period month` show today and the last 30 days, and
 `--from` and `--to` any days you choose. `noodlectl harness` shows each login's own usage limits.
@@ -510,10 +510,10 @@ Noodle Server Computer is a download of its own, for Linux on
 [arm64](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Computer-linux-arm64.tar.gz)
 or [x86_64](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Computer-linux-x86_64.tar.gz),
 released with Noodle Server. It runs computers for the people on your server: they make their own
-from Noodle and give them to their bots, as with Noodle Computer on a Mac. Windows computers
-need a machine with KVM, on either processor, Linux computers need an Arm machine with KVM for
-now, and macOS computers need an Apple silicon Mac running Linux. It also runs the computers you
-add, such as one you reach over SSH.
+from Noodle and give them to their bots, as with Noodle Computer on a Mac. Windows and
+[Linux](#linux-computers) computers need a machine with KVM, on either processor, containers need
+an Arm machine with KVM for now, and [macOS](#macos-computers) computers need an Apple silicon Mac
+running Linux. It also runs the computers you add, such as one you reach over SSH.
 
 It brings what its computers run on. These steps are for Ubuntu 24.04; elsewhere, install the same
 packages. Install the few things it uses from the system:
@@ -536,7 +536,7 @@ echo net.ipv4.ip_forward=1 | sudo tee /etc/sysctl.d/90-ncomputerd.conf && sudo s
 sudo systemctl daemon-reload && sudo systemctl enable --now ncomputerd
 ```
 
-Linux computers reach the network through the server, which is why it forwards their traffic. To
+Containers reach the network through the server, which is why it forwards their traffic. To
 update, run the same commands from the new download, except the one that installs the
 configuration, then restart it with `sudo systemctl restart ncomputerd`. Computers keep running
 while it restarts.
@@ -559,6 +559,8 @@ plans:
       types: [windows, shell]
 ```
 
+The kinds are `windows`, `macos`, `ubuntu-24.04` for Linux, and `desktop` and `shell` for containers.
+
 To turn computers off for everyone, for a while or for good, add `enabled: false` under
 `computers:`; to leave them out of one plan, add it under that plan's `computers:` instead.
 People keep their computers for when they're back, but meanwhile neither they nor their bots can
@@ -574,6 +576,14 @@ plans:
     computers:
       enabled: false
 ```
+
+### Linux computers
+
+A Linux computer is a whole Ubuntu 24.04 system with its own desktop, as on a server of its own,
+where bots can install software and run services. The first one anyone makes downloads Ubuntu and
+its desktop, about 1.5 GB, and sets them up by itself, which takes about 15 minutes; nobody needs to
+be at a screen. Each one after it is ready in under a minute. A Linux computer starts with 4 processors, 4 GB
+of memory and a 64 GB disk, and its disk can grow. Updates are left to whoever uses it.
 
 ### macOS computers
 
@@ -699,6 +709,81 @@ them otherwise as before:
 ```
 openh264: false
 ```
+
+## Browsers
+
+Noodle Server Browser is a download of its own, for Linux on
+[arm64](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Browser-linux-arm64.tar.gz)
+or [x86_64](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Browser-linux-x86_64.tar.gz),
+released with Noodle Server. It keeps the browsers people make in Noodle and lend to their bots,
+as Noodle Browser does for Noodle Hub on a Mac, with their sign-ins, history and downloads, and
+people can watch a browser live from Noodle.
+
+It brings the web engine its pages run in. These steps are for Ubuntu 24.04; elsewhere, install the
+same packages. Install the few things it uses from the system:
+
+```
+sudo apt install curl libcurl4t64 bzip2 bubblewrap libegl1 libgl1 libgles2 libegl-mesa0 \
+  libgl1-mesa-dri libgbm1 fonts-dejavu-core fontconfig-config
+```
+
+Give it an account of its own and put it in place. It works only from `/usr/local/lib/nbrowserd`:
+
+```
+tar xzf Noodle-Server-Browser-linux-*.tar.gz
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin nbrowserd
+sudo rm -rf /usr/local/lib/nbrowserd && sudo cp -r nbrowserd /usr/local/lib/
+sudo ln -sf /usr/local/lib/nbrowserd/nbrowserd /usr/local/bin/
+sudo install -D -m 644 nbrowserd/nbrowserd.yaml /etc/nbrowserd/nbrowserd.yaml
+sudo install -m 644 nbrowserd/nbrowserd.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now nbrowserd
+```
+
+To update, run the same commands from the new download, except the one that installs the
+configuration, then restart it with `sudo systemctl restart nbrowserd`. Open tabs close; browsers
+keep their sign-ins, history and downloads.
+
+Tell Noodle Server where it is, in `/etc/noodled/noodled.yaml`, and restart Noodle Server:
+
+```
+browsers:
+  socket: /run/nbrowserd/nbrowserd.sock
+```
+
+To limit how many browsers each person on a plan keeps:
+
+```
+plans:
+  Guests:
+    browsers:
+      limit: 2
+```
+
+To turn browsers off, for everyone or for the people on a plan, add `enabled: false` under
+`browsers:`. People keep their browsers for when they are back, but meanwhile neither they nor
+their bots can use them. A plan can't turn browsers on when the server has them off.
+
+```
+browsers:
+  enabled: false
+
+plans:
+  Guests:
+    browsers:
+      enabled: false
+```
+
+Pages in its browsers reach the internet, but not the server itself or its local network. To let
+them, set this in `/etc/nbrowserd/nbrowserd.yaml` and restart nbrowserd:
+
+```
+local-network: true
+```
+
+When someone watches a browser live, nbrowserd uses OpenH264 Video Codec provided by Cisco
+Systems, Inc., which it downloads from Cisco the first time, as Noodle Server Computer does. To keep
+it from downloading or using the codec, set `openh264: false` there too; browsers then show no live
+view, and bots use them otherwise as before.
 
 ## On a Mac
 

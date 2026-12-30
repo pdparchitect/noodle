@@ -34,7 +34,12 @@ public enum SurfaceControl: Codable, Equatable, Sendable {
 
     public init?(_ data: Data) {
         guard let control = try? JSONDecoder().decode(Self.self, from: data) else { return nil }
-        self = control
+        // A triple click is the most any surface tells apart; the count reaches the system as a small number.
+        if case .input(.pointer(let phase, let x, let y, let count)) = control {
+            self = .input(.pointer(phase, x: x, y: y, clickCount: min(max(count, 1), 3)))
+        } else {
+            self = control
+        }
     }
 
     public var encoded: Data { (try? JSONEncoder().encode(self)) ?? Data() }

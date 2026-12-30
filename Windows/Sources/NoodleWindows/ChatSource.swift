@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
+import HubClient
 import HubLink
 import NoodleCore
 import NoodleRuntime
@@ -31,6 +32,11 @@ import NoodleRuntime
     func loadEarlier(_ id: String) async throws
     /// Sends words and files; `interrupt` ends the bot's turn so it reads them at once.
     func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws
+    /// Shares files and secrets with the conversation's bot privately, or answers its request.
+    func share(_ items: [(name: String, content: ShareContent)], in id: String, answering request: UUID?, note: String?,
+               for expiry: LinkShare.Expiry) async throws
+    /// Declines the bot's request, or removes what was shared with it.
+    func endShare(_ share: UUID, in id: String) async throws
     /// Tries a message that was not delivered again, or takes it back.
     func tryAgain(_ message: UUID, in id: String) async
     func discard(_ message: UUID, in id: String)
@@ -213,7 +219,7 @@ extension ListedTask {
         self.init(row: ChatRow(id: "task/\(task.id)", title: MarkdownPlainText.convert(task.title), lastActivity: task.updatedAt,
                                picture: Picture(bot), isUnread: false, isWorking: false, isPinned: false, isArchived: false,
                                isOwned: true, tip: bot.draft.name,
-                               work: CustomSpace.Member(hub: hub, conversation: task.conversationID)),
+                               work: CustomSpace.Member(hub: hub, id: task.conversationID)),
                   task: task)
     }
 }
@@ -277,6 +283,8 @@ struct ShownChat: Equatable {
     var background: ShownBackground? = nil
     /// Whether it is the person's own bot, whose icon a picture can become.
     var isOwnBot: Bool = false
+    /// Whether files and secrets can be shared with its bot privately.
+    var canSharePrivately = false
     /// Why its bot, or bots of the group, don't answer for now, while one does not.
     var pause: Pause? = nil
     var loadingHistory = false
@@ -328,7 +336,12 @@ struct ShownMessage: Equatable {
     var task: String? = nil
     /// The conversation of the bot that wrote it, whose profile its picture opens.
     var authorChat: String? = nil
+    /// The private share its card shows.
+    var share: ShownShare? = nil
 }
+
+/// A message's private share, as its bot lists it; nil inside once it is no longer listed.
+struct ShownShare: Equatable { let share: LinkShare? }
 
 /// A bot a conversation's messages can name, as @Name or by its full name, and the conversation its profile is found by.
 struct ShownMention: Equatable {
@@ -515,6 +528,11 @@ struct ShownReaction: Equatable {
     func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws {
         try await owner(id).send(text, files: files, to: id, interrupt: interrupt)
     }
+    func share(_ items: [(name: String, content: ShareContent)], in id: String, answering request: UUID?, note: String?,
+               for expiry: LinkShare.Expiry) async throws {
+        try await owner(id).share(items, in: id, answering: request, note: note, for: expiry)
+    }
+    func endShare(_ share: UUID, in id: String) async throws { try await owner(id).endShare(share, in: id) }
     func tryAgain(_ message: UUID, in id: String) async { await owner(id).tryAgain(message, in: id) }
     func discard(_ message: UUID, in id: String) { owner(id).discard(message, in: id) }
     func stop(_ id: String) async throws { try await owner(id).stop(id) }

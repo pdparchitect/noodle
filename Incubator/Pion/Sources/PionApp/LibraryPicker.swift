@@ -1,6 +1,7 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
+import NoodleSettingsUI
 import PionCore
 import SwiftUI
 
@@ -56,7 +57,7 @@ struct LibraryPickerSheet: View {
             SheetHeader(heading: "Library", title: "Apply", enabled: draft != items) { items = draft; dismiss() }
             Divider()
             VStack(alignment: .leading, spacing: 16) {
-                TextField("Search Library", text: $search).textFieldStyle(.roundedBorder)
+                SearchField("Search Library", text: $search)
                 Picker("Category", selection: $category) {
                     Text("Selected").tag(Optional<String>.none)
                     Divider()

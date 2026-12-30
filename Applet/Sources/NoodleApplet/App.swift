@@ -9,6 +9,7 @@ import NoodleSettingsUI
 import NoodleWallpaper
 import ProductIdentity
 import NoodletRuntime
+import QuickLook
 import SwiftUI
 
 /// Claims the app's single running copy before SwiftUI makes its delegate, which opens its data.
@@ -143,7 +144,7 @@ private struct AppletMenu: View {
   lazy var runtime = AppletRuntime(library: library)
   private lazy var spotlight = AppletSpotlight(library: library)
   lazy var installedApps = InstalledApps(library: library)
-  lazy var installer = NoodletInstaller(library: library)
+  lazy var installer = NoodletInstaller(library: library, apps: installedApps)
   lazy var publisher = NoodletPublisher(library: library, github: .shared)
   private var openedExternalItem = false
   private let launchLog = ProductLog(.applet, .lifecycle)
@@ -151,6 +152,7 @@ private struct AppletMenu: View {
   override init() {
     super.init()
     Self.current = self
+    library.openWindow = { [weak self] in self?.reopenLibrary() }
   }
 
   func applicationDidBecomeActive(_ notification: Notification) {
@@ -160,6 +162,11 @@ private struct AppletMenu: View {
   func applicationDidFinishLaunching(_ notification: Notification) {
     WindowFocusGuard.shared.start()
     OrphanedSheetSweeper.shared.start()
+    // Kept in the Dock by one noodlet alone, Applet shows that noodlet's icon there.
+    CompanionAppVisibility.shared.windowIcon = { [runtime] windows in
+      guard windows.count == 1, let package = runtime.package(showing: windows.first) else { return nil }
+      return NoodletIcon.file(package.manifest, package: package.url).flatMap(NSImage.init(data:))
+    }
     CompanionAppVisibility.shared.start(permitsDock: !AppletLaunchCheck.isVerificationRun)
     let defaultLaunch = notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool == true
     launchLog.notice("Provider launched; default app launch: \(defaultLaunch)")
@@ -208,6 +215,7 @@ private struct AppletMenu: View {
       spotlight.start()
       Task { [library, runtime] in
         await library.removeOrphanedData { Set(runtime.sessions.values.map(\.package.key)) }
+        await library.removeTestData { Set(runtime.sessions.values.map(\.package.key)) }
       }
       if !CommandLine.arguments.contains("--noodle-background"),
         notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool == true {
@@ -244,8 +252,16 @@ private struct AppletMenu: View {
   }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
     launchLog.notice("Received app reopen event")
+    // With only open noodlets keeping Applet in the Dock, its icon stands for them, so a click brings them back.
+    // Opening Applet itself, as from Finder, still shows the library.
+    if CompanionAppVisibility.shared.isInDockForWindows, Self.isFromDock(NSAppleEventManager.shared().currentAppleEvent) { return true }
     reopenLibrary()
     return true
+  }
+
+  private static func isFromDock(_ event: NSAppleEventDescriptor?) -> Bool {
+    guard let sender = event?.attributeDescriptor(forKeyword: AEKeyword(keySenderPIDAttr))?.int32Value else { return false }
+    return NSRunningApplication(processIdentifier: sender)?.bundleIdentifier == "com.apple.dock"
   }
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -326,7 +342,7 @@ private struct AppletMenu: View {
 
 private enum LibrarySection: String, CaseIterable, Identifiable {
   case all = "All"
-  case recent = "Recently Opened"
+  case recent = "Recent"
   case pinned = "Pinned"
   case running = "Running"
   case hidden = "Hidden"
@@ -366,11 +382,15 @@ private struct LibraryView: View {
   @ObservedObject var installer: NoodletInstaller
   @ObservedObject var publisher: NoodletPublisher
   @State private var search = ""
+  @FocusState private var searching: Bool
   @Environment(\.colorScheme) private var colorScheme
   @State private var selection: LibraryFilter? = .section(.all)
   @State private var columnVisibility = NavigationSplitViewVisibility.all
   @State private var trashing: LibraryEntry?
   @State private var removing: LibraryEntry?
+  /// What Quick Look shows, and what else it can.
+  @State private var previewed: URL?
+  @State private var previews: [URL] = []
   @AppStorage("AppletSidebarVisible") private var sidebarVisible = true
   @AppStorage("AppletCategoriesExpanded") private var categoriesExpanded = true
   @AppStorage("AppletPeopleExpanded") private var peopleExpanded = true
@@ -408,7 +428,7 @@ private struct LibraryView: View {
   private var emptyTitle: String {
     switch section {
     case .pinned: "No pinned noodlets"
-    case .recent: "No recently opened noodlets"
+    case .recent: "No recent noodlets"
     case .hidden: "No hidden noodlets"
     case .running: "No running noodlets"
     default: "No noodlets"
@@ -462,7 +482,7 @@ private struct LibraryView: View {
         if !categories.isEmpty {
           Section("Categories", isExpanded: $categoriesExpanded) {
             ForEach(categories, id: \.self) { category in
-              Label(category.capitalized, systemImage: AppletLibrary.symbol(forCategory: category))
+              Label(category.capitalized, systemImage: NoodletManifest.symbol(forCategory: category))
                 .tag(LibraryFilter.category(category))
             }
           }
@@ -498,6 +518,10 @@ private struct LibraryView: View {
         }
       }
       .conversationTopFade()
+      .searchable(text: $search, placement: .toolbar, prompt: "Search")
+      .searchFocused($searching)
+      .foldsToolbarSearch()
+      .background { Button("Search") { searching = true }.keyboardShortcut("f").hidden() }
       .navigationTitle(person?.name ?? category?.capitalized ?? section?.rawValue ?? "All")
       .toolbar { libraryToolbar }
     }
@@ -522,11 +546,12 @@ private struct LibraryView: View {
         try? await Task.sleep(for: .seconds(5))
       }
     }
+    .onChange(of: library.showing, initial: true) { find(library.showing) }
     .onChange(of: space) { if person != nil { selection = .section(.all) } }
     .onAppear { columnVisibility = sidebarVisible ? .all : .detailOnly }
     .onChange(of: columnVisibility) { _, value in sidebarVisible = value != .detailOnly }
     .sheet(isPresented: Binding(get: { installer.source != nil }, set: { if !$0 { installer.cancel() } })) {
-      if let source = installer.source { NoodletInstallSheet(installer: installer, source: source, open: runtime.open) }
+      if let source = installer.source { NoodletInstallSheet(installer: installer, library: library, source: source, open: runtime.open) }
     }
     .sheet(isPresented: Binding(get: { publisher.entry != nil }, set: { if !$0 { publisher.close() } })) {
       if let entry = publisher.entry { NoodletPublishSheet(publisher: publisher, github: publisher.github, entry: entry) }
@@ -550,6 +575,7 @@ private struct LibraryView: View {
     } message: {
       Text(runtime.error ?? library.error ?? "")
     }
+    .quickLookPreview($previewed, in: previews)
     .confirmationDialog(
       "Move to Trash?", isPresented: Binding(get: { trashing != nil }, set: { if !$0 { trashing = nil } }),
       titleVisibility: .visible
@@ -581,7 +607,21 @@ private struct LibraryView: View {
     var card = NoodletCard(library: library, runtime: runtime, entry: entry,
                            remove: { removing = $0 }, trash: { trashing = $0 }, install: install)
     card.publishing = publisher.items
+    card.quickLook = {
+      previews = library.previews(of: $0)
+      previewed = previews.first
+    }
     return card
+  }
+  /// Leaves only the noodlet's card, as searching for it where it is listed does.
+  private func find(_ id: String?) {
+    guard let entry = library.entries.first(where: { $0.id == id }) else { return }
+    chosenSpace = library.hub.contains(entry.id) ? .hub : .personal
+    selection = .section(library.hidden.contains(entry.id) ? .hidden : .all)
+    search = entry.title
+    // Folded, the search would hide why only one is listed.
+    searching = true
+    library.showing = nil
   }
   private func install(_ entry: LibraryEntry) {
     Task { do { try await installedApps.toggle(entry) } catch { library.error = error.localizedDescription } }
@@ -616,14 +656,10 @@ private struct LibraryView: View {
       ToolbarItem(id: "applet-open", placement: .automatic) { openNoodletButton }
     }
     if #available(macOS 26.0, *) {
+      // The system's search field, on the right: without the spacer it follows the sidebar.
       ToolbarSpacer(.flexible, placement: .automatic)
-    } else {
-      ToolbarItem(placement: .automatic) { Spacer() }
+      DefaultToolbarItem(kind: .search, placement: .automatic)
     }
-    searchToolbar
-  }
-  @ToolbarContentBuilder private var searchToolbar: some ToolbarContent {
-    ToolbarItem(id: "applet-search", placement: .automatic) { AppletToolbarSearch(text: $search) }
   }
 }
 
@@ -661,7 +697,7 @@ private struct LibraryView: View {
               // The library's window asks what to publish.
               delegate.reopenLibrary()
               items.publish()
-            }, installPage: items.installPage, share: items.share, page: items.page))
+            }, isPrivate: items.isPrivate, togglePrivate: items.togglePrivate, installPage: items.installPage, share: items.share, page: items.page))
           }
         }
       }

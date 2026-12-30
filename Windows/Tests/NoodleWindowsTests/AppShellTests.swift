@@ -47,6 +47,15 @@ struct AppShellTests {
         #expect(PaletteItem.results(items, for: ">").map(\.title) == ["New Bot", "Pin"])
         #expect(PaletteItem.results(items, for: "#").map(\.title) == ["Team"])
         #expect(PaletteItem.results(items, for: "@bob").map(\.title) == ["Bob"])
+
+        // A name and more words open the conversation and send them there.
+        var sent: [String] = []
+        let messaged = PaletteItem.conversations(in: sections, open: { opened.append($0) }, send: { sent.append("\($1): \($0)") })
+        let found = PaletteItem.results(messaged, for: "@bob have a look")
+        #expect(found.map(\.detail) == ["Send “have a look”"])
+        found.first?.run()
+        #expect(opened.last == "bob")
+        #expect(sent == ["bob: have a look"])
     }
 
     /// A shortcut pressed in a conversation's own window acts on that window's conversation, never on the one the main

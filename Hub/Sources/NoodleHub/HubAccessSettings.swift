@@ -213,6 +213,12 @@ struct HubPlansSettingsView: View {
                 Text("Computers")
             }
             Section {
+                Toggle("Allow Browsers", isOn: Binding(get: { access.offersBrowsers }, set: { access.setOffers(.browsers, $0) }))
+                    .help("People can keep browsers on this Mac and give them to their bots. Turned off, they keep the ones they have for later.")
+            } header: {
+                Text("Browsers")
+            }
+            Section {
                 Toggle("Allow Noodlets", isOn: Binding(get: { access.offersNoodlets }, set: { access.setOffers(.noodlets, $0) }))
                     .help("People’s bots can make noodlets, and people can open them.")
                 Toggle("Allow Run on Hub", isOn: Binding(get: { access.offersNoodlets && access.streamsNoodlets },
@@ -451,7 +457,10 @@ struct HubPlanEditor: View {
                 computerTypesRow(plan)
             }
             .disabled(!access.offersComputers || !plan.offersComputers)
+            switchRow("Browsers", hub: access.offersBrowsers, plan: plan.offersBrowsers) { access.setOffers(.browsers, $0, in: plan) }
+            Divider()
             limitRow("Browsers per user", limit: plan.browserLimit) { access.setBrowserLimit($0, in: plan) }
+                .disabled(!access.offersBrowsers || !plan.offersBrowsers)
             Divider()
             tokenLimitRow(plan)
             Divider()

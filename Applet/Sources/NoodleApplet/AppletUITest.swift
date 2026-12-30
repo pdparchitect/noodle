@@ -249,7 +249,7 @@ import NoodletRuntime
         guard let library = NSApp.windows.first(where: { $0.identifier?.rawValue == "library" }),
             library.toolbar != nil
         else { throw AppletError("Native library toolbar missing") }
-        let search = library.toolbar?.items.first(where: { $0.itemIdentifier.rawValue.contains("applet-search") })?.view
+        let search = library.toolbar?.items.lazy.compactMap({ $0 as? NSSearchToolbarItem }).first?.searchField
         if let search {
             guard search.convert(search.bounds, to:nil).midX > library.frame.width * 0.65 else {
                 throw AppletError("Search must be on the right of the toolbar")

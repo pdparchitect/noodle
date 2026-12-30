@@ -95,4 +95,68 @@ final class StorageTests: XCTestCase {
         await usage.refresh(root: root, defaults: defaults, websiteData: nil).value
         XCTAssertEqual(usage.sizes, ["files": 3, "web": 0, "salted": 0])
     }
+
+    /// What noodlets downloaded is counted and cleared apart from what they saved, and goes with the noodlet.
+    @MainActor func testCachesAreApartFromSavedData() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "StorageTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let caches = AppletStorage.caches(of: root)
+        func write(_ folder: URL, _ count: Int) throws {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(count: count).write(to: folder.appendingPathComponent("file"))
+        }
+        try write(root.appendingPathComponent("Data/a"), 3)
+        for (key, count) in [("a", 5), ("b", 7), ("open", 11)] { try write(caches.appendingPathComponent("\(key)/User"), count) }
+        let usage = AppletStorageUsage()
+        await usage.refresh(root: root, defaults: defaults).value
+        XCTAssertEqual(usage.sizes, ["a": 3])
+        XCTAssertEqual(usage.cached, ["a": 5, "b": 7, "open": 11])
+
+        await AppletStorage.remove("a", root: root, defaults: defaults)
+        await usage.refresh(root: root, defaults: defaults).value
+        XCTAssertEqual(usage.cached, ["b": 7, "open": 11])
+
+        await AppletStorage.clearCaches(root: root, keeping: ["open"])
+        await usage.refresh(root: root, defaults: defaults).value
+        XCTAssertEqual(usage.cached, ["open": 11], "One that is open keeps its own")
+    }
+
+    /// A noodlet counts whole: its own files and the picture of its window, what it saved, and its cache.
+    @MainActor func testUsageCountsEverythingANoodletTakes() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "StorageTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        for (path, count) in [("Big.noodlet/art/cover.png", 100), ("Big.noodlet/index.html", 20), ("Thumbnails/big.png", 3), ("Thumbnails/big.mp4", 4), ("Small.noodlet/index.html", 5),
+                              ("Data/small/file", 7), ("Caches/small/User/file", 11), ("Data/gone/file", 13)] {
+            let file = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(count: count).write(to: file)
+        }
+        let usage = AppletStorageUsage()
+        await usage.refresh(root: root, packages: ["big": root.appendingPathComponent("Big.noodlet"), "small": root.appendingPathComponent("Small.noodlet")],
+                            defaults: defaults).value
+        XCTAssertEqual(usage.files, ["big": 127, "small": 5])
+        XCTAssertEqual(usage.total("small"), 23)
+        XCTAssertEqual(usage.largest, ["big", "small", "gone"])
+    }
+
+    func testTheCacheLimitIsThePersonsOwn() {
+        let suite = "StorageTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertEqual(AppletStorage.cacheLimit(defaults), 256 << 20)
+        defaults.set(1024, forKey: AppletStorage.cacheLimitKey)
+        XCTAssertEqual(AppletStorage.cacheLimit(defaults), 1 << 30)
+        defaults.set(0, forKey: AppletStorage.cacheLimitKey)
+        XCTAssertEqual(AppletStorage.cacheLimit(defaults), 0)
+    }
 }

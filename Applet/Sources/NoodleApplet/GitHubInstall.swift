@@ -25,6 +25,8 @@ struct GitHubNoodlet: Equatable, Sendable {
     let package: NoodletPackage
     let commit: String
     let date: Date?
+    /// The one Applet published it with, for a noodlet without a picture of its own.
+    let picture: Data?
   }
 
   init(owner: String, repository: String, folder: String?) {
@@ -50,6 +52,13 @@ struct GitHubNoodlet: Equatable, Sendable {
     let site = "https://github.com/"
     guard source.repository.hasPrefix(site) else { return nil }
     self.init(repo: String(source.repository.dropFirst(site.count)), folder: source.folder)
+  }
+
+  /// Whether `package` came from it or is published to it. GitHub tells no names apart by case, but does tell folders.
+  func isSource(of package: NoodletPackage) -> Bool {
+    guard let source = package.manifest.source.flatMap(GitHubNoodlet.init) else { return false }
+    return source.owner.caseInsensitiveCompare(owner) == .orderedSame
+      && source.repository.caseInsensitiveCompare(repository) == .orderedSame && source.folder == folder
   }
 
   /// The one of this `name`.
@@ -135,8 +144,15 @@ struct GitHubNoodlet: Equatable, Sendable {
       }
     }
     try record(head.sha, content: (try? NoodletPackage(url: url)).flatMap { try? PublishedFile.digest(PublishedFile.all(in: $0)) }, in: url)
+    // Nice to have: it installs as well without.
+    var picture: Data?
+    if !files.contains(where: { $0.name == "preview.png" }),
+       let item = tree.tree.first(where: { $0.path == prefix + NoodletPublisher.pictureName }), item.size ?? .max <= 20 * 1_048_576,
+       let data = try? await Self.get(raw.appendingPathComponent(item.path), fetch), NSBitmapImageRep(data: data) != nil {
+      picture = data
+    }
     return Download(package: try NoodletPackage(url: url), commit: head.sha,
-                    date: head.commit.committer?.date.flatMap { try? Date($0, strategy: .iso8601) })
+                    date: head.commit.committer?.date.flatMap { try? Date($0, strategy: .iso8601) }, picture: picture)
   }
 
   /// The page others install it from.
@@ -182,23 +198,35 @@ struct GitHubNoodlet: Equatable, Sendable {
   enum State {
     case loading(Double)
     case ready(GitHubNoodlet.Download)
+    /// It is in the library already, so there is nothing to install.
+    case installed(LibraryEntry)
     case failed(String)
   }
   /// What the person is being asked about; nil when nothing is.
   @Published private(set) var source: GitHubNoodlet?
   @Published private(set) var state = State.loading(0)
   private(set) var loading: Task<Void, Never>?
+  /// Whether it also gets an app of its own. Off again for each noodlet.
+  @Published var addsApp = false
   private let library: AppletLibrary
+  private let apps: InstalledApps?
   private let fetch: GitHubNoodlet.Fetch
   private var stage: URL?
 
-  init(library: AppletLibrary, fetch: @escaping GitHubNoodlet.Fetch = GitHubNoodlet.web) {
+  init(library: AppletLibrary, apps: InstalledApps? = nil, fetch: @escaping GitHubNoodlet.Fetch = GitHubNoodlet.web) {
     self.library = library
+    self.apps = apps
     self.fetch = fetch
   }
 
   func ask(_ source: GitHubNoodlet) {
     cancel()
+    addsApp = false
+    if let entry = library.entries.first(where: { source.isSource(of: $0.package) }) {
+      state = .installed(entry)
+      self.source = source
+      return
+    }
     let stage = FileManager.default.temporaryDirectory.appendingPathComponent("Install-\(UUID().uuidString)", isDirectory: true)
     self.stage = stage
     self.source = source
@@ -227,17 +255,28 @@ struct GitHubNoodlet: Equatable, Sendable {
     source = nil
   }
 
+  /// Returns the noodlet for Applet to open, or nil when it opened in an app of its own.
   @discardableResult func install() async throws -> NoodletPackage? {
     guard case .ready(let download) = state, source != nil else { return nil }
-    let package = try await library.add(download.package)
+    let apps = addsApp ? apps : nil
+    let package = try await library.add(download.package, picture: download.picture)
     cancel()
-    return package
+    guard let apps, let entry = library.entries.first(where: { $0.id == package.key }) else { return package }
+    do {
+      return apps.launch(try await apps.add(entry)) ? nil : package
+    } catch {
+      library.error = "“\(entry.title)” is installed, but couldn’t be added to Applications. \(error.localizedDescription)"
+      return package
+    }
   }
 }
 
-/// Asks before installing a noodlet from GitHub: what it is, where it comes from and what it may use.
+/// Asks before installing a noodlet from GitHub: what it is, where it comes from and what it may use. One the library has
+/// already it only offers to open.
 struct NoodletInstallSheet: View {
   @ObservedObject var installer: NoodletInstaller
+  @ObservedObject var library: AppletLibrary
+  @ObservedObject var github = GitHubAccount.shared
   let source: GitHubNoodlet
   let open: (NoodletPackage) -> Void
   @State private var installing = false
@@ -247,6 +286,21 @@ struct NoodletInstallSheet: View {
     if case .ready(let download) = installer.state { return download }
     return nil
   }
+  private var installed: LibraryEntry? {
+    if case .installed(let entry) = installer.state { return entry }
+    return nil
+  }
+  private var package: NoodletPackage? { download?.package ?? installed?.package }
+  /// The one Applet took or published it with, else the noodlet's own.
+  private var picture: NSImage? {
+    if let installed { return NSImage(contentsOf: library.thumbnail(of: installed)) }
+    return download.flatMap { download in
+      download.picture.flatMap(NSImage.init(data:))
+        ?? (try? NoodletPath.child("preview.png", in: download.package.url)).flatMap(NSImage.init(contentsOf:))
+    }
+  }
+  /// Published from the account connected here.
+  private var isOwn: Bool { github.login.map { $0.caseInsensitiveCompare(source.owner) == .orderedSame } ?? false }
   private var problem: String? {
     if case .failed(let message) = installer.state { return message }
     return failure
@@ -263,68 +317,89 @@ struct NoodletInstallSheet: View {
   }
 
   var body: some View {
-    let manifest = download?.package.manifest
+    let title = package?.manifest.title ?? source.repository
     VStack(spacing: 0) {
       ZStack {
         LinearGradient(colors: [Color(red: 0.2, green: 0.3, blue: 0.28), Color(red: 0.53, green: 0.61, blue: 0.39)],
                        startPoint: .topLeading, endPoint: .bottomTrailing)
-        if let package = download?.package,
-           let picture = (try? NoodletPath.child("preview.png", in: package.url)).flatMap(NSImage.init(contentsOf:)) {
+        if let picture {
           Color.clear.overlay { Image(nsImage: picture).resizable().aspectRatio(contentMode: .fill) }
-        } else if let package = download?.package {
+        } else if let package {
           NoodletIcon(package.manifest, package: package.url, size: 88).shadow(color: .black.opacity(0.25), radius: 8, y: 3)
         }
       }.frame(height: 220).clipped()
       VStack(alignment: .leading, spacing: 16) {
         HStack(spacing: 12) {
           Group {
-            if let package = download?.package {
+            if let package {
               NoodletIcon(package.manifest, package: package.url, size: 46)
             } else {
               RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.quaternary)
             }
           }.frame(width: 46, height: 46)
           VStack(alignment: .leading, spacing: 2) {
-            Text("Install “\(manifest?.title ?? source.repository)”?").font(.headline).lineLimit(1).truncationMode(.middle)
-            Text(manifest?.summary ?? " ").foregroundStyle(.secondary).lineLimit(1)
+            Text(installed == nil ? "Install “\(title)”?" : "You already have “\(title)”").font(.headline).lineLimit(1).truncationMode(.middle)
+            Text(package?.manifest.summary ?? " ").foregroundStyle(.secondary).lineLimit(1)
           }
         }
-        VStack(spacing: 0) {
-          row("From") {
-            Link(destination: source.page(at: download?.commit)) {
-              Text("github.com/\(source.owner)/\(source.repository)").lineLimit(1).truncationMode(.tail)
-            }.help(source.page(at: download?.commit).absoluteString)
+        if let installed {
+          HStack {
+            if isOwn { Text("You published this \(AppletFormat.noun).").font(.callout).foregroundStyle(.secondary) }
+            Spacer()
+            Button("Cancel") { installer.cancel() }.keyboardShortcut(.cancelAction)
+            // Not the default button: a link that opens this must not be one Return away from running it.
+            Button("Open") {
+              installer.cancel()
+              open(installed.package)
+            }.buttonStyle(.borderedProminent)
           }
-          row("Version") { Text(version) }
-          row("Can use") { Text(download == nil ? "" : "Internet") }
-          row("Will ask for", last: true) { Text(asks).lineLimit(1) }
-        }.background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
-        Group {
-          if let problem {
-            Text(problem).foregroundStyle(.red)
-          } else if case .loading(let done) = installer.state {
-            ProgressView(value: done)
-          } else {
-            Text("Noodle hasn’t checked this \(AppletFormat.noun). Install it only if you trust who made it.").foregroundStyle(.secondary)
-          }
-        }.font(.callout).frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
-        HStack {
-          Spacer()
-          Button("Cancel") { installer.cancel() }.keyboardShortcut(.cancelAction).disabled(installing)
-          // Not the default button: a link that opens this must not be one Return away from installing.
-          Button("Install") {
-            installing = true
-            Task {
-              defer { installing = false }
-              do { if let package = try await installer.install() { open(package) } } catch { failure = error.localizedDescription }
-            }
-          }.buttonStyle(.borderedProminent).disabled(download == nil || installing)
+        } else {
+          offer
         }
       }.padding(20)
     }
     .frame(width: 440)
     .noodleSheetSizing()
     .interactiveDismissDisabled(installing)
+  }
+
+  /// Where it comes from, what it may use, and Install.
+  @ViewBuilder private var offer: some View {
+    VStack(spacing: 0) {
+      row("From") {
+        Link(destination: source.page(at: download?.commit)) {
+          Text("github.com/\(source.owner)/\(source.repository)").lineLimit(1).truncationMode(.tail)
+        }.help(source.page(at: download?.commit).absoluteString)
+      }
+      row("Version") { Text(version) }
+      row("Can use") { Text(download == nil ? "" : "Internet") }
+      row("Will ask for", last: true) { Text(asks).lineLimit(1) }
+    }.background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
+    Group {
+      if let problem {
+        Text(problem).foregroundStyle(.red)
+      } else if case .loading(let done) = installer.state {
+        ProgressView(value: done)
+      } else if isOwn {
+        Text("You published this \(AppletFormat.noun).").foregroundStyle(.secondary)
+      } else {
+        Text("Noodle hasn’t checked this \(AppletFormat.noun). Install it only if you trust who made it.").foregroundStyle(.secondary)
+      }
+    }.font(.callout).frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+    HStack {
+      Toggle("Add to Applications", isOn: $installer.addsApp).toggleStyle(.switch).controlSize(.small).disabled(download == nil || installing)
+        .help("Gives it an app of its own, with its own icon and place in the Dock")
+      Spacer()
+      Button("Cancel") { installer.cancel() }.keyboardShortcut(.cancelAction).disabled(installing)
+      // Not the default button: a link that opens this must not be one Return away from installing.
+      Button("Install") {
+        installing = true
+        Task {
+          defer { installing = false }
+          do { if let package = try await installer.install() { open(package) } } catch { failure = error.localizedDescription }
+        }
+      }.buttonStyle(.borderedProminent).disabled(download == nil || installing)
+    }
   }
 
   private func row(_ title: String, last: Bool = false, @ViewBuilder value: () -> some View) -> some View {

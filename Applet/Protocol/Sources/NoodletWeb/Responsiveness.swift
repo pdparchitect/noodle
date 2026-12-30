@@ -36,6 +36,21 @@ public struct NoodletResponsiveness: Sendable {
     }
 }
 
+/// Whether a page keeps freezing. One long pause is fine, as a big game makes while it loads; freezing over
+/// and over holds up everything else on the computer.
+public struct NoodletFreezes: Sendable {
+    public static let limit = 5, window = Duration.seconds(30)
+    private var seen: [ContinuousClock.Instant] = []
+
+    public init() {}
+
+    /// Counts a freeze, saying whether that is too many of them within `window`.
+    public mutating func again(at now: ContinuousClock.Instant) -> Bool {
+        seen = seen.filter { now - $0 < Self.window } + [now]
+        return seen.count >= Self.limit
+    }
+}
+
 extension Duration {
     /// As the logs give it, such as "2.4 s".
     public var spoken: String {

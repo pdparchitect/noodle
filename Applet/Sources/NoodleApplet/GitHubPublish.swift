@@ -28,9 +28,22 @@ struct PublishedFile: Sendable {
     keyLine = Self.keyLine(in: data)
   }
 
-  /// Every file of `package`, each read alone. Hidden files are not part of it, as in any package.
+  /// The files of `package` that would go: all but the hidden ones, which are not part of any package, and those it
+  /// ignores. Its manifest and entry always go, as it can't run without them.
+  static func names(in package: NoodletPackage) throws -> [String] {
+    let names = try package.names(), ignored = try IgnoredFiles(names, in: package)
+    let needed = [AppletFormat.manifestName(in: package.url), package.manifest.entry]
+    return names.filter { needed.contains($0) || !ignored.contains($0) }
+  }
+
+  /// The files of `package` it ignores, all but its README and picture, which its page on GitHub may show.
+  static func ignored(in package: NoodletPackage) throws -> Set<String> {
+    Set(try package.names()).subtracting(try names(in: package)).subtracting([NoodletReadme.name, "preview.png"])
+  }
+
+  /// Every file of `package` that would go, each read alone.
   static func all(in package: NoodletPackage) throws -> [PublishedFile] {
-    let names = try package.names()
+    let names = try names(in: package)
     guard names.count <= GitHubNoodlet.maximumFiles else {
       throw AppletError("This \(AppletFormat.noun) has more than \(GitHubNoodlet.maximumFiles) files, the most that can be installed.")
     }
@@ -77,6 +90,69 @@ struct PublishedFile: Sendable {
   }
 }
 
+/// What a noodlet's `.gitignore` files and its manifest's `ignore` leave out, matched as Git does on a Mac. A file's
+/// last matching pattern decides, a folder's own list after those above it, and the manifest's after them all.
+private struct IgnoredFiles {
+  private struct Rule { let folder: [String], pattern: [String], onlyFolders: Bool, keeps: Bool }
+  private var rules: [Rule] = []
+
+  init(_ names: [String], in package: NoodletPackage) throws {
+    var folders: Set<String> = [""]
+    for name in names {
+      var folder = name
+      while let slash = folder.lastIndex(of: "/") {
+        folder = String(folder[..<slash])
+        folders.insert(folder + "/")
+      }
+    }
+    for folder in folders.sorted() {
+      let list = try NoodletPath.child(folder + ".gitignore", in: package.url)
+      guard FileManager.default.fileExists(atPath: list.path) else { continue }
+      // One that can't be read stops everything: what it names must not go.
+      add(String(decoding: try Data(contentsOf: list), as: UTF8.self).split(whereSeparator: \.isNewline).map(String.init), in: folder)
+    }
+    add(package.manifest.ignore ?? [], in: "")
+  }
+
+  private mutating func add(_ lines: [String], in folder: String) {
+    // An accent may be written with its letter or apart from it.
+    for var line in lines.map(\.precomposedStringWithCanonicalMapping) where !line.hasPrefix("#") {
+      while line.hasSuffix(" "), !line.hasSuffix("\\ ") { line.removeLast() }
+      let keeps = line.hasPrefix("!")
+      if keeps { line.removeFirst() }
+      let onlyFolders = line.hasSuffix("/")
+      if onlyFolders { line.removeLast() }
+      guard !line.isEmpty else { continue }
+      // One without a slash matches at any depth.
+      let pattern = (line.contains("/") ? [] : ["**"]) + line.split(separator: "/").map(String.init)
+      rules.append(Rule(folder: folder.precomposedStringWithCanonicalMapping.split(separator: "/").map(String.init), pattern: pattern, onlyFolders: onlyFolders, keeps: keeps))
+    }
+  }
+
+  /// Whether it, or a folder it is in, is ignored. Nothing in an ignored folder can be kept.
+  func contains(_ name: String) -> Bool {
+    let path = name.precomposedStringWithCanonicalMapping.split(separator: "/").map(String.init)
+    return path.indices.contains { end in
+      let rule = rules.last { rule in
+        (!rule.onlyFolders || end < path.count - 1) && end >= rule.folder.count && path.starts(with: rule.folder)
+          && Self.matches(rule.pattern[...], path[rule.folder.count...end])
+      }
+      return rule.map { !$0.keeps } ?? false
+    }
+  }
+
+  private static func matches(_ pattern: ArraySlice<String>, _ path: ArraySlice<String>) -> Bool {
+    guard let first = pattern.first else { return path.isEmpty }
+    guard first == "**" else {
+      guard let name = path.first else { return false }
+      return fnmatch(first, name, FNM_CASEFOLD) == 0 && matches(pattern.dropFirst(), path.dropFirst())
+    }
+    let rest = pattern.dropFirst()
+    // At the end it is everything inside, not the folder itself.
+    return rest.isEmpty ? !path.isEmpty : (0...path.count).contains { matches(rest, path.dropFirst($0)) }
+  }
+}
+
 /// Publishes a noodlet to a GitHub repo of the person's, once they have seen every file that goes. Each time is one
 /// commit on top of what the repo has, so nothing there is lost.
 @MainActor final class NoodletPublisher: ObservableObject {
@@ -97,21 +173,33 @@ struct PublishedFile: Sendable {
     let head: String?
     let files: [PublishedFile]
     let changes: [Change]
+    /// The noodlet's own files that don't go, as it ignores them.
+    var ignored: Set<String> = []
     /// The repo has moved on since this copy last matched it.
     let movedOn: Bool
     /// Someone else's it was installed from.
     let original: GitHubNoodlet?
     /// Its window as the library shows it, for a noodlet without a picture of its own, when the repo hasn't got it yet.
     let picture: Data?
+    /// The blob of a picture Applet put among the noodlet's own files, which goes where its others are.
+    let misplaced: String?
+    /// Its short video, when the repo hasn't got it yet.
+    let clip: Data?
     /// The page the repo shows; nil when it is all the person's own.
     let readme: NoodletReadme?
   }
-  enum State { case checking, ready(Review), publishing(Double), published(GitHubNoodlet), failed(String) }
-  private struct Head { let branch: String, commit: String, tree: String, files: [String: String] }
+  enum State { case checking, ready(Review), publishing(Double), published(GitHubNoodlet), failed(String), refused }
+  private struct Head { let branch: String, commit: String, tree: String, files: [String: String], hidden: [String: String] }
+  /// Where the install page looks for the video. Hidden, so no one installs it.
+  private static let clipName = ".github/preview.mp4"
+  /// Where Applet puts its picture, beside that. A noodlet's own `preview.png` is one of its files.
+  static let pictureName = ".github/preview.png"
 
   /// What is being published; nil when nothing is.
   @Published private(set) var entry: LibraryEntry?
   @Published private(set) var state = State.checking
+  /// Whether publishing can still stop with nothing of the noodlet on GitHub changed.
+  @Published private(set) var canCancel = true
   /// Why the last try failed, with the review still there to change.
   @Published private(set) var problem: String?
   /// The published noodlets whose files have changed since, by their library keys.
@@ -136,12 +224,35 @@ struct PublishedFile: Sendable {
   /// Nil for a Hub's noodlets, which belong to the people who use it.
   func items(for entry: LibraryEntry) -> NoodletPublishItems? {
     guard !library.hub.contains(entry.id) else { return nil }
+    let isPrivate = entry.package.manifest.isPrivate == true
+    let setPrivate = { try self.setPrivate(!isPrivate, entry) }
     guard let target = own(entry.package) else {
-      return NoodletPublishItems(title: "Publish to GitHub…", publish: { self.ask(entry) })
+      return NoodletPublishItems(title: "Publish to GitHub…", publish: { self.ask(entry) }, isPrivate: isPrivate, togglePrivate: setPrivate)
     }
-    return NoodletPublishItems(title: "Publish Changes…", publish: { self.ask(entry) }, installPage: target.installPage,
-                               share: isPublished(entry.package) ? { self.share(entry, at: target.installPage) } : nil, page: target.page())
+    // A private one that was published before keeps only its page, where the person can delete it.
+    return NoodletPublishItems(title: "Publish Changes…", publish: { self.ask(entry) }, isPrivate: isPrivate, togglePrivate: setPrivate,
+                               installPage: isPrivate ? nil : target.installPage,
+                               share: isPublished(entry.package) && !isPrivate ? { self.share(entry, at: target.installPage) } : nil, page: target.page())
   }
+
+  /// Marks it in its manifest, as its bot does.
+  private func setPrivate(_ isPrivate: Bool, _ entry: LibraryEntry) throws {
+    let file = entry.package.url.appendingPathComponent(AppletFormat.manifestName(in: entry.package.url))
+    guard var manifest = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any] else {
+      throw AppletError("\(file.lastPathComponent) can’t be read.")
+    }
+    manifest["private"] = isPrivate ? true : nil
+    try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]).write(to: file, options: .atomic)
+    library.scan()
+    Task { await findChanges() }
+  }
+
+  /// As its manifest is now: its bot may have marked it since the library looked.
+  private static func isPrivate(_ package: NoodletPackage) -> Bool {
+    ((try? NoodletPackage(url: package.url)) ?? package).manifest.isPrivate == true
+  }
+  /// Whether an earlier version of it is on GitHub.
+  func wasPublished(_ entry: LibraryEntry) -> Bool { isPublished(entry.package) }
 
   /// Drafts a post about one that is published already.
   private func share(_ entry: LibraryEntry, at link: URL) {
@@ -152,18 +263,19 @@ struct PublishedFile: Sendable {
   /// Looks for the published noodlets, and which have changes to publish. It asks GitHub nothing, and reads only what was touched
   /// since it last looked.
   func findChanges() async {
+    await github.reading?.value
     var found: [String: (files: [String], changed: Bool)] = [:]
     for entry in library.entries where own(entry.package) != nil && !library.hub.contains(entry.id) {
       let url = entry.package.url, known = looked[entry.id]
       found[entry.id] = await Task.detached {
-        guard let package = try? NoodletPackage(url: url), let names = try? package.names() else { return known }
+        guard let package = try? NoodletPackage(url: url), let names = try? PublishedFile.names(in: package) else { return known }
         let files = names.map { name in
           let values = try? url.appendingPathComponent(name).resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
           return "\(name) \(values?.fileSize ?? 0) \(values?.contentModificationDate?.timeIntervalSince1970 ?? 0)"
         }
         if let known, known.files == files { return known }
         guard let content = package.manifest.source?.content, let now = try? PublishedFile.all(in: package) else { return (files, false) }
-        return (files, package.manifest.source?.page != NoodletReadme.format || PublishedFile.digest(now) != content)
+        return (files, package.manifest.isPrivate != true && (package.manifest.source?.page != NoodletReadme.format || PublishedFile.digest(now) != content))
       }.value
     }
     looked = found
@@ -175,6 +287,18 @@ struct PublishedFile: Sendable {
 
   func ask(_ entry: LibraryEntry) {
     close()
+    if Self.isPrivate(entry.package) {
+      self.entry = entry
+      state = .refused
+      return
+    }
+    if let reading = github.reading {
+      work = Task {
+        await reading.value
+        if !Task.isCancelled { ask(entry) }
+      }
+      return
+    }
     self.entry = entry
     if github.login == nil { github.connect() } else { check() }
   }
@@ -187,11 +311,17 @@ struct PublishedFile: Sendable {
     if github.login == nil { github.cancel() }
   }
 
+  /// Stops publishing, leaving what is on GitHub as it was.
+  func cancel() {
+    if canCancel { close() }
+  }
+
   /// Compares the noodlet with what GitHub has, sending nothing.
   func check() {
     guard let entry else { return }
     work?.cancel()
     problem = nil
+    guard !Self.isPrivate(entry.package) else { state = .refused; return }
     state = .checking
     work = Task {
       do {
@@ -201,29 +331,36 @@ struct PublishedFile: Sendable {
     }
   }
 
+  func clip(of entry: LibraryEntry) -> URL { library.clip(of: entry.id) }
+  func thumbnail(of entry: LibraryEntry) -> URL { library.thumbnail(of: entry) }
+  func copyPreview(_ file: URL, of entry: LibraryEntry) { library.copyPreview(file, of: entry) }
+
   /// `name` is for a new repo, and `note` says what is new in one that is there. `post` drafts a post on X once it is published.
-  func publish(name: String, note: String, picture: Bool, post: Bool) {
+  func publish(name: String, note: String, picture: Bool, clip: Bool, post: Bool) {
     guard let entry, case .ready(let review) = state else { return }
     problem = nil
     state = .publishing(0)
+    canCancel = true
     work = Task {
+      defer { if !Task.isCancelled { canCancel = true } }
       do {
-        let target = try await publish(entry.package, review, name: name, note: note, picture: picture)
+        let target = try await publish(entry.package, review, name: name, note: note, picture: picture, clip: clip)
         guard !Task.isCancelled else { return }
         state = .published(target)
         if post {
           let manifest = entry.package.manifest
           // When only its page on GitHub changed there is no new version to speak of.
-          let onlyPage = note.isEmpty && review.changes.allSatisfy { $0.file == NoodletReadme.name }
+          let onlyPage = note.isEmpty && review.changes.allSatisfy { [NoodletReadme.name, Self.clipName, Self.pictureName, "preview.png"].contains($0.file) }
           let isNew = review.isNew ? true : onlyPage ? nil : false
           open(NoodletPost(title: manifest.title, about: isNew == false ? note : manifest.summary ?? "", isNew: isNew,
                            original: review.original?.name, link: target.installPage).page)
         }
       } catch {
-        guard !Task.isCancelled else { return }
-        problem = error.localizedDescription
+        if !Task.isCancelled { problem = error.localizedDescription }
         library.scan()
         await findChanges()
+        guard !Task.isCancelled else { return }
+        guard !Self.isPrivate(entry.package) else { problem = nil; state = .refused; return }
         // A repo may have been made before it failed; the next try goes on with that one.
         if let made = try? await self.review(entry), !Task.isCancelled { state = .ready(made) } else if !Task.isCancelled { state = .ready(review) }
       }
@@ -241,33 +378,50 @@ struct PublishedFile: Sendable {
   private func review(_ entry: LibraryEntry) async throws -> Review {
     // Read again: its bot may have changed it since the library looked.
     let package = try NoodletPackage(url: entry.package.url)
-    let files = try await Task.detached { try PublishedFile.all(in: package) }.value
+    let (files, ignored) = try await Task.detached { (try PublishedFile.all(in: package), try PublishedFile.ignored(in: package)) }.value
+    if let missing = package.manifest.assets?.first(where: { asset in !files.contains { $0.name == asset } }) {
+      throw AppletError("\(missing) is listed under assets in noodlet.json, but isn’t one of the files that would be published. Ask your bot to correct the list.")
+    }
     let ownPicture = files.contains { $0.name == "preview.png" }, picture = try? Data(contentsOf: library.thumbnail(of: entry))
     let words = files.contains { $0.name == NoodletReadme.name } ? String(decoding: try PublishedFile.content(of: NoodletReadme.name, in: package), as: UTF8.self) : nil
     // Its own picture is one of its files, whatever the library shows.
     let shown = ownPicture ? try PublishedFile.content(of: "preview.png", in: package) : picture
+    let film = try? Data(contentsOf: library.clip(of: package.key))
     let started = package.manifest.source?.startedAs.flatMap(GitHubNoodlet.init(name:))
     guard let target = own(package), let source = package.manifest.source, let head = try await head(of: target) else {
       let original = own(package) == nil ? package.manifest.source.flatMap(GitHubNoodlet.init) : started
       let readme = NoodletReadme(package, own: words, there: nil, picture: shown, original: original)
       let place = GitHubNoodlet(owner: github.login ?? "", repository: Self.suggestedName(package.manifest.title), folder: nil)
-      return Review(target: nil, isNew: true, head: nil, files: files, changes: Self.changes(Self.going(files, readme, to: place, picture: true), [:]),
-                    movedOn: false, original: original, picture: ownPicture ? nil : picture, readme: readme)
+      return Review(target: nil, isNew: true, head: nil, files: files, changes: Self.changes(Self.going(files, readme, to: place, picture: true), [:]) + Self.change(film, there: nil),
+                    movedOn: false, original: original, picture: ownPicture ? nil : picture, misplaced: nil, clip: film, readme: readme)
     }
     let isNew = Self.isNew(head.files), original = isNew ? started : nil
     let there = isNew ? nil : try await text(head.files[NoodletReadme.name], of: target)
-    let readme = NoodletReadme(package, own: words, there: there, picture: shown, original: original)
+    var misplaced: String?, moved: [Change] = []
+    if !ownPicture, let there, let sha = head.files["preview.png"], let data = try await blob(sha, of: target), NoodletReadme.shows(data, in: there) {
+      misplaced = sha
+      moved = [Change(file: "preview.png", kind: .removed, size: 0, keyLine: nil), Change(file: Self.pictureName, kind: .added, size: data.count, keyLine: nil)]
+    }
+    let kept = misplaced != nil || head.hidden[Self.pictureName] != nil ? Self.pictureName : head.files["preview.png"] != nil ? "preview.png" : nil
+    let readme = NoodletReadme(package, own: words, there: there, picture: shown, kept: kept, original: original)
     // Without Applet's marks the page there is the person's, unless the noodlet has a whole one of its own.
     let theirs = readme == nil && there != nil && words?.contains("https://get.usenoodle.app/") != true
-    let changes = Self.changes(Self.going(files, readme, to: target, picture: true, without: theirs), head.files), digest = PublishedFile.digest(files)
+    let changes = Self.changes(Self.going(files, readme, to: target, picture: true, without: theirs), head.files, ignored: ignored), digest = PublishedFile.digest(files)
     if changes.isEmpty, head.commit != source.commit || digest != source.content || source.page != NoodletReadme.format {
       // It matches after all, as when the same change was made on another Mac.
       try target.record(head.commit, content: digest, in: package.url)
       await findChanges()
     }
-    return Review(target: target, isNew: isNew, head: head.commit, files: files, changes: changes,
+    let filmed = Self.change(film, there: head.hidden[Self.clipName])
+    return Review(target: target, isNew: isNew, head: head.commit, files: files, changes: changes + moved + filmed, ignored: ignored,
                   movedOn: head.commit != source.commit, original: original,
-                  picture: !ownPicture && (readme?.hasNewPicture ?? isNew) ? picture : nil, readme: readme)
+                  picture: !ownPicture && (readme?.hasNewPicture ?? isNew) ? picture : nil, misplaced: misplaced, clip: filmed.isEmpty ? nil : film, readme: readme)
+  }
+
+  /// Its video as one of the changes, when it has one the repo hasn't.
+  private static func change(_ clip: Data?, there: String?) -> [Change] {
+    guard let clip, PublishedFile(name: clipName, data: clip).sha != there else { return [] }
+    return [Change(file: clipName, kind: there == nil ? .added : .changed, size: clip.count, keyLine: nil)]
   }
 
   /// A noodlet's files with its README as the repo will show it, or `without` one when the repo's is the person's.
@@ -279,21 +433,24 @@ struct PublishedFile: Sendable {
 
   /// A text file as the repo has it.
   private func text(_ sha: String?, of target: GitHubNoodlet) async throws -> String? {
+    try await blob(sha, of: target).map { String(decoding: $0, as: UTF8.self) }
+  }
+  private func blob(_ sha: String?, of target: GitHubNoodlet) async throws -> Data? {
     guard let sha else { return nil }
     let (blob, status) = try await github.call("GET", "/repos/\(target.owner)/\(target.repository)/git/blobs/" + sha)
     try Self.accept(status)
     guard let data = (blob["content"] as? String).flatMap({ Data(base64Encoded: $0, options: .ignoreUnknownCharacters) }) else { throw Self.unclear }
-    return String(decoding: data, as: UTF8.self)
+    return data
   }
 
   /// A repo Applet has made but not yet filled holds only the README GitHub starts it with.
   private static func isNew(_ there: [String: String]) -> Bool { Set(there.keys) == ["README.md"] }
 
-  private static func changes(_ files: [PublishedFile], _ there: [String: String]) -> [Change] {
+  private static func changes(_ files: [PublishedFile], _ there: [String: String], ignored: Set<String> = []) -> [Change] {
     let names = Set(files.map(\.name))
-    // What people keep beside a noodlet's own files stays, as does the picture Applet put there.
+    // What people keep beside a noodlet's own files stays, a picture for its page among it, but not one it now ignores.
     let kept = ["readme", "license", "licence", "copying", "notice", "changelog", "contributing", "preview.png"]
-    let removed = there.keys.filter { name in !names.contains(name) && !kept.contains { name.lowercased().hasPrefix($0) } }
+    let removed = there.keys.filter { name in !names.contains(name) && (ignored.contains(name) || !kept.contains { name.lowercased().hasPrefix($0) }) }
     return files.filter { there[$0.name] != $0.sha }
       .map { Change(file: $0.name, kind: there[$0.name] == nil ? .added : .changed, size: $0.size, keyLine: $0.keyLine) }
       + removed.sorted().map { Change(file: $0, kind: .removed, size: 0, keyLine: nil) }
@@ -318,16 +475,18 @@ struct PublishedFile: Sendable {
       throw AppletError("\(target.name) is too large for Applet to compare with.")
     }
     let prefix = target.folder.map { $0 + "/" } ?? ""
-    var files: [String: String] = [:]
+    var files: [String: String] = [:], hidden: [String: String] = [:]
     for item in items where item["type"] as? String == "blob" {
       guard let path = item["path"] as? String, path.hasPrefix(prefix) else { continue }
       let name = String(path.dropFirst(prefix.count))
-      if !name.split(separator: "/").contains(where: { $0.hasPrefix(".") }) { files[name] = item["sha"] as? String }
+      let isHidden = name.split(separator: "/").contains { $0.hasPrefix(".") }
+      if isHidden { hidden[name] = item["sha"] as? String } else { files[name] = item["sha"] as? String }
     }
-    return Head(branch: place, commit: commit, tree: tree, files: files)
+    return Head(branch: place, commit: commit, tree: tree, files: files, hidden: hidden)
   }
 
-  private func publish(_ package: NoodletPackage, _ review: Review, name: String, note: String, picture: Bool) async throws -> GitHubNoodlet {
+  private func publish(_ package: NoodletPackage, _ review: Review, name: String, note: String, picture: Bool, clip: Bool) async throws -> GitHubNoodlet {
+    try Self.refusePrivate(package)
     let title = package.manifest.title
     let target: GitHubNoodlet, head: Head
     var files = review.files
@@ -335,6 +494,8 @@ struct PublishedFile: Sendable {
       guard let now = try await self.head(of: known), now.commit == review.head else { throw Self.movedOn }
       (target, head) = (known, now)
     } else {
+      // Stopped before it is noted, the repo would stand in the way of the next try.
+      canCancel = false
       target = try await create(name, for: package.manifest)
       var made: Head?
       // GitHub takes a moment to fill a new repo.
@@ -345,6 +506,7 @@ struct PublishedFile: Sendable {
       guard let made else { throw Self.unclear }
       // From here on a failed try goes on with this repo instead of making another.
       try target.record(made.commit, content: "", original: review.original, in: package.url)
+      canCancel = true
       head = made
     }
     // A README it came with installs this copy, not the one it was made from.
@@ -365,7 +527,7 @@ struct PublishedFile: Sendable {
       items.append(["path": prefix + name, "mode": "100644", "type": "blob", "sha": sha])
     }
     let theirs = review.readme == nil && !review.changes.contains { $0.file == NoodletReadme.name }
-    let changes = Self.changes(Self.going(files, review.readme, to: target, picture: picture, without: theirs), head.files), reviewed = Dictionary(uniqueKeysWithValues: files.map { ($0.name, $0.sha) })
+    let changes = Self.changes(Self.going(files, review.readme, to: target, picture: picture, without: theirs), head.files, ignored: review.ignored), reviewed = Dictionary(uniqueKeysWithValues: files.map { ($0.name, $0.sha) })
     for (index, change) in changes.enumerated() {
       try Task.checkCancellation()
       if change.kind == .removed {
@@ -374,7 +536,12 @@ struct PublishedFile: Sendable {
         guard try reviewed[change.file] == nil || PublishedFile(name: change.file, data: PublishedFile.content(of: change.file, in: package)).sha == reviewed[change.file] else {
           throw AppletError("\(change.file) changed while you were looking. Check the files again, then publish.")
         }
-        try await add(change.file, Data(readme.text(for: target, picture: picture).utf8))
+        let page = readme.text(for: target, picture: picture)
+        try await add(change.file, Data(page.utf8))
+        // Drawn around the picture before the page showed the picture itself.
+        if head.hidden[NoodletReadme.bannerName] != nil, !page.contains(NoodletReadme.bannerName) {
+          items.append(["path": prefix + NoodletReadme.bannerName, "mode": "100644", "type": "blob", "sha": NSNull()])
+        }
         for file in readme.pictures(picture: picture) { try await add(file.name, file.data) }
       } else {
         let data = try PublishedFile.content(of: change.file, in: package)
@@ -384,9 +551,16 @@ struct PublishedFile: Sendable {
         }
         try await add(change.file, data)
       }
+      try Task.checkCancellation()
       state = .publishing(Double(index + 1) / Double(changes.count + 1))
     }
-    if picture, let image = review.picture { try await add("preview.png", image) }
+    if review.misplaced != nil { items.append(["path": prefix + "preview.png", "mode": "100644", "type": "blob", "sha": NSNull()]) }
+    if picture, let image = review.picture {
+      try await add(Self.pictureName, image)
+    } else if let sha = review.misplaced {
+      items.append(["path": prefix + Self.pictureName, "mode": "100644", "type": "blob", "sha": sha])
+    }
+    if clip, let film = review.clip { try await add(Self.clipName, film) }
     guard !items.isEmpty else { return target }
     let (tree, made) = try await github.call("POST", repo + "/git/trees", ["base_tree": head.tree, "tree": items])
     try Self.accept(made)
@@ -397,6 +571,10 @@ struct PublishedFile: Sendable {
     try Self.accept(committed)
     guard let sha = commit["sha"] as? String else { throw Self.unclear }
     try Task.checkCancellation()
+    // Until here nothing of it shows on GitHub.
+    try Self.refusePrivate(package)
+    // Stopped from here on, no one would know whether GitHub took it.
+    canCancel = false
     // Never forced: GitHub refuses it when the branch has moved since.
     let (_, moved) = try await github.call("PATCH", repo + "/git/refs/heads/" + head.branch, ["sha": sha, "force": false])
     guard moved != 422 else { throw Self.movedOn }
@@ -405,6 +583,10 @@ struct PublishedFile: Sendable {
     library.scan()
     await findChanges()
     return target
+  }
+
+  private static func refusePrivate(_ package: NoodletPackage) throws {
+    if isPrivate(package) { throw AppletError("It’s marked as private.") }
   }
 
   private func create(_ name: String, for manifest: NoodletManifest) async throws -> GitHubNoodlet {
@@ -487,12 +669,26 @@ struct NoodletPublishSheet: View {
   @State private var name = ""
   @State private var note = ""
   @State private var picture = true
+  @State private var clip = true
   @AppStorage(NoodletPost.key) private var suggestsPost = true
   @State private var post = true
   @State private var filesHeight: CGFloat = 34
+  @State private var copied = false
 
   var body: some View {
-    if github.login == nil {
+    if case .refused = publisher.state {
+      VStack(alignment: .leading, spacing: 16) {
+        heading("“\(entry.title)” Can’t Be Published", "It’s marked as private."
+                + (publisher.wasPublished(entry) ? " What you published before is still on GitHub." : ""))
+        HStack {
+          Spacer()
+          Button("OK") { publisher.close() }.keyboardShortcut(.defaultAction)
+        }
+      }
+      .padding(20)
+      .frame(width: 440)
+      .noodleSheetSizing()
+    } else if github.login == nil {
       GitHubConnectSheet(github: github)
         .onChange(of: github.step) { if github.step == nil && github.login == nil { publisher.close() } }
         .onDisappear { if github.login != nil { publisher.check() } }
@@ -520,9 +716,13 @@ struct NoodletPublishSheet: View {
       buttons { Button("Try Again") { publisher.check() }.keyboardShortcut(.defaultAction) }
     case .publishing(let done):
       heading("Publishing “\(entry.title)”", "Sending it to GitHub…")
-      ProgressView(value: done)
+      HStack(spacing: 12) {
+        ProgressView(value: done)
+        Button("Cancel") { publisher.cancel() }.buttonStyle(.accentLink).keyboardShortcut(.cancelAction).disabled(!publisher.canCancel)
+      }
     case .published(let target):
       heading("“\(entry.title)” Is Published", target.page().absoluteString.replacingOccurrences(of: "https://", with: ""))
+      preview
       HStack {
         Button("Show on GitHub") { NSWorkspace.shared.open(target.page()) }
         Spacer()
@@ -534,6 +734,55 @@ struct NoodletPublishSheet: View {
       }
     case .ready(let review):
       ready(review)
+    case .refused:
+      EmptyView()
+    }
+  }
+
+  /// Its video, or its picture when it has none, to copy into a post about it.
+  @ViewBuilder private var preview: some View {
+    let picture = publisher.thumbnail(of: entry), clip = publisher.clip(of: entry)
+    let image = NSImage(contentsOf: picture), hasClip = FileManager.default.fileExists(atPath: clip.path)
+    if image != nil || hasClip {
+      // The shape of its window, unless that is very tall or wide.
+      let shape = image.map { min(max($0.size.width / max($0.size.height, 1), 1.25), 2) } ?? 1.6
+      Color.clear.aspectRatio(shape, contentMode: .fit)
+        .overlay {
+          if let image { Image(nsImage: image).resizable().aspectRatio(contentMode: .fill) }
+          if hasClip { ClipView(url: clip) }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.12)))
+        .overlay(alignment: .bottomTrailing) {
+          HStack(spacing: 0) {
+            Button { copy(hasClip ? clip : picture) } label: {
+              HStack(spacing: 5) {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc").frame(width: 14)
+                Text("Copy")
+              }.padding(.leading, 10).padding(.trailing, hasClip && image != nil ? 8 : 11).frame(height: 26).contentShape(Rectangle())
+            }.help(hasClip ? "Copy Video" : "Copy Image")
+            if hasClip, image != nil {
+              Rectangle().fill(.white.opacity(0.25)).frame(width: 1, height: 14)
+              Menu {
+                Button("Copy Video") { copy(clip) }
+                Button("Copy Image") { copy(picture) }
+              } label: {
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).frame(width: 26, height: 26).contentShape(Rectangle())
+              }.menuStyle(.button).menuIndicator(.hidden).fixedSize().accessibilityLabel("More to Copy")
+            }
+          }
+          .buttonStyle(.plain).font(.system(size: 12, weight: .medium)).foregroundStyle(.white)
+          .background(.black.opacity(0.55), in: Capsule())
+          .padding(10)
+        }
+    }
+  }
+  private func copy(_ file: URL) {
+    publisher.copyPreview(file, of: entry)
+    copied = true
+    Task {
+      try? await Task.sleep(for: .seconds(1.5))
+      copied = false
     }
   }
 
@@ -554,12 +803,19 @@ struct NoodletPublishSheet: View {
         .frame(height: 230)
         .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator))
-      if review.picture != nil { Toggle(review.target == nil ? "Include this picture of its window" : "Use this new picture of its window", isOn: $picture) }
+      if review.picture != nil { option(review.target == nil ? "Include this picture" : "Use this new picture", $picture) }
     } else if let data = review.picture, let image = NSImage(data: data) {
       HStack(spacing: 12) {
         Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).frame(width: 96, height: 60)
           .clipShape(RoundedRectangle(cornerRadius: 6)).opacity(picture ? 1 : 0.35)
-        Toggle("Include this picture of its window", isOn: $picture)
+        option("Include this picture", $picture)
+      }
+    }
+    if review.clip != nil {
+      HStack(spacing: 12) {
+        ClipView(url: publisher.clip(of: entry)).frame(width: 96, height: 60)
+          .clipShape(RoundedRectangle(cornerRadius: 6)).opacity(clip ? 1 : 0.35)
+        option(review.target == nil ? "Include this video" : "Use this new video", $clip)
       }
     }
     if review.changes.isEmpty {
@@ -590,11 +846,11 @@ struct NoodletPublishSheet: View {
     }
     if !keys.isEmpty { warning("Anyone could copy a password or key once it’s published.") }
     if let original = review.original { warning("This came from \(original.name). Check that its licence lets you share it.") }
-    if suggestsPost, !review.changes.isEmpty { Toggle("Draft a post on X", isOn: $post) }
+    if suggestsPost, !review.changes.isEmpty { option("Draft a post on X", $post) }
     if let problem = publisher.problem { Text(problem).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
     buttons {
       if !review.changes.isEmpty {
-        Button(keys.isEmpty && !review.movedOn ? "Publish" : "Publish Anyway") { publisher.publish(name: name, note: note, picture: picture, post: suggestsPost && post) }
+        Button(keys.isEmpty && !review.movedOn ? "Publish" : "Publish Anyway") { publisher.publish(name: name, note: note, picture: picture, clip: clip, post: suggestsPost && post) }
           .buttonStyle(.borderedProminent)
       }
     }
@@ -625,6 +881,11 @@ struct NoodletPublishSheet: View {
       Spacer(minLength: 0)
       value().foregroundStyle(.secondary)
     }.padding(.horizontal, 12).frame(height: 34)
+  }
+  /// Its label and switch line up with the rows' names and values.
+  private func option(_ title: String, _ isOn: Binding<Bool>) -> some View {
+    Toggle(isOn: isOn) { Text(title).frame(maxWidth: .infinity, alignment: .leading) }
+      .toggleStyle(.switch).controlSize(.small).padding(.horizontal, 12)
   }
   private func warning(_ text: String) -> some View {
     Label(text, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.callout).fixedSize(horizontal: false, vertical: true)

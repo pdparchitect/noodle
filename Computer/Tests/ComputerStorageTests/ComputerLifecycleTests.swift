@@ -610,7 +610,7 @@ final class ContainerEndTests: XCTestCase {
         }
         await store.start(session)
         do { _ = try await provider.handle(request, peer: peer); XCTFail("A computer still starting opened a shell") } catch {
-            XCTAssertEqual(error.localizedDescription, "Linux Container is still starting. Try again in a minute.")
+            XCTAssertEqual(error.localizedDescription, "Container is still starting. Try again in a minute.")
         }
         XCTAssertTrue(runtime.shells.isEmpty)
     }
@@ -628,7 +628,7 @@ final class ContainerEndTests: XCTestCase {
         XCTAssertEqual(provider.idleNotices(for: peer), [], "Not before its services are there")
         runtime.ready = true
         let installed = ComputerIdleNotice(computerID: session.id, agentID: nil,
-                                           note: "Stand-in finished installing Linux Container and is running. You can use it now.", assigned: true)
+                                           note: "Stand-in finished installing Container and is running. You can use it now.", assigned: true)
         XCTAssertEqual(provider.idleNotices(for: peer), [installed])
         XCTAssertEqual(provider.idleNotices(for: peer), [], "Told once")
         XCTAssertEqual(provider.idleNotices(for: "com.pdparchitect.noodle.integration.tools.computer"), [], "Noodle's tool extension is Noodle")
@@ -645,7 +645,7 @@ final class ContainerEndTests: XCTestCase {
         let (store, provider, session) = try make(runtime)
         await store.start(session)
         let failed = ComputerIdleNotice(computerID: session.id, agentID: nil,
-                                        note: "Stand-in could not finish installing Linux Container: Windows graphics stopped. Start this computer again.",
+                                        note: "Stand-in could not finish installing Container: Windows graphics stopped. Start this computer again.",
                                         assigned: true)
         XCTAssertEqual(provider.idleNotices(for: peer), [failed])
         await store.start(session)

@@ -76,6 +76,11 @@ by the pointer, or where you last left it, ready for typing. Capture and
 annotations work there as in any chat window, so you can share what is on screen
 without going back to Noodle. Change the shortcut in **Settings → Keybindings**.
 
+Start with @ to list only bots or # to list only groups. To send a message without
+opening the conversation, type the whole name and your message, such as
+**@James have a look**, and press Return: it goes to James and you stay in the app
+you are in.
+
 To ask about what you are working on, tap ⌘ twice instead. The same grid opens
 with the app's name beside the search field, and the conversation you pick opens
 with an annotation waiting in its message field: a picture of the window with
@@ -125,6 +130,11 @@ pick it from the **All Bots** menu in the toolbar, or open its profile and click
 History is kept across restarts and after a bot is deleted. Claude Code, Codex,
 Grok Build, FX, OpenCode, Copilot and Devin report tokens; only Claude Code reports cost. Muse,
 Antigravity and Apple Intelligence are not counted yet.
+
+Switch the measure to **Tasks** to see how many tasks your bots completed, and
+the average tokens and cost per task. The average divides all of a bot's usage by
+its completed tasks, including work that was never a task. A task counts once,
+even if the bot reopens it, and dropped tasks don't count.
 
 Switch the measure to **Disk** to see how much space Noodle takes, by kind or by
 bot. Once a day, Noodle deletes the sessions a bot's harness has not used for a
@@ -181,7 +191,7 @@ the bot. A bot suspended until a set time keeps its tasks listed.
 
 Text supports Markdown. Switching chats keeps each chat's unsent draft.
 Notifications open the matching conversation; a blue dot and the Dock badge mark
-unread chats.
+unread chats. Noodle also notifies you when your Mac is nearly out of disk space.
 
 ## Tools and computers
 
@@ -255,10 +265,16 @@ Once you join a Noodle Hub, the **Spaces** menu shows **All**, with every bot an
 and a space for each Hub with only that Hub's. Press ⌘1 for All, and ⌘2 onwards for the
 Hubs in the order the menu lists them. Noodle opens on the space you last chose.
 
-Pins belong to the space you pin in. Pins in a Hub's space are kept on the Hub, so they
-are the same, in the same order, in Noodle on your other Macs and on your iPhone. Pins in
-All stay on this Mac, and when your devices use this Mac as a Hub, they share these pins
-in its space.
+Pin bots, groups, noodlets, computers and browsers from their menus, and drag them into the
+order you want. Pins belong to the space you pin in. Pins in All and in the spaces you make
+follow you through iCloud to your other Macs and your iPhone. Pins in a Hub's space are kept
+on the Hub, for all your devices. Pins in this Mac's space stay on this Mac, and devices that
+use this Mac as a Hub show them in its space.
+On the iPhone, touch and hold a pin and choose **Arrange Pins…**.
+
+The **Library** holds your noodlets, computers and browsers, from this Mac and your Hubs,
+for the space you're in. On the Mac, choose **View → Sidebar → Show Library**; on the
+iPhone, choose **Library** from the **…** menu.
 
 ## Share a bot on this Mac through a Hub
 
@@ -286,6 +302,11 @@ device unpairs it. Admins are listed without these: only the Hub's own Settings 
 them.
 
 ## Shortcuts and settings
+
+Search Spotlight for a bot's or group's name, or words from its description, and
+choose it to open its chat, even when Noodle is closed. Spotlight is given the
+names, descriptions and pictures, never what is said in a conversation. Archived
+bots and groups are left out.
 
 After launching Noodle once, search Spotlight for **Send to Agent**, choose an
 **Agent or Group**, and enter a **Message**. The same action is available in

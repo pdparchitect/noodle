@@ -149,7 +149,7 @@ public struct WorkspaceRepository: Sendable {
         )
     }
 
-    /// In the order they were pinned.
+    /// What is pinned on this Mac, in order: conversations, and noodlets, computers and browsers by their IDs.
     public func loadPinnedConversationIDs() throws -> [UUID] {
         guard FileManager.default.fileExists(atPath: pinnedConversationsURL.path) else { return [] }
         return try read(PinnedConversations.self, from: pinnedConversationsURL).conversationIDs
@@ -158,6 +158,12 @@ public struct WorkspaceRepository: Sendable {
     public func savePinnedConversationIDs(_ ids: [UUID]) throws {
         try prepare()
         try write(PinnedConversations(conversationIDs: ids), to: pinnedConversationsURL)
+    }
+
+    /// What was deleted leaves the pins. They are left as they are when they cannot be read or saved: an unknown one is not shown.
+    private func unpin(_ gone: [UUID]) {
+        guard let pins = try? loadPinnedConversationIDs(), pins.contains(where: gone.contains) else { return }
+        try? savePinnedConversationIDs(pins.filter { !gone.contains($0) })
     }
 
     private var pinnedConversationsURL: URL {
@@ -210,22 +216,17 @@ public struct WorkspaceRepository: Sendable {
         rootURL.appendingPathComponent("agent-locations.json")
     }
 
-    /// The pins and groups' own notification levels, without those of conversations deleted, which are dropped and
-    /// saved. A conversation still here keeps its own, archived or not, and whether or not whoever asks has loaded it
-    /// yet. `pinsChanged` and `notificationsChanged` say what was dropped, for whoever mirrors them.
+    /// The groups' own notification levels, without those of conversations deleted, which are dropped and saved. A conversation still here keeps its own, archived or not, and whether or not whoever asks has loaded it
+    /// yet. `notificationsChanged` says whether any were dropped, for whoever mirrors them.
     public func keptConversationSettings(of known: Set<UUID>? = nil) throws -> KeptConversationSettings {
         let exists = { (id: UUID) in
             known?.contains(id) ?? FileManager.default.fileExists(atPath: self.conversationDirectory(id: id).path)
         }
-        let storedPins = try loadPinnedConversationIDs()
-        let pins = storedPins.filter(exists)
-        if pins != storedPins { try savePinnedConversationIDs(pins) }
         let storedNotifications = try loadGroupNotifications()
         var notifications = storedNotifications
         notifications.levels = storedNotifications.levels.filter { exists($0.key) }
         if notifications != storedNotifications { try saveGroupNotifications(notifications) }
-        return KeptConversationSettings(pins: pins, notifications: notifications,
-                                        pinsChanged: pins != storedPins, notificationsChanged: notifications != storedNotifications)
+        return KeptConversationSettings(notifications: notifications, notificationsChanged: notifications != storedNotifications)
     }
 
     public var harnessProfiles: HarnessProfileStore { HarnessProfileStore(root: rootURL) }
@@ -666,6 +667,7 @@ public struct WorkspaceRepository: Sendable {
         // Logical deletion is complete. A cleanup failure leaves a hidden intact
         // staging directory; it must not report failure and invite another delete.
         for (_, staged) in moved { try? FileManager.default.removeItem(at: staged) }
+        unpin(affected.filter { $0.kind == .direct }.map(\.id))
     }
 
     /// The bots that load; see `loadAgentsSettingAside` for those that do not.
@@ -1243,6 +1245,7 @@ public struct WorkspaceRepository: Sendable {
             throw WorkspaceError.missingConversation(id)
         }
         try FileManager.default.removeItem(at: directory)
+        unpin([id])
     }
 
     /// Several loops ask every second, so a conversation is read again only when its file or
@@ -2087,6 +2090,7 @@ public struct WorkspaceRepository: Sendable {
         conversationID: UUID,
         body: String,
         attachmentIDs: [UUID] = [],
+        share: UUID? = nil,
         id: UUID = UUID(),
         now: Date = Date()
     ) throws -> ChatMessage {
@@ -2105,7 +2109,7 @@ public struct WorkspaceRepository: Sendable {
               Set(attachmentIDs).isSubset(of: availableAttachmentIDs) else {
             throw WorkspaceError.invalidAttachment
         }
-        let message = ChatMessage(
+        var message = ChatMessage(
             id: id,
             conversationID: conversationID,
             author: .agent(agentID),
@@ -2114,6 +2118,7 @@ public struct WorkspaceRepository: Sendable {
             delivery: .delivered,
             attachmentIDs: attachmentIDs
         )
+        message.share = share
         try append(message, updatingActivity: true)
         return message
     }
@@ -2143,6 +2148,7 @@ public struct WorkspaceRepository: Sendable {
         body: String,
         attachmentIDs: [UUID] = [],
         task: TaskReference? = nil,
+        share: UUID? = nil,
         id: UUID = UUID(),
         now: Date = Date(),
         interrupt: Bool = false
@@ -2162,6 +2168,7 @@ public struct WorkspaceRepository: Sendable {
             attachmentIDs: attachmentIDs
         )
         message.task = task
+        message.share = share
         message.interrupt = interrupt ? true : nil
         try append(message, updatingActivity: true)
         return message
@@ -2268,11 +2275,9 @@ private struct PinnedConversations: Codable {
     let conversationIDs: [UUID]
 }
 
-/// The pins and groups' own notification levels left once those of deleted conversations are dropped.
+/// The groups' own notification levels left once those of deleted conversations are dropped.
 public struct KeptConversationSettings: Sendable {
-    public let pins: [UUID]
     public let notifications: GroupNotificationSettings
-    public let pinsChanged: Bool
     public let notificationsChanged: Bool
 }
 

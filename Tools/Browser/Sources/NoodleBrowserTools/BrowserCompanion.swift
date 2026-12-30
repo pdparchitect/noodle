@@ -1,6 +1,8 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+// Finding and starting Noodle Browser is the Mac's; elsewhere browsers are a service that is already running.
+#if canImport(AppKit)
 import AppKit
 import BrowserBridge
 import Foundation
@@ -49,3 +51,4 @@ actor BrowserCompanion {
         }
     }
 }
+#endif

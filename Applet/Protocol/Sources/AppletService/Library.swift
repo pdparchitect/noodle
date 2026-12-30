@@ -8,7 +8,7 @@ import Foundation
     /// Where sessions keep their logs, records, data, captures, thumbnails, archives and locks.
     var root: URL { get }
     var secrets: AppletSecrets { get }
-    /// Every noodlet it lists, for a caller acting for its own person.
+    /// Every noodlet it lists, for a caller acting for its own person: those a bot presented or a person opened.
     var listed: [NoodletPackage] { get }
     /// The package a link names.
     func package(for id: UUID) throws -> NoodletPackage
@@ -22,12 +22,27 @@ import Foundation
     func packages(madeBy bot: String) -> [NoodletPackage]
     /// Notes a noodlet a bot builds, validates or opens, so its data is kept.
     func know(_ package: NoodletPackage) throws
-    /// Lists a noodlet opened for a person to see.
-    func remember(_ package: NoodletPackage)
+    /// Lists a noodlet a person opened, and when.
+    func remember(_ package: NoodletPackage, at date: Date)
     /// Notes a noodlet Noodle Hub's bots made or opened.
     func markHub(_ key: String)
     /// Whether `url` is in the workspace of one of Noodle Hub's bots.
     func isHub(_ url: URL) -> Bool
+    /// When a person last opened each noodlet, by package key.
+    var openedAt: [String: Date] { get }
+    /// The noodlets kept out of the person's lists, and those Noodle Hub's bots made or opened, by package key. A host
+    /// that keeps no such list has none.
+    var hidden: [String] { get }
+    var hub: [String] { get }
+}
+
+extension NoodletLibrary {
+    /// Whether a bot presented the noodlet, which leaves its picture.
+    public func isPresented(_ key: String) -> Bool {
+        FileManager.default.fileExists(atPath: root.appendingPathComponent("Thumbnails/\(key).png").path)
+    }
+    public var hidden: [String] { [] }
+    public var hub: [String] { [] }
 }
 
 /// Where Noodle, Noodle Hub or a server keeps its bots, each bot's own work in `<bot id>/workspace`.

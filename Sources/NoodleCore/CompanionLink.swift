@@ -20,6 +20,8 @@ public enum CompanionLink: Equatable, Sendable {
         else { return nil }
     }
 
+    public var isNoodlet: Bool { if case .noodlet = self { true } else { false } }
+
     /// The link in this app's build.
     public var url: URL {
         switch self {

@@ -3,6 +3,7 @@
 
 import AppKit
 import NoodleCore
+import NoodleSettingsUI
 import SwiftUI
 
 /// Packs bots and groups to move to another machine, together in one export in a folder the person chooses. A group
@@ -55,9 +56,7 @@ public struct ExportView: View {
             } else {
                 let visibleGroups = groups.filter { SearchQuery.matches(search, [ConversationName.display($0.displayName), $0.publicDescription]) }
                 let visibleBots = agents.filter { SearchQuery.matches(search, [$0.displayName, $0.publicDescription]) }
-                TextField("Search", text: $search)
-                    .textFieldStyle(.roundedBorder)
-                    .autocorrectionDisabled()
+                SearchField(text: $search)
                 List {
                     if !visibleGroups.isEmpty {
                         Section("Groups") {

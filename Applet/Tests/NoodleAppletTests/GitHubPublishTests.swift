@@ -21,8 +21,9 @@ import XCTest
         github = StandInRepo()
         let keychain = MemorySecrets()
         try keychain.save(["login": "mossy-games", "token": "old", "refresh": "r1", "expires": "0"], account: "github")
-        publisher = NoodletPublisher(library: library, github: GitHubAccount(storage: keychain, send: github.send, pause: { _ in }), pause: { _ in },
-                                    open: { [unowned self] in opened.append($0) })
+        let account = GitHubAccount(storage: keychain, send: github.send, pause: { _ in })
+        await account.reading?.value
+        publisher = NoodletPublisher(library: library, github: account, pause: { _ in }, open: { [unowned self] in opened.append($0) })
         package = try NoodletPackage.install([
             "noodlet.json": Data(#"{"version":1,"title":"Mossy *Path*","runtime":"html","entry":"index.html","summary":"Hop home.","extra":7}"#.utf8),
             "index.html": Data("<p>One".utf8), "art/moss.svg": Data("<svg/>".utf8),
@@ -41,8 +42,8 @@ import XCTest
         guard case .ready(let review) = publisher.state else { XCTFail("\(publisher.state)", file: file, line: line); throw CancellationError() }
         return review
     }
-    private func publish(note: String = "", picture: Bool = false, post: Bool = false) async {
-        publisher.publish(name: "mossy-path", note: note, picture: picture, post: post)
+    private func publish(note: String = "", picture: Bool = false, clip: Bool = false, post: Bool = false) async {
+        publisher.publish(name: "mossy-path", note: note, picture: picture, clip: clip, post: post)
         await publisher.work?.value
     }
     /// A Hub's noodlets belong to the people who use it, so no menu offers to publish them.
@@ -52,6 +53,67 @@ import XCTest
         let board = try NoodletPackage(url: URL(fileURLWithPath: path))
         library.remember(board)
         XCTAssertNil(publisher.items(for: try XCTUnwrap(library.entries.first { $0.id == board.key })))
+    }
+
+    /// Marks the noodlet private in its manifest, as its bot does.
+    private func markPrivate() throws {
+        let file = package.url.appendingPathComponent("noodlet.json")
+        var manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        manifest["private"] = true
+        try JSONSerialization.data(withJSONObject: manifest).write(to: file)
+    }
+
+    /// Its menu still offers it, and choosing it says why not, before anything is asked of GitHub.
+    func testAPrivateNoodletIsRefusedWhenPublishingIsChosen() async throws {
+        try markPrivate()
+        library.scan()
+        try XCTUnwrap(publisher.items(for: XCTUnwrap(library.entries.first))).publish()
+        await publisher.work?.value
+        XCTAssertEqual("\(publisher.state)", "refused")
+        XCTAssertEqual(publisher.entry?.id, package.key)
+        XCTAssertTrue(github.messages.isEmpty)
+        await publish()
+        XCTAssertTrue(github.messages.isEmpty)
+    }
+
+    func testThePersonCanMarkOnePrivateAndBack() throws {
+        func items() throws -> NoodletPublishItems { try XCTUnwrap(publisher.items(for: XCTUnwrap(library.entries.first))) }
+        XCTAssertFalse(try items().isPrivate)
+        try items().togglePrivate()
+        XCTAssertTrue(try items().isPrivate)
+        XCTAssertTrue(String(decoding: try Data(contentsOf: package.url.appendingPathComponent("noodlet.json")), as: UTF8.self).contains(#""extra" : 7"#),
+                      "The rest of the manifest stays")
+        try items().togglePrivate()
+        XCTAssertFalse(try items().isPrivate)
+    }
+
+    /// Its bot may mark it while the person looks at what would go, before the library has seen it.
+    func testANoodletMarkedPrivateDuringTheReviewStaysHere() async throws {
+        _ = try await review()
+        try markPrivate()
+        await publish()
+        XCTAssertEqual("\(publisher.state)", "refused")
+        XCTAssertTrue(github.messages.isEmpty)
+    }
+
+    /// One published before has no changes to send and isn't offered to share, and what is on GitHub stays.
+    func testAPublishedNoodletMadePrivateSendsNothingMore() async throws {
+        _ = try await review()
+        await publish()
+        let sent = github.messages
+        try markPrivate()
+        try Data("<p>Two".utf8).write(to: package.url.appendingPathComponent("index.html"))
+        library.scan()
+        await publisher.findChanges()
+        XCTAssertTrue(publisher.changed.isEmpty)
+        let items = try XCTUnwrap(publisher.items(for: XCTUnwrap(library.entries.first)))
+        XCTAssertNil(items.share)
+        XCTAssertNil(items.installPage)
+        XCTAssertNotNil(items.page)
+        items.publish()
+        await publisher.work?.value
+        XCTAssertEqual("\(publisher.state)", "refused")
+        XCTAssertEqual(github.messages, sent)
     }
 
     private var readme: String { String(decoding: github.files["README.md"] ?? Data(), as: UTF8.self) }
@@ -90,12 +152,12 @@ import XCTest
         await publish(picture: true)
         guard case .published(let target) = publisher.state else { return XCTFail("\(publisher.state) \(publisher.problem ?? "")") }
         XCTAssertEqual(target.name, "mossy-games/mossy-path")
-        XCTAssertEqual(Set(github.files.keys), [".github/banner.png", ".github/icon.png", "README.md", "art/moss.svg", "index.html", "noodlet.json", "preview.png"])
+        XCTAssertEqual(Set(github.files.keys), [".github/card.png", ".github/icon.png", ".github/preview.png", "README.md", "art/moss.svg", "index.html", "noodlet.json"])
         XCTAssertEqual(github.messages, ["Initial commit", "Publish Mossy *Path*"])
         XCTAssertEqual(github.homepage, "https://get.usenoodle.app/github/mossy-games/mossy-path")
         XCTAssertEqual(github.topics, ["noodle", "noodlet", "noodle-applet", "macos"])
         let readme = String(decoding: github.files["README.md"]!, as: UTF8.self)
-        XCTAssertTrue(readme.contains(">Mossy *Path*</h1>") && readme.contains("\"https://get.usenoodle.app/github/mossy-games/mossy-path\"") && readme.contains(".github/banner.png"), readme)
+        XCTAssertTrue(readme.contains(">Mossy *Path*</h1>") && readme.contains("\"https://get.usenoodle.app/github/mossy-games/mossy-path\"") && readme.contains(".github/preview.png"), readme)
         let sent = try XCTUnwrap(try JSONSerialization.jsonObject(with: github.files["noodlet.json"]!) as? [String: Any])
         XCTAssertNil(sent["source"])
         XCTAssertEqual(sent["extra"] as? Int, 7, "What Applet doesn't know stays")
@@ -105,6 +167,112 @@ import XCTest
         XCTAssertEqual(publisher.items(for: try XCTUnwrap(library.entries.first))?.title, "Publish Changes…")
         let again = try await self.review()
         XCTAssertTrue(again.changes.isEmpty, "\(again.changes)")
+    }
+
+    /// Adds files with nothing much in them, in folders of their own.
+    private func add(_ names: String...) throws {
+        for name in names {
+            let file = package.url.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(name.utf8).write(to: file)
+        }
+    }
+    private func going() throws -> [String] { try PublishedFile.all(in: NoodletPackage(url: package.url)).map(\.name) }
+
+    /// Its install page waits for the files it lists, so each has to be there.
+    func testEveryAssetItListsGoes() async throws {
+        let manifest = package.url.appendingPathComponent("noodlet.json")
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any])
+        fields["assets"] = ["art/moss.svg"]
+        try JSONSerialization.data(withJSONObject: fields).write(to: manifest)
+        _ = try await review()
+        fields["ignore"] = ["art/"]
+        try JSONSerialization.data(withJSONObject: fields).write(to: manifest)
+        publisher.ask(try XCTUnwrap(library.entries.first))
+        await publisher.work?.value
+        guard case .failed(let message) = publisher.state else { return XCTFail("\(publisher.state)") }
+        XCTAssertTrue("\(message)".contains("art/moss.svg"), "\(message)")
+    }
+
+    func testWhatItIgnoresNeverGoes() async throws {
+        try add("notes.txt", "art/moss.psd", "build/out.js")
+        try write("*.psd\n/build/\n", ".gitignore")
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: package.url.appendingPathComponent("noodlet.json"))) as? [String: Any])
+        fields["ignore"] = ["notes.txt"]
+        try JSONSerialization.data(withJSONObject: fields).write(to: package.url.appendingPathComponent("noodlet.json"))
+        let review = try await review()
+        XCTAssertEqual(review.changes.map(\.file), ["README.md", "art/moss.svg", "index.html", "noodlet.json"])
+        await publish()
+        XCTAssertTrue(Set(github.files.keys).isDisjoint(with: ["notes.txt", "art/moss.psd", "build/out.js", ".gitignore"]), "\(github.files.keys)")
+        await publisher.findChanges()
+        XCTAssertTrue(publisher.changed.isEmpty, "Just published")
+
+        // Ignored only now, one that is there already goes, and Changed says so though no other file was touched.
+        try write("*.psd\n/build/\n*.svg\n", ".gitignore")
+        await publisher.findChanges()
+        XCTAssertEqual(publisher.changed, [package.key])
+        let again = try await self.review()
+        XCTAssertEqual(again.changes.map { "\($0.file) \($0.kind.rawValue)" }, ["art/moss.svg Removed"])
+    }
+
+    /// What people add on GitHub stays, but a file of the noodlet's own that it ignores goes, whatever it is called.
+    func testAnIgnoredFileGoesFromTheRepoWhateverItsName() async throws {
+        try add("CHANGELOG.md", "readme-internal.txt", "notices/draft.txt")
+        _ = try await review()
+        await publish()
+        XCTAssertTrue(Set(github.files.keys).isSuperset(of: ["CHANGELOG.md", "readme-internal.txt", "notices/draft.txt"]), "\(github.files.keys)")
+        github.files["LICENSE"] = Data("Mine".utf8)
+
+        try write("CHANGELOG.md\nreadme-internal.txt\nnotices/\n", ".gitignore")
+        let again = try await review()
+        XCTAssertEqual(again.changes.map { "\($0.file) \($0.kind.rawValue)" }, ["CHANGELOG.md Removed", "notices/draft.txt Removed", "readme-internal.txt Removed"])
+        await publish()
+        XCTAssertTrue(Set(github.files.keys).isDisjoint(with: ["CHANGELOG.md", "readme-internal.txt", "notices/draft.txt"]), "\(github.files.keys)")
+        XCTAssertTrue(Set(github.files.keys).isSuperset(of: ["LICENSE", "README.md"]), "\(github.files.keys)")
+    }
+
+    /// Mac apps often save an accent apart from its letter, and people type them as one: Git on a Mac takes both for the same.
+    func testIgnoresNamesHoweverTheirAccentsAreWritten() throws {
+        try add("re\u{301}sume\u{301}.txt", "caf\u{e9}/menu.txt")
+        try write("r\u{e9}sum\u{e9}.txt\ncafe\u{301}/\n", ".gitignore")
+        XCTAssertEqual(try going(), ["art/moss.svg", "index.html", "noodlet.json"])
+    }
+
+    func testIgnoresAsGitDoes() throws {
+        try FileManager.default.removeItem(at: package.url.appendingPathComponent("art"))
+        let files = ["a.log", "keep.log", "deep/a.log", "deep/er/b.txt", "deep/er/c.md", "dist/x.js", "src/dist/y.js", "#odd", "file1", "filex", "one.TMP"]
+        for name in files { try add(name) }
+        func left(_ rules: String, _ file: String = ".gitignore") throws -> [String] {
+            try write(rules, file)
+            defer { try? FileManager.default.removeItem(at: package.url.appendingPathComponent(file)) }
+            let going = Set(try going())
+            return files.filter { !going.contains($0) }
+        }
+        XCTAssertEqual(try left("# comment\n\n"), [])
+        XCTAssertEqual(try left("*.log\r\n!keep.log\r\n"), ["a.log", "deep/a.log"], "The last that matches decides")
+        XCTAssertEqual(try left("/a.log"), ["a.log"], "Only beside the list")
+        XCTAssertEqual(try left("dist/  "), ["dist/x.js", "src/dist/y.js"], "A folder anywhere")
+        XCTAssertEqual(try left("a.log/"), [], "Only folders")
+        XCTAssertEqual(try left("dist/\n!dist/x.js"), ["dist/x.js", "src/dist/y.js"], "Nothing comes back from an ignored folder")
+        XCTAssertEqual(try left("deep/*.txt"), [], "A star stays in its folder")
+        XCTAssertEqual(try left("deep/**/*.txt"), ["deep/er/b.txt"])
+        XCTAssertEqual(try left("deep/**/a.log"), ["deep/a.log"])
+        XCTAssertEqual(try left("**/dist/*.js"), ["dist/x.js", "src/dist/y.js"])
+        XCTAssertEqual(try left("deep/**"), ["deep/a.log", "deep/er/b.txt", "deep/er/c.md"])
+        XCTAssertEqual(try left("\\#odd\nfile[0-9]"), ["#odd", "file1"])
+        XCTAssertEqual(try left("*.tmp"), ["one.TMP"], "As Git does on a Mac")
+        XCTAssertEqual(try left("/er/*.md", "deep/.gitignore"), ["deep/er/c.md"], "A folder's own list")
+        XCTAssertEqual(try left("*"), files)
+        XCTAssertEqual(try { try write("*", ".gitignore"); return try going() }(), ["index.html", "noodlet.json"], "It can't run without these")
+    }
+
+    func testItsManifestHasTheLastWordOnWhatIsIgnored() throws {
+        try add("dist/game.js", "dist/game.map")
+        try write("dist/\n", ".gitignore")
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: package.url.appendingPathComponent("noodlet.json"))) as? [String: Any])
+        fields["ignore"] = ["!dist/", "*.map"]
+        try JSONSerialization.data(withJSONObject: fields).write(to: package.url.appendingPathComponent("noodlet.json"))
+        XCTAssertEqual(try going(), ["art/moss.svg", "dist/game.js", "index.html", "noodlet.json"])
     }
 
     func testChangesSendOnlyWhatDiffersAndKeepWhatPeopleKeepBesideIt() async throws {
@@ -162,6 +330,72 @@ import XCTest
         await publish()
         XCTAssertTrue(publisher.problem?.contains("changed on GitHub") == true, publisher.problem ?? "")
         XCTAssertEqual(github.files["index.html"], Data("<p>Theirs".utf8))
+    }
+
+    /// Publishes, asking to cancel when GitHub is asked for `step`.
+    private func publish(cancellingAt step: String) async -> Bool {
+        var could = false
+        github.asked = { [unowned self] path in
+            guard path.hasSuffix(step) else { return }
+            github.asked = nil
+            could = publisher.canCancel
+            publisher.cancel()
+        }
+        publisher.publish(name: "mossy-path", note: "", picture: false, clip: false, post: true)
+        await publisher.work?.value
+        github.asked = nil
+        return could
+    }
+
+    func testCancellingLeavesWhatIsPublishedAsItWas() async throws {
+        _ = try await review()
+        await publish()
+        try write("<p>Two", "index.html")
+        for step in ["/git/blobs", "/git/trees", "/git/commits"] {
+            _ = try await review()
+            let before = (github.files, github.commits, source)
+            let could = await publish(cancellingAt: step)
+            XCTAssertTrue(could, step)
+            XCTAssertNil(publisher.entry, step)
+            XCTAssertNil(publisher.problem, step)
+            XCTAssertEqual(github.files, before.0, step)
+            XCTAssertEqual(github.commits, before.1, step)
+            XCTAssertEqual(source, before.2, step)
+            XCTAssertEqual(opened, [], step)
+        }
+        XCTAssertEqual(publisher.changed, [package.key], "Still there to publish")
+        _ = try await review()
+        await publish()
+        XCTAssertEqual(github.files["index.html"], Data("<p>Two".utf8))
+    }
+
+    /// A repo Applet didn't note would stand in the way of the next try.
+    func testCancellingTheFirstTimeGoesOnWithTheSameRepoLater() async throws {
+        _ = try await review()
+        let could = await publish(cancellingAt: "/git/blobs")
+        XCTAssertTrue(could)
+        XCTAssertNil(publisher.entry)
+        XCTAssertEqual(source?.repository, "https://github.com/mossy-games/mossy-path")
+        XCTAssertEqual(publisher.published, [])
+        XCTAssertEqual(publisher.items(for: try XCTUnwrap(library.entries.first))?.title, "Publish Changes…", "The library knows of it")
+        _ = try await review()
+        await publish()
+        XCTAssertNil(publisher.problem)
+        XCTAssertEqual(github.files["index.html"], Data("<p>One".utf8))
+    }
+
+    /// Stopped while GitHub makes the repo or takes the new version, Applet wouldn't know whether it did.
+    func testCannotCancelWhatGitHubMayHaveDone() async throws {
+        for step in ["/user/repos", "/git/refs/heads/main"] {
+            _ = try await review()
+            let could = await publish(cancellingAt: step)
+            XCTAssertFalse(could, step)
+            guard case .published = publisher.state else { return XCTFail("\(step) \(publisher.state)") }
+            XCTAssertEqual(source?.commit, github.head, step)
+            XCTAssertTrue(publisher.canCancel, step)
+            try write("<p>Two", "index.html")
+        }
+        XCTAssertEqual(github.files["index.html"], Data("<p>Two".utf8))
     }
 
     func testANoodletFromSomeoneElseGetsARepoOfItsOwn() async throws {
@@ -279,6 +513,19 @@ import XCTest
         XCTAssertEqual(github.topics, [])
     }
 
+    /// The page's button says what its install page offers first.
+    func testAPageOffersToPlayANoodletThatRunsOnTheWeb() async throws {
+        for (fields, image, label) in [("", "button.svg", "Install in Noodle Applet"),
+                                       (#","category":"games""#, "button.svg", "Install in Noodle Applet"),
+                                       (#","web":true,"category":"games""#, "button-play.svg", "Play in Browser"),
+                                       (#","web":true"#, "button-try.svg", "Try in Browser")] {
+            try write(#"{"version":1,"title":"Mossy","runtime":"html","entry":"index.html"\#(fields)}"#, "noodlet.json")
+            let page = try XCTUnwrap(NoodletReadme(NoodletPackage(url: package.url), own: nil, there: nil, picture: nil, original: nil))
+            let text = page.text(for: nil, picture: false)
+            XCTAssertTrue(text.contains("<img src=\"https://get.usenoodle.app/\(image)\" alt=\"\(label)\">"), text)
+        }
+    }
+
     func testItsOwnWordsGoInTheMiddleOfThePage() async throws {
         try write(#"{"version":1,"title":"Mossy <Path>","runtime":"html","entry":"index.html","permissions":["camera"],"controls":{"buttons":[{"key":"space","label":"Hop"}],"menu":"escape"},"window":{"mini":{"width":200,"height":200}}}"#, "noodlet.json")
         try write("# Mossy Path\n\n## How to Play\n\n- Hop on moss.\n", "README.md")
@@ -349,7 +596,8 @@ import XCTest
         try window(.systemTeal)
         _ = try await review()
         await publish(picture: true)
-        let banner = try XCTUnwrap(github.files[".github/banner.png"]), preview = github.files["preview.png"]
+        let preview = github.files[".github/preview.png"]
+        XCTAssertTrue(readme.contains("<img src=\".github/preview.png\""), readme)
         let same = try await review()
         XCTAssertNil(same.picture, "Already there")
         XCTAssertTrue(same.changes.isEmpty, "\(same.changes)")
@@ -357,13 +605,146 @@ import XCTest
         let review = try await review()
         XCTAssertEqual(review.picture, next)
         await publish(picture: false)
-        XCTAssertEqual(github.files[".github/banner.png"], banner)
-        XCTAssertEqual(github.files["preview.png"], preview)
-        XCTAssertTrue(readme.contains(".github/banner.png"), "The one before stays")
+        XCTAssertEqual(github.files[".github/preview.png"], preview)
+        XCTAssertTrue(readme.contains(".github/preview.png"), "The one before stays")
         _ = try await self.review()
         await publish(picture: true)
-        XCTAssertNotEqual(github.files[".github/banner.png"], banner)
-        XCTAssertEqual(github.files["preview.png"], next)
+        XCTAssertEqual(github.files[".github/preview.png"], next)
+    }
+
+    /// The page shows the picture itself; it used to be drawn into another.
+    func testTheBannerItUsedToHaveGoes() async throws {
+        try window(.systemTeal)
+        _ = try await review()
+        await publish(picture: true)
+        github.files[".github/banner.png"] = Data("old".utf8)
+        github.files["README.md"] = Data(readme.replacingOccurrences(of: ".github/preview.png", with: ".github/banner.png").utf8)
+        github.advance()
+        let review = try await review()
+        XCTAssertEqual(review.changes.map(\.file), ["README.md"])
+        await publish()
+        XCTAssertNil(github.files[".github/banner.png"])
+        XCTAssertTrue(readme.contains(".github/preview.png") && !readme.contains("banner"), readme)
+    }
+
+    func testATallPictureDoesNotFillThePage() throws {
+        func page(_ width: Int, _ height: Int) throws -> String {
+            let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
+                                          hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            let picture = bitmap.representation(using: .png, properties: [:])
+            return try XCTUnwrap(NoodletReadme(package, own: nil, there: nil, picture: picture, original: nil)).text(for: nil, picture: true)
+        }
+        XCTAssertTrue(try page(1280, 820).contains("<img src=\".github/preview.png\" alt="))
+        XCTAssertTrue(try page(780, 1560).contains("<img src=\".github/preview.png\" width=\"310\" alt="))
+    }
+
+    /// A word or two alone on a second line looks like a mistake.
+    func testALongSummaryDoesNotLeaveAWordOnItsOwn() async throws {
+        try manifest(["summary": "Something is always on; save films, bookmark moments and pick up where you left off."])
+        _ = try await review()
+        await publish()
+        XCTAssertTrue(readme.contains("save films, bookmark moments and&nbsp;pick&nbsp;up&nbsp;where&nbsp;you&nbsp;left&nbsp;off.</p>"), readme)
+    }
+
+    /// Applet used to put it among the noodlet's own files.
+    func testThePictureAppletPutBesideItsFilesMoves() async throws {
+        let window = try window(.systemTeal)
+        _ = try await review()
+        await publish(picture: true)
+        func before() {
+            github.files[".github/preview.png"] = nil
+            github.files["preview.png"] = window
+            github.advance()
+        }
+        before()
+        let review = try await review()
+        XCTAssertNil(review.picture, "It is no new one")
+        XCTAssertEqual(review.changes.map(\.file), ["preview.png", ".github/preview.png"])
+        XCTAssertEqual(review.changes.map(\.kind), [.removed, .added])
+        await publish()
+        XCTAssertEqual(github.files[".github/preview.png"], window)
+        XCTAssertNil(github.files["preview.png"])
+        // One the person keeps back leaves the one before, moved.
+        before()
+        try self.window(.systemPink)
+        _ = try await self.review()
+        await publish(picture: false)
+        XCTAssertEqual(github.files[".github/preview.png"], window)
+        XCTAssertNil(github.files["preview.png"])
+        // Another picture there is the person's.
+        github.files["preview.png"] = Data("mine".utf8)
+        github.advance()
+        _ = try await self.review()
+        await publish(picture: true)
+        XCTAssertEqual(github.files["preview.png"], Data("mine".utf8))
+    }
+
+    func testAPictureOfItsOwnStaysAmongItsFiles() async throws {
+        let own = try window(.systemTeal)
+        try own.write(to: package.url.appendingPathComponent("preview.png"))
+        _ = try await review()
+        await publish(picture: true)
+        XCTAssertEqual(github.files["preview.png"], own)
+        XCTAssertTrue(readme.contains("<img src=\"preview.png\""), readme)
+        XCTAssertNil(github.files[".github/preview.png"])
+        let same = try await review()
+        XCTAssertTrue(same.changes.isEmpty, "\(same.changes)")
+    }
+
+    func testItsLinkHasACardThatKeepsUp() async throws {
+        try window(.systemTeal)
+        _ = try await review()
+        await publish(picture: true)
+        let card = try XCTUnwrap(github.files[".github/card.png"]), drawn = try XCTUnwrap(NSBitmapImageRep(data: card))
+        XCTAssertEqual([drawn.pixelsWide, drawn.pixelsHigh], [1200, 628], "The shape X shows whole")
+        // The badge names it, so a new name needs a new card.
+        try manifest(["title": "Mossy Road"])
+        _ = try await review()
+        await publish(picture: true)
+        let renamed = try XCTUnwrap(github.files[".github/card.png"])
+        XCTAssertNotEqual(renamed, card)
+        // A picture the person keeps back is not in the card either.
+        try window(.systemPink)
+        _ = try await review()
+        await publish(picture: false)
+        XCTAssertEqual(github.files[".github/card.png"], renamed)
+        // A page from before there were cards gets one.
+        github.files["README.md"] = Data(readme.replacing(#/ card:[0-9a-f]+/#, with: "").utf8)
+        github.files[".github/card.png"] = nil
+        github.advance()
+        try window(.systemPink)
+        let before = try await review()
+        XCTAssertEqual(before.changes.map(\.file), ["README.md"])
+        await publish(picture: true)
+        XCTAssertNotNil(github.files[".github/card.png"])
+        let same = try await review()
+        XCTAssertTrue(same.changes.isEmpty, "\(same.changes)")
+    }
+
+    func testItsVideoGoesOnlyOnceAgreed() async throws {
+        let video = library.clip(of: package.key), name = ".github/preview.mp4"
+        try FileManager.default.createDirectory(at: video.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("one".utf8).write(to: video)
+        let first = try await review()
+        XCTAssertEqual(first.clip, Data("one".utf8))
+        XCTAssertTrue(first.changes.contains { $0.file == name && $0.kind == .added }, "The person sees that it goes")
+        await publish(clip: true)
+        XCTAssertEqual(github.files[name], Data("one".utf8))
+        let same = try await review()
+        XCTAssertNil(same.clip, "Already there")
+        XCTAssertTrue(same.changes.isEmpty, "\(same.changes)")
+        try Data("two".utf8).write(to: video)
+        let next = try await review()
+        XCTAssertEqual(next.changes.map(\.file), [name], "A new video alone can be published")
+        await publish(clip: false)
+        XCTAssertEqual(github.files[name], Data("one".utf8))
+        _ = try await review()
+        await publish(clip: true)
+        XCTAssertEqual(github.files[name], Data("two".utf8))
+        // With no video here, the one there stays.
+        try FileManager.default.removeItem(at: video)
+        let gone = try await review()
+        XCTAssertTrue(gone.changes.isEmpty, "\(gone.changes)")
     }
 
     func testListsWhatHasChangesToPublish() async throws {
@@ -434,7 +815,7 @@ import XCTest
     func testThePageIsTheOneItsFormatStandsFor() async throws {
         _ = try await review()
         await publish()
-        XCTAssertEqual("\(NoodletReadme.format) \(NoodletPackage.digest(Data(readme.utf8)).prefix(12))", "1 dcbe149a015e")
+        XCTAssertEqual("\(NoodletReadme.format) \(NoodletPackage.digest(Data(readme.utf8)).prefix(12))", "1 63a66839b4c0")
     }
 
     func testSharesAPublishedNoodletAgain() async throws {
@@ -469,6 +850,8 @@ private final class StandInRepo: @unchecked Sendable {
     private let lock = NSRecursiveLock()
     var files: [String: Data] = [:]
     var beforeMove: (() -> Void)?
+    /// Told of each change asked for, before it is made.
+    var asked: (@MainActor (String) -> Void)?
     var refusesTopics = false
     private(set) var homepage = "", topics: [String] = []
     private(set) var messages: [String] = [], writes: [String] = [], blobs = 0, made = 0, renewals = 0, commits = 0
@@ -480,6 +863,7 @@ private final class StandInRepo: @unchecked Sendable {
 
     var send: GitHubAccount.Send {
         { request in
+            if request.httpMethod != "GET", let path = request.url?.path { await self.asked?(path) }
             let (answer, status) = self.lock.withLock { self.answer(request) }
             return (try JSONSerialization.data(withJSONObject: answer), status)
         }
@@ -523,7 +907,7 @@ private final class StandInRepo: @unchecked Sendable {
         case ("POST", "/git/trees"):
             guard body["base_tree"] as? String == "tree" + head else { return ([:], 422) }
             var next = files
-            for item in body["tree"] as! [[String: Any]] { next[item["path"] as! String] = (item["sha"] as? String).flatMap { stored[$0] } }
+            for item in body["tree"] as! [[String: Any]] { next[item["path"] as! String] = (item["sha"] as? String).flatMap { sha in stored[sha] ?? files.values.first { PublishedFile(name: "", data: $0).sha == sha } } }
             let sha = "made\(trees.count)"; trees[sha] = next
             return (["sha": sha], 201)
         case ("POST", "/git/commits"):

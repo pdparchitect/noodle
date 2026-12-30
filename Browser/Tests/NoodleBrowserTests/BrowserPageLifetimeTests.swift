@@ -3,7 +3,7 @@
 
 import AppKit
 import BrowserBridge
-import BrowserCore
+@testable import BrowserService
 import WebKit
 @testable import BrowserEngine
 @testable import NoodleBrowser

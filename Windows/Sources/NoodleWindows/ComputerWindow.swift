@@ -83,7 +83,7 @@ import WinUI
     private let desktop: Grid
     private let browser: Grid
     private let shell: Grid
-    private var request: LinkRequest { card ?? .openComputerSurface(id: computer) }
+    private var request: LinkRequest { card ?? .openOwn(.computer(computer)) }
     private var session: LiveSession?
     private var canvas: DesktopCanvas?
 

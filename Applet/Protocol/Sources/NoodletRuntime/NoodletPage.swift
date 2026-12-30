@@ -80,14 +80,16 @@ public typealias NoodletColor = UIColor
     var bluetoothAnswer: (([String: Any]) async throws -> Any)?
 
     /// `configure` adds the app's own scripts ahead of the bridge. `localNetwork` is whether the
-    /// person allowed the noodlet this device and the network it is on, as it declared.
+    /// person allowed the noodlet this device and the network it is on, as it declared, and `cache`
+    /// keeps what its web requests may use again.
     public init(root: URL, manifest: NoodletManifest, store: any NoodletStore, dataStore: WKWebsiteDataStore,
                 frame: CGRect = .zero, features: [String] = [], localNetwork: Bool = false, offline: Bool = false,
-                log: @escaping (String, String) -> Void, configure: (WKWebViewConfiguration) -> Void = { _ in }) {
+                cache: URLCache? = nil, log: @escaping (String, String) -> Void, configure: (WKWebViewConfiguration) -> Void = { _ in }) {
         self.root = root.standardizedFileURL
         served = root.standardizedFileURL.resolvingSymlinksInPath()
         let usesBluetooth = !offline && manifest.permissions?.contains("bluetooth") == true
-        bridge = NoodletBridge(store: store, features: features + (usesBluetooth ? ["bluetooth"] : []), localNetwork: localNetwork, offline: offline, log: log)
+        bridge = NoodletBridge(store: store, features: features + (usesBluetooth ? ["bluetooth"] : []), localNetwork: localNetwork, offline: offline,
+                               cache: cache, log: log)
         package = NoodletPackageScheme(root: served, offline: offline, responses: bridge.responses)
         self.offline = offline
         self.manifest = manifest
@@ -162,6 +164,10 @@ public typealias NoodletColor = UIColor
             if operation == "bluetooth", let bluetooth = self?.bluetooth {
                 if let answer = self?.bluetoothAnswer { return try await answer(body) }
                 return try await bluetooth.answer(body)
+            }
+            if operation == "nowPlaying", let self {
+                let icon = NoodletIcon.image(self.manifest, package: self.root, pixels: 512).flatMap(NoodletIcon.png)
+                return ["title": self.manifest.title, "artwork": icon.map { "data:image/png;base64," + $0.base64EncodedString() } ?? ""]
             }
             #if os(macOS)
             if operation == "menu", let self, self.features.contains("menu") {

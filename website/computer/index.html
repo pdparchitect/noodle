@@ -20,19 +20,17 @@
   <link rel="icon" type="image/png" sizes="32x32" href="../assets/favicon-32.png" />
   <link rel="stylesheet" href="../styles.css" />
 </head>
-<body>
+<body class="home prod sky-computer">
   <a class="skip" href="#main">Skip to content</a>
 
   <header class="nav">
     <div class="wrap nav-in">
       <a class="logo" href="../" aria-label="Noodle home"><img src="../assets/symbol-noodle.svg" alt="Noodle" width="22" height="22" /></a>
       <nav aria-label="Primary">
-        <a href="../#groups">Groups</a>
-        <a href="../#mobile">Mobile</a>
         <a href="./" aria-current="page">Computer</a>
         <a href="../browser/">Browser</a>
         <a href="../applet/">Applet</a>
-        <a href="../#hub">Hub</a>
+        <a href="../office/">Office</a>
         <a href="../#privacy">Privacy</a>
         <a href="https://github.com/pdparchitect/noodle/blob/main/docs/README.md">Docs</a>
       </nav>
@@ -53,9 +51,7 @@
         </div>
         <p class="req">Free and source available. Needs an Apple silicon Mac with macOS 26 or later.</p>
       </div>
-      <div class="wrap">
-        <figure class="hero-shot stage stage-one tone-graphite"><img class="win" src="../assets/screenshot-computer-list.avif" srcset="../assets/screenshot-computer-list-small.avif 936w, ../assets/screenshot-computer-list.avif 1082w" sizes="(max-width: 1124px) calc(79vw - 34px), 850px" width="1082" height="722" fetchpriority="high" alt="Noodle Computer listing its computers: desktops, shells and a local Mac, some for you and some for your agents." /></figure>
-      </div>
+      <figure class="hero-shot show"><img class="win" src="../assets/screenshot-computer.avif" srcset="../assets/screenshot-computer-small.avif 960w, ../assets/screenshot-computer.avif 1454w" sizes="(max-width: 1496px) calc(100vw - 44px), 1452px" width="1454" height="946" fetchpriority="high" alt="A Linux desktop running in Noodle Computer, with a terminal open over a rocket launch at dusk." /></figure>
     </section>
     <section class="facts">
       <div class="wrap facts-grid">
@@ -64,40 +60,18 @@
         <div><h3>Yours to open</h3><p>Open any computer to see what your agent has been doing, or to take over.</p></div>
       </div>
     </section>
-    <section class="feature alt" id="systems">
+    <section class="feature" id="systems">
       <div class="wrap narrow">
         <h2>Linux, Mac or Windows.</h2>
         <p class="lead">Pick the system the job needs. Each one gets a desktop, a terminal and a file browser in the same window.</p>
       </div>
-      <div class="wrap os-grid">
-        <article class="os-card">
-          <div class="mini mini-linux" aria-hidden="true">
-            <span class="panel"></span>
-            <span class="mini-win term-win"><i></i><i></i><i></i><b class="ln"></b><b class="ln short"></b><b class="ln"></b><b class="ln tiny"></b></span>
-          </div>
-          <h3>Linux</h3>
-          <p>A desktop with a browser, terminal and file manager, or a lightweight shell for code and services. No Docker needed.</p>
-        </article>
-        <article class="os-card">
-          <div class="mini mini-mac" aria-hidden="true">
-            <span class="menubar"></span>
-            <span class="mini-win"><i></i><i></i><i></i></span>
-            <span class="dock"><i></i><i></i><i></i><i></i><i></i></span>
-          </div>
-          <h3>Mac <span class="tag">Experimental</span></h3>
-          <p>A separate macOS account on this Mac, signed in in the background with its own desktop and files.</p>
-        </article>
-        <article class="os-card">
-          <div class="mini mini-windows" aria-hidden="true">
-            <span class="mini-win"><i></i><i></i><i></i></span>
-            <span class="taskbar"><i></i><i></i><i></i><i></i></span>
-          </div>
-          <h3>Windows <span class="tag">Experimental</span></h3>
-          <p>Windows 11 for Arm, downloaded from Microsoft and set up for you. Terminal opens PowerShell. Needs macOS 27.</p>
-        </article>
+      <div class="screens">
+        <article class="screen linux"><img src="../assets/os-linux.avif" width="1190" height="782" loading="lazy" decoding="async" alt="An Ubuntu terminal open in Noodle Computer, beside a list of computers." /><div><h3>Linux</h3><p>A desktop with a browser, terminal and file manager, or a lightweight shell for code and services. No Docker needed.</p></div></article>
+        <article class="screen"><img src="../assets/os-mac.avif" width="1168" height="476" loading="lazy" decoding="async" alt="A Mac desktop with the Golden Gate Bridge at sunset." /><div><h3>Mac <span class="tag">Experimental</span></h3><p>A separate macOS account on this Mac, signed in in the background with its own desktop and files.</p></div></article>
+        <article class="screen"><img src="../assets/os-windows.avif" width="1250" height="640" loading="lazy" decoding="async" alt="A Windows 11 desktop." /><div><h3>Windows <span class="tag">Experimental</span></h3><p>Windows 11 for Arm, downloaded from Microsoft and set up for you. Needs macOS 27.</p></div></article>
       </div>
     </section>
-    <section class="feature split" id="agents">
+    <section class="band" id="agents">
       <div class="wrap split-grid">
         <div>
           <h2>Made for agents. Any agent.</h2>
@@ -146,26 +120,26 @@ Office      Windows 11      stopped</span>
         </div>
       </div>
     </section>
-    <section class="feature" id="noodle">
-      <div class="wrap narrow">
+    <section class="board">
+      <div class="tile w7 dusk" id="noodle">
         <h2>Even better with Noodle.</h2>
-        <p class="lead">Add a computer to a bot in <a class="link" href="../">Noodle</a> and it starts when the bot needs it. The window can stay closed while the work goes on.</p>
+        <p>Add a computer to a bot in <a class="link" href="../">Noodle</a> and it starts when the bot needs it. Several agents can share one, each in its own terminal.</p>
+        <div class="talk">
+          <p class="ask">Show me what you’re working on.</p>
+          <p class="reply">The build is running. Here’s my desktop.</p>
+          <figure class="shared"><img src="../assets/screenshot-computer.avif" srcset="../assets/screenshot-computer-small.avif 960w, ../assets/screenshot-computer.avif 1454w" sizes="(max-width: 1000px) calc(100vw - 92px), 560px" width="1454" height="946" loading="lazy" decoding="async" alt="The agent’s desktop, shared as a card in the conversation." /><figcaption><b>Blake’s Computer</b>Click to open</figcaption></figure>
+        </div>
       </div>
-      <div class="wrap facts-grid kinds">
-        <div><h3>Share it between agents</h3><p>Give the same computer to several agents working on the same files. Each gets its own terminal.</p></div>
-        <div><h3>See what they see</h3><p>An agent can show you its terminal or desktop in the conversation. Click it to open that computer.</p></div>
-        <div><h3>Signed in once</h3><p>Sign in to a website in the desktop's browser, and agents can work in those pages from then on.</p></div>
-      </div>
-    </section>
-    <section class="feature alt" id="files">
-      <div class="wrap narrow">
+      <div class="tile w5" id="files">
         <h2>Files go in and out on your terms.</h2>
-        <p class="lead">Drag files and folders between Finder and a computer, preview them with Space, and search, rename and move them in Files.</p>
-      </div>
-      <div class="wrap facts-grid kinds">
-        <div><h3>Up to 8 GB a file</h3><p>Large imports and exports show their progress and can be cancelled.</p></div>
-        <div><h3>Make it yours</h3><p>Give each computer a name, an icon, a background and terminal colours.</p></div>
-        <div><h3>Upgrades keep your work</h3><p>Fetch the latest image while keeping your files and installed software.</p></div>
+        <p>Drag files and folders between Finder and a computer, up to 8 GB each. Upgrades keep your files and installed software.</p>
+        <ul class="filelist" aria-label="Files in a computer">
+          <li class="folder"><b>Invoices</b><span>24 items</span></li>
+          <li class="folder"><b>Website</b><span>118 items</span></li>
+          <li><b>report.csv</b><span>2.4 MB</span></li>
+          <li><b>launch-film.mov</b><span>3.1 GB</span><i></i></li>
+          <li><b>notes.md</b><span>6 KB</span></li>
+        </ul>
       </div>
     </section>
     <section class="feature" id="privacy">
@@ -177,7 +151,7 @@ Office      Windows 11      stopped</span>
         <div><h3>Runs on your Mac</h3><p>No cloud machines and no account. Your computers are stored on your disk.</p></div>
         <div><h3>Nothing shared by default</h3><p>Host folders and the clipboard stay out of reach.</p></div>
         <div><h3>Offline if you like</h3><p>Turn off networking for a Shell computer.</p></div>
-        <div><h3>Source available</h3><p>Every line of code is public under the Functional Source License. Each version becomes Apache 2.0 two years after its release.</p></div>
+        <div><h3>Source available</h3><p>Every line of code is public, for anyone to read.</p></div>
       </div>
     </section>
     <section class="download alt" id="download">
@@ -199,7 +173,7 @@ Office      Windows 11      stopped</span>
         <a href="https://github.com/pdparchitect/noodle">GitHub</a>
         <a href="https://github.com/pdparchitect/noodle/blob/main/docs/README.md">Documentation</a>
         <a href="https://github.com/pdparchitect/noodle/blob/main/docs/security.md">Security</a>
-        <a href="../office/">AI office</a>
+        <a href="../office/">Office</a>
         <a href="../enterprise/">Enterprise</a>
         <a href="../privacy/">Privacy policy</a>
         <a href="../terms/">Terms of service</a>

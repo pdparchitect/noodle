@@ -42,7 +42,7 @@ final class WindowsTests: XCTestCase {
         XCTAssertTrue(has(.windows))
         XCTAssertTrue(has(.macOS))
         XCTAssertTrue(has(.localMac))
-        XCTAssertFalse(has(.linux))
+        XCTAssertTrue(has(.linux), "A Linux computer has its desktop")
         XCTAssertFalse(has(.ssh))
     }
 

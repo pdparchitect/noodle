@@ -37,24 +37,20 @@ import SwiftUI
 /// One of the person's computers on the whole screen: its desktop, its files and a terminal, switched where the title is.
 /// It opens from a card a bot shared or from the list of computers.
 struct ComputerScreen: View {
-    /// The card it opened from, which it shows live as the conversation does.
-    struct Card {
-        let thread: HubThread
-        let attachment: LinkAttachment
-        let annotating: Annotating?
-    }
-
     let chats: HubChats
     let id: UUID
-    let card: Card?
+    /// The card it opened from, which it shows live as the conversation does.
+    let card: LiveItem?
+    let annotating: Annotating?
     @Environment(\.dismiss) private var dismiss
     @State private var open: OpenComputer
     @State private var chosen: HubComputerPart?
 
-    init(chats: HubChats, id: UUID, name: String, card: Card? = nil) {
+    init(chats: HubChats, id: UUID, name: String, card: LiveItem? = nil, annotating: Annotating? = nil) {
         self.chats = chats
         self.id = id
         self.card = card
+        self.annotating = annotating
         _open = State(initialValue: OpenComputer(name: name, id: id, on: chats.pairing))
     }
 
@@ -76,8 +72,8 @@ struct ComputerScreen: View {
             switch shown {
             case .live:
                 // Gone while another part shows, which closes its stream: bots wait while someone watches.
-                LiveSurfaceScreen(chats: chats, thread: card?.thread, attachment: card?.attachment, annotating: card?.annotating,
-                                  computer: card == nil ? computer : nil, partSwitch: partSwitch)
+                LiveSurfaceScreen(chats: chats, item: card ?? LiveItem(source: .own(.computer(id)), kind: .computer, title: open.name, symbol: "desktopcomputer"),
+                                  annotating: annotating, partSwitch: partSwitch)
             case .files:
                 part { ComputerFilesScreen(open: open) }
             case .terminal:

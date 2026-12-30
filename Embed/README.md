@@ -15,7 +15,17 @@ origin and could set cookies for `.usenoodle.app`. That is fine today, because n
 Push uses cookies. If usenoodle.app ever does, move this page to a separate registrable domain.
 
 The same Worker answers https://get.usenoodle.app, the page a noodlet's Install button on GitHub opens.
-`GET /OWNER/REPO[/FOLDER]` shows the noodlet there and links to Applet; `GET /button.svg` is the button.
+`GET /github/OWNER/REPO[/FOLDER]` shows the noodlet there, and helps someone without Applet get it first; `GET /button.svg` is the button,
+and `/button-play.svg` and `/button-try.svg` are the ones for a noodlet that plays in the browser.
+Its picture is the noodlet's `preview.png`, or else `.github/preview.png`, where Applet puts the one it took.
+A noodlet with a clip at `.github/preview.mp4`, up to 5 MB and not in Git LFS, plays it there. Its link is
+shared with its picture either way.
+A noodlet whose `noodlet.json` has `"web": true` can be played on the page, in a sandboxed frame. A phone or tablet
+shows its picture instead, as most noodlets are made for a keyboard or a mouse, unless it also has `"touch": true`. Its files come
+from GitHub through `GET /play/github/OWNER/REPO[/FOLDER]/-/FILE`, which sends anyone who opens it directly to
+the install page.
+The files its `noodlet.json` lists under `assets` are downloaded before it starts. It plays the commit the repo is at,
+`/play/COMMIT/github/…`, so browsers and Cloudflare keep its files until a new version is published.
 To stop showing an owner or a repo, add it to `BLOCKED` in `src/get.ts` and deploy.
 
 ## URL contract

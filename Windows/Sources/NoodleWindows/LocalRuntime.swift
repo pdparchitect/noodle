@@ -129,7 +129,9 @@ import WinSDK
                        uploads: root.appendingPathComponent("Uploads", isDirectory: true),
                        readMarks: root.appendingPathComponent("read.json"),
                        pins: root.appendingPathComponent("pins.json"),
-                       notifications: root.appendingPathComponent("notifications.json"))
+                       notifications: root.appendingPathComponent("notifications.json"),
+                       shares: PrivateShares(repository: repository, key: credentialKey.map { key in { @Sendable in key } }
+                                             ?? PrivateShares.temporaryKey()))
         // This PC holds its suspended bots itself, as Noodle on a Mac does: they take no new turn until unsuspended.
         hub.appliesSuspensions = true
         hub.budgets = budgets
@@ -476,6 +478,22 @@ extension LocalRuntime: ConversationActions {
         }
     }
 
+    /// What is shared privately with the conversation's bot, and what it asks for.
+    func shares(in conversationID: Foundation.UUID) -> [LinkShare] { bots.first { $0.conversationID == conversationID }?.shares ?? [] }
+
+    /// Through the same doors as a paired device's.
+    func share(_ items: [(name: String, content: ShareContent)], in conversationID: Foundation.UUID, answering request: Foundation.UUID?,
+               note: String?, for expiry: LinkShare.Expiry) async throws {
+        guard let bot = bots.first(where: { $0.conversationID == conversationID }) else { throw LinkError("There is no such bot.") }
+        let draft = try await LinkShareDraft(items, with: bot.id, answering: request, note: note, for: expiry) { try hub.receive($0, for: owner) }
+        try hub.share(draft, for: owner)
+    }
+
+    func endShare(_ share: Foundation.UUID, in conversationID: Foundation.UUID) throws {
+        guard let bot = bots.first(where: { $0.conversationID == conversationID }) else { throw LinkError("There is no such bot.") }
+        try hub.endShare(share, of: bot.id, for: owner)
+    }
+
     var working: Set<Foundation.UUID> { Self.working(among: bots) }
 
     /// The conversations of those of this PC's bots working on a turn.
@@ -575,7 +593,7 @@ extension LocalRuntime {
     }
 
     func setPinned(_ pinned: Bool, conversation: Foundation.UUID) throws {
-        try hub.setPinned(pinned, conversation: conversation, for: owner)
+        try hub.setPinned(pinned, conversation, for: owner)
     }
 
     /// Archives or brings back the bot of a conversation, or the group it is. An archived bot stops until it is back.

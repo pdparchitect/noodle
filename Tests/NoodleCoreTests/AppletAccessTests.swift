@@ -36,6 +36,12 @@ final class AppletAccessTests: XCTestCase {
         XCTAssertTrue(skill.contains("resize"))
     }
 
+    func testBotsAreToldWhatMustNotBePublished() {
+        let skill = AppletGuidance.instructions(for: .production)
+        XCTAssertTrue(skill.contains(#""private":true"#))
+        XCTAssertTrue(skill.contains("ROM"))
+    }
+
     /// Phones pass controllers to the Gamepad API, so games are not told to do without it there.
     func testGamesMayReadControllersOnPhones() {
         let skill = AppletGuidance.instructions(for: .production)

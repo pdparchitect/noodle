@@ -44,7 +44,7 @@ jobs:
           persist-credentials: false
 
       - name: Build
-        run: swiftc -O -target arm64-apple-macos26 -o noodle-agent Computer/Resources/macOS/guest/NoodleAgent.swift
+        run: swiftc -O -target arm64-apple-macos26 -o noodle-agent Computer/Resources/Agent/NoodleAgent.swift
 
       - uses: actions/upload-artifact@v6
         with:
@@ -104,20 +104,27 @@ jobs:
           NOODLE_SERVER_COMPUTER_RUNTIME: ${{ github.workspace }}/.build/server-computer-runtime-prebuilt
         run: bash scripts/package-server-computer-release.sh
 
-      # Built once for what it is built from, by "Build Noodle Server Applet's WebKit", with the source of all it carries.
-      - name: Fetch Noodle Server Applet's WebKit
+      # Built once for what it is built from, by "Build Noodle Server's WebKit", with the source of all it carries: one
+      # for each of nappletd's and nbrowserd's folders, as WebKit works only where it was built for.
+      - name: Fetch Noodle Server's WebKit
         run: |
-          python3 scripts/prebuilt.py fetch server-applet-webkit "$([ "$(uname -m)" = aarch64 ] && echo arm64 || echo x86_64)" \
-            .build/server-applet-webkit-prebuilt
+          arch="$([ "$(uname -m)" = aarch64 ] && echo arm64 || echo x86_64)"
+          python3 scripts/prebuilt.py fetch server-applet-webkit "$arch" .build/server-applet-webkit-prebuilt
+          python3 scripts/prebuilt.py fetch server-browser-webkit "$arch" .build/server-browser-webkit-prebuilt
 
-      # What nappletd builds against besides WebKit, as WebKit's pkg-config files ask, and patchelf to point it at
-      # what it carries.
+      # What nappletd and nbrowserd build against besides WebKit, as WebKit's pkg-config files ask, and patchelf to
+      # point them at what they carry.
       - name: Build and pack Noodle Server Applet
         env:
-          NOODLE_SERVER_APPLET_WEBKIT: ${{ github.workspace }}/.build/server-applet-webkit-prebuilt
+          NOODLE_SERVER_WEBKIT: ${{ github.workspace }}/.build/server-applet-webkit-prebuilt
         run: |
           apt-get install -y --no-install-recommends pkg-config patchelf libglib2.0-dev libsoup-3.0-dev libopus-dev
-          bash scripts/package-server-applet-release.sh
+          bash scripts/package-server-webkit-release.sh Applet
+
+      - name: Build and pack Noodle Server Browser
+        env:
+          NOODLE_SERVER_WEBKIT: ${{ github.workspace }}/.build/server-browser-webkit-prebuilt
+        run: bash scripts/package-server-webkit-release.sh Browser
 
       - uses: actions/upload-artifact@v6
         with:
@@ -129,6 +136,7 @@ jobs:
   # noodled for the Mac, signed with Developer ID and notarized.
   macos:
     runs-on: macos-26
+    environment: mac-release
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6

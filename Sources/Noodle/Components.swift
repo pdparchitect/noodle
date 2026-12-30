@@ -376,6 +376,10 @@ struct MessageBubble: View {
                     }
                 }
 
+                if message.share != nil {
+                    PrivateShareCard(desk: store.privateShares, agent: store.conversation(withID: message.conversationID).flatMap(store.privateSharePartner), message: message)
+                }
+
                 if let linkPreviewURL = MessageLinkPreviews.url(for: message, attachments: attachments) {
                     MessageLinkPreview(url: linkPreviewURL, shouldLoad: isVisible)
                 }
@@ -480,7 +484,8 @@ struct MessageBubble: View {
 
     /// A voice message with nothing but its recordings shows no bubble of its own.
     private func showsTextBubble(attachments: [ConversationAttachment]) -> Bool {
-        VoiceMessage.showsText(message.body, with: attachments)
+        // What the person shared shows as its card; a bot's request says why in its own words above one.
+        !(message.share != nil && isUser) && VoiceMessage.showsText(message.body, with: attachments)
     }
 
     @ViewBuilder private var cornerReactions: some View {

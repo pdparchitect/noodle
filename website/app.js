@@ -100,3 +100,51 @@
   };
   requestAnimationFrame(frame);
 })();
+
+// Draws the noodle through the story as you read: down to the first chapter, then under each
+// window to the next, with a curl on the last crossing.
+(() => {
+  const story = document.querySelector(".story"), svg = story?.querySelector(".noodle");
+  if (!svg) return;
+  const strokes = [...svg.querySelectorAll("path")], still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let spans = [];
+  const scroll = () => {
+    const pen = innerHeight * .72 - story.getBoundingClientRect().top;
+    spans.forEach(({ path, from, to, length }) => {
+      const part = still ? 1 : Math.min(Math.max((pen - from) / (to - from), 0), 1);
+      path.style.strokeDasharray = `${length * part} ${length + 20}`;
+      path.style.visibility = part ? "visible" : "";
+    });
+  };
+  const shape = () => {
+    spans = [];
+    if (getComputedStyle(svg).display === "none") return;
+    const box = story.getBoundingClientRect(), space = 34;
+    const place = element => {
+      const at = element.getBoundingClientRect();
+      return { x: at.left - box.left + 150, top: at.top - box.top, bottom: at.bottom - box.top };
+    };
+    const texts = [...story.querySelectorAll(":scope > div")].map(place);
+    const windows = [...story.querySelectorAll(":scope > figure")].map(place);
+    strokes.forEach((path, i) => {
+      const next = texts[i], last = texts[i - 1], to = next.top - space;
+      let from = 0, d = `M${next.x},0 V${to}`;
+      if (last) {
+        from = last.bottom + space;
+        const curls = i === strokes.length - 1;
+        // The curl stands above the line, so its line runs lower to centre the two between the windows.
+        const y = (windows[i - 1].bottom + windows[i].top) / 2 + (curls ? 36 : 0), way = Math.sign(next.x - last.x);
+        const bend = 150 * way, middle = (last.x + next.x) / 2;
+        d = `M${last.x},${from} C${last.x},${y - 20} ${last.x + bend * .5},${y} ${last.x + bend * 1.6},${y}`;
+        if (curls) d += ` H${middle + 70} c-60,0 -114,-16 -114,-46 c0,-26 22,-40 44,-40 s44,14 44,40 c0,30 -54,46 -114,46`;
+        d += ` H${next.x - bend * 1.6} C${next.x - bend * .5},${y} ${next.x},${y + 20} ${next.x},${to}`;
+      }
+      path.setAttribute("d", d);
+      spans.push({ path, from, to, length: path.getTotalLength() });
+    });
+    scroll();
+  };
+  addEventListener("scroll", scroll, { passive: true });
+  addEventListener("resize", shape);
+  shape();
+})();

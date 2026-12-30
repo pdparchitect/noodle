@@ -53,6 +53,8 @@ import NoodleCore
         return response.preview != nil
     }
 
+    func listedNoodlets() async throws -> [AppletItem] { try await companion(AppletRequest(.list)).items ?? [] }
+
     func companion(_ request: AppletRequest) async throws -> AppletResponse {
         try await call(request).checked()
     }

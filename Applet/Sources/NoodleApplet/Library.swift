@@ -116,13 +116,15 @@ struct HubPerson: Hashable, Identifiable, Decodable {
   let name: String
 }
 
-@MainActor final class AppletLibrary: ObservableObject {
+@MainActor final class AppletLibrary: ObservableObject, NoodletLibrary {
   let root: URL
   let documents: URL
   let botFolders: [BotFolder]
   @Published var entries: [LibraryEntry] = []
+  var listed: [NoodletPackage] { entries.map(\.package) }
   @Published var error: String?
   @Published var recent: [String]
+  private(set) var openedAt: [String: Date]
   @Published var pinned: [String]
   /// Kept in the library but listed only under Hidden, and Running while up: never in All, Recent, Pinned or the menu bar.
   @Published var hidden: [String]
@@ -130,6 +132,10 @@ struct HubPerson: Hashable, Identifiable, Decodable {
   @Published var hub: [String]
   /// Those with an app of their own in Applications.
   @Published var installed: Set<String> = []
+  /// One to find in the library's window, by its key, until the window shows it.
+  @Published var showing: String?
+  /// Brings the library's window forward; nil in an app that has none.
+  var openWindow: (() -> Void)?
   func appCommand(for entry: LibraryEntry) -> String {
     installed.contains(entry.id) ? "Remove from Applications" : "Add to Applications"
   }
@@ -149,8 +155,10 @@ struct HubPerson: Hashable, Identifiable, Decodable {
   private var walked = Date()
   /// Reads the noodlets in places and those already known. Replaced in tests.
   var walk: @Sendable (_ places: [URL], _ known: [URL], _ thumbnails: URL) -> Discovery = AppletLibrary.discover
-  /// Noodlets bots used only without a window: known, so their data is kept, but not listed.
+  /// Noodlets bots used only without a window: known, so their data is kept, but listed only once their bot presents them.
   private var unlisted: Set<String>
+  /// Those still on this Mac, by key, as `readUnlisted` last found them, for Settings to name what they keep.
+  @Published private(set) var unlistedEntries: [String: LibraryEntry] = [:]
   private var links: NoodletRegistry?
   private var icons: [String: (entry: LibraryEntry, image: NSImage)] = [:]
   /// Where noodlets keep their secrets, whichever device their page runs on.
@@ -170,10 +178,13 @@ struct HubPerson: Hashable, Identifiable, Decodable {
       .appendingPathComponent("NoodleApplet")
     documents = self.root.appendingPathComponent("Noodlets")
     recent = defaults.stringArray(forKey: "recent") ?? []
+    openedAt = defaults.dictionary(forKey: "openedAt") as? [String: Date] ?? [:]
     pinned = defaults.stringArray(forKey: "pinned") ?? []
     hidden = defaults.stringArray(forKey: "hidden") ?? []
     hub = defaults.stringArray(forKey: "hub") ?? []
     unlisted = Set(defaults.stringArray(forKey: "unlisted") ?? [])
+    // Those opened before dates were kept come after the rest, in their order.
+    for (index, key) in recent.enumerated() where openedAt[key] == nil { openedAt[key] = Date(timeIntervalSince1970: -Double(index)) }
     do {
       try FileManager.default.createDirectory(
         at: documents, withIntermediateDirectories: true)
@@ -283,10 +294,9 @@ struct HubPerson: Hashable, Identifiable, Decodable {
     let thumbnails = root.appendingPathComponent("Thumbnails", isDirectory: true)
     apply(await Task.detached { walk(places, known, thumbnails) }.value.entries)
   }
-  /// The known noodlets the library lists: those not used only without a window.
-  private func listedKnown() -> [URL] {
-    (links?.packages() ?? []).filter { !unlisted.contains(NoodletPackage.digest(Data($0.path.utf8))) }
-  }
+  /// The known noodlets the library lists: those a person opened or a bot presented.
+  private func listedKnown() -> [URL] { (links?.packages() ?? []).filter { lists(NoodletPackage.digest(Data($0.path.utf8))) } }
+  private func lists(_ key: String) -> Bool { !unlisted.contains(key) || isPresented(key) }
   /// Something changed under a folder the library reads, so the next tick reads again.
   func foldersChanged() { changed = true }
   /// What the watch timer runs: a read only once something changed, and now and then anyway, as
@@ -305,16 +315,16 @@ struct HubPerson: Hashable, Identifiable, Decodable {
   }
   /// Deletes what noodlets Applet no longer knows saved, as when one was deleted or moved outside
   /// Applet, or removed from the library. Nothing goes when the library could not read everywhere,
-  /// nor for noodlets `inUse`.
+  /// nor for noodlets `inUse` or on a drive that is not connected.
   func removeOrphanedData(keeping inUse: () -> Set<String>) async {
-    guard links != nil else { return }
-    let places = forget(), known = links?.packages() ?? [], walk = walk, root = root
-    let listed = known.filter { !unlisted.contains(NoodletPackage.digest(Data($0.path.utf8))) }
+    guard let links else { return }
+    let places = forget(), known = links.packages(), walk = walk, root = root
+    let listed = listedKnown()
     let thumbnails = root.appendingPathComponent("Thumbnails", isDirectory: true)
     let found = await Task.detached { walk(places, listed, thumbnails) }.value
     apply(found.entries)
     guard found.complete else { return }
-    let kept = Set(known.map { NoodletPackage.digest(Data($0.path.utf8)) })
+    let kept = Set((known + links.away).map { NoodletPackage.digest(Data($0.path.utf8)) })
     let data = root.appendingPathComponent("Data")
     let saved = await Task.detached { (try? FileManager.default.contentsOfDirectory(atPath: data.path)) ?? [] }.value
     // Checked again before each one: a noodlet opened meanwhile keeps its data.
@@ -322,6 +332,23 @@ struct HubPerson: Hashable, Identifiable, Decodable {
     where !entries.contains(where: { $0.id == key }) && !kept.contains(key) && !inUse().contains(key) {
       await AppletStorage.remove(key, root: root, defaults: defaults)
     }
+  }
+  /// Deletes what bots' test runs saved in noodlets no person has opened in a window, except those `inUse`. What a
+  /// noodlet saved outside a test run stays.
+  func removeTestData(keeping inUse: () -> Set<String>) async {
+    // Checked again before each one: a person may open it, or its bot test it, meanwhile.
+    for key in unlisted.sorted() where unlisted.contains(key) && !inUse().contains(key) {
+      await AppletStorage.remove(key, testOnly: true, root: root, defaults: defaults)
+    }
+  }
+  /// Reads the noodlets the library knows but does not list.
+  func readUnlisted() async {
+    let thumbnails = root.appendingPathComponent("Thumbnails", isDirectory: true)
+    let known = (links?.packages() ?? []).filter { !lists(NoodletPackage.digest(Data($0.path.utf8))) }
+    let found = await Task.detached {
+      known.compactMap { try? NoodletPackage(url: $0) }.map { LibraryEntry(package: $0, thumbnails: thumbnails) }
+    }.value
+    unlistedEntries = Dictionary(found.map { ($0.id, $0) }) { first, _ in first }
   }
   /// Drops what was deleted and returns where to look for noodlets.
   private func forget() -> [URL] {
@@ -337,6 +364,8 @@ struct HubPerson: Hashable, Identifiable, Decodable {
       pinned.removeAll { deleted.contains($0) }
       hidden.removeAll { deleted.contains($0) }
       hub.removeAll { deleted.contains($0) }
+      openedAt = openedAt.filter { !deleted.contains($0.key) }
+      defaults.set(openedAt, forKey: "openedAt")
       defaults.set(recent, forKey: "recent")
       defaults.set(pinned, forKey: "pinned")
       defaults.set(hidden, forKey: "hidden")
@@ -398,8 +427,9 @@ struct HubPerson: Hashable, Identifiable, Decodable {
         userInfo: [NSLocalizedDescriptionKey: "\(AppletFormat.title) link registry is unavailable."]) }
     return try links.id(for: package.url)
   }
-  /// Whether the noodlet is still somewhere on this Mac; one that cannot be told is taken to be.
-  func knows(_ id: UUID) -> Bool { links.map { $0.resolve(id) != nil } ?? true }
+  /// Whether the noodlet is still somewhere on this Mac or on a drive that is not connected now; one that cannot be told
+  /// is taken to be.
+  func knows(_ id: UUID) -> Bool { links.map { $0.resolve(id) != nil || $0.isAway(id) } ?? true }
   func package(for id: UUID) throws -> NoodletPackage {
     guard let url = links?.resolve(id) else { throw NSError(domain: "NoodletRegistry", code: 2,
         userInfo: [NSLocalizedDescriptionKey: "This \(AppletFormat.noun) is no longer available."]) }
@@ -411,19 +441,21 @@ struct HubPerson: Hashable, Identifiable, Decodable {
     }
     return package
   }
-  /// Lists a noodlet opened with a window, and puts it first among the recent ones.
-  func remember(_ package: NoodletPackage) {
+  /// Lists a noodlet a person opened, and puts it first among the recent ones.
+  func remember(_ package: NoodletPackage, at date: Date = Date()) {
     _ = try? linkID(for: package)
     if unlisted.remove(package.key) != nil { defaults.set(unlisted.sorted(), forKey: "unlisted") }
     recent.removeAll { $0 == package.key }
     recent.insert(package.key, at: 0)
     recent = Array(recent.prefix(30))
     defaults.set(recent, forKey: "recent")
+    openedAt[package.key] = date
+    defaults.set(openedAt, forKey: "openedAt")
     let entry = LibraryEntry(package: package, thumbnails: root.appendingPathComponent("Thumbnails", isDirectory: true))
     apply(Dictionary(entries.map { ($0.id, $0) } + [(entry.id, entry)], uniquingKeysWith: { $1 }))
   }
   /// Notes a noodlet a bot builds, validates or opens, so Applet keeps its data. It is listed only
-  /// once it opens with a window.
+  /// once a person opens it or its bot presents it.
   func know(_ package: NoodletPackage) throws {
     _ = try linkID(for: package)
     guard !entries.contains(where: { $0.id == package.key }), unlisted.insert(package.key).inserted else { return }
@@ -440,7 +472,7 @@ struct HubPerson: Hashable, Identifiable, Decodable {
     Self.canonical(package.url.deletingLastPathComponent()) != Self.canonical(documents)
   }
   /// Takes a noodlet out of the library and leaves its package where it is, deleting what it saved,
-  /// its secrets, permissions and thumbnail, as moving it to the Trash does. Opening it with a
+  /// its secrets, permissions, thumbnail and video, as moving it to the Trash does. Opening it with a
   /// window lists it again.
   func remove(_ package: NoodletPackage, secrets: AppletSecrets = .shared) async throws {
     try links?.forget(package.url)
@@ -451,6 +483,8 @@ struct HubPerson: Hashable, Identifiable, Decodable {
     }
     for list in [\AppletLibrary.recent, \.pinned, \.hidden, \.hub] { self[keyPath: list].removeAll { $0 == package.key } }
     for (name, list) in [("recent", recent), ("pinned", pinned), ("hidden", hidden), ("hub", hub)] { defaults.set(list, forKey: name) }
+    openedAt[package.key] = nil
+    defaults.set(openedAt, forKey: "openedAt")
     if unlisted.remove(package.key) != nil { defaults.set(unlisted.sorted(), forKey: "unlisted") }
     apply(Dictionary(entries.filter { $0.id != package.key }.map { ($0.id, $0) }, uniquingKeysWith: { $1 }))
     await forgetData(of: package, secrets: secrets)
@@ -460,6 +494,43 @@ struct HubPerson: Hashable, Identifiable, Decodable {
     let cached = root.appendingPathComponent("Thumbnails/\(entry.id).png")
     return FileManager.default.fileExists(atPath: cached.path) ? cached
       : ((try? NoodletPath.child("preview.png", in: entry.package.url)) ?? cached)
+  }
+  /// Where the noodlet's short video is kept, beside its picture. It may not exist.
+  func clip(of key: String) -> URL { root.appendingPathComponent("Thumbnails/\(key).mp4") }
+  /// The noodlet's video and picture to look at, each as a file of its name; none that doesn't exist.
+  func previews(of entry: LibraryEntry) -> [URL] {
+    do {
+      let files = [clip(of: entry.id), thumbnail(of: entry)].filter { FileManager.default.fileExists(atPath: $0.path) }
+      return try named(files, for: entry, in: "Shown Preview")
+    } catch {
+      self.error = error.localizedDescription
+      return []
+    }
+  }
+  /// Copies of these files called what the noodlet is, as here they have names nobody would know, and change with it.
+  /// `folder` keeps only the last ones.
+  private func named(_ files: [URL], for entry: LibraryEntry, in folder: String) throws -> [URL] {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(folder, isDirectory: true)
+    try? FileManager.default.removeItem(at: folder)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let name = String(entry.title.map { "/:".contains($0) ? "-" : $0 }.drop { $0 == "." }.prefix(80))
+    return try files.map { file in
+      let copy = folder.appendingPathComponent((name.isEmpty ? "Preview" : name) + "." + file.pathExtension)
+      try FileManager.default.copyItem(at: file, to: copy)
+      return copy
+    }
+  }
+  /// Puts the noodlet's picture or video on the clipboard as a file of the noodlet's name, and a picture as an image too,
+  /// for what takes only one of them.
+  func copyPreview(_ file: URL, of entry: LibraryEntry, to pasteboard: NSPasteboard = .general) {
+    do {
+      let copy = try named([file], for: entry, in: "Copied Preview")[0]
+      let item = NSPasteboardItem()
+      item.setString(copy.absoluteString, forType: .fileURL)
+      if file.pathExtension == "png" { item.setData(try Data(contentsOf: copy), forType: .png) }
+      pasteboard.clearContents()
+      guard pasteboard.writeObjects([item]) else { throw AppletError("The clipboard didn’t take it. Try again.") }
+    } catch { self.error = error.localizedDescription }
   }
   /// The noodlet's icon, drawn again only once the noodlet changes.
   func icon(of entry: LibraryEntry) -> NSImage? {
@@ -481,16 +552,6 @@ struct HubPerson: Hashable, Identifiable, Decodable {
       recent.filter { !pinned.contains($0) && !hidden.contains($0) && !hub.contains($0) }
         .compactMap { key in entries.first { $0.id == key } }.prefix(8))
   }
-  private static let categorySymbols = [
-    "games": "gamecontroller", "productivity": "checklist", "utilities": "wrench.and.screwdriver",
-    "developer": "chevron.left.forwardslash.chevron.right", "data": "chart.bar",
-    "creativity": "paintbrush", "media": "play.rectangle", "writing": "text.alignleft",
-    "learning": "graduationcap", "lifestyle": "heart",
-  ]
-  static func symbol(forCategory category: String) -> String {
-    categorySymbols[category] ?? "square.grid.2x2"
-  }
-
   struct Category: Identifiable {
     let id: String
     let entries: [LibraryEntry]
@@ -535,7 +596,7 @@ struct HubPerson: Hashable, Identifiable, Decodable {
   }
   /// Moves a noodlet from outside into Applet's own folder, beside any other of its name, with nothing saved or
   /// allowed yet: one deleted from the same place before may have left either behind.
-  func add(_ package: NoodletPackage) async throws -> NoodletPackage {
+  func add(_ package: NoodletPackage, picture: Data? = nil) async throws -> NoodletPackage {
     var name = String(package.manifest.title.map { "/:".contains($0) || $0.isNewline ? "-" : $0 }.prefix(60))
       .trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters))
     if name.hasPrefix(".") { name = "-" + name.dropFirst() }
@@ -549,10 +610,16 @@ struct HubPerson: Hashable, Identifiable, Decodable {
     let added = try NoodletPackage(url: place)
     try? links?.forget(added.url)
     await forgetData(of: added, secrets: secrets)
+    if let picture {
+      let thumbnail = root.appendingPathComponent("Thumbnails/\(added.key).png")
+      try? FileManager.default.createDirectory(at: thumbnail.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try? picture.write(to: thumbnail, options: .atomic)
+      try? PreviewCache.save(picture, for: added.url)
+    }
     scan()
     return added
   }
-  /// Moves a noodlet to the Trash, then deletes what it saved, its secrets, permissions and thumbnail.
+  /// Moves a noodlet to the Trash, then deletes what it saved, its secrets, permissions, thumbnail and video.
   /// Nothing is deleted when the move fails.
   func trash(
     _ package: NoodletPackage, secrets: AppletSecrets = .shared,
@@ -568,6 +635,7 @@ struct HubPerson: Hashable, Identifiable, Decodable {
     AppletPermissions.revoke(packageKey: package.key, defaults: defaults)
     for scope in ["user", "test"] { try? secrets.storage.save([:], account: "\(package.key).\(scope)") }
     try? FileManager.default.removeItem(at: root.appendingPathComponent("Thumbnails/\(package.key).png"))
+    try? FileManager.default.removeItem(at: clip(of: package.key))
   }
   func pin(_ key: String) {
     if pinned.contains(key) { pinned.removeAll { $0 == key } } else { pinned.append(key) }

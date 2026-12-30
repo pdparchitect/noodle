@@ -54,7 +54,7 @@
     request.signal.addEventListener('abort', abort, {once:true});
     try {
       const reply = await send({operation:'fetch', id, url:request.url, method:request.method,
-        headers:Object.fromEntries(request.headers), body:encoded, redirect:request.redirect});
+        headers:Object.fromEntries(request.headers), body:encoded, redirect:request.redirect, cache:request.cache});
       if (request.signal.aborted) throw new DOMException('Request aborted', 'AbortError');
       const body = (await browserFetch(reply.body)).body;
       const response = new Response(request.method === 'HEAD' || [204,205,304].includes(reply.status) ? null : body,
@@ -88,7 +88,9 @@
       read:async path => { const bytes = await readBytes(path); return bytes === null ? null : new Blob([bytes]); },
       write:writeBytes,
       // What noodle.storage keeps is its own, so a listing of data files leaves it out.
-      list:async (prefix = '') => (await list(String(prefix))).filter(entry => !entry.path.startsWith(STORAGE))
+      list:async (prefix = '') => (await list(String(prefix))).filter(entry => !entry.path.startsWith(STORAGE)),
+      // Only a Mac that keeps the data has a Finder to show it in; elsewhere this changes nothing.
+      reveal:async path => features.includes('reveal') ? send({operation:'reveal', path:String(path)}) : false
     }),
     storage:Object.freeze({
       get:async name => { const bytes = await readBytes(key(name)); return bytes === null ? null : JSON.parse(new TextDecoder().decode(bytes)); },
@@ -101,6 +103,26 @@
     menu:Object.freeze({set:async (id, {title, checked, enabled} = {}) => features.includes('menu') ? send({operation:'menu',id,title,checked,enabled}) : false}),
     window:Object.freeze(Object.fromEntries(['close','minimize','zoom','toggleFullScreen','mini','expand'].map(action=>[action,()=>send({operation:'window',action})])))
   }), writable:false});
+  // What the system shows as playing is the noodlet, by its name and icon, until the page sets details of its own.
+  const media = navigator.mediaSession;
+  let shown, noodlet;
+  const playing = async ({target}) => {
+    // Sound effects are too short for the system to show.
+    const own = () => media.metadata && media.metadata !== shown;
+    if (!(target instanceof HTMLMediaElement) || !(target.duration > 5) || own()) return;
+    noodlet ??= send({operation:'nowPlaying'}).catch(() => null);
+    const about = await noodlet;
+    if (!about || own()) return;
+    const title = document.title || about.title;
+    media.metadata = new MediaMetadata({title, artist:title === about.title ? '' : about.title, artwork:about.artwork ? [{src:about.artwork, sizes:'512x512', type:'image/png'}] : []});
+    shown = media.metadata;
+  };
+  if (media) {
+    document.addEventListener('playing', playing, true);
+    // One that is not in the document, as new Audio() makes, tells only itself.
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function (...args) { this.addEventListener('playing', playing); return play.apply(this, args); };
+  }
   const targetAttribute = 'data-' + location.hostname + '-id';
   window.__noodletControl = async r => {
     if(r.operation==='step') return await window.__noodletAnimation.step(r.frames ?? 1);

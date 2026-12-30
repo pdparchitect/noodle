@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import NoodleCore
+import NoodleSettingsUI
 import SwiftUI
 
 extension EnvironmentValues {
@@ -48,7 +49,6 @@ struct ForwardAttachmentSheet: View {
     @State private var chosenIDs: [UUID] = []
     @State private var comment = ""
     @State private var failure: String?
-    @FocusState private var searchFocused: Bool
 
     private var choosesSeveral: Bool {
         if case .useAsBackground = action { true } else { false }
@@ -76,9 +76,7 @@ struct ForwardAttachmentSheet: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
-            TextField("Search", text: $search)
-                .textFieldStyle(.roundedBorder)
-                .focused($searchFocused)
+            SearchField(text: $search, takesFocus: true)
             ScrollView {
                 LazyVStack(spacing: 2) {
                     ForEach(targets) { row($0) }
@@ -98,7 +96,6 @@ struct ForwardAttachmentSheet: View {
         }
         .padding(20)
         .frame(width: 420)
-        .onAppear { searchFocused = true }
         // A search that hides the chosen one leaves nothing chosen, so Send never goes somewhere unseen. Several
         // chosen for a background stay chosen while searching for the next.
         .onChange(of: targets.map(\.id)) { _, shown in

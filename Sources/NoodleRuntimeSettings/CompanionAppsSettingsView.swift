@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import AppKit
+import NoodleSettingsUI
 import SwiftUI
 
 public struct CompanionAppsSettingsView: View {
@@ -63,53 +64,15 @@ public struct CompanionAppsSettingsView: View {
     private func companionRow(_ app: CompanionApp) -> some View {
         let installation = installations[app]
         let updates = app.updateCheckURL(for: installation, update: updateChecker.updates[app]) != nil
-        return HStack(alignment: .top, spacing: 12) {
-            Image(systemName: app.systemImage)
-                .font(.system(size: 24))
-                .foregroundStyle(.secondary)
-                .frame(width: 32, height: 32)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(app.name).fontWeight(.semibold)
-                    Spacer()
-                    SettingsStatusLabel(
-                        title: installation == nil ? "Not installed" : "Installed",
-                        systemImage: installation == nil ? "arrow.down.circle" : "checkmark.circle.fill",
-                        color: installation == nil ? .secondary : .green
-                    )
-                }
-                Text(app.summary)
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    Group {
-                        if let installation {
-                            Text(installation.version.map { "Version \($0)" } ?? "Version unavailable")
-                                .textSelection(.enabled)
-                            if let update = updateChecker.updates[app] {
-                                Text("Update available — \(update.displayVersion)").foregroundStyle(.orange)
-                            }
-                        } else {
-                            Text(app.requirements)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Button(opening == app ? "Opening…" : installation == nil ? "Install" : updates ? "Update" : "Open") {
-                        open(app)
-                    }
-                    .buttonStyle(.accentLink)
-                    .disabled(opening != nil)
-                    .accessibilityLabel(installation == nil ? "Install \(app.name)" : updates ? "Update \(app.name)" : "Open \(app.name)")
-                    .help(installation == nil ? "Download \(app.name)"
-                          : updates ? "Open \(app.name) and check for updates" : "Open \(app.name)")
-                }
-            }
-        }
-        .padding(.vertical, 4)
+        let action = installation == nil ? "Install" : updates ? "Update" : "Open"
+        return CompanionAppRow(
+            name: app.name, systemImage: app.systemImage, summary: app.summary, isInstalled: installation != nil,
+            detail: installation.map { $0.version.map { "Version \($0)" } ?? "Version unavailable" } ?? app.requirements,
+            update: installation == nil ? nil : updateChecker.updates[app]?.displayVersion,
+            action: action,
+            help: installation == nil ? "Download \(app.name)"
+                : updates ? "Open \(app.name) and check for updates" : "Open \(app.name)",
+            isOpening: opening == app, isDisabled: opening != nil) { open(app) }
     }
 
     /// TestFlight until Mobile is on the App Store.

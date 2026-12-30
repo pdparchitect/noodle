@@ -40,7 +40,7 @@ struct DesktopSpace {
 
     func holdsWork(_ member: CustomSpace.Member?) -> Bool {
         guard let ids else { return true }
-        guard let member, let id = Self.resolve(member.hub, member.conversation, hubs: hubs) else { return false }
+        guard let member, let id = Self.resolve(member.hub, member.id, hubs: hubs) else { return false }
         return ids.contains(id)
     }
 
@@ -49,10 +49,10 @@ struct DesktopSpace {
     }
 
     func member(_ id: String) -> CustomSpace.Member? {
-        if let uuid = UUID(uuidString: id) { return CustomSpace.Member(hub: nil, conversation: uuid) }
+        if let uuid = UUID(uuidString: id) { return CustomSpace.Member(hub: nil, id: uuid) }
         for hub in hubs {
             if let row = hub.rows.first(where: { $0.value == id }) {
-                return CustomSpace.Member(hub: hub.key, conversation: row.key)
+                return CustomSpace.Member(hub: hub.key, id: row.key)
             }
         }
         return nil

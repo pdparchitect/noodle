@@ -29,8 +29,8 @@ SUITES = {
     "applet": (["Applet"], []),
     "applet-rendering": (["Applet"], ["scripts/install-tuist.sh"]),
     # Its runner is the one a Noodle Server release compiles the agent for macOS computers on.
-    "bridge": (["Computer/Bridge"], ["Computer/Resources/macOS/guest/NoodleAgent.swift"]),
-    "browser": (["Browser"], []),
+    "bridge": (["Computer/Bridge"], ["Computer/Resources/Agent/NoodleAgent.swift"]),
+    "browser": (["Browser", "Browser/BrowserProtocol"], []),
     # The Hub builds on the root package, so whatever can affect the root package builds it too.
     "hub": (["Hub"], []),
     "mobile": (["Mobile"], ["scripts/mobile.sh", "scripts/install-tuist.sh", "scripts/build-priority.sh"]),
@@ -40,10 +40,12 @@ SUITES = {
     "terminal-windows": (["Terminal", "Shared/HubLink"], ["scripts/test-terminal-windows.ps1", "scripts/install-swift-windows.ps1",
                                                    "scripts/fetch-msquic-windows.ps1", "scripts/windows-common.ps1"]),
     # Noodle Server, on macOS and on Linux with the Hub engine and the wire it builds on there, and on Linux the
-    # computer packages ncomputerd shares with Noodle Computer, live views' encoding and Applet's protocol.
+    # computer packages ncomputerd shares with Noodle Computer, live views' encoding, and Applet's and Browser's protocols.
     "server": (["Server"], []),
-    "server-linux": (["", "Shared/HubLink", "Shared/Surface", "Shared/SurfaceEncoding", "Applet/Protocol", "Server", "Computer/Bridge",
-                      "Computer/Core", "Computer/Containers", "Server/Computer"], []),
+    "server-linux": (["", "Shared/HubLink", "Shared/Surface", "Shared/SurfaceEncoding", "Applet/Protocol", "Browser/BrowserProtocol", "Server", "Computer/Bridge",
+                      "Computer/Core", "Computer/Containers", "Server/Computer"],
+                     # Its runner is the one a Noodle Server release compiles the agent for Linux computers on.
+                     ["Computer/Resources/Agent/NoodleAgent.swift"]),
     # Noodle Server on Windows, with the POSIX calls it makes there and the Hub link over msquic.
     "server-windows": (["", "Shared/HubLink", "Shared/Surface", "Shared/WindowsPOSIX", "Server"],
                        ["scripts/test-server-windows.ps1", "scripts/install-swift-windows.ps1", "scripts/fetch-msquic-windows.ps1",

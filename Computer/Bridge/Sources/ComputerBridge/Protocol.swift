@@ -37,11 +37,15 @@ public struct RemoteComputer: Codable, Hashable, Identifiable, Sendable {
     public var hasWebDisplay: Bool?
     /// Whom Noodle Hub keeps it for, as the Hub last said.
     public var owner: ComputerOwner?
+    /// The release of its kind's system, as "Ubuntu 24.04", where its provider says.
+    public var release: String?
+    /// Whether it is Noodle Hub's, for one of its people or for nobody any more, rather than this Mac's own.
+    public var hub: Bool?
     public init(id: UUID, name: String, description: String? = nil, kind: String, state: String, symbol: String, colour: Int = 0, icon: Data? = nil, hasWebDisplay: Bool? = nil,
-                owner: ComputerOwner? = nil) {
+                owner: ComputerOwner? = nil, release: String? = nil) {
         self.id = id; self.name = name; self.description = description; self.kind = kind; self.state = state
         self.symbol = symbol; self.colour = colour; self.icon = icon
-        self.hasWebDisplay = hasWebDisplay; self.owner = owner
+        self.hasWebDisplay = hasWebDisplay; self.owner = owner; self.release = release
     }
 }
 
@@ -64,7 +68,7 @@ public enum ComputerOperation: String, Codable, Sendable {
     case idle
     /// The caller's own open terminals on a computer, so a bot can find and close ones it lost.
     case terminalList
-    /// The provider's administrator moving a Linux computer to its image's current version, keeping people's files.
+    /// The provider's administrator moving a container to its image's current version, keeping people's files.
     case updateImage
     /// A person browsing a computer's files, as Noodle Computer's Files does on the Mac: a folder's entries, and a
     /// change to one: making a folder, renaming or moving, removing, or copying a file.
@@ -139,13 +143,18 @@ public struct ComputerDraft: Codable, Equatable, Sendable {
 }
 
 /// A kind of computer a client may make.
+/// What a provider can make. A virtual machine's template names its kind, as Linux, and the release of that kind's
+/// system it installs, as Ubuntu 24.04: each release is a template of its own, and a client offers one entry for a kind,
+/// with a choice of release once there is more than one.
 public struct ComputerTemplateSummary: Codable, Equatable, Identifiable, Sendable {
     public var id: String
     public var name: String
     public var description: String
     public var symbol: String
-    public init(id: String, name: String, description: String, symbol: String) {
-        self.id = id; self.name = name; self.description = description; self.symbol = symbol
+    public var kind: String?
+    public var release: String?
+    public init(id: String, name: String, description: String, symbol: String, kind: String? = nil, release: String? = nil) {
+        self.id = id; self.name = name; self.description = description; self.symbol = symbol; self.kind = kind; self.release = release
     }
 }
 
@@ -416,6 +425,7 @@ public struct ComputerReference: Codable, Hashable, Sendable {
         // whom the Hub keeps it for is the Hub's.
         self.computer.description = nil
         self.computer.owner = nil
+        self.computer.hub = nil
         self.terminalPreview = String(terminalPreview.suffix(2000)); self.view = view; self.previewImage = previewImage
     }
 }
@@ -441,6 +451,7 @@ public struct ComputerCard: Codable, Hashable, Sendable {
         self.computer = computer; self.agentID = agentID; self.terminalID = terminalID
         self.computer.description = nil
         self.computer.owner = nil
+        self.computer.hub = nil
         self.capturedAt = Date(); self.terminalPreview = String(terminalPreview.suffix(2000))
         self.view = view; self.previewImage = previewImage
     }

@@ -14,9 +14,9 @@ import Crypto
 import Foundation
 import Glibc
 
-/// What running Linux computers takes on this machine: the Mac's kernel and Cloud Hypervisor.
+/// What running containers takes on this machine: the Mac's kernel and Cloud Hypervisor.
 enum ContainerTools {
-    /// The kernel Noodle Computer's Linux computers boot on the Mac, which these boot too.
+    /// The kernel Noodle Computer's containers boot on the Mac, which these boot too.
     static let pinnedKernel = "08c33f0a0580e92a7ed08e4d40d593a7dd4ca738ee5906b06f329d973d37e616"
     static let kernelName = "vmlinux-arm64"
 
@@ -67,7 +67,7 @@ enum ContainerTools {
     }
 }
 
-/// The network Linux computers share: a bridge on this machine, with NAT to its own network, and each running
+/// The network containers share: a bridge on this machine, with NAT to its own network, and each running
 /// computer's TAP device on it.
 // TODO: Use LinuxBridgedNetwork for TAPs and addresses once its TAPDevice lets Cloud Hypervisor attach (#398).
 enum ContainerNetwork {
@@ -82,7 +82,7 @@ enum ContainerNetwork {
         mutating func take(_ id: String) throws -> CIDRv4 {
             let base = gateway.value & 0xFFFF_FF00
             guard let host = (2...254).map(UInt32.init).first(where: { !taken.values.contains($0) }) else {
-                throw ComputerBridgeError("This machine runs as many Linux computers as their network has room for.")
+                throw ComputerBridgeError("This machine runs as many containers as their network has room for.")
             }
             taken[id] = host
             return try CIDRv4("\(IPv4Address(base | host))/24")
@@ -182,7 +182,7 @@ enum ContainerDesktop {
         """
 }
 
-/// Runs Linux computers as Noodle Computer does on the Mac, each its own small virtual machine from the same images
+/// Runs containers as Noodle Computer does on the Mac, each its own small virtual machine from the same images
 /// and disks, here under Cloud Hypervisor and KVM through the same Containerization.
 @MainActor public final class CloudHypervisorContainers: ContainerHost {
     let data: URL
@@ -236,16 +236,16 @@ enum ContainerDesktop {
 
     public func unavailable() -> String? {
         #if !arch(arm64)
-        return "Linux computers need an Arm machine here for now."
+        return "Containers need an Arm machine here for now."
         #else
         guard access("/dev/kvm", R_OK | W_OK) == 0 else {
-            return "This machine cannot run Linux computers: ncomputerd cannot use KVM (/dev/kvm). Add its account to the kvm group."
+            return "This machine cannot run containers: ncomputerd cannot use KVM (/dev/kvm). Add its account to the kvm group."
         }
         guard kernel != nil else {
-            return "This machine cannot run Linux computers: Noodle Computer's Linux kernel is missing. Put vmlinux-arm64 in \(data.appendingPathComponent("Runtime").path)."
+            return "This machine cannot run containers: Noodle Computer's Linux kernel is missing. Put vmlinux-arm64 in \(data.appendingPathComponent("Runtime").path)."
         }
         guard ContainerTools.hypervisor(beside: ContainerTools.program, data: data) != nil else {
-            return "This machine cannot run Linux computers: install Cloud Hypervisor (cloud-hypervisor)."
+            return "This machine cannot run containers: install Cloud Hypervisor (cloud-hypervisor)."
         }
         return nil
         #endif
@@ -287,7 +287,7 @@ enum ContainerDesktop {
     public func updateImage(_ computer: Computer, in folder: URL, progress: @escaping @MainActor (String) -> Void) async throws -> ImageUpdate {
         await stopping[computer.id]?.value
         guard let kernel, let hypervisor = ContainerTools.hypervisor(beside: ContainerTools.program, data: data) else {
-            throw ComputerBridgeError(unavailable() ?? "This machine cannot run Linux computers.")
+            throw ComputerBridgeError(unavailable() ?? "This machine cannot run containers.")
         }
         let previous = try ContainerDiskState.load(in: folder)
         guard let candidate = try await ContainerImages.prepareImage(computer: computer, directory: folder, cache: cache, previous: previous,
@@ -316,7 +316,7 @@ enum ContainerDesktop {
     public func start(_ computer: Computer, in folder: URL) async throws -> any ComputerRun {
         await stopping[computer.id]?.value
         guard let kernel, let hypervisor = ContainerTools.hypervisor(beside: ContainerTools.program, data: data) else {
-            throw ComputerBridgeError(unavailable() ?? "This machine cannot run Linux computers.")
+            throw ComputerBridgeError(unavailable() ?? "This machine cannot run containers.")
         }
         var interface: (any Interface)?
         let interfaceID = UUID().uuidString
@@ -373,7 +373,7 @@ enum ContainerDesktop {
     }
 }
 
-/// A Linux computer while it runs: its virtual machine, the workspace container in it, and clients' shells and files.
+/// A container while it runs: its virtual machine, the workspace container in it, and clients' shells and files.
 @MainActor final class ContainerMachine: ComputerRun {
     private var knownHome: String?
     /// The computer's user's home, as its own shell has it.

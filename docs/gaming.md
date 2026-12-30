@@ -73,8 +73,9 @@ Either way:
 ## Play on iPhone and iPad
 
 Games reach the phone through a Noodle Hub, including This Mac as a Hub. Tap
-the game's card in the conversation. It runs on the phone, or live from the Hub
-if you choose **Run on Hub**. Games that list their buttons show on-screen
+the game's card in the conversation, or find it under **Library** or **Play** in
+the **…** menu. It runs on the phone, or live from the Hub if you choose
+**Run on Hub**. Games that list their buttons show on-screen
 controls over the game; the controller button at the top hides and shows them,
 and the keyboard button beside it still types. To feel the buttons as you
 press them, turn on **Haptics for On-Screen Controls** in Settings.

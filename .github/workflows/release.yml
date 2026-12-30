@@ -250,6 +250,7 @@ jobs:
     needs: [versions]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && contains(fromJSON(needs.versions.outputs.suites), 'applet-rendering')
     runs-on: macos-26
+    environment: mac-release
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
@@ -342,6 +343,9 @@ jobs:
           lfs: true
       - name: Test Browser
         run: swift test --disable-sandbox --package-path Browser --scratch-path .build/browser
+      # What every host shares, with the tests that need a Mac, which the Linux job leaves out.
+      - name: Test what browser hosts share
+        run: swift test --disable-sandbox --package-path Browser/BrowserProtocol --scratch-path .build/browser-protocol
 
   test-hub:
     needs: [versions]
@@ -449,7 +453,7 @@ jobs:
     needs: [versions]
     if: contains(fromJSON(needs.versions.outputs.suites), 'server-linux')
     # Noodle Server on Linux and what it builds on: the wire, NoodleCore and NoodleToolConnections, the computer packages
-    # ncomputerd shares with Noodle Computer, live views' encoding and Applet's protocol, with the tests that run there.
+    # ncomputerd shares with Noodle Computer, live views' encoding, and Applet's and Browser's protocols, with the tests that run there.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # The toolchain image Noodle Push builds with.
@@ -489,6 +493,8 @@ jobs:
         run: swift test --package-path Shared/SurfaceEncoding --scratch-path .build/linux-surface-encoding --force-resolved-versions
       - name: Test Applet's connection and the noodlet service nappletd and noodled share, on Linux
         run: swift test --package-path Applet/Protocol --scratch-path .build/linux-applet-protocol --force-resolved-versions
+      - name: Test Browser's connection and the service that answers every browser request, on Linux
+        run: swift test --package-path Browser/BrowserProtocol --scratch-path .build/linux-browser-protocol --force-resolved-versions
       - name: Test ncomputerd, Noodle Server Computer on Linux
         run: swift test --package-path Server/Computer --scratch-path .build/linux-computer-linux --force-resolved-versions
       - name: Test Noodle Server
@@ -510,26 +516,36 @@ jobs:
         shell: pwsh
         run: ./scripts/test-server-windows.ps1
 
-  # Noodle for Windows, built and packed as its release is, then tested; on x86_64 only, as a release builds arm64 too.
+  # Both legs gate test-windows. Run the debug suite without waiting for the release package.
+  # The separate windows-release workflow still builds the shipping x64 and arm64 packages from scratch.
   test-windows:
     needs: [versions]
     if: contains(fromJSON(needs.versions.outputs.suites), 'windows')
+    strategy:
+      fail-fast: false
+      matrix:
+        configuration: [debug, release]
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      # Only the app's icon, which its Windows resources are built from, not every LFS asset.
       - name: Fetch the app icon from Git LFS
         run: git lfs pull --include "Support/Assets.xcassets/AppIcon.appiconset/*"
+      # The release script fetches these itself. DesktopSourceTests reads the actual JPEGs.
+      - name: Fetch the bot faces for tests
+        if: matrix.configuration == 'debug'
+        run: git lfs pull --include "Shared/Brand/Sources/NoodleBrand/Faces/*"
       - name: Install Swift
         shell: pwsh
         run: ./scripts/install-swift-windows.ps1
       - name: Build and pack Noodle for Windows
+        if: matrix.configuration == 'release'
         shell: pwsh
         run: ./scripts/package-windows-release.ps1
       - name: Test Noodle for Windows
+        if: matrix.configuration == 'debug'
         shell: pwsh
         run: ./scripts/test-windows.ps1
 
@@ -918,6 +934,7 @@ jobs:
       always() && !cancelled() && needs.tag.result == 'success' &&
       needs.versions.outputs.mobile == 'true'
     runs-on: macos-26
+    environment: ios-release
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
@@ -966,9 +983,7 @@ jobs:
           pattern: windows-release-*
           path: dist
           merge-multiple: true
-      # Only once the Windows update key exists; until then the release goes out without the Windows feed.
       - uses: actions/download-artifact@v7
-        continue-on-error: true
         with:
           name: windows-feed
           path: dist
@@ -987,8 +1002,7 @@ jobs:
           sha256sum -c Noodle-windows-arm64.msi.sha256
           sha256sum -c Noodle-windows-x86_64.msi.sha256
           cd ..
-          feed=()
-          if [ -s dist/appcast-windows.xml ]; then feed=(dist/appcast-windows.xml); fi
+          test -s dist/appcast-windows.xml
           # Existing releases (including drafts) require recovery, never replacement.
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release $tag exists; inspect it before retrying." >&2
@@ -1001,7 +1015,7 @@ jobs:
             dist/Noodle-windows-x86_64.zip dist/Noodle-windows-x86_64.zip.sha256 \
             dist/Noodle-windows-arm64.msi dist/Noodle-windows-arm64.msi.sha256 \
             dist/Noodle-windows-x86_64.msi dist/Noodle-windows-x86_64.msi.sha256 \
-            ${feed[@]+"${feed[@]}"} \
+            dist/appcast-windows.xml \
             --draft --verify-tag --notes-file dist/release-notes.md --title "Noodle $version"
           gh release edit "$tag" --draft=false --latest
 

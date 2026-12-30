@@ -79,7 +79,7 @@ import Observation
         }
         return LinkComputer(id: computer.id, name: computer.name, description: computer.description, kind: computer.kind,
                             state: computer.state, symbol: computer.symbol, colour: computer.colour, icon: computer.icon,
-                            botIDs: bots.sorted { $0.uuidString < $1.uuidString }, hasDesktop: computer.hasWebDisplay)
+                            botIDs: bots.sorted { $0.uuidString < $1.uuidString }, hasDesktop: computer.hasWebDisplay, release: computer.release)
     }
 
     /// The kinds of computer Noodle Computer on this Mac can make.
@@ -566,7 +566,7 @@ extension ComputerDraft {
 
 extension HubComputers: HubComputing {
     public func linkTemplates(for user: HubUser) async throws -> [LinkComputerTemplate] {
-        try await templates(for: user).map { LinkComputerTemplate(id: $0.id, name: $0.name, description: $0.description, symbol: $0.symbol) }
+        try await templates(for: user).map { LinkComputerTemplate(id: $0.id, name: $0.name, description: $0.description, symbol: $0.symbol, kind: $0.kind, release: $0.release) }
     }
 
     public func create(_ draft: LinkComputerDraft, for user: HubUser) async throws -> LinkComputer {
@@ -586,11 +586,7 @@ extension HubComputers: HubComputing {
         registry.addressed(await idle()).map { HubIdleNotice(agentID: $0.agentID, note: $0.note) }
     }
 
-    public func liveView(computer: UUID, terminal: UUID?, bot: UUID, for user: HubUser) async throws -> any HubLiveView {
+    public func liveView(computer: UUID, terminal: UUID?, bot: UUID?, for user: HubUser) async throws -> any HubLiveView {
         SurfaceLiveView(socket: try await openSurface(computer: computer, terminal: terminal, bot: bot, for: user))
-    }
-
-    public func liveView(computer: UUID, for user: HubUser) async throws -> any HubLiveView {
-        SurfaceLiveView(socket: try await openSurface(computer: computer, terminal: nil, bot: nil, for: user))
     }
 }

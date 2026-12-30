@@ -4,6 +4,7 @@
 import SwiftUI
 import NoodleCore
 import NoodleRuntime
+import NoodleSettingsUI
 
 /// Signs an OpenCode login in to one of OpenCode's providers, with a key or in the browser, as `opencode auth login` does.
 struct OpenCodeSignInSheet: View {
@@ -63,8 +64,7 @@ struct OpenCodeSignInSheet: View {
 
     @ViewBuilder private var choosing: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField("Search", text: $search, prompt: Text("Search providers"))
-                .textFieldStyle(.roundedBorder)
+            SearchField("Search providers", text: $search)
             List(found, selection: $selection) { integration in
                 HStack {
                     Text(integration.name)

@@ -3,6 +3,7 @@
 
 import SwiftUI
 import NoodleCore
+import NoodleSettingsUI
 
 /// What the picker calls the bots and the group they join.
 struct GroupMemberWords {
@@ -180,8 +181,7 @@ struct GroupMemberChooser: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            TextField("Search \(words.bots)", text: $search)
-                .textFieldStyle(.roundedBorder)
+            SearchField("Search \(words.bots)", text: $search)
             ScrollView {
                 LazyVStack(spacing: 4) {
                     ForEach(available) { agent in

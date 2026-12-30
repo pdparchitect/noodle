@@ -3,6 +3,7 @@
 
 import AppletCore
 import NoodletFormat
+import SwiftUI
 import XCTest
 
 @testable import NoodleApplet
@@ -27,7 +28,7 @@ final class MenuTests: XCTestCase {
             runner.stop()
             try? FileManager.default.removeItem(at: root)
         }
-        try await runner.start()
+        try await runner.load()
         _ = try await runner.evaluate("await noodle.menu.set('play', {title:'Pause'}); await noodle.menu.set('mute', {checked:true}); return await noodle.menu.set('next', {enabled:false})")
 
         let menu = try XCTUnwrap(runner.page.dockMenu())
@@ -42,6 +43,46 @@ final class MenuTests: XCTestCase {
             if chosen == "[]" { try await Task.sleep(for: .milliseconds(20)) }
         }
         XCTAssertEqual(chosen, #"["play"]"#)
+    }
+
+    /// Items in a submenu are changed, chosen and marked for the Dock as any other.
+    @MainActor func testItemsInASubmenuWorkAsAnyOther() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let manifest = #"{"version":1,"title":"Player","runtime":"html","entry":"index.html","menus":[{"title":"Playback","items":[{"id":"play","title":"Play","dock":true},{"title":"Speed","items":[{"id":"slow","title":"0.5×","dock":true},"-",{"id":"normal","title":"1×","checked":true}]},{"id":"next","title":"Next","dock":true}]}]}"#
+        let html = "<title>Player</title><script>window.chosen=[];addEventListener('menu',e=>chosen.push(e.detail.id))</script>"
+        let package = try NoodletPackage.install([
+            "noodlet.json": Data(manifest.utf8), "index.html": Data(html.utf8),
+        ], to: root.appendingPathComponent("Player.noodlet"))
+        let runner = WebRunner(
+            package: package, dataRoot: root, log: AppletLog(url: root.appendingPathComponent("log.txt")),
+            size: CGSize(width: 300, height: 200), storeID: UUID(), rememberFrame: false)
+        defer {
+            runner.stop()
+            try? FileManager.default.removeItem(at: root)
+        }
+        try await runner.load()
+        _ = try await runner.evaluate("await noodle.menu.set('slow', {title:'Half',checked:true}); return await noodle.menu.set('normal', {checked:false})")
+        let changed = #"[{"title":"Playback","items":[{"id":"play","title":"Play","dock":true},{"title":"Speed","items":[{"id":"slow","title":"Half","checked":true,"dock":true},"-",{"id":"normal","title":"1×","checked":false}]},{"id":"next","title":"Next","dock":true}]}]"#
+        XCTAssertEqual(runner.page.menus, try JSONDecoder().decode([NoodletMenu].self, from: Data(changed.utf8)))
+
+        let shown = NSHostingMenu(rootView: NoodletMenuEntries(entries: runner.page.menus[0].items) { runner.page.choose($0) })
+        shown.update()
+        XCTAssertEqual(shown.items.map(\.title), ["Play", "Speed", "Next"])
+        let speed = try XCTUnwrap(shown.items.first { $0.title == "Speed" }?.submenu)
+        speed.update()
+        XCTAssertEqual(speed.items.map(\.title), ["Half", "", "1×"])
+        XCTAssertEqual(speed.items.map(\.state), [.on, .off, .off])
+
+        let dock = try XCTUnwrap(runner.page.dockMenu())
+        XCTAssertEqual(dock.items.map(\.title), ["Play", "Half", "Next"], "Flat, in the order of the menus")
+        dock.performActionForItem(at: 1)
+        var chosen: String? = "[]"
+        for _ in 0..<100 where chosen == "[]" {
+            chosen = try await runner.evaluate("return window.chosen") as? String
+            if chosen == "[]" { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        XCTAssertEqual(chosen, #"["slow"]"#)
     }
 
     @MainActor func testWithoutMarkedItemsTheDockHasNone() throws {
@@ -76,7 +117,7 @@ final class MenuTests: XCTestCase {
             runner.stop()
             try? FileManager.default.removeItem(at: root)
         }
-        try await runner.start()
+        try await runner.load()
         let page = runner.page
         XCTAssertEqual(page.menus, package.manifest.menus)
         var changes = 0

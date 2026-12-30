@@ -22,6 +22,7 @@ public struct BrowserReference: Codable, Hashable, Sendable {
         // whom the Hub keeps it for is the Hub's.
         self.browser.description = nil
         self.browser.owner = nil
+        self.browser.hub = nil
         // Conversation metadata stores ISO-8601 dates at whole-second precision.
         // Keep its reference identical to the separately encoded document.
         self.capturedAt = Date(timeIntervalSince1970: capturedAt.timeIntervalSince1970.rounded(.down))

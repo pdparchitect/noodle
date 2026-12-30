@@ -26,6 +26,8 @@ import SwiftUI
   @Published private(set) var login: String?
   /// Where connecting has got to; nil when it is not under way.
   @Published private(set) var step: Step?
+  /// Finding the account connected before; nil once `login` is known.
+  @Published private(set) var reading: Task<Void, Never>?
   private(set) var connecting: Task<Void, Never>?
   private var renewing: Task<String, Error>?
   private let storage: AppletSecretStorage
@@ -37,7 +39,11 @@ import SwiftUI
     self.storage = storage
     self.send = send
     self.pause = pause
-    login = (try? storage.load("github"))?["login"]
+    // macOS may take its time to open the Keychain, or ask the person first, so nothing waits for it.
+    reading = Task {
+      login = await Task.detached { (try? storage.load("github"))?["login"] }.value
+      reading = nil
+    }
   }
 
   func connect() {
@@ -185,8 +191,10 @@ struct AppletPublishingSettingsView: View {
 
   var body: some View {
     SettingsListPanel(empty: "", isEmpty: false) {
-      SettingsListRow(title: "GitHub", detail: github.login ?? "Not connected") {
-        if github.login == nil {
+      SettingsListRow(title: "GitHub", detail: github.login ?? (github.reading == nil ? "Not connected" : "Loading…")) {
+        if github.reading != nil {
+          EmptyView()
+        } else if github.login == nil {
           Button("Connect…") { github.connect() }
         } else {
           Button("Disconnect") { github.disconnect() }

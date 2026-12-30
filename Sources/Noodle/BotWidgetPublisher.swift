@@ -80,7 +80,7 @@ extension NoodleStore {
                               isWorking: phase == .working,
                               finishedAt: runtime.lastActiveDates[agent.id]), agent)
         }
-        let ordered = WidgetBots.launcher(bots.map(\.bot), pinnedConversationIDs: pinnedConversationIDs).map(\.id)
+        let ordered = WidgetBots.launcher(bots.map(\.bot), pinnedConversationIDs: allPinnedConversationIDs).map(\.id)
         return ordered.compactMap { id in bots.first { $0.bot.id == id } }
     }
 

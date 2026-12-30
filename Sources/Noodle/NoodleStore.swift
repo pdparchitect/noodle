@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import AppKit
+import AppletBridge
+import BrowserBridge
+import ComputerBridge
 import Foundation
 import HubCore
 import HubLink
@@ -53,6 +56,8 @@ final class NoodleStore {
     private(set) var tasksByAgent: [UUID: [AgentTask]] = [:]
     /// The bots' calls held for the person's approval.
     let approvals: AgentApprovalDesk
+    /// What the person shares privately with their bots.
+    let privateShares: PrivateShareDesk
     private(set) var conversations: [BotConversation] = [] {
         didSet {
             let old = conversationsByID
@@ -103,7 +108,9 @@ final class NoodleStore {
             }
         }
     }
-    private(set) var pinnedConversationIDs: [UUID] = []
+    /// What is pinned in This Mac's space, and on its owner's devices in this Mac's: conversations, noodlets, computers
+    /// and browsers by their IDs, in order. All shows them too until its own pins, which follow the person, are changed.
+    var thisMacPins: [UUID] { thisMac.pins }
     /// How this Mac's own groups notify. Those of a joined Hub are kept there.
     private(set) var groupNotificationSettings = GroupNotificationSettings() {
         didSet { updateDockBadge() }
@@ -132,10 +139,29 @@ final class NoodleStore {
     /// What the main window shows, remembered so Noodle opens on it again next time.
     var selectedConversationID: UUID? {
         didSet {
-            if selectedConversationID != oldValue {
+            if selectedConversationID != nil { libraryShown = nil }
+            // The Library in its place leaves it remembered.
+            if selectedConversationID != oldValue, libraryShown == nil {
                 UserDefaults.standard.set(selectedConversationID?.uuidString, forKey: Self.selectionKey)
             }
         }
+    }
+    /// The part of the Library the main window shows in place of a conversation.
+    private(set) var libraryShown: LibrarySection?
+    func showLibrary(_ section: LibrarySection) {
+        libraryShown = section
+        selectedConversationID = nil
+    }
+    /// Back to the conversation it was opened over.
+    func closeLibrary() {
+        guard libraryShown != nil else { return }
+        libraryShown = nil
+        selectedConversationID = savedConversationID ?? conversations.first { !isArchived($0) }?.id
+    }
+    /// The one the main window was left on last time, while it is still there and not archived.
+    private var savedConversationID: UUID? {
+        let saved = UserDefaults.standard.string(forKey: Self.selectionKey).flatMap(UUID.init(uuidString:))
+        return conversations.first { $0.id == saved && !isArchived($0) }?.id
     }
     static let selectionKey = "Noodle.selectedConversation"
     var searchText = "" {
@@ -295,6 +321,7 @@ final class NoodleStore {
     @ObservationIgnored private let noodletOverlay = NoodletAnnotationOverlay()
     @ObservationIgnored private var hubMirrorTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
     @ObservationIgnored private let botWidgets = BotWidgetPublisher()
+    @ObservationIgnored private let spotlight = SpotlightPublisher()
     let harnessSetup: HarnessSetupController
     let connectsServices: Bool
     private var transcriptRefreshTask: Task<Void, Never>?
@@ -369,6 +396,8 @@ final class NoodleStore {
         let revocations = ToolRevocations()
         let approvals = AgentApprovalDesk()
         self.approvals = approvals
+        privateShares = PrivateShareDesk(PrivateShares(repository: self.repository,
+                                                       key: repository == nil ? PrivateShares.keychainKey() : PrivateShares.temporaryKey()))
         let toolHost = ToolHostServices.repository(self.repository, revoked: { revocations.handle($0, $1, $2) },
                                                    approvalsChanged: { id in Task { @MainActor in approvals.reload(agent: id) } },
                                                    grants: approvals.grants) {
@@ -452,7 +481,12 @@ final class NoodleStore {
         messenger.onCallRequested = { [weak self] id in Task { @MainActor in self?.ringCall(of: id) } }
         messenger.onTasksChanged = { [weak self] id in
             // Devices this Mac serves list its bots again to see the change.
-            Task { @MainActor in self?.reloadTasks(of: id); self?.thisMac.hub?.bots.tasksChanged(of: id) }
+            Task { @MainActor in
+                guard let self else { return }
+                self.reloadTasks(of: id)
+                self.runtime.recordFinishedTasks(of: id, repository: self.repository)
+                self.thisMac.hub?.bots.tasksChanged(of: id)
+            }
         }
         messenger.onApprovalsChanged = { id in Task { @MainActor in approvals.reload(agent: id) } }
         messenger.noodletHasPreview = { [applets] url in await applets.hasPreview(url) }
@@ -463,6 +497,7 @@ final class NoodleStore {
             }
         }
         connectApprovals()
+        connectPrivateShares()
         thisMac.onBotsEdited = { [weak self] in
             guard let self else { return }
             self.reload()
@@ -480,7 +515,6 @@ final class NoodleStore {
         thisMac.onBackgroundChanged = { [weak self] in self?.reloadBackground(of: $0) }
         // A device changed this Mac's tools, computers or browsers, in the files these controllers keep.
         thisMac.onToolsEdited = { [weak self] in self?.reloadToolsEditedElsewhere() }
-        thisMac.onPinsEdited = { [weak self] in self?.reloadPins() }
         thisMac.onNotificationsEdited = { [weak self] in self?.reloadMutes() }
         // The owner's phone shares this Mac's bots through the Hubs it joined.
         thisMac.hubSharing = { [weak self] id in await self?.hubSharing(ofAgent: id) ?? [] }
@@ -506,6 +540,7 @@ final class NoodleStore {
         self.runtime.connectSignIns(setup: harnessSetup, profiles: harnessProfiles, repository: self.repository) { [weak self] in
             self?.agents ?? []
         }
+        spaceList.firstPins = { [weak self] in self.map { store in store.thisMacPins.map { store.spaceMember(for: $0) } } ?? [] }
         if connectsServices {
             spaceSync = SpaceCloudSync.ifEntitled(list: spaceList, stateFile: self.repository.rootURL.appendingPathComponent("spaces-sync.json"))
         }
@@ -585,7 +620,7 @@ final class NoodleStore {
                order: hubSpaceOrder, custom: customSpaces)
     }
 
-    private func mirror(withSpaceKey key: String) -> HubMirror? {
+    func mirror(withSpaceKey key: String) -> HubMirror? {
         hubMirrors.first { Self.spaceKey(of: $0) == key }
     }
 
@@ -617,7 +652,7 @@ final class NoodleStore {
         UserDefaults.standard.set(space, forKey: Self.spaceKey)
     }
 
-    private static func spaceKey(of mirror: HubMirror) -> String? { mirror.pairing.hub?.key.x963.base64EncodedString() }
+    private static func spaceKey(of mirror: HubMirror) -> String? { mirror.pairing.hub?.key.spaceKey }
 
     /// The joined Hubs in the order the person put their spaces in, after All.
     var spaceMirrors: [HubMirror] {
@@ -689,13 +724,18 @@ final class NoodleStore {
     }
 
     /// A Hub's bots and groups by the Hub's key and their conversation there, so the person's other devices find them too.
-    private func spaceMember(for conversationID: UUID) -> CustomSpace.Member {
-        if let mirror = hubMirror(forConversation: conversationID), let key = Self.spaceKey(of: mirror),
-           let remote = mirror.remoteConversation(local: conversationID) {
-            return CustomSpace.Member(hub: key, conversation: remote)
+    private func spaceMember(for conversationID: UUID) -> CustomSpace.Member { named(pin(ofConversation: conversationID)) }
+
+    /// How a conversation is named among the shown pins; this Mac's own, like its noodlets, computers and browsers, by no Hub.
+    private func pin(ofConversation id: UUID) -> CustomSpace.Member {
+        if let mirror = hubMirror(forConversation: id), let key = Self.spaceKey(of: mirror), let remote = mirror.remoteConversation(local: id) {
+            return CustomSpace.Member(hub: key, id: remote)
         }
-        return CustomSpace.Member(hub: thisMac.key, conversation: conversationID)
+        return CustomSpace.Member(hub: nil, id: id)
     }
+
+    /// The same as the person's other devices know it: this Mac's own by its key, once it has one.
+    private func named(_ pin: CustomSpace.Member) -> CustomSpace.Member { CustomSpace.Member(hub: pin.hub ?? thisMac.key, id: pin.id) }
 
     /// The member a space holds for the conversation, however it was named: this Mac's own may be named by
     /// this Mac's key or, from before it served any device, by none.
@@ -721,10 +761,28 @@ final class NoodleStore {
         return mirror
     }
 
-    /// All's pins are this Mac's own, and This Mac shows them too; a Hub's space shows the pins the Hub keeps
-    /// for every device, and a space the person made its own.
-    private var shownPinnedIDs: [UUID] {
-        spaces.customPins(resolve: resolveConversation) ?? spaceMirror?.pinnedConversations ?? pinnedConversationIDs
+    /// The space whose own pins are shown: All or one the person made. A Hub keeps its space's pins, for every device,
+    /// and This Mac's are this Mac's.
+    private var pinSpace: CustomSpace? { isShowingAll ? spaceList.space(CustomSpace.allID) : shownCustomSpace }
+
+    private var shownPins: [CustomSpace.Member] {
+        if let space = pinSpace { return spaces.pins(in: space, resolve: CustomSpace.Member.init) }
+        if let mirror = spaceMirror { return mirror.pins.map { CustomSpace.Member(hub: Self.spaceKey(of: mirror), id: $0) } }
+        return thisMacPins.map { CustomSpace.Member(hub: nil, id: $0) }
+    }
+
+    /// The conversations pinned in All, whatever the space shown.
+    var allPinnedConversationIDs: [UUID] {
+        let known = Set(conversations.map(\.id))
+        return spaceList.space(CustomSpace.allID).map { spaces.pins(in: $0, resolve: resolveConversation).filter(known.contains) } ?? []
+    }
+
+    /// Whether a noodlet of this Mac's may be pinned, which only Noodle Applet's list can show.
+    var pinsMayHoldNoodlets: Bool {
+        shownPins.contains { pin in
+            pin.hub == nil && conversation(withID: pin.id) == nil && !computers.registry.computers.contains { $0.id == pin.id }
+                && !browsers.registry.browsers.contains { $0.id == pin.id }
+        }
     }
 
     /// The conversations the shown space holds; nil in All.
@@ -752,17 +810,68 @@ final class NoodleStore {
         return conversations.filter { !isArchived($0) && space?.contains($0.id) != false }
     }
 
-    /// What the sidebar shows while searching, whatever its style: bots and groups by name, then each message
+    /// What the shown space holds of the Library.
+    var library: [LibraryListing] {
+        let held = shownSpaceConversationIDs
+        return spaces.library(everyLibraryListing, bots: Set(conversations.filter { held?.contains($0.id) != false }.flatMap(\.participantIDs)))
+    }
+
+    /// The noodlets, computers and browsers on this Mac and on its Hubs.
+    var everyLibraryListing: [LibraryListing] {
+        func assigned(_ agents: [String: Set<UUID>], _ id: UUID) -> Set<UUID> {
+            Set(agents.compactMap { $0.value.contains(id) ? UUID(uuidString: $0.key) : nil })
+        }
+        var items = applets.noodlets.compactMap { item in
+            item.noodletID.map {
+                let bot = item.bot.flatMap(UUID.init(uuidString:))
+                return LibraryListing(id: $0, kind: .noodlet, title: item.title, detail: bot.flatMap { id in agents.first { $0.id == id }?.displayName },
+                                      category: item.manifest?.category, bots: bot.map { [$0] } ?? [], openedAt: item.openedAt)
+            }
+        }
+        // Those a Hub on this Mac keeps are its people's, listed by the Hub.
+        items += computers.registry.computers.filter { $0.hub != true && $0.owner == nil }.map {
+            LibraryListing(id: $0.id, kind: .computer, title: $0.name, detail: $0.state.capitalized, bots: assigned(computers.registry.agents, $0.id))
+        }
+        items += browsers.registry.browsers.filter { $0.hub != true && $0.owner == nil }.map {
+            LibraryListing(id: $0.id, kind: .browser, title: $0.name, bots: assigned(browsers.registry.agents, $0.id))
+        }
+        for mirror in hubMirrors {
+            items += mirror.library.listings(computers: mirror.computers, browsers: mirror.browsers) { mirror.localAgentID(remote: $0) }
+        }
+        return items
+    }
+
+    /// Opens something from the Library, in the app it runs in or, on a Hub, live.
+    func open(_ item: LibraryListing) async throws {
+        if let hub = item.hub {
+            guard let mirror = mirror(withSpaceKey: hub) else { return }
+            switch item.kind {
+            case .noodlet: surfacePanels.open(HubSurfaceTarget(.noodlet(item.id), hub: hub, title: item.title), store: self)
+            case .browser: surfacePanels.open(HubSurfaceTarget(.browser(item.id), hub: hub, title: item.title), store: self)
+            case .computer: surfacePanels.open(computer: item.id, on: mirror, title: item.title, store: self)
+            }
+            return
+        }
+        switch item.kind {
+        case .noodlet: try await noodletAnnotations.open(NoodletLink.url(for: item.id), from: nil, region: nil, selection: nil)
+        case .browser: try await browsers.open(BrowserLink.url(browser: item.id, tab: nil))
+        case .computer: try await computers.open(ComputerLink.url(computer: item.id, terminal: nil, view: nil))
+        }
+    }
+
+    /// What the sidebar shows while searching, whatever its style: bots, groups and the Library by name, then each message
     /// that says the term.
     struct SidebarSearch {
         var bots: [BotConversation] = []
         var groups: [BotConversation] = []
+        /// Noodlets, computers and browsers, each kind under its title.
+        var library: [(title: String, items: [LibraryListing])] = []
         var mentions: [LinkMessageMatch] = []
         /// How many more mentions Show All would list.
         var hiddenMentions = 0
         var isFindingMentions = false
 
-        var isEmpty: Bool { bots.isEmpty && groups.isEmpty && mentions.isEmpty && !isFindingMentions }
+        var isEmpty: Bool { bots.isEmpty && groups.isEmpty && library.isEmpty && mentions.isEmpty && !isFindingMentions }
     }
 
     /// Nil while nothing is searched for.
@@ -776,6 +885,7 @@ final class NoodleStore {
                 members: conversation.kind == .group ? participants(for: conversation).map(\.displayName) : [])
         })
         var result = SidebarSearch(bots: sections.bots.compactMap { byID[$0] }, groups: sections.groups.compactMap { byID[$0] })
+        result.library = LibrarySection.found(search, in: library)
         guard let found = mentions.matches(for: search) else {
             result.isFindingMentions = true
             return result
@@ -792,18 +902,37 @@ final class NoodleStore {
         mentions.find(ConversationSearch(searchText), in: filteredConversations.map { (id: $0.id, messages: messages(for: $0)) })
     }
 
-    struct SidebarSections {
-        var unread: [BotConversation], pinned: [BotConversation], bots: [BotConversation], groups: [BotConversation]
+    /// Something pinned: a bot or group, or something from the Library.
+    struct Pinned: Identifiable {
+        enum Content { case conversation(BotConversation), library(LibraryListing) }
+        let id: CustomSpace.Member
+        let content: Content
+
+        var conversation: BotConversation? { if case .conversation(let conversation) = content { conversation } else { nil } }
     }
 
-    /// Pinned bots and groups always sit on top, in the order they were pinned, whatever the order; the rest come
+    struct SidebarSections {
+        var unread: [BotConversation], pinned: [Pinned], bots: [BotConversation], groups: [BotConversation]
+    }
+
+    /// Pins always sit on top, in their order, whatever the order; the rest come
     /// newest message first. An Unread section takes the unread ones out of the others until they are read.
     func sidebarSections(_ order: ConversationOrder) -> SidebarSections {
-        let sections = order.sections(filteredConversations, pinned: shownPinnedIDs, lastActivity: lastMessageDate(of:),
+        let listed = filteredConversations, byID = Dictionary(listed.map { ($0.id, $0) }) { first, _ in first }
+        // The Library is asked only for pins that are no conversation.
+        var listings: [CustomSpace.Member: LibraryListing]?
+        let pinned = shownPins.compactMap { pin -> Pinned? in
+            let local = pin.hub == nil ? pin.id : pin.hub.flatMap { mirror(withSpaceKey: $0) }?.localConversation(remote: pin.id)
+            if let conversation = local.flatMap({ byID[$0] }) { return Pinned(id: pin, content: .conversation(conversation)) }
+            let known = listings ?? Dictionary(library.map { ($0.pin, $0) }) { first, _ in first }
+            listings = known
+            return known[pin].map { Pinned(id: pin, content: .library($0)) }
+        }
+        let sections = order.sections(listed, pinned: pinned.compactMap { $0.conversation?.id }, lastActivity: lastMessageDate(of:),
                                       isUnread: { self.countsAsUnread($0) })
         return SidebarSections(
             unread: sections.unread,
-            pinned: sections.pinned,
+            pinned: pinned,
             bots: sections.rest.filter { $0.kind == .direct },
             groups: sections.rest.filter { $0.kind == .group }
         )
@@ -813,43 +942,59 @@ final class NoodleStore {
         conversation.lastMessageDate(in: messages(in: conversation.id))
     }
 
-    var pinnedConversations: [BotConversation] { sidebarSections(.standard).pinned }
+    var pinned: [Pinned] { sidebarSections(.standard).pinned }
+    var pinnedConversations: [BotConversation] { pinned.compactMap(\.conversation) }
     var directConversations: [BotConversation] { sidebarSections(.standard).bots }
     var groupConversations: [BotConversation] { sidebarSections(.standard).groups }
 
-    func isPinned(_ conversationID: UUID) -> Bool {
-        shownPinnedIDs.contains(conversationID)
-    }
+    func isPinned(_ conversationID: UUID) -> Bool { isPinned(pin(ofConversation: conversationID)) }
+    func isPinned(_ pin: CustomSpace.Member) -> Bool { shownPins.contains(pin) }
 
-    func setPinned(_ pinned: Bool, conversationID: UUID) {
-        guard pinned != isPinned(conversationID) else { return }
-        if let custom = shownCustomSpace {
-            guard let member = heldMember(for: conversationID, in: custom) else { return }
-            changeSpaces { try spaceList.setPinned(pinned, member, in: custom.id) }
-            return
-        }
-        if let mirror = spaceMirror {
+    func setPinned(_ pinned: Bool, conversationID: UUID) { setPinned(pinned, pin(ofConversation: conversationID)) }
+
+    /// Pins in the shown space, last.
+    func setPinned(_ pinned: Bool, _ pin: CustomSpace.Member) {
+        guard pinned != isPinned(pin) else { return }
+        if let space = pinSpace {
+            let held = spaces.heldPin(for: pin, in: space, resolve: CustomSpace.Member.init)
+                ?? spaces.heldMember(for: pin, in: space, resolve: CustomSpace.Member.init) ?? named(pin)
+            changeSpaces { try spaceList.setPinned(pinned, held, in: space.id) }
+        } else if let mirror = spaceMirror {
             Task {
-                do { try await mirror.setPinned(pinned, conversation: conversationID) }
+                do { try await mirror.setPinned(pinned, pin.id) }
                 catch { errorMessage = error.localizedDescription }
             }
-            return
-        }
-        var updated = pinnedConversationIDs.filter { $0 != conversationID }
-        if pinned { updated.append(conversationID) }
-        do {
-            try repository.savePinnedConversationIDs(updated)
-            pinnedConversationIDs = updated
-            thisMac.hub?.pinsChanged()
-        } catch {
-            errorMessage = error.localizedDescription
+        } else {
+            changeSpaces { try thisMac.setPinned(pinned, pin.id) }
         }
     }
 
-    /// The owner pinned on another of their devices, through This Mac as a Hub.
-    private func reloadPins() {
-        let known = Set(conversations.map(\.id))
-        pinnedConversationIDs = ((try? repository.loadPinnedConversationIDs()) ?? []).filter(known.contains)
+    /// Puts the pins the sidebar shows in this order, in the shown space's own.
+    func arrangePins(_ shown: [CustomSpace.Member]) {
+        guard shown != pinned.map(\.id) else { return }
+        if let space = pinSpace {
+            let held = shown.compactMap { spaces.heldPin(for: $0, in: space, resolve: CustomSpace.Member.init) }
+            changeSpaces { try spaceList.arrangePins(held, in: space.id) }
+        } else if let mirror = spaceMirror {
+            Task {
+                do { try await mirror.arrangePins(shown.map(\.id)) }
+                catch { errorMessage = error.localizedDescription }
+            }
+        } else {
+            changeSpaces { try thisMac.arrangePins(shown.map(\.id)) }
+        }
+    }
+
+    /// Drops the spaces' pins of this Mac's conversations that were deleted, but not of one that only could not be read.
+    private func unpinDeleted(_ gone: Set<UUID>) {
+        let deleted = gone.filter { !FileManager.default.fileExists(atPath: repository.conversationDirectory(id: $0).path) }
+        guard !deleted.isEmpty else { return }
+        for space in spaceList.kept {
+            for id in deleted {
+                guard let held = spaces.heldPin(for: CustomSpace.Member(hub: nil, id: id), in: space, resolve: CustomSpace.Member.init) else { continue }
+                changeSpaces { try spaceList.setPinned(false, held, in: space.id) }
+            }
+        }
     }
 
     /// How a conversation notifies: a group as set on its own, or else as set for all groups, on a joined Hub as the
@@ -1024,6 +1169,7 @@ final class NoodleStore {
                 // Tools that watch their service wake the bots they are assigned to.
                 connectionsController.watch(with: runtime)
             }
+            let conversationsBefore = Set(conversations.map(\.id))
             conversations = try repository.loadConversations().filter(\.isShownHere)
             tasksByAgent = Dictionary(uniqueKeysWithValues: agents.map { ($0.id, (try? repository.currentTasks(agentID: $0.id)) ?? []) })
             approvals.reload(Dictionary(uniqueKeysWithValues: agents.map { ($0.id, (try? repository.currentApprovals(agentID: $0.id)) ?? []) }))
@@ -1053,12 +1199,12 @@ final class NoodleStore {
             try? patchReviewState.retainConversations(knownConversationIDs)
             conversationWindows.retainConversations(knownConversationIDs)
             let kept = try repository.keptConversationSettings()
-            pinnedConversationIDs = kept.pins.filter(knownConversationIDs.contains)
-            if kept.pinsChanged { thisMac.hub?.pinsChanged() }
+            try thisMac.reloadPins()
             groupNotificationSettings = kept.notifications
             if kept.notificationsChanged { thisMac.hub?.notificationsChanged() }
             // Members out of reach stay stored, so a space is never pruned here.
             spaceList.reload()
+            unpinDeleted(conversationsBefore.subtracting(knownConversationIDs))
             unread = try ConversationUnread.load(from: repository, keeping: knownConversationIDs)
             runtime.refresh(agents: agents)
             refreshAppShortcuts()
@@ -1070,10 +1216,8 @@ final class NoodleStore {
                conversations.contains(where: { $0.id == selectedConversationID }) {
                 return
             }
-            // The one it was left on last time, while it is still there and not archived.
-            let saved = UserDefaults.standard.string(forKey: Self.selectionKey).flatMap(UUID.init(uuidString:))
-            selectedConversationID = conversations.first { $0.id == saved && !isArchived($0) }?.id
-                ?? conversations.first { !isArchived($0) }?.id
+            guard libraryShown == nil else { return }
+            selectedConversationID = savedConversationID ?? conversations.first { !isArchived($0) }?.id
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -2516,6 +2660,41 @@ final class NoodleStore {
         thisMac.approvalGranting = approvals.granting
     }
 
+    // MARK: Private shares
+
+    private func connectPrivateShares() {
+        privateShares.connect(messenger: messenger, thisMac: thisMac) { [weak self] id, note in
+            guard let self else { return }
+            self.runtime.wake(id, note: note, repository: self.repository)
+        }
+        privateShares.remote = { [weak self] id in
+            self?.hubMirror(forAgent: id).map { mirror in
+                .init(shares: mirror.shares[id] ?? [],
+                      share: { try await mirror.share($0, localAgentID: id, answering: $1, note: $2, for: $3) },
+                      end: { try await mirror.endShare($0, localAgentID: id) })
+            }
+        }
+        privateShares.onShared = { [weak self] message, id in self?.showPrivateShare(message, with: id) }
+        privateShares.onError = { [weak self] in self?.errorMessage = $0 }
+    }
+
+    /// The bot a conversation can share with privately: the person's own, alone with them.
+    func privateSharePartner(in conversation: BotConversation) -> AgentRecord? {
+        guard conversation.kind == .direct, conversation.guest == nil, let agent = participants(for: conversation).first,
+              !isShared(agent.id) else { return nil }
+        return agent
+    }
+
+    private func showPrivateShare(_ message: ChatMessage, with agentID: UUID) {
+        let id = message.conversationID
+        if messagesByConversation[id]?.contains(where: { $0.id == message.id }) != true { messagesByConversation[id, default: []].append(message) }
+        if let index = conversations.firstIndex(where: { $0.id == id }) {
+            conversations[index].updatedAt = message.createdAt
+            conversations.sort { $0.updatedAt > $1.updatedAt }
+        }
+        if let agent = agents.first(where: { $0.id == agentID }) { runtime.notify([agent], repository: repository) }
+    }
+
     func openConversation(for approval: AgentApproval, of agentID: UUID) {
         if let id = approval.conversationID(in: conversations, agentID: agentID) { selectedConversationID = id }
     }
@@ -3157,7 +3336,10 @@ final class NoodleStore {
                 self.runtime.checkWakes(repository: self.repository)
                 self.runtime.checkSessionCleanup(repository: self.repository)
                 if !self.ringingCalls.isEmpty { self.dropCallsOfGoneBots() }
-                if self.connectsServices { self.botWidgets.publish(self.widgetBots) }
+                if self.connectsServices {
+                    self.botWidgets.publish(self.widgetBots)
+                    if self.storageReady { self.spotlight.publish(self.spotlightEntries) }
+                }
             }
         }
         harnessUpdateTask = harnessSetup.keepUpdated(runtime)

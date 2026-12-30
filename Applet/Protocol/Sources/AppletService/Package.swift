@@ -13,11 +13,13 @@ import Foundation
 public struct NoodletPackage: Sendable {
   public let url: URL
   public let manifest: NoodletManifest
-  public var key: String { Self.digest(Data(url.path.utf8)) }
+  /// Names the noodlet by where it is. Kept, as lists compare it many times over.
+  public let key: String
   public static func digest(_ data: Data) -> String { hex(SHA256.hash(data: data)) }
   static func hex(_ digest: SHA256.Digest) -> String { digest.map { String(format: "%02x", $0) }.joined() }
   public init(url: URL, build: AppletBuildIdentity = .current) throws {
     self.url = url.resolvingSymlinksInPath().standardizedFileURL
+    key = Self.digest(Data(self.url.path.utf8))
     guard AppletBuildIdentity.document(self.url) == build,
       try self.url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
     else {

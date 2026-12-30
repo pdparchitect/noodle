@@ -27,7 +27,7 @@ let package = Package(
         .package(path: "Bridge"),
         // What a computer is, shared with ncomputerd on Linux.
         .package(path: "Core"),
-        // Linux computers' images and disks, shared with ncomputerd.
+        // Containers' images and disks, shared with ncomputerd.
         .package(path: "Containers"),
         .package(path: "LocalMac"),
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.9.4"),

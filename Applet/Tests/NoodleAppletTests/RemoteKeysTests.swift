@@ -14,7 +14,7 @@ import XCTest
 /// key events they went through the Mac's text input, which serves whichever window is active:
 /// they moved the library's selection, opened the emoji picker and beeped.
 @MainActor final class RemoteKeysTests: XCTestCase {
-    private func open() async throws -> (AppletRuntime, AppletSession) {
+    private func open() async throws -> (AppletRuntime, NoodletSession) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suite = "RemoteKeys." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
@@ -54,14 +54,14 @@ import XCTest
         let web = try XCTUnwrap(session.web)
         for input: SurfaceInput in [.hold(key: "space", pressed: true), .hold(key: "space", pressed: false), .hold(key: "left", pressed: true),
                                     .hold(key: "z", pressed: true), .hold(key: "7", pressed: false), .key(.escape)] {
-            try await runtime.deliver(input, to: session)
+            try await runtime.dispatcher.deliver(input, to: session)
         }
         let seen = try await web.evaluate("return seen")
         XCTAssertEqual(seen, #"["keydown   Space 32","keyup   Space 32","keydown ArrowLeft ArrowLeft 37","keydown z KeyZ 90","keyup 7 Digit7 55","keydown Escape Escape 27","keyup Escape Escape 27"]"#)
 
         _ = try await web.evaluate("document.getElementById('name').focus(); seen = []")
-        try await runtime.deliver(.text("hi"), to: session)
-        try await runtime.deliver(.key(.backspace), to: session)
+        try await runtime.dispatcher.deliver(.text("hi"), to: session)
+        try await runtime.dispatcher.deliver(.key(.backspace), to: session)
         let value = try await web.evaluate("return document.getElementById('name').value")
         let first = try await web.evaluate("return seen[0]")
         XCTAssertEqual(value, #""h""#)

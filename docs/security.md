@@ -62,6 +62,25 @@ leave the group, or when the group is archived, brought back or deleted.
 Sharing a folder exposes everything in it to the bot's model provider and tools.
 FX and OpenCode can also see the names of items in that folder's parent folders.
 
+### Private shares
+
+**+ → Share Privately…** in your own conversation with a bot gives it files or
+secrets, such as an API key, without putting them in the conversation. A bot can
+ask for something too: its message then has **Share…** and **Decline**. You choose
+when a share goes: after one use, an hour, a day, or when you click **Remove**. One
+for a single use also goes after a day if it is never used.
+
+What you share is encrypted and kept outside the bot's workspace, where the
+bot's file tools cannot find it, and is deleted when the share ends. The bot
+gives it to one command at a time. A file it opens to read is a copy in its
+workspace until the share ends.
+
+This keeps a secret out of messages and off the disk in plain text. It does not
+hide it from the bot: a bot set on reading a secret can, and what it reads goes to
+its model provider. A bot can also copy what it was given before the share ends,
+so replace a secret you no longer trust it with. Groups, and bots someone shared
+with you, have no private shares.
+
 ### Conversations
 
 Bots reach conversations only while Noodle is running, and only the

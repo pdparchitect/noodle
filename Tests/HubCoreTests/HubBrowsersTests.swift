@@ -81,15 +81,16 @@ import XCTest
     }
 
     private var browser = FakeBrowser()
+    private let computer = HubComputersTests.FakeComputer()
     private let surfaces = FakeSurfaces(width: 800)
 
     private func hub() throws -> (Hub, HubUser, HubUser) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodle-hub-browsers-\(UUID())")
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-        let browser = self.browser, surfaces = self.surfaces
+        let browser = self.browser, computer = self.computer, surfaces = self.surfaces
         let hub = Hub(root: root.appendingPathComponent("Hub"), messenger: nil,
-                      computer: { try HubComputersTests.FakeComputer().call($0) }, browser: { try browser.call($0) },
-                      surfaces: SurfaceOpeners(browser: { try surfaces.open("\($0.browserID!) \($0.tabID!)") }))
+                      computer: { try computer.call($0) }, browser: { try browser.call($0) },
+                      surfaces: SurfaceOpeners(browser: { try surfaces.open("\($0.browserID!) \($0.tabID?.uuidString ?? "-")") }))
         try hub.repository.prepare()
         let family = try hub.access.addPlan(named: "Family")
         hub.access.set(HubHarness(provider: .claudeCode, profile: nil), included: true, in: family)
@@ -295,6 +296,69 @@ import XCTest
         XCTAssertEqual(left, [])
     }
 
+    /// Devices keep the lists they were last sent, so they hear when the Hub or a plan leaves computers or browsers out or
+    /// brings them back; otherwise one that asked meanwhile would keep an empty list, and save a bot without what it has.
+    func testDevicesHearWhenTheHubOrTheirPlanLeavesComputersOrBrowsersOutAndBringsThemBack() async throws {
+        let (hub, ada, bob) = try hub()
+        let family = try XCTUnwrap(hub.access.plans.first { $0.name == "Family" })
+        hub.access.move(bob, to: hub.access.plans[0])
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodle-hub-offers-link-\(UUID())")
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let link = HubLinkService(hubName: "Mac mini", directory: root.appendingPathComponent("Link"),
+                                  access: hub.access, profiles: hub.harnessProfiles, bots: hub.bots,
+                                  connections: hub.connections, computers: hub.computers, browsers: hub.browsers, port: 0,
+                                  localEndpoints: { [LinkEndpoint(host: "::1", port: $0)] })
+        await link.start()
+        addTeardownBlock { await MainActor.run { link.stop() } }
+        guard case .listening = link.state else { throw XCTSkip("Could not listen: \(link.state)") }
+        let adas = HubPairing(directory: root.appendingPathComponent("Ada"), deviceName: "Ada’s Mac")
+        await adas.join(try link.invite(ada).url().absoluteString)
+        let bobs = HubPairing(directory: root.appendingPathComponent("Bob"), deviceName: "Bob’s Mac")
+        await bobs.join(try link.invite(bob).url().absoluteString)
+        let computer = try await hub.computers.create(LinkComputerDraft(template: "ubuntu", name: "Workbench"), for: ada)
+        let browser = try await hub.browsers.create(LinkBrowserDraft(name: "Work"), for: ada)
+
+        var adaHears = try await adas.subscribe().makeAsyncIterator(), bobHears = try await bobs.subscribe().makeAsyncIterator()
+        var level = LinkNotifications.all
+        /// What each heard of a change. Their choice for groups, which only they hear of, marks the end, so a missing word
+        /// fails here rather than waits for ever.
+        func heard(_ change: () -> Void) async throws -> (ada: [LinkEvent], bob: [LinkEvent]) {
+            _ = try await (adas.request(.computers), bobs.request(.computers))
+            change()
+            _ = try await (adas.request(.computers), bobs.request(.computers))
+            level = level == .all ? .mentions : .all
+            try hub.bots.setGroupNotifications(level, for: ada)
+            try hub.bots.setGroupNotifications(level, for: bob)
+            let end = LinkEvent.groupNotificationsChanged(notifications: level)
+            var ada: [LinkEvent] = [], bob: [LinkEvent] = []
+            while let event = try await adaHears.next(), event != end { ada.append(event) }
+            while let event = try await bobHears.next(), event != end { bob.append(event) }
+            return (ada, bob)
+        }
+        func listed() async throws -> [UUID] {
+            guard case .computers(let computers) = try await adas.request(.computers),
+                  case .browsers(let browsers) = try await adas.request(.browsers) else { throw LinkError("Not listed") }
+            return computers.map(\.id) + browsers.map(\.id)
+        }
+        let start = try await listed()
+        XCTAssertEqual(start, [computer.id, browser.id])
+
+        for (offer, event, left) in [(HubOffer.computers, LinkEvent.computersChanged, browser.id), (.browsers, .browsersChanged, computer.id)] {
+            for offered in [false, true] {
+                let everyone = try await heard { hub.access.setOffers(offer, offered) }
+                XCTAssertEqual(everyone.ada, [event], "The Hub: \(offer) \(offered)")
+                XCTAssertEqual(everyone.bob, [event], "The Hub: \(offer) \(offered)")
+                let now = try await listed()
+                XCTAssertEqual(now, offered ? [computer.id, browser.id] : [left])
+            }
+            for offered in [false, true] {
+                let planned = try await heard { hub.access.setOffers(offer, offered, in: family) }
+                XCTAssertEqual(planned.ada, [event], "Her plan: \(offer) \(offered)")
+                XCTAssertEqual(planned.bob, [], "Not his plan: \(offer) \(offered)")
+            }
+        }
+    }
+
     /// Another card in the same conversation, for another tab of the same browser.
     private var otherCard: ConversationAttachment?
 
@@ -366,7 +430,7 @@ import XCTest
         guard case .status(let status) = try await device.request(.status) else { return XCTFail("no status") }
         XCTAssertTrue(status.signsInToBrowsers)
         let ask = LinkRequest.signInForm(conversationID: bot.conversationID, attachmentID: card.id)
-        let fill = LinkSignInFill(conversationID: bot.conversationID, attachmentID: card.id, token: FakeBrowser.signInToken,
+        let fill = LinkSignInFill(source: .card(conversationID: bot.conversationID, attachmentID: card.id), token: FakeBrowser.signInToken,
                                   username: "ada@example.com", password: "correct horse")
         for request in [ask, .fillSignIn(fill)] {
             do { _ = try await device.request(request); XCTFail("signed in with nobody watching") }
@@ -384,6 +448,31 @@ import XCTest
         XCTAssertEqual(browser.filled.map(\.browser), [made.id])
         XCTAssertEqual(browser.filled.map(\.values), [BrowserSignInValues(token: FakeBrowser.signInToken, username: "ada@example.com",
                                                                           password: "correct horse")])
+    }
+
+    /// A browser from someone's own list opens with no card, on the tab it was left on, and is signed in to as one
+    /// opened from a card is. Another person's stays closed.
+    func testAPersonOpensTheirBrowserWithNoCard() async throws {
+        browser.features = [SurfaceSocket.feature, BrowserSignInForm.feature]
+        let (device, bot, card, made, _) = try await sharedTab()
+        let source = LinkSource.own(.browser(made.id))
+        let (fromCard, _) = try await device.firstSurfacePackets(.openSurface(conversationID: bot.conversationID, attachmentID: card.id))
+        defer { fromCard.cancel() }
+        do { _ = try await device.signInForm(source); XCTFail("signed in to a view not open") }
+        catch { XCTAssertEqual(error.localizedDescription, "Open the browser live to sign in.") }
+
+        let (channel, _) = try await device.firstSurfacePackets(source.surface)
+        defer { channel.cancel() }
+        channel.send(LinkSurface.control(.input(.text("hi"))))
+        await waitUntil { !surfaces.inputs.isEmpty }
+        XCTAssertEqual(surfaces.inputs.map(\.view), ["\(made.id) -"])
+        let form = try await device.signInForm(source)
+        var entry = LinkSignInEntry()
+        entry.username = "ada@example.com"
+        try await device.fillSignIn(entry, form: form, for: source)
+        XCTAssertEqual(browser.filled.map(\.browser), [made.id])
+        let refused = try? await device.firstSurfacePackets(.openOwn(.browser(UUID())))
+        XCTAssertNil(refused)
     }
 
     /// Watching another card in the same conversation does not let a device sign in to this one.

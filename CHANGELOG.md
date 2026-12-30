@@ -6,15 +6,48 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- Library in the sidebar: your noodlets by category, with the ones you opened last under Recent, then your computers and browsers, from this Mac and from your Hubs. Click a line to see them as cards, search them and open one. A noodlet’s card shows its preview, and plays its preview video when you rest the pointer on it; the small picture beside a name opens that bot’s profile. It follows the space you are in: a Hub’s space shows what that Hub keeps, and a space of your own what its bots made or use. Turn it on with View → Sidebar → Show Library. Categories, Recent and preview videos need the next version of Noodle Applet.
+- Your noodlets, computers and browsers are in the command palette (⌘K), where ! lists only them, and in the sidebar’s search, whether or not the Library is shown.
+- Pin noodlets, computers and browsers beside your bots and groups: choose Pin from the menu of a card in the Library or of something you searched for. A click on the pin opens it.
+- Drag your pins in the sidebar to put them in the order you want, in the list or as icons. All, each Hub’s space and each space of your own keep their own order.
+- Send a message from the command palette (⌘K): type @, a bot’s name and your message, such as @James have a look, then Return. It goes to that bot and the conversation opens. # does the same for a group.
+- Send a message from any app: press ⌃⌥Space (Choose Conversation), type @, a bot’s name and your message, such as @James have a look, then Return. It goes without opening the conversation. # does the same for a group, and @ or # alone lists only bots or only groups, as in the command palette.
+- Find your bots and groups in Spotlight by name or description, or a group by a bot in it, and choose one to open its chat. Archived ones are left out, and nothing said in a conversation is given to Spotlight.
+- Usage has a **Tasks** measure: how many tasks your bots completed over the period, by bot, harness, profile or model, counted once each from this version on, with the average tokens and cost per task. The average divides all of a bot’s usage by its completed tasks. On Windows too, where a joined Hub’s usage also says how many tasks were done.
+- Share files and secrets, such as an API key, with your own bot privately: choose **Share Privately…** from the + beside the message field. A bot can ask for them too, and its message has **Share…** and **Decline**. What you share is encrypted, kept out of the conversation and the bot’s workspace, and goes after one use, an hour, a day or when you remove it. Bots on a Noodle Hub too. On Windows it is in the attach button’s menu.
+
 ### Changed
 
-- When your Hub or your plan there leaves out computers, Noodle no longer lists that Hub’s computers or offers to make one. When it leaves out noodlets, a Hub bot’s noodlet is no longer offered to open, on this Mac or on the Hub.
 - On Windows, Noodle hides computer and noodlet cards that your Hub or plan turns off and leaves that Hub out of Computers when computers are off.
+- What you pin in All, and its order, follows you through iCloud to your other Macs, your iPhone and your iPad, as your own spaces do. The first time, the pins each device had are put together, so none is lost. This Mac’s space, shown once you join a Hub, keeps the pins this Mac had.
+- Bots know about Linux computers, whole Ubuntu systems a Linux server runs, and that Desktop and Shell computers are containers.
 
 ### Fixed
 
 - On Windows, opening a chat from the command palette no longer briefly replaces sidebar pictures with initials.
 - On Windows, the attachment and send buttons line up with the message box and have equal spacing.
+- ⌘C followed quickly by ⌘V no longer opens Choose Conversation with Context. Its double tap, of whichever modifier you chose in Settings › Keybindings, counts only when no other key or mouse button is pressed with it or in between.
+- Holding ↑ or ↓ in the command palette (⌘K) moves through the whole list, not by one row.
+
+## [0.116.1] - 2026-12-30
+
+### Changed
+
+- When your Hub or your plan there leaves out browsers, Noodle no longer lists that Hub’s browsers or offers to make one.
+
+## [0.116.0] - 2026-12-29
+
+### Added
+
+- A notification when your Mac has less than 15 GB free, before macOS starts closing Noodle and other apps to make room. It comes once, and again only after the disk has recovered to 20 GB.
+
+### Changed
+
+- Search looks and works the same everywhere: pickers, sheets, Settings and patch review use the system’s search field, and in the Tasks window it is a button until you use it. Escape clears a search before it closes a sheet.
+- When your Hub or your plan there leaves out computers, Noodle no longer lists that Hub’s computers or offers to make one. When it leaves out noodlets, a Hub bot’s noodlet is no longer offered to open, on this Mac or on the Hub.
+- A noodlet that runs on this Mac keeps what it downloads from the web and uses it again, so covers and pages it showed before come up faster.
 
 ## [0.115.1] - 2026-12-29
 

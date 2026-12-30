@@ -1,0 +1,143 @@
+name: Build Noodle Server's WebKit
+# The WPE WebKit nappletd runs noodlets in and nbrowserd its browsers, as the Server release packs it into Noodle Server
+# Applet and Noodle Server Browser: WebKit's pinned release, built for the folder each installs into, as it works only
+# there, with the GStreamer plugins and libraries it carries and the source of all of them (Server/WebKit). Each takes
+# about an hour, so it is built once for what it is built from and published to GHCR, where the Server release fetches
+# it (scripts/prebuilt.py): on main whenever what builds it changes, or when run by hand after a revision bump in
+# build-webkit.sh. A pull request that changes it builds it without publishing.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Server/WebKit/**'
+      - 'scripts/bundle-libraries.sh'
+      - '.github/workflows/server-webkit.yml'
+  pull_request:
+    paths:
+      - 'Server/WebKit/**'
+      - 'scripts/bundle-libraries.sh'
+      - '.github/workflows/server-webkit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04-arm, ubuntu-24.04]
+        build: [{name: server-applet-webkit, service: nappletd}, {name: server-browser-webkit, service: nbrowserd}]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    # The image the Server release packs on, so what it bundles is what it has always bundled.
+    container: swift:6.4.1-noble@sha256:19cbe56bdaec1918f7cf5fdeba42b9bd55bdd8a6149c9990d0e0e3a89a127d63
+    steps:
+      # deb-src for the source packages of the libraries it carries. Upgraded first, as the Server release does, so
+      # they carry Ubuntu's fixes until the next build. WebKit's build needs, then what it carries at run time:
+      # GStreamer's plugins, glib-networking for HTTPS, and patchelf to point each at what is beside it.
+      - name: Install the build tools
+        run: |
+          sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential git curl ca-certificates \
+            xz-utils python3 cmake ninja-build perl ruby gperf unifdef pkg-config patchelf \
+            libglib2.0-dev libharfbuzz-dev libicu-dev libjpeg-dev libepoxy-dev libgcrypt20-dev libsoup-3.0-dev \
+            libtasn1-6-dev libxkbcommon-dev libxml2-dev libxslt1-dev libpng-dev libsqlite3-dev libwebp-dev zlib1g-dev \
+            libfreetype-dev libfontconfig-dev libwoff-dev libavif-dev libjxl-dev liblcms2-dev libhyphen-dev \
+            libdrm-dev libgbm-dev libegl-dev libgles-dev libudev-dev libseccomp-dev libmanette-0.2-dev libsystemd-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev libgstreamer-gl1.0-0 \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-gl glib-networking \
+            bubblewrap xdg-dbus-proxy
+
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Look for it published
+        id: published
+        env:
+          BUILD: ${{ matrix.build.name }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          arch=$([ "$(uname -m)" = aarch64 ] && echo arm64 || echo x86_64)
+          echo "arch=$arch" >> "$GITHUB_ENV"
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] && python3 scripts/prebuilt.py exists "$BUILD" "$arch"; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "$(python3 scripts/prebuilt.py image "$BUILD" "$arch") is already published."
+          fi
+
+      # As one tar, which keeps the programs runnable: an artifact's own archive loses their permissions.
+      - name: Build WebKit
+        if: steps.published.outputs.found != 'true'
+        env:
+          BUILD: ${{ matrix.build.name }}
+          SERVICE: ${{ matrix.build.service }}
+        run: |
+          Server/WebKit/build-webkit.sh "$SERVICE" "$RUNNER_TEMP/prebuilt" "$RUNNER_TEMP/work"
+          mv "$RUNNER_TEMP/work/sources" "$RUNNER_TEMP/prebuilt/sources"
+          tar -C "$RUNNER_TEMP/prebuilt" -cf "$RUNNER_TEMP/$BUILD-$arch.tar" .
+
+      - uses: actions/upload-artifact@v6
+        if: steps.published.outputs.found != 'true'
+        with:
+          name: ${{ matrix.build.name }}-${{ env.arch }}
+          path: ${{ runner.temp }}/${{ matrix.build.name }}-${{ env.arch }}.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  # As an image of one layer from scratch, tagged with what it is built from.
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request'
+    strategy:
+      matrix:
+        arch: [arm64, x86_64]
+        build: [server-applet-webkit, server-browser-webkit]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Look for it published
+        id: published
+        env:
+          ARCH: ${{ matrix.arch }}
+          BUILD: ${{ matrix.build }}
+        run: |
+          echo "image=$(python3 scripts/prebuilt.py image "$BUILD" "$ARCH")" >> "$GITHUB_OUTPUT"
+          if python3 scripts/prebuilt.py exists "$BUILD" "$ARCH"; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
+
+      - uses: actions/download-artifact@v7
+        if: steps.published.outputs.found != 'true'
+        with:
+          name: ${{ matrix.build }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}
+
+      - uses: docker/login-action@v4
+        if: steps.published.outputs.found != 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # A new GHCR package starts private, and releases fetch it without signing in: make it public once.
+      - name: Publish
+        if: steps.published.outputs.found != 'true'
+        env:
+          ARCH: ${{ matrix.arch }}
+          BUILD: ${{ matrix.build }}
+          IMAGE: ${{ steps.published.outputs.image }}
+        run: |
+          mkdir "$RUNNER_TEMP/prebuilt"
+          tar -C "$RUNNER_TEMP/prebuilt" -xf "$RUNNER_TEMP/$BUILD-$ARCH.tar"
+          printf 'FROM scratch\nCOPY . /\n' | docker build --provenance=false --sbom=false \
+            --platform "linux/$([ "$ARCH" = arm64 ] && echo arm64 || echo amd64)" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" -t "$IMAGE" -f - "$RUNNER_TEMP/prebuilt"
+          docker push "$IMAGE"
+          python3 scripts/prebuilt.py exists "$BUILD" "$ARCH" ||
+            { echo "::error::$IMAGE is pushed but cannot be fetched without signing in: make its GHCR package public."; exit 1; }

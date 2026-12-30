@@ -100,6 +100,22 @@ import WebKit
       _ = try await call(["step"] + exact, succeeds: false)
       _ = try await call(["close"] + exact)
     }
+    // Finder can show what a noodlet saves, so macOS must treat it as downloaded and nothing may start it.
+    let saving = try await call(["open", "--mode", "background"] + target)
+    _ = try await call(["eval", "--text", "await noodle.data.write('A/note.txt','hi');await noodle.data.write('Trap.app/Contents/MacOS/Trap','#!/bin/sh');"] + target)
+    let saved = runtime.sessions[saving.sessionID!]!.dataRoot
+    for path in ["A/note.txt", "Trap.app", "Trap.app/Contents/MacOS/Trap"] {
+      let file = saved.appendingPathComponent(path).path
+      let marked = getxattr(file, "com.apple.quarantine", nil, 0, 0, XATTR_NOFOLLOW) > 0
+      let mode = (try FileManager.default.attributesOfItem(atPath: file)[.posixPermissions] as? NSNumber)?.intValue ?? 0
+      print("INFO \(path): quarantined \(marked), mode \(String(mode, radix: 8))")
+      try require(marked, "\(path) was saved without macOS's quarantine")
+      try require(path == "Trap.app" || mode & 0o111 == 0, "\(path) can be run")
+    }
+    let unasked = try await value(["eval", "--text", "try { await noodle.data.reveal('A'); return {error: ''}; } catch (error) { return {error: String(error)}; }"] + target)
+    try require((unasked["error"] as? String)?.contains("needs a click") == true, "A noodlet nobody clicked reached Finder: \(unasked)")
+    _ = try await call(["close"] + target)
+    print("PASS what a noodlet saves is quarantined, cannot be run, and is shown in Finder only on a click")
     // A person watching from another device opens the noodlet in the background, never seen on this Mac.
     let watched = library.documents.appendingPathComponent("Watched.\(AppletBuildIdentity.current.fileExtension)")
     _ = try NoodletPackage.install([
@@ -117,11 +133,11 @@ import WebKit
     // A runner with nothing else in front activates the app at launch, so only a change counts.
     let wasActive = NSApp.isActive
     let cold = try await call(["open", "--mode", "background"] + watchedTarget)
-    guard let session = runtime.sessions[cold.sessionID!], let web = session.web else { throw AppletError("Background session missing") }
+    guard let web = runtime.sessions[cold.sessionID!]?.web else { throw AppletError("Background session missing") }
     let far = try await watch(cold.sessionID!)
     try await Task.sleep(for: .milliseconds(300))
     // What the live view captures, as it captures it.
-    let picture = try await session.snapshot()
+    let picture = try await web.frame()
     let captured = NSBitmapImageRep(data: picture.tiffRepresentation!)!
     func pixels(_ y: ClosedRange<Double>, _ match: (NSColor) -> Bool) -> Int {
       var count = 0
@@ -295,13 +311,13 @@ import WebKit
     try require(clean["marker"] is NSNull && normal.dataScope == "user", "Test data escaped into normal storage")
     _ = try await call(["close"] + target)
     // Model a provider restart: only durable records remain in this isolated runtime.
-    runtime.sessions.removeAll()
-    let archived = try await call(["inspect"] + exact, succeeds: false)
+    let restored = AppletCheckCommands(runtime: AppletRuntime(library: library, defaults: defaults))
+    let archived = try await restored.call(["inspect"] + exact, succeeds: false)
     try require(archived.errorCode == "session-not-running" && archived.sessionID == open.sessionID
       && archived.noodletID == open.noodletID && archived.state == "stopped"
       && archived.mode == "headless" && archived.dataScope == "test" && archived.testClock == true
       && archived.viewAvailable == false && archived.rendering == nil, "Archived inspection lost saved session metadata")
-    let archivedStatus = try await call(["status"] + exact)
+    let archivedStatus = try await restored.call(["status"] + exact)
     try require(archivedStatus.sessionID == open.sessionID && archivedStatus.state == "stopped", "Archived status stopped working")
     print("PASS archived inspection error retains identity/state/mode without claiming a live view")
     print("PASS historical/headless targeting, native visibility, synthetic RAF/clock, cancellation/errors, Canvas/WebGL pixels, restart, exact close and test-data isolation")

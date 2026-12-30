@@ -24,7 +24,7 @@ what they find as they go, with the evidence behind it, and bring you what needs
 decision. When a response needs to cut off access, isolate a device or block an attacker,
 **review and approve the action in Pion** and the agent carries it out.
 
-**Computers and browsers are built in.** Create a Linux computer or connect a server over SSH,
+**Computers and browsers are built in.** Create a container or connect a server over SSH,
 open it from Pion’s sidebar, and give agents access to collect evidence files for
 their investigations. Give agents browsers of their own to work in web consoles and pages.
 
@@ -83,7 +83,7 @@ releases, and the odd rough edge.
 For help connecting your stack, open **Help → Setup Guide**. **Help → User Guide** covers
 the day-to-day work.
 
-To add a computer, choose **File → New Linux Container** or **File → New SSH Connection**.
+To add a computer, choose **File → New Container** or **File → New SSH Connection**.
 Assign it to an agent in the agent’s **Computers** tab. To add a browser, choose
 **File → New Browser** and assign it in the agent’s **Browsers** tab.
 
@@ -91,7 +91,8 @@ Assign it to an agent in the agent’s **Computers** tab. To add a browser, choo
 <summary><b>Investigations, groups and agents</b></summary>
 
 The sidebar lists your Investigations, most severe first, then your groups and your agents.
-Tasks waiting on you appear by default. In **View → Sidebar**, you can hide tasks or show
+Pin what you use most, computers, browsers and applet categories included, from its menu, and drag
+your pins into the order you want. Tasks waiting on you appear by default. In **View → Sidebar**, you can hide tasks or show
 all open tasks. You can also show closed Investigations and your tools. Tool icons have
 the same rounded corners as on their pages. A red dot marks a tool that needs you to sign in.
 
@@ -151,7 +152,7 @@ files, and the microphone (⌘⇧D) turns what you say into text to read over be
   an Investigation’s full case record.
 - **Groups** of agents for the work between incidents.
 - **Tasks** waiting on you in the sidebar, with search and follow-up in **Window → Tasks**.
-- **Linux computers and SSH connections**, built into Pion: open them from the sidebar
+- **Containers and SSH connections**, built into Pion: open them from the sidebar
   and assign them to agents to collect evidence files for their investigations.
 - **Browsers**, built into Pion, each with its own sign-ins, history and downloads: browse in
   them from the sidebar and assign them to agents to read and work in web pages.
@@ -166,7 +167,7 @@ files, and the microphone (⌘⇧D) turns what you say into text to read over be
 
 ## Computers
 
-Create a Linux computer or connect a server over SSH directly in Pion. Select it in the
+Create a container or connect a server over SSH directly in Pion. Select it in the
 sidebar to open its detail view, and choose which agents can access it in each agent’s
 **Computers** tab.
 

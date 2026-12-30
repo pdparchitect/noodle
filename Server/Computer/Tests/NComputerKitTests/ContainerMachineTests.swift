@@ -5,7 +5,7 @@ import Foundation
 import XCTest
 @testable import NComputerKit
 
-/// What ncomputerd needs on this machine to run Linux computers, and what it gives them.
+/// What ncomputerd needs on this machine to run containers, and what it gives them.
 final class ContainerMachineTests: XCTestCase {
     /// A computer cannot reach a resolver on this machine's loopback, as systemd-resolved's stub; it is given the
     /// servers behind it.

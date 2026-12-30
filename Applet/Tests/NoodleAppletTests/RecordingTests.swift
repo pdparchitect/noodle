@@ -5,9 +5,15 @@ import AVFoundation
 import AppKit
 import XCTest
 
+@testable import AppletService
 @testable import NoodleApplet
 
 final class RecordingTests: XCTestCase {
+    /// The recorder as a session makes it, with this Mac's encoder.
+    @MainActor private func recorder(_ url: URL, size: CGSize, film: NoodletFilm? = nil) throws -> NoodletRecorder {
+        NoodletRecorder(url: url, film: film, writer: try AppletVideoWriter(url: url, size: size, filmed: film != nil))
+    }
+
     /// A capture that costs about as much as a real noodlet screenshot, so the test measures the
     /// cadence the recorder keeps rather than the speed of a trivial image.
     @MainActor private func record(
@@ -16,10 +22,10 @@ final class RecordingTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("\(UUID().uuidString).mp4")
         addTeardownBlock { try? FileManager.default.removeItem(at: url) }
-        let image = Self.filled(size)
-        let recording = try AppletRecording(url: url, size: size)
+        let image = try await Self.filled(size)
+        let recording = try recorder(url, size: size)
         recording.start(
-            snapshot: {
+            picture: {
                 try await Task.sleep(for: snapshotCost)
                 return image
             }, duration: duration)
@@ -46,18 +52,18 @@ final class RecordingTests: XCTestCase {
     /// second. Waiting for the remainder of the slot instead is arithmetic, not a matter of how
     /// fast the machine running this test is.
     func testTheCostOfASnapshotDoesNotComeOffTheFrameRate() {
-        let rate = Int64(AppletRecording.framesPerSecond)
+        let rate = Int64(NoodletRecorder.framesPerSecond)
         // A capture well inside one frame keeps every slot.
         for slot in Int64(0)..<10 {
             let elapsed = Double(slot) / Double(rate) + 0.020
-            XCTAssertEqual(AppletRecording.slot(after: slot, elapsed: elapsed), slot + 1)
+            XCTAssertEqual(NoodletRecorder.slot(after: slot, elapsed: elapsed), slot + 1)
         }
         // One that overruns skips to the next slot that has not passed, rather than falling
         // further behind on every frame.
-        XCTAssertEqual(AppletRecording.slot(after: 0, elapsed: 0.050), 2)
-        XCTAssertEqual(AppletRecording.slot(after: 2, elapsed: 0.117), 4)
+        XCTAssertEqual(NoodletRecorder.slot(after: 0, elapsed: 0.050), 2)
+        XCTAssertEqual(NoodletRecorder.slot(after: 2, elapsed: 0.117), 4)
         // A capture slower than the whole recording still advances.
-        XCTAssertGreaterThan(AppletRecording.slot(after: 5, elapsed: 0.0), 5)
+        XCTAssertGreaterThan(NoodletRecorder.slot(after: 5, elapsed: 0.0), 5)
     }
 
     /// Frames have to land on the frame grid: irregular presentation times judder on playback even
@@ -67,7 +73,7 @@ final class RecordingTests: XCTestCase {
         let times = try await record(snapshotCost: .milliseconds(5), duration: 1.0)
         XCTAssertFalse(times.isEmpty)
         for time in times {
-            let slots = time.seconds * Double(AppletRecording.framesPerSecond)
+            let slots = time.seconds * Double(NoodletRecorder.framesPerSecond)
             XCTAssertEqual(
                 slots, slots.rounded(), accuracy: 0.001,
                 "A frame is \(time.value)/\(time.timescale), which is not a whole frame.")
@@ -84,15 +90,16 @@ final class RecordingTests: XCTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(at: url) }
         let size = CGSize(width: 320, height: 200)
         var position = 0, began = 0, ended = 0
-        let film = AppletRecording.Film(
-            begin: { began += 1; return true }, advance: { position += 1 }, end: { ended += 1 })
-        let recording = try AppletRecording(url: url, size: size, film: film)
+        let film = NoodletFilm(
+            begin: { _ in began += 1; return true }, advance: { position += 1 }, end: { ended += 1 })
+        let recording = try recorder(url, size: size, film: film)
         recording.start(
-            snapshot: {
+            picture: {
                 try await Task.sleep(for: .milliseconds(45))
-                return Self.bar(at: position * 6, in: size)
+                return try await .drawn(Self.bar(at: position * 6, in: size))
             }, duration: 1.0)
-        await recording.captured()
+        // Stopped once its time is up, it still films the frames it owes.
+        try await Task.sleep(for: .milliseconds(1050))
         try await recording.finish()
         XCTAssertEqual(began, 1)
         XCTAssertEqual(ended, 1, "The page did not get its own clock back.")
@@ -100,7 +107,7 @@ final class RecordingTests: XCTestCase {
         let frames = try await RecordingSmoothnessTests.frames(url, rows: [50, 150])
         XCTAssertEqual(frames.count, 30)
         for (index, frame) in frames.enumerated() {
-            XCTAssertEqual(frame.time, CMTime(value: CMTimeValue(index), timescale: AppletRecording.framesPerSecond))
+            XCTAssertEqual(frame.time, CMTime(value: CMTimeValue(index), timescale: NoodletRecorder.framesPerSecond))
             XCTAssertEqual(Double(frame.positions[0]), Double(index * 6), accuracy: 1, "Frame \(index) shows another time.")
             XCTAssertEqual(frame.positions[1], -1, "Frame \(index) is upside down.")
         }
@@ -109,9 +116,9 @@ final class RecordingTests: XCTestCase {
     /// A film never runs the page ahead of real time, so its sound stays with its picture, and a
     /// film that fell behind goes straight on to its next frame.
     func testAFilmWaitsForRealTimeButNeverForAFrameThatIsLate() {
-        XCTAssertEqual(AppletRecording.wait(before: 0, elapsed: 0), 0)
-        XCTAssertEqual(AppletRecording.wait(before: 30, elapsed: 0.25), 0.75, accuracy: 0.0001)
-        XCTAssertEqual(AppletRecording.wait(before: 3, elapsed: 0.5), 0)
+        XCTAssertEqual(NoodletRecorder.wait(before: 0, elapsed: 0), 0)
+        XCTAssertEqual(NoodletRecorder.wait(before: 30, elapsed: 0.25), 0.75, accuracy: 0.0001)
+        XCTAssertEqual(NoodletRecorder.wait(before: 3, elapsed: 0.5), 0)
     }
 
     /// Sound goes where it was heard: a noodlet that starts playing half a second into the
@@ -121,10 +128,10 @@ final class RecordingTests: XCTestCase {
             .appendingPathComponent("\(UUID().uuidString).mp4")
         addTeardownBlock { try? FileManager.default.removeItem(at: url) }
         let size = CGSize(width: 320, height: 200)
-        let image = Self.filled(size)
-        let recording = try AppletRecording(url: url, size: size)
-        recording.start(snapshot: { image }, duration: 1.0)
-        let rate = Int(AppletRecording.audioRate)
+        let image = try await Self.filled(size)
+        let recording = try recorder(url, size: size)
+        recording.start(picture: { image }, duration: 1.0)
+        let rate = Int(NoodletRecorder.audioRate)
         var tone: [Int16] = []
         for frame in 0..<(rate / 4) {
             let value = Int16(sin(Double(frame) * 2 * .pi * 440 / Double(rate)) * 16000)
@@ -145,9 +152,9 @@ final class RecordingTests: XCTestCase {
             .appendingPathComponent("\(UUID().uuidString).mp4")
         addTeardownBlock { try? FileManager.default.removeItem(at: url) }
         let size = CGSize(width: 320, height: 200)
-        let recording = try AppletRecording(url: url, size: size)
-        let image = Self.filled(size)
-        recording.start(snapshot: { image }, duration: 0.3)
+        let recording = try recorder(url, size: size)
+        let image = try await Self.filled(size)
+        recording.start(picture: { image }, duration: 0.3)
         try await Task.sleep(for: .milliseconds(600))
         try await recording.finish()
         let asset = AVURLAsset(url: url)
@@ -161,30 +168,32 @@ final class RecordingTests: XCTestCase {
     /// blocky. How much of the budget the encoder spends depends on how many frames the machine
     /// manages, so the budget itself is checked.
     func testABusyPictureGetsEnoughBitsToStaySharp() {
-        let rate = AppletRecording.bitRate(for: CGSize(width: 900, height: 620))
+        let rate = NoodletRecorder.bitRate(width: 900, height: 620)
         // 0.4 bits a pixel at 30 frames a second is 6.7 Mbps here; 0.2 is 3.3.
         XCTAssertGreaterThan(rate, 5_000_000, "The video gets \(rate) bits a second.")
     }
 
-    private static func filled(_ size: CGSize) -> NSImage {
-        let image = NSImage(size: size)
-        image.lockFocus()
-        NSColor.systemTeal.setFill()
-        NSBezierPath(rect: CGRect(origin: .zero, size: size)).fill()
-        image.unlockFocus()
-        return image
+    private static func filled(_ size: CGSize) async throws -> NoodletPicture {
+        let context = Self.canvas(size)
+        context.setFillColor(CGColor(srgbRed: 0.2, green: 0.7, blue: 0.75, alpha: 1))
+        context.fill(CGRect(origin: .zero, size: size))
+        return try await .drawn(context.makeImage()!)
+    }
+
+    private static func canvas(_ size: CGSize) -> CGContext {
+        CGContext(
+            data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue)!
     }
 
     /// A black page with a white bar 20 pixels wide `x` pixels from the left, in its top half.
-    private static func bar(at x: Int, in size: CGSize) -> NSImage {
-        let context = CGContext(
-            data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue)!
+    private static func bar(at x: Int, in size: CGSize) -> CGImage {
+        let context = Self.canvas(size)
         context.setFillColor(.black)
         context.fill(CGRect(origin: .zero, size: size))
         context.setFillColor(.white)
         context.fill(CGRect(x: CGFloat(x), y: size.height / 2, width: 20, height: size.height / 2))
-        return NSImage(cgImage: context.makeImage()!, size: size)
+        return context.makeImage()!
     }
 
     /// The root mean square of the recording's first channel between two times, in full scale.
@@ -198,7 +207,7 @@ final class RecordingTests: XCTestCase {
             outputSettings: [
                 AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 32,
                 AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: false,
-                AVSampleRateKey: AppletRecording.audioRate, AVNumberOfChannelsKey: 2,
+                AVSampleRateKey: NoodletRecorder.audioRate, AVNumberOfChannelsKey: 2,
             ])
         reader.add(output)
         XCTAssertTrue(reader.startReading())
@@ -211,7 +220,7 @@ final class RecordingTests: XCTestCase {
             data.withUnsafeBytes { samples += $0.bindMemory(to: Float.self) }
         }
         return { from, to in
-            let first = Int(from * AppletRecording.audioRate), last = Int(to * AppletRecording.audioRate)
+            let first = Int(from * NoodletRecorder.audioRate), last = Int(to * NoodletRecorder.audioRate)
             guard last * 2 <= samples.count, first < last else { return -1 }
             var sum = 0.0
             for frame in first..<last { sum += Double(samples[frame * 2] * samples[frame * 2]) }

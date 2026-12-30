@@ -5,6 +5,7 @@ import AppletBridge
 import AppletCore
 import NoodleLaunchChecks
 import XCTest
+@testable import AppletService
 @testable import NoodleApplet
 
 @MainActor final class EnvironmentBoundaryTests: XCTestCase {
@@ -26,7 +27,7 @@ import XCTest
         let package = try host.library.package(for: id)
         XCTAssertTrue((defaults.array(forKey: "libraryBookmarks") ?? []).isEmpty,
                       "Resolving a link inside the host’s workspace needs no external folder bookmark.")
-        let data = try AppletSession.dataRoot(of: package, test: false, root: host.library.root)
+        let data = try NoodletSession.dataRoot(of: package, test: false, root: host.library.root)
         try Data("saved".utf8).write(to: data.appendingPathComponent("value"))
         XCTAssertEqual(AppletStorage.sizes(root: host.library.root)[package.key], 5)
         let thumbs = host.library.root.appendingPathComponent("Thumbnails")

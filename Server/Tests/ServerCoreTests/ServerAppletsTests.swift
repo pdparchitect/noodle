@@ -117,6 +117,7 @@ extension ServerAppletsTests {
         var granted: Set<UUID> = []
         func start(agents: [AgentRecord]) { granted = Set(agents.map(\.id)) }
         func hasPreview(_ url: URL) async -> Bool { false }
+        func listedNoodlets() async throws -> [AppletItem] { [] }
         func companion(_ request: AppletRequest) async throws -> AppletResponse { throw LinkError("Not here.") }
         func liveView(_ request: AppletRequest) async throws -> any HubLiveView { throw LinkError("Not here.") }
     }

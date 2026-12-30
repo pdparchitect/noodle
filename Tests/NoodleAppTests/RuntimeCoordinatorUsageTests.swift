@@ -52,4 +52,27 @@ import XCTest
         XCTAssertEqual(samples.map(\.costUSD), [0.25])
         XCTAssertEqual(samples.map(\.session), ["s"])
     }
+
+    /// Only done tasks count, each charged to the login its bot runs on.
+    func testDoneTasksBecomeSamplesForTheirBotAndLogin() throws {
+        let f = try RuntimeCoordinatorFixture()
+        defer { f.cleanUp() }
+        var samples: [UsageSample] = []
+        f.runtime.onUsage = { samples.append($0) }
+        let agent = try f.agent("Ada", harness: .claudeCode)
+        let done = try f.repository.addTask(agentID: agent.id, title: "Book the venue")
+        let dropped = try f.repository.addTask(agentID: agent.id, title: "Call the band")
+        _ = try f.repository.addTask(agentID: agent.id, title: "Send invitations")
+        _ = try f.repository.updateTask(agentID: agent.id, id: dropped.id, state: .dropped)
+        f.runtime.recordFinishedTasks(of: agent.id, repository: f.repository)
+        XCTAssertEqual(samples, [])
+        let finished = try f.repository.updateTask(agentID: agent.id, id: done.id, state: .done)
+        f.runtime.recordFinishedTasks(of: agent.id, repository: f.repository)
+        XCTAssertEqual(samples.map(\.taskID), [done.id])
+        XCTAssertEqual(samples.first?.date, finished.updatedAt)
+        XCTAssertEqual(samples.first?.agentName, "Ada")
+        XCTAssertEqual(samples.first?.harness, "claude-code")
+        XCTAssertEqual(samples.first?.profile, HarnessProfileStore.defaultID(.claudeCode))
+        XCTAssertEqual(samples.first?.tokens.total, 0)
+    }
 }

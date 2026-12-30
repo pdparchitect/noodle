@@ -15,7 +15,9 @@ import XCTest
         var apps: [UUID: NoodletAppRequest] = [:]
         var running: Set<UUID> = []
         var made = 0
+        var failure: AppletError?
         func make(_ request: NoodletAppRequest) async throws -> (app: URL, fingerprint: String) {
+            if let failure { throw failure }
             made += 1
             apps[request.noodlet] = request
             return (URL(fileURLWithPath: "/Applications/\(request.title).app"), "aa\(made)")
@@ -116,6 +118,40 @@ import XCTest
         try await apps.toggle(entry)
         XCTAssertEqual(library.appCommand(for: entry), "Add to Applications")
         XCTAssertEqual(shown, ["Chess.app"])
+    }
+
+    /// Asked for in the install window, off again for each noodlet.
+    func testANoodletIsInstalledWithItsAppOnlyWhenAsked() async throws {
+        let apps = InstalledApps(library: library, maker: maker)
+        var launched: [String] = []
+        apps.launch = { launched.append($0.lastPathComponent); return true }
+        let installer = NoodletInstaller(library: library, apps: apps, fetch: StandInGitHub(try htmlNoodlet("Chess")).fetch)
+        func ask() async {
+            installer.ask(GitHubNoodlet(owner: "a", repository: "b\(library.entries.count)", folder: nil))
+            await installer.loading?.value
+        }
+        await ask()
+        XCTAssertFalse(installer.addsApp)
+        let plain = try await installer.install()
+        XCTAssertNotNil(plain, "Applet opens it")
+        XCTAssertEqual(maker.made, 0)
+
+        await ask()
+        installer.addsApp = true
+        let own = try await installer.install()
+        XCTAssertNil(own, "It opened in its own app")
+        XCTAssertEqual(launched, ["Chess.app"])
+        XCTAssertEqual(library.installed.count, 1)
+        XCTAssertNil(installer.source)
+
+        await ask()
+        XCTAssertFalse(installer.addsApp)
+        installer.addsApp = true
+        maker.failure = AppletError("No room.")
+        let kept = try await installer.install()
+        XCTAssertNotNil(kept, "Without its app, Applet opens it")
+        XCTAssertEqual(library.entries.count, 3, "It is installed even so")
+        XCTAssertEqual(library.error, "“Chess” is installed, but couldn’t be added to Applications. No room.")
     }
 
     func testAnAppThePersonDeletedIsNotMadeAgain() async throws {

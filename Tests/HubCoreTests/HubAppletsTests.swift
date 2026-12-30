@@ -9,6 +9,7 @@ import HubCore
 import HubLink
 import HubMac
 import NoodleCore
+import NoodleHubClient
 import XCTest
 
 /// Noodlets a Hub bot links to open live for its owner, and only those it made: a noodlet is the
@@ -22,6 +23,10 @@ import XCTest
         /// Each noodlet's manifest category.
         var categories: [UUID: String] = [:]
         private(set) var opened: [UUID] = []
+        /// What Applet lists for its own person: everyone's.
+        var items: [AppletItem] = []
+        /// The noodlets asked for as opened by a person.
+        private(set) var openedByPeople: [UUID] = []
         /// The folder each noodlet came from.
         var sources: [UUID: String] = [:]
         /// What each noodlet's manifest asks for.
@@ -39,6 +44,7 @@ import XCTest
         func call(_ request: AppletRequest) -> AppletResponse {
             lock.withLock {
                 asked.append((request.operation, request.owner))
+                if request.forPerson == true, let id = request.noodletID { openedByPeople.append(id) }
                 var response = AppletResponse()
                 switch request.operation {
                 case .archive:
@@ -66,6 +72,7 @@ import XCTest
                     response.controls = controls
                 case .list:
                     response.features = [SurfaceSocket.feature]
+                    response.items = items
                 case .info:
                     // As Noodle Applet: pictures are for the Hub itself, never a request made for a bot.
                     if request.includePreview == true, request.owner != nil {
@@ -98,10 +105,10 @@ import XCTest
     private func fixture() async throws -> Fixture {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodle-hub-applets-\(UUID())")
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-        let applet = FakeApplet(), surfaces = FakeSurfaces(width: 640)
+        let applet = FakeApplet(), surfaces = FakeSurfaces(width: 640), browser = HubBrowsersTests.FakeBrowser()
         let hub = Hub(root: root.appendingPathComponent("Hub"), messenger: nil,
                       computer: { try HubComputersTests.FakeComputer().call($0) },
-                      browser: { try HubBrowsersTests.FakeBrowser().call($0) }, applet: { applet.call($0) },
+                      browser: { try browser.call($0) }, applet: { applet.call($0) },
                       surfaces: SurfaceOpeners(computer: { _ in try surfaces.open("computer") },
                                                browser: { _ in try surfaces.open("browser") },
                                                applet: { try surfaces.open($0.sessionID!.uuidString) }))
@@ -120,6 +127,154 @@ import XCTest
         let device = HubPairing(directory: root.appendingPathComponent("Device"), deviceName: "Mac")
         await device.join(try link.invite(ada).url().absoluteString)
         return Fixture(hub: hub, ada: ada, device: device, applet: applet, surfaces: surfaces, link: link, root: root)
+    }
+
+    private func item(_ title: String, by bot: UUID?) throws -> AppletItem {
+        var item = AppletItem(path: "/\(title).noodlet", title: title, runtime: "html")
+        item.noodletID = UUID()
+        item.manifest = NoodletManifest(title: title)
+        item.bot = bot?.uuidString.lowercased()
+        return item
+    }
+
+    /// Someone's own noodlets are listed and opened with no card: those their bots made, never another person's, nor what
+    /// is only on the Hub's Mac.
+    func testPeopleListAndOpenTheirOwnNoodletsWithNoCard() async throws {
+        let f = try await fixture()
+        let alfred = try f.hub.bots.create(LinkBotDraft(name: "Alfred", provider: "claude-code"), for: f.ada)
+        let grace = try f.hub.access.addUser(named: "Grace")
+        f.hub.access.move(grace, to: try XCTUnwrap(f.hub.access.plans.first { $0.name == "Family" }))
+        let hers = try f.hub.bots.create(LinkBotDraft(name: "Jeeves", provider: "claude-code"), for: grace)
+        var mine = try item("Mine", by: alfred.id)
+        mine.openedAt = Date(timeIntervalSince1970: 1000)
+        mine.pictureRevision = "1"
+        mine.clipID = UUID()
+        mine.clipRevision = "2"
+        let theirs = try item("Hers", by: hers.id), macs = try item("The Mac's", by: nil)
+        f.applet.items = [mine, theirs, macs]
+
+        guard case .status(let status) = try await f.device.request(.status) else { return XCTFail("no status") }
+        XCTAssertTrue(status.hasLibrary)
+        guard case .noodlets(let listed) = try await f.device.request(.noodlets) else { return XCTFail("no noodlets") }
+        XCTAssertEqual(listed, [LinkKeptNoodlet(id: mine.noodletID!, manifest: listed[0].manifest, botID: alfred.id,
+                                                openedAt: mine.openedAt, pictureRevision: "1", clipRevision: "2")])
+
+        let (channel, _) = try await f.device.firstSurfacePackets(.openOwn(.noodlet(mine.noodletID!)))
+        channel.cancel()
+        XCTAssertEqual(f.applet.opened, [mine.noodletID!])
+        guard case .noodlet(let readied) = try await f.device.request(.ownNoodlet(id: mine.noodletID!)) else { return XCTFail("not readied") }
+        XCTAssertEqual(readied.noodletID, mine.noodletID)
+        guard case .chunk(let piece, _) = try await f.device.request(.noodletArchive(grant: readied.grant, offset: 0)) else { return XCTFail("no files") }
+        XCTAssertFalse(piece.isEmpty)
+        XCTAssertEqual(f.applet.openedByPeople, [mine.noodletID!, mine.noodletID!])
+        guard case .picture(let picture) = try await f.device.request(.picture(.noodlet(mine.noodletID!))) else { return XCTFail("no picture") }
+        XCTAssertEqual(picture, Data("picture".utf8))
+        guard case .chunk(_, let total) = try await f.device.request(.noodletClip(id: mine.noodletID!, offset: 0)) else { return XCTFail("no video") }
+        XCTAssertEqual(total, f.applet.archive.count)
+
+        for other in [theirs, macs] {
+            for request in [LinkRequest.ownNoodlet(id: other.noodletID!), .picture(.noodlet(other.noodletID!)), .noodletClip(id: other.noodletID!, offset: 0)] {
+                do { _ = try await f.device.request(request); XCTFail("\(other.title): \(request)") }
+                catch { XCTAssertEqual(error.localizedDescription, "That noodlet is not yours or no longer exists.") }
+            }
+            let refused = try? await f.device.firstSurfacePackets(.openOwn(.noodlet(other.noodletID!)))
+            XCTAssertNil(refused)
+        }
+        XCTAssertEqual(f.applet.opened, [mine.noodletID!])
+
+        // Her bot goes to someone else: what she had opened stops with it.
+        f.hub.access.setOwner(grace, ofBot: alfred.id)
+        do { _ = try await f.device.request(.noodletArchive(grant: readied.grant, offset: 0)); XCTFail("kept a noodlet she lost") }
+        catch { XCTAssertEqual(error.localizedDescription, LinkProtocol.noodletForgotten) }
+        guard case .noodlets(let left) = try await f.device.request(.noodlets) else { return XCTFail("no noodlets") }
+        XCTAssertEqual(left, [])
+    }
+
+    /// Someone a bot is shared with has in their Library the noodlets it shared with them, not the others it made, for as
+    /// long as it is shared with them, and is not told when its owner opened one.
+    func testNoodletsABotSharedWithSomeoneAreInTheirLibrary() async throws {
+        let f = try await fixture()
+        let bot = try f.hub.bots.create(LinkBotDraft(name: "Alfred", provider: "claude-code"), for: f.ada)
+        let grace = try f.hub.access.addUser(named: "Grace")
+        _ = try f.hub.bots.share(bot.id, with: [grace.id], for: f.ada)
+        let graces = try XCTUnwrap(try f.hub.bots.bots(for: grace).first)
+        let device = HubPairing(directory: f.root.appendingPathComponent("Grace"), deviceName: "Grace")
+        await device.join(try f.link.invite(grace).url().absoluteString)
+        var shared = try item("Shared", by: bot.id)
+        shared.openedAt = Date(timeIntervalSince1970: 100)
+        let kept = try item("Kept", by: bot.id), typed = try item("Typed", by: bot.id)
+        f.applet.items = [shared, kept, typed]
+        for item in f.applet.items { f.applet.sources[item.noodletID!] = folder(of: bot, f).appendingPathComponent("Counter.noodlet").path }
+        _ = try post(shared.noodletID!, in: graces, byBot: true, hub: f.hub)
+        _ = try post(typed.noodletID!, in: graces, byBot: false, hub: f.hub)
+
+        guard case .noodlets(let listed) = try await device.request(.noodlets) else { return XCTFail("no noodlets") }
+        XCTAssertEqual(listed.map(\.id), [shared.noodletID!])
+        XCTAssertEqual(listed.first?.botID, bot.id)
+        XCTAssertNil(listed.first?.openedAt)
+        guard case .picture(let picture) = try await device.request(.picture(.noodlet(shared.noodletID!))) else { return XCTFail("no picture") }
+        XCTAssertEqual(picture, Data("picture".utf8))
+        do { _ = try await device.request(.ownNoodlet(id: kept.noodletID!)); XCTFail("opened what was not shared") } catch {}
+        guard case .noodlet(let readied) = try await device.request(.ownNoodlet(id: shared.noodletID!)) else { return XCTFail("not readied") }
+        _ = try await device.request(.noodletArchive(grant: readied.grant, offset: 0))
+        XCTAssertEqual(f.applet.openedByPeople, [])
+        let (channel, _) = try await device.firstSurfacePackets(.openOwn(.noodlet(shared.noodletID!)))
+
+        _ = try f.hub.bots.share(bot.id, with: [], for: f.ada)
+        let closed = await ends(channel)
+        XCTAssertTrue(closed)
+        do { _ = try await device.request(.noodletArchive(grant: readied.grant, offset: 0)); XCTFail("still answered") } catch {}
+        guard case .noodlets(let left) = try await device.request(.noodlets) else { return XCTFail("no noodlets") }
+        XCTAssertEqual(left, [])
+    }
+
+    /// The Hub keeps what someone pinned in its space, noodlets among their bots and in their order, for all their devices;
+    /// nobody pins what is not theirs.
+    func testNoodletsArePinnedAmongTheBots() async throws {
+        let f = try await fixture()
+        let alfred = try f.hub.bots.create(LinkBotDraft(name: "Alfred", provider: "claude-code"), for: f.ada)
+        let mine = try item("Mine", by: alfred.id), macs = try item("The Mac's", by: nil)
+        f.applet.items = [mine, macs]
+        guard case .browser(let browser) = try await f.device.request(.createBrowser(LinkBrowserDraft(name: "Work"))) else { return XCTFail("no browser") }
+        for id in [mine.noodletID!, alfred.conversationID, browser.id] { _ = try await f.device.request(.pin(LinkPin(conversationID: id, pinned: true))) }
+        for other in [macs.noodletID!, UUID()] {
+            do { _ = try await f.device.request(.pin(LinkPin(conversationID: other, pinned: true))); XCTFail("pinned what is not hers") } catch {}
+        }
+
+        let mirror = HubMirror(pairing: f.device, repository: WorkspaceRepository(rootURL: f.root.appendingPathComponent("Local")),
+                               directory: f.root.appendingPathComponent("Mirror"))
+        await f.device.refresh()
+        try await mirror.sync()
+        try await mirror.refreshBrowsers()
+        XCTAssertEqual(mirror.pins, [mine.noodletID!, alfred.conversationID, browser.id])
+        try await mirror.arrangePins([browser.id, mine.noodletID!, alfred.conversationID])
+        try await mirror.setPinned(false, alfred.conversationID)
+        XCTAssertEqual(mirror.pins, [browser.id, mine.noodletID!])
+        try await mirror.sync()
+        try await mirror.refreshBrowsers()
+        XCTAssertEqual(mirror.pins, [browser.id, mine.noodletID!], "As the Hub keeps them")
+    }
+
+    /// Once the Hub stops offering noodlets their list is empty, and devices hear to ask again.
+    func testNoodletsNotOfferedAreNotListed() async throws {
+        let f = try await fixture()
+        let alfred = try f.hub.bots.create(LinkBotDraft(name: "Alfred", provider: "claude-code"), for: f.ada)
+        f.applet.items = [try item("Mine", by: alfred.id)]
+        let library = HubLibrary(pairing: f.device)
+        await f.device.refresh()
+        try await library.refresh()
+        XCTAssertEqual(library.noodlets.map(\.botID), [alfred.id])
+        XCTAssertEqual(library.listings(computers: [], browsers: []) { $0 }.map(\.title), ["Mine"])
+        var chess = try item("Chess", by: alfred.id), keys = try item("Keys", by: alfred.id)
+        chess.manifest?.category = "games"
+        keys.manifest?.controls = Gamepad(buttons: [Gamepad.Button(key: "space")])
+        f.applet.items += [chess, keys]
+        try await library.refresh()
+        XCTAssertEqual(library.listings(computers: [], browsers: []) { $0 }.filter(\.isGame).map(\.title), ["Chess", "Keys"])
+        XCTAssertEqual(HubLibrary(pairing: f.device).noodlets, library.noodlets, "Kept for when the Hub is away")
+        f.hub.access.setOffers(.noodlets, false)
+        try await library.refresh()
+        XCTAssertEqual(library.noodlets, [])
     }
 
     /// Posts a noodlet link into a conversation, as the bot or as its owner.

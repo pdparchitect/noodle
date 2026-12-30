@@ -12,6 +12,8 @@ struct PionScenarioComputer: Decodable {
     let name: String
     let terminal: String
     let agents: [String]
+    /// Pinned after the conversations that are, in the order listed.
+    var pinned: Bool?
 
     @MainActor func makeSession() -> ComputerSession {
         let session = ComputerSession(Computer(name: name, kind: .container, networkEnabled: false, installationComplete: true))

@@ -332,7 +332,7 @@ import XCTest
     }
 
     /// ncomputerd's administrator changes what a stopped computer runs with, as a person does in Noodle Computer's
-    /// window on the Mac; it takes effect at its next start. A Linux computer's disk keeps its size, as on the Mac.
+    /// window on the Mac; it takes effect at its next start. A container's disk keeps its size, as on the Mac.
     func testTheAdministratorChangesAStoppedComputersResources() async throws {
         let host = StandInContainers()
         let computers = try LinuxComputers(data: data, containers: host)
@@ -360,7 +360,7 @@ import XCTest
 
         change.computer = ComputerDraft(name: "Tools", diskGiB: saved.diskGiB + 10)
         _ = try await computers.handle(change, peer: peer)
-        XCTAssertEqual(host.grown, [saved.diskGiB + 10], "A Linux computer's disk grows too")
+        XCTAssertEqual(host.grown, [saved.diskGiB + 10], "A container's disk grows too")
         XCTAssertEqual(try computers.library.load().first?.diskGiB, saved.diskGiB + 10)
         change.computer = ComputerDraft(name: "Tools", diskGiB: saved.diskGiB)
         do {

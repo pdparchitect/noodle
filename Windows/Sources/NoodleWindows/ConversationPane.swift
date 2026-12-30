@@ -137,6 +137,8 @@ import WinUI
     private var composing = false
     private var mention: AgentNameCompletion?
     private let attach: Button
+    /// What the attach button offers in a conversation with the person's own bot.
+    private let attachMenu = MenuFlyout()
     private let sendNow: Button
     private let send: Button
     private var shown: ShownChat?
@@ -317,7 +319,17 @@ import WinUI
         }
         send.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.sendDraft(interrupt: false) } }
         sendNow.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.sendDraft(interrupt: true) } }
-        attach.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.chooseFiles() } }
+        // With a menu to choose from, the button only opens it.
+        attach.click.addHandler { [weak self] _, _ in
+            MainActor.assumeIsolated { if self?.shown?.canSharePrivately != true { self?.chooseFiles() } }
+        }
+        for (title, action) in [("Attach Files…", { [weak self] in self?.chooseFiles() }),
+                                (LinkShare.messageAction, { [weak self] in self?.sharePrivately() })] as [(String, @MainActor () -> Void)] {
+            let item = MenuFlyoutItem()
+            item.text = title
+            item.click.addHandler { _, _ in MainActor.assumeIsolated { action() } }
+            attachMenu.items.append(item)
+        }
         stopButton.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.stopBot() } }
         scrollToLatestButton.click.addHandler { [weak self] _, _ in
             MainActor.assumeIsolated {
@@ -415,6 +427,7 @@ import WinUI
         showInMainButton.visibility = showInMainWindow != nil ? .visible : .collapsed
         composer.isEnabled = chat.unavailable == nil
         attach.isEnabled = composer.isEnabled
+        attach.flyout = shown?.canSharePrivately == true ? attachMenu : nil
         composer.placeholderText = chat.unavailable ?? "Message \(chat.title)"
         let draft = drafts[chat.id].draft.text
         if isNew, composer.text != draft { composer.text = draft }
@@ -867,6 +880,24 @@ import WinUI
         }
     }
 
+    /// Shares with the conversation's bot, or answers its `request`.
+    private func sharePrivately(answering request: LinkShare? = nil) {
+        guard let id = shown?.id, let name = shown?.title else { return }
+        Task { @MainActor [source, root, pickFiles] in
+            await PrivateShareForm(bot: name, request: request, pickFiles: pickFiles).run(over: root) { items, note, expiry in
+                try await source.share(items, in: id, answering: request?.id, note: note, for: expiry)
+            }
+        }
+    }
+
+    private func endShare(_ share: LinkShare, in id: String) {
+        Task { @MainActor [source, root] in
+            do { try await source.endShare(share.id, in: id) } catch {
+                await Dialog.tell("That didn’t work", error.localizedDescription, over: root)
+            }
+        }
+    }
+
     private static let pasteAsAttachment = "Paste as Attachment"
 
     private func addPasteAsAttachment() {
@@ -997,7 +1028,8 @@ import WinUI
             label.visibility = .visible
         }
         // A voice message's player says it all: its "Voice message" words are left out, as on the Mac.
-        if VoiceMessage.showsText(message.body, recordings: message.attachments.map { $0.voice != nil }) {
+        // What the person shared shows as its card; a bot's request says why in its own words above one.
+        if !(message.share != nil && message.isMine), VoiceMessage.showsText(message.body, recordings: message.attachments.map { $0.voice != nil }) {
             let body: Grid = Xaml.find(row, "Body")
             body.children.append(MessageBody.element(message.body, mentions: mentions, open: open) { table in saveTable?(table) })
         }
@@ -1043,6 +1075,12 @@ import WinUI
                 if let menu = attachmentMenu(attachment, on: message, in: id, element: element) { element.contextFlyout = menu }
                 list.children.append(element)
             }
+            list.visibility = .visible
+        }
+        if let shown = message.share {
+            let list: StackPanel = Xaml.find(row, "Attachments")
+            list.children.append(PrivateShareCard.element(shown.share, answer: { [weak self] in self?.sharePrivately(answering: $0) },
+                                                          end: { [weak self] in self?.endShare($0, in: id) }))
             list.visibility = .visible
         }
         let canReact = message.canReact && !source.reactions.isEmpty

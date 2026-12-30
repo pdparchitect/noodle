@@ -83,16 +83,17 @@ public enum AppletGuidance {
         case .scroll: "Scroll a target or the window by --to-x/--to-y points."
         case .drag: "Drag within the noodlet from --x/--y to --to-x/--to-y. Events are synthetic."
         case .screenshot: "Capture the current view as PNG into a new --output FILE. Works without activating the desktop."
-        case .recordStart: "Start video capture with the noodlet's sound, even while it is muted out of sight; --duration defaults to 30 seconds, maximum 60. The noodlet is filmed frame by frame on its own clock (animation frames, performance.now, Date, timers and CSS animations), so motion is smooth. A noodlet that draws slowly is filmed slower than real time: capture can take longer than --duration, and record stop after --duration waits up to 10 more seconds for the remaining frames. Media, Web Audio and workers keep real time, so their sound can drift from a picture filmed slowly. Input sent while recording works as usual."
+        case .record: "Film the noodlet while it runs --script, a JavaScript file, and save the MP4 with its sound to a new --output FILE. The video is the script: it starts with its first line and ends with its last, or after 60 seconds. The script is an async function body in the noodlet's page, and its waits follow the video's clock, so every move lands at the same time in every take. For example: const wait = ms => new Promise(done => setTimeout(done, ms)); await wait(400); document.querySelector('#jump').click(); await wait(1200). End with a wait to hold the last moment. A script that throws returns its error and saves nothing. Use it for trailers, and to film the same moves before and after a change."
+        case .recordStart: "Start video capture with the noodlet's sound, even while it is muted out of sight; --duration defaults to 30 seconds, maximum 60. The noodlet is filmed frame by frame on its own clock (animation frames, performance.now, Date, timers and CSS animations), so motion is smooth. A noodlet that draws slowly is filmed slower than real time: capture can take longer than --duration, and record stop after --duration waits up to 10 more seconds for the remaining frames. Media, Web Audio and workers keep real time, so their sound can drift from a picture filmed slowly. Input sent while recording works as usual. When you know the moves beforehand, use record instead."
         case .recordStop: "Finalize active capture and save the MP4 to a new --output FILE."
         case .hide: "Hide the noodlet window; animation or game simulation may pause."
         case .step: "Advance --frames COUNT animation frames in a session opened with --mode headless --test-clock. Returns synthetic timing and rendering diagnostics in value."
         case .close: "Stop the session and release its instance lock. Durable data and logs remain."
         case .terminate: "Stop a running or blocked noodlet, including one opened in the foreground."
         case .restart: "Stop the old session and reload the package at the same location; returns a new sessionID."
-        case .present: "Capture the running noodlet as its preview and attach its noodlet:// URL to --conversation UUID. Nothing else sets the preview: present once the noodlet shows something worth seeing, past any loading screen. Shares the live package by reference; inspect content before sharing."
+        case .present: "Set the noodlet's preview, a picture and a short silent video, and attach its noodlet:// URL to --conversation UUID. Nothing else sets the preview. Without options the picture is what the noodlet shows now and the video its next moments, filmed after this returns: 2.5 seconds of it in slow motion, lasting 5. You choose the moment, so first bring the noodlet to the screen that shows it best, past any loading screen, and check it with screenshot. With --script FILE the video is what the noodlet does while it runs that script, as record films it, for at most 5 seconds shown as 10; prefer it for anything that has to move at the right time, as commands sent one by one land late. If the script fails there is no video, and logs says why. close waits for it; restart, terminate and record start cut it short, which leaves no video. --picture PNG and --video MP4, either or both, use files of your own instead. Shares the live package by reference; inspect content before sharing."
         // Never a bot's command: Noodle and Noodle Hub show noodlets to people and read captures with these.
-        case .show, .artifact, .surfaceStream, .archive, .store, .idle: ""
+        case .show, .artifact, .surfaceStream, .archive, .store, .reveal, .idle: ""
         }
     }
     /// The same package and delivery protocol when an app runs its own offline library.
@@ -155,17 +156,36 @@ public enum AppletGuidance {
 
         The person can publish a noodlet to GitHub from Noodle Applet; you can't. Its page there gets its icon,
         title, summary, install button, picture, controls and permissions from the noodlet itself, so give it a
-        summary worth reading. For the rest, once the noodlet is worth sharing, keep a short README.md in its
+        summary worth reading. The picture is the preview from present, which is also shown on the noodlet's install
+        page and wherever its link is shared, so make each preview good enough to publish. The install page also plays its video, silent and over and over. Before you present, use
+        click, key, scroll or eval to reach the screen that best shows what the noodlet is, then look at a
+        screenshot. Show the whole layout, with real content and its controls; avoid empty, loading or error states,
+        open dialogs, close-ups, a moment of a video or transition, and anything private. The shared link's card is wide, with the noodlet's name and an Install badge over the bottom right corner.
+        You can also direct the preview yourself, and should when a few seconds of an untouched noodlet would not show what is good
+        about it, as with most games: write the moves that show it off as a script and give it to present with --script, or film up to 10
+        seconds of it with record, watch the result, and give that to present with --video. A poster or trailer can be anything you make, such as another noodlet built only to
+        be captured, with big type, slow motion or the noodlet's own art. Find the one thing that makes this noodlet
+        worth opening and show that, in a way that suits it and no other. Show the real noodlet in it somewhere, so people
+        get what they saw. For the rest, once the noodlet is worth sharing, keep a short README.md in its
         folder for people who have never seen it: one or two sections such as `## How to Play` or
         `## What It Does`, each a few plain lines. Leave out a title, badges, screenshots, install steps and
         anything about the code. Update it when what it describes changes.
+        Publishing leaves out what the noodlet's .gitignore files name, and what "ignore" in noodlet.json lists in the same
+        form, such as "ignore":["art/source/","*.psd"]. Name there what it does not need to run: sources, notes, build
+        tools. Make sure nothing it loads is ignored, or the published copy breaks: when .gitignore names built files it runs from, such
+        as dist/, keep them with "ignore":["!dist/"], which has the last word.
+        Set "private":true in noodlet.json for a noodlet that must never be published, and tell the person you did: one with
+        their own data, photos or messages, or made only for them; and one with work that isn't theirs to share, such as a
+        game's ROM or disc image, or copied music, art or video. When unsure, set it. Remove it only when the person asks.
         Leave `source` in noodlet.json as it is: it says which repo the noodlet belongs to.
 
         Manifest:
-        {"version":1,"title":"My creation","runtime":"html","entry":"index.html","summary":"What it does","symbol":"sparkles","color":"#6c5ce7"}
-        The library, menus and Spotlight show the noodlet's icon: symbol, an SF Symbols name, in white
-        on color, a hex colour. Choose both to suit the noodlet, so it is easy to tell from others;
-        without them it gets its title's first letter and a colour of its own. For a drawn icon instead, put a square
+        {"version":1,"title":"My creation","runtime":"html","entry":"index.html","summary":"What it does","symbol":"sparkles","color":"#6c5ce7","iconStyle":"poster"}
+        The library, menus and Spotlight show the noodlet's icon: symbol, an SF Symbols name,
+        drawn in color, a hex colour, and iconStyle: plain (the symbol on the colour), pattern (over shapes in
+        shades of the colour), toy (the symbol as a solid object; use a bold, filled symbol) or poster (the symbol
+        large and tilted over a bold shape). Choose all three to suit the noodlet, so it is easy to tell from others;
+        without them it gets its title's first letter, a colour of its own, and a pattern or poster. For a drawn icon instead, put a square
         icon.png of 512 by 512 pixels in the package: fill it to the edges, as its corners are rounded for you, and
         keep it simple enough to read at 18 points.
         HTML can use CSS, JS, Canvas, WebGL and bundled assets. No build system is required.
@@ -181,6 +201,10 @@ public enum AppletGuidance {
         ArrayBuffer or typed array; `read(relativePath)` returns a Blob; `list(prefix)` returns
         [{path,size,modified}]. They use its own data folder, kept with the noodlet wherever it
         runs (16 MiB per file). Missing values/files return null.
+        `await noodle.data.reveal(relativePath)` shows one of those files or folders selected in the
+        Mac's Finder, for the person to copy files in or out. It never opens it. Call it straight
+        from a click, once per click; it returns false when there is no such item. Offer it only where
+        noodle.features includes "reveal": phones and other devices have no Finder with the data.
         The browser's own localStorage and IndexedDB are local to wherever the page runs:
         they do not follow the noodlet to other devices, and on a phone or another Mac they
         last only while it is open. Keep anything that matters in noodle.storage or noodle.data.
@@ -213,6 +237,15 @@ public enum AppletGuidance {
         methods, headers and binary bodies (16 MiB request, 1 GiB response, eight concurrent,
         10-minute total timeout). Supply API credentials explicitly; browser cookies
         and saved host credentials are not shared. XHR retains normal WebKit behavior.
+        fetch keeps what it downloads in a cache of the noodlet's own, as long as the server
+        says, and follows its standard cache option. Use {cache:"force-cache"} for what never
+        changes, such as covers, artwork and book pages: it is downloaded once and reused even
+        after the server's time is up and offline. Use {cache:"no-store"} for live data. Only
+        a GET without headers other than Accept and Accept-Language is cached. The cache is
+        limited in size, the person or the system can clear it at any time, and very large files
+        and some devices keep nothing, so never rely on it. Do not build a cache in noodle.data
+        or noodle.storage; they are for what must last. Put what the first screen
+        always shows, such as small thumbnails, in the package.
         The privileged main page stays inside its package.
 
         Optional manifest theme, "light" or "dark", fixes the look the page sees through
@@ -335,16 +368,25 @@ public enum AppletGuidance {
         there through a muted video whose srcObject is canvas.captureStream(). It takes no
         clicks or keys, so a game to be played needs a mini window. Do not resize, move or
         hide the video until "enterpictureinpicture". Picture in picture ends with the
-        noodlet, so also add "close":"hide" to window, or closing the window stops the video.
-        Closing the window ends the noodlet, right for games and small tools. For one still
-        useful without its window, such as music, a timer or a download, add "close":"hide" to
-        window: closing only puts the window away and the noodlet runs on, heard, until the
-        person opens it again, or stops it in Applet or quits its own app. The page gets a
+        noodlet, and closing the window ends that.
+        Closing the window in Applet always ends the noodlet; minimizing it does not. Added to
+        Applications, one still useful without its window, such as music, a timer or a download,
+        can run on: add "close":"hide" to window, and closing its own app's window only puts it
+        away. The noodlet is still heard, and its picture in picture stays, until the person
+        clicks it in the Dock to bring it back, or quits it. When they ask for one that plays in
+        the background, add this and tell them to choose Add to Applications. The page gets a
         "hiddenchange" event on window with detail.hidden. A video player pauses then, unless
         its picture in picture is open; music carries on. Do not pause on visibilitychange,
         which also fires when other windows cover this one. Animation frames stop while hidden,
         so keep time with Date, not by counting frames or timers. Save work as it changes.
-        This applies in Applet's windows and in a noodlet's own app, on a Mac.
+
+        While an audio or video element plays something longer than a few seconds, macOS shows it in the menu bar and
+        Control Center, with the noodlet's icon and the page's title. A player says what is on instead, each time it changes, with its
+        cover: `navigator.mediaSession.metadata = new MediaMetadata({title:'The Four Just Men', artist:'Edgar Wallace',
+        artwork:[{src:'covers/four.png', sizes:'512x512', type:'image/png'}]})`. src is a file in the package, a picture on
+        the web, or a data or blob URL, such as a cover the page draws on a canvas; square and 512 pixels or more looks best.
+        `navigator.mediaSession.setActionHandler('nexttrack', next)` and 'previoustrack' put those buttons there; also handle
+        'play' and 'pause' when the page does more than play the element.
 
         A noodlet used like an app, such as a player or an editor, can add up to 5 menus to the
         Mac's menu bar, shown while it is in front, in Applet and in its own app:
@@ -356,11 +398,36 @@ public enum AppletGuidance {
         work; do not also handle that shortcut in keydown. To keep the menu true to what the
         page shows, call `noodle.menu.set('play', {title:'Pause', checked:true, enabled:false})`
         with only what changed. checked shows a tick, which only this call changes.
+        For a few choices of one kind, such as Speed or Quality, put a submenu among the items: an entry with a title and
+        items of its own instead of an id, {"title":"Speed","items":[{"id":"slow","title":"0.5×"},{"id":"normal","title":"1×","checked":true}]}.
+        Its items work as any other. A submenu cannot hold another.
         Add "dock":true to an item to show it too when the person right-clicks the noodlet's own
         app in the Dock, which works with its window closed. Mark only the few that are useful
         there, such as Play and Next.
         Phones, Noodle and a noodlet streamed from a Hub have no menus, and set returns false
         there, so every action must be in the page too.
+
+        Set "web":true when the noodlet also works in an ordinary browser: its install page then lets anyone play it
+        there, on any computer, before they install it. Nearly every game and simple tool can. It runs closed
+        off, from its own files alone: every script, font, picture and sound is in the package and named by a relative
+        URL, with no permissions, embeds, requests to other sites, downloads, alert or confirm
+        dialogs, links out, Web Workers from files, IndexedDB or threads.
+        noodle.storage, noodle.data and localStorage work but last only until the page closes; secrets, menus and
+        window actions do nothing. Leave it out when the noodlet is of little use without what is missing.
+        Add "touch":true when it is also made for a phone, and its install page offers it on phones and tablets too:
+        everything works by tapping, dragging or swiping, nothing needs a key, a mouse, hovering or a controller, and text
+        and buttons are easy to read and hit at 360 points wide, held upright. Listen for pointer events, not mouse events,
+        and set touch-action:none on what is dragged. When unsure, leave it out: phones then show its picture.
+
+        On the web its files are downloaded, not already there as in Applet. With "web":true, list the files it cannot
+        start without under "assets", such as "assets":["game.wasm","data/level1.pak"]: the install page downloads them
+        behind a progress bar before it starts the noodlet, and browsers keep them for next time. List only what the first
+        screen needs, by path in the package, each in its exact case; leave out index.html, later levels and music, as
+        everyone who plays waits for all of it. Load each with fetch or an asynchronous XMLHttpRequest from the page
+        itself: an <img>, <script>, <audio>, stylesheet or worker does not use what was downloaded, so show a picture or
+        play a sound that is listed with URL.createObjectURL(await response.blob()). Anything not listed arrives late or
+        may fail, so whether listed or not, await what a screen needs before starting it, and show that it is loading.
+        Applet ignores the list when it runs the noodlet, but refuses to publish one that names a missing file.
 
         Finder Quick Look renders the noodlet with temporary preview data. Open the noodlet
         for full interaction.
@@ -398,6 +465,15 @@ public enum AppletGuidance {
         foreground: a background page is shown and unmuted, while a headless session,
         which cannot gain user data after launch, is closed and started again. Expect
         session-not-running after that and open the noodlet again.
+        All apps share one graphics chip, and a draw that has started cannot be interrupted, so a
+        page that draws for seconds at a time freezes the user's whole Mac, even from out of
+        sight. Keep each GPU draw under about 8 ms: split heavy ones into small tiles with
+        scissor, one sample a draw, send one, wait for it to finish, and leave a gap before the
+        next. Do not queue a whole pass, and call readPixels once, at the end. Break up long
+        scripts too. Never use a hidden noodlet to render for minutes on end. A headless session
+        that stops answering 5 times in 30 seconds is stopped, and its failure says so. A
+        recording is never stopped for it, but freezes can show in the video or put its sound out
+        of step: do heavy work before filming, and film again when record or logs say it froze.
         Hidden pages may pause RAF and visibility-gated games. Check rendering diagnostics
         and actual captured pixels; running does not imply visual readiness. For explicit
         synthetic RAF tests use open --mode headless --test-clock, then step --frames 60.

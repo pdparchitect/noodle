@@ -62,13 +62,15 @@ public enum ServerUsageCommand {
     static func text(_ summary: LinkUsageSummary, calendar: Calendar) -> String {
         let last = calendar.date(byAdding: .day, value: -1, to: summary.to) ?? summary.to
         let days = summary.from == calendar.startOfDay(for: last) ? day(summary.from, calendar) : "\(day(summary.from, calendar)) to \(day(last, calendar))"
-        var lines = ["\(days): \(tokens(summary.tokens.total)) tokens" + (summary.cost.map { ", \(cost($0))" } ?? "") + "."]
+        var lines = ["\(days): \(tokens(summary.tokens.total)) tokens" + (summary.cost.map { ", \(cost($0))" } ?? "")
+            + (LinkUsageSummary.shown(tasks: summary.tasks).map { ", \($0)" } ?? "") + "."]
         if summary.rows.isEmpty {
             lines.append("No bot used any.")
         } else {
             lines.append("")
             lines.append(AdminCommandLine.table(summary.rows.map { row in
-                [row.name, tokens(row.tokens.total), row.share.map { "\(Int(($0 * 100).rounded()))%" } ?? "", row.cost.map(cost) ?? ""]
+                [row.name, tokens(row.tokens.total), row.share.map { "\(Int(($0 * 100).rounded()))%" } ?? "", row.cost.map(cost) ?? "",
+                 LinkUsageSummary.shown(tasks: row.tasks) ?? ""]
             }))
         }
         if !summary.limits.isEmpty {

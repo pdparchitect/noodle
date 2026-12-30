@@ -119,6 +119,8 @@
         "id" : "00000000-0000-0000-0000-0000000000A0",
         "kind" : "linux",
         "name" : "Box",
+        "pinnedAt" : 1700000086,
+        "release" : "Ubuntu 24.04",
         "state" : "running",
         "symbol" : "desktopcomputer"
       },
@@ -310,6 +312,11 @@
       }
     }
   },
+  "event.noodletsChanged" : {
+    "noodletsChanged" : {
+
+    }
+  },
   "event.notificationsChanged" : {
     "notificationsChanged" : {
       "conversationID" : "00000000-0000-0000-0000-000000000060",
@@ -484,6 +491,19 @@
           "archived" : true,
           "id" : "00000000-0000-0000-0000-000000000001"
         }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.arrangePins" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "arrangePins" : {
+        "_0" : [
+          "00000000-0000-0000-0000-000000000012",
+          "00000000-0000-0000-0000-000000000011"
+        ]
       }
     },
     "version" : 1,
@@ -899,6 +919,17 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.endShare" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "endShare" : {
+        "botID" : "00000000-0000-0000-0000-000000000001",
+        "shareID" : "00000000-0000-0000-0000-000000000048"
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.enroll" : {
     "fetchesPictures" : true,
     "request" : {
@@ -937,6 +968,21 @@
         "_0" : {
           "attachmentID" : "00000000-0000-0000-0000-000000000070",
           "conversationID" : "00000000-0000-0000-0000-000000000011",
+          "submit" : false,
+          "token" : "00000000-0000-0000-0000-0000000000F0"
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.fillSignIn.own" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "fillSignIn" : {
+        "_0" : {
+          "browserID" : "00000000-0000-0000-0000-0000000000B0",
+          "password" : "secret",
           "submit" : false,
           "token" : "00000000-0000-0000-0000-0000000000F0"
         }
@@ -1518,11 +1564,22 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
-  "request.openComputerSurface" : {
+  "request.noodletClip" : {
     "fetchesPictures" : true,
     "request" : {
-      "openComputerSurface" : {
-        "id" : "00000000-0000-0000-0000-0000000000A0"
+      "noodletClip" : {
+        "id" : "00000000-0000-0000-0000-0000000000C0",
+        "offset" : 4
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.noodlets" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "noodlets" : {
+
       }
     },
     "version" : 1,
@@ -1536,6 +1593,48 @@
           "columns" : 120,
           "computerID" : "00000000-0000-0000-0000-0000000000A0",
           "rows" : 30
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.openOwn.browser" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "openOwn" : {
+        "_0" : {
+          "browser" : {
+            "_0" : "00000000-0000-0000-0000-0000000000B0"
+          }
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.openOwn.computer" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "openOwn" : {
+        "_0" : {
+          "computer" : {
+            "_0" : "00000000-0000-0000-0000-0000000000A0"
+          }
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.openOwn.noodlet" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "openOwn" : {
+        "_0" : {
+          "noodlet" : {
+            "_0" : "00000000-0000-0000-0000-0000000000C0"
+          }
         }
       }
     },
@@ -1558,6 +1657,26 @@
     "request" : {
       "organize" : {
         "botID" : "00000000-0000-0000-0000-000000000001"
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.ownNoodlet" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "ownNoodlet" : {
+        "id" : "00000000-0000-0000-0000-0000000000C0"
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.ownSignInForm" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "ownSignInForm" : {
+        "browserID" : "00000000-0000-0000-0000-0000000000B0"
       }
     },
     "version" : 1,
@@ -1622,6 +1741,20 @@
         "_0" : {
           "connection" : {
             "_0" : "00000000-0000-0000-0000-000000000090"
+          }
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.picture.noodlet" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "picture" : {
+        "_0" : {
+          "noodlet" : {
+            "_0" : "00000000-0000-0000-0000-0000000000C0"
           }
         }
       }
@@ -1918,6 +2051,33 @@
         "people" : [
           "00000000-0000-0000-0000-000000000050"
         ]
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.sharePrivately" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "sharePrivately" : {
+        "_0" : {
+          "answering" : "00000000-0000-0000-0000-000000000048",
+          "botID" : "00000000-0000-0000-0000-000000000001",
+          "expiry" : "hour",
+          "items" : [
+            {
+              "name" : "P12_PASSWORD",
+              "secret" : "hunter2"
+            },
+            {
+              "filename" : "dist.p12",
+              "name" : "Signing certificate",
+              "upload" : "00000000-0000-0000-0000-00000000004A"
+            }
+          ],
+          "messageID" : "00000000-0000-0000-0000-000000000049",
+          "note" : "For the build"
+        }
       }
     },
     "version" : 1,
@@ -2248,6 +2408,20 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.uploadShareFile" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "uploadShareFile" : {
+        "_0" : {
+          "data" : "AQID",
+          "offset" : 0,
+          "upload" : "00000000-0000-0000-0000-00000000004A"
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.users" : {
     "fetchesPictures" : true,
     "request" : {
@@ -2371,6 +2545,9 @@
           "00000000-0000-0000-0000-000000000050",
           "00000000-0000-0000-0000-000000000051"
         ],
+        "shares" : [
+
+        ],
         "status" : "Reading papers",
         "statusSetAt" : 1700000150,
         "statusStaleAt" : 1700001950,
@@ -2441,6 +2618,9 @@
         "sharedWith" : [
 
         ],
+        "shares" : [
+
+        ],
         "tasks" : [
 
         ]
@@ -2467,6 +2647,58 @@
         "id" : "00000000-0000-0000-0000-000000000002",
         "sharedWith" : [
 
+        ],
+        "shares" : [
+
+        ],
+        "tasks" : [
+
+        ]
+      }
+    }
+  },
+  "response.bot.shares" : {
+    "bot" : {
+      "_0" : {
+        "approvals" : [
+
+        ],
+        "canCall" : false,
+        "conversationID" : "00000000-0000-0000-0000-000000000012",
+        "createdAt" : 1700000000,
+        "draft" : {
+          "avatarColorIndex" : 0,
+          "backstory" : "",
+          "imageGeneration" : false,
+          "name" : "Bo",
+          "provider" : "codex",
+          "publicDescription" : ""
+        },
+        "id" : "00000000-0000-0000-0000-000000000002",
+        "sharedWith" : [
+
+        ],
+        "shares" : [
+          {
+            "createdAt" : 1700000000,
+            "expiresAt" : 1700003600,
+            "id" : "00000000-0000-0000-0000-000000000048",
+            "items" : [
+              {
+                "filename" : "dist.p12",
+                "kind" : "file",
+                "name" : "Signing certificate"
+              },
+              {
+                "kind" : "secret",
+                "name" : "P12_PASSWORD"
+              }
+            ],
+            "note" : "To sign the build",
+            "once" : true,
+            "requested" : true,
+            "state" : "shared"
+          }
         ],
         "tasks" : [
 
@@ -2528,6 +2760,9 @@
             "00000000-0000-0000-0000-000000000050",
             "00000000-0000-0000-0000-000000000051"
           ],
+          "shares" : [
+
+          ],
           "status" : "Reading papers",
           "statusSetAt" : 1700000150,
           "statusStaleAt" : 1700001950,
@@ -2586,6 +2821,9 @@
           "sharedWith" : [
 
           ],
+          "shares" : [
+
+          ],
           "tasks" : [
 
           ]
@@ -2611,6 +2849,9 @@
           "sharedWith" : [
 
           ],
+          "shares" : [
+
+          ],
           "tasks" : [
 
           ]
@@ -2632,6 +2873,7 @@
         "id" : "00000000-0000-0000-0000-0000000000B0",
         "name" : "Work",
         "paused" : true,
+        "pinnedAt" : 1700000087,
         "symbol" : "briefcase"
       }
     }
@@ -2651,6 +2893,7 @@
           "id" : "00000000-0000-0000-0000-0000000000B0",
           "name" : "Work",
           "paused" : true,
+          "pinnedAt" : 1700000087,
           "symbol" : "briefcase"
         },
         {
@@ -2692,6 +2935,8 @@
         "id" : "00000000-0000-0000-0000-0000000000A0",
         "kind" : "linux",
         "name" : "Box",
+        "pinnedAt" : 1700000086,
+        "release" : "Ubuntu 24.04",
         "state" : "running",
         "symbol" : "desktopcomputer"
       }
@@ -2728,6 +2973,8 @@
           "id" : "00000000-0000-0000-0000-0000000000A0",
           "kind" : "linux",
           "name" : "Box",
+          "pinnedAt" : 1700000086,
+          "release" : "Ubuntu 24.04",
           "state" : "running",
           "symbol" : "desktopcomputer"
         },
@@ -2749,9 +2996,17 @@
     "computerTemplates" : {
       "_0" : [
         {
-          "description" : "A Linux computer",
-          "id" : "linux",
+          "description" : "Ubuntu with its desktop",
+          "id" : "ubuntu-24.04",
+          "kind" : "Linux",
           "name" : "Linux",
+          "release" : "Ubuntu 24.04",
+          "symbol" : "terminal"
+        },
+        {
+          "description" : "A container",
+          "id" : "shell",
+          "name" : "Shell",
           "symbol" : "terminal"
         }
       ]
@@ -3425,6 +3680,25 @@
       "_0" : "e30="
     }
   },
+  "response.noodlets" : {
+    "noodlets" : {
+      "_0" : [
+        {
+          "botID" : "00000000-0000-0000-0000-000000000001",
+          "clipRevision" : "20-2",
+          "id" : "00000000-0000-0000-0000-0000000000C0",
+          "manifest" : "e30=",
+          "openedAt" : 1700000000,
+          "pictureRevision" : "10-1",
+          "pinnedAt" : 1700000088
+        },
+        {
+          "id" : "00000000-0000-0000-0000-0000000000C1",
+          "manifest" : "e30="
+        }
+      ]
+    }
+  },
   "response.people" : {
     "people" : {
       "_0" : [
@@ -3568,6 +3842,7 @@
             ]
           }
         ],
+        "hasLibrary" : true,
         "hostsGroupMembers" : true,
         "hubName" : "Home Hub",
         "imageModel" : "flux",
@@ -3575,9 +3850,9 @@
         "keepsAnnotations" : true,
         "mutesGroups" : true,
         "notifiesMentions" : true,
+        "offersBrowsers" : false,
         "offersComputers" : false,
         "offersNoodlets" : false,
-        "opensComputerSurfaces" : true,
         "opensComputerTerminals" : true,
         "planName" : "Family",
         "protocolVersion" : 1,
@@ -3605,15 +3880,16 @@
         "harnesses" : [
 
         ],
+        "hasLibrary" : false,
         "hostsGroupMembers" : false,
         "hubName" : "Hub",
         "isAdmin" : false,
         "keepsAnnotations" : false,
         "mutesGroups" : false,
         "notifiesMentions" : false,
+        "offersBrowsers" : true,
         "offersComputers" : true,
         "offersNoodlets" : true,
-        "opensComputerSurfaces" : false,
         "opensComputerTerminals" : false,
         "planName" : "",
         "protocolVersion" : 1,

@@ -8,10 +8,11 @@ import XCTest
 @testable import NoodletRuntime
 
 @MainActor final class IconTests: XCTestCase {
-    private func manifest(_ title: String, symbol: String? = nil, color: String? = nil) throws -> NoodletManifest {
+    private func manifest(_ title: String, symbol: String? = nil, color: String? = nil, style: NoodletManifest.IconStyle? = .plain) throws -> NoodletManifest {
         var fields = ["title": title, "runtime": "html", "entry": "index.html"]
         fields["symbol"] = symbol
         fields["color"] = color
+        fields["iconStyle"] = style?.rawValue
         return try JSONDecoder().decode(NoodletManifest.self, from: JSONEncoder().encode(fields))
     }
     private func icon(_ manifest: NoodletManifest, package: URL? = nil) throws -> NSBitmapImageRep {
@@ -95,5 +96,66 @@ import XCTest
         // A damaged one falls back to the drawn icon.
         try Data("not a picture".utf8).write(to: file)
         XCTAssertGreaterThan(try edge(icon(manifest("Doom", color: "#d01010"), package: package)).redComponent, 0.6)
+    }
+
+    func testTheManifestTakesOnlyAKnownStyle() throws {
+        XCTAssertNil(try manifest("Doom", style: nil).iconStyle)
+        for style in NoodletManifest.IconStyle.allCases {
+            let kept = try JSONDecoder().decode(NoodletManifest.self, from: JSONEncoder().encode(manifest("Doom", style: style)))
+            XCTAssertEqual(kept.iconStyle, style)
+        }
+        XCTAssertThrowsError(try JSONDecoder().decode(NoodletManifest.self, from: Data(#"{"title":"Doom","runtime":"html","entry":"index.html","iconStyle":"neon"}"#.utf8))) {
+            XCTAssertEqual($0.localizedDescription, "Unknown iconStyle neon. Use plain, pattern, toy or poster.")
+        }
+    }
+
+    func testEachStyleLooksDifferentAndStaysTheSame() throws {
+        let styles = NoodletManifest.IconStyle.allCases
+        for (index, style) in styles.enumerated() {
+            let drawn = try icon(manifest("Doom", symbol: "flame.fill", style: style))
+            XCTAssertLessThan(difference(drawn, try icon(manifest("Doom", symbol: "flame.fill", style: style))), 0.01, style.rawValue)
+            for other in styles[(index + 1)...] {
+                XCTAssertGreaterThan(difference(drawn, try icon(manifest("Doom", symbol: "flame.fill", style: other))), 0.2, "\(style) \(other)")
+            }
+        }
+    }
+
+    /// A noodlet that names no style has a pattern or a poster, and always the same one.
+    func testATitleChoosesTheStyle() throws {
+        var chosen = Set<NoodletManifest.IconStyle>()
+        for title in ["Doom", "Chess", "Notes", "Matinee", "Snowball", "Quake", "Backdrop", "Orbit Hop"] {
+            let drawn = try icon(manifest(title, style: nil))
+            let same = try NoodletManifest.IconStyle.allCases.filter { difference(drawn, try icon(manifest(title, style: $0))) < 0.01 }
+            XCTAssertEqual(same.count, 1, title)
+            chosen.formUnion(same)
+        }
+        XCTAssertEqual(chosen, [.pattern, .poster])
+    }
+
+    /// Whatever colour a noodlet has, its mark can be told from what is behind it.
+    func testAMarkShowsOnEveryColour() throws {
+        for style in NoodletManifest.IconStyle.allCases {
+            for color in ["#000000", "#ffffff", "#ffe600", "#808080", "#1d1d1f"] {
+                let marked = try icon(manifest("I", symbol: "circle.fill", color: color, style: style))
+                let other = try icon(manifest("I", symbol: "minus", color: color, style: style))
+                XCTAssertGreaterThan(difference(marked, other), 0.08, "\(style) \(color)")
+            }
+        }
+    }
+
+    /// Whatever keeps an icon knows by this when to draw it again.
+    func testTheFingerprintFollowsWhatTheIconIsDrawnFrom() throws {
+        let package = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: package) }
+        let doom = try manifest("Doom", symbol: "flame", color: "#d01010", style: .toy)
+        let first = NoodletIcon.fingerprint(doom, package: package)
+        XCTAssertEqual(NoodletIcon.fingerprint(doom, package: package), first)
+        for other in [try manifest("Quake", symbol: "flame", color: "#d01010", style: .toy), try manifest("Doom", symbol: "bolt", color: "#d01010", style: .toy),
+                      try manifest("Doom", symbol: "flame", color: "#d01011", style: .toy), try manifest("Doom", symbol: "flame", color: "#d01010", style: .poster)] {
+            XCTAssertNotEqual(NoodletIcon.fingerprint(other, package: package), first)
+        }
+        try Data("picture".utf8).write(to: package.appendingPathComponent("icon.png"))
+        XCTAssertNotEqual(NoodletIcon.fingerprint(doom, package: package), first)
     }
 }

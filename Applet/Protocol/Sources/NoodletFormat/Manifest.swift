@@ -50,6 +50,8 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
   public var symbol: String?
   /// A hex colour its icon has behind its symbol; none takes one from its title.
   public var color: String?
+  /// How its icon is drawn; none takes a style from its title. A package's own icon.png comes first.
+  public var iconStyle: IconStyle?
   public var window: NoodletWindowOptions?
   /// Protected resources the user is asked about before the noodlet starts.
   public var permissions: [String]?
@@ -72,8 +74,18 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
   /// Web sites the page may show in its frames, each an https origin such as
   /// https://player.vimeo.com. The page itself always stays on its package.
   public var embeds: [String]?
+  /// Whether it also runs in an ordinary browser, from its own files alone, so its install page can play it.
+  public var web: Bool?
+  /// Whether everything in it works by touch, so its install page can play it on a phone too. Only of use with `web`.
+  public var touch: Bool?
+  /// Files it can't start without, which its install page downloads before it plays it. Applet has them already.
+  public var assets: [String]?
   /// Menus it adds to the Mac's menu bar while it is in front.
   public var menus: [NoodletMenu]?
+  /// Whether it is only for the person: one with personal things or other people's work in it is never published.
+  public var isPrivate: Bool?
+  /// Files publishing leaves out, as patterns in the form a `.gitignore` has them.
+  public var ignore: [String]?
   /// The repo it was installed from or published to; only information, and none when it can't be read.
   public var source: NoodletSource?
   public enum Layout: String, Codable, Sendable, CaseIterable {
@@ -83,6 +95,16 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
     case phone
     /// Any size.
     case adaptive
+  }
+  public enum IconStyle: String, Codable, Sendable, CaseIterable {
+    /// Its symbol on its colour.
+    case plain
+    /// Its symbol over shapes in shades of its colour.
+    case pattern
+    /// Its symbol as a solid object.
+    case toy
+    /// Its symbol large and tilted, over a bold shape.
+    case poster
   }
   public enum Theme: String, Codable, Sendable, CaseIterable {
     case system, light, dark
@@ -110,6 +132,13 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
     "games", "productivity", "utilities", "developer", "data",
     "creativity", "media", "writing", "learning", "lifestyle",
   ]
+  private static let categorySymbols = [
+    "games": "gamecontroller", "productivity": "checklist", "utilities": "wrench.and.screwdriver",
+    "developer": "chevron.left.forwardslash.chevron.right", "data": "chart.bar",
+    "creativity": "paintbrush", "media": "play.rectangle", "writing": "text.alignleft",
+    "learning": "graduationcap", "lifestyle": "heart",
+  ]
+  public static func symbol(forCategory category: String) -> String { categorySymbols[category] ?? "square.grid.2x2" }
   public static let knownPermissions = ["microphone", "camera", "speech-recognition", "screen-capture", "local-network", "bluetooth"]
   /// Each permission as a question names it.
   public static let permissionNames = [
@@ -127,14 +156,24 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
   /// on, for one not allowed local-network. They match the address as written, after WebKit
   /// writes an IPv4 address the usual way; a name for a local address gets past them.
   public static let localNetworkRules: String = {
+    let rules = localNetworkPatterns.map { ["trigger": ["url-filter": $0], "action": ["type": "block"]] }
+    return String(decoding: try! JSONSerialization.data(withJSONObject: rules), as: UTF8.self)
+  }()
+  /// Whether `url` is on this machine or its local network, as the rules have it.
+  public static func isLocalNetwork(_ url: String) -> Bool {
+    let url = url.lowercased()
+    return localNetworkFilters.contains { $0.firstMatch(in: url, range: NSRange(url.startIndex..., in: url)) != nil }
+  }
+  private static let localNetworkFilters = localNetworkPatterns.map { try! NSRegularExpression(pattern: $0) }
+  private static let localNetworkPatterns: [String] = {
     let hosts = [
-      "localhost[:/]", "[^/]*\\.localhost[:/]", "[^/]*\\.local[:/]", "[^/]*@", "\\[",
+      // A name may end in a dot and still be the same name.
+      "localhost\\.?[:/]", "[^/]*\\.localhost\\.?[:/]", "[^/]*\\.local\\.?[:/]", "[^/]*@", "\\[",
       "127\\.", "10\\.", "0\\.", "192\\.168\\.", "169\\.254\\.", "172\\.1[6-9]\\.", "172\\.2[0-9]\\.", "172\\.3[01]\\.",
       "100\\.6[4-9]\\.", "100\\.[7-9][0-9]\\.", "100\\.1[01][0-9]\\.", "100\\.12[0-7]\\.", "198\\.1[89]\\.",
       "22[4-9]\\.", "2[3-5][0-9]\\.",
     ]
-    let rules = hosts.map { ["trigger": ["url-filter": "^[a-z]+://" + $0], "action": ["type": "block"]] }
-    return String(decoding: try! JSONSerialization.data(withJSONObject: rules), as: UTF8.self)
+    return hosts.map { "^[a-z]+://" + $0 }
   }()
   public init(
     title: String, runtime: String = "html", entry: String = "index.html",
@@ -148,8 +187,9 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
     self.symbol = symbol
   }
   enum CodingKeys: String, CodingKey {
-    case version, title, runtime, entry, summary, symbol, color, window, permissions, category, controls, layout, runs, theme
-    case display, orientation, backgroundColor, embeds, menus, source
+    case version, title, runtime, entry, summary, symbol, color, iconStyle, window, permissions, category, controls, layout, runs, theme
+    case display, orientation, backgroundColor, embeds, web, touch, assets, menus, ignore, source
+    case isPrivate = "private"
   }
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -163,6 +203,7 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
     if let color, !Self.isHexColour(color) {
       throw AppletError("Unknown color \(color.prefix(40)). Use a hex colour such as #1d1d1f.")
     }
+    iconStyle = try Self.hint(.iconStyle, in: c, known: "plain, pattern, toy or poster")
     window = try c.decodeIfPresent(NoodletWindowOptions.self, forKey: .window)
     // One named twice is asked for once.
     permissions = try c.decodeIfPresent([String].self, forKey: .permissions)?.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
@@ -179,7 +220,12 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
       throw AppletError("Unknown backgroundColor \(colour.prefix(40)). Use a hex colour such as #1d1d1f.")
     }
     embeds = try c.decodeIfPresent([String].self, forKey: .embeds)
+    web = try c.decodeIfPresent(Bool.self, forKey: .web)
+    touch = try c.decodeIfPresent(Bool.self, forKey: .touch)
+    assets = try c.decodeIfPresent([String].self, forKey: .assets)
     menus = try c.decodeIfPresent([NoodletMenu].self, forKey: .menus)
+    isPrivate = try c.decodeIfPresent(Bool.self, forKey: .isPrivate)
+    ignore = try c.decodeIfPresent([String].self, forKey: .ignore)
     source = try? c.decodeIfPresent(NoodletSource.self, forKey: .source)
   }
   /// The sites it embeds as a person reads them: their hosts, with a port other than 443.
@@ -261,6 +307,10 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
     for permission in permissions ?? [] where !Self.knownPermissions.contains(permission) {
       throw AppletError("Unknown permission \(permission.prefix(40)). Use \(Self.knownPermissions.joined(separator: ", ")).")
     }
+    if web == true, let permission = permissions?.first {
+      throw AppletError("With \"web\": true it runs in an ordinary browser too, which can't give it \(permission). Remove one of them.")
+    }
+    for asset in assets ?? [] { try NoodletPath.validate(asset) }
     for entry in embeds ?? [] { try Self.checkEmbed(entry) }
     try NoodletMenu.validate(menus ?? [])
     if let category, !Self.knownCategories.contains(category) {

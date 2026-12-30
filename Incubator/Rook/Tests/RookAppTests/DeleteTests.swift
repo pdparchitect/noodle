@@ -55,7 +55,7 @@ import XCTest
         let kept = try model.createGroup(name: "Kept", description: nil, members: [avery.id])
         for group in [gone, kept] {
             model.setNotifications(.muted, conversationID: group.id)
-            model.setPinned(true, conversationID: group.id)
+            model.setPinned(true, group.id)
         }
         model.setGroupArchived(true, id: kept.id)
         // Deleted elsewhere, as by an agent or another Rook, so only what is stored is left to tidy.
@@ -65,7 +65,7 @@ import XCTest
         XCTAssertEqual(Array(try model.repository.loadGroupNotifications().levels.keys), [kept.id])
         XCTAssertEqual(try model.repository.loadPinnedConversationIDs(), [kept.id])
         model.setGroupArchived(false, id: kept.id)
-        XCTAssertEqual(model.pinnedIDs, [kept.id], "An archived group keeps its pin")
+        XCTAssertEqual(model.pins, [kept.id], "An archived group keeps its pin")
         XCTAssertEqual(model.notifications(of: kept.id), .muted)
     }
 }

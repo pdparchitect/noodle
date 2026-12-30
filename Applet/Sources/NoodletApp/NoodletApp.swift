@@ -95,6 +95,7 @@ private struct AppletStore: NoodletStore {
   private(set) var cast: NoodletCast?
   private var actions: NoodletWindowActions?
   private let gamepad = HardwareGamepad()
+  private var id: UUID?
   private let provider = AppletProvider(missing: "Install \(AppletBuildIdentity.current.appName) to open \(NoodletAppRun.name).")
   private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "noodlet", category: "page")
 
@@ -102,6 +103,7 @@ private struct AppletStore: NoodletStore {
     guard let id = AppletBuildIdentity.current.noodlet(ofApp: Bundle.main.bundleIdentifier ?? "") else {
       throw AppletError("This app was not made by Noodle Applet.")
     }
+    self.id = id
     let provider = provider
     var request = AppletRequest(.archive)
     request.noodletID = id
@@ -115,7 +117,7 @@ private struct AppletStore: NoodletStore {
       return (read.data ?? Data(), read.byteCount ?? 0)
     }
     let (page, _) = try await NoodletDeviceHost.page(
-      id, from: root, store: AppletStore(noodlet: id, provider: provider), dataStore: .default(), features: ["files", "window", "menu"],
+      id, from: root, store: AppletStore(noodlet: id, provider: provider), dataStore: .default(), features: ["files", "window", "menu", "reveal"],
       log: { Self.log.notice("\($0, privacy: .public): \($1, privacy: .private)") },
       configure: { configuration, manifest in
         configuration.preferences.inactiveSchedulingPolicy = .none
@@ -186,6 +188,14 @@ private struct AppletStore: NoodletStore {
 
   func perform(_ operation: String, body: [String: Any]) async throws -> Any {
     guard let actions else { throw NoodletPage.unknownOperation }
+    if operation == "reveal" {
+      // Applet keeps the data, so it is the one to show it, once this app has seen the click.
+      try actions.takeClick()
+      var request = AppletRequest(.reveal)
+      request.noodletID = id
+      request.text = body["path"] as? String
+      return try await provider.call(request).checked().stored == .bool(true)
+    }
     return try actions.perform(operation, body: body)
   }
 

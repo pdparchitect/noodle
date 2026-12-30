@@ -2,6 +2,31 @@
 
 ## [Unreleased]
 
+### Changed
+
+- With Show in Dock off, Noodle Browser is now in the Dock while its window is open, so it has its menu bar and is in the app switcher like any other app. It leaves the Dock when you close it.
+
+### Fixed
+
+- A browser Noodle Hub keeps for nobody any more, such as after its person was removed, stays out of your own in Noodle’s new Library.
+
+## [0.24.1] - 2026-12-30
+
+### Fixed
+
+- A tab left waiting on a page’s alert closes once nobody has used it for a while, as other tabs do, and such tabs no longer keep more pages running than a browser otherwise does.
+- Very long page titles and addresses are shortened when saved, so they can’t stop a browser saving its tabs.
+
+## [0.24.0] - 2026-12-29
+
+### Added
+
+- Settings has a Companions tab for Noodle and Noodle Hub, where you can install or open them.
+
+### Changed
+
+- Search in Bookmarks, History and Downloads is the system’s own search field.
+
 ## [0.23.4] - 2026-12-28
 
 ### Changed
