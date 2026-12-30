@@ -5,8 +5,8 @@ import AppKit
 import AppletBridge
 import HubLink
 import NoodletRuntime
+import NoodleRuntimeSettings
 @testable import NoodleRuntime
-import NoodleWallpaper
 import SwiftUI
 import XCTest
 @testable import Noodle
@@ -39,7 +39,7 @@ import XCTest
     /// Rows beside each other are told apart by their colour as well as their symbol.
     func testNeighbouringRowsHaveDifferentColours() {
         let rows = [LibrarySection.recent] + (NoodletManifest.knownCategories + [LibrarySection.other]).map(LibrarySection.category) + [.computers, .browsers]
-        let colours = rows.map { IconPalette.index(for: $0.colour) }
+        let colours = rows.map { $0.colour % BotAvatarPalette.gradients.count }
         for (one, next) in zip(colours, colours.dropFirst()) { XCTAssertNotEqual(one, next) }
         XCTAssertEqual(Set(rows.map(\.colour)).count, rows.count)
     }
