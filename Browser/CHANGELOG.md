@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- With Show in Dock off, Noodle Browser is now in the Dock while its window is open, so it has its menu bar and is in the app switcher like any other app. It leaves the Dock when you close it.
+
 ## [0.24.1] - 2026-12-30
 
 ### Fixed
