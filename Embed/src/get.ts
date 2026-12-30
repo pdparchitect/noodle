@@ -56,7 +56,8 @@ export const SCRIPT = `(() => {
     frame.className = 'live';
     frame.title = document.title;
     frame.sandbox = 'allow-scripts allow-pointer-lock';
-    frame.allow = 'autoplay; gamepad';
+    // The sandbox leaves the frame without an origin of its own, so WebKit grants these only when any origin may have them.
+    frame.allow = 'autoplay *; gamepad *';
     frame.style.maxWidth = width + 'px';
     frame.style.aspectRatio = width + ' / ' + height;
     // Its keys are its own from the start.
