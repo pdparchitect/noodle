@@ -22,6 +22,14 @@ struct LibraryItem: Identifiable {
         return LiveItem(source: .own(item), kind: kind, title: listing.title, symbol: listing.symbol)
     }
 
+    /// The Library's rows that hold any of `items`, in order.
+    static func shelves(_ items: [LibraryItem]) -> [(section: LibrarySection, items: [LibraryItem])] {
+        let byID = Dictionary(items.map { ($0.id, $0) }) { first, _ in first }
+        return LibrarySection.shelves(items.map(\.listing), categories: NoodletManifest.knownCategories).map { shelf in
+            (section: shelf.section, items: shelf.items.compactMap { byID[$0.pin] })
+        }
+    }
+
     /// Says what it is beside a bot or group.
     var line: String {
         switch listing.kind {
@@ -197,6 +205,69 @@ struct LibraryRow: View {
     }
 }
 
+/// The Library's rows in the list of chats, when Settings › Conversation List › Show Library is on.
+enum LibraryInChats {
+    static let key = "chatsShowLibrary"
+}
+
+/// A row's symbol, grey on a quiet circle the size of the pictures bots and groups have, as on the Mac.
+struct LibrarySectionIcon: View {
+    let section: LibrarySection
+    let size: CGFloat
+
+    var body: some View {
+        Image(systemName: section.symbol).font(.system(size: size * 0.4)).foregroundStyle(Color.primary.opacity(0.72))
+            .frame(width: size, height: size)
+            .background(Color.primary.opacity(0.09), in: Circle())
+            .accessibilityHidden(true)
+    }
+}
+
+/// One of the Library's rows in the icon view, drawn like the bots and groups above it.
+struct LibrarySectionTile: View {
+    let section: LibrarySection
+    let count: Int
+
+    var body: some View {
+        VStack(spacing: 4) {
+            LibrarySectionIcon(section: section, size: 60).padding(.top, 4)
+            Text(section.title).font(.footnote.weight(.semibold)).lineLimit(1)
+            Text(section.counted(count)).font(.caption2).foregroundStyle(.secondary).lineLimit(2, reservesSpace: true)
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// One of the Library's rows in the list, drawn like a chat: what is in it, opened last first, on its second line.
+struct LibrarySectionRow: View {
+    let section: LibrarySection
+    let items: [LibraryItem]
+
+    var body: some View {
+        HStack(spacing: 12) {
+            LibrarySectionIcon(section: section, size: 48)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(section.title).font(.headline).lineLimit(1)
+                    Spacer()
+                    Text("\(items.count)").font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                }
+                Text(LibrarySection.names(of: items.map(\.listing))).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+            }
+        }
+        .padding(.vertical, 4)
+        .contentShape(.rect)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(section.title)
+        .accessibilityValue(section.counted(items.count))
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
 /// The noodlets, computers and browsers of the space shown: a row of cards for each kind, whose title opens them all.
 struct LibraryScreen: View {
     let title: String
@@ -207,20 +278,27 @@ struct LibraryScreen: View {
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
     @State private var opening: LibraryItem?
+    /// The row whose page is open.
+    @State private var path: [LibrarySection]
 
-    private var shelves: [(section: LibrarySection, items: [LibraryItem])] {
-        let byID = Dictionary(items.map { ($0.id, $0) }) { first, _ in first }
-        return LibrarySection.shelves(items.map(\.listing), categories: NoodletManifest.knownCategories).map { shelf in
-            (section: shelf.section, items: shelf.items.compactMap { byID[$0.pin] })
-        }
+    /// Opens on the page of `section`, or on all rows.
+    init(title: String, items: [LibraryItem], isLoaded: Bool, pins: PinActions, section: LibrarySection? = nil, refresh: @escaping () async -> Void) {
+        self.title = title
+        self.items = items
+        self.isLoaded = isLoaded
+        self.pins = pins
+        self.refresh = refresh
+        _path = State(initialValue: section.map { [$0] } ?? [])
     }
+
+    private var shelves: [(section: LibrarySection, items: [LibraryItem])] { LibraryItem.shelves(items) }
 
     private var found: [LibraryItem]? {
         ConversationSearch(search).map { search in items.filter { search.matches($0.listing.title) } }
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Group {
                 if let found { LibraryGrid(items: found, pins: pins) { opening = $0 } } else { rows }
             }

@@ -44,6 +44,7 @@ struct NoodleCommands: Commands {
     @AppStorage(ConversationRowDetail.key) private var rowDetail = ConversationRowDetail.standard.rawValue
     @AppStorage(ConversationOrder.key) private var conversationOrder = ConversationOrder.standard.rawValue
     @AppStorage(TaskListFilter.key) private var taskFilter = TaskListFilter.standard.rawValue
+    @AppStorage(LibraryInChats.key) private var showsLibrary = false
     @AppStorage(AttachmentLayout.key) private var attachmentLayout = AttachmentLayout.standard.rawValue
     @AppStorage(MessageTextLayout.key) private var textLayout = MessageTextLayout.standard.rawValue
 
@@ -62,6 +63,7 @@ struct NoodleCommands: Commands {
                     Section { choices($rowDetail, ConversationRowDetail.allCases) { $0.menuName } }
                     Section { choices($conversationOrder, ConversationOrder.allCases) { $0.name } }
                     Section { choices($taskFilter, TaskListFilter.allCases) { $0.menuName } }
+                    Section { Toggle("Show Library", isOn: $showsLibrary) }
                 }
                 Menu("Conversation") {
                     Section("Attachments") { choices($attachmentLayout, AttachmentLayout.allCases) { $0.name } }

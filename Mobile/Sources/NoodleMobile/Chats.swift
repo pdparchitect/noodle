@@ -2134,6 +2134,9 @@ struct AgentsView: View {
     @State private var showsAllTasks = false
     @State private var showingConsole = false
     @State private var showingLibrary = false
+    /// The row of the Library tapped in the list, whose page the Library opens on.
+    @State private var librarySection: LibrarySection?
+    @AppStorage(LibraryInChats.key) private var showsLibrary = false
     @State private var arrangingPins = false
     /// Something pinned or found from the Library, open over the whole screen.
     @State private var openingItem: LibraryItem?
@@ -2400,6 +2403,7 @@ struct AgentsView: View {
         let (approvals, elsewhere) = ApprovalEntry.shown(ApprovalEntry.listed(in: chats), in: showsAllSpaces ? nil : shownThreads)
         let grants = ApprovalGrantEntry.running(in: chats, threads: showsAllSpaces ? nil : shownThreads)
         let showsApprovals = !approvals.isEmpty || elsewhere > 0 || !grants.isEmpty
+        let libraryShelves = showsLibrary ? LibraryItem.shelves(libraryItems) : []
         return Group {
             if ConversationListStyle(rawValue: listStyle) == .icons {
                 // As on the Mac: each section a grid of pictures, with what each bot is doing under its name. Not a
@@ -2431,6 +2435,17 @@ struct AgentsView: View {
                         } else {
                             iconSection("Unread", unread)
                             iconSection("Others", rest)
+                        }
+                        if !libraryShelves.isEmpty {
+                            iconTitle("Library")
+                            ConversationIconGrid {
+                                ForEach(libraryShelves, id: \.section) { shelf in
+                                    Button { openLibrary(at: shelf.section) } label: { LibrarySectionTile(section: shelf.section, count: shelf.items.count) }
+                                        .buttonStyle(.plain)
+                                        .hoverEffect(.lift)
+                                }
+                            }
+                            .padding(.vertical, 4)
                         }
                     }
                     .padding(.horizontal, 8)
@@ -2473,6 +2488,16 @@ struct AgentsView: View {
                     } else {
                         Section("Unread") { agentRows(unread) }
                         if !rest.isEmpty { Section("Others") { agentRows(rest) } }
+                    }
+                    if !libraryShelves.isEmpty {
+                        Section("Library") {
+                            ForEach(libraryShelves, id: \.section) { shelf in
+                                Button { openLibrary(at: shelf.section) } label: { LibrarySectionRow(section: shelf.section, items: shelf.items) }
+                                    .buttonStyle(.plain)
+                                    .hoverEffect(.highlight)
+                                    .listRowInsets(.leading, AgentRow.dotGap * 2 + AgentRow.dotSize)
+                            }
+                        }
                     }
                 }
                 .listStyle(.plain)
@@ -2638,11 +2663,16 @@ struct AgentsView: View {
             .approvalProblem($approvalProblem)
             .fullScreenCover(isPresented: $showingConsole) { ConsoleView(hubs: chats) }
             .fullScreenCover(item: $openingItem) { LibraryItemScreen(item: $0, beside: libraryItems) }
-            .sheet(isPresented: $showingLibrary) {
+            .sheet(isPresented: $showingLibrary, onDismiss: { librarySection = nil }) {
                 LibraryScreen(title: spaces.shown == .all ? "Library" : "\(spaceTitle) Library", items: libraryItems,
-                              isLoaded: chats.allSatisfy(\.isLoaded), pins: pinActions) {
+                              isLoaded: chats.allSatisfy(\.isLoaded), pins: pinActions, section: librarySection) {
                     for hub in chats { try? await hub.library.refresh() }
                 }
+            }
+            // Its rows in the list are current without the Library ever opened.
+            .task(id: showsLibrary && chats.allSatisfy(\.isLoaded)) {
+                guard showsLibrary else { return }
+                for hub in chats { try? await hub.library.refresh() }
             }
             .sheet(isPresented: $arrangingPins) {
                 PinArranger(pins: pinned(rows).map { pin in
@@ -2827,6 +2857,11 @@ struct AgentsView: View {
         .buttonStyle(.plain)
         .hoverEffect(.lift)
         .contextMenu { menu(for: row) } preview: { ConversationPeek(chats: row.chats, thread: row.thread) }
+    }
+
+    private func openLibrary(at section: LibrarySection) {
+        librarySection = section
+        showingLibrary = true
     }
 
     /// The shown space's held calls, never cut short, then how many wait in others, which shows All, and the tools approved
