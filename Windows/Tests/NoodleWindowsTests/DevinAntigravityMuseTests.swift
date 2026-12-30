@@ -162,11 +162,7 @@ struct DevinAntigravityMuseTests {
     /// The stand-in reads APPDATA itself; a real devin.exe that keeps its login elsewhere is said so, as below.
     @Test func devinSignsInOverACPIntoItsOwnLogin() async throws {
         defer { cleanUp() }
-        let system = ProcessInfo.processInfo.environment["SystemRoot"] ?? #"C:\Windows"#
-        let compiler = try #require([#"\Microsoft.NET\Framework64\v4.0.30319\csc.exe"#, #"\Microsoft.NET\Framework\v4.0.30319\csc.exe"#]
-            .map { system + $0 }.first { FileManager.default.fileExists(atPath: $0) }, "Windows has .NET's C# compiler")
-        let source = folder.appendingPathComponent("devin.cs"), program = folder.appendingPathComponent("devin.exe")
-        try Data(#"""
+        let program = try await standIn("devin.exe", #"""
         using System; using System.IO; using System.Text.RegularExpressions;
         class Devin { static int Main(string[] arguments) {
             string data = Path.Combine(Environment.GetEnvironmentVariable("APPDATA"), "devin");
@@ -194,14 +190,7 @@ struct DevinAntigravityMuseTests {
             }
             return 0;
         } }
-        """#.utf8).write(to: source)
-        let csc = Process()
-        csc.executableURL = URL(fileURLWithPath: compiler)
-        csc.arguments = ["/nologo", "/out:" + Self.native(program), Self.native(source)]
-        csc.standardOutput = FileHandle.nullDevice
-        try csc.run()
-        await csc.ended()
-        #expect(csc.terminationStatus == 0)
+        """#)
 
         // Its login, made here as the runtime makes every harness's.
         let profiles = HarnessProfileStore(root: folder.appendingPathComponent("Workspace", isDirectory: true))
@@ -218,18 +207,9 @@ struct DevinAntigravityMuseTests {
 
     /// A stand-in harness built by .NET's C# compiler from `source`, as `name`.
     private func standIn(_ name: String, _ source: String) async throws -> URL {
-        let system = ProcessInfo.processInfo.environment["SystemRoot"] ?? #"C:\Windows"#
-        let compiler = try #require([#"\Microsoft.NET\Framework64\v4.0.30319\csc.exe"#, #"\Microsoft.NET\Framework\v4.0.30319\csc.exe"#]
-            .map { system + $0 }.first { FileManager.default.fileExists(atPath: $0) }, "Windows has .NET's C# compiler")
         let file = folder.appendingPathComponent(name + ".cs"), program = folder.appendingPathComponent(name)
         try Data(source.utf8).write(to: file)
-        let csc = Process()
-        csc.executableURL = URL(fileURLWithPath: compiler)
-        csc.arguments = ["/nologo", "/out:" + Self.native(program), Self.native(file)]
-        csc.standardOutput = FileHandle.nullDevice
-        try csc.run()
-        await csc.ended()
-        #expect(csc.terminationStatus == 0)
+        try await compileStandIn(file, to: program)
         return program
     }
 
