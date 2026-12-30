@@ -52,6 +52,7 @@ import Testing
     @Test func eachHubKeepsItsNoodletsWhereSettingsLooks() {
         let studio = HubChats(pairing: HubPairing(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
                                                   deviceName: "iPhone"))
-        #expect(studio.noodletCache.deletingLastPathComponent().standardizedFileURL == DownloadedNoodlet.root.standardizedFileURL)
+        // As paths: one of the URLs ends in a slash.
+        #expect(studio.noodletCache.deletingLastPathComponent().standardizedFileURL.path == DownloadedNoodlet.root.standardizedFileURL.path)
     }
 }
