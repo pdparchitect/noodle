@@ -526,21 +526,6 @@ jobs:
         configuration: [debug, release]
     runs-on: windows-2025
     timeout-minutes: 90
-    env:
-      # SwiftPM intermediates and the four files build-msquic.cmake needs on a hit. Leave out the
-      # app, test binaries and resources so both legs link and copy this checkout's inputs.
-      WINDOWS_BUILD_CACHE: |
-        Windows/.build
-        !Windows/.build/**/index
-        !Windows/.build/**/*.exe
-        !Windows/.build/**/*.dll
-        !Windows/.build/**/*.xctest
-        !Windows/.build/**/*.bundle
-        !Windows/.build/**/*.pdb
-        .build/msquic/Windows-*/complete
-        .build/msquic/Windows-*/build/bin/Release/msquic.dll
-        .build/msquic/Windows-*/msquic-*/LICENSE
-        .build/msquic/Windows-*/msquic-*/submodules/openssl/LICENSE.txt
     steps:
       - uses: actions/checkout@v6
         with:
@@ -554,35 +539,14 @@ jobs:
       - name: Install Swift
         shell: pwsh
         run: ./scripts/install-swift-windows.ps1
-      - id: toolchain
+      - name: Build and pack Noodle for Windows
+        if: matrix.configuration == 'release'
         shell: pwsh
-        run: |
-          . ./scripts/windows-common.ps1
-          $version = [Text.Encoding]::UTF8.GetBytes(((Invoke-Swift --version) -join "`n"))
-          $id = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($version)).Substring(0, 16)
-          "id=$env:ImageVersion-$id" >> $env:GITHUB_OUTPUT
-          "native=${{ hashFiles('scripts/windows-common.ps1', 'Windows/generate-bindings.ps1', 'scripts/fetch-msquic-windows.ps1', 'scripts/build-msquic.cmake', 'scripts/msquic-pq.patch', 'Shared/HubLink/Sources/CNoodleQUIC/include/NoodleQUICProtocols.h') }}" >> $env:GITHUB_OUTPUT
-      - id: build-cache
-        uses: actions/cache/restore@v5
-        with:
-          path: ${{ env.WINDOWS_BUILD_CACHE }}
-          key: windows-build-${{ runner.arch }}-${{ matrix.configuration }}-${{ steps.toolchain.outputs.id }}-${{ steps.toolchain.outputs.native }}-${{ hashFiles('Package.resolved', 'Package.swift', 'Windows/Package.resolved', 'Windows/Package.swift') }}
-          restore-keys: windows-build-${{ runner.arch }}-${{ matrix.configuration }}-${{ steps.toolchain.outputs.id }}-${{ steps.toolchain.outputs.native }}-
-      - name: Build and check Noodle for Windows (${{ matrix.configuration }})
-        id: build
+        run: ./scripts/package-windows-release.ps1
+      - name: Test Noodle for Windows
+        if: matrix.configuration == 'debug'
         shell: pwsh
-        run: |
-          if ('${{ matrix.configuration }}' -eq 'release') {
-            ./scripts/package-windows-release.ps1
-          } else {
-            ./scripts/test-windows.ps1
-          }
-      - name: Save the Windows build for later runs
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.build-cache.outputs.cache-hit != 'true' && steps.build.outcome == 'success'
-        uses: actions/cache/save@v5
-        with:
-          path: ${{ env.WINDOWS_BUILD_CACHE }}
-          key: ${{ steps.build-cache.outputs.cache-primary-key }}
+        run: ./scripts/test-windows.ps1
 
   test-omarchy:
     needs: [versions]

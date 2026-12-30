@@ -1177,29 +1177,18 @@ class TestSpeedTests(unittest.TestCase):
         job = self.jobs['test-windows']
         self.assertEqual(job['strategy']['matrix']['configuration'], ['debug', 'release'])
         self.assertFalse(job['strategy']['fail-fast'])
-        steps = {step['id']: step for step in job['steps'] if 'id' in step}
-        self.assertIn('./scripts/package-windows-release.ps1', steps['build']['run'])
-        self.assertIn('./scripts/test-windows.ps1', steps['build']['run'])
-        faces = next(step for step in job['steps'] if 'NoodleBrand/Faces/' in step.get('run', ''))
-        self.assertTrue(condition(faces['if'], {'matrix.configuration': 'debug'}))
-
-        cache = steps['build-cache']['with']
-        for part in ['runner.arch', 'matrix.configuration', 'steps.toolchain.outputs.native']:
-            self.assertIn(part, cache['restore-keys'])
-        for path in ['Windows/Package.swift', 'Windows/Package.resolved']:
-            self.assertIn(path, cache['key'])
-        for path in ['build-msquic.cmake', 'msquic-pq.patch', 'NoodleQUICProtocols.h', 'generate-bindings.ps1']:
-            self.assertIn(path, steps['toolchain']['run'])
-        self.assertEqual(cache['path'], '${{ env.WINDOWS_BUILD_CACHE }}')
-        paths = job['env']['WINDOWS_BUILD_CACHE'].splitlines()
-        self.assertIn('Windows/.build', paths)
-        self.assertIn('!Windows/.build/**/*.exe', paths)
-        self.assertIn('!Windows/.build/**/*.xctest', paths)
-        self.assertNotIn('dist', paths)
-        self.assertNotIn('actions/cache', json.dumps(workflow('windows-release.yml')))
+        for config, script in [('debug', 'test-windows'), ('release', 'package-windows-release')]:
+            active = [step.get('run', '') for step in job['steps']
+                      if 'if' not in step or condition(step['if'], {'matrix.configuration': config})]
+            self.assertEqual([run for run in active if run in (
+                './scripts/test-windows.ps1', './scripts/package-windows-release.ps1')],
+                [f'./scripts/{script}.ps1'])
+            if config == 'debug':
+                self.assertIn('NoodleBrand/Faces/', ' '.join(active))
+        self.assertNotIn('actions/cache', json.dumps(job))
 
     def test_build_caches_restore_everywhere_but_only_main_saves_them(self):
-        for job, built in [('test-noodle', 'tests'), ('test-hub', 'build'), ('test-windows', 'build')]:
+        for job, built in [('test-noodle', 'tests'), ('test-hub', 'build')]:
             steps = self.jobs[job]['steps']
             restore = next(i for i, step in enumerate(steps) if step.get('uses') == 'actions/cache/restore@v5')
             save = next(i for i, step in enumerate(steps) if step.get('uses') == 'actions/cache/save@v5')
