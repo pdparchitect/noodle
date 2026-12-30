@@ -1125,7 +1125,7 @@ private extension Spaces {
     func latestMessage(of conversation: some HubConversation) -> LinkMessage? { messages(of: conversation).last }
 
     func canPoke(_ thread: HubThread) -> Bool {
-        Poke.isOffered(lastMessage: latestMessage(of: thread)?.body, unavailable: composerUnavailableReason(thread) != nil)
+        Poke.isOffered(lastMessage: latestMessage(of: thread)?.body, unavailable: composerUnavailableReason(for: thread) != nil)
     }
 
     /// Asks a bot, or a group, how it is getting on, without opening the conversation.
