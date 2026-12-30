@@ -3,7 +3,7 @@
 
 import Foundation
 @testable import HubCore
-import HubLink
+import HubWire
 @testable import NoodleCore
 import NoodleRuntime
 import NoodleToolConnections
