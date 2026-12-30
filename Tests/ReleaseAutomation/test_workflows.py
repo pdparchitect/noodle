@@ -4,6 +4,7 @@ import fnmatch
 import hashlib
 import importlib.util
 import json
+import plistlib
 import os
 from pathlib import Path
 import re
@@ -54,6 +55,7 @@ class ReleaseSecretsTests(unittest.TestCase):
             'mac-release': ios | {'MACOS_CERTIFICATE_P12', 'MACOS_CERTIFICATE_PASSWORD',
                                   'MACOS_INSTALLER_CERTIFICATE_P12', 'MACOS_INSTALLER_CERTIFICATE_PASSWORD',
                                   'SPARKLE_PRIVATE_KEY', 'NOODLE_PROVISIONING_PROFILE', 'HUB_PROVISIONING_PROFILE',
+                                  'PION_PROVISIONING_PROFILE',
                                   'CLOUDKIT_MANAGEMENT_TOKEN'},
             'ios-release': ios,
             'windows-release': {'WINSPARKLE_PRIVATE_KEY'},
@@ -152,6 +154,23 @@ class IncubatorImagesWorkflowTests(unittest.TestCase):
                 catalogue = json.loads((ROOT / f'Incubator/{product.title()}/Support/container-registry.json').read_text())
                 self.assertEqual({t['imageReference'] for t in catalogue['templates']},
                                  {f'ghcr.io/pdparchitect/{product}-computer-{kind}-image:latest' for kind in ['shell', 'desktop']})
+
+
+class PionEntitlementTests(unittest.TestCase):
+    """Pion's urgent notifications need an entitlement macOS honours only with a provisioning profile."""
+
+    def test_public_releases_add_only_time_sensitive_notifications(self):
+        support = ROOT / 'Incubator/Pion/Support'
+        policy = plistlib.loads((support / 'Pion.entitlements').read_bytes())
+        release = plistlib.loads((support / 'Pion-Release.entitlements').read_bytes())
+        self.assertEqual(release, {**policy, 'com.apple.developer.usernotifications.time-sensitive': True})
+
+    def test_the_release_gets_its_profile_and_removes_it(self):
+        steps = {step.get('name'): step for step in workflow('pion-release.yml')['jobs']['release']['steps']}
+        prepare = steps['Prepare signing credentials']
+        self.assertEqual(prepare['env']['PION_PROVISIONING_PROFILE'], '${{ secrets.PION_PROVISIONING_PROFILE }}')
+        self.assertIn('PION_PROVISIONING_PROFILE_PATH=$RUNNER_TEMP/pion.provisionprofile', prepare['run'])
+        self.assertIn('$RUNNER_TEMP/pion.provisionprofile', steps['Remove ephemeral signing credentials']['run'])
 
 
 class WorkflowTests(unittest.TestCase):

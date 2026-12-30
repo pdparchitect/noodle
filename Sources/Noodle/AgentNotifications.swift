@@ -145,15 +145,21 @@ import UserNotifications
     }
 
     /// Something a bot did that the person must hear of even with the app in front, such as a conversation it started;
-    /// a click opens that conversation.
+    /// a click opens that conversation. It is time-sensitive, so a Focus that allows those lets it through.
     static func postAlert(from agent: AgentRecord, subtitle: String, body: String, conversationID: UUID) {
+        add(alertContent(from: agent, subtitle: subtitle, body: body, conversationID: conversationID),
+            identifier: "alert-\(conversationID.uuidString)", agent: agent, pictureName: UUID().uuidString)
+    }
+
+    static func alertContent(from agent: AgentRecord, subtitle: String, body: String, conversationID: UUID) -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
         content.title = agent.displayName
         content.subtitle = subtitle
         content.body = MessageSegment.notificationText(body)
         content.sound = .default
+        content.interruptionLevel = .timeSensitive
         content.userInfo = [conversationIDKey: conversationID.uuidString, alertKey: true]
-        add(content, identifier: "alert-\(conversationID.uuidString)", agent: agent, pictureName: UUID().uuidString)
+        return content
     }
 
     /// A call a bot is waiting on the person to approve. It shows even with the app in front, and is time-sensitive, as
