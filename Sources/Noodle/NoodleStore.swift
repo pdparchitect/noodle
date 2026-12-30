@@ -1146,7 +1146,9 @@ final class NoodleStore {
         notifications(of: message.conversationID).notifies(message.body, name: mentionName(in: message.conversationID))
     }
 
-    func reload() {
+    /// Runs on the main thread, so it reads only the conversations that changed since they were last read. With
+    /// `keepingTranscripts` those shown already are left as they are, for a refresh in the background to read.
+    func reload(keepingTranscripts: Bool = false) {
         storageReady = false
         do {
             try repository.prepare()
@@ -1170,25 +1172,25 @@ final class NoodleStore {
                 connectionsController.watch(with: runtime)
             }
             let conversationsBefore = Set(conversations.map(\.id))
-            conversations = try repository.loadConversations().filter(\.isShownHere)
+            let transcripts = try Self.loadTranscriptSnapshot(
+                from: repository,
+                currentConversations: conversations,
+                currentMessages: messagesByConversation,
+                currentAttachments: attachmentsByConversation,
+                currentRevisions: transcriptRevisions,
+                keepingCurrent: keepingTranscripts
+            )
+            // One being read in the background now began before this.
+            transcriptGeneration &+= 1
+            if transcripts.conversationsChanged { conversations = transcripts.conversations }
             tasksByAgent = Dictionary(uniqueKeysWithValues: agents.map { ($0.id, (try? repository.currentTasks(agentID: $0.id)) ?? []) })
             approvals.reload(Dictionary(uniqueKeysWithValues: agents.map { ($0.id, (try? repository.currentApprovals(agentID: $0.id)) ?? []) }))
             backgrounds = Dictionary(uniqueKeysWithValues: conversations.map {
                 ($0.id, (try? repository.loadBackground(conversationID: $0.id)) ?? ConversationBackground())
             })
-            messagesByConversation = try Dictionary(
-                uniqueKeysWithValues: conversations.map {
-                    ($0.id, try repository.loadMessages(conversationID: $0.id))
-                }
-            )
-            attachmentsByConversation = try Dictionary(
-                uniqueKeysWithValues: conversations.map {
-                    ($0.id, try repository.loadAttachments(conversationID: $0.id))
-                }
-            )
-            transcriptRevisions = Dictionary(uniqueKeysWithValues: conversations.map {
-                ($0.id, TranscriptRevision(of: $0.id, in: repository))
-            })
+            if transcripts.messagesChanged { messagesByConversation = transcripts.messages }
+            if transcripts.attachmentsChanged { attachmentsByConversation = transcripts.attachments }
+            transcriptRevisions = transcripts.revisions
             for conversation in conversations {
                 drafts.restoreAnnotations(attachmentsByConversation[conversation.id, default: []],
                     messages: messagesByConversation[conversation.id, default: []], conversationID: conversation.id)
@@ -1342,6 +1344,7 @@ final class NoodleStore {
             hubMirrors.first { $0.pairing === pairing } ?? {
                 let mirror = HubMirror(pairing: pairing, repository: repository, directory: pairing.directory)
                 mirror.onChange = { [weak self] in self?.hubBotsChanged() }
+                mirror.onBotChanged = { [weak self] in self?.hubBotChanged($0) }
                 mirror.onRead = { [weak self] in self?.readElsewhere($0, upTo: $1) }
                 mirror.onBackgroundChanged = { [weak self] in self?.reloadBackground(of: $0) }
                 mirror.onNotificationsChanged = { [weak self] id in
@@ -1623,13 +1626,22 @@ final class NoodleStore {
     @ObservationIgnored private var notedLocations: AgentLocations?
     @ObservationIgnored private var notedUnavailable: [UUID: String]?
 
-    private func hubBotsChanged() {
+    /// A bot on a Hub changed its status, its tasks or the calls it holds, as `messenger` tells of a bot here.
+    func hubBotChanged(_ id: UUID) {
+        reloadStatus(of: id)
+        reloadTasks(of: id)
+        approvals.reload(agent: id)
+    }
+
+    /// Returns the reading of what was said meanwhile, which the main thread does not wait for.
+    @discardableResult func hubBotsChanged() -> Task<Void, Never> {
         runtime.remoteAgentIDs = hubMirrors.reduce(into: Set<UUID>()) { $0.formUnion($1.remoteAgentIDs) }
         noteAgentLocations()
         if let selectedConversationID, !((try? repository.loadConversations()) ?? []).contains(where: { $0.id == selectedConversationID }) {
             self.selectedConversationID = nil
         }
-        reload()
+        reload(keepingTranscripts: true)
+        return Task { await refreshTranscriptsInBackground() }
     }
 
     /// `tools` stores, on this Mac, what the new bot may use here.
@@ -3034,7 +3046,8 @@ final class NoodleStore {
         currentConversations: [BotConversation],
         currentMessages: [UUID: [ChatMessage]],
         currentAttachments: [UUID: [ConversationAttachment]],
-        currentRevisions: [UUID: TranscriptRevision]
+        currentRevisions: [UUID: TranscriptRevision],
+        keepingCurrent: Bool = false
     ) throws -> TranscriptSnapshot {
         let conversations = try repository.loadConversations().filter(\.isShownHere)
         var messages: [UUID: [ChatMessage]] = [:]
@@ -3044,6 +3057,14 @@ final class NoodleStore {
         var messagesChanged = Set(currentMessages.keys) != conversationIDs
         var attachmentsChanged = Set(currentAttachments.keys) != conversationIDs
         for conversation in conversations {
+            // Kept with the revision it was read at, so the next refresh sees that it changed.
+            if keepingCurrent, let current = currentMessages[conversation.id], let files = currentAttachments[conversation.id],
+               let revision = currentRevisions[conversation.id] {
+                messages[conversation.id] = current
+                attachments[conversation.id] = files
+                revisions[conversation.id] = revision
+                continue
+            }
             let revision = TranscriptRevision(of: conversation.id, in: repository)
             revisions[conversation.id] = revision
             if revision.hasSameMessages(as: currentRevisions[conversation.id]),

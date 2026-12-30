@@ -102,6 +102,7 @@ public struct WorkspaceRepository: Sendable {
     let agentRecords = FileRecordCache<AgentRecord>()
     let conversationRecords = FileRecordCache<BotConversation>()
     let attachmentRecords = FileRecordCache<ConversationAttachment>()
+    let transcriptReads = TranscriptReads()
 
     public init(rootURL: URL, launcherExecutableURL: URL? = nil) {
         self.rootURL = AgentStorageLayout.canonicalURL(rootURL)
@@ -452,7 +453,7 @@ public struct WorkspaceRepository: Sendable {
             where !workspaceFiles.contains(name) {
             try workspaceFiles.writeData(Data(initial.utf8), named: name, replaceExisting: false)
         }
-        try workspaceFiles.writeData(Data((Self.renderedAgentInstructions(configuration.agent, backstory: backstory, owner: configuration.owner) + folderInstructions + ToolProviderSkills.instructions(workspace: directory)).utf8), named: "AGENTS.md")
+        try workspaceFiles.updateData(Data((Self.renderedAgentInstructions(configuration.agent, backstory: backstory, owner: configuration.owner) + folderInstructions + ToolProviderSkills.instructions(workspace: directory)).utf8), named: "AGENTS.md")
         #if os(Windows)
         // Windows can refuse symbolic links under a standard user token.
         if !workspaceFiles.contains("CLAUDE.md") {
@@ -467,9 +468,9 @@ public struct WorkspaceRepository: Sendable {
         #endif
 
         let skillsChanged = agent.archivedAt == nil ? try recordSkills(of: agent, hadSkills: messengerFiles.contains("SKILL.md")) : false
-        try messengerFiles.writeData(Data(Self.messengerSkill.utf8), named: "SKILL.md")
+        try messengerFiles.updateData(Data(Self.messengerSkill.utf8), named: "SKILL.md")
         try WorkspaceMailbox(workspace: directory, path: ".agents/skills/preferences-and-memory", create: true)
-            .writeData(Data(Self.preferencesAndMemorySkill.utf8), named: "SKILL.md")
+            .updateData(Data(Self.preferencesAndMemorySkill.utf8), named: "SKILL.md")
         #if os(Windows)
         try synchronizeWindowsClaudeSkills(in: directory)
         #endif
@@ -803,8 +804,8 @@ public struct WorkspaceRepository: Sendable {
             let existed = native.contains(name)
             guard let target = try? WorkspaceMailbox(workspace: directory, path: ".claude/skills/\(name)", create: true) else { continue }
             guard !existed || target.contains(generated) else { continue }
-            try target.writeData(Data(), named: generated)
-            try target.writeData(data, named: "SKILL.md")
+            try target.updateData(Data(), named: generated)
+            try target.updateData(data, named: "SKILL.md")
         }
     }
     #else
@@ -1548,7 +1549,7 @@ public struct WorkspaceRepository: Sendable {
         let attachments = try entries.map { metadataURL in
             let metadata = metadataURL.path
             if let cached = attachmentRecords.value(at: metadata, matching: { [folder] in
-                FileRecordCache<ConversationAttachment>.stamp(directories: [folder], files: [metadata, folder + "/" + $0.storedFilename])
+                Self.attachmentStamp(folder: folder, metadata: metadata, file: $0.storedFilename)
             }) {
                 return cached
             }
@@ -1562,7 +1563,7 @@ public struct WorkspaceRepository: Sendable {
             let payloadName = sharesRecord ? storedAttachmentName(id: record.id, originalFilename: record.storedFilename) : record.storedFilename
             let attachment = Self.listed(record, storedFilename: payloadName)
             let fileStamp = FileRecordCache<ConversationAttachment>.stamp(directories: [], files: [folder + "/" + attachment.storedFilename])
-            let remember = { if let metadataStamp, let fileStamp { attachmentRecords.store(attachment, at: metadata, stamp: metadataStamp + fileStamp) } }
+            let remember = { if let metadataStamp { attachmentRecords.store(attachment, at: metadata, stamp: metadataStamp + (fileStamp ?? [])) } }
             if attachment.url != nil { remember(); return attachment }
             let fileURL = attachmentFileURL(attachment)
             guard let detectedMediaType = Pictures.mediaType(at: fileURL),
@@ -1586,6 +1587,13 @@ public struct WorkspaceRepository: Sendable {
         }
         attachmentRecords.keep(entries.map(\.path), within: folder + "/")
         return attachments.sorted { $0.createdAt < $1.createdAt }
+    }
+
+    /// A file that is not here, as one only a Hub has yet, adds nothing: the stamp changes when it comes.
+    private static func attachmentStamp(folder: String, metadata: String, file: String) -> [Int64]? {
+        FileRecordCache<ConversationAttachment>.stamp(directories: [folder], files: [metadata]).map {
+            $0 + (FileRecordCache<ConversationAttachment>.stamp(directories: [], files: [folder + "/" + file]) ?? [])
+        }
     }
 
     /// An attachment as listed: its card without the picture, which `cardImage` reads when the card is shown.
@@ -1654,19 +1662,20 @@ public struct WorkspaceRepository: Sendable {
     /// Appends a page of messages, reading and writing each conversation's transcript once rather than per message.
     public func append(contentsOf messages: [ChatMessage]) throws {
         for (conversationID, page) in Dictionary(grouping: messages, by: \.conversationID) {
-            let file = conversationDirectory(id: conversationID).appendingPathComponent("messages.json")
-            try withConversationLock(conversationID) {
-                try write(try loadMessages(conversationID: conversationID) + page, to: file)
-            }
+            try withConversationLock(conversationID) { try add(page, to: conversationID) }
         }
     }
 
+    /// Called under the conversation lock.
+    private func add(_ messages: [ChatMessage], to conversationID: UUID) throws {
+        let file = conversationDirectory(id: conversationID).appendingPathComponent("messages.json")
+        if try AtomicFile.append(array: Self.encoder.encode(messages), to: file) { return }
+        try write(try loadMessages(conversationID: conversationID) + messages, to: file)
+    }
+
     private func append(_ message: ChatMessage, updatingActivity: Bool) throws {
-        let file = conversationDirectory(id: message.conversationID).appendingPathComponent("messages.json")
         try withConversationLock(message.conversationID) {
-            var messages = try loadMessages(conversationID: message.conversationID)
-            messages.append(message)
-            try write(messages, to: file)
+            try add([message], to: message.conversationID)
             if updatingActivity { recordActivity(of: message) }
         }
     }
@@ -2232,7 +2241,19 @@ public struct WorkspaceRepository: Sendable {
     public func loadMessages(conversationID: UUID) throws -> [ChatMessage] {
         let file = conversationDirectory(id: conversationID).appendingPathComponent("messages.json")
         guard FileManager.default.fileExists(atPath: file.path) else { return [] }
+        transcriptReads.add()
         return try read([ChatMessage].self, from: file)
+    }
+
+    /// The same, away from the main thread: a long history takes a while to read, and each read is all of it.
+    public func readMessages(conversationID: UUID) async throws -> [ChatMessage] {
+        try await Task.detached { try loadMessages(conversationID: conversationID) }.value
+    }
+
+    /// Changes whenever a conversation's messages do, without reading them. Nil while it has none.
+    public func messagesStamp(conversationID: UUID) -> [Int64]? {
+        FileRecordCache<ChatMessage>.stamp(directories: [], files: [
+            conversationDirectory(id: conversationID).appendingPathComponent("messages.json").path])
     }
 
     private func validatedName(_ rawName: String) throws -> String {
@@ -2246,11 +2267,15 @@ public struct WorkspaceRepository: Sendable {
         return value.isEmpty ? nil : value
     }
 
-    func write<Value: Encodable>(_ value: Value, to url: URL) throws {
+    private static var encoder: JSONEncoder {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        try AtomicFile.write(encoder.encode(value), to: url)
+        return encoder
+    }
+
+    func write<Value: Encodable>(_ value: Value, to url: URL) throws {
+        try AtomicFile.write(Self.encoder.encode(value), to: url)
     }
 
     private func read<Value: Decodable>(_ type: Value.Type, from url: URL) throws -> Value {
@@ -2308,6 +2333,20 @@ private struct ConversationReadState: Codable {
     }
 }
 
+/// How often whole transcripts were read, and how often on the main thread, for tests.
+final class TranscriptReads: @unchecked Sendable {
+    private let lock = NSLock()
+    private var counts = (all: 0, main: 0)
+
+    var all: Int { lock.withLock { counts.all } }
+    var onMainThread: Int { lock.withLock { counts.main } }
+
+    func add() {
+        let main = Thread.isMainThread
+        lock.withLock { counts.all += 1; if main { counts.main += 1 } }
+    }
+}
+
 /// Bots or conversations read from their folders, shared by the copies of one repository.
 final class FileRecordCache<Value: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
@@ -2342,7 +2381,10 @@ final class FileRecordCache<Value: Sendable>: @unchecked Sendable {
     /// Forgets what is gone from one folder, leaving the others' entries.
     func keep(_ entries: [String], within folder: String) {
         let entries = Set(entries)
-        lock.withLock { records = records.filter { !$0.key.hasPrefix(folder) || entries.contains($0.key) } }
+        // Only what is gone is touched: this runs for each conversation, over every conversation's entries.
+        lock.withLock {
+            for key in records.keys.filter({ $0.hasPrefix(folder) && !entries.contains($0) }) { records[key] = nil }
+        }
     }
 
     /// The identity and type of each entry, without following links, and for files also

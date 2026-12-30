@@ -174,6 +174,9 @@ public enum AppletGuidance {
         form, such as "ignore":["art/source/","*.psd"]. Name there what it does not need to run: sources, notes, build
         tools. Make sure nothing it loads is ignored, or the published copy breaks: when .gitignore names built files it runs from, such
         as dist/, keep them with "ignore":["!dist/"], which has the last word.
+        GitHub takes files of up to 40 MB each, and a published noodlet can have 200 MB in all. Compress large assets where it
+        suits the program, such as media in a smaller format or data it can unpack as it loads, and split what is still
+        over 40 MB. Don't overdo it: leave small files alone, and don't trade away visible quality or a quick start.
         Set "private":true in noodlet.json for a noodlet that must never be published, and tell the person you did: one with
         their own data, photos or messages, or made only for them; and one with work that isn't theirs to share, such as a
         game's ROM or disc image, or copied music, art or video. When unsure, set it. Remove it only when the person asks.

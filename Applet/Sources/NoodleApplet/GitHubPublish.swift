@@ -19,7 +19,8 @@ struct PublishedFile: Sendable {
   /// The first line that looks like a password or key.
   let keyLine: Int?
 
-  static let maximumSize = 50 * 1_048_576
+  /// The most GitHub takes for a file sent through its API: 40 MiB goes, a little more is refused.
+  static let maximumSize = 40 * 1_048_576
 
   init(name: String, data: Data) {
     self.name = name
@@ -51,7 +52,7 @@ struct PublishedFile: Sendable {
     for name in names {
       try Task.checkCancellation()
       let size = try package.url.appendingPathComponent(name).resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-      guard size <= maximumSize else { throw AppletError("\(name) is larger than \(maximumSize / 1_048_576) MB, the most a file can be.") }
+      guard size <= maximumSize else { throw AppletError("\(name) is larger than \(maximumSize / 1_048_576) MB, the most GitHub takes for one file. Ask your bot to compress or split it.") }
       files.append(PublishedFile(name: name, data: try content(of: name, in: package)))
     }
     guard files.reduce(0, { $0 + $1.size }) <= GitHubNoodlet.maximumSize else {
@@ -522,6 +523,12 @@ private struct IgnoredFiles {
     var items: [[String: Any]] = []
     func add(_ name: String, _ data: Data) async throws {
       let (blob, status) = try await github.call("POST", repo + "/git/blobs", ["content": data.base64EncodedString(), "encoding": "base64"])
+      // GitHub doesn't document what it refuses, so its own reason is the one to show.
+      if status == 422 || status >= 500 {
+        let size = ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file)
+        if status == 422, let reason = blob["message"] as? String { throw AppletError("GitHub refused \(name) (\(size)): \(reason)") }
+        throw AppletError("GitHub couldn’t take \(name) (\(size), error \(status)). Try again later.")
+      }
       try Self.accept(status)
       guard let sha = blob["sha"] as? String else { throw Self.unclear }
       items.append(["path": prefix + name, "mode": "100644", "type": "blob", "sha": sha])
@@ -621,7 +628,7 @@ private struct IgnoredFiles {
     case 200..<300: return
     case 403, 404: throw AppletError("GitHub doesn’t let Applet change this repo. Allow it in Noodle Applet’s settings on GitHub.")
     case 429: throw AppletError("GitHub is limiting how much this Mac can ask for. Try again later.")
-    default: throw unclear
+    default: throw AppletError("GitHub couldn’t answer (error \(status)). Try again later.")
     }
   }
 }
