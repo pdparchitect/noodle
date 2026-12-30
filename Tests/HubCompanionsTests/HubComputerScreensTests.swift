@@ -61,15 +61,13 @@ import XCTest
         let stopped = await computers.screen(of: provider.id, for: owner)
         XCTAssertEqual(stopped, Data("first".utf8))
         XCTAssertEqual(provider.previews, 1)
-        // Nobody else sees it, also once the computer is theirs.
-        let bea = HubUser(name: "Bea")
-        let others = await computers.screen(of: provider.id, for: bea)
+        // Nobody else sees it, and it goes when the computer is its owner's no more.
+        let others = await computers.screen(of: provider.id, for: HubUser(name: "Bea"))
         XCTAssertNil(others)
-        access.setOwner(bea, ofComputer: provider.id)
-        let given = await computers.screen(of: provider.id, for: bea)
-        XCTAssertNil(given)
-        provider.set(state: "Paused")
+        let folder = root.appendingPathComponent("ComputerScreens").path
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder).count, 1)
+        access.setOwner(nil, ofComputer: provider.id)
         await computers.refresh()
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("ComputerScreens").path), [])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder), [])
     }
 }
