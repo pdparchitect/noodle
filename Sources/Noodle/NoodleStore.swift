@@ -108,7 +108,7 @@ final class NoodleStore {
     }
     /// What is pinned in This Mac's space, and on its owner's devices in this Mac's: conversations, noodlets, computers
     /// and browsers by their IDs, in order. All shows them too until its own pins, which follow the person, are changed.
-    private(set) var thisMacPins: [UUID] = []
+    var thisMacPins: [UUID] { thisMac.pins }
     /// How this Mac's own groups notify. Those of a joined Hub are kept there.
     private(set) var groupNotificationSettings = GroupNotificationSettings() {
         didSet { updateDockBadge() }
@@ -476,7 +476,12 @@ final class NoodleStore {
         messenger.onCallRequested = { [weak self] id in Task { @MainActor in self?.ringCall(of: id) } }
         messenger.onTasksChanged = { [weak self] id in
             // Devices this Mac serves list its bots again to see the change.
-            Task { @MainActor in self?.reloadTasks(of: id); self?.thisMac.hub?.bots.tasksChanged(of: id) }
+            Task { @MainActor in
+                guard let self else { return }
+                self.reloadTasks(of: id)
+                self.runtime.recordFinishedTasks(of: id, repository: self.repository)
+                self.thisMac.hub?.bots.tasksChanged(of: id)
+            }
         }
         messenger.onApprovalsChanged = { id in Task { @MainActor in approvals.reload(agent: id) } }
         messenger.noodletHasPreview = { [applets] url in await applets.hasPreview(url) }
@@ -504,7 +509,6 @@ final class NoodleStore {
         thisMac.onBackgroundChanged = { [weak self] in self?.reloadBackground(of: $0) }
         // A device changed this Mac's tools, computers or browsers, in the files these controllers keep.
         thisMac.onToolsEdited = { [weak self] in self?.reloadToolsEditedElsewhere() }
-        thisMac.onPinsEdited = { [weak self] in self?.reloadPins() }
         thisMac.onNotificationsEdited = { [weak self] in self?.reloadMutes() }
         // The owner's phone shares this Mac's bots through the Hubs it joined.
         thisMac.hubSharing = { [weak self] id in await self?.hubSharing(ofAgent: id) ?? [] }
@@ -955,15 +959,8 @@ final class NoodleStore {
                 catch { errorMessage = error.localizedDescription }
             }
         } else {
-            saveThisMacPins(thisMacPins.filter { $0 != pin.id } + (pinned ? [pin.id] : []))
+            changeSpaces { try thisMac.setPinned(pinned, pin.id) }
         }
-    }
-
-    /// Moves pins as the sidebar's drag hands them over, in the shown space's own order.
-    func movePins(fromOffsets source: IndexSet, toOffset destination: Int) {
-        var shown = pinned.map(\.id)
-        shown.move(fromOffsets: source, toOffset: destination)
-        arrangePins(shown)
     }
 
     /// Puts the pins the sidebar shows in this order, in the shown space's own.
@@ -978,28 +975,14 @@ final class NoodleStore {
                 catch { errorMessage = error.localizedDescription }
             }
         } else {
-            saveThisMacPins(PinOrder.arranged(thisMacPins, as: shown.map(\.id)))
+            changeSpaces { try thisMac.arrangePins(shown.map(\.id)) }
         }
     }
 
-    private func saveThisMacPins(_ pins: [UUID]) {
-        do {
-            try repository.savePinnedConversationIDs(pins)
-            thisMacPins = pins
-            thisMac.hub?.pinsChanged()
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
-
-    /// The owner pinned on another of their devices, through This Mac as a Hub.
-    private func reloadPins() { thisMacPins = (try? repository.loadPinnedConversationIDs()) ?? [] }
-
-    /// Drops the pins of this Mac's conversations that were deleted, but not of one that only could not be read.
+    /// Drops the spaces' pins of this Mac's conversations that were deleted, but not of one that only could not be read.
     private func unpinDeleted(_ gone: Set<UUID>) {
         let deleted = gone.filter { !FileManager.default.fileExists(atPath: repository.conversationDirectory(id: $0).path) }
         guard !deleted.isEmpty else { return }
-        if thisMacPins.contains(where: deleted.contains) { saveThisMacPins(thisMacPins.filter { !deleted.contains($0) }) }
         for space in spaceList.kept {
             for id in deleted {
                 guard let held = spaces.heldPin(for: CustomSpace.Member(hub: nil, id: id), in: space, resolve: CustomSpace.Member.init) else { continue }
@@ -1210,7 +1193,7 @@ final class NoodleStore {
             try? patchReviewState.retainConversations(knownConversationIDs)
             conversationWindows.retainConversations(knownConversationIDs)
             let kept = try repository.keptConversationSettings()
-            thisMacPins = try repository.loadPinnedConversationIDs()
+            try thisMac.reloadPins()
             groupNotificationSettings = kept.notifications
             if kept.notificationsChanged { thisMac.hub?.notificationsChanged() }
             // Members out of reach stay stored, so a space is never pruned here.

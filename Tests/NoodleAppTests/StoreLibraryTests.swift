@@ -62,7 +62,7 @@ import XCTest
         XCTAssertEqual(f.store.allPinnedConversationIDs, [f.directB.id])
         XCTAssertTrue(f.store.pinsMayHoldNoodlets)
 
-        f.store.movePins(fromOffsets: [2], toOffset: 0)
+        f.store.arrangePins([2, 0, 1].map { f.store.pinned[$0].id })
         XCTAssertEqual(titles(), ["Work", "Chess", "Grace"])
 
         let space = try XCTUnwrap(f.store.addSpace(named: "Work"))

@@ -71,10 +71,10 @@ public enum LibrarySection: Hashable, Sendable {
         return shelves.filter { !$0.1.isEmpty }.map { (section: $0.0, items: $0.1) }
     }
 
-    /// What a search finds by name, each kind that has any under its title.
-    public static func found(_ search: ConversationSearch, in items: [LibraryListing]) -> [(title: String, items: [LibraryListing])] {
+    /// What a search finds by name, each kind that has any under its title; `noodlets` is what the app calls those.
+    public static func found(_ search: ConversationSearch, in items: [LibraryListing], noodlets: String = "Noodlets") -> [(title: String, items: [LibraryListing])] {
         let named = items.filter { search.matches($0.title) }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-        let kinds: [(String, LibraryListing.Kind)] = [("Noodlets", .noodlet), ("Computers", .computer), ("Browsers", .browser)]
+        let kinds: [(String, LibraryListing.Kind)] = [(noodlets, .noodlet), ("Computers", .computer), ("Browsers", .browser)]
         return kinds.map { title, kind in (title: title, items: named.filter { $0.kind == kind }) }.filter { !$0.items.isEmpty }
     }
 }

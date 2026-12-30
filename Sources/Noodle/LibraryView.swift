@@ -149,17 +149,8 @@ struct LibrarySearchRow: View {
     let item: LibraryListing
 
     var body: some View {
-        Button { store.openListing(item) } label: {
-            HStack(spacing: 8) {
-                LibraryIcon(item: item, size: 22)
-                Text(item.title).font(.system(size: 13)).lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .frame(height: 26)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .contextMenu { LibraryMenu(item: item) }
+        SidebarFoundRow(title: item.title, open: { store.openListing(item) }) { LibraryIcon(item: item, size: $0) }
+            .contextMenu { LibraryMenu(item: item) }
     }
 }
 

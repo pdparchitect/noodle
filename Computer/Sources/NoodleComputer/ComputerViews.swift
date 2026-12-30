@@ -933,6 +933,8 @@ struct ComputerRow: View {
 struct EmbeddedComputerSidebarActions: ViewModifier {
     @ObservedObject var store: ComputerStore
     @ObservedObject var session: ComputerSession
+    /// Whether the host's sidebar has it pinned.
+    @Binding var pinned: Bool
     @State private var deleting = false
     @State private var editing = false
     @State private var upgrading = false
@@ -940,6 +942,8 @@ struct EmbeddedComputerSidebarActions: ViewModifier {
     func body(content: Content) -> some View {
         content
         .contextMenu {
+            Button(pinned ? "Unpin" : "Pin") { pinned.toggle() }
+            Divider()
             Button("Edit Computer…") { editing = true }
             Divider()
             if session.offersImageUpgrade {

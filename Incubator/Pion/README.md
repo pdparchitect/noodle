@@ -91,7 +91,8 @@ Assign it to an agent in the agent’s **Computers** tab. To add a browser, choo
 <summary><b>Investigations, groups and agents</b></summary>
 
 The sidebar lists your Investigations, most severe first, then your groups and your agents.
-Tasks waiting on you appear by default. In **View → Sidebar**, you can hide tasks or show
+Pin what you use most, computers, browsers and applet categories included, from its menu, and drag
+your pins into the order you want. Tasks waiting on you appear by default. In **View → Sidebar**, you can hide tasks or show
 all open tasks. You can also show closed Investigations and your tools. Tool icons have
 the same rounded corners as on their pages. A red dot marks a tool that needs you to sign in.
 

@@ -75,6 +75,22 @@ final class ArchiveTests: XCTestCase {
         XCTAssertEqual(try repository.loadGroupNotifications().levels, [kept.id: "muted", archived.id: "mentions"])
     }
 
+    /// A deleted conversation loses its pin, its bot's own with it; an archived one keeps it, as does anything pinned that
+    /// is no conversation, such as a computer.
+    func testDeletingAConversationTakesItsPinOnly() throws {
+        let ada = try repository.createAgent(named: "Ada"), grace = try repository.createAgent(named: "Grace")
+        let agents = [ada.agent, grace.agent], computer = UUID()
+        let archived = try repository.createGroup(named: "Archived", participantIDs: agents.map(\.id), existingAgents: agents)
+        let gone = try repository.createGroup(named: "Gone", participantIDs: agents.map(\.id), existingAgents: agents)
+        _ = try repository.setConversationArchived(true, conversationID: archived.id)
+        try repository.savePinnedConversationIDs([computer, gone.id, ada.conversation.id, archived.id])
+
+        try repository.deleteConversation(id: gone.id)
+        XCTAssertEqual(try repository.loadPinnedConversationIDs(), [computer, ada.conversation.id, archived.id])
+        try repository.deleteAgent(ada.agent)
+        XCTAssertEqual(try repository.loadPinnedConversationIDs(), [computer, archived.id])
+    }
+
     func testFilesWrittenBeforeArchivingExistedLoadAsActive() throws {
         let bot = try repository.createAgent(named: "Ada")
         let file = repository.storage(for: bot.agent.id).configuration

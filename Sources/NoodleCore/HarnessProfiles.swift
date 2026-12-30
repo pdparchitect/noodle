@@ -80,11 +80,7 @@ public struct HarnessProfileStore: Sendable {
 
     /// The same for every copy of Noodle, so the app and the Agent Host find the one folder.
     public static func defaultID(_ provider: HarnessProvider) -> UUID {
-        var bytes = Array(SHA256.hash(data: Data("noodle.default-profile.\(provider.rawValue)".utf8)).prefix(16))
-        bytes[6] = bytes[6] & 0x0f | 0x50
-        bytes[8] = bytes[8] & 0x3f | 0x80
-        return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-                           bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
+        UUID(naming: "noodle.default-profile.\(provider.rawValue)")
     }
 
     /// The record of a harness's default profile, whether or not its folder is made yet.
@@ -449,5 +445,16 @@ public enum HarnessProfileLogin {
               (4...64).contains(code.count),
               code.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else { return nil }
         return HarnessSignInChallenge(url: url, code: code)
+    }
+}
+
+extension UUID {
+    /// The same ID for the same name, wherever it is worked out.
+    public init(naming name: String) {
+        var bytes = Array(SHA256.hash(data: Data(name.utf8)).prefix(16))
+        bytes[6] = bytes[6] & 0x0f | 0x50
+        bytes[8] = bytes[8] & 0x3f | 0x80
+        self.init(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+                         bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
     }
 }

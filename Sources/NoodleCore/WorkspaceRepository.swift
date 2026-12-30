@@ -160,6 +160,12 @@ public struct WorkspaceRepository: Sendable {
         try write(PinnedConversations(conversationIDs: ids), to: pinnedConversationsURL)
     }
 
+    /// What was deleted leaves the pins. They are left as they are when they cannot be read or saved: an unknown one is not shown.
+    private func unpin(_ gone: [UUID]) {
+        guard let pins = try? loadPinnedConversationIDs(), pins.contains(where: gone.contains) else { return }
+        try? savePinnedConversationIDs(pins.filter { !gone.contains($0) })
+    }
+
     private var pinnedConversationsURL: URL {
         rootURL.appendingPathComponent("pinned-conversations.json")
     }
@@ -661,6 +667,7 @@ public struct WorkspaceRepository: Sendable {
         // Logical deletion is complete. A cleanup failure leaves a hidden intact
         // staging directory; it must not report failure and invite another delete.
         for (_, staged) in moved { try? FileManager.default.removeItem(at: staged) }
+        unpin(affected.filter { $0.kind == .direct }.map(\.id))
     }
 
     /// The bots that load; see `loadAgentsSettingAside` for those that do not.
@@ -1238,6 +1245,7 @@ public struct WorkspaceRepository: Sendable {
             throw WorkspaceError.missingConversation(id)
         }
         try FileManager.default.removeItem(at: directory)
+        unpin([id])
     }
 
     /// Several loops ask every second, so a conversation is read again only when its file or

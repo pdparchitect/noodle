@@ -152,7 +152,7 @@ import XCTest
         let f = try fixture(), group = try f.group(name: "Launch team")
         for id in [group.id, f.directA.id, f.directB.id] { f.store.setPinned(true, conversationID: id) }
 
-        f.store.movePins(fromOffsets: [2], toOffset: 0)
+        f.store.arrangePins([2, 0, 1].map { f.store.pinned[$0].id })
 
         XCTAssertEqual(f.store.pinnedConversations.map(\.id), [f.directB.id, group.id, f.directA.id])
         XCTAssertEqual(f.store.spaceList.space(CustomSpace.allID)?.pins.map(\.id), [f.directB.id, group.id, f.directA.id])

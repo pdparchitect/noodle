@@ -103,10 +103,10 @@ private struct SidebarList: View {
                     VStack(alignment: .leading, spacing: 0) {
                         approvals(inList: false)
                         SidebarTasks(store: store, filter: taskFilter, inList: false)
-                        pinnedGrid(sections.pinned)
-                        grid("Unread", sections.unread)
-                        grid("Bots", sections.bots)
-                        grid("Groups", sections.groups)
+                        pinned(sections.pinned, icons: true)
+                        section("Unread", sections.unread, icons: true)
+                        section("Bots", sections.bots, icons: true)
+                        section("Groups", sections.groups, icons: true)
                         if showsLibrary { SidebarLibrary(inList: false) }
                         if showsTools { SidebarTools(controller: store.connectionsController, inList: false, open: showTool) }
                     }
@@ -117,10 +117,10 @@ private struct SidebarList: View {
                 List(selection: Binding(get: { selection }, set: select)) {
                     approvals(inList: true)
                     SidebarTasks(store: store, filter: taskFilter, inList: true)
-                    pinnedSection(sections.pinned)
-                    section("Unread", sections.unread)
-                    section("Bots", sections.bots)
-                    section("Groups", sections.groups)
+                    pinned(sections.pinned, icons: false)
+                    section("Unread", sections.unread, icons: false)
+                    section("Bots", sections.bots, icons: false)
+                    section("Groups", sections.groups, icons: false)
                     if showsLibrary { SidebarLibrary(inList: true) }
                     if showsTools { SidebarTools(controller: store.connectionsController, inList: true, open: showTool) }
                 }
@@ -203,35 +203,41 @@ private struct SidebarList: View {
             menu: { menu(for: $0) })
     }
 
-    @ViewBuilder
-    private func pinnedSection(_ pinned: [NoodleStore.Pinned]) -> some View {
-        if !pinned.isEmpty {
-            Section("Pinned") {
-                ForEach(pinned) { pin in
-                    switch pin.content {
-                    case .conversation(let conversation):
-                        conversationRow(conversation)
-                            .tag(SidebarSelection.conversation(conversation.id))
-                            .contextMenu { menu(for: conversation) }
-                    case .library(let item):
-                        LibraryPin(item: item).tag(SidebarSelection.pin(item.pin)).contextMenu { LibraryMenu(item: item) }
-                    }
+    private func pinned(_ pinned: [NoodleStore.Pinned], icons: Bool) -> some View {
+        SidebarPins(items: pinned, icons: icons, arrange: store.arrangePins) { pin in
+            switch pin.content {
+            case .conversation(let conversation): conversationItem(conversation, icons: icons)
+            case .library(let item):
+                if icons {
+                    LibraryPin(item: item, isTile: true)
+                        .onTapGesture { store.openListing(item) }
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { store.openListing(item) }
+                        .contextMenu { LibraryMenu(item: item) }
+                } else {
+                    LibraryPin(item: item).tag(SidebarSelection.pin(item.pin)).contextMenu { LibraryMenu(item: item) }
                 }
-                .onMove(perform: store.movePins)
             }
         }
     }
 
     @ViewBuilder
-    private func section(_ title: String, _ conversations: [BotConversation]) -> some View {
+    private func section(_ title: String, _ conversations: [BotConversation], icons: Bool) -> some View {
         if !conversations.isEmpty {
-            Section(title) {
-                ForEach(conversations) { conversation in
-                    conversationRow(conversation)
-                        .tag(SidebarSelection.conversation(conversation.id))
-                        .contextMenu { menu(for: conversation) }
-                }
+            SidebarSection(title: title, icons: icons) {
+                ForEach(conversations) { conversationItem($0, icons: icons) }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func conversationItem(_ conversation: BotConversation, icons: Bool) -> some View {
+        if icons {
+            conversationIcon(conversation)
+        } else {
+            conversationRow(conversation)
+                .tag(SidebarSelection.conversation(conversation.id))
+                .contextMenu { menu(for: conversation) }
         }
     }
 
@@ -242,35 +248,6 @@ private struct SidebarList: View {
             .equatable()
             // Outside the equatable row, where the list can see them.
             .sidebarItemInsets()
-    }
-
-    /// A section as a grid of pictures under its title, set like a list's section header.
-    @ViewBuilder
-    private func grid(_ title: String, _ conversations: [BotConversation]) -> some View {
-        if !conversations.isEmpty {
-            SidebarGridHeading(title: title)
-            ConversationIconGrid { ForEach(conversations) { conversationIcon($0) } }
-                .padding(.vertical, 4)
-        }
-    }
-
-    @ViewBuilder
-    private func pinnedGrid(_ pinned: [NoodleStore.Pinned]) -> some View {
-        if !pinned.isEmpty {
-            SidebarGridHeading(title: "Pinned")
-            ArrangeableIconGrid(items: pinned, arrange: store.arrangePins) { pin in
-                switch pin.content {
-                case .conversation(let conversation): conversationIcon(conversation)
-                case .library(let item):
-                    LibraryPin(item: item, isTile: true)
-                        .onTapGesture { store.openListing(item) }
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityAction { store.openListing(item) }
-                        .contextMenu { LibraryMenu(item: item) }
-                }
-            }
-            .padding(.vertical, 4)
-        }
     }
 
     private func conversationIcon(_ conversation: BotConversation) -> some View {
@@ -354,68 +331,6 @@ private struct SidebarList: View {
                 Button("Archive Bot") { store.setArchived(true, agentID: agent.id) }
             }
         }
-    }
-}
-
-/// A grid of pictures, where one dragged onto another's place takes it while the others make room, and the
-/// new order is handed over once it is let go.
-struct ArrangeableIconGrid<Item: Identifiable, Icon: View>: View where Item.ID: Sendable {
-    let items: [Item]
-    let arrange: ([Item.ID]) -> Void
-    @ViewBuilder let icon: (Item) -> Icon
-    @State private var frames: [Item.ID: CGRect] = [:]
-    /// The picture in hand, where in it the pointer took hold, where the pointer is, and the order so far.
-    @State private var dragged: (id: Item.ID, grip: CGPoint, pointer: CGPoint, order: [Item.ID])?
-
-    private static var space: String { "icons" }
-
-    var body: some View {
-        ConversationIconGrid {
-            ForEach(shown) { item in
-                icon(item)
-                    .offset(offset(of: item.id))
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { frames[item.id] = $0 }
-                    // The one in hand stays under the pointer while the others make room.
-                    .transaction { if dragged?.id == item.id { $0.animation = nil } }
-                    .zIndex(dragged?.id == item.id ? 1 : 0)
-                    // A press that moves is a drag, not a click.
-                    .highPriorityGesture(drag(item.id), including: .all)
-            }
-        }
-        .coordinateSpace(.named(Self.space))
-    }
-
-    /// One pinned or unpinned during the drag shows last or goes.
-    private var shown: [Item] {
-        guard let order = dragged?.order else { return items }
-        return order.compactMap { id in items.first { $0.id == id } } + items.filter { !order.contains($0.id) }
-    }
-
-    private func offset(of id: Item.ID) -> CGSize {
-        guard let dragged, dragged.id == id, let frame = frames[id] else { return .zero }
-        return CGSize(width: dragged.pointer.x - dragged.grip.x - frame.minX, height: dragged.pointer.y - dragged.grip.y - frame.minY)
-    }
-
-    private func drag(_ id: Item.ID) -> some Gesture {
-        DragGesture(minimumDistance: 6, coordinateSpace: .named(Self.space))
-            .onChanged { value in
-                guard let frame = frames[id] else { return }
-                var next = dragged ?? (id, CGPoint(x: value.startLocation.x - frame.minX, y: value.startLocation.y - frame.minY),
-                                       value.location, items.map(\.id))
-                next.pointer = value.location
-                dragged = next
-                guard let from = next.order.firstIndex(of: id),
-                      let to = next.order.firstIndex(where: { $0 != id && frames[$0]?.contains(value.location) == true }) else { return }
-                next.order.insert(next.order.remove(at: from), at: to)
-                withAnimation(.snappy) { dragged = next }
-            }
-            .onEnded { _ in
-                let order = dragged?.order
-                withAnimation(.snappy) {
-                    if let order { arrange(order) }
-                    dragged = nil
-                }
-            }
     }
 }
 

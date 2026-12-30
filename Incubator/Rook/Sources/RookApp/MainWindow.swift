@@ -3,6 +3,7 @@
 
 import AppKit
 import HubLink
+import ComputerEngine
 import NoodleCore
 import NoodleRuntime
 import NoodleRuntimeSettings
@@ -133,8 +134,10 @@ struct Sidebar: View {
         let line = ConversationRowDetail(rawValue: rowDetail) ?? .standard
         Group {
             if let search = model.sidebarSearch(window.searchText, showingAll: showsAllMentions, mentions: window.mentions) {
+                let others = found(window.searchText)
                 SidebarSearchResults(
                     sections: [("Missions", search.missions), ("Agents", search.agents), ("Groups", search.groups)],
+                    others: others,
                     mentions: search.mentions, hiddenMentions: search.hiddenMentions, term: ConversationSearch(window.searchText),
                     selection: model.selection, select: { model.selection = $0 },
                     pickMessage: { match in
@@ -147,7 +150,7 @@ struct Sidebar: View {
                     mentionTitle: { model.title(of: $0) },
                     row: { ConversationChoiceRow(model: model, conversation: $0, line: line).sidebarItemInsets() },
                     menu: { ConversationRowMenu(model: model, window: window, conversation: $0) })
-                .overlay { if search.isEmpty { ContentUnavailableView.search(text: window.searchText) } }
+                .overlay { if search.isEmpty, others.isEmpty { ContentUnavailableView.search(text: window.searchText) } }
             } else {
                 if ConversationListStyle(rawValue: style) == .icons {
                     ScrollView {
@@ -210,7 +213,7 @@ struct Sidebar: View {
         let sections = model.sidebarSections(ConversationOrder(rawValue: order) ?? .standard)
         let closed = model.missions.filter(\.isClosed).sorted { $0.updatedAt > $1.updatedAt }
         SidebarTasks(store: model, filter: taskFilter, inList: !icons)
-        conversations(sections.pinned, header: "Pinned", line: line, icons: icons)
+        pinned(sections.pinned, line: line, icons: icons)
         conversations(sections.unread, header: "Unread", line: line, icons: icons)
         conversations(sections.missions, header: "Missions", line: line, icons: icons)
         if showsClosed, !closed.isEmpty {
@@ -230,7 +233,8 @@ struct Sidebar: View {
         conversations(sections.agents, header: "Agents", line: line, icons: icons)
         conversations(sections.groups, header: "Groups", line: line, icons: icons)
         if let computers {
-            ComputersSidebarSection(computers: computers, model: model, icons: icons) { select($0) }
+            ComputerSidebar(store: computers.store, sessions: { computers.computers }, icons: icons, selected: model.selection,
+                            pins: model.pins, pinned: model.pinning, tag: { $0 }, select: { select($0) })
         }
         if showsTools {
             SidebarTools(controller: model.connectionsController, inList: !icons) { connection in
@@ -239,6 +243,50 @@ struct Sidebar: View {
                                                edit: { window.sheet = .editAgent(agent) }).environment(calls))
                 }
             }
+        }
+    }
+
+    private enum Pin: Identifiable {
+        case conversation(BotConversation), computer(ComputerSession)
+        var id: UUID {
+            switch self {
+            case .conversation(let conversation): conversation.id
+            case .computer(let session): session.id
+            }
+        }
+    }
+
+    private func pinned(_ conversations: [BotConversation], line: ConversationRowDetail, icons: Bool) -> some View {
+        Observed(object: computers?.store) {
+            let pins = model.pins.compactMap { id -> Pin? in
+                conversations.first { $0.id == id }.map(Pin.conversation) ?? computers?.session(id).map(Pin.computer)
+            }
+            SidebarPins(items: pins, icons: icons, arrange: model.arrangePins) { pin in
+                switch pin {
+                case .conversation(let conversation): conversationItem(conversation, line: line, icons: icons)
+                case .computer(let session):
+                    if let computers {
+                        ComputerSidebarItem(store: computers.store, session: session, icons: icons, selected: model.selection == session.id,
+                                            pinned: model.pinning(session.id)) { select(session.id) }
+                            .tag(session.id)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The computers a search finds by name, as Noodle finds what its Library holds.
+    private func found(_ text: String) -> [(title: String, rows: [(id: String, view: AnyView)])] {
+        guard let computers, let search = ConversationSearch(text) else { return [] }
+        let listed = computers.computers.map { LibraryListing(id: $0.id, kind: .computer, title: $0.computer.name) }
+        return LibrarySection.found(search, in: listed).map { section in
+            (section.title, section.items.compactMap { item in
+                computers.session(item.id).map { session in
+                    (item.id.uuidString, AnyView(ComputerFoundRow(store: computers.store, session: session, pinned: model.pinning(item.id)) {
+                        select(item.id)
+                    }))
+                }
+            })
         }
     }
 
@@ -273,37 +321,31 @@ struct Sidebar: View {
 
     @ViewBuilder private func conversations(_ items: [BotConversation], header: String, line: ConversationRowDetail, icons: Bool) -> some View {
         if !items.isEmpty {
-            if icons {
-                SidebarGridHeading(title: header)
-                ConversationIconGrid { conversationItems(items, line: line, icons: true) }
-                    .padding(.vertical, 4)
-            } else {
-                Section(header) { conversationItems(items, line: line, icons: false) }
+            SidebarSection(title: header, icons: icons) {
+                ForEach(items) { conversationItem($0, line: line, icons: icons) }
             }
         }
     }
 
-    private func conversationItems(_ items: [BotConversation], line: ConversationRowDetail, icons: Bool) -> some View {
-        ForEach(items) { conversation in
-            Group {
-                if icons {
-                    let agent = conversation.kind == .direct ? model.agent(conversation.participantIDs.first) : nil
-                    let pause = agent.flatMap { model.interruption(of: $0) }
-                    let working = agent.map { model.phase(of: $0) == .working } ?? false
-                    let detail = model.mission(conversation.id)?.sidebarDetail ?? model.rowDetail(for: conversation, showing: line)
-                    tile(id: conversation.id, name: model.title(of: conversation),
-                         detail: pause ?? (working ? "Working" : detail), paused: pause != nil && agent?.isSuspended() != true,
-                         working: working) { size in
-                        ConversationPicture(model: model, conversation: conversation, size: size)
-                    }
-                } else {
-                    ConversationChoiceRow(model: model, conversation: conversation, line: line).sidebarItemInsets()
+    private func conversationItem(_ conversation: BotConversation, line: ConversationRowDetail, icons: Bool) -> some View {
+        Group {
+            if icons {
+                let agent = conversation.kind == .direct ? model.agent(conversation.participantIDs.first) : nil
+                let pause = agent.flatMap { model.interruption(of: $0) }
+                let working = agent.map { model.phase(of: $0) == .working } ?? false
+                let detail = model.mission(conversation.id)?.sidebarDetail ?? model.rowDetail(for: conversation, showing: line)
+                tile(id: conversation.id, name: model.title(of: conversation),
+                     detail: pause ?? (working ? "Working" : detail), paused: pause != nil && agent?.isSuspended() != true,
+                     working: working) { size in
+                    ConversationPicture(model: model, conversation: conversation, size: size)
                 }
+            } else {
+                ConversationChoiceRow(model: model, conversation: conversation, line: line).sidebarItemInsets()
             }
-            .tag(conversation.id)
-            .conversationDropTarget { model.drop($0, onConversation: conversation.id) }
-            .contextMenu { ConversationRowMenu(model: model, window: window, conversation: conversation) }
         }
+        .tag(conversation.id)
+        .conversationDropTarget { model.drop($0, onConversation: conversation.id) }
+        .contextMenu { ConversationRowMenu(model: model, window: window, conversation: conversation) }
     }
 
     private func tile<Picture: View>(id: UUID, name: String, detail: String, paused: Bool = false, working: Bool = false,
@@ -372,6 +414,9 @@ extension MainWindow {
             window.searchFocusRequest = UUID()
         })
         if let conversation = model.conversation(model.selection) { items += paletteCommands(for: conversation) }
+        if let computers, let id = model.selection, let session = computers.session(id) {
+            items.append(pinCommand(id, name: session.computer.name))
+        }
         if let computers, let id = model.selection, let session = computers.session(id), !session.phase.busy {
             let running = session.phase == .running
             items.append(.command(running ? "Stop" : "Start", symbol: running ? "power" : "play.fill", on: session.computer.name) {
@@ -405,6 +450,11 @@ extension MainWindow {
         }
     }
 
+    private func pinCommand(_ id: UUID, name: String) -> CommandPaletteItem {
+        let pinned = model.isPinned(id)
+        return .command(pinned ? "Unpin" : "Pin", symbol: pinned ? "pin.slash" : "pin", on: name) { model.setPinned(!pinned, id) }
+    }
+
     /// The sidebar menu's commands for the selected conversation.
     private func paletteCommands(for conversation: BotConversation) -> [CommandPaletteItem] {
         let name = model.title(of: conversation), id = conversation.id
@@ -416,10 +466,7 @@ extension MainWindow {
             .command("Float on Top", symbol: "pip", on: name) { RookWindows.float(id) },
         ]
         if !closed {
-            let pinned = model.isPinned(id)
-            items.append(.command(pinned ? "Unpin" : "Pin", symbol: pinned ? "pin.slash" : "pin", on: name) {
-                model.setPinned(!pinned, conversationID: id)
-            })
+            items.append(pinCommand(id, name: name))
             items.append(.command(mission != nil ? "Edit Mission…" : agent != nil ? "Edit Agent…" : "Edit Group…",
                                   symbol: "pencil", on: name) { window.edit(conversation, in: model) })
         }
@@ -483,7 +530,7 @@ struct ConversationRowMenu: View {
         Button("Float on Top") { RookWindows.float(conversation.id) }
         Divider()
         Button(model.isPinned(conversation.id) ? "Unpin" : "Pin") {
-            model.setPinned(!model.isPinned(conversation.id), conversationID: conversation.id)
+            model.setPinned(!model.isPinned(conversation.id), conversation.id)
         }
         .disabled(closed)
         if agent == nil {
@@ -542,6 +589,11 @@ struct ConversationRowMenu: View {
 @MainActor private let activityWindows = ActivityWindows()
 
 extension RookModel {
+    /// For a menu that pins or unpins.
+    func pinning(_ id: UUID) -> Binding<Bool> {
+        Binding(get: { self.isPinned(id) }, set: { self.setPinned($0, id) })
+    }
+
     func showActivity(for agent: AgentRecord) {
         activityWindows.show(agent: agent, log: runtime.activity.log(for: agent.id))
     }
