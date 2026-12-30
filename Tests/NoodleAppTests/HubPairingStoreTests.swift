@@ -172,7 +172,7 @@ final class HubHarnessChoiceTests: XCTestCase {
                                     "agent": f.a.id.uuidString, "conversation": f.directA.id.uuidString, "synced": 0]
         try JSONSerialization.data(withJSONObject: [entry]).write(to: folder.appendingPathComponent("mirror.json"))
         // One member is on a Hub this Mac has left; it stays in the space for when it is joined again.
-        let away = CustomSpace.Member(hub: LinkIdentity().publicKey.x963.base64EncodedString(), conversation: UUID())
+        let away = CustomSpace.Member(hub: LinkIdentity().publicKey.x963.base64EncodedString(), id: UUID())
         let store = NoodleStore(repository: f.repository, runtime: f.runtime.runtime, connectsServices: false)
         // As before this Mac served any device.
         store.thisMac.key = nil
@@ -187,14 +187,14 @@ final class HubHarnessChoiceTests: XCTestCase {
         XCTAssertTrue(store.isMember(f.directA.id, of: space.id))
         // Named as every device knows them: a Hub bot by its Hub and conversation there, this Mac's own by its ID here.
         XCTAssertEqual(SpaceList(file: f.repository.rootURL.appendingPathComponent("spaces.json")).spaces.first?.members,
-                       [CustomSpace.Member(hub: key, conversation: remote), CustomSpace.Member(hub: nil, conversation: f.directB.id)])
+                       [CustomSpace.Member(hub: key, id: remote), CustomSpace.Member(hub: nil, id: f.directB.id)])
 
         store.setPinned(true, conversationID: f.directB.id)
         store.setPinned(true, conversationID: f.directA.id)
         XCTAssertEqual(store.pinnedConversations.map(\.id), [f.directB.id, f.directA.id])
         XCTAssertTrue(store.directConversations.isEmpty)
         // All's pins are untouched.
-        XCTAssertEqual(try f.repository.loadPinnedConversationIDs(), [])
+        XCTAssertEqual(store.allPinnedConversationIDs, [])
 
         try SpaceList(file: f.repository.rootURL.appendingPathComponent("spaces.json")).setMember(true, away, of: space.id)
         store.reload()
@@ -208,7 +208,7 @@ final class HubHarnessChoiceTests: XCTestCase {
         // Kept for the next launch, with the unreachable member still there.
         let again = NoodleStore(repository: f.repository, runtime: f.runtime.runtime, connectsServices: false)
         XCTAssertEqual(again.shownCustomSpace?.name, "Projects")
-        XCTAssertEqual(again.shownCustomSpace?.members, [CustomSpace.Member(hub: key, conversation: remote), away])
+        XCTAssertEqual(again.shownCustomSpace?.members, [CustomSpace.Member(hub: key, id: remote), away])
         XCTAssertEqual(again.pinnedConversations.map(\.id), [f.directA.id])
         XCTAssertNil(again.spaceMirror)
 
@@ -291,8 +291,8 @@ final class HubHarnessChoiceTests: XCTestCase {
         store.thisMac.key = "this-mac"
         let space = try XCTUnwrap(store.addSpace(named: "Work"))
         // Added on the phone, and before this Mac served any device.
-        try store.spaceList.setMember(true, CustomSpace.Member(hub: "this-mac", conversation: f.directA.id), of: space.id)
-        try store.spaceList.setMember(true, CustomSpace.Member(hub: nil, conversation: f.directB.id), of: space.id)
+        try store.spaceList.setMember(true, CustomSpace.Member(hub: "this-mac", id: f.directA.id), of: space.id)
+        try store.spaceList.setMember(true, CustomSpace.Member(hub: nil, id: f.directB.id), of: space.id)
         XCTAssertEqual(Set(store.filteredConversations.map(\.id)), [f.directA.id, f.directB.id])
         XCTAssertTrue(store.isMember(f.directB.id, of: space.id))
 
@@ -304,7 +304,7 @@ final class HubHarnessChoiceTests: XCTestCase {
         XCTAssertEqual(store.shownCustomSpace?.pins, [])
 
         store.setMember(true, of: space.id, conversationID: f.directB.id)
-        XCTAssertEqual(store.shownCustomSpace?.members, [CustomSpace.Member(hub: "this-mac", conversation: f.directB.id)])
+        XCTAssertEqual(store.shownCustomSpace?.members, [CustomSpace.Member(hub: "this-mac", id: f.directB.id)])
     }
 
     /// A space deleted on another device while shown here leaves All shown, and the Spaces menu says so.
@@ -337,7 +337,7 @@ final class HubHarnessChoiceTests: XCTestCase {
     }
 }
 
-/// This Mac's space shows only the bots and groups kept here, with All's pins, which are this Mac's own.
+/// This Mac's space shows only the bots and groups kept here, with pins of its own.
 @MainActor final class ThisMacSpaceTests: XCTestCase {
     func testThisMacsSpaceLeavesOutTheHubs() throws {
         let f = try StoreFixture()
@@ -362,6 +362,18 @@ final class HubHarnessChoiceTests: XCTestCase {
         XCTAssertEqual(store.filteredConversations.map(\.id), [f.directB.id])
         XCTAssertEqual(store.pinnedConversations.map(\.id), [f.directB.id])
         store.setPinned(false, conversationID: f.directB.id)
+        XCTAssertEqual(try f.repository.loadPinnedConversationIDs(), [f.directA.id])
+
+        // All shows this Mac's until its own are changed; then each keeps its own, All's named for every device.
+        store.show(.all)
+        XCTAssertEqual(store.pinnedConversations.map(\.id), [f.directA.id])
+        store.thisMac.key = "this-mac"
+        store.setPinned(true, conversationID: f.directB.id)
+        XCTAssertEqual(store.pinnedConversations.map(\.id), [f.directA.id, f.directB.id])
+        XCTAssertEqual(store.spaceList.space(CustomSpace.allID)?.pins.last, CustomSpace.Member(hub: "this-mac", id: f.directB.id))
+        XCTAssertNotNil(store.spaceList.space(CustomSpace.allID)?.pins.first?.hub, "On the other Hub, by its key")
+        store.showThisMac()
+        XCTAssertEqual(store.pinnedConversations.map(\.id), [])
         XCTAssertEqual(try f.repository.loadPinnedConversationIDs(), [f.directA.id])
         XCTAssertNil(store.spaceHarnessIdentifier)
 

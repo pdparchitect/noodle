@@ -21,7 +21,7 @@ public enum HubComputerPart: CaseIterable, Sendable {
     /// may show someone else's. That one is always live, as nothing here says whether it has a screen.
     public static func offered(card: Bool, kept: LinkComputer?, status: LinkStatus?) -> [Self] {
         var parts: [Self] = []
-        if kept?.hasDesktop != false, card || (kept != nil && status?.opensComputerSurfaces == true) { parts.append(.live) }
+        if kept?.hasDesktop != false, card || (kept != nil && status?.hasLibrary == true) { parts.append(.live) }
         guard kept != nil else { return parts }
         if status?.opensComputerTerminals == true { parts.append(.terminal) }
         if status?.browsesComputerFiles == true { parts.append(.files) }

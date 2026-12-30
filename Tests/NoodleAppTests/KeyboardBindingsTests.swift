@@ -130,4 +130,41 @@ import NoodleCore
         XCTAssertNil(bindings.recordingAction)
         XCTAssertNil(bindings.shortcut(for: .chooseConversation), "A double tap is no menu key equivalent")
     }
+
+    /// ⌘C then ⌘V, as quick as a double tap, is not one: a key was pressed with the modifier.
+    func testTwoShortcutsInARowAreNoDoubleTap() throws {
+        var opened = 0
+        let monitor = ModifierDoubleTapMonitor(actions: [.command: { opened += 1 }])
+        defer { monitor.stop() }
+        let start = ProcessInfo.processInfo.systemUptime
+        func send(_ type: NSEvent.EventType, _ flags: NSEvent.ModifierFlags, _ code: UInt16, _ time: TimeInterval) throws {
+            monitor.handle(try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: start + time,
+                windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)))
+        }
+        for (key, time) in [(UInt16(8), 0.0), (9, 0.2)] {
+            try send(.flagsChanged, .command, 55, time)
+            try send(.keyDown, .command, key, time + 0.05)
+            try send(.flagsChanged, [], 55, time + 0.1)
+        }
+        XCTAssertEqual(opened, 0)
+    }
+
+    /// Any modifier chosen in Settings opens on two taps alone, not with a key pressed that only the system's count shows.
+    func testEachModifierOpensOnlyWhenTappedAlone() throws {
+        for (modifier, flags) in [(KeyBinding.Modifiers.command, NSEvent.ModifierFlags.command), (.option, .option),
+                                  (.control, .control), (.shift, .shift)] {
+            for keys in [0, 1] {
+                var opened = 0, count = 0
+                let monitor = ModifierDoubleTapMonitor(actions: [modifier: { opened += 1 }], inputCount: { count })
+                defer { monitor.stop() }
+                for (held, time) in [(flags, 1.0), ([], 1.1), (flags, 1.2), ([], 1.3)] {
+                    if held.isEmpty { count += keys }
+                    monitor.handle(try XCTUnwrap(NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: held,
+                        timestamp: time, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+                        isARepeat: false, keyCode: 55)))
+                }
+                XCTAssertEqual(opened, keys == 0 ? 1 : 0)
+            }
+        }
+    }
 }

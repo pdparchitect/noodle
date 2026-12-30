@@ -1,0 +1,36 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+import AppKit
+import AppletBridge
+import HubLink
+@testable import NoodleRuntime
+import SwiftUI
+import XCTest
+@testable import Noodle
+
+@MainActor final class LibraryPageTests: HiddenViewTests {
+    /// A card opens the noodlet; the picture of the bot that made it opens the bot's profile.
+    func testABotsPictureOnACardOpensItsProfile() async throws {
+        let f = try fixture()
+        var item = AppletItem(path: "/Chess.noodlet", title: "Chess", runtime: "html")
+        item.noodletID = UUID()
+        item.bot = f.a.id.uuidString
+        f.store.applets.noodlets = [item]
+        f.store.showLibrary(.category(LibrarySection.other))
+        let page = host(LibraryPage(section: .category(LibrarySection.other)).frame(width: 720, height: 400).environment(f.store))
+        try await wait { page.layoutSubtreeIfNeeded(); return self.hasControl("Chess", in: page) }
+        XCTAssertTrue(hasControl("Show profile for Ada", in: page))
+        guard hasControl("Show profile for Ada", in: page) else { return }
+        // A popover needs its window on screen.
+        let window = try XCTUnwrap(page.window)
+        window.orderFront(nil)
+        press(try await control("Show profile for Ada", in: page))
+        var profile: NSWindow?
+        try await wait {
+            profile = NSApp.windows.first { $0.isVisible && $0 !== window && $0.contentView.map { self.hasControl("Direct Message", in: $0) } == true }
+            return profile != nil
+        }
+        profile?.close()
+    }
+}

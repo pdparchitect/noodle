@@ -76,6 +76,8 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
   public var embeds: [String]?
   /// Whether it also runs in an ordinary browser, from its own files alone, so its install page can play it.
   public var web: Bool?
+  /// Whether everything in it works by touch, so its install page can play it on a phone too. Only of use with `web`.
+  public var touch: Bool?
   /// Files it can't start without, which its install page downloads before it plays it. Applet has them already.
   public var assets: [String]?
   /// Menus it adds to the Mac's menu bar while it is in front.
@@ -128,6 +130,13 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
     "games", "productivity", "utilities", "developer", "data",
     "creativity", "media", "writing", "learning", "lifestyle",
   ]
+  private static let categorySymbols = [
+    "games": "gamecontroller", "productivity": "checklist", "utilities": "wrench.and.screwdriver",
+    "developer": "chevron.left.forwardslash.chevron.right", "data": "chart.bar",
+    "creativity": "paintbrush", "media": "play.rectangle", "writing": "text.alignleft",
+    "learning": "graduationcap", "lifestyle": "heart",
+  ]
+  public static func symbol(forCategory category: String) -> String { categorySymbols[category] ?? "square.grid.2x2" }
   public static let knownPermissions = ["microphone", "camera", "speech-recognition", "screen-capture", "local-network", "bluetooth"]
   /// Each permission as a question names it.
   public static let permissionNames = [
@@ -177,7 +186,7 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
   }
   enum CodingKeys: String, CodingKey {
     case version, title, runtime, entry, summary, symbol, color, iconStyle, window, permissions, category, controls, layout, runs, theme
-    case display, orientation, backgroundColor, embeds, web, assets, menus, ignore, source
+    case display, orientation, backgroundColor, embeds, web, touch, assets, menus, ignore, source
   }
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -209,6 +218,7 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
     }
     embeds = try c.decodeIfPresent([String].self, forKey: .embeds)
     web = try c.decodeIfPresent(Bool.self, forKey: .web)
+    touch = try c.decodeIfPresent(Bool.self, forKey: .touch)
     assets = try c.decodeIfPresent([String].self, forKey: .assets)
     menus = try c.decodeIfPresent([NoodletMenu].self, forKey: .menus)
     ignore = try c.decodeIfPresent([String].self, forKey: .ignore)

@@ -19,7 +19,7 @@ import WinUI
     private var filling = false
     private var loading: Task<Void, Never>?
     private static let groupings: [UsageReport.Grouping] = [.agent, .harness, .profile, .model]
-    private static let measures: [UsageReport.Metric] = [.tokens, .cost]
+    private static let measures: [UsageReport.Metric] = [.tokens, .cost, .tasks]
 
     init(runtime: LocalRuntime) {
         self.runtime = runtime
@@ -89,9 +89,9 @@ import WinUI
 
     private func draw(_ report: UsageReport, range: Range<Date>, span: UsageReport.Span, grouping: UsageReport.Grouping) {
         content.children.clear()
-        guard !report.rows.isEmpty else {
+        guard !report.rows.isEmpty, report.metric != .tasks || report.tasks > 0 else {
             content.children.append(Xaml.load("""
-            <TextBlock xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Text="No tokens were used in this period."
+            <TextBlock xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Text="\(report.metric == .tasks ? "No tasks were completed in this period." : "No tokens were used in this period.")"
                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
             """) as! TextBlock)
             return
@@ -120,11 +120,20 @@ import WinUI
     }
 
     private static func text(_ value: Double, _ metric: UsageReport.Metric) -> String {
-        metric == .cost ? LinkUsageSummary.shown(cost: value) : LinkUsageSummary.shown(tokens: Int(value))
+        switch metric {
+        case .cost: LinkUsageSummary.shown(cost: value)
+        case .tasks: value.formatted(.number.precision(.fractionLength(0...1)))
+        case .tokens, .disk: LinkUsageSummary.shown(tokens: Int(value))
+        }
     }
 
     private static func summary(_ report: UsageReport) -> String {
-        let figures = [("Tokens", LinkUsageSummary.shown(tokens: report.tokens.total)), ("Cost", report.cost.map(LinkUsageSummary.shown(cost:)) ?? "—"),
+        let figures = report.metric == .tasks ? [
+            ("Tasks", "\(report.tasks)"), ("Tokens", LinkUsageSummary.shown(tokens: report.tokens.total)),
+            ("Cost", report.cost.map(LinkUsageSummary.shown(cost:)) ?? "—"),
+            ("Tokens per task", report.tokensPerTask.map(LinkUsageSummary.shown(tokens:)) ?? "—"),
+            ("Cost per task", report.costPerTask.map(LinkUsageSummary.shown(cost:)) ?? "—"),
+            ("Daily average", text(report.dailyAverage, report.metric))] : [("Tokens", LinkUsageSummary.shown(tokens: report.tokens.total)), ("Cost", report.cost.map(LinkUsageSummary.shown(cost:)) ?? "—"),
                        ("Cache hits", "\(Int((report.cacheHitRate * 100).rounded()))%"),
                        ("Input", LinkUsageSummary.shown(tokens: report.tokens.input + report.tokens.cacheWrite)),
                        ("Output", LinkUsageSummary.shown(tokens: report.tokens.output)), ("Daily average", text(report.dailyAverage, report.metric))]
@@ -208,7 +217,8 @@ import WinUI
     }
 
     private static func table(_ report: UsageReport, grouping: UsageReport.Grouping) -> String {
-        let titles = [grouping.rawValue, "Tokens", "Input", "Output", "Cached", "Cost", "Share"]
+        let titles = [grouping.rawValue] + (report.metric == .tasks ? ["Tasks", "Tokens", "Tokens per Task", "Cost", "Cost per Task", "Share"]
+                                                                    : ["Tokens", "Input", "Output", "Cached", "Cost", "Share"])
         func cell(_ words: String, _ column: Int, style: String = "BodyTextBlockStyle", secondary: Bool = false) -> String {
             """
             <TextBlock Grid.Column="\(column)" Text="\(MessageText.escaped(words))" Style="{StaticResource \(style)}" HorizontalAlignment="\(column == 0 ? "Left" : "Right")"
@@ -218,9 +228,13 @@ import WinUI
         let columns = "<Grid.ColumnDefinitions><ColumnDefinition Width=\"2.4*\"/>" + String(repeating: "<ColumnDefinition/>", count: 6) + "</Grid.ColumnDefinitions>"
         let head = titles.enumerated().map { cell($1, $0, style: "CaptionTextBlockStyle", secondary: true) }.joined()
         let rows = report.rows.map { row -> String in
-            let values = [LinkUsageSummary.shown(tokens: row.tokens.total), LinkUsageSummary.shown(tokens: row.tokens.input + row.tokens.cacheWrite),
+            let share = report.share(of: row).map { "\(Int(($0 * 100).rounded()))%" } ?? "—"
+            let values = report.metric == .tasks ? [
+                "\(row.tasks)", LinkUsageSummary.shown(tokens: row.tokens.total), row.tokensPerTask.map(LinkUsageSummary.shown(tokens:)) ?? "—",
+                row.cost.map(LinkUsageSummary.shown(cost:)) ?? "—", row.costPerTask.map(LinkUsageSummary.shown(cost:)) ?? "—", share] : [
+                          LinkUsageSummary.shown(tokens: row.tokens.total), LinkUsageSummary.shown(tokens: row.tokens.input + row.tokens.cacheWrite),
                           LinkUsageSummary.shown(tokens: row.tokens.output), LinkUsageSummary.shown(tokens: row.tokens.cacheRead),
-                          row.cost.map(LinkUsageSummary.shown(cost:)) ?? "—", report.share(of: row).map { "\(Int(($0 * 100).rounded()))%" } ?? "—"]
+                          row.cost.map(LinkUsageSummary.shown(cost:)) ?? "—", share]
             return """
             <Grid Padding="12,8" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">\(columns)
               <StackPanel Orientation="Horizontal" Spacing="8"><Ellipse Width="8" Height="8" Fill="\(hue(row.group, in: report.groups))"/>\(cell(row.group, 0))</StackPanel>

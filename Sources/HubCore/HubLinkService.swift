@@ -114,11 +114,9 @@ import ProductIdentity
     @ObservationIgnored private var pendingPushes: [UUID: Task<Void, Never>] = [:]
     /// Each user's calls held for them, as last pushed. Those already waiting when the Hub starts were pushed before.
     @ObservationIgnored private var pushedApprovals: [UUID: Set<UUID>] = [:]
-    /// Live views open on each conversation, whose they are and which card they show, to close when someone
-    /// loses it, or the Hub or their plan stops offering it, and to sign in only to what is watched.
-    @ObservationIgnored private var surfaces: [UUID: [(user: UUID, attachment: UUID, offer: HubOffer, stream: any LinkServerStream)]] = [:]
-    /// The screens and shells people have open in their own computers, with no card.
-    @ObservationIgnored private var ownViews: [(user: UUID, stream: any LinkServerStream)] = []
+    /// What people have open live: whose each view is and how they reached it, to close when they lose it or the Hub or
+    /// their plan stops offering it, and to sign in only to what is watched.
+    @ObservationIgnored private var views: [(user: UUID, source: LinkSource, offer: HubOffer, stream: any LinkServerStream)] = []
     private static let noNoodlets = "This Noodle Hub doesn’t run noodlets for you. Run it on your device instead."
 
     private struct Settings: Codable {
@@ -151,7 +149,7 @@ import ProductIdentity
         self.computers = computers
         self.browsers = browsers
         noodlets = bots.flatMap { bots in
-            bots.applets.map { HubNoodlets(applets: $0, now: now, canOpen: { [weak bots] in bots?.canOpen($0, for: $1) ?? false }) }
+            bots.applets.map { HubNoodlets(applets: $0, access: access, shared: bots.sharedNoodlets(with:), now: now) }
         }
         self.port = port
         self.listen = listen
@@ -386,103 +384,30 @@ import ProductIdentity
                 return .response(LinkProtocol.encode(LinkResponse.failure(error.localizedDescription)))
             }
         }
-        // The user's own computers, with no card: a shell of theirs in one, or its screen.
-        let own: (computer: UUID, view: @MainActor (any HubComputing, HubUser) async throws -> any HubLiveView)? = switch request {
-        case .openComputerTerminal(let open): (open.computerID, { try await $0.terminal(open, for: $1) })
-        case .openComputerSurface(let computer): (computer, { try await $0.liveView(computer: computer, for: $1) })
+        let source: LinkSource? = switch request {
+        case .openSurface(let conversation, let attachment): .card(conversationID: conversation, attachmentID: attachment)
+        case .openOwn(let item): .own(item)
+        case .openComputerTerminal(let open): .own(.computer(open.computerID))
         default: nil
         }
-        if let own {
+        if let source {
             do {
-                let user = try user(key)
-                guard devicesManageTools else { throw LinkError("Manage tools, computers and browsers on the Mac.") }
-                if access.isPersonal { try readNoodlesTools() }
-                guard try access.isPersonal || hubComputers().keeps(own.computer, for: user) else {
-                    throw LinkError("That computer is not yours or no longer exists.")
-                }
-                let computers = try hubComputers()
-                // Starting the computer can outlast a request, so the channel opens first and anything that then
-                // goes wrong comes down it.
-                return .stream { stream in
-                    Task { @MainActor in
-                        self.ownViews.removeAll { $0.stream.isClosed }
-                        self.ownViews.append((user.id, stream))
-                        stream.send(LinkProtocol.encode(LinkEvent.surfaceOpened(sessionID: UUID())))
-                        do { try await own.view(computers, user).relay(to: stream) }
-                        catch {
-                            stream.send(LinkProtocol.encode(LinkEvent.surfaceFailed(reason: error.localizedDescription)))
-                            stream.close()
-                        }
-                    }
-                }
-            } catch {
-                return .response(LinkProtocol.encode(LinkResponse.failure(error.localizedDescription)))
-            }
-        }
-        if case .openSurface(let conversationID, let attachmentID) = request {
-            do {
-                let user = try user(key)
-                if access.isPersonal { try readNoodlesTools() }
-                let (link, bot) = try await hubBots().companionLink(attachmentID, in: conversationID, for: user)
-                // Starting a computer or a noodlet can outlast a request, so the channel opens first
-                // and anything that then goes wrong comes down it.
-                let open: @MainActor () async throws -> (any HubLiveView, Gamepad?)
-                switch link {
-                case .browser(let browser, let tab):
-                    // Every browser on the owner's own Mac is theirs.
-                    guard let tab, try access.isPersonal || hubBrowsers().keeps(browser, for: user) else {
-                        throw LinkError("That browser is not yours or no longer exists.")
-                    }
-                    let browsers = try hubBrowsers()
-                    open = { (try await browsers.liveView(browser: browser, tab: tab, for: user), nil) }
-                case .computer(let computer, let terminal, _):
-                    guard try access.isPersonal || hubComputers().keeps(computer, for: user) else {
-                        throw LinkError("That computer is not yours or no longer exists.")
-                    }
+                let user = try user(key), source = card(for: source, of: user)
+                var (offer, open) = try await live(source, for: user)
+                if case .openComputerTerminal(let terminal) = request {
                     let computers = try hubComputers()
-                    open = { (try await computers.liveView(computer: computer, terminal: terminal, bot: bot, for: user), nil) }
-                case .noodlet(let noodlet):
-                    try access.checkOffers(.noodlets, to: user)
-                    guard access.streamsNoodlets(for: user) else {
-                        throw LinkError(Self.noNoodlets)
-                    }
-                    // Asked for the bot that shared it, Applet checks it is the bot's as it starts it.
-                    guard let applets = try hubBots().applets else { throw LinkError("This Noodle Hub does not run noodlets.") }
-                    let owner = bot.uuidString.lowercased()
-                    var info = AppletRequest(.info)
-                    info.noodletID = noodlet
-                    info.owner = owner
-                    guard try await applets.companion(info).permissions?.isEmpty != false else {
-                        throw LinkError("This noodlet uses the camera, microphone or screen, so it runs on your device. Update Noodle to open it.")
-                    }
-                    open = {
-                        var start = AppletRequest(.open)
-                        start.noodletID = noodlet
-                        start.owner = owner
-                        start.mode = "background"
-                        let started = try await applets.companion(start)
-                        guard let session = started.sessionID else {
-                            throw LinkError("Noodle Applet did not start the noodlet.")
-                        }
-                        return (try await applets.liveView(AppletRequest(.surfaceStream, sessionID: session)), started.controls)
-                    }
-                }
-                let offer: HubOffer = switch link {
-                case .browser: .browsers
-                case .computer: .computers
-                case .noodlet: .noodlets
+                    open = { (try await computers.terminal(terminal, for: user), nil) }
                 }
                 return .stream { stream in
                     Task { @MainActor in
-                        self.surfaces[conversationID, default: []].removeAll { $0.stream.isClosed }
-                        self.surfaces[conversationID, default: []].append((user.id, attachmentID, offer, stream))
+                        self.views.removeAll { $0.stream.isClosed }
+                        self.views.append((user.id, source, offer, stream))
                         stream.send(LinkProtocol.encode(LinkEvent.surfaceOpened(sessionID: UUID())))
                         do {
                             let (view, controls) = try await open()
                             if let controls { stream.send(LinkProtocol.encode(LinkEvent.surfaceControls(controls: controls))) }
                             view.relay(to: stream)
-                        }
-                        catch {
+                        } catch {
                             stream.send(LinkProtocol.encode(LinkEvent.surfaceFailed(reason: error.localizedDescription)))
                             stream.close()
                         }
@@ -509,6 +434,54 @@ import ProductIdentity
             response = .failure(error.localizedDescription)
         }
         return .response(LinkProtocol.encode(response))
+    }
+
+    /// A noodlet in the user's Library that a bot shared with them opens through the card it posted, so it closes once the
+    /// bot is no longer shared with them.
+    private func card(for source: LinkSource, of user: HubUser) -> LinkSource {
+        guard case .own(.noodlet(let id)) = source else { return source }
+        return bots?.sharedNoodlets(with: user)[id]?.card ?? source
+    }
+
+    /// What `source` opens live, once it is known to be the user's. Starting a computer or a noodlet can outlast a request,
+    /// so that is left to `open`, and what goes wrong there comes down the channel.
+    private func live(_ source: LinkSource, for user: HubUser) async throws
+        -> (offer: HubOffer, open: @MainActor () async throws -> (any HubLiveView, Gamepad?)) {
+        if access.isPersonal { try readNoodlesTools() }
+        let link: CompanionLink, bot: UUID?
+        switch source {
+        case .card(let conversation, let attachment):
+            (link, bot) = try await hubBots().companionLink(attachment, in: conversation, for: user)
+        case .own(.computer(let id)): (link, bot) = (.computer(id, terminal: nil, view: nil), nil)
+        case .own(.browser(let id)): (link, bot) = (.browser(id, tab: nil), nil)
+        case .own(.noodlet(let id)): (link, bot) = (.noodlet(id), try await hubNoodlets(for: user).maker(of: id, for: user))
+        }
+        // An app that keeps its computers and browsers to itself still shows those its bots share.
+        if case .own = source, !link.isNoodlet, !devicesManageTools { throw LinkError("Manage tools, computers and browsers on the Mac.") }
+        switch link {
+        case .browser(let browser, let tab):
+            // Every browser on the owner's own Mac is theirs.
+            guard try access.isPersonal || hubBrowsers().keeps(browser, for: user) else {
+                throw LinkError("That browser is not yours or no longer exists.")
+            }
+            let browsers = try hubBrowsers()
+            return (.browsers, { (try await browsers.liveView(browser: browser, tab: tab, for: user), nil) })
+        case .computer(let computer, let terminal, _):
+            guard try access.isPersonal || hubComputers().keeps(computer, for: user) else {
+                throw LinkError("That computer is not yours or no longer exists.")
+            }
+            let computers = try hubComputers()
+            return (.computers, { (try await computers.liveView(computer: computer, terminal: terminal, bot: bot, for: user), nil) })
+        case .noodlet(let noodlet):
+            let noodlets = try hubNoodlets(for: user)
+            guard access.streamsNoodlets(for: user) else { throw LinkError(Self.noNoodlets) }
+            try await noodlets.checkRunsHere(noodlet, of: bot, for: user)
+            return (.noodlets, {
+                let opened = try await noodlets.liveView(noodlet, of: bot, for: user)
+                self.push(.noodletsChanged, to: user.id)
+                return opened
+            })
+        }
     }
 
     /// Redraws the endpoints whenever the network changes, and opens the router's port again on a new one.
@@ -544,7 +517,7 @@ import ProductIdentity
     /// Which of the things devices keep a list of each person has.
     private func offersNow() -> [UUID: Set<HubOffer>] {
         Dictionary(uniqueKeysWithValues: access.users.map { user in
-            (user.id, Set([HubOffer.computers, .browsers].filter { access.offers($0, to: user) }))
+            (user.id, Set(HubOffer.allCases.filter { access.offers($0, to: user) }))
         })
     }
     @ObservationIgnored private var offersSeen: [UUID: Set<HubOffer>] = [:]
@@ -558,6 +531,7 @@ import ProductIdentity
             let changed = offers.symmetricDifference(before[user] ?? offers)
             if computers != nil, changed.contains(.computers) { push(.computersChanged, to: user) }
             if browsers != nil, changed.contains(.browsers) { push(.browsersChanged, to: user) }
+            if noodlets != nil, changed.contains(.noodlets) { push(.noodletsChanged, to: user) }
         }
     }
 
@@ -585,12 +559,8 @@ import ProductIdentity
     /// Ends what people have open here once the Hub or their plan stops offering it: a computer's screen or shell, a
     /// browser's tab, or a noodlet run on the Hub.
     private func closeRefused() {
-        for (conversation, open) in surfaces {
-            for view in open { closeIfRefused(view.stream, view.offer, for: view.user) }
-            surfaces[conversation] = open.filter { !$0.stream.isClosed }
-        }
-        for view in ownViews { closeIfRefused(view.stream, .computers, for: view.user) }
-        ownViews.removeAll { $0.stream.isClosed }
+        for view in views { closeIfRefused(view.stream, view.offer, for: view.user) }
+        views.removeAll { $0.stream.isClosed }
     }
 
     private func closeIfRefused(_ stream: any LinkServerStream, _ offer: HubOffer, for id: UUID) {
@@ -776,9 +746,10 @@ import ProductIdentity
     /// Someone can no longer open a conversation: what they watch of it live closes, and their
     /// devices away stop showing its unread replies.
     private func close(_ conversation: UUID, for user: UUID) {
-        let open = surfaces[conversation] ?? []
-        open.filter { $0.user == user }.forEach { $0.stream.close() }
-        surfaces[conversation] = open.filter { $0.user != user && !$0.stream.isClosed }
+        for view in views where view.user == user {
+            if case .card(conversation, _) = view.source { view.stream.close() }
+        }
+        views.removeAll { $0.stream.isClosed }
         pendingPushes.removeValue(forKey: conversation)?.cancel()
         pushedUnread[conversation] = nil
         withdrawPushes(of: conversation, for: user)
@@ -995,7 +966,12 @@ import ProductIdentity
             try hubBots().markRead(mark, for: try user(key))
             return .done
         case .pin(let pin):
-            try hubBots().setPinned(pin.pinned, conversation: pin.conversationID, for: try user(key))
+            let user = try user(key)
+            try hubBots().setPinned(pin.pinned, pin.conversationID, library: await libraryItems(among: [pin.conversationID], of: user), for: user)
+            return .done
+        case .arrangePins(let order):
+            let user = try user(key)
+            try hubBots().arrangePins(order, library: await libraryItems(among: order, of: user), for: user)
             return .done
         case .setNotifications(let change):
             try hubBots().setNotifications(change.notifications, conversation: change.conversationID, for: try user(key))
@@ -1036,6 +1012,7 @@ import ProductIdentity
             case .browser(let id): return .picture(try hubBrowsers().link(for: user).first { $0.id == id }?.icon)
             // Anyone on the Hub may see anyone's, as `people` lists everyone.
             case .person(let id): return .picture(access.picture(of: id))
+            case .noodlet(let id): return .picture(try await hubNoodlets(for: user).picture(of: id, for: user))
             }
         case .saveConnection(let draft):
             let user = try user(key)
@@ -1062,7 +1039,11 @@ import ProductIdentity
         case .computers:
             let computers = try hubComputers()
             await computers.refresh()
-            return .computers(computers.link(for: try user(key)))
+            return .computers(computers.link(for: try user(key)).map { computer in
+                var computer = computer
+                computer.pinnedAt = bots?.pinnedAt(computer.id)
+                return computer
+            })
         case .computerTemplates:
             return .computerTemplates(try await hubComputers().linkTemplates(for: try user(key)))
         case .createComputer(let requestID, let draft):
@@ -1093,17 +1074,21 @@ import ProductIdentity
         case .uploadComputerFile(let piece):
             try await hubComputers().upload(piece, for: try user(key))
             return .done
-        case .openSurface, .openComputerSurface:
+        case .openSurface, .openOwn:
             throw LinkError("Surfaces open a stream.")
         case .openComputerTerminal:
             throw LinkError("Terminals open a stream.")
         case .signInForm(let conversationID, let attachmentID):
             let user = try user(key)
-            let browser = try await watchedBrowser(attachmentID, in: conversationID, by: user)
+            let browser = try await watchedBrowser(.card(conversationID: conversationID, attachmentID: attachmentID), by: user)
+            return .signInForm(try await hubBrowsers().signInForm(browser: browser, for: user))
+        case .ownSignInForm(let id):
+            let user = try user(key)
+            let browser = try await watchedBrowser(.own(.browser(id)), by: user)
             return .signInForm(try await hubBrowsers().signInForm(browser: browser, for: user))
         case .fillSignIn(let fill):
             let user = try user(key)
-            let browser = try await watchedBrowser(fill.attachmentID, in: fill.conversationID, by: user)
+            let browser = try await watchedBrowser(fill.source, by: user)
             try await hubBrowsers().fillSignIn(fill, browser: browser, for: user)
             return .done
         case .startCall:
@@ -1111,7 +1096,11 @@ import ProductIdentity
         case .browsers:
             let browsers = try hubBrowsers()
             await browsers.refresh()
-            return .browsers(browsers.link(for: try user(key)))
+            return .browsers(browsers.link(for: try user(key)).map { browser in
+                var browser = browser
+                browser.pinnedAt = bots?.pinnedAt(browser.id)
+                return browser
+            })
         case .createBrowser(let draft):
             let browsers = try hubBrowsers(), user = try user(key)
             let made = try await browsers.create(draft, for: user)
@@ -1148,8 +1137,34 @@ import ProductIdentity
             guard case (.noodlet(let noodlet), let bot) = try await hubBots().companionLink(attachmentID, in: conversationID, for: user) else {
                 throw LinkError("That is not a noodlet.")
             }
-            return .noodlet(try await hubNoodlets(for: user).open(noodlet, of: bot, in: conversationID, for: user.id,
-                                                                  packed: !waitsWhilePacking))
+            let bots = try hubBots()
+            let opened = try await hubNoodlets(for: user).open(noodlet, of: bot, for: user, packed: !waitsWhilePacking) {
+                bots.canOpen(conversationID, for: user.id)
+            }
+            push(.noodletsChanged, to: user.id)
+            return .noodlet(opened)
+        case .ownNoodlet(let id):
+            let user = try user(key), noodlets = try hubNoodlets(for: user)
+            if case .card(let conversationID, let attachmentID) = card(for: .own(.noodlet(id)), of: user) {
+                return try await handle(.noodlet(conversationID: conversationID, attachmentID: attachmentID), from: key, waitsWhilePacking: waitsWhilePacking)
+            }
+            let bot = try await noodlets.maker(of: id, for: user)
+            let opened = try await noodlets.open(id, of: bot, for: user) { noodlets.keeps(noodletOf: bot, for: user) }
+            push(.noodletsChanged, to: user.id)
+            return .noodlet(opened)
+        case .noodlets:
+            let user = try user(key)
+            // Devices ask with everything else of theirs; what is not offered is an empty list, not an error.
+            guard noodlets != nil, access.offers(.noodlets, to: user) else { return .noodlets([]) }
+            return .noodlets(try await hubNoodlets(for: user).list(for: user).map { noodlet in
+                var noodlet = noodlet
+                noodlet.pinnedAt = bots?.pinnedAt(noodlet.id)
+                return noodlet
+            })
+        case .noodletClip(let id, let offset):
+            let user = try user(key)
+            let (data, total) = try await hubNoodlets(for: user).clip(of: id, from: offset, for: user)
+            return .chunk(data: data, total: total)
         case .noodletArchive(let grant, let offset):
             let user = try user(key)
             let (data, total) = try await hubNoodlets(for: user).archive(grant, from: offset, for: user.id)
@@ -1233,6 +1248,19 @@ import ProductIdentity
         return (hubSharing, shareOnHub)
     }
 
+    /// Which of these are the user's own noodlets, computers and browsers.
+    private func libraryItems(among ids: [UUID], of user: HubUser) async -> Set<UUID> {
+        var found: Set<UUID> = []
+        for id in ids {
+            if computers?.keeps(id, for: user) == true || browsers?.keeps(id, for: user) == true {
+                found.insert(id)
+            } else if bots?.keeps(conversation: id, for: user) != true, let noodlets, (try? await noodlets.maker(of: id, for: user)) != nil {
+                found.insert(id)
+            }
+        }
+        return found
+    }
+
     /// What runs noodlets on the user's devices, while the Hub and their plan include them.
     private func hubNoodlets(for user: HubUser) throws -> HubNoodlets {
         guard let noodlets else { throw LinkError(bots == nil ? "This Noodle Hub does not keep bots." : "This Noodle Hub does not run noodlets.") }
@@ -1249,16 +1277,19 @@ import ProductIdentity
         } catch { throw LinkError("Could not read this Mac's tools, computers and browsers.") }
     }
 
-    /// The browser a card in the user's conversation shows, by the same rule as opening it live, while they
-    /// watch that card live from a device: only the person watching it signs in to it, and watching something
-    /// else in the conversation does not count.
-    private func watchedBrowser(_ attachmentID: UUID, in conversationID: UUID, by user: HubUser) async throws -> UUID {
+    /// The browser the user watches live as `source`, by the same rule as opening it: only the person watching it signs
+    /// in to it, and watching something else in the same conversation does not count.
+    private func watchedBrowser(_ source: LinkSource, by user: HubUser) async throws -> UUID {
         if access.isPersonal { try readNoodlesTools() }
-        guard case .browser(let browser, _) = try await hubBots().companionLink(attachmentID, in: conversationID, for: user).link,
-              try access.isPersonal || hubBrowsers().keeps(browser, for: user) else {
+        let link: CompanionLink = switch source {
+        case .card(let conversation, let attachment): try await hubBots().companionLink(attachment, in: conversation, for: user).link
+        case .own(.browser(let id)): .browser(id, tab: nil)
+        case .own: throw LinkError("That is not a browser.")
+        }
+        guard case .browser(let browser, _) = link, try access.isPersonal || hubBrowsers().keeps(browser, for: user) else {
             throw LinkError("That browser is not yours or no longer exists.")
         }
-        guard (surfaces[conversationID] ?? []).contains(where: { $0.user == user.id && $0.attachment == attachmentID && !$0.stream.isClosed }) else {
+        guard views.contains(where: { $0.user == user.id && $0.source == source && !$0.stream.isClosed }) else {
             throw LinkError("Open the browser live to sign in.")
         }
         return browser
@@ -1409,7 +1440,7 @@ import ProductIdentity
                           notifiesMentions: bots != nil, groupNotifications: user.flatMap { bots?.groupNotifications(for: $0) },
                           suspendsBots: bots != nil, stopsBots: bots != nil, hostsGroupMembers: !access.isPersonal && bots != nil,
                           showsActivity: bots != nil, browsesComputerFiles: computers != nil,
-                          opensComputerTerminals: computers != nil, opensComputerSurfaces: computers != nil,
+                          opensComputerTerminals: computers != nil, hasLibrary: true,
                           streamsNoodlets: user.map(access.streamsNoodlets) ?? true,
                           offersComputers: user.map { access.offers(.computers, to: $0) } ?? true,
                           offersBrowsers: user.map { access.offers(.browsers, to: $0) } ?? true,

@@ -54,6 +54,32 @@ final class UsageLedgerTests: XCTestCase {
         XCTAssertEqual(filtered.map(\.agentID), [alice])
     }
 
+    /// A finished task counts once, on the day it was first finished, under the model its bot last used on that login;
+    /// days from before tasks were kept say so rather than none, and a task is no spending.
+    func testFinishedTasksCountOnceAndEarlierDaysHaveNone() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ledger = try UsageLedger(url: root.appendingPathComponent("usage.sqlite"))
+        let today = Calendar.current.startOfDay(for: Date()), yesterday = Calendar.current.date(byAdding: .day, value: -1, to: today)!
+        let bot = UUID(), login = UUID(), task = UUID()
+        func sample(at date: Date, model: String, tokens: Int = 0, task: UUID? = nil) -> UsageSample {
+            UsageSample(date: date, agentID: bot, agentName: "Ada", harness: "codex", model: model,
+                        tokens: UsageTokens(input: tokens), costUSD: nil, profile: login, taskID: task)
+        }
+        XCTAssertTrue(try ledger.record(sample(at: yesterday.addingTimeInterval(60), model: "gpt-5", tokens: 10)))
+        XCTAssertEqual(try ledger.days(from: yesterday, to: today).map(\.tasks), [nil])
+        XCTAssertTrue(try ledger.record(sample(at: today.addingTimeInterval(60), model: "gpt-5", tokens: 20)))
+        XCTAssertTrue(try ledger.record(sample(at: today.addingTimeInterval(120), model: "", task: task)))
+        XCTAssertFalse(try ledger.record(sample(at: today.addingTimeInterval(180), model: "", task: task)), "finished again")
+        XCTAssertTrue(try ledger.record(sample(at: today.addingTimeInterval(180), model: "", task: UUID())))
+
+        let days = try ledger.days(from: yesterday, to: today.addingTimeInterval(86_400))
+        XCTAssertEqual(days.map(\.tasks), [nil, 2])
+        XCTAssertEqual(days.map(\.model), ["gpt-5", "gpt-5"])
+        XCTAssertEqual(days.map(\.tokens.total), [10, 20])
+        XCTAssertEqual(try ledger.spending(agent: bot, after: yesterday).map(\.tokens), [10, 20])
+    }
+
     /// A Hub plan's token limit counts input and output, cache writes included, of one person's bots;
     /// cache reads and samples from before owners were kept do not count.
     func testSpendingCountsNewTokensOfOnePersonsBotsAfterAStart() throws {

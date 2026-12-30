@@ -26,16 +26,19 @@ struct CommandPaletteItem: Identifiable {
     var shortcut: ShortcutDefinition?
     var confirmation: Confirmation?
     let icon: AnyView
-    let run: () -> Void
+    var run: () -> Void
+    /// Sends a message typed after its name, for a bot or group that takes one now.
+    var send: ((String) -> Void)?
 
     init(id: String, kind: CommandPaletteKind, title: String, detail: String = "", keywords: [String] = [],
-         icon: AnyView, run: @escaping () -> Void) {
+         icon: AnyView, send: ((String) -> Void)? = nil, run: @escaping () -> Void) {
         self.id = id
         self.kind = kind
         self.title = title
         self.detail = detail
         self.keywords = keywords
         self.icon = icon
+        self.send = send
         self.run = run
     }
 
@@ -89,7 +92,7 @@ private struct CommandPalettePresenter: ViewModifier {
 }
 
 /// A search field over a list of what it finds. The arrow keys move through the list, Return chooses and Escape closes.
-private struct CommandPaletteSheet: View {
+struct CommandPaletteSheet: View {
     let items: [CommandPaletteItem]
     let choose: (CommandPaletteItem) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -99,13 +102,28 @@ private struct CommandPaletteSheet: View {
 
     private var results: [CommandPaletteItem] {
         let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let entries = items.map { CommandPaletteEntry(id: $0.id, kind: $0.kind, title: $0.title, keywords: $0.keywords) }
-        return CommandPalette.results(entries, for: text).compactMap { byID[$0.id] }
+        let entries = items.map { CommandPaletteEntry(id: $0.id, kind: $0.kind, title: $0.title, keywords: $0.keywords,
+                                                        takesMessages: $0.send != nil) }
+        guard let message = CommandPalette.message(in: text, to: entries) else {
+            return CommandPalette.results(entries, for: text).compactMap { byID[$0.id] }
+        }
+        // Choosing one opens it, as without a message, and sends it.
+        return message.recipients.compactMap { byID[$0.id] }.map { item in
+            var row = item
+            row.detail = "Send “\(message.body)”"
+            row.run = { item.run(); item.send?(message.body) }
+            return row
+        }
+    }
+
+    private var current: CommandPaletteItem? {
+        let results = results
+        return results.first { $0.id == selection } ?? results.first
     }
 
     var body: some View {
         let results = results
-        let current = results.first { $0.id == selection } ?? results.first
+        let current = current
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").font(.system(size: 16)).foregroundStyle(.secondary)
@@ -113,9 +131,9 @@ private struct CommandPaletteSheet: View {
                     .textFieldStyle(.plain)
                     .font(.title3)
                     .focused($focused)
-                    .onSubmit { if let current { choose(current) } }
-                    .onKeyPress(.upArrow) { move(-1, in: results, from: current); return .handled }
-                    .onKeyPress(.downArrow) { move(1, in: results, from: current); return .handled }
+                    .onSubmit { if let current = self.current { choose(current) } }
+                    .onKeyPress(.upArrow) { move(-1); return .handled }
+                    .onKeyPress(.downArrow) { move(1); return .handled }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
@@ -172,7 +190,10 @@ private struct CommandPaletteSheet: View {
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 
-    private func move(_ step: Int, in results: [CommandPaletteItem], from current: CommandPaletteItem?) {
+    /// From the selection as it is now, not as last drawn: SwiftUI gives every repeat of a held key to the handler of its
+    /// first press.
+    private func move(_ step: Int) {
+        let results = results, current = current
         guard !results.isEmpty else { return }
         let index = current.flatMap { item in results.firstIndex { $0.id == item.id } } ?? 0
         selection = results[min(max(index + step, 0), results.count - 1)].id

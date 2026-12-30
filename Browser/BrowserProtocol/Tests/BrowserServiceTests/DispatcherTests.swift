@@ -367,6 +367,8 @@ import XCTest
         set.owner = nil
         _ = try await dispatcher.perform(set, caller: Self.hub)
         XCTAssertNil(try library.profile(made.id).hubOwner)
+        let cleared = try await dispatcher.perform(.init(.list), caller: "noodle").browsers
+        XCTAssertEqual(cleared?.first?.hub, true, "Still the Hub's, for nobody")
     }
 
     func testRecordCommandsRespectPauseAndProfileOwnership() async throws {

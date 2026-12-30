@@ -419,13 +419,13 @@ import XCTest
         XCTAssertEqual(f.surfaces.inputs.map(\.input), [.key(.enter)])
 
         // From the list of computers, with no card: as the person, not as a bot. Another person's stays closed.
-        let (own, _) = try await device.firstSurfacePackets(.openComputerSurface(id: made.id))
+        let (own, _) = try await device.firstSurfacePackets(.openOwn(.computer(made.id)))
         defer { own.cancel() }
         own.send(LinkSurface.control(.input(.text("hi"))))
         await waitUntil { f.surfaces.inputs.count == 2 }
         XCTAssertEqual(f.surfaces.inputs.last?.view, "\(made.id) - -")
         let bobs = try await f.hub.computers.create(ComputerDraft(template: "ubuntu", name: "Bob's"), for: f.bob)
-        for request in [LinkRequest.openComputerSurface(id: bobs.id), .openComputerTerminal(LinkComputerTerminal(computerID: bobs.id, columns: 80, rows: 24))] {
+        for request in [LinkRequest.openOwn(.computer(bobs.id)), .openComputerTerminal(LinkComputerTerminal(computerID: bobs.id, columns: 80, rows: 24))] {
             var first: Data?
             if let refused = try? await device.channel(request) {
                 defer { refused.cancel() }

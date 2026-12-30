@@ -119,6 +119,7 @@
         "id" : "00000000-0000-0000-0000-0000000000A0",
         "kind" : "linux",
         "name" : "Box",
+        "pinnedAt" : 1700000086,
         "state" : "running",
         "symbol" : "desktopcomputer"
       },
@@ -310,6 +311,11 @@
       }
     }
   },
+  "event.noodletsChanged" : {
+    "noodletsChanged" : {
+
+    }
+  },
   "event.notificationsChanged" : {
     "notificationsChanged" : {
       "conversationID" : "00000000-0000-0000-0000-000000000060",
@@ -484,6 +490,19 @@
           "archived" : true,
           "id" : "00000000-0000-0000-0000-000000000001"
         }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.arrangePins" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "arrangePins" : {
+        "_0" : [
+          "00000000-0000-0000-0000-000000000012",
+          "00000000-0000-0000-0000-000000000011"
+        ]
       }
     },
     "version" : 1,
@@ -937,6 +956,21 @@
         "_0" : {
           "attachmentID" : "00000000-0000-0000-0000-000000000070",
           "conversationID" : "00000000-0000-0000-0000-000000000011",
+          "submit" : false,
+          "token" : "00000000-0000-0000-0000-0000000000F0"
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.fillSignIn.own" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "fillSignIn" : {
+        "_0" : {
+          "browserID" : "00000000-0000-0000-0000-0000000000B0",
+          "password" : "secret",
           "submit" : false,
           "token" : "00000000-0000-0000-0000-0000000000F0"
         }
@@ -1518,11 +1552,22 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
-  "request.openComputerSurface" : {
+  "request.noodletClip" : {
     "fetchesPictures" : true,
     "request" : {
-      "openComputerSurface" : {
-        "id" : "00000000-0000-0000-0000-0000000000A0"
+      "noodletClip" : {
+        "id" : "00000000-0000-0000-0000-0000000000C0",
+        "offset" : 4
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.noodlets" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "noodlets" : {
+
       }
     },
     "version" : 1,
@@ -1536,6 +1581,48 @@
           "columns" : 120,
           "computerID" : "00000000-0000-0000-0000-0000000000A0",
           "rows" : 30
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.openOwn.browser" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "openOwn" : {
+        "_0" : {
+          "browser" : {
+            "_0" : "00000000-0000-0000-0000-0000000000B0"
+          }
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.openOwn.computer" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "openOwn" : {
+        "_0" : {
+          "computer" : {
+            "_0" : "00000000-0000-0000-0000-0000000000A0"
+          }
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.openOwn.noodlet" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "openOwn" : {
+        "_0" : {
+          "noodlet" : {
+            "_0" : "00000000-0000-0000-0000-0000000000C0"
+          }
         }
       }
     },
@@ -1558,6 +1645,26 @@
     "request" : {
       "organize" : {
         "botID" : "00000000-0000-0000-0000-000000000001"
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.ownNoodlet" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "ownNoodlet" : {
+        "id" : "00000000-0000-0000-0000-0000000000C0"
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.ownSignInForm" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "ownSignInForm" : {
+        "browserID" : "00000000-0000-0000-0000-0000000000B0"
       }
     },
     "version" : 1,
@@ -1622,6 +1729,20 @@
         "_0" : {
           "connection" : {
             "_0" : "00000000-0000-0000-0000-000000000090"
+          }
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.picture.noodlet" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "picture" : {
+        "_0" : {
+          "noodlet" : {
+            "_0" : "00000000-0000-0000-0000-0000000000C0"
           }
         }
       }
@@ -2632,6 +2753,7 @@
         "id" : "00000000-0000-0000-0000-0000000000B0",
         "name" : "Work",
         "paused" : true,
+        "pinnedAt" : 1700000087,
         "symbol" : "briefcase"
       }
     }
@@ -2651,6 +2773,7 @@
           "id" : "00000000-0000-0000-0000-0000000000B0",
           "name" : "Work",
           "paused" : true,
+          "pinnedAt" : 1700000087,
           "symbol" : "briefcase"
         },
         {
@@ -2692,6 +2815,7 @@
         "id" : "00000000-0000-0000-0000-0000000000A0",
         "kind" : "linux",
         "name" : "Box",
+        "pinnedAt" : 1700000086,
         "state" : "running",
         "symbol" : "desktopcomputer"
       }
@@ -2728,6 +2852,7 @@
           "id" : "00000000-0000-0000-0000-0000000000A0",
           "kind" : "linux",
           "name" : "Box",
+          "pinnedAt" : 1700000086,
           "state" : "running",
           "symbol" : "desktopcomputer"
         },
@@ -3425,6 +3550,25 @@
       "_0" : "e30="
     }
   },
+  "response.noodlets" : {
+    "noodlets" : {
+      "_0" : [
+        {
+          "botID" : "00000000-0000-0000-0000-000000000001",
+          "clipRevision" : "20-2",
+          "id" : "00000000-0000-0000-0000-0000000000C0",
+          "manifest" : "e30=",
+          "openedAt" : 1700000000,
+          "pictureRevision" : "10-1",
+          "pinnedAt" : 1700000088
+        },
+        {
+          "id" : "00000000-0000-0000-0000-0000000000C1",
+          "manifest" : "e30="
+        }
+      ]
+    }
+  },
   "response.people" : {
     "people" : {
       "_0" : [
@@ -3568,6 +3712,7 @@
             ]
           }
         ],
+        "hasLibrary" : true,
         "hostsGroupMembers" : true,
         "hubName" : "Home Hub",
         "imageModel" : "flux",
@@ -3578,7 +3723,6 @@
         "offersBrowsers" : false,
         "offersComputers" : false,
         "offersNoodlets" : false,
-        "opensComputerSurfaces" : true,
         "opensComputerTerminals" : true,
         "planName" : "Family",
         "protocolVersion" : 1,
@@ -3606,6 +3750,7 @@
         "harnesses" : [
 
         ],
+        "hasLibrary" : false,
         "hostsGroupMembers" : false,
         "hubName" : "Hub",
         "isAdmin" : false,
@@ -3615,7 +3760,6 @@
         "offersBrowsers" : true,
         "offersComputers" : true,
         "offersNoodlets" : true,
-        "opensComputerSurfaces" : false,
         "opensComputerTerminals" : false,
         "planName" : "",
         "protocolVersion" : 1,

@@ -65,6 +65,9 @@ private struct SidebarEmptyState: View {
     }
 }
 
+/// What the sidebar's list has selected.
+enum SidebarSelection: Hashable { case conversation(UUID), library(LibrarySection), pin(CustomSpace.Member) }
+
 private struct SidebarList: View {
     @Environment(NoodleStore.self) private var store
     private func showTool(_ connection: ToolConnection) {
@@ -78,8 +81,11 @@ private struct SidebarList: View {
     @AppStorage(ConversationListStyle.key) private var style = ConversationListStyle.standard.rawValue
     @AppStorage(TaskListFilter.key) private var taskFilter = TaskListFilter.standard
     @AppStorage(SidebarTools.key) private var showsTools = false
+    @AppStorage(SidebarLibrary.key) private var showsLibrary = false
     @Binding var kickRequest: AgentKickRequest?
     @Binding var newSessionAgent: AgentRecord?
+    /// The pinned noodlet, computer or browser the arrow keys reached, which Return opens; a click opens it at once.
+    @State private var reachedPin: CustomSpace.Member?
     let searchIsFocused: Bool
     let focusComposer: () -> Void
     let focusRequest: UUID?
@@ -97,38 +103,70 @@ private struct SidebarList: View {
                     VStack(alignment: .leading, spacing: 0) {
                         approvals(inList: false)
                         SidebarTasks(store: store, filter: taskFilter, inList: false)
-                        grid("Pinned", sections.pinned)
-                        grid("Unread", sections.unread)
-                        grid("Bots", sections.bots)
-                        grid("Groups", sections.groups)
+                        pinned(sections.pinned, icons: true)
+                        section("Unread", sections.unread, icons: true)
+                        section("Bots", sections.bots, icons: true)
+                        section("Groups", sections.groups, icons: true)
+                        if showsLibrary { SidebarLibrary(inList: false) }
                         if showsTools { SidebarTools(controller: store.connectionsController, inList: false, open: showTool) }
                     }
                     .padding(.horizontal, 10)
                     .padding(.bottom, 10)
                 }
             } else {
-                List(selection: Binding(get: { store.selectedConversationID }, set: select)) {
+                List(selection: Binding(get: { selection }, set: select)) {
                     approvals(inList: true)
                     SidebarTasks(store: store, filter: taskFilter, inList: true)
-                    section("Pinned", sections.pinned)
-                    section("Unread", sections.unread)
-                    section("Bots", sections.bots)
-                    section("Groups", sections.groups)
+                    pinned(sections.pinned, icons: false)
+                    section("Unread", sections.unread, icons: false)
+                    section("Bots", sections.bots, icons: false)
+                    section("Groups", sections.groups, icons: false)
+                    if showsLibrary { SidebarLibrary(inList: true) }
                     if showsTools { SidebarTools(controller: store.connectionsController, inList: true, open: showTool) }
                 }
                 .listStyle(.sidebar)
+                .onKeyPress(.return) {
+                    guard let reachedPin else { return .ignored }
+                    openPin(reachedPin)
+                    return .handled
+                }
             }
         }
         .modifier(ConversationListKeyboardNavigation(
             hasSelection: store.selectedConversationID != nil,
-            selection: store.selectedConversationID,
+            selection: selection,
             searchIsFocused: searchIsFocused,
             focusComposer: focusComposer,
             focusRequest: focusRequest
         ))
         .onChange(of: store.selectedConversationID) { _, conversationID in
             store.markConversationRead(conversationID)
+            reachedPin = nil
         }
+        .modifier(LibraryUpdater(shown: showsLibrary, pinned: store.pinsMayHoldNoodlets))
+    }
+
+    private var selection: SidebarSelection? {
+        reachedPin.map(SidebarSelection.pin) ?? store.libraryShown.map(SidebarSelection.library) ?? store.selectedConversationID.map(SidebarSelection.conversation)
+    }
+
+    private func select(_ row: SidebarSelection?) {
+        reachedPin = nil
+        switch row {
+        case .pin(let pin):
+            reachedPin = pin
+            guard NSApp.currentEventIsClick else { return }
+            openPin(pin)
+            // Let go of again, so the conversation shown keeps the highlight and the next click opens it too.
+            DispatchQueue.main.async { reachedPin = nil }
+        case .library(let section): store.showLibrary(section)
+        case .conversation(let id): select(id)
+        case nil: select(UUID?.none)
+        }
+    }
+
+    private func openPin(_ pin: CustomSpace.Member) {
+        if case .library(let item) = store.pinned.first(where: { $0.id == pin })?.content { store.openListing(item) }
     }
 
     private func approvals(inList: Bool) -> some View {
@@ -148,6 +186,9 @@ private struct SidebarList: View {
     private func searchResults(_ search: NoodleStore.SidebarSearch) -> some View {
         SidebarSearchResults(
             sections: [("Bots", search.bots), ("Groups", search.groups)],
+            others: search.library.map { section in
+                (section.title, section.items.map { ("\($0.hub ?? ""):\($0.id)", AnyView(LibrarySearchRow(item: $0))) })
+            },
             mentions: search.mentions, hiddenMentions: search.hiddenMentions, term: ConversationSearch(store.searchText),
             selection: store.selectedConversationID, select: select,
             pickMessage: { match in
@@ -162,16 +203,41 @@ private struct SidebarList: View {
             menu: { menu(for: $0) })
     }
 
-    @ViewBuilder
-    private func section(_ title: String, _ conversations: [BotConversation]) -> some View {
-        if !conversations.isEmpty {
-            Section(title) {
-                ForEach(conversations) { conversation in
-                    conversationRow(conversation)
-                        .tag(conversation.id)
-                        .contextMenu { menu(for: conversation) }
+    private func pinned(_ pinned: [NoodleStore.Pinned], icons: Bool) -> some View {
+        SidebarPins(items: pinned, icons: icons, arrange: store.arrangePins) { pin in
+            switch pin.content {
+            case .conversation(let conversation): conversationItem(conversation, icons: icons)
+            case .library(let item):
+                if icons {
+                    LibraryPin(item: item, isTile: true)
+                        .onTapGesture { store.openListing(item) }
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { store.openListing(item) }
+                        .contextMenu { LibraryMenu(item: item) }
+                } else {
+                    LibraryPin(item: item).tag(SidebarSelection.pin(item.pin)).contextMenu { LibraryMenu(item: item) }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func section(_ title: String, _ conversations: [BotConversation], icons: Bool) -> some View {
+        if !conversations.isEmpty {
+            SidebarSection(title: title, icons: icons) {
+                ForEach(conversations) { conversationItem($0, icons: icons) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func conversationItem(_ conversation: BotConversation, icons: Bool) -> some View {
+        if icons {
+            conversationIcon(conversation)
+        } else {
+            conversationRow(conversation)
+                .tag(SidebarSelection.conversation(conversation.id))
+                .contextMenu { menu(for: conversation) }
         }
     }
 
@@ -184,27 +250,17 @@ private struct SidebarList: View {
             .sidebarItemInsets()
     }
 
-    /// A section as a grid of pictures under its title, set like a list's section header.
-    @ViewBuilder
-    private func grid(_ title: String, _ conversations: [BotConversation]) -> some View {
-        if !conversations.isEmpty {
-            SidebarGridHeading(title: title)
-            ConversationIconGrid {
-                ForEach(conversations) { conversation in
-                    ConversationIcon(conversationID: conversation.id, isGroup: conversation.kind == .group,
-                        isSelected: store.selectedConversationID == conversation.id,
-                        content: ConversationRowContent(conversation, store: store, detail: ConversationRowDetail(rawValue: rowDetail) ?? .standard))
-                        .equatable()
-                        // Like a row clicked: selected, and its input focused.
-                        .onTapGesture {
-                            store.selectedConversationID = conversation.id
-                            DispatchQueue.main.async(execute: focusComposer)
-                        }
-                        .contextMenu { menu(for: conversation) }
-                }
+    private func conversationIcon(_ conversation: BotConversation) -> some View {
+        ConversationIcon(conversationID: conversation.id, isGroup: conversation.kind == .group,
+            isSelected: store.selectedConversationID == conversation.id,
+            content: ConversationRowContent(conversation, store: store, detail: ConversationRowDetail(rawValue: rowDetail) ?? .standard))
+            .equatable()
+            // Like a row clicked: selected, and its input focused.
+            .onTapGesture {
+                store.selectedConversationID = conversation.id
+                DispatchQueue.main.async(execute: focusComposer)
             }
-            .padding(.vertical, 4)
-        }
+            .contextMenu { menu(for: conversation) }
     }
 
     @ViewBuilder

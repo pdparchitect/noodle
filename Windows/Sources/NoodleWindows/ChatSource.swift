@@ -203,7 +203,7 @@ extension ListedTask {
         self.init(row: ChatRow(id: "task/\(task.id)", title: MarkdownPlainText.convert(task.title), lastActivity: task.updatedAt,
                                picture: Picture(bot), isUnread: false, isWorking: false, isPinned: false, isArchived: false,
                                isOwned: true, tip: bot.draft.name,
-                               work: CustomSpace.Member(hub: hub, conversation: task.conversationID)),
+                               work: CustomSpace.Member(hub: hub, id: task.conversationID)),
                   task: task)
     }
 }

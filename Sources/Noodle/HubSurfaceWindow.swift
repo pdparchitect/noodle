@@ -10,15 +10,49 @@ import Observation
 import ProductIdentity
 import SwiftUI
 
-/// A card in a Hub bot's conversation, opened live.
+/// A card in a Hub bot's conversation, or something of the person's own on a Hub, opened live.
 struct HubSurfaceTarget: Hashable {
-    let conversationID: UUID
-    let attachmentID: UUID
+    enum Place: Hashable {
+        case card(conversationID: UUID, attachmentID: UUID)
+        /// By the key of the Hub that keeps it.
+        case own(LinkItem, hub: String)
+    }
+    let place: Place
     let title: String
     /// A noodlet, which may run on this Mac instead.
     var noodlet = false
     /// A browser tab, whose page can be signed in to.
     var browser = false
+
+    init(conversationID: UUID, attachmentID: UUID, title: String, noodlet: Bool = false, browser: Bool = false) {
+        place = .card(conversationID: conversationID, attachmentID: attachmentID)
+        self.title = title
+        self.noodlet = noodlet
+        self.browser = browser
+    }
+
+    init(_ item: LinkItem, hub: String, title: String) {
+        place = .own(item, hub: hub)
+        self.title = title
+        if case .noodlet = item { noodlet = true }
+        if case .browser = item { browser = true }
+    }
+
+    /// The conversation its card is in, which its annotations go to.
+    var conversationID: UUID? { if case .card(let id, _) = place { id } else { nil } }
+}
+
+extension NoodleStore {
+    /// The Hub that keeps `target`, and how that Hub knows it.
+    func hub(of target: HubSurfaceTarget) throws -> (mirror: HubMirror, source: LinkSource) {
+        switch target.place {
+        case .card(let conversation, let attachment):
+            if let mirror = hubMirror(forConversation: conversation) { return (mirror, try mirror.source(of: attachment, in: conversation)) }
+        case .own(let item, let hub):
+            if let mirror = mirror(withSpaceKey: hub) { return (mirror, .own(item)) }
+        }
+        throw LinkError("Join that Noodle Hub again to open this.")
+    }
 }
 
 /// Live views open floating, in the same dark frame as previews, one panel per link. Escape
@@ -111,8 +145,7 @@ struct HubSurfaceTarget: Hashable {
             panel.contentView = AnnotationPreviewFrame(content: content, filename: target.title, kindLabel: "Noodlet",
                 closeHint: "Close Noodlet (⌘W)", closeLabel: "Close Noodlet", accessory: HubNoodletSwitch(run: run))
         } else {
-            let signIn = target.browser
-                ? HubBrowserSignIn(target: target, mirror: store.hubMirror(forConversation: target.conversationID)) : nil
+            let signIn = target.browser ? (try? store.hub(of: target)).map { HubBrowserSignIn(source: $0.source, pairing: $0.mirror.pairing) } : nil
             let content = NSHostingView(rootView: HubSurfaceWindow(target: target, signIn: signIn).environment(store)
                 .preferredColorScheme(.dark))
             content.sizingOptions = []
@@ -130,7 +163,8 @@ struct HubSurfaceTarget: Hashable {
         center(panel)
         panels[target] = panel
         self.annotations[target] = annotations
-        annotations.attach(to: panel)
+        // Annotated into the conversation its card is in.
+        if target.conversationID != nil { annotations.attach(to: panel) }
         panel.makeKeyAndOrderFront(nil)
     }
 
@@ -153,7 +187,8 @@ struct HubSurfaceTarget: Hashable {
     }
 
     private func configure(_ annotations: ConversationAnnotationController, for target: HubSurfaceTarget, kind: String, store: NoodleStore) {
-        annotations.configure(conversationID: target.conversationID, title: target.title,
+        guard let conversation = target.conversationID else { return }
+        annotations.configure(conversationID: conversation, title: target.title,
             kind: kind, save: { [weak store] note, content, source, raw in
                 try store?.saveConversationAnnotation(note, content: content, source: source, sourceData: raw)
             })
@@ -237,10 +272,8 @@ struct HubSurfaceWindow: View {
     init(target: HubSurfaceTarget, signIn: HubBrowserSignIn? = nil) {
         self.signIn = signIn
         open = { store in
-            guard let mirror = store.hubMirror(forConversation: target.conversationID) else {
-                throw LinkError("Join that Noodle Hub again to open this.")
-            }
-            return HubLiveStream(try await mirror.openSurface(attachment: target.attachmentID, in: target.conversationID))
+            let hub = try store.hub(of: target)
+            return HubLiveStream(try await hub.mirror.pairing.open(hub.source))
         }
     }
 
@@ -311,11 +344,10 @@ struct HubSurfaceWindow: View {
         self.places = places
     }
 
-    func ready(from mirror: HubMirror?) async {
-        guard let mirror else { return failure = "Join that Noodle Hub again to open this." }
+    func ready(in store: NoodleStore) async {
         do {
-            try await use(mirror.openNoodlet(attachment: target.attachmentID, in: target.conversationID),
-                          hubRuns: mirror.pairing.status?.streamsNoodlets ?? true)
+            let hub = try store.hub(of: target)
+            try await use(hub.mirror.pairing.openNoodlet(hub.source), hubRuns: hub.mirror.pairing.status?.streamsNoodlets ?? true)
         } catch let error as LinkError where error.message == LinkProtocol.unknownRequest {
             place = .hub
         } catch {
@@ -381,7 +413,7 @@ struct HubNoodletView: View {
         case .hub?: HubSurfaceWindow(target: run.target)
         case .device?:
             if let readied = run.readied {
-                HubNoodletPage(mirror: store.hubMirror(forConversation: run.target.conversationID),
+                HubNoodletPage(mirror: (try? store.hub(of: run.target))?.mirror,
                                session: readied.session, noodlet: readied.noodlet).id(readied.noodlet.grant)
             }
         case nil:
@@ -390,7 +422,7 @@ struct HubNoodletView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(.black)
-            .task { await run.ready(from: store.hubMirror(forConversation: run.target.conversationID)) }
+            .task { await run.ready(in: store) }
         }
     }
 }

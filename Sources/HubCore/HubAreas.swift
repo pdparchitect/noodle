@@ -42,9 +42,8 @@ public struct HubIdleNotice: Equatable, Sendable {
     func assign(_ ids: Set<UUID>, to bot: UUID, for user: HubUser) throws
     /// Whether the computer is one of the user's.
     func keeps(_ computer: UUID, for user: HubUser) -> Bool
-    func liveView(computer: UUID, terminal: UUID?, bot: UUID, for user: HubUser) async throws -> any HubLiveView
-    /// One of the user's computers live, for the user themselves rather than a bot.
-    func liveView(computer: UUID, for user: HubUser) async throws -> any HubLiveView
+    /// One of the user's computers live: the terminal a bot shared, or for the user themselves without a bot.
+    func liveView(computer: UUID, terminal: UUID?, bot: UUID?, for user: HubUser) async throws -> any HubLiveView
     func files(_ folder: LinkComputerFiles, for user: HubUser) async throws -> LinkComputerFolder
     func change(_ change: LinkComputerFileChange, for user: HubUser) async throws
     func download(_ fetch: LinkComputerFileFetch, for user: HubUser) async throws -> (data: Data, total: Int)
@@ -72,7 +71,8 @@ public struct HubIdleNotice: Equatable, Sendable {
     func assign(_ ids: Set<UUID>, to bot: UUID, for user: HubUser) throws
     /// Whether the browser is one of the user's.
     func keeps(_ browser: UUID, for user: HubUser) -> Bool
-    func liveView(browser: UUID, tab: UUID, for user: HubUser) async throws -> any HubLiveView
+    /// One of the user's browsers live, on `tab` or else the tab it was left on.
+    func liveView(browser: UUID, tab: UUID?, for user: HubUser) async throws -> any HubLiveView
     func signInForm(browser: UUID, for user: HubUser) async throws -> LinkSignInForm
     func fillSignIn(_ fill: LinkSignInFill, browser: UUID, for user: HubUser) async throws
     func idleNotices() async -> [HubIdleNotice]
@@ -88,6 +88,8 @@ public struct HubIdleNotice: Equatable, Sendable {
     /// The bots that may use the applet tool; none stops handing it out.
     func start(agents: [AgentRecord])
     func hasPreview(_ url: URL) async -> Bool
+    /// The noodlets it lists for the host's own person, each with the bot that made it.
+    func listedNoodlets() async throws -> [AppletItem]
     func companion(_ request: AppletRequest) async throws -> AppletResponse
     func liveView(_ request: AppletRequest) async throws -> any HubLiveView
 }

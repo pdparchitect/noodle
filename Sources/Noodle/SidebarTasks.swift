@@ -405,6 +405,8 @@ struct SidebarSearchResults<Row: View, RowMenu: View>: View {
     private enum Pick: Hashable { case conversation(UUID), mention(UUID) }
 
     let sections: [(title: String, conversations: [BotConversation])]
+    /// What else was found, each kind under its title; a click opens it and leaves the selection as it is.
+    var others: [(title: String, rows: [(id: String, view: AnyView)])] = []
     let mentions: [LinkMessageMatch]
     let hiddenMentions: Int
     let term: ConversationSearch?
@@ -448,6 +450,13 @@ struct SidebarSearchResults<Row: View, RowMenu: View>: View {
                                 .tag(Pick.conversation(conversation.id))
                                 .contextMenu { menu(conversation) }
                         }
+                    }
+                }
+            }
+            ForEach(others, id: \.title) { section in
+                Section(section.title) {
+                    ForEach(section.rows, id: \.id) { row in
+                        row.view.selectionDisabled().listRowInsets(EdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 10))
                     }
                 }
             }

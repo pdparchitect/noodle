@@ -144,28 +144,32 @@ final class KeyboardShortcutsTests: XCTestCase {
 
     /// Two quick taps of one modifier on its own, with no key or mouse button pressed in between, and nothing else.
     func testADoubleTapIsTwoQuickTapsOfOneModifierAlone() {
-        /// Each change of the held modifiers and when; `input` is when keys and buttons were pressed. Heard at once, or
-        /// all `late`, once the app is no longer busy.
-        func taps(_ steps: [(KeyBinding.Modifiers, TimeInterval)], input: [TimeInterval] = [], late: Bool = false) -> [KeyBinding.Modifiers] {
-            var detector = ModifierDoubleTap()
+        /// Each change of the held modifiers and when; `input` is when keys and buttons were pressed. They are told of
+        /// in order, or only counted, as when the system took them.
+        func taps(_ steps: [(KeyBinding.Modifiers, TimeInterval)], input: [TimeInterval] = [], counted: Bool = false) -> [KeyBinding.Modifiers] {
+            var detector = ModifierDoubleTap(), waiting = input
             return steps.compactMap { held, time in
-                detector.update(held: held, lastInput: input.last { late || $0 <= time } ?? -.infinity, at: time)
+                while let next = waiting.first, next <= time {
+                    waiting.removeFirst()
+                    if !counted { detector.input() }
+                }
+                return detector.update(held: held, inputCount: counted ? input.count - waiting.count : 0, at: time)
             }
         }
         let command: [(KeyBinding.Modifiers, TimeInterval)] = [(.command, 0), ([], 0.1), (.command, 0.2), ([], 0.3)]
-        for late in [false, true] {
-            XCTAssertEqual(taps(command, late: late), [.command])
-            XCTAssertEqual(taps(command, input: [-0.1], late: late), [.command], "Typed just before")
-            XCTAssertEqual(taps([(.option, 0), ([], 0.1), (.option, 0.2), ([], 0.3)], late: late), [.option])
-            // ⌘C then ⌘V, or two ⌘-clicks, also when the app was busy and hears of it all afterwards.
-            XCTAssertEqual(taps(command, input: [0.05, 0.25], late: late), [])
+        XCTAssertEqual(taps(command), [.command])
+        XCTAssertEqual(taps([(.option, 0), ([], 0.1), (.option, 0.2), ([], 0.3)]), [.option])
+        for counted in [false, true] {
+            XCTAssertEqual(taps(command, input: [-0.1], counted: counted), [.command], "Typed just before")
+            // ⌘C then ⌘V, or two ⌘-clicks.
+            XCTAssertEqual(taps(command, input: [0.05, 0.25], counted: counted), [])
             // One shortcut beside a tap, and a key between the taps.
-            XCTAssertEqual(taps(command, input: [0.05], late: late), [])
-            XCTAssertEqual(taps(command, input: [0.25], late: late), [])
-            XCTAssertEqual(taps(command, input: [0.15], late: late), [])
+            XCTAssertEqual(taps(command, input: [0.05], counted: counted), [])
+            XCTAssertEqual(taps(command, input: [0.25], counted: counted), [])
+            XCTAssertEqual(taps(command, input: [0.15], counted: counted), [])
+            // A shortcut, then a double tap.
+            XCTAssertEqual(taps(command + [(.command, 0.4), ([], 0.5)], input: [0.05], counted: counted), [.command])
         }
-        // A shortcut, then a double tap.
-        XCTAssertEqual(taps([(.command, 0), ([], 0.1), (.command, 0.2), ([], 0.3), (.command, 0.4), ([], 0.5)], input: [0.05]), [.command])
         // Too slow, or held too long.
         XCTAssertEqual(taps([(.command, 0), ([], 0.1), (.command, 1.0), ([], 1.1)]), [])
         XCTAssertEqual(taps([(.command, 0), ([], 0.8), (.command, 0.9), ([], 1.0)]), [])

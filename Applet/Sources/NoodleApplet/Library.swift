@@ -124,6 +124,7 @@ struct HubPerson: Hashable, Identifiable, Decodable {
   var listed: [NoodletPackage] { entries.map(\.package) }
   @Published var error: String?
   @Published var recent: [String]
+  private(set) var openedAt: [String: Date]
   @Published var pinned: [String]
   /// Kept in the library but listed only under Hidden, and Running while up: never in All, Recent, Pinned or the menu bar.
   @Published var hidden: [String]
@@ -154,7 +155,7 @@ struct HubPerson: Hashable, Identifiable, Decodable {
   private var walked = Date()
   /// Reads the noodlets in places and those already known. Replaced in tests.
   var walk: @Sendable (_ places: [URL], _ known: [URL], _ thumbnails: URL) -> Discovery = AppletLibrary.discover
-  /// Noodlets bots used only without a window: known, so their data is kept, but not listed.
+  /// Noodlets bots used only without a window: known, so their data is kept, but listed only once their bot presents them.
   private var unlisted: Set<String>
   /// Those still on this Mac, by key, as `readUnlisted` last found them, for Settings to name what they keep.
   @Published private(set) var unlistedEntries: [String: LibraryEntry] = [:]
@@ -177,10 +178,13 @@ struct HubPerson: Hashable, Identifiable, Decodable {
       .appendingPathComponent("NoodleApplet")
     documents = self.root.appendingPathComponent("Noodlets")
     recent = defaults.stringArray(forKey: "recent") ?? []
+    openedAt = defaults.dictionary(forKey: "openedAt") as? [String: Date] ?? [:]
     pinned = defaults.stringArray(forKey: "pinned") ?? []
     hidden = defaults.stringArray(forKey: "hidden") ?? []
     hub = defaults.stringArray(forKey: "hub") ?? []
     unlisted = Set(defaults.stringArray(forKey: "unlisted") ?? [])
+    // Those opened before dates were kept come after the rest, in their order.
+    for (index, key) in recent.enumerated() where openedAt[key] == nil { openedAt[key] = Date(timeIntervalSince1970: -Double(index)) }
     do {
       try FileManager.default.createDirectory(
         at: documents, withIntermediateDirectories: true)
@@ -290,10 +294,9 @@ struct HubPerson: Hashable, Identifiable, Decodable {
     let thumbnails = root.appendingPathComponent("Thumbnails", isDirectory: true)
     apply(await Task.detached { walk(places, known, thumbnails) }.value.entries)
   }
-  /// The known noodlets the library lists: those not used only without a window.
-  private func listedKnown() -> [URL] {
-    (links?.packages() ?? []).filter { !unlisted.contains(NoodletPackage.digest(Data($0.path.utf8))) }
-  }
+  /// The known noodlets the library lists: those a person opened or a bot presented.
+  private func listedKnown() -> [URL] { (links?.packages() ?? []).filter { lists(NoodletPackage.digest(Data($0.path.utf8))) } }
+  private func lists(_ key: String) -> Bool { !unlisted.contains(key) || isPresented(key) }
   /// Something changed under a folder the library reads, so the next tick reads again.
   func foldersChanged() { changed = true }
   /// What the watch timer runs: a read only once something changed, and now and then anyway, as
@@ -316,7 +319,7 @@ struct HubPerson: Hashable, Identifiable, Decodable {
   func removeOrphanedData(keeping inUse: () -> Set<String>) async {
     guard let links else { return }
     let places = forget(), known = links.packages(), walk = walk, root = root
-    let listed = known.filter { !unlisted.contains(NoodletPackage.digest(Data($0.path.utf8))) }
+    let listed = listedKnown()
     let thumbnails = root.appendingPathComponent("Thumbnails", isDirectory: true)
     let found = await Task.detached { walk(places, listed, thumbnails) }.value
     apply(found.entries)
@@ -340,8 +343,8 @@ struct HubPerson: Hashable, Identifiable, Decodable {
   }
   /// Reads the noodlets the library knows but does not list.
   func readUnlisted() async {
-    let unlisted = unlisted, thumbnails = root.appendingPathComponent("Thumbnails", isDirectory: true)
-    let known = (links?.packages() ?? []).filter { unlisted.contains(NoodletPackage.digest(Data($0.path.utf8))) }
+    let thumbnails = root.appendingPathComponent("Thumbnails", isDirectory: true)
+    let known = (links?.packages() ?? []).filter { !lists(NoodletPackage.digest(Data($0.path.utf8))) }
     let found = await Task.detached {
       known.compactMap { try? NoodletPackage(url: $0) }.map { LibraryEntry(package: $0, thumbnails: thumbnails) }
     }.value
@@ -361,6 +364,8 @@ struct HubPerson: Hashable, Identifiable, Decodable {
       pinned.removeAll { deleted.contains($0) }
       hidden.removeAll { deleted.contains($0) }
       hub.removeAll { deleted.contains($0) }
+      openedAt = openedAt.filter { !deleted.contains($0.key) }
+      defaults.set(openedAt, forKey: "openedAt")
       defaults.set(recent, forKey: "recent")
       defaults.set(pinned, forKey: "pinned")
       defaults.set(hidden, forKey: "hidden")
@@ -436,19 +441,21 @@ struct HubPerson: Hashable, Identifiable, Decodable {
     }
     return package
   }
-  /// Lists a noodlet opened with a window, and puts it first among the recent ones.
-  func remember(_ package: NoodletPackage) {
+  /// Lists a noodlet a person opened, and puts it first among the recent ones.
+  func remember(_ package: NoodletPackage, at date: Date = Date()) {
     _ = try? linkID(for: package)
     if unlisted.remove(package.key) != nil { defaults.set(unlisted.sorted(), forKey: "unlisted") }
     recent.removeAll { $0 == package.key }
     recent.insert(package.key, at: 0)
     recent = Array(recent.prefix(30))
     defaults.set(recent, forKey: "recent")
+    openedAt[package.key] = date
+    defaults.set(openedAt, forKey: "openedAt")
     let entry = LibraryEntry(package: package, thumbnails: root.appendingPathComponent("Thumbnails", isDirectory: true))
     apply(Dictionary(entries.map { ($0.id, $0) } + [(entry.id, entry)], uniquingKeysWith: { $1 }))
   }
   /// Notes a noodlet a bot builds, validates or opens, so Applet keeps its data. It is listed only
-  /// once it opens with a window.
+  /// once a person opens it or its bot presents it.
   func know(_ package: NoodletPackage) throws {
     _ = try linkID(for: package)
     guard !entries.contains(where: { $0.id == package.key }), unlisted.insert(package.key).inserted else { return }
@@ -476,6 +483,8 @@ struct HubPerson: Hashable, Identifiable, Decodable {
     }
     for list in [\AppletLibrary.recent, \.pinned, \.hidden, \.hub] { self[keyPath: list].removeAll { $0 == package.key } }
     for (name, list) in [("recent", recent), ("pinned", pinned), ("hidden", hidden), ("hub", hub)] { defaults.set(list, forKey: name) }
+    openedAt[package.key] = nil
+    defaults.set(openedAt, forKey: "openedAt")
     if unlisted.remove(package.key) != nil { defaults.set(unlisted.sorted(), forKey: "unlisted") }
     apply(Dictionary(entries.filter { $0.id != package.key }.map { ($0.id, $0) }, uniquingKeysWith: { $1 }))
     await forgetData(of: package, secrets: secrets)
@@ -543,16 +552,6 @@ struct HubPerson: Hashable, Identifiable, Decodable {
       recent.filter { !pinned.contains($0) && !hidden.contains($0) && !hub.contains($0) }
         .compactMap { key in entries.first { $0.id == key } }.prefix(8))
   }
-  private static let categorySymbols = [
-    "games": "gamecontroller", "productivity": "checklist", "utilities": "wrench.and.screwdriver",
-    "developer": "chevron.left.forwardslash.chevron.right", "data": "chart.bar",
-    "creativity": "paintbrush", "media": "play.rectangle", "writing": "text.alignleft",
-    "learning": "graduationcap", "lifestyle": "heart",
-  ]
-  static func symbol(forCategory category: String) -> String {
-    categorySymbols[category] ?? "square.grid.2x2"
-  }
-
   struct Category: Identifiable {
     let id: String
     let entries: [LibraryEntry]

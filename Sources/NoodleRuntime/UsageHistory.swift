@@ -33,7 +33,7 @@ public final class UsageHistory {
     }
 
     public func record(_ sample: UsageSample) {
-        guard (try? connection(&ledger).record(sample)) != nil else { return }
+        guard (try? connection(&ledger).record(sample)) == true else { return }
         revision += 1
     }
 

@@ -71,6 +71,41 @@ import NoodleCore
         }
     }
 
+    /// Dragging a pinned picture onto another's place puts it there, once, when it is let go; a click still selects.
+    func testDraggingAPictureHandsOverTheNewOrder() throws {
+        struct Item: Identifiable { let id = UUID() }
+        let items = [Item(), Item(), Item()], ids = items.map(\.id)
+        var orders: [[UUID]] = [], clicked: [UUID] = []
+        // A window that isn't key keeps the click for itself.
+        final class KeyWindow: NSWindow { override var isKeyWindow: Bool { true }; override var canBecomeKey: Bool { true } }
+        final class FirstMouse<Content: View>: NSHostingView<Content> { override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true } }
+        let window = KeyWindow(contentRect: NSRect(x: -9000, y: -9000, width: 312, height: 90), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = FirstMouse(rootView: ArrangeableIconGrid(items: items, arrange: { orders.append($0) }) { item in
+            Color.gray.frame(height: 90).contentShape(Rectangle()).onTapGesture { clicked.append(item.id) }
+        }.frame(width: 312, height: 90))
+        window.alphaValue = 0
+        window.orderFrontRegardless()
+        window.contentView?.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        defer { window.close() }
+        func send(_ type: NSEvent.EventType, _ x: CGFloat) throws {
+            window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: 45), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                clickCount: 1, pressure: 1)))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+        }
+        try send(.leftMouseDown, 50)
+        try send(.leftMouseUp, 50)
+        XCTAssertEqual(clicked, [ids[0]])
+        try send(.leftMouseDown, 50)
+        for x in stride(from: CGFloat(60), through: 260, by: 10) { try send(.leftMouseDragged, x) }
+        XCTAssertEqual(orders, [], "Kept only once let go")
+        try send(.leftMouseUp, 260)
+        XCTAssertEqual(orders, [[ids[1], ids[2], ids[0]]])
+        XCTAssertEqual(clicked, [ids[0]], "Dragging selects nothing")
+    }
+
     /// A bot waiting on the person, such as for sign-in, stays in its section, as in the list; its picture says why.
     func testABotWaitingOnThePersonStaysInItsSection() async throws {
         let f = try fixture()

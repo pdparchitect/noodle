@@ -163,7 +163,7 @@ public struct UsageView: View {
     public static let windowID = "usage"
     /// Wide enough for every control in its toolbar, the Period and Measure segments included, so none hides in the
     /// toolbar's overflow menu; each app's Usage window opens at this size.
-    public static let defaultSize = CGSize(width: 1100, height: 680)
+    public static let defaultSize = CGSize(width: 1180, height: 680)
 
     let history: UsageHistory
     let agents: [AgentRecord]
@@ -211,7 +211,7 @@ public struct UsageView: View {
                 ledger()
             }
         }
-        .frame(minWidth: 980, minHeight: 560)
+        .frame(minWidth: people.isEmpty ? 1020 : 1160, minHeight: 560)
         .background(WindowVisibilityObserver { visible = $0 })
         // Each time the Disk measure comes on screen, measure again behind the last result.
         .task(id: visible && metric == .disk) {
@@ -423,7 +423,10 @@ private struct UsageLedger: View, Equatable {
 
     var body: some View {
         Group {
-            if let shown, shown.report.rows.isEmpty {
+            if let shown, shown.choice.metric == .tasks, shown.report.tasks == 0 {
+                ContentUnavailableView("No Tasks", systemImage: "checklist",
+                                       description: Text("No tasks were completed in this period."))
+            } else if let shown, shown.report.rows.isEmpty {
                 ContentUnavailableView("No Usage", systemImage: "chart.bar.xaxis",
                                        description: Text("No tokens were used in this period."))
             } else if let shown {
@@ -434,8 +437,10 @@ private struct UsageLedger: View, Equatable {
                         .frame(minHeight: 200)
                         .padding(20)
                     Divider()
-                    breakdown(shown)
-                        .frame(minHeight: 140)
+                    Group {
+                        if shown.choice.metric == .tasks { taskBreakdown(shown) } else { breakdown(shown) }
+                    }
+                    .frame(minHeight: 140)
                 }
             } else {
                 Color.clear
@@ -453,18 +458,31 @@ private struct UsageLedger: View, Equatable {
     private func summary(_ shown: UsageReports.Shown) -> some View {
         let report = shown.report
         return HStack(spacing: 0) {
+            if report.metric == .tasks {
+                UsageStyle.stat("Tasks", report.tasks.formatted())
+                    .help("Tasks bots marked done.")
+                Divider().frame(height: 36)
+            }
             UsageStyle.stat("Tokens", UsageStyle.tokenText(report.tokens.total))
             Divider().frame(height: 36)
             UsageStyle.stat("Cost", report.cost.map(UsageStyle.costText) ?? "—")
                 .help("Only harnesses that report cost are included.")
             Divider().frame(height: 36)
-            UsageStyle.stat("Cache Hits", report.cacheHitRate.formatted(.percent.precision(.fractionLength(0))))
-                .help("Share of input tokens read from the cache.")
-            Divider().frame(height: 36)
-            UsageStyle.stat("Input", UsageStyle.tokenText(report.tokens.input + report.tokens.cacheWrite))
-                .help("Input tokens not read from the cache.")
-            Divider().frame(height: 36)
-            UsageStyle.stat("Output", UsageStyle.tokenText(report.tokens.output))
+            if report.metric == .tasks {
+                UsageStyle.stat("Tokens per Task", report.tokensPerTask.map(UsageStyle.tokenText) ?? "—")
+                    .help(UsageStyle.perTaskHelp)
+                Divider().frame(height: 36)
+                UsageStyle.stat("Cost per Task", report.costPerTask.map(UsageStyle.costText) ?? "—")
+                    .help(UsageStyle.perTaskHelp)
+            } else {
+                UsageStyle.stat("Cache Hits", report.cacheHitRate.formatted(.percent.precision(.fractionLength(0))))
+                    .help("Share of input tokens read from the cache.")
+                Divider().frame(height: 36)
+                UsageStyle.stat("Input", UsageStyle.tokenText(report.tokens.input + report.tokens.cacheWrite))
+                    .help("Input tokens not read from the cache.")
+                Divider().frame(height: 36)
+                UsageStyle.stat("Output", UsageStyle.tokenText(report.tokens.output))
+            }
             Divider().frame(height: 36)
             UsageStyle.stat("Daily Average", text(report.dailyAverage, report.metric))
         }
@@ -556,8 +574,47 @@ private struct UsageLedger: View, Equatable {
         .monospacedDigit()
     }
 
+    /// The tasks measure's own columns: what was completed and what one took on average.
+    private func taskBreakdown(_ shown: UsageReports.Shown) -> some View {
+        let report = shown.report
+        return Table(report.rows) {
+            TableColumn(shown.choice.grouping.rawValue) { row in
+                UsageStyle.groupLabel(row.group, color: UsageStyle.color(for: row.group, in: report.groups),
+                                      agent: row.agentID.flatMap { agents[$0] },
+                                      showsDepartedAvatar: row.agentID != nil, profileButton: profileButton)
+            }
+            .width(min: 140, ideal: 200)
+            TableColumn("Tasks") { row in Text(row.tasks.formatted()) }
+                .width(min: 64, ideal: 88)
+                .alignment(.numeric)
+            TableColumn("Tokens") { row in Text(UsageStyle.tokenText(row.tokens.total)) }
+                .width(min: 64, ideal: 88)
+                .alignment(.numeric)
+            TableColumn("Tokens per Task") { row in Text(row.tokensPerTask.map(UsageStyle.tokenText) ?? "—") }
+                .width(min: 100, ideal: 110)
+                .alignment(.numeric)
+            TableColumn("Cost") { row in Text(row.cost.map(UsageStyle.costText) ?? "—") }
+                .width(min: 64, ideal: 88)
+                .alignment(.numeric)
+            TableColumn("Cost per Task") { row in Text(row.costPerTask.map(UsageStyle.costText) ?? "—") }
+                .width(min: 90, ideal: 100)
+                .alignment(.numeric)
+            TableColumn("Share") { row in
+                Text(report.share(of: row)?.formatted(.percent.precision(.fractionLength(0))) ?? "—")
+            }
+            .width(min: 64, ideal: 88)
+            .alignment(.numeric)
+        }
+        .tableStyle(.inset(alternatesRowBackgrounds: true))
+        .monospacedDigit()
+    }
+
     private func text(_ value: Double, _ metric: UsageReport.Metric) -> String {
-        metric == .cost ? UsageStyle.costText(value) : UsageStyle.tokenText(Int(value))
+        switch metric {
+        case .cost: UsageStyle.costText(value)
+        case .tasks: value.formatted(.number.precision(.fractionLength(0...1)))
+        case .tokens, .disk: UsageStyle.tokenText(Int(value))
+        }
     }
 }
 
@@ -604,6 +661,8 @@ private enum UsageStyle {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
     }
+
+    static let perTaskHelp = "All usage divided by completed tasks, from the day tasks were first counted."
 
     static func tokenText(_ value: Int) -> String {
         value.formatted(.number.notation(.compactName).precision(.significantDigits(1...3)))

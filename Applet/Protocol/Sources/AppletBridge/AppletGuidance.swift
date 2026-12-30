@@ -405,12 +405,16 @@ public enum AppletGuidance {
         there, so every action must be in the page too.
 
         Set "web":true when the noodlet also works in an ordinary browser: its install page then lets anyone play it
-        there, on any computer or phone, before they install it. Nearly every game and simple tool can. It runs closed
+        there, on any computer, before they install it. Nearly every game and simple tool can. It runs closed
         off, from its own files alone: every script, font, picture and sound is in the package and named by a relative
         URL, with no permissions, embeds, requests to other sites, downloads, alert or confirm
         dialogs, links out, Web Workers from files, IndexedDB or threads.
         noodle.storage, noodle.data and localStorage work but last only until the page closes; secrets, menus and
         window actions do nothing. Leave it out when the noodlet is of little use without what is missing.
+        Add "touch":true when it is also made for a phone, and its install page offers it on phones and tablets too:
+        everything works by tapping, dragging or swiping, nothing needs a key, a mouse, hovering or a controller, and text
+        and buttons are easy to read and hit at 360 points wide, held upright. Listen for pointer events, not mouse events,
+        and set touch-action:none on what is dragged. When unsure, leave it out: phones then show its picture.
 
         On the web its files are downloaded, not already there as in Applet. With "web":true, list the files it cannot
         start without under "assets", such as "assets":["game.wasm","data/level1.pak"]: the install page downloads them

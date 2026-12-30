@@ -546,7 +546,7 @@ struct MainWindowLayoutCommands: View {
 }
 
 /// View › Sidebar: how the sidebar shows bots and groups, the line under each name, their order, which tasks it lists,
-/// and whether it has a space picker and the tools.
+/// and whether it has a space picker, the Library and the tools.
 struct SidebarCommands: View {
     @AppStorage(ConversationListStyle.key) private var style = ConversationListStyle.standard.rawValue
     @AppStorage(SidebarSpacePicker.key) private var showsSpacePicker = false
@@ -562,6 +562,7 @@ struct SidebarCommands: View {
             SidebarListPickers()
             Divider()
             Toggle("Show Space Picker", isOn: $showsSpacePicker)
+            SidebarLibraryToggle()
             // Noodle no longer offers Show Tools. A sidebar that already shows tools keeps them; uncomment to offer it again.
             // SidebarToolsToggle()
         }

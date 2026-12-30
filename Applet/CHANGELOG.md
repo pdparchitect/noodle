@@ -4,6 +4,9 @@
 
 ### Added
 
+- Noodle’s new Library lists your noodlets by category, with the ones you opened last first, and plays their preview videos. Those you hide here stay out of it.
+- A noodlet a bot shows you is in the library at once, before you first open it.
+- A noodlet made for touch can be played on its install page from a phone too. Ask your bot to say so in the noodlet, with `"touch": true` beside `"web": true` in its `noodlet.json`. Phones show other noodlets’ pictures instead.
 - A noodlet played in the browser from its install page can download the files it needs before it starts, with a progress bar, and browsers keep them for next time. Ask your bot to list them in one you have already published, then publish the changes.
 
 ### Changed

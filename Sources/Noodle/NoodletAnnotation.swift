@@ -66,7 +66,7 @@ import NoodleRuntime
     }
 
     /// Opens a noodlet for the person, passing on the Annotate Region and Add Annotation shortcuts that are set.
-    func open(_ url: URL, from conversationID: UUID, region: KeyBinding?, selection: KeyBinding?) async throws {
+    func open(_ url: URL, from conversationID: UUID?, region: KeyBinding?, selection: KeyBinding?) async throws {
         func shortcut(_ binding: KeyBinding?) -> AppletAnnotation.Shortcut? {
             binding.map { .init(key: $0.key, modifiers: $0.modifiers.rawValue) }
         }

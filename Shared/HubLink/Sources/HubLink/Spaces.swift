@@ -60,16 +60,21 @@ public struct Spaces: Sendable {
     /// Unreachable members stay in the space for when their Hub is joined again.
     private func conversation<ID>(_ member: CustomSpace.Member, resolve: (String?, UUID) -> ID?) -> ID? {
         if let here, member.hub == nil || member.hub == here.key {
-            return resolve(nil, member.conversation)
+            return resolve(nil, member.id)
         }
         guard let hub = member.hub, hubs.contains(where: { $0.key == hub }) else { return nil }
-        return resolve(hub, member.conversation)
+        return resolve(hub, member.id)
     }
 
-    /// Use the exact stored member when removing it or changing its pin.
+    /// Use the exact stored member when removing it.
     public func heldMember<ID: Equatable>(for id: ID, in space: CustomSpace,
                                           resolve: (String?, UUID) -> ID?) -> CustomSpace.Member? {
         space.members.first { conversation($0, resolve: resolve) == id }
+    }
+
+    /// Use the exact stored pin when removing or moving it.
+    public func heldPin<ID: Equatable>(for id: ID, in space: CustomSpace, resolve: (String?, UUID) -> ID?) -> CustomSpace.Member? {
+        space.pins.first { conversation($0, resolve: resolve) == id }
     }
 
     /// Nil in All. The host supplies the conversations owned by each Hub, excluding local groups it mirrors.
@@ -86,6 +91,11 @@ public struct Spaces: Sendable {
 
     /// A custom space keeps its own pins. Elsewhere the host uses its device's or the selected Hub's pins.
     public func customPins<ID>(resolve: (String?, UUID) -> ID?) -> [ID]? {
-        shownCustom?.pins.compactMap { conversation($0, resolve: resolve) }
+        shownCustom.map { pins(in: $0, resolve: resolve) }
+    }
+
+    /// A space's pins this device can reach, in order; of All too.
+    public func pins<ID>(in space: CustomSpace, resolve: (String?, UUID) -> ID?) -> [ID] {
+        space.pins.compactMap { conversation($0, resolve: resolve) }
     }
 }

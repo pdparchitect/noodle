@@ -161,4 +161,35 @@ final class UsageReportTests: XCTestCase {
         XCTAssertEqual(people.users.map(\.name), ["Sam", "Sam (2)"])
         XCTAssertEqual(people.users.map(\.id), [first, second])
     }
+
+    /// Tasks are ranked by how many were completed. Averages leave out days from before tasks were kept, whose tokens
+    /// would otherwise count against tasks nobody recorded.
+    func testTasksRankBotsAndAverageOnlyOverDaysThatKeptThem() {
+        var ada = day(0, "Ada", tokens: 100, cost: 1), bo = day(0, "Bo", tokens: 900)
+        let early = day(3, "Cy", tokens: 5_000, cost: 9)
+        ada.tasks = 4
+        bo.tasks = 1
+        let report = UsageReport(days: [ada, bo, early], span: .week, grouping: .agent, metric: .tasks, now: now, calendar: calendar)
+        XCTAssertEqual(report.rows.map(\.group), ["Ada", "Bo", "Cy"])
+        XCTAssertEqual(report.rows.map(\.tasks), [4, 1, 0])
+        XCTAssertEqual(report.tasks, 5)
+        XCTAssertEqual(report.rows.map(\.tokensPerTask), [25, 900, nil])
+        XCTAssertEqual(report.rows.map(\.costPerTask), [0.25, nil, nil])
+        XCTAssertEqual(report.tokensPerTask, 200)
+        XCTAssertEqual(report.share(of: report.rows[0]), 0.8)
+        XCTAssertEqual(report.dailyAverage, 5.0 / 7, accuracy: 0.001)
+        XCTAssertEqual(report.tokens.total, 6_000, "the period's own totals leave nothing out")
+    }
+
+    /// A harness that reports no usage still completes tasks, which add no empty row to tokens or cost.
+    func testTasksWithoutUsageShowOnlyAmongTasks() {
+        var muse = day(0, "Muse", tokens: 0, harness: "muse")
+        muse.tasks = 2
+        let ada = day(0, "Ada", tokens: 10)
+        func rows(_ metric: UsageReport.Metric) -> [String] {
+            UsageReport(days: [muse, ada], span: .week, grouping: .agent, metric: metric, now: now, calendar: calendar).rows.map(\.group)
+        }
+        XCTAssertEqual(rows(.tokens), ["Ada"])
+        XCTAssertEqual(rows(.tasks), ["Muse", "Ada"])
+    }
 }

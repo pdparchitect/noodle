@@ -429,6 +429,39 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(defaults.stringArray(forKey: "pinned"), [keys[2], keys[1], keys[0]])
     }
 
+    /// Noodle's Library is its person's: what Noodle Hub's bots made for its people, and what is hidden, stay out.
+    @MainActor func testNoodleIsGivenOnlyItsPersonsOwnNoodlets() async throws {
+        let (library, packages, defaults) = try threeNoodlets(), runtime = AppletRuntime(library: library, defaults: defaults)
+        library.markHub(packages[1].key)
+        library.hide(packages[2].key)
+        let mine = await runtime.handle(AppletRequest(.list), identity: AppletBuildIdentity.current.noodleID)
+        XCTAssertEqual(mine.items?.map(\.title), ["A"])
+        let hubs = await runtime.handle(AppletRequest(.list), identity: AppletBuildIdentity.current.hubID)
+        XCTAssertEqual(hubs.items?.map(\.title), ["A", "B", "C"])
+    }
+
+    /// A noodlet its bot presented is there to find before anyone opens it; one a bot only tried is not.
+    @MainActor func testWhatABotPresentedIsListedBeforeItIsOpened() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "AppletLibraryTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let library = botLibrary(root: root, defaults: defaults)
+        let packages = try ["Tried", "Shown"].map {
+            try NoodletPackage(url: URL(fileURLWithPath: botNoodlet(htmlNoodlet($0), named: $0, owner: "kai", root: root)))
+        }
+        for package in packages { try library.know(package) }
+        let thumbnails = library.root.appendingPathComponent("Thumbnails")
+        try FileManager.default.createDirectory(at: thumbnails, withIntermediateDirectories: true)
+        try Data("png".utf8).write(to: thumbnails.appendingPathComponent("\(packages[1].key).png"))
+        library.scan()
+        XCTAssertEqual(library.entries.map(\.title), ["Shown"])
+        XCTAssertTrue(library.recent.isEmpty, "Nobody opened it")
+    }
+
     @MainActor func testDraggingACardMovesItWithoutOpeningIt() throws {
         let (library, packages, _) = try threeNoodlets(), keys = packages.map(\.key)
         for key in keys { library.pin(key) }

@@ -97,7 +97,7 @@ private struct NotificationKey: Equatable {
     static func name(of pairing: HubPairing) -> String { pairing.directory.lastPathComponent }
 
     /// Its space, by the Hub's key, so the choice is kept when the Hub is left and joined again.
-    static func space(of pairing: HubPairing) -> String { pairing.hub?.key.x963.base64EncodedString() ?? name(of: pairing) }
+    static func space(of pairing: HubPairing) -> String { pairing.hub?.key.spaceKey ?? name(of: pairing) }
 
     /// A widget's bot on a Hub this phone is in; nil once the Hub is left.
     static func route(to link: WidgetLink, in pairings: [HubPairing]) -> NotificationRoute? {

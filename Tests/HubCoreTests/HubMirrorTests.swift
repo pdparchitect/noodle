@@ -575,27 +575,31 @@ import XCTest
     func testPinsAreSharedWithTheHub() async throws {
         let f = try await fixture()
         let mirror = f.mirror()
-        let alfred = try await mirror.createBot(LinkBotDraft(name: "Alfred", provider: "claude-code"))
-        let jeeves = try await mirror.createBot(LinkBotDraft(name: "Jeeves", provider: "claude-code"))
-        let alfredHere = try conversation(of: alfred.id, in: f.local), jeevesHere = try conversation(of: jeeves.id, in: f.local)
-        let remoteJeeves = try XCTUnwrap(f.hub.repository.loadAgents().first { $0.displayName == "Jeeves" })
-        let jeevesThere = try conversation(of: remoteJeeves.id, in: f.hub.repository)
-        XCTAssertEqual(mirror.pinnedConversations, [])
+        _ = try await mirror.createBot(LinkBotDraft(name: "Alfred", provider: "claude-code"))
+        _ = try await mirror.createBot(LinkBotDraft(name: "Jeeves", provider: "claude-code"))
+        let there = try f.hub.repository.loadAgents().map { ($0.displayName, try conversation(of: $0.id, in: f.hub.repository).id) }
+        let alfredThere = try XCTUnwrap(there.first { $0.0 == "Alfred" }).1, jeevesThere = try XCTUnwrap(there.first { $0.0 == "Jeeves" }).1
+        XCTAssertEqual(mirror.pins, [])
 
-        try await mirror.setPinned(true, conversation: alfredHere.id)
-        XCTAssertEqual(mirror.pinnedConversations, [alfredHere.id])
+        try await mirror.setPinned(true, alfredThere)
+        XCTAssertEqual(mirror.pins, [alfredThere])
         guard case .bots(let listed) = try await f.device.request(.bots) else { return XCTFail("no bots") }
         XCTAssertNotNil(listed.first { $0.draft.name == "Alfred" }?.pinnedAt)
 
         let running = Task { await mirror.run() }
         addTeardownBlock { running.cancel() }
         for _ in 0..<50 where !mirror.isConnected { try await Task.sleep(for: .milliseconds(100)) }
-        try f.hub.bots.setPinned(true, conversation: jeevesThere.id, for: f.ada)
-        for _ in 0..<50 where mirror.pinnedConversations.count < 2 { try await Task.sleep(for: .milliseconds(100)) }
-        XCTAssertEqual(mirror.pinnedConversations, [alfredHere.id, jeevesHere.id])
+        try f.hub.bots.setPinned(true, jeevesThere, for: f.ada)
+        for _ in 0..<50 where mirror.pins.count < 2 { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(mirror.pins, [alfredThere, jeevesThere])
         running.cancel()
 
-        XCTAssertEqual(f.mirror().pinnedConversations, [alfredHere.id, jeevesHere.id])
+        XCTAssertEqual(f.mirror().pins, [alfredThere, jeevesThere])
+
+        try await mirror.arrangePins([jeevesThere, alfredThere])
+        XCTAssertEqual(mirror.pins, [jeevesThere, alfredThere])
+        guard case .bots(let arranged) = try await f.device.request(.bots) else { return XCTFail("no bots") }
+        XCTAssertEqual(arranged.sorted { ($0.pinnedAt ?? .distantFuture) < ($1.pinnedAt ?? .distantFuture) }.map(\.draft.name), ["Jeeves", "Alfred"])
     }
 
     func testRepliesArriveWithoutAskingWhileConnected() async throws {
@@ -948,17 +952,17 @@ import XCTest
                                                    attachmentIDs: [card.id])
         await mirror.sync()
 
-        let channel = try await mirror.openSurface(attachment: card.id, in: local.id)
+        let channel = try await mirror.pairing.open(mirror.source(of: card.id, in: local.id))
         defer { channel.cancel() }
         for try await frame in channel.frames { if case .packets? = LinkSurface.message(frame) { break } }
-        let form = try await mirror.signInForm(attachment: card.id, in: local.id)
+        let form = try await mirror.pairing.signInForm(mirror.source(of: card.id, in: local.id))
         XCTAssertEqual(form.token, HubBrowsersTests.FakeBrowser.signInToken)
         XCTAssertEqual(form.fields.map(\.kind), [.username, .password])
         var entry = LinkSignInEntry()
         entry.username = "ada@example.com"
         entry.password = "correct horse"
         entry.oneTimeCode = "482913"
-        try await mirror.fillSignIn(entry, form: form, attachment: card.id, in: local.id)
+        try await mirror.pairing.fillSignIn(entry, form: form, for: mirror.source(of: card.id, in: local.id))
         XCTAssertEqual(browser.filled.map(\.browser), [made.id])
         XCTAssertEqual(browser.filled.map(\.values), [BrowserSignInValues(token: HubBrowsersTests.FakeBrowser.signInToken,
                                                                           username: "ada@example.com", password: "correct horse")])

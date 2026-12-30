@@ -20,7 +20,7 @@ import UIKit
     }
 
     private let full = LinkStatus(hubName: "Hub", userName: "Ada", planName: "", harnesses: [], endpoints: [],
-                                  browsesComputerFiles: true, opensComputerTerminals: true, opensComputerSurfaces: true)
+                                  browsesComputerFiles: true, opensComputerTerminals: true, hasLibrary: true)
 
     private func computer(hasDesktop: Bool?) -> LinkComputer {
         LinkComputer(id: UUID(), name: "Bench", kind: "Desktop", state: "Running", symbol: "desktopcomputer", hasDesktop: hasDesktop)
@@ -30,7 +30,7 @@ import UIKit
         #expect(HubComputerPart.offered(card: false, kept: computer(hasDesktop: true), status: full) == [.live, .terminal, .files])
         #expect(HubComputerPart.offered(card: false, kept: computer(hasDesktop: false), status: full) == [.terminal, .files])
         var older = full
-        older.opensComputerSurfaces = false
+        older.hasLibrary = false
         #expect(HubComputerPart.offered(card: false, kept: computer(hasDesktop: nil), status: older) == [.terminal, .files])
         older.browsesComputerFiles = false
         older.opensComputerTerminals = false

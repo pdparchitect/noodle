@@ -9,7 +9,7 @@ import Observation
 /// This Mac's copy of the bots it keeps on one Noodle Hub. The Hub runs the bots and holds
 /// their conversations; the copy lets Noodle show and send like any other bot. Message IDs
 /// are the Hub's, so nothing is doubled however often the two are compared.
-@MainActor @Observable public final class HubMirror {
+@MainActor @Observable public final class HubMirror: HubPins {
     /// One bot on the Hub and its local stand-in.
     struct Entry: Codable, Equatable {
         var remote: UUID
@@ -104,6 +104,8 @@ import Observation
     public private(set) var computers: [LinkComputer] = []
     /// This Mac's user's browsers on the Hub, as last listed.
     public private(set) var browsers: [LinkBrowser] = []
+    /// This Mac's user's noodlets on the Hub.
+    public let library: HubLibrary
     private var keptComputers = HubKept()
     private var keptBrowsers = HubKept()
     /// Counts the Hub saying its users changed, which it tells admins only, so their list can follow.
@@ -147,6 +149,7 @@ import Observation
 
     public init(pairing: HubPairing, repository: WorkspaceRepository, directory: URL) {
         self.pairing = pairing
+        library = HubLibrary(pairing: pairing)
         self.repository = repository
         hosting = HubHosting(pairing: pairing, repository: repository, directory: directory)
         url = directory.appendingPathComponent("mirror.json")
@@ -405,30 +408,14 @@ import Observation
         phases[agent] = phase.flatMap { AgentRuntimePhase(rawValue: $0.rawValue) }
     }
 
-    /// Opens the live view of what a link in a conversation here points at, kept on the Hub. Video
-    /// comes down the channel as `LinkSurface` messages; send the viewer's controls up it with `LinkSurface.control`.
-    public func openSurface(attachment: UUID, in conversation: UUID) async throws -> LinkChannel {
+    /// How the Hub knows a card in a conversation here, to open what it points at with `pairing`.
+    public func source(of attachment: UUID, in conversation: UUID) throws -> LinkSource {
         guard let thread = thread(local: conversation) else { throw LinkError("That conversation is not on this Hub.") }
-        return try await pairing.channel(.openSurface(conversationID: thread.remote, attachmentID: attachment))
+        return .card(conversationID: thread.remote, attachmentID: attachment)
     }
 
     /// Whether the Hub finds and fills the sign-in fields of a browser watched live.
     public var signsInToBrowsers: Bool { pairing.status?.signsInToBrowsers == true }
-
-    /// The sign-in fields of the page a browser card in a conversation here shows, while this Mac watches it live.
-    public func signInForm(attachment: UUID, in conversation: UUID) async throws -> LinkSignInForm {
-        guard let thread = thread(local: conversation) else { throw LinkError("That conversation is not on this Hub.") }
-        guard case .signInForm(let form) = try await pairing.request(.signInForm(conversationID: thread.remote, attachmentID: attachment)) else {
-            throw LinkError("The Hub did not answer. Try again.")
-        }
-        return form
-    }
-
-    /// Fills the form `signInForm` found with what the person entered, once.
-    public func fillSignIn(_ entry: LinkSignInEntry, form: LinkSignInForm, attachment: UUID, in conversation: UUID) async throws {
-        guard let thread = thread(local: conversation) else { throw LinkError("That conversation is not on this Hub.") }
-        _ = try await pairing.request(.fillSignIn(entry.fill(form, conversationID: thread.remote, attachmentID: attachment)))
-    }
 
     /// Whether the Hub takes calls with a bot here, as it said when it last listed it.
     public func canCall(agent: UUID) -> Bool { entries.first { $0.agent == agent }?.canCall == true }
@@ -460,15 +447,6 @@ import Observation
     /// Declines a call a bot on the Hub placed; the Hub leaves it as declined and stops it ringing everywhere.
     public func declineCall(_ id: UUID) async throws {
         _ = try await pairing.request(.declineCall(id: id))
-    }
-
-    /// Opens a noodlet a bot shared in a conversation here to run on this Mac.
-    public func openNoodlet(attachment: UUID, in conversation: UUID) async throws -> LinkNoodletSession {
-        guard let thread = thread(local: conversation) else { throw LinkError("That conversation is not on this Hub.") }
-        let pairing = pairing
-        return try await LinkNoodletSession.open(conversationID: thread.remote, attachmentID: attachment) {
-            try await pairing.request($0)
-        }
     }
 
     /// Where this Hub's noodlets are kept on this Mac.
@@ -572,7 +550,7 @@ import Observation
     }
 
     /// What this Hub is known by to this Mac's own devices, which share its bots through it.
-    public var sharingID: String { pairing.hub?.key.x963.base64EncodedString() ?? pairing.directory.lastPathComponent }
+    public var sharingID: String { pairing.hub?.key.spaceKey ?? pairing.directory.lastPathComponent }
 
     /// A bot on this Mac's sharing on this Hub, for its owner's phone.
     public func sharing(of agent: UUID, within wait: Duration = HubMirror.peopleWait) async throws -> LinkHubSharing {
@@ -667,26 +645,11 @@ import Observation
         onChange?()
     }
 
-    /// The local copies of this Hub's conversations its user pinned, in the order they were pinned.
-    public var pinnedConversations: [UUID] {
-        (entries.compactMap { entry in entry.pinnedAt.map { ($0, entry.conversation) } }
-            + groups.compactMap { group in group.pinnedAt.map { ($0, group.conversation) } })
-            .sorted { $0.0 < $1.0 }.map(\.1)
-    }
-
-    /// Pins or unpins a conversation on the Hub, for every device of its user. It shows here at once,
-    /// and goes back when the Hub refuses.
-    public func setPinned(_ pinned: Bool, conversation: UUID) async throws {
-        guard let thread = thread(local: conversation) else { throw LinkError("That conversation is not on this Hub.") }
-        let before = pinnedAt(remote: thread.remote)
-        guard (before != nil) != pinned else { return }
-        setPinnedAt(pinned ? Date() : nil, remote: thread.remote)
-        do {
-            _ = try await pairing.request(.pin(LinkPin(conversationID: thread.remote, pinned: pinned)))
-        } catch {
-            setPinnedAt(before, remote: thread.remote)
-            throw error
-        }
+    /// When its user pinned each thing in this Hub's space, by its ID on the Hub.
+    public var pinDates: [UUID: Date] {
+        let dates = entries.map { ($0.remoteConversation, $0.pinnedAt) } + groups.map { ($0.remote, $0.pinnedAt) }
+            + computers.map { ($0.id, $0.pinnedAt) } + browsers.map { ($0.id, $0.pinnedAt) } + library.noodlets.map { ($0.id, $0.pinnedAt) }
+        return Dictionary(dates.compactMap { id, date in date.map { (id, $0) } }) { first, _ in first }
     }
 
     /// Whether the Hub can mute groups; an older one cannot.
@@ -739,11 +702,7 @@ import Observation
         onNotificationsChanged?(groups[index].conversation)
     }
 
-    private func pinnedAt(remote id: UUID) -> Date? {
-        entries.first { $0.remoteConversation == id }?.pinnedAt ?? groups.first { $0.remote == id }?.pinnedAt
-    }
-
-    private func setPinnedAt(_ date: Date?, remote id: UUID) {
+    public func setPinnedAt(_ date: Date?, of id: UUID) {
         if let index = entries.firstIndex(where: { $0.remoteConversation == id }), entries[index].pinnedAt != date {
             entries[index].pinnedAt = date
             save()
@@ -752,6 +711,9 @@ import Observation
             groups[index].pinnedAt = date
             saveGroups()
         }
+        if let index = computers.firstIndex(where: { $0.id == id }) { computers[index].pinnedAt = date }
+        if let index = browsers.firstIndex(where: { $0.id == id }) { browsers[index].pinnedAt = date }
+        library.setPinnedAt(date, of: id)
     }
 
     /// Whether the Hub's groups may hold this Mac's own bots beside the Hub's, as its last status said.
@@ -869,9 +831,6 @@ import Observation
 
     /// The files of one of this user's computers on the Hub, to browse from here.
     public func files(of computer: UUID) -> HubComputerFiles { HubComputerFiles(computer: computer, on: pairing) }
-
-    /// One of this user's computers on the Hub live, with no card in a conversation.
-    public func openSurface(computer: UUID) async throws -> LinkChannel { try await pairing.channel(.openComputerSurface(id: computer)) }
 
     /// A shell of this user's own in one of their computers on the Hub.
     public func terminal(on computer: UUID) -> HubComputerTerminal { HubComputerTerminal(computer: computer, on: pairing) }
@@ -1038,6 +997,8 @@ import Observation
             try await syncConnections()
             try await syncComputers()
             try await syncBrowsers()
+            // The app that lists noodlets may not answer; messages come all the same.
+            try? await library.refresh()
             for thread in threads { try await syncMessages(thread.remote) }
             // Files earlier versions downloaded with every message go too, past the limit.
             dropOldFiles()
@@ -1101,6 +1062,8 @@ import Observation
                         try await syncComputers()
                     case .browsersChanged:
                         try await syncBrowsers()
+                    case .noodletsChanged:
+                        try await library.refresh()
                     // Surfaces have their own streams.
                     case .surfaceOpened, .surfaceFailed, .surfaceControls:
                         break
@@ -1125,7 +1088,7 @@ import Observation
                     case .readChanged(let id, let upTo):
                         if let thread = thread(remote: id) { onRead?(thread.local, upTo) }
                     case .pinChanged(let id, let pinnedAt):
-                        setPinnedAt(pinnedAt, remote: id)
+                        setPinnedAt(pinnedAt, of: id)
                     case .notificationsChanged(let id, let level):
                         setNotifications(level, remote: id)
                     case .groupNotificationsChanged(let level):
@@ -1237,7 +1200,7 @@ import Observation
             }
             if let entry = groups.first(where: { $0.remote == group.id }) {
                 if try apply(group, to: entry) { changed = true }
-                setPinnedAt(group.pinnedAt, remote: group.id)
+                setPinnedAt(group.pinnedAt, of: group.id)
                 setNotifications(group.notifications, remote: group.id)
             } else {
                 _ = try adopt(group, filling: true)

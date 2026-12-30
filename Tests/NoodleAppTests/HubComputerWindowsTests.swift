@@ -16,7 +16,7 @@ import XCTest
 
     private func status(files: Bool = true, terminals: Bool = true, surfaces: Bool = true) -> LinkStatus {
         LinkStatus(hubName: "Hub", userName: "Ada", planName: "", harnesses: [], endpoints: [], browsesComputerFiles: files,
-                   opensComputerTerminals: terminals, opensComputerSurfaces: surfaces)
+                   opensComputerTerminals: terminals, hasLibrary: surfaces)
     }
 
     private let card = HubSurfaceTarget(conversationID: UUID(), attachmentID: UUID(), title: "Box")
