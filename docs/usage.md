@@ -76,6 +76,11 @@ by the pointer, or where you last left it, ready for typing. Capture and
 annotations work there as in any chat window, so you can share what is on screen
 without going back to Noodle. Change the shortcut in **Settings → Keybindings**.
 
+Start with @ to list only bots or # to list only groups. To send a message without
+opening the conversation, type the whole name and your message, such as
+**@James have a look**, and press Return: it goes to James and you stay in the app
+you are in.
+
 To ask about what you are working on, tap ⌘ twice instead. The same grid opens
 with the app's name beside the search field, and the conversation you pick opens
 with an annotation waiting in its message field: a picture of the window with
