@@ -1173,8 +1173,33 @@ class TestSpeedTests(unittest.TestCase):
         for path in ['Sources/HubCore/HubBots.swift', 'Tests/HubCoreTests/HubBotsTests.swift']:
             self.assertIn('noodle', scope.affected([path]), path)
 
+    def test_windows_checks_both_configurations_with_separate_builds(self):
+        job = self.jobs['test-windows']
+        self.assertEqual(job['strategy']['matrix']['configuration'], ['debug', 'release'])
+        self.assertFalse(job['strategy']['fail-fast'])
+        steps = {step['id']: step for step in job['steps'] if 'id' in step}
+        self.assertIn('./scripts/package-windows-release.ps1', steps['build']['run'])
+        self.assertIn('./scripts/test-windows.ps1', steps['build']['run'])
+        faces = next(step for step in job['steps'] if 'NoodleBrand/Faces/' in step.get('run', ''))
+        self.assertTrue(condition(faces['if'], {'matrix.configuration': 'debug'}))
+
+        cache = steps['build-cache']['with']
+        for part in ['runner.arch', 'matrix.configuration', 'steps.toolchain.outputs.native']:
+            self.assertIn(part, cache['restore-keys'])
+        for path in ['Windows/Package.swift', 'Windows/Package.resolved']:
+            self.assertIn(path, cache['key'])
+        for path in ['build-msquic.cmake', 'msquic-pq.patch', 'NoodleQUICProtocols.h', 'generate-bindings.ps1']:
+            self.assertIn(path, steps['toolchain']['run'])
+        self.assertEqual(cache['path'], '${{ env.WINDOWS_BUILD_CACHE }}')
+        paths = job['env']['WINDOWS_BUILD_CACHE'].splitlines()
+        self.assertIn('Windows/.build', paths)
+        self.assertIn('!Windows/.build/**/*.exe', paths)
+        self.assertIn('!Windows/.build/**/*.xctest', paths)
+        self.assertNotIn('dist', paths)
+        self.assertNotIn('actions/cache', json.dumps(workflow('windows-release.yml')))
+
     def test_build_caches_restore_everywhere_but_only_main_saves_them(self):
-        for job, built in [('test-noodle', 'tests'), ('test-hub', 'build')]:
+        for job, built in [('test-noodle', 'tests'), ('test-hub', 'build'), ('test-windows', 'build')]:
             steps = self.jobs[job]['steps']
             restore = next(i for i, step in enumerate(steps) if step.get('uses') == 'actions/cache/restore@v5')
             save = next(i for i, step in enumerate(steps) if step.get('uses') == 'actions/cache/save@v5')
