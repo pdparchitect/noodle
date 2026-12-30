@@ -516,26 +516,36 @@ jobs:
         shell: pwsh
         run: ./scripts/test-server-windows.ps1
 
-  # Noodle for Windows, built and packed as its release is, then tested; on x86_64 only, as a release builds arm64 too.
+  # Both legs gate test-windows. Run the debug suite without waiting for the release package.
+  # The separate windows-release workflow still builds the shipping x64 and arm64 packages from scratch.
   test-windows:
     needs: [versions]
     if: contains(fromJSON(needs.versions.outputs.suites), 'windows')
+    strategy:
+      fail-fast: false
+      matrix:
+        configuration: [debug, release]
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      # Only the app's icon, which its Windows resources are built from, not every LFS asset.
       - name: Fetch the app icon from Git LFS
         run: git lfs pull --include "Support/Assets.xcassets/AppIcon.appiconset/*"
+      # The release script fetches these itself. DesktopSourceTests reads the actual JPEGs.
+      - name: Fetch the bot faces for tests
+        if: matrix.configuration == 'debug'
+        run: git lfs pull --include "Shared/Brand/Sources/NoodleBrand/Faces/*"
       - name: Install Swift
         shell: pwsh
         run: ./scripts/install-swift-windows.ps1
       - name: Build and pack Noodle for Windows
+        if: matrix.configuration == 'release'
         shell: pwsh
         run: ./scripts/package-windows-release.ps1
       - name: Test Noodle for Windows
+        if: matrix.configuration == 'debug'
         shell: pwsh
         run: ./scripts/test-windows.ps1
 
