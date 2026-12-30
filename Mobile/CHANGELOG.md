@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Something you share privately is shared once, also when the connection drops and you try again.
+- A file shared for one use that the bot still has open says so on its card, and you can remove it.
 - Tap an annotation in a conversation to read it: your comment, then the text or picture it is about. It opened as a plain file, with IDs, or showed only its name.
 
 ## [0.70.0] - 2026-12-30

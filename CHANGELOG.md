@@ -10,6 +10,13 @@ All notable changes to Noodle are documented here, following
 
 - Right-click a bot’s icon while you edit the bot to copy it or save it as a PNG. In the Bot Icon window you can paste a picture there too.
 
+### Fixed
+
+- In Choose Conversation, a message to an archived or suspended bot no longer goes to another bot whose name it starts with.
+- Something you share privately is shared once, also when the connection drops and you try again.
+- A file shared for one use that the bot still has open says so on its card, and you can remove it.
+- Files from private shares that a stopped command left behind are deleted.
+
 ## [0.117.0] - 2026-12-30
 
 ### Added
