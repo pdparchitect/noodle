@@ -141,6 +141,34 @@ final class PrivateSharesTests: XCTestCase {
         XCTAssertEqual(left, ["shares.json"])
     }
 
+    func testForgettingABotDeletesItsSharesAndTheFilesItOpened() throws {
+        let sent = try shares.share([PrivateShareContent(name: "Notes", filename: "n.txt", data: Data("plain-55".utf8))], with: bot.id, for: .untilRemoved)
+        XCTAssertEqual(messenger("--open-share", sent.share.id.uuidString).exitCode, 0)
+        XCTAssertFalse(try files(containing: "plain-55").isEmpty)
+        try shares.forget(bot.id)
+        XCTAssertTrue(shares.shares(of: bot.id).isEmpty)
+        XCTAssertEqual(try files(containing: "plain-55"), [])
+        XCTAssertNotEqual(messenger("--open-share", sent.share.id.uuidString).exitCode, 0)
+        try shares.forget(bot.id)
+    }
+
+    /// A bot whose agent.json cannot be read is set aside untouched, so what was shared with it is kept too.
+    func testABotThatCannotBeLoadedForNowKeepsItsShares() throws {
+        _ = try shares.share([PrivateShareContent(name: "KEY", secret: "v")], with: bot.id, for: .untilRemoved)
+        let configuration = try XCTUnwrap(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?
+            .compactMap { $0 as? URL }.first { $0.lastPathComponent == "agent.json" })
+        let saved = try Data(contentsOf: configuration)
+        try Data("{".utf8).write(to: configuration)
+        let restarted = PrivateShares(repository: WorkspaceRepository(rootURL: root), key: key)
+        restarted.endExpired()
+        try saved.write(to: configuration)
+        XCTAssertEqual(restarted.shares(of: bot.id).map(\.state), [.shared])
+    }
+
+    func testWhatABotHasOpenStaysOutOfAnExport() {
+        XCTAssertTrue(NoodleExport.staysBehind("workspace/.noodle/shares"))
+    }
+
     func testAnotherBotCannotUseAShare() throws {
         let share = try shares.share([.init(name: "TOKEN", secret: "x")], with: bot.id, for: .hour).share
         let other = try repository.createAgent(named: "Eve").agent

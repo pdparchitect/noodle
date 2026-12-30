@@ -2689,14 +2689,15 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                 try shares.answer(request, of: draft.botID, with: contents, for: expiry)
             } else {
                 let sent = try shares.share(contents, with: draft.botID, note: draft.note, for: expiry, messageID: draft.messageID)
-                noticeShare(sent.message, of: draft.botID)
+                noticeShare(sent.message, of: draft.botID, for: user)
             }
         } catch let error as PrivateShareError { throw LinkError(error.errorDescription ?? "") }
     }
 
-    /// Wakes the bot for the message a share was posted with, as for any other.
-    private func noticeShare(_ message: ChatMessage, of agentID: UUID) {
+    /// Wakes the bot for the message a share was posted with, as for any other: not one the plan no longer lends.
+    private func noticeShare(_ message: ChatMessage, of agentID: UUID, for user: HubUser) {
         if running || watching, let agent = try? repository.loadAgents().first(where: { $0.id == agentID }),
+           (try? requireLends(agent, to: user)) != nil,
            let conversation = try? repository.loadConversations().first(where: { $0.id == message.conversationID }) {
             runtime.notify([agent], in: conversation, body: message.body, repository: repository)
         }
@@ -3085,11 +3086,13 @@ extension HubBots {
 
     /// Gives a bot to someone else, on `draft`, with its workspace and its owner's conversations with it, as if they
     /// had made it. What only its old owner chose stays theirs: whom it is shared with, their groups, and their
-    /// connections, computers and browsers it may use.
+    /// connections, computers and browsers it may use. What they shared with it privately is deleted.
     public func adminTransfer(_ agent: AgentRecord, to user: HubUser, with draft: LinkBotDraft) throws -> HubBotSummary {
         let previous = try adminOwner(of: agent)
         guard previous.id != user.id else { throw LinkError("\(agent.displayName) is \(user.name)'s already.") }
         let before = try adminDraft(of: agent)
+        // First, so a bot whose shares cannot be deleted is not given away with them.
+        try shares.forget(agent.id)
         // While it is still theirs, as they would themselves.
         if try !guestConversations(of: agent.id).isEmpty { _ = try share(agent.id, with: [], for: previous) }
         for conversation in try repository.loadConversations() where conversation.kind == .group && conversation.participantIDs.contains(agent.id) {
