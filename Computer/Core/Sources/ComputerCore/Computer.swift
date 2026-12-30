@@ -17,7 +17,7 @@ public enum ComputerKind: String, Codable, CaseIterable, Sendable {
         switch self {
         case .macOS: "macOS"
         case .linux: "Linux"
-        case .container: "Linux Container"
+        case .container: "Container"
         case .localMac: "Local Mac"
         case .windows: "Windows"
         case .ssh: "SSH"
@@ -38,7 +38,7 @@ public enum ComputerKind: String, Codable, CaseIterable, Sendable {
     public var detail: String {
         switch self {
         case .macOS: "A private Mac with its own desktop. Automatically downloads the latest compatible macOS from Apple (several GB)."
-        case .linux: "An Alpine Linux virtual machine with a command-line console. Automatically downloads the ARM64 installer; no graphical desktop included."
+        case .linux: "A Linux virtual machine with its own desktop. Downloads Ubuntu and its desktop (about 1.5 GB) and sets them up once; later Linux computers reuse them."
         case .container: ContainerRegistry.bundled.defaultTemplate.description
         case .localMac: "A separate standard account on this Mac, with its own desktop and files. Shares this Mac’s operating system and resources. One-time administrator setup is required."
         case .windows: "A Windows 11 virtual machine with its own desktop. Downloads Windows 11 for Arm from Microsoft (about 5 GB) and installs it once; later Windows computers reuse it."
@@ -62,7 +62,7 @@ public struct Computer: Codable, Identifiable, Equatable, Sendable {
     public var hasDesktop: Bool { template?.type == .desktop }
     public var hasDisplay: Bool { hasDesktop || kind == .localMac || kind == .windows }
     /// It has a screen for someone to watch, whether or not it runs; any other shows a terminal.
-    public var hasScreen: Bool { hasDisplay || kind == .macOS }
+    public var hasScreen: Bool { hasDisplay || kind == .macOS || kind == .linux }
     /// Its screen can follow the window's size.
     public var resizesWithWindow: Bool { hasDesktop }
     public var usesVirtualMachine: Bool { kind == .macOS || kind == .linux }
@@ -78,6 +78,9 @@ public struct Computer: Codable, Identifiable, Equatable, Sendable {
     /// written before descriptions existed decode without it.
     public var description: String?
     public var kind: ComputerKind
+    /// The release of its kind's system it was made with, as "Ubuntu 24.04" or "Windows 11"; nil where its host does
+    /// not say.
+    public var release: String?
     public var cpuCount: Int
     public var memoryGiB: Int
     public var diskGiB: Int

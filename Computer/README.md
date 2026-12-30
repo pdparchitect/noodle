@@ -2,7 +2,7 @@
 
 [![macOS 26 DMG](https://img.shields.io/badge/macOS_26-DMG-0A84FF?logo=apple&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/computer-latest/Noodle-Computer-arm64.dmg)
 
-**Linux computers for you and your AI agents.**
+**Computers for you and your AI agents.**
 
 Give agents a place to run tools and work on files. Choose a desktop with a browser,
 terminal, and file manager, or a lightweight shell. Files and installed software
@@ -133,8 +133,8 @@ agents while you sign in, and choose **Upgrade** on older computers to get this.
 
 ## Local Mac (experimental)
 
-**Local Mac**, in the same menus as **New Linux Container**, gives agents a desktop on
-this Mac instead of a Linux computer. It runs as a separate standard macOS account
+**Local Mac**, in the same menus as **New Container**, gives agents a desktop on
+this Mac instead of a container. It runs as a separate standard macOS account
 signed in in the background, with its own desktop, terminal and files. It shares
 your Mac's processor, memory and network, and it is not isolated like a virtual
 machine: its terminal can reach whatever macOS lets that account reach.
@@ -179,7 +179,7 @@ setup the first time it starts. Windows sets itself up without a network, then
 restarts with one.
 
 Windows uses the Mac's graphics processor for Direct3D 10 and 11 apps. Multiple
-Windows computers can run at the same time, alongside Linux computers. The Windows
+Windows computers can run at the same time, alongside containers. The Windows
 desktop stays at 1920 × 1080 and scales to fit its window.
 
 - Click the desktop to give Windows your keyboard and mouse.
@@ -220,7 +220,7 @@ leaves the server unchanged.
 
 ## Access and storage
 
-Each Linux computer runs in its own virtual machine. Host folders and clipboard are not
+Each container runs in its own virtual machine. Host folders and clipboard are not
 shared; file transfers are explicit. Guest networking can reach your LAN. You can
 disable it for Shell computers; Desktop requires it.
 

@@ -18,6 +18,7 @@ All notable changes to Noodle are documented here, following
 ### Changed
 
 - What you pin in All, and its order, follows you through iCloud to your other Macs, your iPhone and your iPad, as your own spaces do. The first time, the pins each device had are put together, so none is lost. This Mac’s space, shown once you join a Hub, keeps the pins this Mac had.
+- Bots know about Linux computers, whole Ubuntu systems a Linux server runs, and that Desktop and Shell computers are containers.
 
 ### Fixed
 

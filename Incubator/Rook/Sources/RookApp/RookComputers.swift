@@ -40,7 +40,7 @@ import SwiftUI
         [.network: (ActivityStore(), ActivityWindows()), .dns: (ActivityStore(), ActivityWindows())]
     @ObservationIgnored private var loadedLogs: Set<MissionLogKey> = []
 
-    /// Only Linux computers and SSH: Windows and this Mac need helpers Rook does not carry.
+    /// Only containers and SSH: Windows and this Mac need helpers Rook does not carry.
     static let kinds: Set<ComputerKind> = [.container, .ssh]
 
     init(model: RookModel, root: URL) throws {
@@ -79,7 +79,7 @@ import SwiftUI
 
 // MARK: Gateways
 
-/// Every Linux computer in an open Mission reaches the network only through that Mission's gateway, which lets
+/// Every container in an open Mission reaches the network only through that Mission's gateway, which lets
 /// through its scope, the services opened for it and package sources, and stops and reports the rest. Computers in
 /// no Mission use NAT, as in Noodle Computer.
 extension RookComputers {
@@ -107,7 +107,7 @@ extension RookComputers {
 
     func gatewayRunning(for mission: UUID) -> Bool { runningGateways.contains(mission) }
 
-    /// Asked by the engine as a Linux computer starts.
+    /// Asked by the engine as a container starts.
     fileprivate func network(for session: ComputerSession) async throws -> ComputerNetwork {
         guard session.computer.networkEnabled, let mission = networkMission(for: session.id) else {
             placements[session.id] = nil
@@ -338,12 +338,12 @@ extension EnvironmentValues {
 
 // MARK: Making one
 
-/// What New Computer opens: Noodle Computer's own sheets, a Linux computer from a template or one reached over SSH.
+/// What New Computer opens: Noodle Computer's own sheets, a container from a template or one reached over SSH.
 enum NewComputerKind: String, Identifiable {
     case linux, ssh
     var id: Self { self }
     /// As Noodle Computer names them, but a server reached over SSH is a connection here.
-    var title: String { self == .linux ? "New Linux Container" : "New SSH Connection" }
+    var title: String { self == .linux ? "New Container" : "New SSH Connection" }
 }
 
 /// Shows Noodle Computer's sheet for `kind`, with its download progress, then tells `created` which computer it made.

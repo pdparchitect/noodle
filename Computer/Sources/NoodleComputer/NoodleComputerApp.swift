@@ -77,7 +77,7 @@ struct NoodleComputerApp: App {
     let action = openWindow
     let _ = delegate.openLibrary = { action(id: "library") }
     CommandGroup(replacing: .newItem) {
-      Button("New Linux Container") { NotificationCenter.default.post(name: .newComputer, object: nil) }
+      Button("New Container") { NotificationCenter.default.post(name: .newComputer, object: nil) }
         .keyboardShortcut("n")
       Button("New Local Mac") { NotificationCenter.default.post(name: .newLocalMac, object: nil) }
       if #available(macOS 27, *) {
@@ -453,7 +453,7 @@ struct ComputerLibraryView: View {
 
   private var createMenu: some View {
     Menu {
-      Button("New Linux Container", systemImage: "desktopcomputer") { showingNew = true }
+      Button("New Container", systemImage: "desktopcomputer") { showingNew = true }
         .keyboardShortcut("n", modifiers: .command)
       Button("New Local Mac", systemImage: "person.crop.rectangle") { showingLocalMac = true }
       if #available(macOS 27, *) {

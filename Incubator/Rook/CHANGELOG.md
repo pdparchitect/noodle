@@ -10,6 +10,10 @@
 - Computers are in the sidebar’s search by name.
 - Usage has a **Tasks** measure: how many tasks your agents completed over the period, counted once each from this version on, with the average tokens and cost per task.
 
+### Changed
+
+- New Linux Container is now New Container.
+
 ### Fixed
 
 - What you pin on this Mac shows at once on the devices that use it as a Hub, and what you pin there shows here.
