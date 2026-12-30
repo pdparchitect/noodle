@@ -57,6 +57,36 @@ public enum AtomicFile {
             throw error
         }
     }
+
+    /// Adds the elements of an array to the one a file holds, both as a pretty printing `JSONEncoder` writes them, and gives
+    /// the bytes writing all of it would. The file is replaced by a clone that shares its blocks, so only its end is
+    /// written, and readers see the old file or the new one. False, with the file as it was, where that cannot be done:
+    /// there is no such file, it was written another way, or the volume has no clones.
+    static func append(array: Data, to destination: URL) throws -> Bool {
+        #if canImport(Darwin)
+        let end = Data("\n  }\n]".utf8)
+        guard array.starts(with: Data("[\n  {".utf8)), array.suffix(end.count) == end else { return false }
+        let temporary = destination.deletingLastPathComponent().appendingPathComponent(".noodle-write-" + UUID().uuidString)
+        guard clonefile(destination.path, temporary.path, UInt32(CLONE_NOFOLLOW)) == 0 else { return false }
+        defer { unlink(temporary.path) }
+        // A locked file's clone is locked too, and could be neither written nor removed. The file itself stays locked, and
+        // refuses to be replaced below.
+        guard chflags(temporary.path, 0) == 0 else { return false }
+        let file = try FileHandle(forUpdating: temporary)
+        defer { try? file.close() }
+        let size = try file.seekToEnd()
+        guard size > end.count else { return false }
+        try file.seek(toOffset: size - UInt64(end.count))
+        guard try file.readToEnd() == end else { return false }
+        // Over the closing “\n]”, which the new elements bring again.
+        try file.seek(toOffset: size - 2)
+        try file.write(contentsOf: Data(",".utf8) + array.dropFirst())
+        guard renameFile(temporary.path, destination.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        return true
+        #else
+        return false
+        #endif
+    }
 }
 
 #if os(Windows)

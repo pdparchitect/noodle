@@ -40,14 +40,6 @@ final class WorkspaceMailboxTests: XCTestCase {
         let folder = try WorkspaceMailbox(workspace: root, path: "own", create: true)
         try folder.copyUnlessPresent(from: source, named: "copy")
 
-        func firstBlock(_ url: URL) throws -> off_t {
-            let file = open(url.path, O_RDONLY)
-            defer { close(file) }
-            XCTAssertEqual(fsync(file), 0)
-            var place = log2phys(l2p_flags: 0, l2p_contigbytes: 4096, l2p_devoffset: 0)
-            guard fcntl(file, F_LOG2PHYS_EXT, &place) != -1 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-            return place.l2p_devoffset
-        }
         let copy = root.appendingPathComponent("own/copy")
         XCTAssertEqual(try firstBlock(copy), try firstBlock(source))
         var info = stat()
@@ -199,4 +191,14 @@ final class WorkspaceMailboxTests: XCTestCase {
         try folder.writeData(Data("own".utf8), named: "link")
         XCTAssertEqual(try Data(contentsOf: target), Data("private".utf8))
     }
+}
+
+/// Where a file starts on the disk: files that share blocks start in the same place.
+func firstBlock(_ url: URL) throws -> off_t {
+    let file = open(url.path, O_RDONLY)
+    defer { close(file) }
+    XCTAssertEqual(fsync(file), 0)
+    var place = log2phys(l2p_flags: 0, l2p_contigbytes: 4096, l2p_devoffset: 0)
+    guard fcntl(file, F_LOG2PHYS_EXT, &place) != -1 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    return place.l2p_devoffset
 }

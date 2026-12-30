@@ -453,7 +453,7 @@ public struct WorkspaceRepository: Sendable {
             where !workspaceFiles.contains(name) {
             try workspaceFiles.writeData(Data(initial.utf8), named: name, replaceExisting: false)
         }
-        try workspaceFiles.writeData(Data((Self.renderedAgentInstructions(configuration.agent, backstory: backstory, owner: configuration.owner) + folderInstructions + ToolProviderSkills.instructions(workspace: directory)).utf8), named: "AGENTS.md")
+        try workspaceFiles.updateData(Data((Self.renderedAgentInstructions(configuration.agent, backstory: backstory, owner: configuration.owner) + folderInstructions + ToolProviderSkills.instructions(workspace: directory)).utf8), named: "AGENTS.md")
         #if os(Windows)
         // Windows can refuse symbolic links under a standard user token.
         if !workspaceFiles.contains("CLAUDE.md") {
@@ -468,9 +468,9 @@ public struct WorkspaceRepository: Sendable {
         #endif
 
         let skillsChanged = agent.archivedAt == nil ? try recordSkills(of: agent, hadSkills: messengerFiles.contains("SKILL.md")) : false
-        try messengerFiles.writeData(Data(Self.messengerSkill.utf8), named: "SKILL.md")
+        try messengerFiles.updateData(Data(Self.messengerSkill.utf8), named: "SKILL.md")
         try WorkspaceMailbox(workspace: directory, path: ".agents/skills/preferences-and-memory", create: true)
-            .writeData(Data(Self.preferencesAndMemorySkill.utf8), named: "SKILL.md")
+            .updateData(Data(Self.preferencesAndMemorySkill.utf8), named: "SKILL.md")
         #if os(Windows)
         try synchronizeWindowsClaudeSkills(in: directory)
         #endif
@@ -804,8 +804,8 @@ public struct WorkspaceRepository: Sendable {
             let existed = native.contains(name)
             guard let target = try? WorkspaceMailbox(workspace: directory, path: ".claude/skills/\(name)", create: true) else { continue }
             guard !existed || target.contains(generated) else { continue }
-            try target.writeData(Data(), named: generated)
-            try target.writeData(data, named: "SKILL.md")
+            try target.updateData(Data(), named: generated)
+            try target.updateData(data, named: "SKILL.md")
         }
     }
     #else
@@ -1662,19 +1662,20 @@ public struct WorkspaceRepository: Sendable {
     /// Appends a page of messages, reading and writing each conversation's transcript once rather than per message.
     public func append(contentsOf messages: [ChatMessage]) throws {
         for (conversationID, page) in Dictionary(grouping: messages, by: \.conversationID) {
-            let file = conversationDirectory(id: conversationID).appendingPathComponent("messages.json")
-            try withConversationLock(conversationID) {
-                try write(try loadMessages(conversationID: conversationID) + page, to: file)
-            }
+            try withConversationLock(conversationID) { try add(page, to: conversationID) }
         }
     }
 
+    /// Called under the conversation lock.
+    private func add(_ messages: [ChatMessage], to conversationID: UUID) throws {
+        let file = conversationDirectory(id: conversationID).appendingPathComponent("messages.json")
+        if try AtomicFile.append(array: Self.encoder.encode(messages), to: file) { return }
+        try write(try loadMessages(conversationID: conversationID) + messages, to: file)
+    }
+
     private func append(_ message: ChatMessage, updatingActivity: Bool) throws {
-        let file = conversationDirectory(id: message.conversationID).appendingPathComponent("messages.json")
         try withConversationLock(message.conversationID) {
-            var messages = try loadMessages(conversationID: message.conversationID)
-            messages.append(message)
-            try write(messages, to: file)
+            try add([message], to: message.conversationID)
             if updatingActivity { recordActivity(of: message) }
         }
     }
@@ -2266,11 +2267,15 @@ public struct WorkspaceRepository: Sendable {
         return value.isEmpty ? nil : value
     }
 
-    func write<Value: Encodable>(_ value: Value, to url: URL) throws {
+    private static var encoder: JSONEncoder {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        try AtomicFile.write(encoder.encode(value), to: url)
+        return encoder
+    }
+
+    func write<Value: Encodable>(_ value: Value, to url: URL) throws {
+        try AtomicFile.write(Self.encoder.encode(value), to: url)
     }
 
     private func read<Value: Decodable>(_ type: Value.Type, from url: URL) throws -> Value {

@@ -185,6 +185,11 @@ public final class WorkspaceMailbox: @unchecked Sendable {
         _ = try publishData(data, named: name, replaceExisting: replaceExisting)
     }
 
+    /// Leaves a file that already holds the data as it is, for those brought up to date again and again.
+    public func updateData(_ data: Data, named name: String) throws {
+        if (try? read(name, limit: data.count)) != data { try writeData(data, named: name) }
+    }
+
     /// Unlike an optional seed write, a result file must fail if its name is occupied.
     public func writeNewData(_ data: Data, named name: String) throws {
         guard try publishData(data, named: name, replaceExisting: false) else { throw Self.invalid() }
@@ -324,8 +329,8 @@ public final class WorkspaceMailbox: @unchecked Sendable {
             return
         }
         let target = try folder ?? WorkspaceMailbox(workspace: workspace, path: ".agents/skills/" + name, create: true)
-        try target.writeData(Data(), named: ".noodle-managed")
-        try target.writeData(Data(instructions.utf8), named: "SKILL.md")
+        try target.updateData(Data(), named: ".noodle-managed")
+        try target.updateData(Data(instructions.utf8), named: "SKILL.md")
         if let executable { try target.symlink(command, destination: executable.path) }
     }
 }

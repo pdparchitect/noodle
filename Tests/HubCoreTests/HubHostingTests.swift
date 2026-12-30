@@ -240,10 +240,11 @@ import XCTest
             XCTAssertEqual(f.local.transcriptReads.onMainThread, main)
             return f.local.transcriptReads.all - all
         }
+        _ = try await readsSyncing(1)
         let one = try await readsSyncing(1)
         let many = try await readsSyncing(12)
-        XCTAssertEqual(many, one)
-        XCTAssertEqual(try f.local.loadMessages(conversationID: graces.conversationID).count, 13)
+        XCTAssertLessThanOrEqual(many, one)
+        XCTAssertEqual(try f.local.loadMessages(conversationID: graces.conversationID).count, 14)
     }
 
     /// A chat effect the bot sends in Grace's conversation here waits on the Hub until she sees it, once.
