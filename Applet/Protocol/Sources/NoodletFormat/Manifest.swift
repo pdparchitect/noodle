@@ -76,6 +76,8 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
   public var embeds: [String]?
   /// Whether it also runs in an ordinary browser, from its own files alone, so its install page can play it.
   public var web: Bool?
+  /// Files it can't start without, which its install page downloads before it plays it. Applet has them already.
+  public var assets: [String]?
   /// Menus it adds to the Mac's menu bar while it is in front.
   public var menus: [NoodletMenu]?
   /// Files publishing leaves out, as patterns in the form a `.gitignore` has them.
@@ -175,7 +177,7 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
   }
   enum CodingKeys: String, CodingKey {
     case version, title, runtime, entry, summary, symbol, color, iconStyle, window, permissions, category, controls, layout, runs, theme
-    case display, orientation, backgroundColor, embeds, web, menus, ignore, source
+    case display, orientation, backgroundColor, embeds, web, assets, menus, ignore, source
   }
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -207,6 +209,7 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
     }
     embeds = try c.decodeIfPresent([String].self, forKey: .embeds)
     web = try c.decodeIfPresent(Bool.self, forKey: .web)
+    assets = try c.decodeIfPresent([String].self, forKey: .assets)
     menus = try c.decodeIfPresent([NoodletMenu].self, forKey: .menus)
     ignore = try c.decodeIfPresent([String].self, forKey: .ignore)
     source = try? c.decodeIfPresent(NoodletSource.self, forKey: .source)
@@ -293,6 +296,7 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
     if web == true, let permission = permissions?.first {
       throw AppletError("With \"web\": true it runs in an ordinary browser too, which can't give it \(permission). Remove one of them.")
     }
+    for asset in assets ?? [] { try NoodletPath.validate(asset) }
     for entry in embeds ?? [] { try Self.checkEmbed(entry) }
     try NoodletMenu.validate(menus ?? [])
     if let category, !Self.knownCategories.contains(category) {

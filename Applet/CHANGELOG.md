@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- A noodlet played in the browser from its install page can download the files it needs before it starts, with a progress bar, and browsers keep them for next time. Ask your bot to list them in one you have already published, then publish the changes.
+
 ## [0.38.0] - 2026-12-30
 
 ### Added
