@@ -31,9 +31,14 @@ BUILDS = {
                   ".github/workflows/server-computer-runtime.yml"],
         "workflow": "Build Noodle Server Computer's runtime",
     },
+    # One WebKit, built for each folder it installs into, as it works only there.
     "server-applet-webkit": {
-        "paths": ["Server/Applet/WebKit", "scripts/bundle-libraries.sh", ".github/workflows/server-applet-webkit.yml"],
-        "workflow": "Build Noodle Server Applet's WebKit",
+        "paths": ["Server/WebKit", "scripts/bundle-libraries.sh", ".github/workflows/server-webkit.yml"],
+        "workflow": "Build Noodle Server's WebKit",
+    },
+    "server-browser-webkit": {
+        "paths": ["Server/WebKit", "scripts/bundle-libraries.sh", ".github/workflows/server-webkit.yml"],
+        "workflow": "Build Noodle Server's WebKit",
     },
 }
 ARCHES = {"arm64", "x86_64"}

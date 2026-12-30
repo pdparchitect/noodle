@@ -4,7 +4,7 @@
 
 ### Added
 
-- Browsers on Linux: Noodle Server Browser, nbrowserd, keeps the browsers people make and lend to their bots, with their sign-ins, history and downloads, and people can watch one live. Point Noodle Server at it with `browsers:`, limit how many each person on a plan keeps with a plan’s `browsers: limit:`, and turn them off with `enabled: false` under `browsers:` or under a plan’s, as computers and noodlets. Pages can’t reach the server or its local network unless nbrowserd’s `local-network: true` allows it. Each browser downloads up to 2 GB a file, four at a time, and all of nbrowserd’s pages together use at most half the server’s memory.
+- Browsers on Linux: Noodle Server Browser, nbrowserd, a download of its own beside Noodle Server Applet, keeps the browsers people make and lend to their bots, with their sign-ins, history and downloads, and people can watch one live. Point Noodle Server at it with `browsers:`, limit how many each person on a plan keeps with a plan’s `browsers: limit:`, and turn them off with `enabled: false` under `browsers:` or under a plan’s, as computers and noodlets. Pages can’t reach the server or its local network unless nbrowserd’s `local-network: true` allows it. Each browser downloads up to 2 GB a file, four at a time, and all of nbrowserd’s pages together use at most half the server’s memory. Bots upload files to pages, take screenshots and fetch downloads with nbrowserd and the server running as their own accounts, as installed.
 
 ### Changed
 

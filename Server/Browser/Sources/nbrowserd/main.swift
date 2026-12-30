@@ -58,13 +58,15 @@ for name in named.isEmpty ? configuration.clients : named {
 }
 
 let data = configuration.data
+// Files a client hands over with its transfers, in a folder only nbrowserd opens.
+let transfers = data.appendingPathComponent("Transfers", isDirectory: true)
 let host: NBrowserHost
 // The WebKit Noodle Server Browser carries, beside nbrowserd wherever a link to it is.
 let webkit = URL(fileURLWithPath: "/proc/self/exe").resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent("webkit")
 do {
     host = try MainActor.assumeIsolated {
-        // Files pass beside the socket, where noodled finds them, as Noodle Browser keeps them beside its own on a Mac.
-        try NBrowserHost(data: data, transfers: configuration.socket.deletingLastPathComponent(), webkit: webkit,
+        try FileManager.default.createDirectory(at: transfers, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        return try NBrowserHost(data: data, transfers: transfers, webkit: webkit,
                          localNetwork: configuration.localNetwork,
                          openH264: OpenH264(data: data, allowed: configuration.openH264, service: "nbrowserd"))
     }
@@ -77,7 +79,7 @@ let server: BrowserConnectionServer
 do {
     // Anyone may reach the socket; the kernel says who connected, and only the accounts allowed are answered.
     server = try BrowserConnectionServer(
-        socket: configuration.socket, permissions: 0o666,
+        socket: configuration.socket, permissions: 0o666, transfers: transfers,
         authenticate: { fd in
             _ = try BrowserConnection.authenticatePeer(fd, users: allowed)
             return NBrowserHost.hub

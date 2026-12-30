@@ -1,23 +1,28 @@
 #!/bin/bash
-# Builds the WPE WebKit nappletd runs noodlets in, from WebKit's pinned release, into OUTPUT_FOLDER/webkit: WebKit and
-# its helper processes, the GStreamer plugins its media and sound play through, the TLS module its network process
-# fetches with, and the libraries they link that a Linux machine may lack, with every licence. The machine's own
-# graphics drivers stay its own (BUNDLE_SYSTEM below), as do bubblewrap, which sandboxes each page, and its fonts.
-# WebKit finds its helper processes where it was installed, so it is built for the folder Noodle Server Applet installs
-# into, /usr/local/lib/nappletd/webkit, and works only there.
-# Usage: build-webkit.sh OUTPUT_FOLDER [WORK_FOLDER]. Needs, as Ubuntu names them, what
-# .github/workflows/server-applet-webkit.yml installs. WORK_FOLDER/sources gets WebKit's release and, on Debian or Ubuntu
+# Builds the WPE WebKit nappletd runs noodlets in and nbrowserd its browsers, from WebKit's pinned release, into
+# OUTPUT_FOLDER/webkit: WebKit and its helper processes, the GStreamer plugins its media and sound play through, the
+# TLS module its network process fetches with, and the libraries they link that a Linux machine may lack, with every
+# licence. The machine's own graphics drivers stay its own (BUNDLE_SYSTEM below), as do bubblewrap, which sandboxes
+# each page, and its fonts.
+# WebKit finds its helper processes where it was installed, so it is built for the folder of the program that carries
+# it, /usr/local/lib/SERVICE/webkit, and works only there: SERVICE is nappletd, for Noodle Server Applet, or nbrowserd,
+# for Noodle Server Browser.
+# Usage: build-webkit.sh SERVICE OUTPUT_FOLDER [WORK_FOLDER]. Needs, as Ubuntu names them, what
+# .github/workflows/server-webkit.yml installs. WORK_FOLDER/sources gets WebKit's release and, on Debian or Ubuntu
 # with deb-src, each bundled library's source package, which the release packs beside it.
 # CI builds this once for what it is built from (scripts/prebuilt.py) and releases fetch it. Bumping this revision
 # rebuilds it unchanged, on the libraries Ubuntu has fixed since. Revision 1.
 set -euo pipefail
 webkit=2.54.6
 webkit_sha256=4f13364740c9fb2d406fb838f5d0369cfc7e9e8037fee5f42b3c7283ac36ffcb
-prefix=/usr/local/lib/nappletd/webkit
+case "${1:-}" in
+    nappletd | nbrowserd) prefix=/usr/local/lib/$1/webkit ;;
+    *) echo "Usage: build-webkit.sh nappletd|nbrowserd OUTPUT_FOLDER [WORK_FOLDER]" >&2; exit 1 ;;
+esac
 
 here=$(cd "$(dirname "$0")" && pwd)
-output=$(mkdir -p "$1" && cd "$1" && pwd)
-work=${2:-$(mktemp -d)}
+output=$(mkdir -p "$2" && cd "$2" && pwd)
+work=${3:-$(mktemp -d)}
 work=$(mkdir -p "$work" && cd "$work" && pwd)
 log() { "$@" >>"$work/build.log" 2>&1 || { tail -60 "$work/build.log" >&2; exit 1; }; }
 cd "$work"
@@ -38,11 +43,11 @@ log ninja -C build -j"$(nproc)"
 DESTDIR="$work/stage" log cmake --install build
 rm -rf "$output/webkit" && mkdir -p "$output" && mv "$work/stage$prefix" "$output/webkit"
 out=$output/webkit
-# Its headers and pkg-config files stay, for nappletd to build against; the release leaves them out.
+# Its headers and pkg-config files stay, for the program to build against; the release leaves them out.
 rm -rf "$out/bin"
 
 # The GStreamer plugins pages play media and sound through, from the system's GStreamer: decoders free of patent
-# licences only, and fakeaudiosink, which nappletd plays into, as nobody listens on a server. nappletd points GStreamer
+# licences only, and fakeaudiosink, which pages play into, as nobody listens on a server. The program points GStreamer
 # here, so the system's own plugins are never mixed with these.
 triplet=$(gcc -dumpmachine)
 plugins=/usr/lib/$triplet/gstreamer-1.0
@@ -57,7 +62,7 @@ install -m 755 "/usr/lib/$triplet/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner"
 install -m 644 "/usr/lib/$triplet/gio/modules/libgiognutls.so" "$out/lib/gio/modules/"
 
 # The machine's graphics drivers must match its kernel and GPU, so they and what loads them stay its own.
-. "$here/../../../scripts/bundle-libraries.sh"
+. "$here/../../scripts/bundle-libraries.sh"
 : > "$work/source-packages.txt"
 programs=("$out"/lib/libWPEWebKit-2.0.so.* "$out"/lib/wpe-webkit-2.0/WPE*Process "$out"/lib/wpe-webkit-2.0/injected-bundle/*.so \
     "$out"/lib/gstreamer-1.0/*.so "$out"/lib/gio/modules/*.so "$out/libexec/gst-plugin-scanner")
