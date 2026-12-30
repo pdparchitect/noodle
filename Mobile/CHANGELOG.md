@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.69.3] - 2026-12-30
+
 ### Changed
 
 - When your Hub or your plan there leaves out browsers, Noodle no longer lists them or offers them to your bots.

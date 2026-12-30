@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.77.0] - 2026-12-30
+
 ### Added
 
 - Turn browsers off, for everyone in Settings > Plans or for one plan in its editor, as you can computers and noodlets. People keep their browsers for later, but neither they nor their bots can use them, and any browser they’re watching closes. Their bots aren’t reminded about tabs they left open either.

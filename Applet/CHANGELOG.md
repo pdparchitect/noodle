@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-30
+
 ### Added
 
 - A noodlet can show the files it saves in Finder when you click a button in it, so you can copy files in or out. It only shows them, never opens them. Ask your bot to add this to a noodlet.
