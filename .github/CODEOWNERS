@@ -1,0 +1,2 @@
+# Release jobs run code from the whole repository with the signing keys at hand, so every change needs its owner.
+* @pdparchitect

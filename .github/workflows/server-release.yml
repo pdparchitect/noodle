@@ -136,6 +136,7 @@ jobs:
   # noodled for the Mac, signed with Developer ID and notarized.
   macos:
     runs-on: macos-26
+    environment: mac-release
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
