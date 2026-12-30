@@ -772,8 +772,14 @@ struct ManagedHarnessTests {
                 runtime.removeHarness(.claudeCode) { done.resume(returning: $0) }
             }
         }
+        let deadline = ContinuousClock.now + .seconds(60)
         while runtime.harnessSetup.activity[.claudeCode] != nil && runtime.coordinator.heldAgents[ada.id] == nil {
-            await Task.yield()
+            guard ContinuousClock.now < deadline else {
+                runtime.harnessSetup.cancel(.claudeCode)
+                Issue.record("Remove stayed active for 60 seconds without holding Ada.")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(10))
         }
         #expect(runtime.coordinator.heldAgents[ada.id] == "Held while Claude Code is removed")
         #expect(runtime.harnessSetup.activity[.claudeCode] != nil, "The card offers Cancel.")
