@@ -2861,7 +2861,7 @@ extension LinkShare {
         self.init(id: share.id, requested: share.requested, items: share.items.map {
             Item(name: $0.name, kind: $0.kind == .file ? .file : .secret, filename: $0.filename)
         }, note: share.note, state: State(rawValue: share.state.rawValue) ?? .expired, once: share.once,
-                  expiresAt: share.expiresAt, createdAt: share.createdAt)
+                  expiresAt: share.expiresAt, createdAt: share.createdAt, openedUntil: share.openedUntil)
     }
 }
 

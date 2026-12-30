@@ -1,0 +1,25 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+import Foundation
+import HubWire
+import XCTest
+
+final class LinkShareTests: XCTestCase {
+    private func used(openedUntil: Date?) -> LinkShare {
+        LinkShare(id: UUID(), requested: false, items: [.init(name: "Notes", kind: .file)], state: .used, once: true, createdAt: Date(), openedUntil: openedUntil)
+    }
+
+    /// A single-use file the bot has open is still there to remove, and its card says so.
+    func testAUsedFileStillOpenSaysSo() {
+        let open = used(openedUntil: Date().addingTimeInterval(600))
+        XCTAssertTrue(open.isOpen)
+        XCTAssertEqual(open.title, "Used, Still Open")
+        XCTAssertNotNil(open.expiryText)
+        for closed in [used(openedUntil: nil), used(openedUntil: Date().addingTimeInterval(-1))] {
+            XCTAssertFalse(closed.isOpen)
+            XCTAssertEqual(closed.title, "Used")
+            XCTAssertNil(closed.expiryText)
+        }
+    }
+}
