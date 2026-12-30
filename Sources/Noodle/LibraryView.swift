@@ -72,9 +72,9 @@ struct LibrarySectionIcon: View {
     let size: CGFloat
 
     var body: some View {
-        Image(systemName: section.symbol).font(.system(size: size * 0.4)).foregroundStyle(.primary.opacity(0.72))
+        Image(systemName: section.symbol).font(.system(size: size * 0.4)).foregroundStyle(Color.primary.opacity(0.72))
             .frame(width: size, height: size)
-            .background(.primary.opacity(0.09), in: Circle())
+            .background(Color.primary.opacity(0.09), in: Circle())
             .accessibilityHidden(true)
     }
 }
