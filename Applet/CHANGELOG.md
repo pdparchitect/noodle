@@ -14,6 +14,10 @@
 - Bots can record a noodlet for up to 5 minutes, not 1. Without a length, a recording still lasts 30 seconds.
 - With Show in Dock off, Noodle Applet is now in the Dock while a noodlet or any other window is open, so it has its menu bar and is in the app switcher like any other app. It leaves the Dock when you close the last one. With one noodlet open, the icon is that noodlet’s own.
 
+### Fixed
+
+- The sound of a noodlet’s recording stays with its picture. It ran ahead, more the longer the recording, when the Mac was busy.
+
 ## [0.38.0] - 2026-12-30
 
 ### Added
