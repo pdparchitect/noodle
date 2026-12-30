@@ -4,8 +4,6 @@
 import AppKit
 import AppletBridge
 import HubLink
-import NoodletRuntime
-import NoodleRuntimeSettings
 @testable import NoodleRuntime
 import SwiftUI
 import XCTest
@@ -34,14 +32,6 @@ import XCTest
             return profile != nil
         }
         profile?.close()
-    }
-
-    /// Rows beside each other are told apart by their colour as well as their symbol.
-    func testNeighbouringRowsHaveDifferentColours() {
-        let rows = [LibrarySection.recent] + (NoodletManifest.knownCategories + [LibrarySection.other]).map(LibrarySection.category) + [.computers, .browsers]
-        let colours = rows.map { $0.colour % BotAvatarPalette.gradients.count }
-        for (one, next) in zip(colours, colours.dropFirst()) { XCTAssertNotEqual(one, next) }
-        XCTAssertEqual(Set(rows.map(\.colour)).count, rows.count)
     }
 
     /// In the icon grid a category is a picture with its name and how much it holds, and a click opens its page.

@@ -8,7 +8,6 @@ import NoodleCore
 import NoodleRuntime
 import NoodleRuntimeSettings
 import NoodleSettingsUI
-import NoodleWallpaper
 import NoodletRuntime
 import SwiftUI
 
@@ -19,17 +18,6 @@ extension LibrarySection {
         case .category(let name): NoodletManifest.symbol(forCategory: name)
         case .computers: "desktopcomputer"
         case .browsers: "globe"
-        }
-    }
-
-    /// One of the colours bots, computers and browsers have, another than the rows beside it.
-    var colour: Int {
-        let categories = NoodletManifest.knownCategories
-        return switch self {
-        case .recent: 0
-        case .category(let name): 1 + (categories.firstIndex(of: name) ?? categories.count)
-        case .computers: categories.count + 2
-        case .browsers: categories.count + 3
         }
     }
 
@@ -78,13 +66,16 @@ struct SidebarLibrary: View {
     }
 }
 
-/// A row's symbol on its colour, as bots without a picture have.
+/// A row's symbol, grey on a quiet circle the size of the pictures bots and groups have.
 struct LibrarySectionIcon: View {
     let section: LibrarySection
     let size: CGFloat
 
     var body: some View {
-        IconBadge(appearance: IconAppearance(symbol: section.symbol, colour: section.colour), symbol: section.symbol, size: size)
+        Image(systemName: section.symbol).font(.system(size: size * 0.4)).foregroundStyle(.primary.opacity(0.72))
+            .frame(width: size, height: size)
+            .background(.primary.opacity(0.09), in: Circle())
+            .accessibilityHidden(true)
     }
 }
 
