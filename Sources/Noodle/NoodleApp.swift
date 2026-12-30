@@ -498,7 +498,11 @@ struct RootView: View {
             return CommandPaletteItem(
                 id: conversation.id.uuidString, kind: isGroup ? .group : .bot, title: store.title(for: conversation),
                 detail: about, keywords: [about] + (isGroup ? participants.map(\.displayName) : []),
-                icon: AnyView(ConversationAvatar(participants: participants, isGroup: isGroup, size: 24))) {
+                icon: AnyView(ConversationAvatar(participants: participants, isGroup: isGroup, size: 24)),
+                send: store.composerUnavailableReason(for: conversation) != nil ? nil : { text in
+                    do { try store.sendCommand(text, to: conversation.id) }
+                    catch { store.errorMessage = error.localizedDescription }
+                }) {
                     store.selectedConversationID = conversation.id
                     DispatchQueue.main.async(execute: focusSelectedComposer)
                 }

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Send a message from the command palette (⌘K): type @, an agent’s name and your message, such as @James have a look, then Return. It goes to that agent and the conversation opens. # does the same for a Mission or group.
+
 ### Fixed
 
 - Holding ↑ or ↓ in the command palette (⌘K) moves through the whole list, not by one row.

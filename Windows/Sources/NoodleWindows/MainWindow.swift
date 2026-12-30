@@ -516,11 +516,16 @@ import WinUI
     }
 
     private func paletteItems(for conversation: String?) -> [PaletteItem] {
-        var items = PaletteItem.conversations(in: source.sections) { [weak self] id in
+        var items = PaletteItem.conversations(in: source.sections, open: { [weak self] id in
             guard let self else { return }
             self.open(id)
             _ = try? (Xaml.find(self.conversation.root, "Composer") as TextBox).focus(.programmatic)
-        }
+        }, send: { [source, root] text, id in
+            Task { @MainActor in
+                do { try await source.send(text, files: [], to: id, interrupt: false) }
+                catch { await Dialog.tell("That didn’t work", error.localizedDescription, over: root) }
+            }
+        })
         if !places.isEmpty {
             items.append(.command("New Bot", glyph: "\u{E8FA}", shortcut: .newBot) { [weak self] in self?.perform(.newBot) })
         }

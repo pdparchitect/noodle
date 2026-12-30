@@ -26,16 +26,19 @@ struct CommandPaletteItem: Identifiable {
     var shortcut: ShortcutDefinition?
     var confirmation: Confirmation?
     let icon: AnyView
-    let run: () -> Void
+    var run: () -> Void
+    /// Sends a message typed after its name, for a bot or group that takes one now.
+    var send: ((String) -> Void)?
 
     init(id: String, kind: CommandPaletteKind, title: String, detail: String = "", keywords: [String] = [],
-         icon: AnyView, run: @escaping () -> Void) {
+         icon: AnyView, send: ((String) -> Void)? = nil, run: @escaping () -> Void) {
         self.id = id
         self.kind = kind
         self.title = title
         self.detail = detail
         self.keywords = keywords
         self.icon = icon
+        self.send = send
         self.run = run
     }
 
@@ -99,8 +102,18 @@ struct CommandPaletteSheet: View {
 
     private var results: [CommandPaletteItem] {
         let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let entries = items.map { CommandPaletteEntry(id: $0.id, kind: $0.kind, title: $0.title, keywords: $0.keywords) }
-        return CommandPalette.results(entries, for: text).compactMap { byID[$0.id] }
+        let entries = items.map { CommandPaletteEntry(id: $0.id, kind: $0.kind, title: $0.title, keywords: $0.keywords,
+                                                        takesMessages: $0.send != nil) }
+        guard let message = CommandPalette.message(in: text, to: entries) else {
+            return CommandPalette.results(entries, for: text).compactMap { byID[$0.id] }
+        }
+        // Choosing one opens it, as without a message, and sends it.
+        return message.recipients.compactMap { byID[$0.id] }.map { item in
+            var row = item
+            row.detail = "Send “\(message.body)”"
+            row.run = { item.run(); item.send?(message.body) }
+            return row
+        }
     }
 
     private var current: CommandPaletteItem? {

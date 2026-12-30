@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- Send a message from the command palette (⌘K): type @, a bot’s name and your message, such as @James have a look, then Return. It goes to that bot and the conversation opens. # does the same for a group.
+
 ### Fixed
 
 - ⌘C followed quickly by ⌘V no longer opens Choose Conversation with Context. Its double tap, of whichever modifier you chose in Settings › Keybindings, counts only when no other key or mouse button is pressed with it or in between.

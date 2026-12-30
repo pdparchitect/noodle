@@ -591,7 +591,11 @@ extension MainWindow {
         return CommandPaletteItem(id: conversation.id.uuidString, kind: conversation.kind == .group ? .group : .bot,
                                   title: model.title(of: conversation),
                                   detail: model.investigation(conversation.id)?.sidebarDetail ?? about, keywords: [about] + members,
-                                  icon: AnyView(ConversationPicture(model: model, conversation: conversation, size: 24))) {
+                                  icon: AnyView(ConversationPicture(model: model, conversation: conversation, size: 24)),
+                                  send: !model.takesMessages(conversation) ? nil : { [model] text in
+                                      do { try model.sendFromShortcut(text, files: [], to: conversation.id) }
+                                      catch { model.problem = error.localizedDescription }
+                                  }) {
             window.selectSidebarItem(.conversation(conversation.id), in: model, fromKeyboard: false)
         }
     }
