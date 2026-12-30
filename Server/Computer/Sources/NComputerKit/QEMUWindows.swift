@@ -177,10 +177,14 @@ import Glibc
     }
 
     private func displayForStart(_ machine: WindowsMachine) async -> WindowsMachine.Display {
+        machine.display(supportsVirtioGPU: await Self.hasVirtioGPU(machine.architecture.qemu), driverDisc: driverDisc)
+    }
+
+    /// Whether `qemu` has virtio's GPU, which not every build has.
+    static func hasVirtioGPU(_ qemu: String) async -> Bool {
         // Some QEMU builds exit successfully even when help says the optional device is missing.
-        let help = try? await Self.output(machine.architecture.qemu, ["-device", "virtio-gpu-pci,help"])
-        let supportsGPU = help.map { String(decoding: $0, as: UTF8.self).contains("virtio-gpu-pci options:") } ?? false
-        return machine.display(supportsVirtioGPU: supportsGPU, driverDisc: driverDisc)
+        let help = try? await output(qemu, ["-device", "virtio-gpu-pci,help"])
+        return help.map { String(decoding: $0, as: UTF8.self).contains("virtio-gpu-pci options:") } ?? false
     }
 
     /// Windows on firmware it has not run on before keeps the display layout of the last, as a base installed at

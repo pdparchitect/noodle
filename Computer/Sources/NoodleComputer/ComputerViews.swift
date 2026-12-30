@@ -531,7 +531,7 @@ struct NewComputerView: View {
             Button("Cancel") { dismiss() }.disabled(creating).keyboardShortcut(.cancelAction)
               .buttonStyle(.plain).foregroundStyle(Color.accentColor)
             Spacer()
-            Text("New Linux Container").font(.headline)
+            Text("New Container").font(.headline)
             Spacer()
             Button("Create") {
               Task {

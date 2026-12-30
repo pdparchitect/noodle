@@ -10,7 +10,7 @@ import ContainerizationOCI
 import Foundation
 import Virtualization
 
-/// How a Linux computer reaches the network: through NAT as usual, or through a gateway that holds it to a policy.
+/// How a container reaches the network: through NAT as usual, or through a gateway that holds it to a policy.
 public enum ComputerNetwork: Sendable {
     case nat
     case gateway(GatewayAttachment)

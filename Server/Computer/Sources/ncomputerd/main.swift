@@ -82,13 +82,14 @@ for name in options.clients {
 let computers: LinuxComputers
 do {
     computers = try MainActor.assumeIsolated {
-        // Linux computers' virtual machines keep their sockets beside ncomputerd's own, and Windows' and macOS's
-        // screens are written there too while someone watches, in memory rather than on disk.
+        // Container computers' virtual machines keep their sockets beside ncomputerd's own, and Windows', macOS's and
+        // Linux's screens are written there too while someone watches, in memory rather than on disk.
         let runtime = options.socket.deletingLastPathComponent()
         let machines = runtime.appendingPathComponent("ncomputerd-vms", isDirectory: true)
         let screens = runtime.appendingPathComponent("ncomputerd-screens", isDirectory: true)
         return try LinuxComputers(data: options.data, windows: QEMUWindows(data: options.data, screens: screens),
                                   macOS: QEMUMacOS(data: options.data, screens: screens),
+                                  linux: QEMULinux(data: options.data, screens: screens),
                                   containers: CloudHypervisorContainers(data: options.data, runtime: machines, networking: networking),
                                   openH264: OpenH264(data: options.data, allowed: options.openH264, service: "ncomputerd"))
     }
@@ -116,7 +117,7 @@ Task { @MainActor in
         await computers.sweep()
     }
 }
-// Linux computers' images are checked for newer versions now and every 12 hours, as Noodle Computer checks on the Mac;
+// Containers' images are checked for newer versions now and every 12 hours, as Noodle Computer checks on the Mac;
 // a computer moves to one only when its administrator says, with ncomputerctl update.
 Task { @MainActor in
     while true {

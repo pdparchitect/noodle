@@ -133,7 +133,20 @@ final class ManifestTests: XCTestCase {
             XCTAssertTrue("\($0.localizedDescription)".contains("web"), "\($0)")
         }
         XCTAssertNoThrow(try manifest(#","web":false,"permissions":["camera"]"#))
+        XCTAssertEqual(try manifest(#","web":true,"touch":true"#).touch, true)
+        XCTAssertNil(played.touch, "Nothing says it works by touch")
         XCTAssertFalse(String(decoding: try JSONEncoder().encode(try manifest("")), as: UTF8.self).contains("web"))
+    }
+
+    /// The files its install page has before it plays it are its own.
+    func testAssetsAreFilesOfItsOwn() throws {
+        XCTAssertNil(try manifest("").assets)
+        let listed = try manifest(#","web":true,"assets":["data/pak0.pak","game.wasm"]"#)
+        XCTAssertEqual(listed.assets, ["data/pak0.pak", "game.wasm"])
+        XCTAssertEqual(try JSONDecoder().decode(NoodletManifest.self, from: JSONEncoder().encode(listed)).assets, listed.assets)
+        for path in ["../pak0.pak", "/pak0.pak", ""] {
+            XCTAssertThrowsError(try manifest(#","assets":["\#(path)"]"#), path)
+        }
     }
 
     /// The sites a noodlet may show in a frame are whole https sites, written as their origin.

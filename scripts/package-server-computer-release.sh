@@ -3,7 +3,8 @@
 # and packs it as dist/server-VERSION/Noodle-Server-Computer-linux-ARCH.tar.gz and its checksum, beside Noodle Server's.
 # Packs on Debian or Ubuntu, as CI does, which says where each bundled library's licence is. On arm64,
 # NOODLE_MACOS_AGENT names Noodle's agent for macOS, which only a Mac builds (swiftc -O -o noodle-agent
-# Computer/Resources/macOS/guest/NoodleAgent.swift), for macOS computers on Apple silicon Macs running Linux.
+# Computer/Resources/Agent/NoodleAgent.swift), for macOS computers on Apple silicon Macs running Linux. The same agent
+# is built here for Linux computers.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 version="$(tr -d '[:space:]' < "$root/Server/VERSION")"
@@ -60,6 +61,11 @@ for library in $(paths "${programs[@]/#/$computer/}"); do
     cp -L "/usr/share/doc/$package/copyright" "$computer/licenses/$package.txt"
 done
 install -m 644 "$root/Computer/Resources/Windows/guest/"* "$computer/windows-guest/"
+# Noodle's agent for Linux computers, with Ubuntu's setup of it, built with the Swift this machine has, which matches
+# the Ubuntu release Linux computers install, and Swift's own libraries inside it.
+mkdir -p "$computer/ubuntu-guest"
+swiftc -O -static-stdlib -o "$computer/ubuntu-guest/noodle-agent" "$root/Computer/Resources/Agent/NoodleAgent.swift"
+install -m 644 "$root/Computer/Resources/Linux/guest/setup.sh" "$root/Computer/Resources/Linux/guest/noodle-agent.service" "$computer/ubuntu-guest/"
 # Noodle Computer's file helper, which people's Files runs in a Desktop or Shell computer, built as the Mac's is.
 mkdir -p "$computer/linux-guest"
 CGO_ENABLED=0 GOOS=linux GOARCH="$([[ "$arch" == arm64 ]] && echo arm64 || echo amd64)" \

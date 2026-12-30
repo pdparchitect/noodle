@@ -9,10 +9,14 @@ import SwiftUI
 private let signInScheme = "noodle-mobile"
 
 extension HubChats {
+    /// Each list loads whether or not the others do, so a Hub that cannot say one still shows the rest. Throws the first
+    /// failure, once all were tried.
     func loadTools() async throws {
-        try await loadConnections()
-        try await loadComputers()
-        try await loadBrowsers()
+        var failure: Error?
+        for load in [loadConnections, loadComputers, loadBrowsers] {
+            do { try await load() } catch { failure = failure ?? error }
+        }
+        if let failure { throw failure }
     }
 
     func loadConnections() async throws {

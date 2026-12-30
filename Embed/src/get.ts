@@ -7,12 +7,16 @@
 //   /github/OWNER/REPO[/FOLDER]  the noodlet at the top of a public GitHub repo, or in one of its folders
 //   /player/github/OWNER/REPO[/FOLDER]  its clip with an Install button, for X to frame inside a post; no page names it now
 //   /video/github/OWNER/REPO[/FOLDER]   the clip: GitHub serves it as a download, which not every browser plays
-//   /play/github/OWNER/REPO[/FOLDER]/-/FILE  a file of a noodlet that says it runs on the web, for the page to play it
+//   /play[/COMMIT]/github/OWNER/REPO[/FOLDER]/-/FILE  a file of a noodlet that says it runs on the web, for the page to play it
 //   /button.svg                  the button's picture; /button-play.svg and /button-try.svg for a noodlet that runs on the web
 //
 // What /play serves is a stranger's code. It is shut in three times over: the page's frame is sandboxed, so it is of no
 // origin and reads nothing of ours; its own headers sandbox it again and keep it to its own files; and it is only
 // served to a frame, so nobody can use this as a host.
+//
+// With its commit in the address a file never changes, so browsers and Cloudflare keep it. Chrome keeps nothing a
+// sandboxed frame loads, so the page itself loads the files a noodlet lists as its assets, before it starts, and hands
+// them to the frame.
 //
 // The clip is .github/preview.mp4, which Applet leaves out when it installs. A noodlet without one has a picture card.
 //
@@ -42,7 +46,7 @@ const PERMISSIONS: Record<string, { name: string, icon: string }> = {
 const CATEGORIES = ['Games', 'Productivity', 'Utilities', 'Developer', 'Data', 'Creativity', 'Media', 'Writing', 'Learning', 'Lifestyle']
 
 // On a phone, which cannot install one, the page offers to send its own link to a Mac instead, and shows the noodlet's
-// picture rather than a way to play it: most are made for a keyboard or a mouse (#788). On a Mac no browser
+// picture rather than a way to play it, unless it says it works by touch: most are made for a keyboard or a mouse. On a Mac no browser
 // says whether Applet is there, but opening it takes the focus from the page: when nothing does, it is probably missing.
 export const SCRIPT = `(() => {
   const at = (id) => document.getElementById(id);
@@ -52,7 +56,7 @@ export const SCRIPT = `(() => {
   addEventListener('resize', fit);
   more.addEventListener('click', () => { summary.className += ' whole'; fit(); });
   const phone = navigator.share && matchMedia('(pointer: coarse)').matches, theatre = at('theatre');
-  if (theatre && phone) {
+  if (theatre && phone && !theatre.classList.contains('touch')) {
     const shot = theatre.querySelector('.shot');
     theatre.remove();
     if (shot) {
@@ -65,6 +69,9 @@ export const SCRIPT = `(() => {
     const { width, height } = play.dataset;
     const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
     screen.style.setProperty('--shape', width / height);
+    // Safari on an iPhone gives a frame no taps unless the page around it listens for them too, and none it can
+    // cancel unless this listener could.
+    screen.addEventListener('touchstart', () => {}, { passive: false });
     // At the top of the page it is as wide as the rest; scrolled to, it has the window to itself.
     const grow = () => {
       const near = Math.min(1, Math.max(0, scrollY / theatre.offsetTop)), column = main.clientWidth - 56;
@@ -78,20 +85,75 @@ export const SCRIPT = `(() => {
     addEventListener('scroll', grow, { passive: true });
     new ResizeObserver(grow).observe(main);
     new ResizeObserver(grow).observe(screen);
-    play.addEventListener('click', () => {
-      const frame = document.createElement('iframe');
+    const loading = at('loading'), bar = at('bar'), again = at('again'), assets = JSON.parse(play.dataset.assets), files = new Map();
+    // The files it can't start without, by address. One that is not there is left for the noodlet to miss.
+    const load = async () => {
+      const parts = assets.filter((url) => !files.has(url)).map((url) => ({ url, size: 1, got: 0 }));
+      let shown = 0;
+      const show = () => {
+        const whole = parts.reduce((sum, part) => sum + part.size, 0);
+        shown = Math.max(shown, parts.reduce((sum, part) => sum + Math.min(part.got, part.size), 0) / whole);
+        bar.value = shown;
+      };
+      if (parts.length) bar.value = 0;
+      // Every size first, so the bar never has to go back.
+      const answers = await Promise.all(parts.map(async (part) => {
+        const response = await fetch(part.url);
+        if (!response.ok && response.status !== 404) throw new Error(String(response.status));
+        // A packed file's length is not what arrives.
+        if (response.ok && !response.headers.get('content-encoding')) part.size = Number(response.headers.get('content-length')) || 1;
+        return response;
+      }));
+      await Promise.all(parts.map(async (part, index) => {
+        const response = answers[index], chunks = [];
+        if (response.ok && response.body) {
+          const reader = response.body.getReader();
+          for (let next = await reader.read(); !next.done; next = await reader.read()) {
+            chunks.push(next.value);
+            if (part.size > 1) { part.got += next.value.length; show(); }
+          }
+        }
+        if (response.ok) files.set(part.url, new Blob(chunks, { type: response.headers.get('content-type') || '' }));
+        part.got = part.size;
+        show();
+      }));
+    };
+    let frame;
+    addEventListener('message', (event) => {
+      // The frame has no origin to name; what it gets is its own.
+      if (frame && event.source === frame.contentWindow && event.data === 'noodlet-assets') event.source.postMessage({ assets: files }, '*');
+    });
+    const start = async () => {
+      play.hidden = again.hidden = true;
+      loading.hidden = bar.hidden = false;
+      try { await load(); } catch {
+        bar.hidden = true;
+        again.hidden = false;
+        return;
+      }
+      frame = document.createElement('iframe');
       frame.title = document.title;
       frame.sandbox = 'allow-scripts allow-pointer-lock';
       // The sandbox leaves the frame without an origin of its own, so WebKit grants these only when any origin may have them.
       frame.allow = 'autoplay *; gamepad *';
       // Its keys are its own from the start.
-      frame.addEventListener('load', () => frame.focus({ preventScroll: true }));
+      frame.addEventListener('load', () => {
+        frame.className = 'on';
+        loading.hidden = true;
+        theatre.querySelector('.shot')?.pause?.();
+        full.hidden = !document.fullscreenEnabled;
+        frame.focus({ preventScroll: true });
+      }, { once: true });
       frame.src = play.dataset.play;
-      screen.replaceChildren(frame);
-      full.hidden = !document.fullscreenEnabled;
+      // Over its picture, unseen until it has loaded.
+      screen.append(frame);
+    };
+    play.addEventListener('click', () => {
       theatre.scrollIntoView({ behavior });
+      start();
     });
-    full.addEventListener('click', () => { screen.requestFullscreen().then(() => screen.firstChild.focus(), () => {}); });
+    again.addEventListener('click', start);
+    full.addEventListener('click', () => { screen.requestFullscreen().then(() => frame.focus(), () => {}); });
   }
   if (phone) {
     document.documentElement.classList.add('phone');
@@ -156,9 +218,12 @@ h1{margin:0;font-size:clamp(34px,5vw,50px);line-height:1.06;font-weight:700;lett
 .play{position:absolute;inset:0;width:fit-content;height:fit-content;margin:auto;padding:17px 40px;font-size:21px;box-shadow:0 14px 40px -8px #000a}
 main:has(+#theatre){padding-bottom:18px}
 #theatre{position:relative;display:flex;align-items:center;justify-content:center;height:100vh;height:100svh;padding:96px 16px;overflow:clip}
-#screen{position:relative;flex:none;--wide:round(down,min(100vw - 32px,(100vh - 192px)*var(--shape,1.4)),2px);width:var(--wide);height:round(down,var(--wide)/var(--shape,1.4),2px);border-radius:16px;overflow:hidden;background:#000;transform-origin:top;box-shadow:0 0 0 1px #ffffff1a,0 40px 120px -20px #000c}
+#screen{position:relative;flex:none;--wide:round(down,min(100vw - 32px,(100svh - 192px)*var(--shape,1.4)),2px);width:var(--wide);height:round(down,var(--wide)/var(--shape,1.4),2px);border-radius:16px;overflow:hidden;background:#000;transform-origin:top;box-shadow:0 0 0 1px #ffffff1a,0 40px 120px -20px #000c}
 #screen .shot{height:100%;margin:0;border-radius:0;object-fit:contain;box-shadow:none}
-#screen iframe{display:block;width:100%;height:100%;border:0;background:#fff;color-scheme:light}
+#screen iframe{position:absolute;inset:0;display:block;width:100%;height:100%;border:0;background:#fff;color-scheme:light;opacity:0;pointer-events:none;transition:opacity .3s}
+#screen iframe.on{opacity:1;pointer-events:auto}
+#loading{position:absolute;inset:0;display:grid;place-items:center;background:#0006}
+#bar{width:min(260px,60%);height:8px;accent-color:var(--blue);color-scheme:dark}
 #screen:fullscreen{width:100%;height:100%;border-radius:0;transform:none!important}
 #glow{position:fixed;z-index:-1;inset:0;overflow:hidden;background:#08090b;opacity:0;pointer-events:none}
 #glow img{position:absolute;inset:-10%;width:120%;height:120%;object-fit:cover;filter:blur(70px) saturate(1.5) brightness(.5)}
@@ -171,6 +236,9 @@ main:has(+#theatre){padding-bottom:18px}
 .round:hover{background:#ffffff30;color:#fff}.round:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
 .round svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 [hidden]{display:none!important}
+.phone #pill .install{display:none}
+.phone #theatre{align-items:flex-start;padding:16px 16px 96px}
+.phone #screen{--wide:round(down,min(100vw - 32px,(100svh - 112px)*var(--shape,1.4)),2px)}
 .shot{display:block;width:100%;margin-top:34px;border-radius:14px;box-shadow:0 0 0 1px var(--line),0 50px 90px -30px var(--shade),0 18px 40px -20px var(--shade)}
 .sorry{text-align:center}.sorry .summary{margin-inline:auto}
 dialog{width:min(440px,calc(100vw - 32px));padding:34px 30px 26px;border:0;border-radius:26px;background:var(--card);color:var(--ink);text-align:center;box-shadow:0 0 0 1px var(--line),0 50px 120px -20px #000b}
@@ -217,8 +285,8 @@ const X = 'https://x.com https://*.x.com https://twitter.com https://*.twitter.c
 
 type Noodlet = { owner: string, repo: string, folder: string }
 type Manifest = { title: string, summary: string, color: string, category: string | undefined, permissions: string[], web: Web | undefined }
-/** What the page plays, and the size of its window. */
-type Web = { entry: string, width: number, height: number }
+/** What the page plays, the size of its window, whether it says it works by touch, and the files it can't start without. */
+type Web = { entry: string, width: number, height: number, touch: boolean, assets: string[] }
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>
 
 const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
@@ -239,19 +307,23 @@ function parse(pathname: string): Noodlet | undefined {
 /** Whether a name is of a file in the package: never a hidden one, nor one outside it. */
 const isInside = (parts: string[]) => parts.every((part) => part && !part.startsWith('.') && !/[\/\\\u0000]/.test(part))
 
+// A noodlet has at most this many files.
+const MOST_ASSETS = 2000
+
 /** How a noodlet runs on the web, when it says it does and asks for nothing a browser cannot give. */
 function web(manifest: Record<string, unknown>): Web | undefined {
-  const { web, runtime, entry, permissions, window } = manifest
+  const { web, runtime, entry, permissions, window, touch, assets } = manifest
   if (web !== true || runtime !== 'html' || typeof entry !== 'string' || !entry.endsWith('.html') || !isInside(entry.split('/'))) return undefined
   if (permissions != null && !(Array.isArray(permissions) && permissions.length === 0)) return undefined
+  const listed = [...new Set(Array.isArray(assets) ? assets : [])].filter((name): name is string => typeof name === 'string' && isInside(name.split('/'))).slice(0, MOST_ASSETS)
   const size = (window ?? {}) as Record<string, unknown>
   const length = (value: unknown, usual: number) => typeof value === 'number' ? Math.round(Math.min(Math.max(value, 200), 4096)) : usual
-  return { entry, width: length(size.width, 900), height: length(size.height, 640) }
+  return { entry, width: length(size.width, 900), height: length(size.height, 640), touch: touch === true, assets: listed }
 }
 
 /** Its manifest as GitHub has it now; undefined when there is no noodlet there. Throws when GitHub cannot say. */
 async function manifest(base: string, fetcher: Fetch): Promise<Manifest | undefined> {
-  const response = await fetcher(`${base}/noodlet.json`, KEPT)
+  const response = await fetcher(`${base}/noodlet.json`, kept(base))
   if (response.status === 404) return undefined
   if (!response.ok) throw new Error(`GitHub answered ${response.status}`)
   const text = await response.text()
@@ -270,11 +342,24 @@ async function manifest(base: string, fetcher: Fetch): Promise<Manifest | undefi
   }
 }
 
-// Cloudflare keeps GitHub's answers a few minutes, so a page many people open asks GitHub seldom.
-const KEPT = { cf: { cacheTtlByStatus: { '200-299': 300, '404': 60 } } } as RequestInit
+const YEAR = 31_536_000
+/** Whether an address on GitHub names a commit, whose files never change. */
+const isFixed = (url: string) => /^\/[^/]+\/[^/]+\/[0-9a-f]{40}(?:\/|$)/.test(url.slice(RAW.length))
+
+/** Cloudflare keeps GitHub's answers, whatever the file, so what many people open asks GitHub seldom. */
+const kept = (url: string) => ({ cf: { cacheEverything: true, cacheTtlByStatus: { '200-299': isFixed(url) ? YEAR : 300, '404': 60 } } }) as RequestInit
+
+/** The commit a repo is at; undefined when GitHub does not say. Asked as git asks, which has no hourly limit as GitHub's API does. */
+async function commit(owner: string, repo: string, fetcher: Fetch): Promise<string | undefined> {
+  const url = `https://github.com/${path(owner, repo)}.git/info/refs?service=git-upload-pack`
+  try {
+    const response = await fetcher(url, { headers: { 'User-Agent': 'noodle-embed' }, ...kept(url) })
+    return response.ok ? /^[0-9a-f]{4}# service=git-upload-pack\n0000[0-9a-f]{4}([0-9a-f]{40}) HEAD\0/.exec(await response.text())?.[1] : undefined
+  } catch { return undefined }
+}
 
 async function exists(url: string, fetcher: Fetch): Promise<boolean> {
-  try { return (await fetcher(url, { method: 'HEAD', ...KEPT })).ok } catch { return false }
+  try { return (await fetcher(url, { method: 'HEAD', ...kept(url) })).ok } catch { return false }
 }
 
 // Enough for a few seconds; an address here is not a place to keep films.
@@ -283,7 +368,7 @@ const LARGEST_CLIP = 5 * 1_048_576
 /** Whether there is a clip to show: a file kept in Git LFS is only a pointer of some hundred bytes. */
 async function hasClip(url: string, fetcher: Fetch): Promise<boolean> {
   try {
-    const response = await fetcher(url, { method: 'HEAD', ...KEPT })
+    const response = await fetcher(url, { method: 'HEAD', ...kept(url) })
     const size = Number(response.headers.get('content-length'))
     return response.ok && size > 1024 && size <= LARGEST_CLIP
   } catch { return false }
@@ -292,13 +377,15 @@ async function hasClip(url: string, fetcher: Fetch): Promise<boolean> {
 /** A file from GitHub as what it is, or the part of it asked for: Safari plays nothing it cannot ask for in parts. */
 async function file(request: Request, url: string, type: string, rules: Record<string, string>, fetcher: Fetch): Promise<Response> {
   const range = request.headers.get('range')
-  const from = await fetcher(url, { method: request.method, headers: range ? { Range: range } : {}, ...KEPT })
+  const from = await fetcher(url, { method: request.method, headers: { 'Accept-Encoding': 'identity', ...(range && { Range: range }) }, ...kept(url) })
   const headers = new Headers({
     ...rules, 'Content-Type': type, 'Accept-Ranges': 'bytes', 'X-Content-Type-Options': 'nosniff',
-    'Cache-Control': from.ok ? 'public, max-age=300' : 'no-store',
+    'Cache-Control': !from.ok ? 'no-store' : isFixed(url) ? `public, max-age=${YEAR}, immutable` : 'public, max-age=300',
   })
   for (const name of ['content-length', 'content-range']) {
     const value = from.headers.get(name)
+    // Packed on the way here, its length is not the file's.
+    if (name === 'content-length' && from.headers.has('content-encoding')) continue
     if (value && (from.ok || name === 'content-range')) headers.set(name, value)
   }
   if (from.ok) return new Response(request.method === 'HEAD' ? null : from.body, { status: from.status, headers })
@@ -353,12 +440,88 @@ export const STAND_IN = `(() => {
     menu: Object.freeze({ set: async () => false }),
     window: Object.freeze(Object.fromEntries(['close', 'minimize', 'zoom', 'toggleFullScreen', 'mini', 'expand'].map((name) => [name, async () => {}]))),
   });
+  // Safari zooms the page on a double tap in a frame, whatever the noodlet's touch-action says, and what fills the frame
+  // then takes the pinch that would zoom back out. Where the noodlet wants no such zoom the second tap is only a click.
+  let last, down;
+  addEventListener('touchstart', (event) => {
+    const { clientX: x, clientY: y } = event.changedTouches[0], at = event.target;
+    const again = last && event.timeStamp - last.time < 350 && Math.hypot(x - last.x, y - last.y) < 40;
+    last = undefined;
+    down = event.touches.length === 1 ? { x, y } : undefined;
+    if (!down || !again || event.defaultPrevented || !event.cancelable || !(at instanceof Element) || at.closest('input, textarea, select, [contenteditable]')) return;
+    for (let part = at; part; part = part.parentElement) {
+      if (getComputedStyle(part).touchAction === 'auto') continue;
+      event.preventDefault();
+      down.only = true;
+      return;
+    }
+  }, { passive: false });
+  addEventListener('touchend', (event) => {
+    const { clientX, clientY, screenX, screenY } = event.changedTouches[0], from = down;
+    down = undefined;
+    if (!from || Math.hypot(clientX - from.x, clientY - from.y) > 10) return;
+    last = { x: clientX, y: clientY, time: event.timeStamp };
+    if (!from.only || event.defaultPrevented) return;
+    for (const type of ['mousedown', 'mouseup', 'click']) event.target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, composed: true, view: window, detail: 1, clientX, clientY, screenX, screenY }));
+  });
 })();`
+
+// Runs before the stand-in, for a noodlet that lists its assets: what it fetches of them comes from the page, which has
+// them already. Given their addresses.
+export const HANDED = `((listed) => {
+  const names = new Set(listed), asked = new WeakMap();
+  const files = new Promise((resolve) => {
+    addEventListener('message', function take(event) {
+      if (event.source !== parent || !(event.data?.assets instanceof Map)) return;
+      event.stopImmediatePropagation();
+      removeEventListener('message', take);
+      resolve(event.data.assets);
+    });
+  });
+  parent.postMessage('noodlet-assets', '*');
+  const find = (method, url) => {
+    try { url = new URL(url, document.baseURI); } catch { return; }
+    url.hash = url.search = '';
+    return String(method).toUpperCase() === 'GET' && names.has(url.href) ? url.href : undefined;
+  };
+  const real = fetch.bind(window);
+  window.fetch = async (input, init) => {
+    const request = input instanceof Request ? input : undefined, name = find(init?.method ?? request?.method ?? 'GET', request?.url ?? input);
+    if (!name || new Headers(init?.headers ?? request?.headers).has('range')) return real(input, init);
+    const file = (await files).get(name);
+    if (!file) return real(input, init);
+    (init?.signal ?? request?.signal)?.throwIfAborted();
+    const response = new Response(file, { headers: { 'Content-Type': file.type, 'Content-Length': file.size } });
+    return Object.defineProperty(response, 'url', { value: name });
+  };
+  const { open, send, abort } = XMLHttpRequest.prototype;
+  XMLHttpRequest.prototype.open = function (method, url, wait = true, ...rest) {
+    asked.set(this, wait ? find(method, url) : undefined);
+    return open.call(this, method, url, wait, ...rest);
+  };
+  XMLHttpRequest.prototype.send = function (body) {
+    const name = asked.get(this);
+    if (!name) return send.call(this, body);
+    files.then((all) => {
+      if (asked.get(this) !== name) return;
+      const file = all.get(name), url = file && URL.createObjectURL(file);
+      if (url) {
+        open.call(this, 'GET', url, true);
+        this.addEventListener('loadend', () => URL.revokeObjectURL(url), { once: true });
+      }
+      send.call(this, body);
+    });
+  };
+  XMLHttpRequest.prototype.abort = function () {
+    asked.delete(this);
+    return abort.call(this);
+  };
+})`
 
 const LARGEST_PAGE = 20 * 1_048_576
 
 /** A file of a noodlet that runs on the web, for the frame that plays it. `own` is where all of its files are. */
-async function part(request: Request, url: string, name: string, own: string, origin: string, fetcher: Fetch): Promise<Response> {
+async function part(request: Request, url: string, name: string, own: string, origin: string, assets: string[], fetcher: Fetch): Promise<Response> {
   const type = TYPES[/\.([^.]+)$/.exec(name)?.[1]?.toLowerCase() ?? ''] ?? 'application/octet-stream'
   const rules = {
     'Content-Security-Policy': [
@@ -373,12 +536,13 @@ async function part(request: Request, url: string, name: string, own: string, or
     'Vary': 'Sec-Fetch-Dest',
   }
   if (!type.startsWith('text/html')) return file(request, url, type, rules, fetcher)
-  const from = await fetcher(url, KEPT)
+  const from = await fetcher(url, kept(url))
   if (!from.ok || Number(from.headers.get('content-length')) > LARGEST_PAGE) {
     return new Response(null, { status: from.ok || from.status === 404 ? 404 : 503, headers: { ...rules, 'Cache-Control': 'no-store' } })
   }
   // After its doctype, without which a browser lays it out as pages were long ago.
-  const script = `<script>${STAND_IN}</script>`, text = (await from.text()).replace(/^\uFEFF/, '')
+  const handed = assets.length ? `<script>${HANDED}(${JSON.stringify(assets.map((asset) => own + path(asset)))})</script>` : ''
+  const script = `${handed}<script>${STAND_IN}</script>`, text = (await from.text()).replace(/^\uFEFF/, '')
   const top = /^\s*(?:<!--[\s\S]*?-->\s*)*<!doctype[^>]*>/i.exec(text)?.[0] ?? ''
   return new Response(request.method === 'HEAD' ? null : top + script + text.slice(top.length), {
     headers: { ...rules, 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'public, max-age=300' },
@@ -442,7 +606,7 @@ function player(noodlet: Noodlet, about: Manifest, icon: string | undefined, pre
 //   <meta name="twitter:player" content="${escape(address.replace('/github/', '/player/github/'))}">
 //   <meta name="twitter:player:width" content="480">
 //   <meta name="twitter:player:height" content="480">
-function page(noodlet: Noodlet, about: Manifest, icon: string | undefined, preview: string | undefined, card: string | undefined, clip: string | undefined, address: string): string {
+function page(noodlet: Noodlet, about: Manifest, icon: string | undefined, preview: string | undefined, card: string | undefined, clip: string | undefined, address: string, version: string | undefined): string {
   const { owner, repo, folder } = noodlet
   const title = escape(about.title), summary = escape(about.summary)
   const description = summary || `A noodlet by ${owner} on GitHub.`
@@ -452,10 +616,11 @@ function page(noodlet: Noodlet, about: Manifest, icon: string | undefined, previ
   const picked = badge(about, icon)
   const install = (label: string) => `<a class="button install" href="${escape(`noodlet://install?${query}`)}">${label}</a>`
   const shot = clip ? film(clip, preview, 'shot') : preview ? `<img class="shot" src="${escape(preview)}" alt="">` : ''
-  const play = (web: Web) => `<button class="button play" type="button" data-play="${escape(`/play/github/${path(owner, repo, folder)}/-/${path(web.entry)}`)}" data-width="${web.width}" data-height="${web.height}">${about.category === 'Games' ? 'Play' : 'Try It'}</button>`
+  const files = `/play${version ? `/${version}` : ''}/github/${path(owner, repo, folder)}/-/`
+  const play = (web: Web) => `<button class="button play" type="button" data-play="${escape(files + path(web.entry))}" data-width="${web.width}" data-height="${web.height}" data-assets="${escape(JSON.stringify(web.assets.map((asset) => address.slice(0, address.indexOf('/github/')) + files + path(asset))))}">${about.category === 'Games' ? 'Play' : 'Try It'}</button>`
   // Where it plays, the last thing on the page and as tall as the window.
-  const theatre = (web: Web) => `<section id="theatre" aria-label="${title}"><div id="glow">${preview ?? icon ? `<img src="${escape((preview ?? icon)!)}" alt="">` : ''}</div>
-<div id="screen">${shot}${play(web)}</div>
+  const theatre = (web: Web) => `<section id="theatre"${web.touch ? ' class="touch"' : ''} aria-label="${title}"><div id="glow">${preview ?? icon ? `<img src="${escape((preview ?? icon)!)}" alt="">` : ''}</div>
+<div id="screen">${shot}${play(web)}<div id="loading" hidden><progress id="bar" aria-label="Loading"></progress><button class="button" id="again" type="button" hidden>Try Again</button></div></div>
 <div id="pill">${picked}<b>${title}</b>${install('Install')}<button class="round" id="full" type="button" aria-label="Full Screen" title="Full Screen" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5l-4.5 4.5M6.5 13.5h-4v-4M2.5 13.5l4.5-4.5"/></svg></button></div>
 </section>
 `
@@ -525,7 +690,7 @@ async function answer(method: string, status: number, body: string, cache: strin
       'Cache-Control': cache,
       'Content-Security-Policy': [
         "default-src 'none'", `script-src ${await sha256(SCRIPT)}`, `style-src ${type.startsWith('image/') ? "'none'" : await sha256(style)}`,
-        `img-src ${RAW} https://usenoodle.app`, "media-src 'self'", "frame-src 'self'", "base-uri 'none'", "form-action 'none'", `frame-ancestors ${framedBy}`,
+        `img-src ${RAW} https://usenoodle.app`, "media-src 'self'", "connect-src 'self'", "frame-src 'self'", "base-uri 'none'", "form-action 'none'", `frame-ancestors ${framedBy}`,
       ].join('; '),
       'Referrer-Policy': 'no-referrer',
       'X-Content-Type-Options': 'nosniff',
@@ -545,13 +710,13 @@ export async function handleGet(request: Request, fetcher: Fetch = (url, init) =
   const drawn = BUTTONS[url.pathname]
   if (drawn) return answer(method, 200, drawn, 'public, max-age=86400', 'image/svg+xml')
 
-  const playing = /^\/play(\/github\/.+?)\/-\/(.+)$/.exec(url.pathname)
+  const playing = /^\/play(?:\/([0-9a-f]{40}))?(\/github\/.+?)\/-\/(.+)$/.exec(url.pathname)
   const inner = /^\/(player|video)(\/github\/.*)$/.exec(url.pathname), view = inner?.[1]
-  const noodlet = parse(playing?.[1] ?? inner?.[2] ?? url.pathname)
+  const noodlet = parse(playing?.[2] ?? inner?.[2] ?? url.pathname)
   if (!noodlet) return missing()
   const { owner, repo, folder } = noodlet
   if (BLOCKED.has(owner.toLowerCase()) || BLOCKED.has(`${owner}/${repo}`.toLowerCase())) return missing()
-  const base = `${RAW}/${path(owner, repo, 'HEAD', folder)}`
+  const base = `${RAW}/${path(owner, repo, playing?.[1] ?? 'HEAD', folder)}`
   let about: Manifest | undefined
   try { about = await manifest(base, fetcher) } catch {
     return sorry(method, 503, 'GitHub Isn’t Answering', 'Try again in a few minutes.')
@@ -560,18 +725,18 @@ export async function handleGet(request: Request, fetcher: Fetch = (url, init) =
   const recording = `${base}/.github/preview.mp4`, place = `/github/${path(owner, repo, folder)}`
   if (playing) {
     let parts: string[]
-    try { parts = playing[2]!.split('/').map(decodeURIComponent) } catch { return missing() }
+    try { parts = playing[3]!.split('/').map(decodeURIComponent) } catch { return missing() }
     if (!about.web || !isInside(parts)) return missing()
     const name = parts.join('/'), dest = request.headers.get('sec-fetch-dest')
     // Browsers say what they want a file for. A page that is not for a frame, or for nobody who says so, is not served.
     if (dest === 'document' || (!dest && /\.html?$/i.test(name))) {
       return new Response(null, { status: 302, headers: { 'Location': url.origin + place, 'Cache-Control': 'no-store', 'Vary': 'Sec-Fetch-Dest' } })
     }
-    return part(request, `${base}/${path(name)}`, name, `${url.origin}/play${place}/-/`, url.origin, fetcher)
+    return part(request, `${base}/${path(name)}`, name, `${url.origin}/play${playing[1] ? `/${playing[1]}` : ''}${place}/-/`, url.origin, about.web.assets, fetcher)
   }
   if (view === 'video') return await hasClip(recording, fetcher) ? file(request, recording, 'video/mp4', {}, fetcher) : missing()
   // Applet publishes what it draws under .github: an icon and a picture, for a noodlet without its own, and its link's card.
-  const filmed = hasClip(recording, fetcher)
+  const filmed = hasClip(recording, fetcher), version = about.web && view !== 'player' ? commit(owner, repo, fetcher) : undefined
   const [own, published, picture, taken, card] = await Promise.all(['icon.png', '.github/icon.png', 'preview.png', '.github/preview.png', '.github/card.png'].map(async (name) =>
     await exists(`${base}/${name}`, fetcher) ? `${base}/${name}` : undefined))
   const icon = own ?? published, preview = picture ?? taken, clip = await filmed ? `/video${place}` : undefined, address = url.origin + place
@@ -579,5 +744,5 @@ export async function handleGet(request: Request, fetcher: Fetch = (url, init) =
     if (!clip) return missing()
     return answer(method, 200, player(noodlet, about, icon, preview, clip, address), 'public, max-age=300', undefined, PLAYER_STYLE, X)
   }
-  return answer(method, 200, page(noodlet, about, icon, preview, card, clip, address), 'public, max-age=300')
+  return answer(method, 200, page(noodlet, about, icon, preview, card, clip, address, await version), 'public, max-age=300')
 }

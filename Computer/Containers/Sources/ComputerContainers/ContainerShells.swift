@@ -20,7 +20,7 @@ public final class GuestTerminalIO: ReaderStream, Writer, @unchecked Sendable {
     public func finish() { input.continuation.finish(); output.continuation.finish() }
 }
 
-/// The processes clients run in a Linux computer's workspace, as the computer's own user, by Noodle Computer on the
+/// The processes clients run in a container's workspace, as the computer's own user, by Noodle Computer on the
 /// Mac and ncomputerd on Linux alike.
 public enum ContainerProcesses {
     /// A client's shell: its own PTY, separate from the app's terminal, sharing the computer's files.
@@ -73,7 +73,7 @@ public enum ContainerProcesses {
     }
 }
 
-/// A client's shell in a Linux computer, with what it printed kept for clients to read.
+/// A client's shell in a container, with what it printed kept for clients to read.
 @MainActor public final class ContainerShell: ReplayedShell {
     public let id: UUID
     private let io: GuestTerminalIO

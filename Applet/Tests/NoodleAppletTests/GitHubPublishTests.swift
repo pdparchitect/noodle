@@ -118,6 +118,21 @@ import XCTest
     }
     private func going() throws -> [String] { try PublishedFile.all(in: NoodletPackage(url: package.url)).map(\.name) }
 
+    /// Its install page waits for the files it lists, so each has to be there.
+    func testEveryAssetItListsGoes() async throws {
+        let manifest = package.url.appendingPathComponent("noodlet.json")
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any])
+        fields["assets"] = ["art/moss.svg"]
+        try JSONSerialization.data(withJSONObject: fields).write(to: manifest)
+        _ = try await review()
+        fields["ignore"] = ["art/"]
+        try JSONSerialization.data(withJSONObject: fields).write(to: manifest)
+        publisher.ask(try XCTUnwrap(library.entries.first))
+        await publisher.work?.value
+        guard case .failed(let message) = publisher.state else { return XCTFail("\(publisher.state)") }
+        XCTAssertTrue("\(message)".contains("art/moss.svg"), "\(message)")
+    }
+
     func testWhatItIgnoresNeverGoes() async throws {
         try add("notes.txt", "art/moss.psd", "build/out.js")
         try write("*.psd\n/build/\n", ".gitignore")

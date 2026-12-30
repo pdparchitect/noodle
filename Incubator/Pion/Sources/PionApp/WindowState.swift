@@ -53,7 +53,7 @@ import SwiftUI
     var selectedTool: UUID?
     var selectedComputer: UUID?
     enum ComputerCreation: String, CaseIterable, Identifiable {
-        case linux = "New Linux Container"
+        case linux = "New Container"
         case ssh = "New SSH Connection"
 
         var id: Self { self }
