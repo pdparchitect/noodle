@@ -399,7 +399,7 @@ import NoodletWeb
                 recording.start(picture: { [weak session] in
                     guard let session else { throw AppletError("Session ended.") }
                     return try await session.picture(width: width)
-                }, duration: take == nil ? request.duration ?? 30 : 60, take: take)
+                }, duration: request.duration ?? (take == nil ? AppletOperation.usualRecording : AppletOperation.usualScript), take: take)
                 await session.listen(recording)
                 session.log.append("recording", "Started capture (MP4, 30 fps, with the \(AppletFormat.noun)'s sound).")
                 if take != nil {

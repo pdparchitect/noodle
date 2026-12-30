@@ -35,13 +35,20 @@ public enum AppletOperation: String, Codable, CaseIterable, Sendable {
     public var timeout: Int {
         switch self {
         case .build, .open, .restart, .archive: return 180
-        case .recordStop: return 60
-        case .record: return 120
+        // A film that fell behind may take `filmingGrace` longer, and then its sound goes in.
+        case .recordStop: return 180
+        case .record: return Int(Self.longestRecording + Self.filmingGrace(for: Self.longestRecording)) + 70
         default: return 30
         }
     }
+    /// The most seconds a video can last. Its sound is held in memory until it ends, some 11 MB a minute.
+    public static let longestRecording = 300.0
+    /// How long a script is filmed, and anything else, when nobody says.
+    public static let usualScript = 60.0, usualRecording = 30.0
+    /// The seconds a noodlet that draws slowly gets beyond a video of `duration` to be filmed whole.
+    public static func filmingGrace(for duration: Double) -> Double { max(10, duration / 6) }
     /// What `record` says when the time ran out before its script did.
-    public static let cutRecording = "The video ends before the script did. It can last 60 seconds, and a noodlet that draws slowly gets 10 more to be filmed."
+    public static let cutRecording = "The video ends before the script did. It lasts at most 60 seconds, or --duration seconds, up to 300. A noodlet that draws slowly gets a sixth longer to be filmed."
     public var isFileTransfer: Bool { self == .artifact }
 }
 
@@ -193,8 +200,8 @@ public struct AppletRequest: Codable, Sendable {
         }
         if operation == .record, text?.isEmpty != false { throw AppletError("record needs a --script to film.") }
         if operation == .present, text != nil, video != nil { throw AppletError("Use either --script or --video.") }
-        if let duration, !(0...60).contains(duration) {
-            throw AppletError("Duration must be 0–60 seconds.")
+        if let duration, !(0...AppletOperation.longestRecording).contains(duration) {
+            throw AppletError("Duration must be 0–\(Int(AppletOperation.longestRecording)) seconds.")
         }
         // Together, and as text on the way, they fit one message (`AppletConnection.maxFrame`).
         if let picture {
