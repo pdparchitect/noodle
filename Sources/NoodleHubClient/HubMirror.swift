@@ -81,6 +81,9 @@ import Observation
     /// Runs when bots here were added, removed or changed, so the app can reload them.
     /// New messages need no call: they land in the conversation files the app already watches.
     @ObservationIgnored public var onChange: (() -> Void)?
+    /// Runs with a bot here whose status, tasks or held calls changed: bots change these all day, and only that bot needs
+    /// reading again.
+    @ObservationIgnored public var onBotChanged: ((_ localAgentID: UUID) -> Void)?
     /// Runs with how far this Mac's user has read a conversation here, as the Hub keeps it: read on
     /// another device, or as the Hub had it when this Mac connected.
     @ObservationIgnored public var onRead: ((_ conversation: UUID, _ upTo: Date) -> Void)?
@@ -1129,7 +1132,7 @@ import Observation
         var changed = false
         for bot in bots {
             if let entry = entries.first(where: { $0.remote == bot.id }) {
-                try apply(bot, to: entry)
+                if try apply(bot, to: entry) { changed = true }
             } else {
                 _ = try adopt(bot)
                 changed = true
@@ -1157,8 +1160,8 @@ import Observation
 
     /// Puts each bot's tasks, as last listed, beside its copy here, in this Mac's conversations and bots.
     private func copyTasks() {
-        var changed = false
         for entry in entries {
+            var changed = false
             let tasks = (listedTasks[entry.remote] ?? []).map { task in
                 AgentTask(id: task.id, title: task.title, state: task.state == .waiting ? .waiting : .open,
                           conversationID: localConversation(remote: task.conversationID) ?? entry.conversation,
@@ -1183,8 +1186,8 @@ import Observation
                               createdAt: approval.createdAt)
             }
             if (try? repository.replaceApprovals(agentID: entry.agent, with: approvals)) == true { changed = true }
+            if changed { onBotChanged?(entry.agent) }
         }
-        if changed { onChange?() }
     }
 
     /// The user's decision on a call a bot on the Hub holds. The Hub runs it and wakes the bot; its list here follows.
@@ -1773,17 +1776,19 @@ import Observation
         return withStatus
     }
 
-    private func apply(_ bot: LinkBot, to entry: Entry) throws {
-        guard let agent = try repository.loadAgents().first(where: { $0.id == entry.agent }) else { return }
+    /// Brings the bot here up to date, and says whether the app must reload; its status alone is told apart.
+    @discardableResult private func apply(_ bot: LinkBot, to entry: Entry) throws -> Bool {
+        guard let agent = try repository.loadAgents().first(where: { $0.id == entry.agent }) else { return false }
+        var changed = false
         if agent.status != bot.status || agent.statusSetAt != bot.statusSetAt,
-           (try? repository.setAgentStatus(bot.status, agentID: agent.id, setAt: bot.statusSetAt)) != nil { onChange?() }
+           (try? repository.setAgentStatus(bot.status, agentID: agent.id, setAt: bot.statusSetAt)) != nil { onBotChanged?(agent.id) }
         if (agent.archivedAt != nil) != (bot.archivedAt != nil) {
             try repository.setAgentArchived(bot.archivedAt != nil, agentID: agent.id, now: bot.archivedAt ?? Date())
-            onChange?()
+            changed = true
         }
         if agent.suspendedUntil != bot.suspendedUntil {
             try repository.setAgentSuspended(until: bot.suspendedUntil, agentID: agent.id)
-            onChange?()
+            changed = true
         }
         var draft = bot.draft
         // A picture that could not be fetched yet keeps the one here.
@@ -1806,12 +1811,13 @@ import Observation
                 reasoningEffort: draft.reasoningEffort, publicDescription: draft.publicDescription,
                 avatarSymbolName: draft.avatarSymbolName, avatarColorIndex: draft.avatarColorIndex,
                 avatarImageData: draft.avatarImageData)
-            onChange?()
+            changed = true
         }
         if try repository.loadAgentBackstory(agent) != draft.backstory {
             try repository.updateAgentBackstory(agent, backstory: draft.backstory)
         }
         try repository.updateAgentVoice(agent, voice: draft.voice)
+        return changed
     }
 
     private func forget(_ entry: Entry) throws {

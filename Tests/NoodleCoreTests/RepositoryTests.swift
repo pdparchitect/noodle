@@ -667,6 +667,23 @@ final class RepositoryTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: repository.attachmentFileURL(attachment)), imageData)
     }
 
+    /// A file only a Hub has yet is listed from its record alone, which is not read again until the file comes.
+    func testAttachmentsWithoutTheirFileAreNotReadAgainUntilItComes() throws {
+        let created = try repository.createAgent(named: "Pictures")
+        let png = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP438DwHwAGgAJ/EEwb4QAAAABJRU5ErkJggg=="))
+        let imported = try repository.importAttachment(data: png, originalFilename: "dot.png", into: created.conversation.id,
+                                                       mediaType: "application/octet-stream")
+        let file = repository.attachmentFileURL(imported)
+        try FileManager.default.removeItem(at: file)
+        XCTAssertEqual(try repository.loadAttachments(conversationID: created.conversation.id).map(\.id), [imported.id])
+        let reads = repository.attachmentRecords.reads
+        _ = try repository.loadAttachments(conversationID: created.conversation.id)
+        XCTAssertEqual(repository.attachmentRecords.reads, reads)
+
+        try png.write(to: file)
+        XCTAssertEqual(try repository.loadAttachments(conversationID: created.conversation.id).first?.mediaType, "image/png")
+    }
+
     /// A device reading a conversation lists its attachments each time; an unchanged one is not
     /// read or checked again, but one whose type is wrong since is still repaired.
     func testUnchangedAttachmentsAreNotCheckedAgainButChangesAreSeen() throws {

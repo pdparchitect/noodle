@@ -1548,7 +1548,7 @@ public struct WorkspaceRepository: Sendable {
         let attachments = try entries.map { metadataURL in
             let metadata = metadataURL.path
             if let cached = attachmentRecords.value(at: metadata, matching: { [folder] in
-                FileRecordCache<ConversationAttachment>.stamp(directories: [folder], files: [metadata, folder + "/" + $0.storedFilename])
+                Self.attachmentStamp(folder: folder, metadata: metadata, file: $0.storedFilename)
             }) {
                 return cached
             }
@@ -1562,7 +1562,7 @@ public struct WorkspaceRepository: Sendable {
             let payloadName = sharesRecord ? storedAttachmentName(id: record.id, originalFilename: record.storedFilename) : record.storedFilename
             let attachment = Self.listed(record, storedFilename: payloadName)
             let fileStamp = FileRecordCache<ConversationAttachment>.stamp(directories: [], files: [folder + "/" + attachment.storedFilename])
-            let remember = { if let metadataStamp, let fileStamp { attachmentRecords.store(attachment, at: metadata, stamp: metadataStamp + fileStamp) } }
+            let remember = { if let metadataStamp { attachmentRecords.store(attachment, at: metadata, stamp: metadataStamp + (fileStamp ?? [])) } }
             if attachment.url != nil { remember(); return attachment }
             let fileURL = attachmentFileURL(attachment)
             guard let detectedMediaType = Pictures.mediaType(at: fileURL),
@@ -1586,6 +1586,13 @@ public struct WorkspaceRepository: Sendable {
         }
         attachmentRecords.keep(entries.map(\.path), within: folder + "/")
         return attachments.sorted { $0.createdAt < $1.createdAt }
+    }
+
+    /// A file that is not here, as one only a Hub has yet, adds nothing: the stamp changes when it comes.
+    private static func attachmentStamp(folder: String, metadata: String, file: String) -> [Int64]? {
+        FileRecordCache<ConversationAttachment>.stamp(directories: [folder], files: [metadata]).map {
+            $0 + (FileRecordCache<ConversationAttachment>.stamp(directories: [], files: [folder + "/" + file]) ?? [])
+        }
     }
 
     /// An attachment as listed: its card without the picture, which `cardImage` reads when the card is shown.
@@ -2342,7 +2349,10 @@ final class FileRecordCache<Value: Sendable>: @unchecked Sendable {
     /// Forgets what is gone from one folder, leaving the others' entries.
     func keep(_ entries: [String], within folder: String) {
         let entries = Set(entries)
-        lock.withLock { records = records.filter { !$0.key.hasPrefix(folder) || entries.contains($0.key) } }
+        // Only what is gone is touched: this runs for each conversation, over every conversation's entries.
+        lock.withLock {
+            for key in records.keys.filter({ $0.hasPrefix(folder) && !entries.contains($0) }) { records[key] = nil }
+        }
     }
 
     /// The identity and type of each entry, without following links, and for files also

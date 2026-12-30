@@ -6,6 +6,11 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Fixed
+
+- Typing no longer stalls when a bot on a Noodle Hub changes its status or its tasks. Noodle read every conversation again each time; it now updates only that bot, and reads only the conversations that changed.
+- A message that arrives just as a Hub’s bots or groups change shows as unread and notifies you, as any other does.
+
 ## [0.117.0] - 2026-12-30
 
 ### Added

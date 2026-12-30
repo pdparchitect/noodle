@@ -346,6 +346,24 @@ import XCTest
         XCTAssertNil(mirror.phase(ofAgent: UUID()), "a bot not on the Hub had a phase")
     }
 
+    /// Bots set their status all day; the app hears which bot it was, and does not read everything again.
+    func testAStatusFromTheHubIsAChangeOfThatBotAlone() async throws {
+        let f = try await fixture()
+        let mirror = f.mirror()
+        let agent = try await mirror.createBot(LinkBotDraft(name: "Alfred", provider: "claude-code", backstory: "A butler."))
+        await mirror.sync()
+        var everything = 0, bots: [UUID] = []
+        mirror.onChange = { everything += 1 }
+        mirror.onBotChanged = { bots.append($0) }
+        let remote = try XCTUnwrap(f.hub.repository.loadAgents().first)
+        _ = try f.hub.repository.setAgentStatus("Polishing silver", agentID: remote.id)
+        await mirror.sync()
+        XCTAssertEqual(bots, [agent.id])
+        XCTAssertEqual(everything, 0)
+        await mirror.sync()
+        XCTAssertEqual(bots, [agent.id], "Nothing changed since")
+    }
+
     /// A bot on the Hub shows here the status it set there, and when, also when it sets the same one again.
     func testABotShowsItsStatusFromTheHub() async throws {
         let f = try await fixture()
