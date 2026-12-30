@@ -95,6 +95,8 @@ import UniformTypeIdentifiers
     var scriptedPhases: [UUID: AgentRuntimePhase] = [:]
 
     private let messenger: MessengerBroker
+    /// What the person shares privately with their agents.
+    let privateShares: PrivateShareDesk
     private var toolBroker: ToolBridgeBroker?
     private let tools = ToolProviderRegistry()
     private let toolAssignments = ToolAssignmentStore()
@@ -140,6 +142,7 @@ import UniformTypeIdentifiers
         self.isScripted = isScripted
         defaults = harnessDefaults
         messenger = MessengerBroker(repository: repository)
+        privateShares = PrivateShareDesk(PrivateShares(repository: repository, key: isScripted ? PrivateShares.temporaryKey() : PrivateShares.keychainKey()))
         messenger.refusingPosts = { [store] id in Self.postsRefused(in: id, store: store) }
         messenger.awsCredentials = { [runtime, repository] id in await runtime.bedrockCredentials(for: id, repository: repository) }
         messenger.onGroupMembersChanged = { [weak self] before, after, lead in
@@ -162,6 +165,7 @@ import UniformTypeIdentifiers
         thisMac.symbolsNobodyChose = Set(RookStarterTeam.members.map(\.symbol))
         thisMac.chooseFaces = { names, worn in await AppleVoicePresentationGuesser().faces(for: names, avoiding: worn) }
         thisMac.onRead = { [weak self] id, _ in self?.markRead(id) }
+        connectPrivateShares()
         messenger.onWakesChanged = { [weak self] id in
             Task { @MainActor in guard let self else { return }; self.runtime.refreshWakes(for: id, repository: self.repository) }
         }
@@ -1112,6 +1116,25 @@ import UniformTypeIdentifiers
 
     /// Sends the champion's words about a task to its conversation, carrying the task so its agent knows which one
     /// to move on. Only the agent changes the task.
+    private func connectPrivateShares() {
+        privateShares.connect(messenger: messenger, thisMac: thisMac) { [weak self] id, note in
+            guard let self, !self.isScripted else { return }
+            self.runtime.wake(id, note: note, repository: self.repository)
+        }
+        privateShares.onShared = { [weak self] message, id in
+            guard let self else { return }
+            self.readTranscript(message.conversationID)
+            self.markRead(message.conversationID)
+            if !self.isScripted, let agent = self.agent(id) { self.runtime.notify([agent], repository: self.repository) }
+        }
+        privateShares.onError = { [weak self] in self?.problem = $0 }
+    }
+
+    /// The agent a conversation can share with privately: one alone with the person.
+    func privateSharePartner(in conversation: BotConversation) -> AgentRecord? {
+        conversation.kind == .direct && conversation.guest == nil ? agent(conversation.participantIDs.first) : nil
+    }
+
     func sendFeedback(_ text: String, on task: AgentTask, of agentID: UUID) throws {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty, let id = conversationID(for: task, of: agentID), let conversation = conversation(id) else { return }

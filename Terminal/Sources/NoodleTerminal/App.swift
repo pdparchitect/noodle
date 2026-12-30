@@ -93,6 +93,8 @@ struct Prompt {
     /// The field, such as "Name".
     var label: String
     var placeholder: String
+    /// Whether what is typed shows as dots.
+    var isSecret = false
     var finish: @MainActor (String?) -> Void
 }
 
@@ -302,11 +304,11 @@ struct Command {
     }
 
     /// Asks for one field of a form in the message field, with its value so far. Nil when Escape cancels the form.
-    func ask(_ title: String, _ label: String, value: String = "", placeholder: String? = nil) async -> String? {
+    func ask(_ title: String, _ label: String, value: String = "", placeholder: String? = nil, isSecret: Bool = false) async -> String? {
         closeAsking()
         return await withCheckedContinuation { continuation in
             setInput(value)
-            prompt = Prompt(title: title, label: label, placeholder: placeholder ?? label) { continuation.resume(returning: $0) }
+            prompt = Prompt(title: title, label: label, placeholder: placeholder ?? label, isSecret: isSecret) { continuation.resume(returning: $0) }
         }
     }
 
@@ -451,6 +453,12 @@ struct Command {
             if let reason = chats.unsent[message.id] ?? nil {
                 lines += wrapped(reason, width: bodyWidth).map { "   " + $0.styled(.red) }
             }
+            if let id = message.share {
+                let share = thread.bot?.shares.first { $0.id == id }
+                let text = [share?.title ?? LinkShare.endedTitle, share?.items.map(\.name).joined(separator: ", "), share?.expiryText,
+                            share?.state == .waiting ? "/private to share" : nil].compactMap { $0 }.joined(separator: " · ")
+                lines.append("   " + fitted("🔒 " + text, to: bodyWidth).styled(.dim))
+            }
             for attachment in message.attachments {
                 let text = attachment.url.map { "🔗 " + (attachment.card?.title ?? $0.absoluteString) }
                     ?? "📎 \(attachment.filename) · \(ByteCountFormatter.string(fromByteCount: Int64(attachment.byteCount), countStyle: .file))"
@@ -540,12 +548,16 @@ struct Command {
             }
             return [Self.promptMark + fitted(hint, to: fieldWidth).styled(.dim)]
         }
-        let lines = TerminalScreen.fieldLines(input, width: fieldWidth)
+        let shown = shownInput
+        let lines = TerminalScreen.fieldLines(shown, width: fieldWidth)
         let visible = visibleLines(lines)
         return visible.map { range in
-            (range.lowerBound == 0 ? Self.promptMark : "   ") + printable(String(input[range]))
+            (range.lowerBound == 0 ? Self.promptMark : "   ") + printable(String(shown[range]))
         }
     }
+
+    /// What the field shows of what is typed: a secret only as dots.
+    private var shownInput: [Character] { prompt?.isSecret == true ? input.map { _ in "•" } : input }
 
     private func visibleLines(_ lines: [Range<Int>]) -> ArraySlice<Range<Int>> {
         let at = fieldLine(of: cursor, in: lines)
@@ -557,11 +569,12 @@ struct Command {
         if let picker { return (fieldTop, promptWidth + 1 + min(columns(of: printable(picker.query)), width - promptWidth - 1)) }
         let fieldWidth = max(1, width - promptWidth - 1)
         guard !input.isEmpty else { return (fieldTop, promptWidth + 1) }
-        let lines = TerminalScreen.fieldLines(input, width: fieldWidth)
+        let shown = shownInput
+        let lines = TerminalScreen.fieldLines(shown, width: fieldWidth)
         let visible = visibleLines(lines)
         let at = fieldLine(of: cursor, in: lines)
         let line = lines[at]
-        let column = columns(of: printable(String(input[line.lowerBound..<cursor]))) + promptWidth + 1
+        let column = columns(of: printable(String(shown[line.lowerBound..<cursor]))) + promptWidth + 1
         return (fieldTop + (at - visible.startIndex), min(column, width))
     }
 

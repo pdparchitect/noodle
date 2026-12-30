@@ -224,6 +224,62 @@ import NoodleCore
         XCTAssertEqual(AgentPickerItem.visible(items, filter: "contracts").map(\.id), [f.directA.id])
     }
 
+    /// As in the command palette: @ lists bots, # groups, and a whole name with more words is a message to it.
+    func testPickerReadsPrefixesAndMessagesAsTheCommandPaletteDoes() {
+        let ines = AgentPickerItem(id: UUID(), title: "Ines", lastActivity: Date(timeIntervalSince1970: 10), isFloating: false, about: "Legal advice")
+        let legal = AgentPickerItem(id: UUID(), title: "Legal", lastActivity: Date(timeIntervalSince1970: 20), isFloating: false,
+                                    isGroup: true, members: ["Ines"])
+        let closed = AgentPickerItem(id: UUID(), title: "Coder", lastActivity: Date(timeIntervalSince1970: 5), isFloating: false, takesMessages: false)
+        let model = AgentPickerModel()
+        model.present([ines, legal, closed])
+        for (typed, found, message) in [
+            ("@", ["Ines", "Coder"], nil), ("#", ["Legal"], nil), ("@legal", ["Ines"], nil), ("#ines", ["Legal"], nil),
+            ("@Ines", ["Ines"], nil), ("@ines check the lease", ["Ines"], "check the lease"), ("#legal: meet at 3", ["Legal"], "meet at 3"),
+            ("@coder have a look", [], nil), ("ines check the lease", [], nil),
+        ] as [(String, [String], String?)] {
+            model.filter = typed
+            XCTAssertEqual(model.visible.map(\.title), found, typed)
+            XCTAssertEqual(model.message, message, typed)
+        }
+    }
+
+    /// Sent from the picker, a message goes at once and no window opens; with context it waits beside it, after any draft.
+    func testPickerSendsAMessageWithoutOpeningTheConversation() throws {
+        let f = try StoreFixture()
+        addTeardownBlock { @MainActor in f.cleanUp() }
+        let id = f.directA.id
+        XCTAssertTrue(AgentPickerController.shared.send("Check the lease", to: id, in: f.store))
+        XCTAssertEqual(f.store.messages(for: f.directA).last?.body, "Check the lease")
+        XCTAssertFalse(FloatingConversationPanels.shared.openIDs.contains(id))
+        XCTAssertFalse(AgentPickerController.shared.send("Hello", to: UUID(), in: f.store))
+        XCTAssertNotNil(f.store.errorMessage)
+    }
+
+    /// The arrows move the caret while a message to one conversation is written, and Return finishes a word still being composed.
+    func testPickerLeavesTextKeysToTheFieldWhileAMessageIsWritten() throws {
+        let panel = AgentPickerController.shared.makePanel()
+        var keys: [String] = []
+        panel.onKey = { keys.append("\($0)") }
+        let field = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 20))
+        panel.contentView = field
+        panel.makeFirstResponder(field)
+        func press(_ code: UInt16, _ characters: String) throws {
+            panel.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: panel.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                isARepeat: false, keyCode: code)))
+        }
+        try press(123, "\u{F702}")
+        XCTAssertEqual(keys, ["move(Noodle.AgentPickerItem.Direction.left)"])
+        panel.writesMessage = { true }
+        try press(123, "\u{F702}")
+        XCTAssertEqual(keys.count, 1)
+        try press(36, "\r")
+        XCTAssertEqual(keys.last, "pick")
+        field.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        try press(36, "\r")
+        XCTAssertEqual(keys.count, 2)
+    }
+
     func testPickerCallsOrRecordsInThePickedConversationWithTheirShortcuts() throws {
         let bindings = KeyboardBindings(defaults: defaults())
         let panel = AgentPickerController.shared.makePanel()

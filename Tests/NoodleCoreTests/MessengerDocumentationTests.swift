@@ -138,6 +138,7 @@ final class MessengerDocumentationTests: XCTestCase {
         message.task = TaskReference(id: UUID(), agentID: botID, title: "Find a venue")
         message.interrupt = true
         message.imported = true
+        message.share = UUID()
         var delivery = MessengerDelivery(me: me, conversation: conversation, participants: [me],
             sender: .init(handle: .user, displayName: "User"), message: message, attachments: [])
         delivery.reactions = [.init(emoji: "✅", sender: me)]
@@ -255,6 +256,7 @@ final class MessengerDocumentationTests: XCTestCase {
             case .tool: continue // Needs the app's tool bridge; covered by ToolCLITests.
             case .listBots, .addParticipant, .removeParticipant: continue // Needs a group lead; covered by LeadMembershipTests.
             case .withdrawApproval: continue // Needs a held call; covered by AgentApprovalTests.
+            case .requestShare, .listShares, .useShare, .openShare, .withdrawShare: continue // Need the app; covered by PrivateSharesTests.
             case .effect: options = ["confetti"] + conversation
             case .listMessages, .listParticipants: options = conversation
             case .react, .unreact: options = conversation + ["--message", message.id.uuidString, "--emoji", "✅"]

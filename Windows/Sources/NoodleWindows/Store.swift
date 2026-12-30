@@ -274,13 +274,15 @@ import ProductIdentity
                          delivery: message.author == .user ? message.delivery.title : nil,
                          canReact: runtime != nil && message.author != .system,
                          canTryAgain: false, canDiscard: false,
-                         authorChat: { if case .agent(let agent) = message.author { store.chat(of: agent) } else { nil } }())
+                         authorChat: { if case .agent(let agent) = message.author { store.chat(of: agent) } else { nil } }(),
+                         share: message.share.map { id in ShownShare(share: runtime?.shares(in: conversation.id).first { $0.id == id }) })
         }
         var chat = ShownChat(id: id, title: conversation.title(among: store.agents), detail: store.detail(of: conversation) ?? "",
                              status: store.statusLine(of: conversation).map { ShownChat.Status(line: $0.line, isStale: $0.isStale) },
                              unavailable: store.composerUnavailableReason(for: conversation), messages: Array(messages), hasEarlier: first > 0,
                              isWorking: working.contains(conversation.id), canStop: working.contains(conversation.id))
         chat.pause = runtime?.pause(of: conversation.id)
+        chat.canSharePrivately = runtime != nil && conversation.kind == .direct && conversation.guest == nil
         chat.mentionable = conversation.participants(among: store.agents).compactMap { agent in
             store.chat(of: agent.id).map { ShownMention(bot: agent.id, name: agent.displayName, chat: $0) }
         }
@@ -314,6 +316,19 @@ import ProductIdentity
             guard files.isEmpty else { throw CocoaError(.featureUnsupported) }
             _ = try store.send(text, to: conversation)
         }
+        refresh()
+    }
+
+    func share(_ items: [(name: String, content: ShareContent)], in id: String, answering request: UUID?, note: String?,
+               for expiry: LinkShare.Expiry) async throws {
+        guard let runtime, let conversation = UUID(uuidString: id) else { throw CocoaError(.featureUnsupported) }
+        try await runtime.share(items, in: conversation, answering: request, note: note, for: expiry)
+        refresh()
+    }
+
+    func endShare(_ share: UUID, in id: String) async throws {
+        guard let runtime, let conversation = UUID(uuidString: id) else { throw CocoaError(.featureUnsupported) }
+        try runtime.endShare(share, in: conversation)
         refresh()
     }
 

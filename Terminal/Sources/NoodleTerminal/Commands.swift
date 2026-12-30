@@ -74,6 +74,9 @@ extension App {
             Command(name: "file", argument: "path", summary: "Send a file from \(Desktop.computer)", fills: true, isAvailable: hasRow) {
                 [unowned self] in sendFile($0)
             },
+            Command(name: "private", summary: "Share files and secrets with the bot privately, answer what it asks for, or remove them", isAvailable: ownBot) {
+                [unowned self] _ in sharePrivately()
+            },
             Command(name: "new", argument: "bot or group", summary: "Make a bot or group", isAvailable: { [unowned self] in !hubs.chats.isEmpty },
                     options: { [Picker.Item(id: "bot", label: "bot"), Picker.Item(id: "group", label: "group")] }) {
                 [unowned self] in makeNew($0)
@@ -480,6 +483,62 @@ extension App {
         scroll = 0
         selected = nil
         perform { try await row.chats.send("", files: [url], to: row.thread) }
+    }
+
+    /// The bot's requests first, then something new to share, then what can be taken back.
+    private func sharePrivately() {
+        guard let (row, bot) = ownedBot else { return }
+        let chats = row.chats, title = "Share privately with \(bot.draft.name)"
+        Task {
+            let shares = bot.shares.filter { $0.state == .waiting || $0.state == .shared }
+            func names(_ share: LinkShare) -> String { share.items.map(\.name).joined(separator: ", ") }
+            var items: [Picker.Item] = []
+            for share in shares where share.state == .waiting {
+                items.append(Picker.Item(id: "answer \(share.id)", label: "Share \(names(share))", detail: share.note ?? ""))
+                items.append(Picker.Item(id: "end \(share.id)", label: "Decline \(names(share))"))
+            }
+            items += [Picker.Item(id: "file", label: "Share a file"), Picker.Item(id: "secret", label: "Share a secret")]
+            for share in shares where share.state == .shared {
+                items.append(Picker.Item(id: "end \(share.id)", label: "Remove \(names(share))", detail: share.expiryText ?? ""))
+            }
+            guard let item = await choose(title, { items }) else { return }
+            do {
+                if let share = shares.first(where: { item.id == "end \($0.id)" }) {
+                    try await chats.pairing.endShare(share.id, of: bot.id)
+                    return tell(share.state == .waiting ? "Declined." : "Removed.")
+                }
+                let request = shares.first { item.id == "answer \($0.id)" }
+                var contents: [(name: String, content: ShareContent)] = []
+                for wanted in request?.items ?? [LinkShare.Item(name: "", kind: item.id == "file" ? .file : .secret)] {
+                    guard let content = try await askToShare(wanted, title: title) else { return }
+                    contents.append(content)
+                }
+                guard let expiry = await choose("when it goes", { LinkShare.Expiry.allCases.map { Picker.Item(id: $0.rawValue, label: $0.title, current: $0 == .hour) } })
+                    .flatMap({ LinkShare.Expiry(rawValue: $0.id) }) else { return }
+                try await chats.pairing.share(contents, with: bot.id, answering: request?.id, for: expiry)
+                tell("Shared with \(bot.draft.name).")
+            } catch {
+                tell(error.localizedDescription)
+            }
+        }
+    }
+
+    /// Asks for one file or secret; one without a name yet is asked for that too. Nil when cancelled.
+    private func askToShare(_ item: LinkShare.Item, title: String) async throws -> (name: String, content: ShareContent)? {
+        if item.kind == .secret {
+            var name = item.name
+            if name.isEmpty {
+                guard let typed = await askRequired(title, "Name") else { return nil }
+                name = typed
+            }
+            guard let secret = await ask(title, name, isSecret: true) else { return nil }
+            guard !secret.isEmpty else { throw LinkError("\(name) can't be empty.") }
+            return (name, .secret(secret))
+        }
+        guard let typed = await askRequired(title, item.name.isEmpty ? "Path of the file" : "Path of \(item.name)") else { return nil }
+        guard let path = typedPath(typed, home: FileManager.default.homeDirectoryForCurrentUser.path) else { return nil }
+        let url = URL(fileURLWithPath: path)
+        return (item.name.isEmpty ? url.lastPathComponent : item.name, try .file(at: url))
     }
 
     func send(_ text: String) {

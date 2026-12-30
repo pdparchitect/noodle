@@ -112,6 +112,8 @@ Down to choose another. These act on the chosen message, or the newest:
 - `/open` opens one of its links or files, and `/save` saves a file to Downloads.
 - `/retry` sends a message that didn't go through again, and `/discard` deletes it.
 - `/file` and a path sends a file. You can drop a file on the window to type its path.
+- `/private` shares files and secrets with your own bot without putting them in the
+  conversation, answers what the bot asks for, and removes what you shared.
 
 Bots and groups:
 

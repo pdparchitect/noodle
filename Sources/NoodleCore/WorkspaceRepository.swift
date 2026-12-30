@@ -2090,6 +2090,7 @@ public struct WorkspaceRepository: Sendable {
         conversationID: UUID,
         body: String,
         attachmentIDs: [UUID] = [],
+        share: UUID? = nil,
         id: UUID = UUID(),
         now: Date = Date()
     ) throws -> ChatMessage {
@@ -2108,7 +2109,7 @@ public struct WorkspaceRepository: Sendable {
               Set(attachmentIDs).isSubset(of: availableAttachmentIDs) else {
             throw WorkspaceError.invalidAttachment
         }
-        let message = ChatMessage(
+        var message = ChatMessage(
             id: id,
             conversationID: conversationID,
             author: .agent(agentID),
@@ -2117,6 +2118,7 @@ public struct WorkspaceRepository: Sendable {
             delivery: .delivered,
             attachmentIDs: attachmentIDs
         )
+        message.share = share
         try append(message, updatingActivity: true)
         return message
     }
@@ -2146,6 +2148,7 @@ public struct WorkspaceRepository: Sendable {
         body: String,
         attachmentIDs: [UUID] = [],
         task: TaskReference? = nil,
+        share: UUID? = nil,
         id: UUID = UUID(),
         now: Date = Date(),
         interrupt: Bool = false
@@ -2165,6 +2168,7 @@ public struct WorkspaceRepository: Sendable {
             attachmentIDs: attachmentIDs
         )
         message.task = task
+        message.share = share
         message.interrupt = interrupt ? true : nil
         try append(message, updatingActivity: true)
         return message

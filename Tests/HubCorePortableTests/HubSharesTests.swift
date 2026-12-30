@@ -1,0 +1,64 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+import Foundation
+@testable import HubCore
+import HubLink
+@testable import NoodleCore
+import NoodleRuntime
+import NoodleToolConnections
+import XCTest
+
+/// Sharing with a Hub's bot privately from a device.
+@MainActor final class HubSharesTests: XCTestCase {
+    private func fixture() throws -> (bots: HubBots, repository: WorkspaceRepository, owner: HubUser, agent: AgentRecord) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("hub-shares-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let repository = WorkspaceRepository(rootURL: root)
+        try repository.prepare()
+        let access = HubAccess(url: root.appendingPathComponent("access.json"), personal: true)
+        let owner = try XCTUnwrap(access.users.first)
+        let agent = try repository.createAgent(named: "Oscar").agent
+        access.setOwner(owner, ofBot: agent.id)
+        let bots = HubBots(repository: repository, runtime: AgentRuntimeCoordinator(discovery: HarnessDiscovery(fixed: [:]), harnesses: HarnessSelection()),
+                           access: access, connections: HubConnections(root: root, access: access, service: ToolConnectionService(namespace: "test"),
+                                                                       tools: ToolProviderRegistry(), assignments: ToolAssignmentStore()),
+                           computers: nil, browsers: nil, applets: nil, uploads: root.appendingPathComponent("Uploads"),
+                           readMarks: root.appendingPathComponent("read.json"), pins: nil, notifications: nil)
+        return (bots, repository, owner, agent)
+    }
+
+    func testADeviceSharesAFileInPiecesAndSeesItListedWithoutItsContent() throws {
+        let f = try fixture(), upload = UUID()
+        try f.bots.receive(LinkSharePiece(upload: upload, offset: 0, data: Data("first-".utf8)), for: f.owner)
+        XCTAssertThrowsError(try f.bots.receive(LinkSharePiece(upload: upload, offset: 99, data: Data("x".utf8)), for: f.owner))
+        try f.bots.receive(LinkSharePiece(upload: upload, offset: 6, data: Data("second".utf8)), for: f.owner)
+        try f.bots.share(LinkShareDraft(botID: f.agent.id, items: [.init(name: "Notes", upload: upload, filename: "n.txt"), .init(name: "KEY", secret: "s3cret-77")],
+                                        expiry: .day), for: f.owner)
+        let bot = try XCTUnwrap(f.bots.bots(for: f.owner).first)
+        let share = try XCTUnwrap(bot.shares.first)
+        XCTAssertEqual(share.state, .shared)
+        XCTAssertEqual(share.items.map(\.filename), ["n.txt", nil])
+        XCTAssertEqual(try f.bots.messages(in: bot.conversationID, after: 0, for: f.owner).messages.last?.share, share.id)
+        XCTAssertFalse(String(decoding: LinkProtocol.encode(.bot(bot)), as: UTF8.self).contains("s3cret-77"))
+        try f.bots.endShare(share.id, of: f.agent.id, for: f.owner)
+        XCTAssertEqual(try f.bots.bots(for: f.owner).first?.shares.first?.state, .removed)
+    }
+
+    func testAnswersABotsRequestAndRefusesSomeoneElse() throws {
+        let f = try fixture()
+        let request = try f.bots.shares.request([("KEY", .secret)], reason: "To deploy", by: f.agent.id)
+        let draft = LinkShareDraft(botID: f.agent.id, answering: request.id, items: [.init(name: "KEY", secret: "v")], expiry: .once)
+        XCTAssertThrowsError(try f.bots.share(draft, for: HubUser(name: "Eve")))
+        try f.bots.share(draft, for: f.owner)
+        XCTAssertEqual(f.bots.shares.shares(of: f.agent.id).first?.state, .shared)
+    }
+
+    func testFilesTooLargeAreRefusedAndForgotten() throws {
+        let f = try fixture(), upload = UUID()
+        let piece = Data(count: PrivateShareLimits.bytes)
+        try f.bots.receive(LinkSharePiece(upload: upload, offset: 0, data: piece), for: f.owner)
+        XCTAssertThrowsError(try f.bots.receive(LinkSharePiece(upload: upload, offset: piece.count, data: Data([1])), for: f.owner))
+        XCTAssertThrowsError(try f.bots.share(LinkShareDraft(botID: f.agent.id, items: [.init(name: "Big", upload: upload, filename: "b")], expiry: .hour), for: f.owner))
+    }
+}

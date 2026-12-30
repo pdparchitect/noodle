@@ -3,10 +3,11 @@
 
 import AppIntents
 import AppKit
+import CoreSpotlight
 import Foundation
 import NoodleCore
 
-struct NoodleConversationEntity: AppEntity {
+struct NoodleConversationEntity: IndexedEntity {
     static let typeDisplayRepresentation = TypeDisplayRepresentation(
         name: "Noodle Conversation",
         numericFormat: "\(placeholder: .int) Noodle conversations"
@@ -14,8 +15,21 @@ struct NoodleConversationEntity: AppEntity {
     static let defaultQuery = NoodleConversationQuery()
 
     let id: String
-    let name: String
+    var name: String
     let kind: ConversationKind
+    /// What only Spotlight shows or finds it by; SpotlightPublisher fills these in.
+    var about = ""
+    var members: [String] = []
+    var picture: Data?
+
+    var attributeSet: CSSearchableItemAttributeSet {
+        let attributes = defaultAttributeSet
+        attributes.displayName = name
+        attributes.contentDescription = about.isEmpty ? (kind == .direct ? "Agent" : "Group") : about
+        attributes.keywords = members
+        attributes.thumbnailData = picture
+        return attributes
+    }
 
     var displayRepresentation: DisplayRepresentation {
         DisplayRepresentation(
@@ -175,6 +189,22 @@ struct OpenChatIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         try NoodleIntentEnvironment.store().openConversation(ConversationIntentSupport.id(of: conversation.id))
+        NSApp.activate()
+        return .result()
+    }
+}
+
+/// Opens the bot or group chosen in Spotlight. Shortcuts offers Open Chat instead, whose parameter saved shortcuts name.
+struct OpenFoundConversationIntent: OpenIntent {
+    static let title: LocalizedStringResource = "Open Chat"
+    static let isDiscoverable = false
+
+    @Parameter(title: "Agent or Group")
+    var target: NoodleConversationEntity
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        try NoodleIntentEnvironment.store().openConversation(ConversationIntentSupport.id(of: target.id))
         NSApp.activate()
         return .result()
     }

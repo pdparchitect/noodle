@@ -9,6 +9,7 @@
 - Drag your pins in the sidebar to put them in the order you want, in the list or as icons.
 - Computers, browsers and applets are in the sidebar’s search by name, and applets are in the command palette (⌘K) too.
 - Usage has a **Tasks** measure: how many tasks your agents completed over the period, counted once each from this version on, with the average tokens and cost per task.
+- Share files and secrets, such as an API key, with an agent privately in your own conversation with it: choose **Share Privately…** from the + beside the message field. An agent can ask for them too, and its message has **Share…** and **Decline**. What you share is encrypted, kept out of the conversation and the agent’s workspace, and goes after one use, an hour, a day or when you remove it.
 
 ### Changed
 

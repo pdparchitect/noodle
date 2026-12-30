@@ -35,7 +35,7 @@ import XCTest
             }
             hub = Hub(root: root.appendingPathComponent("Hub"), messenger: nil, browser: { try browser.call($0) },
                       surfaces: SurfaceOpeners(browser: opener))
-        } else { hub = Hub(root: root.appendingPathComponent("Hub"), messenger: nil) }
+        } else { hub = Hub(root: root.appendingPathComponent("Hub"), messenger: nil, shareKey: PrivateShares.temporaryKey()) }
         try hub.repository.prepare()
         let link = HubLinkService(hubName: "Mac mini", directory: root.appendingPathComponent("Hub/Link"),
                                   access: hub.access, profiles: hub.harnessProfiles, bots: hub.bots,
@@ -136,6 +136,31 @@ import XCTest
         let agent = try await mirror.createBot(LinkBotDraft(name: "Yuki", provider: "codex"))
         XCTAssertTrue(mirror.canCall(agent: agent.id))
         XCTAssertFalse(mirror.canCallNow(agent: agent.id), "callable with the Hub out of reach")
+    }
+
+    /// What is shared here goes to the Hub in pieces and stays there; here only its card shows, and can end it.
+    func testSharingPrivatelyWithAHubBotKeepsItOnTheHubAndShowsItsCardHere() async throws {
+        let f = try await fixture()
+        let mirror = f.mirror()
+        let agent = try await mirror.createBot(LinkBotDraft(name: "Alfred", provider: "claude-code"))
+        let hubAgent = try XCTUnwrap(f.hub.repository.loadAgents().first)
+        let large = Data((0..<(LinkProtocol.chunkSize + 100)).map { UInt8(truncatingIfNeeded: $0) })
+        try await mirror.share([PrivateShareContent(name: "Report", filename: "r.bin", data: large), PrivateShareContent(name: "KEY", secret: "k-9931")],
+                               localAgentID: agent.id, for: .day)
+        await mirror.sync()
+        let shown = try XCTUnwrap(mirror.shares[agent.id]?.first)
+        XCTAssertEqual(shown.state, .shared)
+        XCTAssertEqual(shown.items.map(\.name), ["Report", "KEY"])
+        let local = try conversation(of: agent.id, in: f.local)
+        XCTAssertEqual(try f.local.loadMessages(conversationID: local.id).last?.share, shown.id)
+
+        try await mirror.endShare(shown.id, localAgentID: agent.id)
+        await mirror.sync()
+        XCTAssertEqual(mirror.shares[agent.id]?.first?.state, .removed)
+
+        let request = try f.hub.bots.shares.request([("PIN", .secret)], reason: "To sign in", by: hubAgent.id)
+        try await mirror.share([PrivateShareContent(name: "PIN", secret: "42")], localAgentID: agent.id, answering: request.id, for: .once)
+        XCTAssertEqual(f.hub.bots.shares.shares(of: hubAgent.id).first { $0.id == request.id }?.state, .shared)
     }
 
     /// A call the Hub keeps shows here as its card, live at first and with what was said once it ends.

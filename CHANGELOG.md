@@ -13,7 +13,10 @@ All notable changes to Noodle are documented here, following
 - Pin noodlets, computers and browsers beside your bots and groups: choose Pin from the menu of a card in the Library or of something you searched for. A click on the pin opens it.
 - Drag your pins in the sidebar to put them in the order you want, in the list or as icons. All, each Hub’s space and each space of your own keep their own order.
 - Send a message from the command palette (⌘K): type @, a bot’s name and your message, such as @James have a look, then Return. It goes to that bot and the conversation opens. # does the same for a group.
+- Send a message from any app: press ⌃⌥Space (Choose Conversation), type @, a bot’s name and your message, such as @James have a look, then Return. It goes without opening the conversation. # does the same for a group, and @ or # alone lists only bots or only groups, as in the command palette.
+- Find your bots and groups in Spotlight by name or description, or a group by a bot in it, and choose one to open its chat. Archived ones are left out, and nothing said in a conversation is given to Spotlight.
 - Usage has a **Tasks** measure: how many tasks your bots completed over the period, by bot, harness, profile or model, counted once each from this version on, with the average tokens and cost per task. The average divides all of a bot’s usage by its completed tasks. On Windows too, where a joined Hub’s usage also says how many tasks were done.
+- Share files and secrets, such as an API key, with your own bot privately: choose **Share Privately…** from the + beside the message field. A bot can ask for them too, and its message has **Share…** and **Decline**. What you share is encrypted, kept out of the conversation and the bot’s workspace, and goes after one use, an hour, a day or when you remove it. Bots on a Noodle Hub too. On Windows it is in the attach button’s menu.
 
 ### Changed
 

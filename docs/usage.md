@@ -76,6 +76,11 @@ by the pointer, or where you last left it, ready for typing. Capture and
 annotations work there as in any chat window, so you can share what is on screen
 without going back to Noodle. Change the shortcut in **Settings → Keybindings**.
 
+Start with @ to list only bots or # to list only groups. To send a message without
+opening the conversation, type the whole name and your message, such as
+**@James have a look**, and press Return: it goes to James and you stay in the app
+you are in.
+
 To ask about what you are working on, tap ⌘ twice instead. The same grid opens
 with the app's name beside the search field, and the conversation you pick opens
 with an annotation waiting in its message field: a picture of the window with
@@ -297,6 +302,11 @@ device unpairs it. Admins are listed without these: only the Hub's own Settings 
 them.
 
 ## Shortcuts and settings
+
+Search Spotlight for a bot's or group's name, or words from its description, and
+choose it to open its chat, even when Noodle is closed. Spotlight is given the
+names, descriptions and pictures, never what is said in a conversation. Archived
+bots and groups are left out.
 
 After launching Noodle once, search Spotlight for **Send to Agent**, choose an
 **Agent or Group**, and enter a **Message**. The same action is available in

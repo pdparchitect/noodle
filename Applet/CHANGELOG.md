@@ -8,10 +8,16 @@
 - A noodlet a bot shows you is in the library at once, before you first open it.
 - A noodlet made for touch can be played on its install page from a phone too. Ask your bot to say so in the noodlet, with `"touch": true` beside `"web": true` in its `noodlet.json`. Phones show other noodlets’ pictures instead.
 - A noodlet played in the browser from its install page can download the files it needs before it starts, with a progress bar, and browsers keep them for next time. Ask your bot to list them in one you have already published, then publish the changes.
+- Mark a noodlet as private, so it can’t be published by mistake: right-click it and choose **Private**, or ask your bot to. Choosing Publish to GitHub… then says it can’t be published. Bots mark personal noodlets, and ones with other people’s work in them such as a game’s disc image, themselves.
 
 ### Changed
 
+- Bots can record a noodlet for up to 5 minutes, not 1. Without a length, a recording still lasts 30 seconds.
 - With Show in Dock off, Noodle Applet is now in the Dock while a noodlet or any other window is open, so it has its menu bar and is in the app switcher like any other app. It leaves the Dock when you close the last one. With one noodlet open, the icon is that noodlet’s own.
+
+### Fixed
+
+- The sound of a noodlet’s recording stays with its picture. It ran ahead, more the longer the recording, when the Mac was busy.
 
 ## [0.38.0] - 2026-12-30
 

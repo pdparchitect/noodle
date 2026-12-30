@@ -56,6 +56,8 @@ final class NoodleStore {
     private(set) var tasksByAgent: [UUID: [AgentTask]] = [:]
     /// The bots' calls held for the person's approval.
     let approvals: AgentApprovalDesk
+    /// What the person shares privately with their bots.
+    let privateShares: PrivateShareDesk
     private(set) var conversations: [BotConversation] = [] {
         didSet {
             let old = conversationsByID
@@ -319,6 +321,7 @@ final class NoodleStore {
     @ObservationIgnored private let noodletOverlay = NoodletAnnotationOverlay()
     @ObservationIgnored private var hubMirrorTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
     @ObservationIgnored private let botWidgets = BotWidgetPublisher()
+    @ObservationIgnored private let spotlight = SpotlightPublisher()
     let harnessSetup: HarnessSetupController
     let connectsServices: Bool
     private var transcriptRefreshTask: Task<Void, Never>?
@@ -393,6 +396,8 @@ final class NoodleStore {
         let revocations = ToolRevocations()
         let approvals = AgentApprovalDesk()
         self.approvals = approvals
+        privateShares = PrivateShareDesk(PrivateShares(repository: self.repository,
+                                                       key: repository == nil ? PrivateShares.keychainKey() : PrivateShares.temporaryKey()))
         let toolHost = ToolHostServices.repository(self.repository, revoked: { revocations.handle($0, $1, $2) },
                                                    approvalsChanged: { id in Task { @MainActor in approvals.reload(agent: id) } },
                                                    grants: approvals.grants) {
@@ -492,6 +497,7 @@ final class NoodleStore {
             }
         }
         connectApprovals()
+        connectPrivateShares()
         thisMac.onBotsEdited = { [weak self] in
             guard let self else { return }
             self.reload()
@@ -2654,6 +2660,41 @@ final class NoodleStore {
         thisMac.approvalGranting = approvals.granting
     }
 
+    // MARK: Private shares
+
+    private func connectPrivateShares() {
+        privateShares.connect(messenger: messenger, thisMac: thisMac) { [weak self] id, note in
+            guard let self else { return }
+            self.runtime.wake(id, note: note, repository: self.repository)
+        }
+        privateShares.remote = { [weak self] id in
+            self?.hubMirror(forAgent: id).map { mirror in
+                .init(shares: mirror.shares[id] ?? [],
+                      share: { try await mirror.share($0, localAgentID: id, answering: $1, note: $2, for: $3) },
+                      end: { try await mirror.endShare($0, localAgentID: id) })
+            }
+        }
+        privateShares.onShared = { [weak self] message, id in self?.showPrivateShare(message, with: id) }
+        privateShares.onError = { [weak self] in self?.errorMessage = $0 }
+    }
+
+    /// The bot a conversation can share with privately: the person's own, alone with them.
+    func privateSharePartner(in conversation: BotConversation) -> AgentRecord? {
+        guard conversation.kind == .direct, conversation.guest == nil, let agent = participants(for: conversation).first,
+              !isShared(agent.id) else { return nil }
+        return agent
+    }
+
+    private func showPrivateShare(_ message: ChatMessage, with agentID: UUID) {
+        let id = message.conversationID
+        if messagesByConversation[id]?.contains(where: { $0.id == message.id }) != true { messagesByConversation[id, default: []].append(message) }
+        if let index = conversations.firstIndex(where: { $0.id == id }) {
+            conversations[index].updatedAt = message.createdAt
+            conversations.sort { $0.updatedAt > $1.updatedAt }
+        }
+        if let agent = agents.first(where: { $0.id == agentID }) { runtime.notify([agent], repository: repository) }
+    }
+
     func openConversation(for approval: AgentApproval, of agentID: UUID) {
         if let id = approval.conversationID(in: conversations, agentID: agentID) { selectedConversationID = id }
     }
@@ -3295,7 +3336,10 @@ final class NoodleStore {
                 self.runtime.checkWakes(repository: self.repository)
                 self.runtime.checkSessionCleanup(repository: self.repository)
                 if !self.ringingCalls.isEmpty { self.dropCallsOfGoneBots() }
-                if self.connectsServices { self.botWidgets.publish(self.widgetBots) }
+                if self.connectsServices {
+                    self.botWidgets.publish(self.widgetBots)
+                    if self.storageReady { self.spotlight.publish(self.spotlightEntries) }
+                }
             }
         }
         harnessUpdateTask = harnessSetup.keepUpdated(runtime)

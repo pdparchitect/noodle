@@ -59,6 +59,8 @@ public enum MessengerCLI {
                     HarnessLoginLog.logger.notice("bedrock messenger exit=\(result.exitCode) \(result.standardError, privacy: .public)")
                 }
                 return result
+            case .withShare(let id, let command):
+                return try ShareCommand.run(command, share: id, workspace: invocation.workspace, environment: environment)
             default: return try MessengerBridgeClient.request(invocation.action, workspace: invocation.workspace)
             }
         } catch {
@@ -236,6 +238,9 @@ public enum MessengerCLI {
             case .tool:
                 throw HarnessSetupError("Tool commands use \(ProductIdentity.current.name)'s tool bridge, not the Messenger broker.")
 
+            case .requestShare, .listShares, .withdrawShare, .useShare, .withShare:
+                throw HarnessSetupError("Private shares are not available where this bot runs.")
+
             case .awsCredentials:
                 throw HarnessSetupError("Amazon Bedrock is not available where this bot runs.")
             }
@@ -317,6 +322,13 @@ public enum MessengerCLI {
             guard let executable = arguments.first else { throw WorkspaceError.invalidAgentDirectory }
             var values = Array(arguments.dropFirst())
             if values.first == "messenger" { values.removeFirst() }
+            // What follows -- is a command of the bot's own, whose options are not Messenger's.
+            var shareCommand: [String]?
+            if values.first == MessengerCommandKind.useShare.rawValue || values.first == "--agent-directory" && values.dropFirst(2).first == MessengerCommandKind.useShare.rawValue,
+               let end = values.firstIndex(of: "--") {
+                shareCommand = Array(values[(end + 1)...])
+                values.removeSubrange(end...)
+            }
 
             let explicitDirectory = Self.option("--agent-directory", in: values).map {
                 URL(fileURLWithPath: $0, isDirectory: true)
@@ -474,6 +486,30 @@ public enum MessengerCLI {
                     throw MessengerCLIError.invalidArguments
                 }
                 action = .withdrawApproval(id)
+            case .requestShare:
+                var items: [ShareItemRequest] = []
+                for index in values.indices where values[index] == "--file" || values[index] == "--secret" {
+                    guard values.indices.contains(index + 1), !values[index + 1].hasPrefix("--") else { throw MessengerCLIError.invalidArguments }
+                    items.append(ShareItemRequest(name: values[index + 1], kind: values[index] == "--file" ? .file : .secret))
+                }
+                guard !items.isEmpty, let reason = Self.option("--reason", in: values) else { throw MessengerCLIError.invalidArguments }
+                action = .requestShare(items, reason: reason)
+            case .listShares:
+                action = .listShares
+            case .useShare:
+                guard let raw = Self.option("--use-share", in: values), let id = UUID(uuidString: raw),
+                      let shareCommand, !shareCommand.isEmpty else { throw MessengerCLIError.invalidArguments }
+                action = .withShare(id, command: shareCommand)
+            case .openShare:
+                guard let raw = Self.option("--open-share", in: values), let id = UUID(uuidString: raw) else {
+                    throw MessengerCLIError.invalidArguments
+                }
+                action = .withShare(id, command: nil)
+            case .withdrawShare:
+                guard let raw = Self.option("--withdraw-share", in: values), let id = UUID(uuidString: raw) else {
+                    throw MessengerCLIError.invalidArguments
+                }
+                action = .withdrawShare(id)
             case .listToolCatalogue:
                 action = .listToolCatalogue
             case .listBots:
@@ -733,6 +769,13 @@ public enum MessengerAction: Codable, Sendable {
         /// A lead changing a group it leads; see `WorkspaceRepository.changeGroupMembers`.
         case addParticipant(conversationID: UUID, agentID: UUID)
         case removeParticipant(conversationID: UUID, agentID: UUID)
+        case requestShare([ShareItemRequest], reason: String)
+        case listShares
+        case withdrawShare(UUID)
+        /// `key` is the public key the answer is sealed for; see `PrivateShares.use`.
+        case useShare(UUID, opening: Bool, key: Data)
+        /// Handled by the CLI, which asks with `useShare`: runs a command with a share, or with none opens its files.
+        case withShare(UUID, command: [String]?)
         /// Handled by the CLI through the tool bridge; never sent to the Messenger broker.
         case tool(arguments: [String])
         /// Keys for the bot's Amazon Bedrock login, which its harness asks for; see `MessengerCLI.awsCredentialsCommand`.

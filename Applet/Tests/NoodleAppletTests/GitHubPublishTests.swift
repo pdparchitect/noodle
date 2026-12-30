@@ -55,6 +55,67 @@ import XCTest
         XCTAssertNil(publisher.items(for: try XCTUnwrap(library.entries.first { $0.id == board.key })))
     }
 
+    /// Marks the noodlet private in its manifest, as its bot does.
+    private func markPrivate() throws {
+        let file = package.url.appendingPathComponent("noodlet.json")
+        var manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        manifest["private"] = true
+        try JSONSerialization.data(withJSONObject: manifest).write(to: file)
+    }
+
+    /// Its menu still offers it, and choosing it says why not, before anything is asked of GitHub.
+    func testAPrivateNoodletIsRefusedWhenPublishingIsChosen() async throws {
+        try markPrivate()
+        library.scan()
+        try XCTUnwrap(publisher.items(for: XCTUnwrap(library.entries.first))).publish()
+        await publisher.work?.value
+        XCTAssertEqual("\(publisher.state)", "refused")
+        XCTAssertEqual(publisher.entry?.id, package.key)
+        XCTAssertTrue(github.messages.isEmpty)
+        await publish()
+        XCTAssertTrue(github.messages.isEmpty)
+    }
+
+    func testThePersonCanMarkOnePrivateAndBack() throws {
+        func items() throws -> NoodletPublishItems { try XCTUnwrap(publisher.items(for: XCTUnwrap(library.entries.first))) }
+        XCTAssertFalse(try items().isPrivate)
+        try items().togglePrivate()
+        XCTAssertTrue(try items().isPrivate)
+        XCTAssertTrue(String(decoding: try Data(contentsOf: package.url.appendingPathComponent("noodlet.json")), as: UTF8.self).contains(#""extra" : 7"#),
+                      "The rest of the manifest stays")
+        try items().togglePrivate()
+        XCTAssertFalse(try items().isPrivate)
+    }
+
+    /// Its bot may mark it while the person looks at what would go, before the library has seen it.
+    func testANoodletMarkedPrivateDuringTheReviewStaysHere() async throws {
+        _ = try await review()
+        try markPrivate()
+        await publish()
+        XCTAssertEqual("\(publisher.state)", "refused")
+        XCTAssertTrue(github.messages.isEmpty)
+    }
+
+    /// One published before has no changes to send and isn't offered to share, and what is on GitHub stays.
+    func testAPublishedNoodletMadePrivateSendsNothingMore() async throws {
+        _ = try await review()
+        await publish()
+        let sent = github.messages
+        try markPrivate()
+        try Data("<p>Two".utf8).write(to: package.url.appendingPathComponent("index.html"))
+        library.scan()
+        await publisher.findChanges()
+        XCTAssertTrue(publisher.changed.isEmpty)
+        let items = try XCTUnwrap(publisher.items(for: XCTUnwrap(library.entries.first)))
+        XCTAssertNil(items.share)
+        XCTAssertNil(items.installPage)
+        XCTAssertNotNil(items.page)
+        items.publish()
+        await publisher.work?.value
+        XCTAssertEqual("\(publisher.state)", "refused")
+        XCTAssertEqual(github.messages, sent)
+    }
+
     private var readme: String { String(decoding: github.files["README.md"] ?? Data(), as: UTF8.self) }
     /// Gives the noodlet a picture of its window, as presenting it does.
     @discardableResult private func window(_ colour: NSColor) throws -> Data {

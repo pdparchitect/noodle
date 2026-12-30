@@ -910,6 +910,15 @@ import ProductIdentity
         case .allowApprovals(let allowance):
             try await hubBots().allowApprovals(allowance, for: try user(key))
             return .done
+        case .uploadShareFile(let piece):
+            try hubBots().receive(piece, for: try user(key))
+            return .done
+        case .sharePrivately(let draft):
+            try hubBots().share(draft, for: try user(key))
+            return .done
+        case .endShare(let botID, let shareID):
+            try hubBots().endShare(shareID, of: botID, for: try user(key))
+            return .done
         case .stopApprovals(let stop):
             try hubBots().stopApprovals(stop, for: try user(key))
             return .done

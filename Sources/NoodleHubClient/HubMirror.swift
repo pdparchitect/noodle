@@ -120,6 +120,8 @@ import Observation
     @ObservationIgnored private var listedTasks: [UUID: [LinkTask]] = [:]
     /// Each bot's calls held for this Mac's user, as the Hub last listed them, by its ID there.
     @ObservationIgnored private var listedApprovals: [UUID: [LinkApproval]] = [:]
+    /// What the user shares privately with each bot on the Hub, by its ID here. What is shared is only on the Hub.
+    public private(set) var shares: [UUID: [PrivateShare]] = [:]
     /// Computers being made, waiting for the Hub to say they are done.
     @ObservationIgnored private var making: [UUID: CheckedContinuation<LinkComputer, Error>] = [:]
     /// Opens a connection's sign-in page in the browser and returns the address it came back to.
@@ -1138,6 +1140,10 @@ import Observation
             changed = true
         }
         for bot in bots { record(bot.phase, ofBot: bot.id) }
+        // After new bots are in, so theirs are found too.
+        shares = Dictionary(bots.compactMap { bot in
+            entries.first { $0.remote == bot.id }.map { entry in (entry.agent, bot.shares.map { PrivateShare($0, conversationID: entry.conversation) }) }
+        }, uniquingKeysWith: { first, _ in first })
         pauses = Dictionary(bots.compactMap { bot in
             entries.first { $0.remote == bot.id }.flatMap { entry in bot.pause.map { (entry.agent, $0) } }
         }, uniquingKeysWith: { first, _ in first })
@@ -1187,6 +1193,20 @@ import Observation
         _ = try await pairing.request(.decideApproval(LinkApprovalDecision(botID: entry.remote, approvalID: id, approve: approve)))
         listedApprovals[entry.remote]?.removeAll { $0.id == id }
         copyTasks()
+    }
+
+    /// Shares with a bot on the Hub privately, or answers its request; the Hub keeps it and wakes the bot.
+    public func share(_ contents: [PrivateShareContent], localAgentID: UUID, answering request: UUID? = nil, note: String? = nil,
+                      for expiry: PrivateShare.Expiry) async throws {
+        guard let entry = entries.first(where: { $0.agent == localAgentID }) else { throw LinkError("This bot is not on the Hub.") }
+        try await pairing.share(contents.map { content in
+            (content.name, content.kind == .file ? .file(name: content.filename ?? content.name, content.data) : .secret(String(decoding: content.data, as: UTF8.self)))
+        }, with: entry.remote, answering: request, note: note, for: LinkShare.Expiry(rawValue: expiry.rawValue) ?? .hour)
+    }
+
+    public func endShare(_ id: UUID, localAgentID: UUID) async throws {
+        guard let entry = entries.first(where: { $0.agent == localAgentID }) else { throw LinkError("This bot is not on the Hub.") }
+        try await pairing.endShare(id, of: entry.remote)
     }
 
     private func syncGroups() async throws {
@@ -1368,6 +1388,7 @@ import Observation
             copy.task = message.task.map { task in
                 TaskReference(id: task.id, agentID: entries.first { $0.remote == task.botID }?.agent ?? task.botID, title: task.title)
             }
+            copy.share = message.share
             copies.append(copy)
             known.insert(message.id)
             latest = message.createdAt
@@ -1957,5 +1978,15 @@ extension AttachmentAnnotation {
         self.init(version: link.version, sourceAttachmentID: link.sourceAttachmentID, sourceFilename: link.sourceFilename,
                   sourceMessageID: link.sourceMessageID, quote: link.quote, comment: link.comment,
                   region: link.region.map { Region(x: $0.x, y: $0.y, width: $0.width, height: $0.height) })
+    }
+}
+
+extension PrivateShare {
+    /// A share a Hub keeps, as the Mac shows it.
+    init(_ share: LinkShare, conversationID: UUID) {
+        self.init(id: share.id, conversationID: conversationID, requested: share.requested, items: share.items.map {
+            Item(id: UUID(), name: $0.name, kind: $0.kind == .file ? .file : .secret, variable: "", filename: $0.filename)
+        }, note: share.note, state: State(rawValue: share.state.rawValue) ?? .expired, once: share.once, expiresAt: share.expiresAt,
+                  createdAt: share.createdAt, updatedAt: share.createdAt)
     }
 }

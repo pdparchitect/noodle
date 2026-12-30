@@ -73,6 +73,8 @@ public final class MessengerBroker: @unchecked Sendable {
     public var onTasksChanged: (@Sendable (UUID) -> Void)?
     /// Called on the broker's queue when a bot withdrew one of its held calls.
     public var onApprovalsChanged: (@Sendable (UUID) -> Void)?
+    /// Where bots reach what their person shares with them privately. Without one, nothing can be shared here.
+    public var shares: PrivateShares?
     /// Called on the broker's queue when a bot placed a call, which then waits in its package for
     /// the app to ring it. Without one, nothing here can ring, so bots are told calls are unavailable.
     public var onCallRequested: (@Sendable (UUID) -> Void)?
@@ -118,6 +120,7 @@ public final class MessengerBroker: @unchecked Sendable {
     }
 
     private func scan() {
+        shares?.endExpired()
         guard mailboxMonitor.hasChanges() else { return }
         claimed = claimed.filter { $0.value > Date() }
         for agent in agents {
@@ -189,6 +192,11 @@ public final class MessengerBroker: @unchecked Sendable {
                 return .init(exitCode: 2, standardError: "messenger: Leads cannot change a group's members where you run. Ask the person instead.\n")
             }
             return changeMembers(request.action, for: agent, then: onGroupMembersChanged)
+        case .requestShare, .listShares, .withdrawShare, .useShare:
+            guard let shares else {
+                return .init(exitCode: 2, standardError: "messenger: Private shares are not available where you run.\n")
+            }
+            return share(request.action, for: agent, in: shares)
         default: break
         }
         let response = MessengerCLI.perform(request.action, repository: repository, agentID: agent.id, brokered: true)
@@ -215,6 +223,18 @@ public final class MessengerBroker: @unchecked Sendable {
             }
             if edit.before.participantIDs != edit.after.participantIDs { changed(edit.before, edit.after, agent.id) }
             return .json(try repository.participantRoster(for: agent.id, conversationID: edit.after.id))
+        } catch { return .init(exitCode: 2, standardError: "messenger: \(error.localizedDescription)\n") }
+    }
+
+    private func share(_ action: MessengerAction, for agent: AgentRecord, in shares: PrivateShares) -> MessengerCommandResult {
+        do {
+            switch action {
+            case .requestShare(let items, let reason): return .json(try shares.request(items.map { ($0.name, $0.kind) }, reason: reason, by: agent.id))
+            case .withdrawShare(let id): return .json(try shares.withdraw(id, by: agent.id))
+            case .useShare(let id, let opening, let key):
+                return .json(try shares.use(id, by: agent.id, opening: opening, sealedFor: key), prettyPrinted: false)
+            default: return .json(shares.shares(of: agent.id))
+            }
         } catch { return .init(exitCode: 2, standardError: "messenger: \(error.localizedDescription)\n") }
     }
 

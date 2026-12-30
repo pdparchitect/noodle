@@ -23,6 +23,8 @@ struct AgentPickerItem: Identifiable, Equatable {
     var about = ""
     /// A group's bots, which find it too.
     var members: [String] = []
+    /// Whether a message can be sent there now.
+    var takesMessages = true
 
     var accessibilityValue: String {
         [hasUnread ? "Unread" : nil, isFloating ? "Floating" : nil].compactMap { $0 }.joined(separator: ", ")
@@ -34,7 +36,8 @@ struct AgentPickerItem: Identifiable, Equatable {
             Self(id: $0.id, title: store.title(for: $0), lastActivity: $0.updatedAt, isFloating: floating.contains($0.id),
                 hasUnread: store.hasUnreadMessages(in: $0), isGroup: $0.kind == .group,
                 about: store.publicDescription(for: $0),
-                members: $0.kind == .group ? store.participants(for: $0).map(\.displayName) : [])
+                members: $0.kind == .group ? store.participants(for: $0).map(\.displayName) : [],
+                takesMessages: store.composerUnavailableReason(for: $0) == nil)
         }
     }
 
@@ -104,7 +107,22 @@ enum AgentPickerLayout {
     private(set) var context: ContextSource?
     var filter = "" { didSet { selection = 0 } }
     var selection = 0
-    var visible: [AgentPickerItem] { AgentPickerItem.visible(items, filter: filter) }
+    var visible: [AgentPickerItem] { found.items }
+    /// What Return sends to the selected conversation instead of opening it, as `@James have a look` in the command palette.
+    var message: String? { found.message }
+
+    /// @ and # narrow and send as they do in the command palette; the rest is searched as the sidebar's is.
+    private var found: (items: [AgentPickerItem], message: String?) {
+        let entries = items.map { CommandPaletteEntry(id: $0.id, kind: $0.isGroup ? .group : .bot, title: $0.title, takesMessages: $0.takesMessages) }
+        if let message = CommandPalette.message(in: filter, to: entries) {
+            let recipients = Set(message.recipients.map(\.id))
+            return (AgentPickerItem.visible(items.filter { recipients.contains($0.id) }, filter: ""), message.body)
+        }
+        let query = CommandPaletteQuery(filter)
+        guard query.scope == .bots || query.scope == .groups else { return (AgentPickerItem.visible(items, filter: filter), nil) }
+        return (AgentPickerItem.visible(items.filter { $0.isGroup == (query.scope == .groups) }, filter: query.term), nil)
+    }
+
     /// Chosen once when the panel opens. Resizing while filtering moves the window
     /// and its content a frame apart, which reads as a wobble.
     var height: CGFloat { AgentPickerLayout.height(items: items.count) }
@@ -362,7 +380,7 @@ enum AgentPickerLayout {
         let panel = self.panel ?? makePanel()
         self.panel = panel
         // A fresh view is laid out for these items before it is shown, so no frame of the previous grid appears.
-        let content = NSHostingView(rootView: AgentPickerView(model: model, pick: { [weak self] in self?.pick($0) })
+        let content = NSHostingView(rootView: AgentPickerView(model: model, pick: { [weak self] in self?.pick($0, sending: self?.model.message) })
             .environment(store))
         content.sizingOptions = []
         panel.contentView = content
@@ -383,10 +401,16 @@ enum AgentPickerLayout {
         panel?.orderOut(nil)
     }
 
-    private func pick(_ id: UUID) {
+    private func pick(_ id: UUID, sending message: String? = nil) {
         let pending = self.pending
         close()
         guard let store = NoodleStore.active else { return }
+        if let message {
+            if pending == nil, send(message, to: id, in: store) { return }
+            // Context is sent only once the person has seen it, so the message waits beside it, as does one that could not go.
+            let draft = store.draft(for: id)
+            store.setDraft(draft.isEmpty ? message : draft + "\n" + message, for: id)
+        }
         store.floatConversation(id)
         guard let pending else { return }
         Task {
@@ -399,13 +423,19 @@ enum AgentPickerLayout {
         }
     }
 
+    /// Whether it went; the store says why not.
+    func send(_ message: String, to id: UUID, in store: NoodleStore) -> Bool {
+        do { _ = try store.sendCommand(message, to: id); return true }
+        catch { store.errorMessage = error.localizedDescription; return false }
+    }
+
     private enum Then { case nothing, call, record }
 
     private func pickSelection(then: Then = .nothing) {
         let visible = model.visible
         guard visible.indices.contains(model.selection) else { return }
         let id = visible[model.selection].id
-        pick(id)
+        pick(id, sending: then == .nothing ? model.message : nil)
         switch then {
         case .nothing: break
         // A call in progress elsewhere is not ended by picking another conversation.
@@ -427,6 +457,7 @@ enum AgentPickerLayout {
         panel.hidesOnDeactivate = false
         panel.isMovableByWindowBackground = true
         panel.delegate = self
+        panel.writesMessage = { [weak self] in self.map { $0.model.message != nil && $0.model.visible.count == 1 } ?? false }
         panel.onKey = { [weak self] key in
             guard let self else { return }
             switch key {
@@ -446,6 +477,8 @@ enum AgentPickerLayout {
 final class AgentPickerPanel: NSPanel {
     enum Key { case move(AgentPickerItem.Direction), pick, call, record, cancel }
     var onKey: ((Key) -> Void)?
+    /// A message to one conversation is being written, so left and right move through its text.
+    var writesMessage: () -> Bool = { false }
     var bindings = KeyboardBindings.shared
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -466,8 +499,11 @@ final class AgentPickerPanel: NSPanel {
 
     // The filter field is first responder, so grid keys are taken before it sees them.
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .keyDown, event.modifierFlags.intersection([.command, .option, .control]).isEmpty {
+        // Keys belong to an input method while it composes: its Return finishes the word.
+        if event.type == .keyDown, event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
+           (firstResponder as? NSTextView)?.hasMarkedText() != true {
             switch Int(event.keyCode) {
+            case kVK_LeftArrow where writesMessage(), kVK_RightArrow where writesMessage(): break
             case kVK_LeftArrow: onKey?(.move(.left)); return
             case kVK_RightArrow: onKey?(.move(.right)); return
             case kVK_UpArrow: onKey?(.move(.up)); return
@@ -554,6 +590,17 @@ private struct AgentPickerView: View {
         VStack(spacing: 8) {
             ConversationAvatar(participants: conversation.map { store.shownParticipants(for: $0) } ?? [],
                 isGroup: conversation?.kind == .group, size: 56)
+                .overlay(alignment: .bottomTrailing) {
+                    if model.message != nil {
+                        Image(systemName: "paperplane.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(4)
+                            .background(Color.accentColor, in: Circle())
+                            .offset(x: 6, y: 4)
+                            .help("Send")
+                    }
+                }
                 .overlay(alignment: .topTrailing) {
                     if item.isFloating {
                         Image(systemName: "pip.fill")
@@ -586,6 +633,7 @@ private struct AgentPickerView: View {
             in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .accessibilityElement(children: .combine)
+        .accessibilityHint(model.message == nil ? "" : "Send")
         .accessibilityValue(item.accessibilityValue)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }

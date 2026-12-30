@@ -82,6 +82,8 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
   public var assets: [String]?
   /// Menus it adds to the Mac's menu bar while it is in front.
   public var menus: [NoodletMenu]?
+  /// Whether it is only for the person: one with personal things or other people's work in it is never published.
+  public var isPrivate: Bool?
   /// Files publishing leaves out, as patterns in the form a `.gitignore` has them.
   public var ignore: [String]?
   /// The repo it was installed from or published to; only information, and none when it can't be read.
@@ -187,6 +189,7 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
   enum CodingKeys: String, CodingKey {
     case version, title, runtime, entry, summary, symbol, color, iconStyle, window, permissions, category, controls, layout, runs, theme
     case display, orientation, backgroundColor, embeds, web, touch, assets, menus, ignore, source
+    case isPrivate = "private"
   }
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -221,6 +224,7 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
     touch = try c.decodeIfPresent(Bool.self, forKey: .touch)
     assets = try c.decodeIfPresent([String].self, forKey: .assets)
     menus = try c.decodeIfPresent([NoodletMenu].self, forKey: .menus)
+    isPrivate = try c.decodeIfPresent(Bool.self, forKey: .isPrivate)
     ignore = try c.decodeIfPresent([String].self, forKey: .ignore)
     source = try? c.decodeIfPresent(NoodletSource.self, forKey: .source)
   }

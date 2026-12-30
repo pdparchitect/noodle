@@ -176,6 +176,7 @@ let project = Project(
                 "../../Sources/Noodle/ComposerFocusSurface.swift",
                 "../../Sources/Noodle/ConversationListKeyboardNavigation.swift",
                 "../../Sources/Noodle/ComposerAttachmentMenu.swift",
+                "../../Sources/Noodle/PrivateShareView.swift",
                 "../../Sources/Noodle/ComposerNameCompletion.swift",
                 "../../Sources/Noodle/ComposerSendButton.swift",
                 "../../Sources/Noodle/KeyboardBindings.swift",

@@ -8,6 +8,7 @@
 - Pin noodlets, computers and browsers beside your bots and groups: touch and hold one in the Library, or in what a search finds, and choose Pin.
 - Put your pins in the order you want: touch and hold one, choose Arrange Pins… and drag them. The order is the same on your Mac and your other devices.
 - Search finds your noodlets, computers and browsers by name too.
+- Share files and secrets, such as an API key, with your own bot privately: tap + and choose Share Privately. A bot can ask for them too, and its message has Share… and Decline. What you share is kept out of the conversation, and goes after one use, an hour, a day or when you remove it.
 
 ### Changed
 
@@ -24,6 +25,7 @@
 - Pin a bot in All on the iPhone, and it shows pinned in All in Noodle on your Mac. Change the order of your pins there, and the iPhone follows.
 - Pin a noodlet and a computer from the Library, then choose Arrange Pins… from a pin's menu and drag them among your bots. Your Mac shows the same order.
 - Open Play: noodlets from long ago are there. Open a noodlet, a computer and a browser from the Library too.
+- Share a secret with a bot privately, ask it to use it, then tap Remove on its card. Ask the bot to request a file, and answer from the card.
 
 ## [0.69.3] - 2026-12-30
 

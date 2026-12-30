@@ -3,6 +3,7 @@
 
 import NoodleCore
 import NoodleRuntimeSettings
+import NoodleSettingsUI
 import RookCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -19,6 +20,7 @@ struct Composer: View {
     @StateObject private var completion = ComposerNameCompletion { AnyView(AgentSigil(seed: $0.id, size: 16)) }
     @State private var focused = false
     @State private var showingAttachmentMenu = false
+    @State private var sharingPrivately = false
 
     private var closed: Bool { mission?.isClosed == true }
     /// Closed, or nothing can be sent, as when the agent is archived.
@@ -112,7 +114,13 @@ struct Composer: View {
                     .disabled(isOff)
                     .background {
                         ComposerAttachmentMenu(isPresented: $showingAttachmentMenu, attachFile: actions.attachFile,
-                                               choosePhoto: actions.choosePhoto, capture: actions.capture)
+                                               choosePhoto: actions.choosePhoto, capture: actions.capture,
+                                               sharePrivately: model.privateSharePartner(in: conversation) == nil ? nil : { sharingPrivately = true })
+                    }
+                    .sheet(isPresented: $sharingPrivately) {
+                        if let agent = model.privateSharePartner(in: conversation) {
+                            PrivateShareSheet(desk: model.privateShares, agent: agent).noodleSheetSizing()
+                        }
                     }
                     Spacer()
                     Button(action: record) {
