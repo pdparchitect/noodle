@@ -6,6 +6,10 @@
 
 - A noodlet played in the browser from its install page can download the files it needs before it starts, with a progress bar, and browsers keep them for next time. Ask your bot to list them in one you have already published, then publish the changes.
 
+### Changed
+
+- With Show in Dock off, Noodle Applet is now in the Dock while a noodlet or any other window is open, so it has its menu bar and is in the app switcher like any other app. It leaves the Dock when you close the last one. With one noodlet open, the icon is that noodlet’s own.
+
 ## [0.38.0] - 2026-12-30
 
 ### Added

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- With Show in Dock off, Noodle Computer is now in the Dock while one of its windows is open, so it has its menu bar and is in the app switcher like any other app. It leaves the Dock when you close the last one.
+
 ## [0.42.0] - 2026-12-29
 
 ### Added
