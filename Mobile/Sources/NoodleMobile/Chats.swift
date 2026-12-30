@@ -3877,6 +3877,8 @@ struct ChatView: View {
     @State private var commentingNext: AnnotationRequest?
     /// The files open in the preview that comments on them, held here for the same reason as `watching`.
     @State private var previewingFiles: AttachmentPreviewRequest?
+    /// The note open over the conversation.
+    @State private var readingNote: AttachmentPreviewRequest?
     /// Whether the panel of things to attach is open over the conversation.
     @State private var attaching = false
     @Namespace private var attachGlass
@@ -4284,12 +4286,17 @@ struct ChatView: View {
     private func withComments(_ content: some View, in thread: HubThread) -> some View {
         let annotating = annotating(in: thread)
         var preview: (@MainActor (AttachmentPreviewRequest) -> Void)?
-        if annotating != nil { preview = { previewingFiles = $0 } }
+        if annotating != nil { preview = { if $0.note == nil { previewingFiles = $0 } else { readingNote = $0 } } }
         return content
             .environment(\.annotating, annotating)
             .environment(\.previewAttachments, preview)
             .fullScreenCover(item: $previewingFiles) { request in
                 if let annotating { AttachmentPreviewScreen(request: request, annotating: annotating) }
+            }
+            .sheet(item: $readingNote) { request in
+                if let note = request.note, let item = request.items.first {
+                    AnnotationSheet(note: note, file: item.url, subtitle: request.subtitle)
+                }
             }
             .sheet(item: $commenting) { request in
                 AnnotationCommentSheet(request: request) { comment in try annotating?.save(request, comment) }
