@@ -73,6 +73,47 @@ import XCTest
         XCTAssertGreaterThan(levels(7.45, 7.85), 0.1, "The sound is not where the page played it.")
     }
 
+    /// A noodlet that draws slowly is filmed slower than real time, while its sound keeps real time. The sound stays
+    /// whole: following the film's clock, it would jump back every few seconds.
+    func testTheSoundOfASlowlyDrawnPageIsNotCutUp() async throws {
+        let page = """
+            <title>Tone</title><script>
+            const context = new AudioContext(), tone = context.createOscillator(), gain = context.createGain();
+            gain.gain.value = 0;
+            tone.connect(gain).connect(context.destination);
+            tone.start();
+            let x = 1, turns = 0;
+            const work = count => { for (let i = 0; i < count; i++) x = Math.sin(x + i); };
+            window.measure = () => { for (const start = performance.now(); performance.now() - start < 45;) { work(2000); turns += 2000; } };
+            const draw = () => { work(turns); requestAnimationFrame(draw); };
+            // A tone every half second, timed by the sound itself.
+            window.go = () => {
+              for (let beat = 0; beat < 16; beat++) {
+                gain.gain.setValueAtTime(0.5, context.currentTime + 0.3 + beat / 2);
+                gain.gain.setValueAtTime(0, context.currentTime + 0.5 + beat / 2);
+              }
+              draw();
+            };
+            </script>
+            """
+        let (levels, _) = try await record(page, seconds: 6) { session in
+            _ = try await session.web?.evaluate("go(); return true")
+        } before: { session in
+            _ = try await session.web?.evaluate("await context.resume(); measure(); return true")
+        }
+        // Where each tone starts, to a hundredth of a second.
+        var starts: [Double] = [], loud = false
+        for step in 0..<540 {
+            let at = Double(step) / 100, now = levels(at, at + 0.02) > 0.1
+            if now, !loud { starts.append(at) }
+            loud = now
+        }
+        XCTAssertGreaterThanOrEqual(starts.count, 8, "Sound is missing: \(starts)")
+        for (one, next) in zip(starts, starts.dropFirst()) {
+            XCTAssertEqual(next - one, 0.5, accuracy: 0.08, "The sound jumps after \(one) s: \(starts)")
+        }
+    }
+
     /// Opens `page` in the background, records it for `seconds` while `during` runs, and
     /// returns the recording's sound levels and whether the page stayed muted on the Mac.
     private func record(

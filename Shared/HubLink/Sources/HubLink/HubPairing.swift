@@ -6,6 +6,9 @@ import Observation
 
 /// A device's side of the link: the Hub it joined, and what that Hub last said it lends.
 @MainActor @Observable public final class HubPairing: Identifiable {
+    /// The private share last sent that the Hub has not confirmed: what was in it, as a hash, and its message.
+    @ObservationIgnored var unansweredShare: (content: Int, messageID: UUID)?
+
     /// Saved when joining; enough to reach and trust the Hub again.
     public struct Hub: Codable, Equatable, Sendable {
         public var name: String

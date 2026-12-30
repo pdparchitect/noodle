@@ -84,6 +84,7 @@ struct NewBotSheet: View {
                     .buttonStyle(.plain)
                     .help("Change Bot Icon")
                     .accessibilityLabel("Change Bot Icon")
+                    .iconMenu(previewAgent.icon, symbol: BotAvatar.defaultSymbol, name: previewAgent.displayName)
 
                     VStack(alignment: .leading, spacing: 5) {
                         ZStack(alignment: .trailing) {
@@ -209,7 +210,8 @@ struct NewBotSheet: View {
                 symbolName: $avatarSymbolName,
                 colorIndex: $avatarColorIndex,
                 imageData: Binding(get: { avatarImageData }, set: { avatarImageData = $0; hasChosenIcon = true }),
-                avatar: AvatarIdea(name: name, description: publicDescription, backstory: backstory)
+                avatar: AvatarIdea(name: name, description: publicDescription, backstory: backstory),
+                name: previewAgent.displayName
             )
             .noodleSheetSizing()
         }
@@ -342,6 +344,7 @@ struct EditBotSheet: View {
                     .buttonStyle(.plain)
                     .help("Change Bot Icon")
                     .accessibilityLabel("Change Bot Icon")
+                    .iconMenu(previewAgent.icon, symbol: BotAvatar.defaultSymbol, name: previewAgent.displayName)
 
                     TextField("Bot name", text: $name, axis: .horizontal)
                         .lineLimit(1)
@@ -468,7 +471,8 @@ struct EditBotSheet: View {
                 symbolName: $avatarSymbolName,
                 colorIndex: $avatarColorIndex,
                 imageData: $avatarImageData,
-                avatar: AvatarIdea(name: name, description: publicDescription, backstory: backstory)
+                avatar: AvatarIdea(name: name, description: publicDescription, backstory: backstory),
+                name: previewAgent.displayName
             )
             .noodleSheetSizing()
         }
@@ -677,11 +681,17 @@ struct BotSharingPeople: View {
     }
 }
 
+private extension AgentRecord {
+    /// As its avatar draws it.
+    var icon: IconAppearance { IconAppearance(symbol: avatarSymbolName, colour: avatarColorIndex ?? accentSeed, image: avatarImageData) }
+}
+
 private struct BotIconEditor: View {
     @Binding var symbolName: String?
     @Binding var colorIndex: Int
     @Binding var imageData: Data?
     let avatar: AvatarIdea
+    let name: String
 
     private static let symbols = [
         "sparkles",
@@ -714,6 +724,7 @@ private struct BotIconEditor: View {
             symbol: BotAvatar.defaultSymbol,
             symbols: Self.symbols,
             encoding: .jpeg(quality: 0.86),
+            name: name,
             avatar: avatar,
             faces: BotFaces.all.map(\.imageData)
         )

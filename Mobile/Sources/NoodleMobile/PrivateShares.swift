@@ -153,7 +153,7 @@ struct PrivateShareCard: View {
                     if share.state == .waiting {
                         Button("Share…") { sharePrivately(PrivateShareRequest(bot: bot, share: share)) }.buttonStyle(.borderedProminent)
                         Button("Decline") { end(share) }.buttonStyle(.bordered)
-                    } else if share.state == .shared {
+                    } else if share.state == .shared || share.isOpen {
                         Button("Remove") { end(share) }.buttonStyle(.bordered)
                     }
                 }

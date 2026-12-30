@@ -66,7 +66,7 @@
       connect.call(mix, processor);
       connect.call(processor, capture.destination);
       const started = performance.now(), taps = [], inflight = new Set();
-      let heard = null, sent = 0, queued = 0, chunks = [], late = [];
+      let heard = null, began = 0, sent = 0, queued = 0, chunks = [], late = [];
       const flush = () => {
         if (!queued) return;
         const message = send({operation: 'sound', pcm: encode(chunks), at: heard + sent / rate}).catch(() => {});
@@ -78,12 +78,14 @@
       };
       processor.onaudioprocess = event => {
         // The processor hands over a buffer once it has filled, so its first sample was heard a buffer ago.
-        const now = (performance.now() - started) / 1000 - frames / rate;
-        heard ??= Math.max(0, now);
-        // Counting samples alone drifts from the page's clock: a busy page loses whole buffers, and the sound card
-        // keeps a time of its own. One buffer may come late or a film may trail for a moment, so what counts is the
-        // middle of about two seconds of them.
-        late.push(now - heard - (sent + queued) / rate);
+        if (heard === null) {
+          heard = Math.max(0, (performance.now() - started) / 1000 - frames / rate);
+          began = capture.currentTime;
+        }
+        // Counting samples alone drifts: a busy page loses whole buffers, which the context's own time still counts.
+        // The page's clock would not do, as a film slows it down and its sound keeps real time. One buffer may come
+        // late, so what counts is the middle of about two seconds of them.
+        late.push(capture.currentTime - began - (sent + queued) / rate);
         if (late.length === 24) {
           const middle = late.sort((a, b) => a - b)[12];
           if (Math.abs(middle) > 0.05) { flush(); heard += middle; }

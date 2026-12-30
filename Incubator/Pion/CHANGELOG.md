@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A file shared for one use that the bot still has open says so on its card, and you can remove it.
+- Files from private shares that a stopped command left behind are deleted.
+
 ## [0.29.0] - 2026-12-30
 
 ### Added

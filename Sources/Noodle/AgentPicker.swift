@@ -41,6 +41,14 @@ struct AgentPickerItem: Identifiable, Equatable {
         }
     }
 
+    /// The names of those left out, so `@Ann Lee hello` never goes to Ann while Ann Lee is archived.
+    @MainActor static func namesLeftOut(of items: [Self], in store: NoodleStore) -> [CommandPaletteEntry<UUID>] {
+        let shown = Set(items.map(\.id))
+        return store.conversations.filter { !shown.contains($0.id) }.map {
+            CommandPaletteEntry(id: $0.id, kind: $0.kind == .group ? .group : .bot, title: store.title(for: $0), takesMessages: false)
+        }
+    }
+
     /// What the sidebar's search finds, by name, description or a group's bots. Open floats come first, so the grid
     /// doubles as a switcher between them.
     static func visible(_ items: [Self], filter: String) -> [Self] {
@@ -105,6 +113,7 @@ enum AgentPickerLayout {
     static let columns = AgentPickerLayout.columns
     private(set) var items: [AgentPickerItem] = []
     private(set) var context: ContextSource?
+    private var namesLeftOut: [CommandPaletteEntry<UUID>] = []
     var filter = "" { didSet { selection = 0 } }
     var selection = 0
     var visible: [AgentPickerItem] { found.items }
@@ -113,7 +122,7 @@ enum AgentPickerLayout {
 
     /// @ and # narrow and send as they do in the command palette; the rest is searched as the sidebar's is.
     private var found: (items: [AgentPickerItem], message: String?) {
-        let entries = items.map { CommandPaletteEntry(id: $0.id, kind: $0.isGroup ? .group : .bot, title: $0.title, takesMessages: $0.takesMessages) }
+        let entries = items.map { CommandPaletteEntry(id: $0.id, kind: $0.isGroup ? .group : .bot, title: $0.title, takesMessages: $0.takesMessages) } + namesLeftOut
         if let message = CommandPalette.message(in: filter, to: entries) {
             let recipients = Set(message.recipients.map(\.id))
             return (AgentPickerItem.visible(items.filter { recipients.contains($0.id) }, filter: ""), message.body)
@@ -128,8 +137,9 @@ enum AgentPickerLayout {
     var height: CGFloat { AgentPickerLayout.height(items: items.count) }
     var gridHeight: CGFloat { AgentPickerLayout.gridHeight(items: items.count) }
 
-    func present(_ items: [AgentPickerItem], context: ContextSource? = nil) {
+    func present(_ items: [AgentPickerItem], namesLeftOut: [CommandPaletteEntry<UUID>] = [], context: ContextSource? = nil) {
         self.items = items
+        self.namesLeftOut = namesLeftOut
         self.context = context
         filter = ""
         selection = 0
@@ -376,7 +386,8 @@ enum AgentPickerLayout {
         pending = nil
         guard let store = NoodleStore.active, store.storageReady else { return }
         FloatingConversations.shared.retain(Set(store.conversations.map(\.id)))
-        model.present(AgentPickerItem.items(in: store, floating: FloatingConversationPanels.shared.openIDs), context: context)
+        let items = AgentPickerItem.items(in: store, floating: FloatingConversationPanels.shared.openIDs)
+        model.present(items, namesLeftOut: AgentPickerItem.namesLeftOut(of: items, in: store), context: context)
         let panel = self.panel ?? makePanel()
         self.panel = panel
         // A fresh view is laid out for these items before it is shown, so no frame of the previous grid appears.

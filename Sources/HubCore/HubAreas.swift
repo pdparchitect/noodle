@@ -42,6 +42,8 @@ public struct HubIdleNotice: Equatable, Sendable {
     func assign(_ ids: Set<UUID>, to bot: UUID, for user: HubUser) throws
     /// Whether the computer is one of the user's.
     func keeps(_ computer: UUID, for user: HubUser) -> Bool
+    /// What was last on the screen of one of the user's computers, as a picture. Never starts one.
+    func screen(of computer: UUID, for user: HubUser) async -> Data?
     /// One of the user's computers live: the terminal a bot shared, or for the user themselves without a bot.
     func liveView(computer: UUID, terminal: UUID?, bot: UUID?, for user: HubUser) async throws -> any HubLiveView
     func files(_ folder: LinkComputerFiles, for user: HubUser) async throws -> LinkComputerFolder
@@ -56,6 +58,10 @@ public struct HubIdleNotice: Equatable, Sendable {
     func synchronizeOwners() async
     func removeComputers(of user: HubUser)
     func reloadAssignments() throws
+}
+
+extension HubComputing {
+    public func screen(of computer: UUID, for user: HubUser) async -> Data? { nil }
 }
 
 /// The browsers a Hub keeps for its users, which reach a bot only when assigned to it.

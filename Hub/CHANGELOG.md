@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- The last picture of a computer’s screen is kept for its owner’s Library, and deleted with the computer or when it goes to somebody else.
+
+### Fixed
+
+- Something you share privately is shared once, also when the connection drops and you try again.
+- Files from private shares that a stopped command left behind are deleted.
+
 ## [0.78.0] - 2026-12-30
 
 ### Added

@@ -2,8 +2,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- A computer’s card in the Library shows what was last on its screen, also while the computer is off. The Hub needs its next version too.
+
+### Changed
+
+- Hold a card in the Library and it shows nearly as wide as the screen, in the shape of its picture.
+
 ### Fixed
 
+- Something you share privately is shared once, also when the connection drops and you try again.
+- A file shared for one use that the bot still has open says so on its card, and you can remove it.
 - Tap an annotation in a conversation to read it: your comment, then the text or picture it is about. It opened as a plain file, with IDs, or showed only its name.
 
 ## [0.70.0] - 2026-12-30
