@@ -522,6 +522,12 @@ private struct IgnoredFiles {
     var items: [[String: Any]] = []
     func add(_ name: String, _ data: Data) async throws {
       let (blob, status) = try await github.call("POST", repo + "/git/blobs", ["content": data.base64EncodedString(), "encoding": "base64"])
+      // GitHub takes smaller files this way than by git, and doesn't say how small: its own reason is the one to show.
+      if status == 422 || status >= 500 {
+        let size = ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file)
+        if status == 422, let reason = blob["message"] as? String { throw AppletError("GitHub refused \(name) (\(size)): \(reason)") }
+        throw AppletError("GitHub couldn’t take \(name) (\(size), error \(status)). Try again later.")
+      }
       try Self.accept(status)
       guard let sha = blob["sha"] as? String else { throw Self.unclear }
       items.append(["path": prefix + name, "mode": "100644", "type": "blob", "sha": sha])
@@ -621,7 +627,7 @@ private struct IgnoredFiles {
     case 200..<300: return
     case 403, 404: throw AppletError("GitHub doesn’t let Applet change this repo. Allow it in Noodle Applet’s settings on GitHub.")
     case 429: throw AppletError("GitHub is limiting how much this Mac can ask for. Try again later.")
-    default: throw unclear
+    default: throw AppletError("GitHub couldn’t answer (error \(status)). Try again later.")
     }
   }
 }

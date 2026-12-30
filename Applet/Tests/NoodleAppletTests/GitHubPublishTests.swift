@@ -332,6 +332,20 @@ import XCTest
         XCTAssertEqual(github.files["index.html"], Data("<p>Theirs".utf8))
     }
 
+    func testSaysWhichFileGitHubRefusedAndWhy() async throws {
+        try write("huge", "pak0.pak")
+        _ = try await review()
+        github.refusal = (Data("huge".utf8), ["message": "Sorry, your input was too large to process."], 422)
+        await publish()
+        XCTAssertEqual(publisher.problem, "GitHub refused pak0.pak (4 bytes): Sorry, your input was too large to process.")
+        github.refusal = (Data("huge".utf8), [:], 502)
+        await publish()
+        XCTAssertEqual(publisher.problem, "GitHub couldn’t take pak0.pak (4 bytes, error 502). Try again later.")
+        github.refusal = nil
+        await publish()
+        guard case .published = publisher.state else { return XCTFail("\(publisher.state) \(publisher.problem ?? "")") }
+    }
+
     /// Publishes, asking to cancel when GitHub is asked for `step`.
     private func publish(cancellingAt step: String) async -> Bool {
         var could = false
@@ -859,6 +873,8 @@ private final class StandInRepo: @unchecked Sendable {
     var head: String { String(format: "%040d", commits) }
 
     /// Someone else's commit.
+    /// A file it won't take, and what it answers.
+    var refusal: (Data, [String: Any], Int)?
     func advance() { lock.withLock { commits += 1; messages.append("Theirs") } }
 
     var send: GitHubAccount.Send {
@@ -902,6 +918,7 @@ private final class StandInRepo: @unchecked Sendable {
             return (["names": topics], 200)
         case ("POST", "/git/blobs"):
             let data = Data(base64Encoded: body["content"] as! String)!, sha = PublishedFile(name: "", data: data).sha
+            if let (refused, answer, status) = refusal, data == refused { return (answer, status) }
             blobs += 1; stored[sha] = data
             return (["sha": sha], 201)
         case ("POST", "/git/trees"):

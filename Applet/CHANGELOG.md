@@ -5,6 +5,7 @@
 ### Fixed
 
 - The sound in a recording of a noodlet that draws slowly lasts to the end. It could jump back, and stop before the picture did.
+- When GitHub refuses a file while you publish a noodlet, Applet names the file, its size and GitHub’s reason. It only said that GitHub couldn’t answer.
 
 ## [0.39.0] - 2026-12-30
 
