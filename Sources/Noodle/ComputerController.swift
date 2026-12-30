@@ -491,13 +491,14 @@ struct HubComputerPicker: View {
         .sheet(isPresented: $creating) {
             NewComputerSheet(bot: bot, templates: {
                 try await mirror.computerTemplates().map {
-                    ComputerTemplateSummary(id: $0.id, name: $0.name, description: $0.description, symbol: $0.symbol)
+                    ComputerTemplateSummary(id: $0.id, name: $0.name, description: $0.description, symbol: $0.symbol,
+                                            kind: $0.kind, release: $0.release)
                 }
             }, create: { draft in
                 let made = try await mirror.createComputer(LinkComputerDraft(template: draft.template, name: draft.name,
                     description: draft.description, symbol: draft.symbol, colour: draft.colour))
                 return RemoteComputer(id: made.id, name: made.name, description: made.description, kind: made.kind,
-                                      state: made.state, symbol: made.symbol, colour: made.colour, icon: made.icon)
+                                      state: made.state, symbol: made.symbol, colour: made.colour, icon: made.icon, release: made.release)
             }) { selectedIDs.insert($0.id) }
         }
     }

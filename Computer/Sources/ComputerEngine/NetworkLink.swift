@@ -30,7 +30,7 @@ public struct NetworkLink: Sendable {
     }
 }
 
-/// A Linux computer's card on one end of a `NetworkLink`, with the address the computer gives itself on it.
+/// A container's card on one end of a `NetworkLink`, with the address the computer gives itself on it.
 public struct LinkInterface: Interface, VZInterface {
     public var ipv4Address: CIDRv4
     public var ipv4Gateway: IPv4Address?

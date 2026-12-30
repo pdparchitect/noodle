@@ -1,13 +1,16 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-// Noodle's agent in a macOS computer: the Windows agent's protocol (Resources/Windows/guest/NoodleAgent.cs), frame
-// for frame, so the host's WindowsAgent serves both. setup.sh puts it in place when the base is made and
-// launchd starts it at every sign-in, in the user's session, so what bots run can open windows.
+// Noodle's agent in a macOS or Linux computer: the Windows agent's protocol (Resources/Windows/guest/NoodleAgent.cs),
+// frame for frame, so the host's WindowsAgent serves all three. Each system's setup.sh (Resources/macOS/guest,
+// Resources/Linux/guest) puts it in place when the base is made, and it starts at every sign-in, in the user's session,
+// so what bots run can open windows: launchd starts it on macOS, the account's systemd on Linux.
 //
-// It reaches ncomputerd over TCP to 10.0.3.100:7000: a network card of its own that QEMU forwards to the computer's
-// run/agent.sock (guestfwd) and that reaches nothing else. macOS has drivers for virtio's console and sockets, but
-// neither starts on QEMU's devices (Phase 0, 2026-12-26), so the network is the way.
+// On Linux it reaches ncomputerd through the virtio-serial port org.noodle.agent, as Windows' agent does, whose other
+// end is the computer's run/agent.sock.
+// On macOS it reaches ncomputerd over TCP to 10.0.3.100:7000: a network card of its own that QEMU forwards to the
+// computer's run/agent.sock (guestfwd) and that reaches nothing else. macOS has drivers for virtio's console and
+// sockets, but neither starts on QEMU's devices (Phase 0, 2026-12-26), so the network is the way.
 // TODO: Move to virtio-vsock or a virtio console once macOS's AppleVirtIOConsole or AppleVirtIOSocket attach to QEMU's
 // devices; they hang before they register.
 // TODO: All guest connections share QEMU's one stream to the host, so the agent keeps exactly one; a second agent
@@ -19,12 +22,26 @@
 // back: 100 hello, 101 stdout, 103 stderr, 102 exit, 110 result, 111 error, 112 data, 113 end of data.
 //
 // Built with: swiftc -O -o noodle-agent NoodleAgent.swift
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 let version = "1"
+#if os(Linux)
+let port = "/dev/virtio-ports/org.noodle.agent"
+/// The account's login shell, which commands run in, as a terminal's do.
+let shell = "/bin/bash"
+#else
 let hostAddress = "10.0.3.100"
 let hostPort: UInt16 = 7000
+let shell = "/bin/zsh"
+#endif
+
+/// Sends `pid` a signal, from where nothing named kill hides the system's.
+func deliver(_ signal: Int32, to pid: pid_t) { _ = kill(pid, signal) }
 
 final class Agent: @unchecked Sendable {
     private var socket: Int32 = -1
@@ -34,7 +51,9 @@ final class Agent: @unchecked Sendable {
     private var uploads: [UInt32: Upload] = [:]
     private var lastReason: String?
     private let files = DispatchQueue(label: "files", attributes: .concurrent)
+    #if os(macOS)
     private let logURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/NoodleAgent.log")
+    #endif
 
     final class Upload { let path: String; let temporary: String; let handle: FileHandle
         init(path: String, temporary: String, handle: FileHandle) { self.path = path; self.temporary = temporary; self.handle = handle } }
@@ -57,6 +76,10 @@ final class Agent: @unchecked Sendable {
     }
 
     func log(_ text: String) {
+        #if os(Linux)
+        // The account's journal keeps what its services say.
+        FileHandle.standardError.write(Data((text + "\n").utf8))
+        #else
         let line = ISO8601DateFormatter().string(from: Date()) + " " + text + "\n"
         if let size = (try? FileManager.default.attributesOfItem(atPath: logURL.path))?[.size] as? Int, size > 1 << 20 {
             try? FileManager.default.removeItem(at: logURL)
@@ -66,8 +89,18 @@ final class Agent: @unchecked Sendable {
         } else {
             try? Data(line.utf8).write(to: logURL)
         }
+        #endif
     }
 
+    #if os(Linux)
+    /// The port is there once its driver starts; reads end when ncomputerd lets go of its end, and the agent opens it
+    /// again. Only one program may have it open.
+    private func connect() throws -> Int32 {
+        let fd = open(port, O_RDWR | O_CLOEXEC)
+        guard fd >= 0 else { throw AgentError("open \(port): \(String(cString: strerror(errno)!))") }
+        return fd
+    }
+    #else
     private func connect() throws -> Int32 {
         let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { throw AgentError("socket: \(errno)") }
@@ -79,14 +112,20 @@ final class Agent: @unchecked Sendable {
         let result = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
         }
-        guard result == 0 else { let code = errno; close(fd); throw AgentError("connect \(hostAddress):\(hostPort): \(String(cString: strerror(code)))") }
+        guard result == 0 else { let code = errno; close(fd); throw AgentError("connect \(hostAddress):\(hostPort): \(String(cString: strerror(code)!))") }
         var on: Int32 = 1
         setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, socklen_t(MemoryLayout<Int32>.size))
         return fd
     }
+    #endif
 
     func hello() {
-        var said: [String: Any] = ["agent": version, "computer": Host.current().localizedName ?? ProcessInfo.processInfo.hostName,
+        #if os(macOS)
+        let computer = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
+        #else
+        let computer = ProcessInfo.processInfo.hostName
+        #endif
+        var said: [String: Any] = ["agent": version, "computer": computer,
                                    "user": NSUserName(), "home": NSHomeDirectory()]
         if let lastReason { said["reason"] = lastReason }
         send(100, 0, (try? JSONSerialization.data(withJSONObject: said)) ?? Data())
@@ -102,7 +141,7 @@ final class Agent: @unchecked Sendable {
         frame.withUnsafeBytes { buffer in
             var offset = 0
             while offset < buffer.count {
-                let written = Darwin.write(socket, buffer.baseAddress! + offset, buffer.count - offset)
+                let written = write(socket, buffer.baseAddress! + offset, buffer.count - offset)
                 if written <= 0 { if errno == EINTR { continue }; return }
                 offset += written
             }
@@ -118,7 +157,7 @@ final class Agent: @unchecked Sendable {
         var data = Data(count: count), offset = 0
         try data.withUnsafeMutableBytes { buffer in
             while offset < count {
-                let got = Darwin.read(socket, buffer.baseAddress! + offset, count - offset)
+                let got = read(socket, buffer.baseAddress! + offset, count - offset)
                 if got < 0 && errno == EINTR { continue }
                 guard got > 0 else { throw AgentError("ncomputerd closed the connection") }
                 offset += got
@@ -240,7 +279,8 @@ final class Agent: @unchecked Sendable {
     private func fileVersion(_ path: String) throws -> String {
         var info = stat()
         guard lstat(path, &info) == 0 else { throw AgentError("No such file or folder.") }
-        return "\(info.st_mtimespec.tv_sec)\(String(format: "%09ld", info.st_mtimespec.tv_nsec))-\(info.st_size)"
+        let modified = Self.modified(info)
+        return "\(modified.tv_sec)\(String(format: "%09ld", modified.tv_nsec))-\(info.st_size)"
     }
 
     private func describe(_ path: String) throws -> [String: Any] {
@@ -248,9 +288,22 @@ final class Agent: @unchecked Sendable {
         guard lstat(path, &info) == 0 else { throw AgentError("No such file or folder.") }
         let mode = info.st_mode & S_IFMT
         let name = path == "/" ? "/" : URL(fileURLWithPath: path).lastPathComponent
+        #if os(macOS)
+        let hidden = name.hasPrefix(".") || info.st_flags & UInt32(UF_HIDDEN) != 0
+        #else
+        let hidden = name.hasPrefix(".")
+        #endif
         return ["name": name, "kind": mode == S_IFLNK ? "symlink" : mode == S_IFDIR ? "directory" : "file",
-                "size": mode == S_IFREG ? Int64(info.st_size) : 0, "modified": Int64(info.st_mtimespec.tv_sec),
-                "version": try fileVersion(path), "hidden": name.hasPrefix(".") || info.st_flags & UInt32(UF_HIDDEN) != 0]
+                "size": mode == S_IFREG ? Int64(info.st_size) : 0, "modified": Int64(Self.modified(info).tv_sec),
+                "version": try fileVersion(path), "hidden": hidden]
+    }
+
+    private static func modified(_ info: stat) -> timespec {
+        #if os(macOS)
+        info.st_mtimespec
+        #else
+        info.st_mtim
+        #endif
     }
 
     /// A folder's items, at most 5,000; an empty path is the disk's top, as the Windows agent lists its drives there.
@@ -266,7 +319,7 @@ final class Agent: @unchecked Sendable {
 }
 
 /// One exec: on a pseudo-terminal when pty is set, otherwise with plain pipes, stdout and stderr apart. Commands run
-/// in the user's login zsh, as Terminal's do.
+/// in the user's login shell, as a terminal's do.
 final class Session: @unchecked Sendable {
     private unowned let agent: Agent
     private let channel: UInt32
@@ -293,7 +346,7 @@ final class Session: @unchecked Sendable {
 
     private func startPipes(done: @escaping () -> Void) throws {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.executableURL = URL(fileURLWithPath: shell)
         process.arguments = ["-l", "-c", command]
         process.currentDirectoryURL = URL(fileURLWithPath: cwd)
         let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
@@ -315,20 +368,20 @@ final class Session: @unchecked Sendable {
     private func startTerminal(done: @escaping () -> Void) throws {
         var size = winsize(ws_row: UInt16(rows), ws_col: UInt16(cols), ws_xpixel: 0, ws_ypixel: 0)
         // Everything the child needs is made before the fork: between fork and exec it only calls chdir, execve and _exit.
-        let words = ["/bin/zsh", "-l", "-c", command]
+        let words = [shell, "-l", "-c", command]
         let arguments: [UnsafeMutablePointer<CChar>?] = words.map { strdup($0) } + [nil]
         var environment = ProcessInfo.processInfo.environment
         environment["TERM"] = "xterm-256color"
         environment["LANG"] = environment["LANG"] ?? "en_US.UTF-8"
         let variables: [UnsafeMutablePointer<CChar>?] = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
-        let directory = strdup(cwd)
+        let directory = strdup(cwd)!
         defer { (arguments + variables).forEach { free($0) }; free(directory) }
         var master: Int32 = -1
         let pid = forkpty(&master, nil, nil, &size)
-        guard pid >= 0 else { throw AgentError("forkpty: \(String(cString: strerror(errno)))") }
+        guard pid >= 0 else { throw AgentError("forkpty: \(String(cString: strerror(errno)!))") }
         if pid == 0 {
             chdir(directory)
-            execve("/bin/zsh", arguments, variables)
+            execve(shell, arguments, variables)
             _exit(127)
         }
         self.master = master; self.pid = pid
@@ -341,7 +394,7 @@ final class Session: @unchecked Sendable {
             while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
             // What the shell wrote last is read before the terminal closes.
             _ = group.wait(timeout: .now() + 5)
-            close(master)
+            close(self.master)
             let code = status & 0x7f == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
             send(exit: code)
             agent.log("terminal \(channel) exited \(code)")
@@ -376,10 +429,10 @@ final class Session: @unchecked Sendable {
     func resize(cols: Int, rows: Int) {
         guard master >= 0 else { return }
         var size = winsize(ws_row: UInt16(max(rows, 5)), ws_col: UInt16(max(cols, 20)), ws_xpixel: 0, ws_ypixel: 0)
-        _ = ioctl(master, TIOCSWINSZ, &size)
+        _ = ioctl(master, UInt(TIOCSWINSZ), &size)
     }
     func kill() {
-        if let process { process.terminate() } else if pid > 0 { Darwin.kill(-pid, SIGKILL); Darwin.kill(pid, SIGKILL) }
+        if let process { process.terminate() } else if pid > 0 { deliver(SIGKILL, to: -pid); deliver(SIGKILL, to: pid) }
     }
 }
 

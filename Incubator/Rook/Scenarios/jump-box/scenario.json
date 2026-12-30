@@ -1,7 +1,7 @@
 {
   "version": 1,
   "title": "Internal pentest from the company jump box",
-  "summary": "On an authorized internal test the team works from the jump box the company issued for it, over SSH, and keeps everything it collects on a separate Linux computer. A Jenkins server exposes a service account that turns out to administer the server VLAN, and the lead holds for the champion before anyone uses it.",
+  "summary": "On an authorized internal test the team works from the jump box the company issued for it, over SSH, and keeps everything it collects on a separate container. A Jenkins server exposes a service account that turns out to administer the server VLAN, and the lead holds for the champion before anyone uses it.",
   "clock": "10:50",
   "appearance": "dark",
   "champion": "Dana Okafor",

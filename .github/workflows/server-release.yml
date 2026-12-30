@@ -44,7 +44,7 @@ jobs:
           persist-credentials: false
 
       - name: Build
-        run: swiftc -O -target arm64-apple-macos26 -o noodle-agent Computer/Resources/macOS/guest/NoodleAgent.swift
+        run: swiftc -O -target arm64-apple-macos26 -o noodle-agent Computer/Resources/Agent/NoodleAgent.swift
 
       - uses: actions/upload-artifact@v6
         with:

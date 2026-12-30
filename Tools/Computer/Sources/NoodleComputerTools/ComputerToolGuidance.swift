@@ -68,7 +68,7 @@ enum ComputerToolGuidance {
 
         Kinds of computer, as list names them:
 
-        - Desktop and Shell (or Linux Container) are Linux computers. Current images run commands as the
+        - Desktop and Shell (or Container) are Linux containers. Current images run commands as the
           non-root `agent` account with HOME=/home/agent, in shells that start in
           /workspace. Use `sudo` for package installation and other administrative
           work. Older images may use another account; check `id` instead of assuming
@@ -87,6 +87,11 @@ enum ComputerToolGuidance {
           /C/Users/NAME/a.txt is C:\\Users\\NAME\\a.txt. Right after it starts, calls
           fail with "Windows is still starting" until Noodle Computer's helper inside it
           connects; wait a minute and try again. present shows a terminal, not its screen.
+        - Linux is a whole Linux system in a virtual machine, with its own desktop and services, as on a server:
+          Ubuntu, on a Linux server. Its terminals are bash as the `agent` account, with HOME=/home/agent, which
+          may use `sudo` without a password. Its transfer paths are its own. Right after it starts, calls fail with
+          "Ubuntu is still starting" until Noodle Computer's helper inside it connects; wait a minute and try
+          again. present can show its screen.
         - SSH is a server Noodle Computer reaches over SSH. Its terminals are the
           server's own shell, its transfer paths are the server's, and it has no screen.
 

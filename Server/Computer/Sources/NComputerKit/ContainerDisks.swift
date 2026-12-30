@@ -4,7 +4,7 @@
 import ComputerCore
 import Foundation
 
-/// A Linux computer's writable disk, an ext4 image its overlay writes to, grown on this machine while the computer is
+/// A container's writable disk, an ext4 image its overlay writes to, grown on this machine while the computer is
 /// stopped: the image gets larger, e2fsck checks its file system as resize2fs requires, and resize2fs grows it to fill
 /// the image. It never shrinks.
 enum ContainerDisks {
@@ -26,10 +26,10 @@ enum ContainerDisks {
         process.arguments = [tool] + arguments
         process.standardOutput = FileHandle.nullDevice
         process.standardError = errors
-        do { try process.run() } catch { throw ComputerError("Growing a Linux computer’s disk needs e2fsprogs (\(tool)) on this machine.") }
+        do { try process.run() } catch { throw ComputerError("Growing a container’s disk needs e2fsprogs (\(tool)) on this machine.") }
         process.waitUntilExit()
         guard codes.contains(process.terminationStatus) else {
-            if process.terminationStatus == 127 { throw ComputerError("Growing a Linux computer’s disk needs e2fsprogs (\(tool)) on this machine.") }
+            if process.terminationStatus == 127 { throw ComputerError("Growing a container’s disk needs e2fsprogs (\(tool)) on this machine.") }
             let said = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             throw ComputerError("The disk could not grow: \(tool) said \(said.isEmpty ? "nothing" : said)")
         }

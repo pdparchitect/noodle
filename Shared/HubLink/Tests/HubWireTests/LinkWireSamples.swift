@@ -206,7 +206,8 @@ enum LinkWireSamples {
 
     static var fullComputer: LinkComputer {
         var computer = LinkComputer(id: id(0xA0), name: "Box", description: "Linux box", kind: "linux", state: "running",
-                                    symbol: "desktopcomputer", colour: 3, icon: picture, botIDs: [id(0x01)], hasDesktop: true, pinnedAt: date(86))
+                                    symbol: "desktopcomputer", colour: 3, icon: picture, botIDs: [id(0x01)], hasDesktop: true,
+                                    release: "Ubuntu 24.04", pinnedAt: date(86))
         computer.iconDigest = digest
         return computer
     }
@@ -492,8 +493,10 @@ enum LinkWireSamples {
             ])),
             S.response("computers", .computers([fullComputer, minimalComputer])),
             S.response("computer", .computer(fullComputer)),
-            S.response("computerTemplates", .computerTemplates([LinkComputerTemplate(id: "linux", name: "Linux",
-                                                                                     description: "A Linux computer",
+            S.response("computerTemplates", .computerTemplates([LinkComputerTemplate(id: "ubuntu-24.04", name: "Linux",
+                                                                                     description: "Ubuntu with its desktop",
+                                                                                     symbol: "terminal", kind: "Linux", release: "Ubuntu 24.04"),
+                                                                LinkComputerTemplate(id: "shell", name: "Shell", description: "A container",
                                                                                      symbol: "terminal")])),
             S.response("computerFiles", .computerFiles(LinkComputerFolder(path: "/home/agent", files: [
                 LinkComputerFile(name: "a.txt", kind: "file", size: 13, modified: date(60), version: "13:1")]))),

@@ -1,0 +1,14 @@
+# Noodle's agent, in the account's desktop session, so what bots run can open windows; setup.sh enables it for every
+# account, and only the one with the agent's port reaches ncomputerd.
+[Unit]
+Description=Noodle's agent
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/local/libexec/noodle/noodle-agent
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

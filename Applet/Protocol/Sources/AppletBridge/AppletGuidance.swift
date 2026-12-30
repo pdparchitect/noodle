@@ -416,6 +416,16 @@ public enum AppletGuidance {
         and buttons are easy to read and hit at 360 points wide, held upright. Listen for pointer events, not mouse events,
         and set touch-action:none on what is dragged. When unsure, leave it out: phones then show its picture.
 
+        On the web its files are downloaded, not already there as in Applet. With "web":true, list the files it cannot
+        start without under "assets", such as "assets":["game.wasm","data/level1.pak"]: the install page downloads them
+        behind a progress bar before it starts the noodlet, and browsers keep them for next time. List only what the first
+        screen needs, by path in the package, each in its exact case; leave out index.html, later levels and music, as
+        everyone who plays waits for all of it. Load each with fetch or an asynchronous XMLHttpRequest from the page
+        itself: an <img>, <script>, <audio>, stylesheet or worker does not use what was downloaded, so show a picture or
+        play a sound that is listed with URL.createObjectURL(await response.blob()). Anything not listed arrives late or
+        may fail, so whether listed or not, await what a screen needs before starting it, and show that it is loading.
+        Applet ignores the list when it runs the noodlet, but refuses to publish one that names a missing file.
+
         Finder Quick Look renders the noodlet with temporary preview data. Open the noodlet
         for full interaction.
 

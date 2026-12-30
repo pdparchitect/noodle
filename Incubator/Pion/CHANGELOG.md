@@ -11,6 +11,10 @@
 - Usage has a **Tasks** measure: how many tasks your agents completed over the period, counted once each from this version on, with the average tokens and cost per task.
 - Share files and secrets, such as an API key, with an agent privately in your own conversation with it: choose **Share Privately…** from the + beside the message field. An agent can ask for them too, and its message has **Share…** and **Decline**. What you share is encrypted, kept out of the conversation and the agent’s workspace, and goes after one use, an hour, a day or when you remove it.
 
+### Changed
+
+- File → New Linux Container is now File → New Container.
+
 ### Fixed
 
 - What you pin on this Mac shows at once on the devices that use it as a Hub, and what you pin there shows here.

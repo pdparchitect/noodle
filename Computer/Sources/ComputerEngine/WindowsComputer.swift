@@ -270,7 +270,7 @@ private let windowsLog = log
 }
 
 /// Windows' network card. The Mac's DHCP server leases addresses by MAC, and VZ makes up a new one for a card
-/// without one at every start, so the card takes the MAC stored when the computer was made, as Linux computers' do.
+/// without one at every start, so the card takes the MAC stored when the computer was made, as containers' do.
 enum WindowsNetwork {
     static func devices(enabled: Bool, macAddress: String?) -> [VZNetworkDeviceConfiguration] {
         guard enabled else { return [] }
