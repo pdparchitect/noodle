@@ -6,6 +6,10 @@
 
 - Turn browsers off, for everyone in Settings > Plans or for one plan in its editor, as you can computers and noodlets. People keep their browsers for later, but neither they nor their bots can use them, and any browser they’re watching closes. Their bots aren’t reminded about tabs they left open either.
 
+### Fixed
+
+- When you turn computers off and on again, people’s devices list them again without reconnecting. A device that connected while they were off kept an empty list, and saving a bot there could take the bot’s computers away.
+
 ## [0.76.0] - 2026-12-29
 
 ### Added

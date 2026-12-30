@@ -200,6 +200,7 @@ import ProductIdentity
         updateGate()
         watchDevices()
         usersSeen = UsersSeen(access)
+        offersSeen = offersNow()
         watchUsers()
         NotificationCenter.default.addObserver(forName: LinkEndpoint.localNamesChanged, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.networkChanged() }
@@ -540,7 +541,28 @@ import ProductIdentity
     }
     @ObservationIgnored private var usersSeen: UsersSeen?
 
-    /// Tells admins' devices when the users change, however they change, including on the Hub.
+    /// Which of the things devices keep a list of each person has.
+    private func offersNow() -> [UUID: Set<HubOffer>] {
+        Dictionary(uniqueKeysWithValues: access.users.map { user in
+            (user.id, Set([HubOffer.computers, .browsers].filter { access.offers($0, to: user) }))
+        })
+    }
+    @ObservationIgnored private var offersSeen: [UUID: Set<HubOffer>] = [:]
+
+    /// Has people's devices ask again for their computers or browsers once the Hub or their plan leaves them out or brings
+    /// them back. A device that asked while they were left out has an empty list, and would save a bot without them.
+    private func pushOffers() {
+        let before = offersSeen
+        offersSeen = offersNow()
+        for (user, offers) in offersSeen {
+            let changed = offers.symmetricDifference(before[user] ?? offers)
+            if computers != nil, changed.contains(.computers) { push(.computersChanged, to: user) }
+            if browsers != nil, changed.contains(.browsers) { push(.browsersChanged, to: user) }
+        }
+    }
+
+    /// Tells admins' devices when the users change, however they change, including on the Hub, and people's own when what
+    /// they are offered does.
     private func watchUsers() {
         withObservationTracking {
             _ = (access.users, access.devices, access.plans, access.streamsNoodlets as Bool, access.offersComputers, access.offersBrowsers, access.offersNoodlets)
@@ -548,6 +570,7 @@ import ProductIdentity
             Task { @MainActor in
                 guard let self else { return }
                 self.closeRefused()
+                self.pushOffers()
                 let seen = UsersSeen(self.access)
                 if seen != self.usersSeen {
                     self.updateGate()

@@ -10,6 +10,10 @@
 
 - nappletd’s `clients:` decides who may run noodlets, as its file says; the service no longer sets it.
 
+### Fixed
+
+- When you turn computers off and on again, people’s devices list them again without reconnecting. A device that connected while they were off kept an empty list, and saving a bot there could take the bot’s computers away.
+
 ## [0.20.0] - 2026-12-29
 
 ### Added
