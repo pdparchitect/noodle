@@ -65,6 +65,17 @@ final class MacOSMachineTests: XCTestCase {
         XCTAssertNotEqual(other.addresses.network, machine().addresses.network)
     }
 
+    /// A computer whose network is off has only the agent's card, which reaches nothing but ncomputerd, as on the Mac.
+    func testWithItsNetworkOffMacOSHasOnlyTheAgentsCard() {
+        var offline = machine()
+        offline.network = false
+        let arguments = offline.arguments(firmware: URL(fileURLWithPath: "/a.bin"))
+        XCTAssertNil(value(after: "-netdev", containing: "id=net0", in: arguments))
+        XCTAssertNil(value(after: "-device", containing: "netdev=net0", in: arguments))
+        XCTAssertNotNil(value(after: "-netdev", containing: "id=agent", in: arguments))
+        XCTAssertNotNil(value(after: "-device", containing: "netdev=agent", in: arguments))
+    }
+
     func testEachComputersDiskIsThinOverTheBasesWhichOnlyIsRead() {
         XCTAssertEqual(machine().thinDisk, ["create", "-q", "-f", "qcow2", "-b", "/data/macOS/26C91-1/disk.img", "-F", "raw",
                                             "/data/Computers/\(id.uuidString)/disk.qcow2"])

@@ -119,6 +119,8 @@ struct MacOSMachine: Sendable {
     let identity: MacOSBase.Identity
     let cpus: Int
     let memoryGiB: Int
+    /// Off, the computer has only the agent's card, which reaches nothing but ncomputerd, as on the Mac.
+    var network = true
 
     var disk: URL { folder.appendingPathComponent("disk.qcow2") }
     var aux: URL { folder.appendingPathComponent("aux.img") }
@@ -153,6 +155,7 @@ struct MacOSMachine: Sendable {
     func arguments(firmware: URL) -> [String] {
         let memory = "\(memoryGiB * 1024)M"
         let addresses = addresses
+        let internet = network ? ["-netdev", "user,id=net0,ipv6=off", "-device", "virtio-net-pci,netdev=net0,mac=\(addresses.network),romfile="] : []
         return [
             "-name", "noodle-macos-\(id.uuidString.prefix(8).lowercased())",
             "-accel", "kvm",
@@ -168,8 +171,7 @@ struct MacOSMachine: Sendable {
             "-drive", "file=\(disk.path),if=none,id=root,format=qcow2",
             "-device", "vmapple-virtio-blk-pci,variant=aux,drive=aux",
             "-device", "vmapple-virtio-blk-pci,variant=root,drive=root",
-            "-netdev", "user,id=net0,ipv6=off",
-            "-device", "virtio-net-pci,netdev=net0,mac=\(addresses.network),romfile=",
+        ] + internet + [
             "-netdev", Self.agentNetwork(socket: agentSocket),
             "-device", "virtio-net-pci,netdev=agent,mac=\(addresses.agent),romfile=",
             "-device", "reims-graphics-pci,id=gfx",

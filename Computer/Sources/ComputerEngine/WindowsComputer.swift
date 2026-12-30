@@ -3,6 +3,7 @@
 
 import AppKit
 import ComputerBridge
+import ComputerContainers
 import ComputerCore
 import ComputerService
 import Darwin

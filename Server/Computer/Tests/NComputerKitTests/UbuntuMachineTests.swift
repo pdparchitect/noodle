@@ -104,6 +104,18 @@ final class UbuntuMachineTests: XCTestCase {
         XCTAssertTrue(making.arguments(seed: nil, virtioGPU: true).joined(separator: " ").contains("-serial file:/data/Computers/A/run/console.log"))
     }
 
+    /// A computer whose network is off has no network card at all, so that QEMU adds none of its own; the agent's port
+    /// is not on the network and stays.
+    func testWithItsNetworkOffUbuntuHasNoNetworkCard() {
+        var offline = machine()
+        offline.network = false
+        let line = offline.arguments(seed: nil, virtioGPU: true).joined(separator: " ")
+        XCTAssertTrue(line.contains("-nic none"), line)
+        XCTAssertFalse(line.contains("virtio-net"), line)
+        XCTAssertTrue(line.contains("name=org.noodle.agent"))
+        XCTAssertTrue(machine().arguments(seed: nil, virtioGPU: true).joined(separator: " ").contains("-nic user,model=virtio-net-pci"))
+    }
+
     /// Making the base needs room for the image, the desktop and the base itself, and says so before it starts.
     func testMakingTheBaseNeedsRoom() throws {
         XCTAssertNoThrow(try UbuntuBase.checkRoom(available: Int64(UbuntuBase.roomGiB) << 30))

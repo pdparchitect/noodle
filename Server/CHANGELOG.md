@@ -14,6 +14,10 @@
 
 - Computers from Noodle Computer’s own images, Desktop and Shell, are called containers, not Linux computers.
 
+### Fixed
+
+- `ncomputerctl set --network` applies to Linux, Windows and macOS computers from their next start, as to containers.
+
 ## [0.21.0] - 2026-12-30
 
 ### Added

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import ComputerBridge
+import ComputerContainers
 import ComputerCore
 import ComputerService
 import Foundation
@@ -69,19 +70,15 @@ enum SFTPTransfer {
         guard attributes.kind == "file" else { throw ComputerBridgeError("Only regular files can be downloaded.") }
         let size = attributes.size ?? 0
         guard size <= UInt64(ComputerTransferFiles.limit) else { throw ComputerBridgeError("Files up to 8 GB move this way.") }
-        let fd = open(staging.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { throw ComputerBridgeError("Cannot stage the download.") }
-        defer { close(fd) }
+        let output = try FileOutput(limit: Int64(size), url: staging)
         let handle = try await sftp.openFile(path, .read)
         do {
             // The file opened is the one looked at, and it does not change while it is read, as the Mac checks.
             let changed = ComputerBridgeError("The file changed while it downloaded. Try again.")
             let opened = try await sftp.fstat(handle)
             guard opened.kind == "file", opened.size == attributes.size, opened.modified == attributes.modified else { throw changed }
-            try await sftp.download(handle, size: size) { data in
-                let written = data.withUnsafeBytes { write(fd, $0.baseAddress, data.count) }
-                guard written == data.count else { throw ComputerBridgeError("Cannot stage the download.") }
-            }
+            try await sftp.download(handle, size: size) { try output.write($0) }
+            _ = try output.finish(expected: Int64(size))
             let read = try await sftp.fstat(handle)
             guard read.size == opened.size, read.modified == opened.modified else { throw changed }
             try await sftp.closeHandle(handle)

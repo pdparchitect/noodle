@@ -1034,18 +1034,12 @@ final class AgentRun: ComputerRun {
         guard item.kind == "file", item.size >= 0, item.size <= ComputerTransferFiles.limit else {
             throw ComputerBridgeError("Only regular files up to 8 GB can be downloaded.")
         }
-        let fd = open(staging.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { throw ComputerBridgeError("Cannot stage the download.") }
-        defer { Glibc.close(fd) }
-        var written: Int64 = 0
-        try await agent.read(target, version: item.version) { data in
-            guard data.withUnsafeBytes({ Glibc.write(fd, $0.baseAddress, data.count) }) == data.count else {
-                throw ComputerBridgeError("Cannot stage the download.")
-            }
-            written += Int64(data.count)
-        }
-        guard written == item.size else { throw ComputerBridgeError("The file changed while it downloaded.") }
-        return written
+        let output = try FileOutput(limit: item.size, url: staging)
+        do {
+            try await agent.read(target, version: item.version) { try output.write($0) }
+            _ = try output.finish(expected: item.size)
+        } catch { output.cancel(); throw error }
+        return item.size
     }
 
     func list(_ path: String) async throws -> [RemoteFile] {

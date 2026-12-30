@@ -116,6 +116,16 @@ import XCTest
         XCTAssertEqual(received, 11)
         XCTAssertEqual(try Data(contentsOf: staged), Data("for Windows".utf8))
 
+        // An agent that says a file is smaller than what it sends gets no more onto the server than it said.
+        host.put("C:\\Users\\agent\\big.bin", Data(repeating: 7, count: 4096))
+        host.announce("C:\\Users\\agent\\big.bin", size: 8)
+        download.transferID = UUID()
+        download.path = "C:\\Users\\agent\\big.bin"
+        let capped = try ComputerTransferFiles.staging(root: transfers, id: download.transferID!, create: true)
+        do { _ = try await computers.handle(download, peer: peer); XCTFail("The download should fail") } catch {}
+        let kept = (try? FileManager.default.attributesOfItem(atPath: capped.path)[.size] as? Int) ?? 0
+        XCTAssertLessThanOrEqual(kept, 8)
+
         // ~ is Windows' home, as its agent says.
         upload.transferID = UUID()
         upload.path = "~/key.pem"

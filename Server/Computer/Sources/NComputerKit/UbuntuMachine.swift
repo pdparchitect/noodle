@@ -86,6 +86,8 @@ struct UbuntuMachine: Sendable {
     /// Whether its console is written to `console`: only the base's, while it is made, for whoever looks into a setup
     /// that failed. A computer's could grow without end, on the server's disk rather than its own.
     var keepsConsole = false
+    /// Off, the computer has no network card, rather than none named, which would have QEMU add its own.
+    var network = true
 
     var disk: URL { folder.appendingPathComponent("disk.qcow2") }
     var variables: URL { folder.appendingPathComponent("efivars.fd") }
@@ -120,7 +122,7 @@ struct UbuntuMachine: Sendable {
             "-device", "virtio-serial-pci,id=serial0",
             "-chardev", "socket,id=agent,path=\(agentSocket.path),server=on,wait=off",
             "-device", "virtserialport,bus=serial0.0,chardev=agent,name=org.noodle.agent",
-            "-nic", "user,model=virtio-net-pci",
+            "-nic", network ? "user,model=virtio-net-pci" : "none",
             "-serial", keepsConsole ? "file:\(console.path)" : "none",
             "-qmp", "unix:\(monitor.path),server=on,wait=off",
             "-pidfile", processFile.path,

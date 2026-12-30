@@ -23,6 +23,7 @@ import SurfaceWire
     private let storage = Files()
     var files: [String: Data] { storage.all }
     func put(_ path: String, _ data: Data) { storage.put(path, data) }
+    func announce(_ path: String, size: Int) { storage.announce(path, size: size) }
 
     func unavailable() -> String? { problem }
 
@@ -93,7 +94,7 @@ import SurfaceWire
             case 18:
                 let path = String(decoding: frame.payload, as: UTF8.self)
                 guard let data = storage.all[path] else { guest.send(111, channel: frame.channel, payload: Data("No such file.".utf8)); return }
-                let item = #"{"name":"f","kind":"file","size":\#(data.count),"modified":1,"version":"\#(data.count):1"}"#
+                let item = #"{"name":"f","kind":"file","size":\#(storage.announced(path) ?? data.count),"modified":1,"version":"\#(data.count):1"}"#
                 guest.send(110, channel: frame.channel, payload: Data(item.utf8))
             case 11:
                 let request = (try? JSONSerialization.jsonObject(with: frame.payload)) as? [String: String]
@@ -127,6 +128,10 @@ import SurfaceWire
         func append(_ channel: UInt32, _ data: Data) { lock.withLock { writing[channel]?.data.append(data) } }
         func end(_ channel: UInt32) { lock.withLock { if let file = writing.removeValue(forKey: channel) { kept[file.path] = file.data } } }
         func put(_ path: String, _ data: Data) { lock.withLock { kept[path] = data } }
+        /// The size the agent says `path` has, when it is not the size it sends.
+        private var sizes: [String: Int] = [:]
+        func announce(_ path: String, size: Int) { lock.withLock { sizes[path] = size } }
+        func announced(_ path: String) -> Int? { lock.withLock { sizes[path] } }
         func move(_ path: String, to destination: String) { lock.withLock { kept[destination] = kept.removeValue(forKey: path) } }
         private var run: [String] = []
         var commands: [String] { lock.withLock { run } }
