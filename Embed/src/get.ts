@@ -65,6 +65,9 @@ export const SCRIPT = `(() => {
     const { width, height } = play.dataset;
     const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
     screen.style.setProperty('--shape', width / height);
+    // Safari on an iPhone gives a frame no taps unless the page around it listens for them too, and none it can
+    // cancel unless this listener could.
+    screen.addEventListener('touchstart', () => {}, { passive: false });
     // At the top of the page it is as wide as the rest; scrolled to, it has the window to itself.
     const grow = () => {
       const near = Math.min(1, Math.max(0, scrollY / theatre.offsetTop)), column = main.clientWidth - 56;
@@ -172,6 +175,8 @@ main:has(+#theatre){padding-bottom:18px}
 .round svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 [hidden]{display:none!important}
 .phone #pill .install{display:none}
+.phone #theatre{align-items:flex-start;padding:16px 16px 96px}
+.phone #screen{--wide:round(down,min(100vw - 32px,(100svh - 112px)*var(--shape,1.4)),2px)}
 .shot{display:block;width:100%;margin-top:34px;border-radius:14px;box-shadow:0 0 0 1px var(--line),0 50px 90px -30px var(--shade),0 18px 40px -20px var(--shade)}
 .sorry{text-align:center}.sorry .summary{margin-inline:auto}
 dialog{width:min(440px,calc(100vw - 32px));padding:34px 30px 26px;border:0;border-radius:26px;background:var(--card);color:var(--ink);text-align:center;box-shadow:0 0 0 1px var(--line),0 50px 120px -20px #000b}
@@ -353,6 +358,30 @@ export const STAND_IN = `(() => {
     secrets: Object.freeze({ get: async () => null, set: no, delete: no, names: async () => [] }),
     menu: Object.freeze({ set: async () => false }),
     window: Object.freeze(Object.fromEntries(['close', 'minimize', 'zoom', 'toggleFullScreen', 'mini', 'expand'].map((name) => [name, async () => {}]))),
+  });
+  // Safari zooms the page on a double tap in a frame, whatever the noodlet's touch-action says, and what fills the frame
+  // then takes the pinch that would zoom back out. Where the noodlet wants no such zoom the second tap is only a click.
+  let last, down;
+  addEventListener('touchstart', (event) => {
+    const { clientX: x, clientY: y } = event.changedTouches[0], at = event.target;
+    const again = last && event.timeStamp - last.time < 350 && Math.hypot(x - last.x, y - last.y) < 40;
+    last = undefined;
+    down = event.touches.length === 1 ? { x, y } : undefined;
+    if (!down || !again || event.defaultPrevented || !event.cancelable || !(at instanceof Element) || at.closest('input, textarea, select, [contenteditable]')) return;
+    for (let part = at; part; part = part.parentElement) {
+      if (getComputedStyle(part).touchAction === 'auto') continue;
+      event.preventDefault();
+      down.only = true;
+      return;
+    }
+  }, { passive: false });
+  addEventListener('touchend', (event) => {
+    const { clientX, clientY, screenX, screenY } = event.changedTouches[0], from = down;
+    down = undefined;
+    if (!from || Math.hypot(clientX - from.x, clientY - from.y) > 10) return;
+    last = { x: clientX, y: clientY, time: event.timeStamp };
+    if (!from.only || event.defaultPrevented) return;
+    for (const type of ['mousedown', 'mouseup', 'click']) event.target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, composed: true, view: window, detail: 1, clientX, clientY, screenX, screenY }));
   });
 })();`
 
