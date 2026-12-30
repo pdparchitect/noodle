@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Hold a card in the Library and it shows nearly as wide as the screen, in the shape of its picture.
+
 ### Fixed
 
 - Something you share privately is shared once, also when the connection drops and you try again.

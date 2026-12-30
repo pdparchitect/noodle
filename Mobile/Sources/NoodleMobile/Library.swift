@@ -340,15 +340,29 @@ private struct LibraryCard: View {
 }
 
 /// What holding a card shows over its menu: the noodlet's preview, moving where it has a video.
-private struct LibraryPeek: View {
+struct LibraryPeek: View {
     let item: LibraryItem
     let picture: UIImage?
     @State private var clip: URL?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// Nearly as wide as the window, in the picture's own shape, with room left for the menu.
+    static func size(of picture: CGSize?, in window: CGSize) -> CGSize {
+        let width = min(window.width - 32, 640), shape = picture.flatMap { $0.width > 0 ? $0.height / $0.width : nil } ?? 0.625
+        let height = min(width * min(max(shape, 0.5), 1.5), window.height * 0.55)
+        return CGSize(width: width, height: height)
+    }
+
+    private var size: CGSize {
+        let window = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }?.coordinateSpace.bounds.size
+        return Self.size(of: picture?.size, in: window ?? CGSize(width: 390, height: 844))
+    }
+
     var body: some View {
+        let size = size
         Color(.secondarySystemBackground)
-            .frame(width: 320, height: 200)
+            .frame(width: size.width, height: size.height)
             .overlay {
                 if let picture { Image(uiImage: picture).resizable().scaledToFill() } else { LibraryIcon(item: item, size: 88) }
             }
