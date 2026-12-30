@@ -52,6 +52,17 @@ enum AnnotationNotes {
         return "Message — \(safe.prefix(100)).txt"
     }
 
+    /// What a note says it is about: the conversation of a message, or a file's name.
+    static func sourceTitle(of note: LinkAnnotation) -> String {
+        if note.sourceMessageID != nil { return URL(fileURLWithPath: note.sourceFilename).deletingPathExtension().lastPathComponent }
+        return note.quote == nil && note.region == nil ? "About all of \(note.sourceFilename)" : note.sourceFilename
+    }
+
+    /// A text note as a person passes it on: what it quotes and what it says, without its file's references.
+    static func shared(_ note: LinkAnnotation) -> String {
+        [note.quote.map { "“\($0)”" }, note.comment].compactMap { $0 }.joined(separator: "\n\n")
+    }
+
     /// "Recording.swift · lines 12–15", from the new side's numbers, or the old side's for lines only removed.
     static func linesCaption(_ filename: String, new: [Int], old: [Int] = []) -> String {
         let numbers = new.isEmpty ? old : new
@@ -633,5 +644,85 @@ struct AnnotationCard: View {
         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(.orange.opacity(0.3)))
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A note opened from the conversation: what the person says first, then what it is about, at reading size.
+struct AnnotationDetail: View {
+    let comment: AttributedString
+    /// The text the note quotes.
+    let quote: AttributedString?
+    /// A quote from a file rather than a message.
+    var monospaced = false
+    /// The marked picture, for a note on part of a preview.
+    var picture: Image?
+    let source: String
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                Text(comment).font(.title3).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let picture {
+                    picture.resizable().scaledToFit()
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .accessibilityLabel("The marked picture, the part outlined in orange")
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    if let quote {
+                        Text(quote).font(monospaced ? .system(.footnote, design: .monospaced) : .body)
+                            .foregroundStyle(.secondary).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.leading, 14)
+                            .overlay(alignment: .leading) { Capsule().fill(.orange).frame(width: 3) }
+                    }
+                    Text(source).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+            .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 48)
+            .frame(maxWidth: 680).frame(maxWidth: .infinity)
+        }
+    }
+}
+
+/// A note tapped in the conversation, over it: half the screen, or all of it for a long one.
+struct AnnotationSheet: View {
+    let note: LinkAnnotation
+    /// Its file, which is the marked picture for a note on part of a preview.
+    let file: URL
+    var subtitle: String?
+    @State private var picture: UIImage?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            AnnotationDetail(comment: MessageRendering.markdown(note.comment, onTint: false, foreground: .primary),
+                             quote: note.shownQuote, monospaced: note.sourceMessageID == nil,
+                             picture: picture.map { Image(uiImage: $0) }, source: AnnotationNotes.sourceTitle(of: note))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() }.keyboardShortcut(.cancelAction) }
+                    ToolbarItem(placement: .principal) {
+                        VStack(spacing: 0) {
+                            Text("Annotation").font(.headline)
+                            if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                        }
+                    }
+                    ToolbarItem(placement: .primaryAction) {
+                        if note.region == nil { ShareLink(item: AnnotationNotes.shared(note)) } else { ShareLink(item: file) }
+                    }
+                }
+        }
+        .presentationDetents(note.region == nil ? [.medium, .large] : [.large])
+        .formSheetSizing()
+        .presentationDragIndicator(.visible)
+        .task {
+            guard note.region != nil else { return }
+            let file = file
+            picture = await Task.detached { DecodedImages.downsampled(file, to: 2400) }.value
+        }
     }
 }

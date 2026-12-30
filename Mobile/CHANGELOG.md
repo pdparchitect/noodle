@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Tap an annotation in a conversation to read it: your comment, then the text or picture it is about. It opened as a plain file, with IDs, or showed only its name.
+
 ## [0.70.0] - 2026-12-30
 
 ### Added

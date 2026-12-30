@@ -145,6 +145,19 @@ import UIKit
 
     // MARK: Notes
 
+    /// Opened or passed on, a note shows what the person said and what it is about, never the references in its file.
+    @Test func anOpenedNoteNamesItsSourceWithoutReferences() {
+        let message = LinkAnnotation(version: 2, sourceAttachmentID: source.id, sourceFilename: AnnotationNotes.messageSource(in: "Theo"),
+                                     sourceMessageID: UUID(), quote: "It is green.", comment: "Merged")
+        #expect(AnnotationNotes.sourceTitle(of: message) == "Message — Theo")
+        #expect(AnnotationNotes.shared(message) == "“It is green.”\n\nMerged")
+        let lines = LinkAnnotation(version: 2, sourceAttachmentID: source.id, sourceFilename: "Recording.swift", quote: "let a = 1", comment: "Why?")
+        #expect(AnnotationNotes.sourceTitle(of: lines) == "Recording.swift")
+        let whole = LinkAnnotation(version: 2, sourceAttachmentID: source.id, sourceFilename: "plan.pdf", comment: "Shorter")
+        #expect(AnnotationNotes.sourceTitle(of: whole) == "About all of plan.pdf")
+        #expect(AnnotationNotes.shared(whole) == "Shorter")
+    }
+
     /// A note's file is named after what it is about, and says what the Mac's says.
     @Test func aTextNoteSaysWhatTheMacSays() {
         let message = UUID()

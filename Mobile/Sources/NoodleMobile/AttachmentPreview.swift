@@ -29,6 +29,12 @@ struct AttachmentPreviewRequest: Identifiable {
     /// Who sent the files and when, under their name.
     var subtitle: String?
 
+    /// The note tapped, which opens as what it says rather than as its file. An old one kept as a PDF opens as one.
+    var note: LinkAnnotation? {
+        guard items.count == 1, let item = items.first, MarkUpStill.kind(of: item.attachment, at: item.url) != .pdf else { return nil }
+        return item.attachment.annotation
+    }
+
     enum Document { case markdown, shader }
 
     /// A Markdown or shader file, which shows rendered or as its source.
