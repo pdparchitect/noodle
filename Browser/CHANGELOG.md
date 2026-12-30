@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-12-30
+
 ### Fixed
 
 - A tab left waiting on a page’s alert closes once nobody has used it for a while, as other tabs do, and such tabs no longer keep more pages running than a browser otherwise does.

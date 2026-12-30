@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.28.3] - 2026-12-30
+
+### Fixed
+
+- An applet kept off your local network is kept off it however a local address is written.
+- A browser tab left waiting on a page’s alert closes once nobody has used it for a while, as other tabs do.
+- Very long page titles and addresses are shortened when saved, so they can’t stop a browser saving its tabs.
+
 ## [0.28.2] - 2026-12-29
 
 ### Changed

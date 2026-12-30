@@ -6,6 +6,8 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.116.1] - 2026-12-30
+
 ### Changed
 
 - When your Hub or your plan there leaves out browsers, Noodle no longer lists that Hub’s browsers or offers to make one.
