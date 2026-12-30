@@ -645,36 +645,37 @@ import Observation
         onChange?()
     }
 
-    /// The local copies of this Hub's conversations its user pinned, in the order they were pinned.
-    public var pinnedConversations: [UUID] {
-        (entries.compactMap { entry in entry.pinnedAt.map { ($0, entry.conversation) } }
-            + groups.compactMap { group in group.pinnedAt.map { ($0, group.conversation) } })
-            .sorted { $0.0 < $1.0 }.map(\.1)
+    /// What its user pinned in this Hub's space, by its ID on the Hub, in order: conversations, noodlets, computers and
+    /// browsers.
+    public var pins: [UUID] { pinDates.sorted { $0.value < $1.value }.map(\.key) }
+
+    private var pinDates: [UUID: Date] {
+        let dates = entries.map { ($0.remoteConversation, $0.pinnedAt) } + groups.map { ($0.remote, $0.pinnedAt) }
+            + computers.map { ($0.id, $0.pinnedAt) } + browsers.map { ($0.id, $0.pinnedAt) } + library.noodlets.map { ($0.id, $0.pinnedAt) }
+        return Dictionary(dates.compactMap { id, date in date.map { (id, $0) } }) { first, _ in first }
     }
 
-    /// Pins or unpins a conversation on the Hub, for every device of its user. It shows here at once,
+    /// Pins or unpins something on the Hub, by its ID there, for every device of its user. It shows here at once,
     /// and goes back when the Hub refuses.
-    public func setPinned(_ pinned: Bool, conversation: UUID) async throws {
-        guard let thread = thread(local: conversation) else { throw LinkError("That conversation is not on this Hub.") }
-        let before = pinnedAt(remote: thread.remote)
+    public func setPinned(_ pinned: Bool, _ id: UUID) async throws {
+        let before = pinDates[id]
         guard (before != nil) != pinned else { return }
-        setPinnedAt(pinned ? Date() : nil, remote: thread.remote)
+        setPinnedAt(pinned ? Date() : nil, remote: id)
         do {
-            _ = try await pairing.request(.pin(LinkPin(conversationID: thread.remote, pinned: pinned)))
+            _ = try await pairing.request(.pin(LinkPin(conversationID: id, pinned: pinned)))
         } catch {
-            setPinnedAt(before, remote: thread.remote)
+            setPinnedAt(before, remote: id)
             throw error
         }
     }
 
-    /// Puts the pinned conversations shown in this order on the Hub, for every device of its user. It shows here at
-    /// once, and goes back when the Hub refuses.
-    public func arrangePins(_ conversations: [UUID]) async throws {
-        let remote = PinOrder.arranged(pinnedConversations, as: conversations).compactMap { thread(local: $0)?.remote }
-        let before = Dictionary(uniqueKeysWithValues: remote.compactMap { id in pinnedAt(remote: id).map { (id, $0) } })
-        for (id, date) in PinOrder.dates(before, as: remote) { setPinnedAt(date, remote: id) }
+    /// Puts the pins shown in this order on the Hub, for every device of its user. It shows here at once, and goes back
+    /// when the Hub refuses.
+    public func arrangePins(_ shown: [UUID]) async throws {
+        let order = PinOrder.arranged(pins, as: shown), before = pinDates
+        for (id, date) in PinOrder.dates(before, as: order) { setPinnedAt(date, remote: id) }
         do {
-            _ = try await pairing.request(.arrangePins(remote))
+            _ = try await pairing.request(.arrangePins(order))
         } catch {
             for (id, date) in before { setPinnedAt(date, remote: id) }
             throw error
@@ -731,10 +732,6 @@ import Observation
         onNotificationsChanged?(groups[index].conversation)
     }
 
-    private func pinnedAt(remote id: UUID) -> Date? {
-        entries.first { $0.remoteConversation == id }?.pinnedAt ?? groups.first { $0.remote == id }?.pinnedAt
-    }
-
     private func setPinnedAt(_ date: Date?, remote id: UUID) {
         if let index = entries.firstIndex(where: { $0.remoteConversation == id }), entries[index].pinnedAt != date {
             entries[index].pinnedAt = date
@@ -744,6 +741,9 @@ import Observation
             groups[index].pinnedAt = date
             saveGroups()
         }
+        if let index = computers.firstIndex(where: { $0.id == id }) { computers[index].pinnedAt = date }
+        if let index = browsers.firstIndex(where: { $0.id == id }) { browsers[index].pinnedAt = date }
+        library.setPinnedAt(date, of: id)
     }
 
     /// Whether the Hub's groups may hold this Mac's own bots beside the Hub's, as its last status said.

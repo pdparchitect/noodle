@@ -143,7 +143,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// How far each conversation's owner has read it, so all their devices agree.
     private let readMarksURL: URL
     private lazy var readMarks: [UUID: Date] = (try? JSONDecoder().decode([UUID: Date].self, from: Data(contentsOf: readMarksURL))) ?? [:]
-    /// When each conversation's owner pinned it, so all their devices show the same pins. Nil for This Mac
+    /// When each conversation's, noodlet's, computer's or browser's owner pinned it, so all their devices show the same pins. Nil for This Mac
     /// as a Hub, whose pins are Noodle's own, in the order they were pinned.
     private let pinsURL: URL?
     private lazy var pins: [UUID: Date] = loadPins()
@@ -2125,9 +2125,13 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         try AtomicFile.write(JSONEncoder().encode(readMarks), to: readMarksURL)
     }
 
-    /// Pins or unpins one of the user's conversations and tells their devices. Pinning again keeps its place.
-    public func setPinned(_ pinned: Bool, conversation id: UUID, for user: HubUser) throws {
-        _ = try ownedConversation(id, by: user)
+    /// When its owner pinned it; nil for what is not pinned.
+    public func pinnedAt(_ id: UUID) -> Date? { pins[id] }
+
+    /// Pins or unpins one of the user's conversations, or one of the noodlets, computers and browsers `library` says
+    /// are theirs, and tells their devices. Pinning again keeps its place.
+    public func setPinned(_ pinned: Bool, _ id: UUID, library: Set<UUID> = [], for user: HubUser) throws {
+        if !library.contains(id) { _ = try ownedConversation(id, by: user) }
         guard (pins[id] != nil) != pinned else { return }
         guard pinsURL != nil else {
             var ids = try repository.loadPinnedConversationIDs().filter { $0 != id }
@@ -2143,8 +2147,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     }
 
     /// Puts the user's pins in this order and tells their devices each one that moved.
-    public func arrangePins(_ order: [UUID], for user: HubUser) throws {
-        let owned = order.filter { pins[$0] != nil && (try? ownedConversation($0, by: user)) != nil }
+    public func arrangePins(_ order: [UUID], library: Set<UUID> = [], for user: HubUser) throws {
+        let owned = order.filter { pins[$0] != nil && (library.contains($0) || keeps(conversation: $0, for: user)) }
         guard pinsURL != nil else {
             try repository.savePinnedConversationIDs(PinOrder.arranged(try repository.loadPinnedConversationIDs(), as: owned))
             pinsChanged(for: user)
@@ -2536,6 +2540,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     }
 
     /// A conversation the user has and its bots: one bot's own, a group of theirs, or theirs with a bot shared with them.
+    func keeps(conversation id: UUID, for user: HubUser) -> Bool { (try? ownedConversation(id, by: user)) != nil }
+
     private func ownedConversation(_ id: UUID, by user: HubUser) throws -> (conversation: BotConversation, bots: [AgentRecord]) {
         let agents = try repository.loadAgents()
         guard let conversation = try repository.loadConversations().first(where: { $0.id == id }),

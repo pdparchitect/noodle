@@ -149,7 +149,7 @@ public struct WorkspaceRepository: Sendable {
         )
     }
 
-    /// In the order they were pinned.
+    /// What is pinned on this Mac, in order: conversations, and noodlets, computers and browsers by their IDs.
     public func loadPinnedConversationIDs() throws -> [UUID] {
         guard FileManager.default.fileExists(atPath: pinnedConversationsURL.path) else { return [] }
         return try read(PinnedConversations.self, from: pinnedConversationsURL).conversationIDs
@@ -210,22 +210,17 @@ public struct WorkspaceRepository: Sendable {
         rootURL.appendingPathComponent("agent-locations.json")
     }
 
-    /// The pins and groups' own notification levels, without those of conversations deleted, which are dropped and
-    /// saved. A conversation still here keeps its own, archived or not, and whether or not whoever asks has loaded it
-    /// yet. `pinsChanged` and `notificationsChanged` say what was dropped, for whoever mirrors them.
+    /// The groups' own notification levels, without those of conversations deleted, which are dropped and saved. A conversation still here keeps its own, archived or not, and whether or not whoever asks has loaded it
+    /// yet. `notificationsChanged` says whether any were dropped, for whoever mirrors them.
     public func keptConversationSettings(of known: Set<UUID>? = nil) throws -> KeptConversationSettings {
         let exists = { (id: UUID) in
             known?.contains(id) ?? FileManager.default.fileExists(atPath: self.conversationDirectory(id: id).path)
         }
-        let storedPins = try loadPinnedConversationIDs()
-        let pins = storedPins.filter(exists)
-        if pins != storedPins { try savePinnedConversationIDs(pins) }
         let storedNotifications = try loadGroupNotifications()
         var notifications = storedNotifications
         notifications.levels = storedNotifications.levels.filter { exists($0.key) }
         if notifications != storedNotifications { try saveGroupNotifications(notifications) }
-        return KeptConversationSettings(pins: pins, notifications: notifications,
-                                        pinsChanged: pins != storedPins, notificationsChanged: notifications != storedNotifications)
+        return KeptConversationSettings(notifications: notifications, notificationsChanged: notifications != storedNotifications)
     }
 
     public var harnessProfiles: HarnessProfileStore { HarnessProfileStore(root: rootURL) }
@@ -2268,11 +2263,9 @@ private struct PinnedConversations: Codable {
     let conversationIDs: [UUID]
 }
 
-/// The pins and groups' own notification levels left once those of deleted conversations are dropped.
+/// The groups' own notification levels left once those of deleted conversations are dropped.
 public struct KeptConversationSettings: Sendable {
-    public let pins: [UUID]
     public let notifications: GroupNotificationSettings
-    public let pinsChanged: Bool
     public let notificationsChanged: Bool
 }
 

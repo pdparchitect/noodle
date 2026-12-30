@@ -6,17 +6,22 @@ import Observation
 
 /// A space the person made: bots and groups from any Hub, and on a Mac its own, with pins of its own.
 public struct CustomSpace: Identifiable, Codable, Hashable, Sendable {
-    /// A bot's or group's conversation as every device names it: on a Hub, by the Hub's key and the conversation
-    /// there; with no Hub, by its ID on the one Mac that has it.
+    /// A bot's or group's conversation, or among the pins also a noodlet, computer or browser, as every device names
+    /// it: on a Hub, by the Hub's key and its ID there; with no Hub, by its ID on the one Mac that has it.
     public struct Member: Codable, Hashable, Sendable {
         public var hub: String?
-        public var conversation: UUID
+        public var id: UUID
 
-        public init(hub: String?, conversation: UUID) {
+        private enum CodingKeys: String, CodingKey { case hub, id = "conversation" }
+
+        public init(hub: String?, id: UUID) {
             self.hub = hub
-            self.conversation = conversation
+            self.id = id
         }
     }
+
+    /// All itself, which holds everything: only the pins shown in it are kept.
+    public static let allID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
 
     public let id: UUID
     public var name: String
@@ -36,9 +41,13 @@ public struct CustomSpace: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
-/// The spaces the person made, kept on this device in one file, in the person's order.
+/// The spaces the person made, in their order, and what All has pinned, kept on this device in one file.
 @MainActor @Observable public final class SpaceList {
-    public private(set) var spaces: [CustomSpace] = []
+    /// Those made and, once its pins were changed on any device, All.
+    public private(set) var kept: [CustomSpace] = []
+    public var spaces: [CustomSpace] { kept.filter { $0.id != CustomSpace.allID } }
+    /// What this device had pinned in All before its pins were kept here, which it shows until they are.
+    @ObservationIgnored public var firstPins: () -> [CustomSpace.Member] = { [] }
     @ObservationIgnored private let file: URL
     @ObservationIgnored private let save: (Data, URL) throws -> Void
     /// Each edit made here: the spaces saved and those deleted, for iCloud to carry to the person's other devices.
@@ -57,22 +66,32 @@ public struct CustomSpace: Identifiable, Codable, Hashable, Sendable {
     }
 
     public func reload() {
-        spaces = Self.ordered((try? JSONDecoder().decode(Stored.self, from: Data(contentsOf: file)).spaces) ?? [])
+        kept = Self.ordered((try? JSONDecoder().decode(Stored.self, from: Data(contentsOf: file)).spaces) ?? [])
     }
 
-    /// What the person's other devices changed, kept without being handed on again.
+    /// What the person's other devices changed, kept without being handed on again. The first pins of All to arrive are
+    /// joined by those this device had, which are handed on.
     public func applyRemote(saved: [CustomSpace], deleted: [UUID]) {
+        var saved = saved, joined = false
+        if let all = saved.firstIndex(where: { $0.id == CustomSpace.allID }), !kept.contains(where: { $0.id == CustomSpace.allID }) {
+            let own = firstPins().filter { !saved[all].pins.contains($0) }
+            saved[all].pins += own
+            joined = !own.isEmpty
+        }
         let replaced = Set(saved.map(\.id)).union(deleted)
-        try? write(spaces.filter { !replaced.contains($0.id) } + saved)
+        do { try write(kept.filter { !replaced.contains($0.id) } + saved) } catch { return }
+        if joined { onChange?([CustomSpace.allID], []) }
     }
 
-    public func space(_ id: UUID) -> CustomSpace? { spaces.first { $0.id == id } }
+    public func space(_ id: UUID) -> CustomSpace? {
+        kept.first { $0.id == id } ?? (id == CustomSpace.allID ? CustomSpace(id: id, name: "", pins: firstPins()) : nil)
+    }
 
     @discardableResult
     public func add(named name: String) throws -> CustomSpace {
         let space = CustomSpace(name: name.trimmingCharacters(in: .whitespacesAndNewlines),
                                 position: (spaces.compactMap(\.position).max() ?? 0) + 1)
-        try write(spaces + [space])
+        try write(kept + [space])
         onChange?([space.id], [])
         return space
     }
@@ -83,13 +102,14 @@ public struct CustomSpace: Identifiable, Codable, Hashable, Sendable {
 
     /// Only the space goes; its bots and groups stay where they are.
     public func delete(_ id: UUID) throws {
-        try write(spaces.filter { $0.id != id })
+        try write(kept.filter { $0.id != id })
         onChange?([], [id])
     }
 
     /// As a list's drag hands it over. A space dropped between two with places takes the middle, so only it is sent;
     /// otherwise every space is given a place.
     public func move(fromOffsets source: IndexSet, toOffset destination: Int) throws {
+        let spaces = spaces, all = kept.filter { $0.id == CustomSpace.allID }
         var updated = spaces
         updated.move(fromOffsets: source, toOffset: destination)
         guard updated.map(\.id) != spaces.map(\.id) else { return }
@@ -98,11 +118,11 @@ public struct CustomSpace: Identifiable, Codable, Hashable, Sendable {
            let place = Self.place(after: moved > 0 ? updated[moved - 1].position : nil,
                                   before: moved < updated.count - 1 ? updated[moved + 1].position : nil) {
             updated[moved].position = place
-            try write(updated)
+            try write(updated + all)
             onChange?([updated[moved].id], [])
         } else {
             for index in updated.indices { updated[index].position = Double(index + 1) }
-            try write(updated)
+            try write(updated + all)
             onChange?(updated.map(\.id), [])
         }
     }
@@ -130,10 +150,11 @@ public struct CustomSpace: Identifiable, Codable, Hashable, Sendable {
         }
     }
 
+    /// Pins last; pinning again moves it there.
     public func setPinned(_ pinned: Bool, _ member: CustomSpace.Member, in id: UUID) throws {
         try update(id) { space in
             space.pins.removeAll { $0 == member }
-            if pinned, space.members.contains(member) { space.pins.append(member) }
+            if pinned { space.pins.append(member) }
         }
     }
 
@@ -143,18 +164,18 @@ public struct CustomSpace: Identifiable, Codable, Hashable, Sendable {
     }
 
     private func update(_ id: UUID, _ change: (inout CustomSpace) -> Void) throws {
-        guard let index = spaces.firstIndex(where: { $0.id == id }) else { return }
-        var updated = spaces
-        change(&updated[index])
-        guard updated[index] != spaces[index] else { return }
-        try write(updated)
+        guard let space = space(id) else { return }
+        var updated = space
+        change(&updated)
+        guard updated != space else { return }
+        try write(kept.filter { $0.id != id } + [updated])
         onChange?([id], [])
     }
 
     private func write(_ updated: [CustomSpace]) throws {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try save(JSONEncoder().encode(Stored(spaces: updated)), file)
-        spaces = Self.ordered(updated)
+        kept = Self.ordered(updated)
     }
 
     /// Those without a place first, by name, then by place.

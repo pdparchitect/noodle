@@ -19,6 +19,8 @@ public struct LibraryListing: Identifiable, Hashable, Sendable {
     public var bots: Set<UUID>
     /// When the person last opened a noodlet; nil for one never opened.
     public var openedAt: Date?
+    /// How the spaces it is pinned in name it.
+    public var pin: CustomSpace.Member { CustomSpace.Member(hub: hub, id: id) }
 
     public init(id: UUID, kind: Kind, title: String, detail: String? = nil, category: String? = nil, hub: String? = nil,
                 bots: Set<UUID> = [], openedAt: Date? = nil) {

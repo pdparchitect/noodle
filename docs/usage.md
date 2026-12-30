@@ -255,10 +255,11 @@ Once you join a Noodle Hub, the **Spaces** menu shows **All**, with every bot an
 and a space for each Hub with only that Hub's. Press ⌘1 for All, and ⌘2 onwards for the
 Hubs in the order the menu lists them. Noodle opens on the space you last chose.
 
-Pins belong to the space you pin in. Pins in a Hub's space are kept on the Hub, so they
-are the same, in the same order, in Noodle on your other Macs and on your iPhone. Pins in
-All stay on this Mac, and when your devices use this Mac as a Hub, they share these pins
-in its space.
+Pin bots, groups, noodlets, computers and browsers from their menus, and drag them into the
+order you want. Pins belong to the space you pin in. Pins in All and in the spaces you make
+follow you through iCloud to your other Macs and your iPhone. Pins in a Hub's space are kept
+on the Hub, for all your devices. Pins in this Mac's space stay on this Mac, and devices that
+use this Mac as a Hub show them in its space.
 
 ## Share a bot on this Mac through a Hub
 

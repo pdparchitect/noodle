@@ -588,7 +588,7 @@ import WinUI
         if let custom = space?.spaces.shownCustom {
             for index in places.indices {
                 let key = (places[index].chats as? HubChats)?.spaceKey
-                places[index].preferred = Set(custom.members.filter { $0.hub == key }.map(\.conversation))
+                places[index].preferred = Set(custom.members.filter { $0.hub == key }.map(\.id))
             }
         }
         return places
@@ -598,7 +598,7 @@ import WinUI
     private func open(_ thread: HubThread, in place: CreationPlace) {
         let hub = place.chats as? HubChats
         if let desktop, let space = desktop.shownSpace.spaces.shownCustom, hub == nil || hub?.spaceKey != nil {
-            let member = CustomSpace.Member(hub: hub?.spaceKey, conversation: thread.conversationID)
+            let member = CustomSpace.Member(hub: hub?.spaceKey, id: thread.conversationID)
             do {
                 try desktop.spaceList?.setMember(true, member, of: space.id)
                 refresh()

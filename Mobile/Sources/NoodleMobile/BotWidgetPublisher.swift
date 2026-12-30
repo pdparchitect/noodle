@@ -39,7 +39,7 @@ import WidgetKit
         let all = bots(HubChats.sorted(chats.flatMap { hub in hub.listedThreads.map { (hub, $0) } }))
         let hubs = chats.map { hub in
             WidgetSpace(id: CurrentHub.space(of: hub.pairing), name: hub.pairing.hubName,
-                        bots: bots(HubChats.sorted(hub.listedThreads.map { (hub, $0) }, onHub: true)).map(\.id))
+                        bots: bots(HubChats.sorted(hub.listedThreads.map { (hub, $0) }, pins: hub.hubPins)).map(\.id))
         }
         let made = spaces.map { space in
             WidgetSpace(id: space.id.uuidString, name: space.name, bots: bots(HubChats.threads(in: space, of: chats)).map(\.id))

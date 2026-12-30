@@ -189,7 +189,7 @@ import ProductIdentity
                     picture: picture(of: item.bot), isUnread: true, isWorking: false, isPinned: false, isArchived: false,
                     isOwned: true, tip: MarkdownPlainText.convert(item.approval.reason),
                     detail: "\(item.bot.draft.name) · \(item.approval.providerTitle)",
-                    work: item.chats.spaceKey.map { CustomSpace.Member(hub: $0, conversation: item.approval.conversationID) })
+                    work: item.chats.spaceKey.map { CustomSpace.Member(hub: $0, id: item.approval.conversationID) })
         }
     }
 

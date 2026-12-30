@@ -959,10 +959,12 @@ import ProductIdentity
             try hubBots().markRead(mark, for: try user(key))
             return .done
         case .pin(let pin):
-            try hubBots().setPinned(pin.pinned, conversation: pin.conversationID, for: try user(key))
+            let user = try user(key)
+            try hubBots().setPinned(pin.pinned, pin.conversationID, library: await libraryItems(among: [pin.conversationID], of: user), for: user)
             return .done
         case .arrangePins(let order):
-            try hubBots().arrangePins(order, for: try user(key))
+            let user = try user(key)
+            try hubBots().arrangePins(order, library: await libraryItems(among: order, of: user), for: user)
             return .done
         case .setNotifications(let change):
             try hubBots().setNotifications(change.notifications, conversation: change.conversationID, for: try user(key))
@@ -1030,7 +1032,11 @@ import ProductIdentity
         case .computers:
             let computers = try hubComputers()
             await computers.refresh()
-            return .computers(computers.link(for: try user(key)))
+            return .computers(computers.link(for: try user(key)).map { computer in
+                var computer = computer
+                computer.pinnedAt = bots?.pinnedAt(computer.id)
+                return computer
+            })
         case .computerTemplates:
             return .computerTemplates(try await hubComputers().linkTemplates(for: try user(key)))
         case .createComputer(let requestID, let draft):
@@ -1083,7 +1089,11 @@ import ProductIdentity
         case .browsers:
             let browsers = try hubBrowsers()
             await browsers.refresh()
-            return .browsers(browsers.link(for: try user(key)))
+            return .browsers(browsers.link(for: try user(key)).map { browser in
+                var browser = browser
+                browser.pinnedAt = bots?.pinnedAt(browser.id)
+                return browser
+            })
         case .createBrowser(let draft):
             let browsers = try hubBrowsers(), user = try user(key)
             let made = try await browsers.create(draft, for: user)
@@ -1136,7 +1146,11 @@ import ProductIdentity
             let user = try user(key)
             // Devices ask with everything else of theirs; what is not offered is an empty list, not an error.
             guard noodlets != nil, access.offers(.noodlets, to: user) else { return .noodlets([]) }
-            return .noodlets(try await hubNoodlets(for: user).list(for: user))
+            return .noodlets(try await hubNoodlets(for: user).list(for: user).map { noodlet in
+                var noodlet = noodlet
+                noodlet.pinnedAt = bots?.pinnedAt(noodlet.id)
+                return noodlet
+            })
         case .noodletClip(let id, let offset):
             let user = try user(key)
             let (data, total) = try await hubNoodlets(for: user).clip(of: id, from: offset, for: user)
@@ -1222,6 +1236,19 @@ import ProductIdentity
         guard access.isPersonal, let hubSharing, let shareOnHub else { throw LinkError("This Noodle Hub shares its bots itself.") }
         guard try hubBots().name(ofBot: bot) != nil else { throw LinkError("There is no such bot.") }
         return (hubSharing, shareOnHub)
+    }
+
+    /// Which of these are the user's own noodlets, computers and browsers.
+    private func libraryItems(among ids: [UUID], of user: HubUser) async -> Set<UUID> {
+        var found: Set<UUID> = []
+        for id in ids {
+            if computers?.keeps(id, for: user) == true || browsers?.keeps(id, for: user) == true {
+                found.insert(id)
+            } else if bots?.keeps(conversation: id, for: user) != true, let noodlets, (try? await noodlets.maker(of: id, for: user)) != nil {
+                found.insert(id)
+            }
+        }
+        return found
     }
 
     /// What runs noodlets on the user's devices, while the Hub and their plan include them.

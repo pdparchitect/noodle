@@ -177,9 +177,9 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     /// This user has read a conversation up to a message, on this device. The Hub keeps the
     /// furthest and pushes `readChanged` to the user's devices.
     case markRead(LinkReadMark)
-    /// Pins or unpins one of this user's conversations, for all their devices. The Hub pushes `pinChanged`.
+    /// Pins or unpins one of this user's conversations, noodlets, computers or browsers, for all their devices. The Hub pushes `pinChanged`.
     case pin(LinkPin)
-    /// Puts this user's pinned conversations in this order, for all their devices. The Hub pushes `pinChanged` for each
+    /// Puts this user's pins in this order, for all their devices. The Hub pushes `pinChanged` for each
     /// that moved. Pins left out keep their places among the rest.
     case arrangePins([UUID])
     /// Approves or declines a call one of this user's bots is holding for them, listed in `LinkBot.approvals`.
@@ -726,14 +726,18 @@ public struct LinkKeptNoodlet: Codable, Equatable, Identifiable, Sendable {
     public var pictureRevision: String?
     /// The same of its preview video, which `noodletClip` gives.
     public var clipRevision: String?
+    /// When its user pinned it in this Hub's space, which orders their pins; nil when they have not.
+    public var pinnedAt: Date?
 
-    public init(id: UUID, manifest: Data, botID: UUID? = nil, openedAt: Date? = nil, pictureRevision: String? = nil, clipRevision: String? = nil) {
+    public init(id: UUID, manifest: Data, botID: UUID? = nil, openedAt: Date? = nil, pictureRevision: String? = nil, clipRevision: String? = nil,
+                pinnedAt: Date? = nil) {
         self.id = id
         self.manifest = manifest
         self.botID = botID
         self.openedAt = openedAt
         self.pictureRevision = pictureRevision
         self.clipRevision = clipRevision
+        self.pinnedAt = pinnedAt
     }
 }
 
@@ -942,7 +946,7 @@ public enum LinkEvent: Codable, Equatable, Sendable {
     case botPhase(botID: UUID, phase: LinkBotPhase)
     /// This user read a conversation further, on one of their devices: every message sent up to `upTo`.
     case readChanged(conversationID: UUID, upTo: Date)
-    /// This user pinned a conversation, on one of their devices, or unpinned it: nil.
+    /// This user pinned a conversation, noodlet, computer or browser, on one of their devices, or unpinned it: nil.
     case pinChanged(conversationID: UUID, pinnedAt: Date?)
     /// This user changed how one of their groups notifies them, on one of their devices.
     case notificationsChanged(conversationID: UUID, notifications: LinkNotifications)
@@ -1181,9 +1185,11 @@ public struct LinkBrowser: Codable, Equatable, Identifiable, Sendable {
     public var paused: Bool
     /// The bots it is assigned to.
     public var botIDs: [UUID]
+    /// When its user pinned it in this Hub's space, which orders their pins; nil when they have not.
+    public var pinnedAt: Date?
 
     public init(id: UUID, name: String, description: String? = nil, symbol: String = "globe", colour: Int = 0,
-                icon: Data? = nil, paused: Bool = false, botIDs: [UUID] = []) {
+                icon: Data? = nil, paused: Bool = false, botIDs: [UUID] = [], pinnedAt: Date? = nil) {
         self.id = id
         self.name = name
         self.description = description
@@ -1192,6 +1198,7 @@ public struct LinkBrowser: Codable, Equatable, Identifiable, Sendable {
         self.icon = icon
         self.paused = paused
         self.botIDs = botIDs
+        self.pinnedAt = pinnedAt
     }
 }
 
@@ -1330,10 +1337,13 @@ public struct LinkComputer: Codable, Equatable, Identifiable, Sendable {
     public var botIDs: [UUID]
     /// Whether it has a screen to watch, rather than terminals alone; nil from a Hub that does not say.
     public var hasDesktop: Bool?
+    /// When its user pinned it in this Hub's space, which orders their pins; nil when they have not.
+    public var pinnedAt: Date?
 
     public init(id: UUID, name: String, description: String? = nil, kind: String, state: String, symbol: String,
-                colour: Int = 0, icon: Data? = nil, botIDs: [UUID] = [], hasDesktop: Bool? = nil) {
+                colour: Int = 0, icon: Data? = nil, botIDs: [UUID] = [], hasDesktop: Bool? = nil, pinnedAt: Date? = nil) {
         self.hasDesktop = hasDesktop
+        self.pinnedAt = pinnedAt
         self.id = id
         self.name = name
         self.description = description
@@ -2305,7 +2315,7 @@ public enum PinOrder {
     }
 }
 
-/// A conversation to pin or unpin for its user.
+/// A conversation, or a noodlet, computer or browser by its ID, to pin or unpin for its user.
 public struct LinkPin: Codable, Equatable, Sendable {
     public var conversationID: UUID
     public var pinned: Bool

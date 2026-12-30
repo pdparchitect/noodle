@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- What you pin in All follows you through iCloud to your Mac and your other devices, as your own spaces do, and stays in the order you put it in on the Mac. The first time, the pins each device had are put together, so none is lost.
+
+### What to Test
+
+- Pin a bot in All on the iPhone, and it shows pinned in All in Noodle on your Mac. Change the order of your pins there, and the iPhone follows.
+
 ## [0.69.3] - 2026-12-30
 
 ### Changed

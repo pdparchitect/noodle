@@ -119,6 +119,7 @@
         "id" : "00000000-0000-0000-0000-0000000000A0",
         "kind" : "linux",
         "name" : "Box",
+        "pinnedAt" : 1700000086,
         "state" : "running",
         "symbol" : "desktopcomputer"
       },
@@ -2752,6 +2753,7 @@
         "id" : "00000000-0000-0000-0000-0000000000B0",
         "name" : "Work",
         "paused" : true,
+        "pinnedAt" : 1700000087,
         "symbol" : "briefcase"
       }
     }
@@ -2771,6 +2773,7 @@
           "id" : "00000000-0000-0000-0000-0000000000B0",
           "name" : "Work",
           "paused" : true,
+          "pinnedAt" : 1700000087,
           "symbol" : "briefcase"
         },
         {
@@ -2812,6 +2815,7 @@
         "id" : "00000000-0000-0000-0000-0000000000A0",
         "kind" : "linux",
         "name" : "Box",
+        "pinnedAt" : 1700000086,
         "state" : "running",
         "symbol" : "desktopcomputer"
       }
@@ -2848,6 +2852,7 @@
           "id" : "00000000-0000-0000-0000-0000000000A0",
           "kind" : "linux",
           "name" : "Box",
+          "pinnedAt" : 1700000086,
           "state" : "running",
           "symbol" : "desktopcomputer"
         },
@@ -3554,7 +3559,8 @@
           "id" : "00000000-0000-0000-0000-0000000000C0",
           "manifest" : "e30=",
           "openedAt" : 1700000000,
-          "pictureRevision" : "10-1"
+          "pictureRevision" : "10-1",
+          "pinnedAt" : 1700000088
         },
         {
           "id" : "00000000-0000-0000-0000-0000000000C1",

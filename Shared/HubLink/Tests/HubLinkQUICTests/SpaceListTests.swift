@@ -29,8 +29,8 @@ import XCTest
         XCTAssertTrue(list.spaces.isEmpty)
         let work = try list.add(named: "  Work ")
         XCTAssertEqual(work.name, "Work")
-        let scout = CustomSpace.Member(hub: "studio", conversation: UUID())
-        let atlas = CustomSpace.Member(hub: nil, conversation: UUID())
+        let scout = CustomSpace.Member(hub: "studio", id: UUID())
+        let atlas = CustomSpace.Member(hub: nil, id: UUID())
 
         try list.setMember(true, scout, of: work.id)
         try list.setMember(true, atlas, of: work.id)
@@ -56,7 +56,7 @@ import XCTest
     func testPinsAreArrangedAmongThoseOutOfReach() throws {
         let list = SpaceList(file: file)
         let work = try list.add(named: "Work")
-        let members = (0..<3).map { CustomSpace.Member(hub: "studio-\($0)", conversation: UUID()) }
+        let members = (0..<3).map { CustomSpace.Member(hub: "studio-\($0)", id: UUID()) }
         for member in members {
             try list.setMember(true, member, of: work.id)
             try list.setPinned(true, member, in: work.id)
@@ -72,12 +72,60 @@ import XCTest
         XCTAssertEqual(SpaceList(file: file).space(work.id)?.pins, [members[2], members[1], members[0]])
     }
 
-    /// Only members are pinned.
-    func testPinningAddsNoMember() async throws {
+    /// A computer, browser or noodlet is pinned beside the bots, though only bots and groups are members.
+    func testWhatIsInTheLibraryIsPinnedBesideTheBots() throws {
         let list = SpaceList(file: file)
         let work = try list.add(named: "Work")
-        try list.setPinned(true, CustomSpace.Member(hub: nil, conversation: UUID()), in: work.id)
-        XCTAssertEqual(list.space(work.id)?.pins, [])
+        let computer = CustomSpace.Member(hub: "studio", id: UUID())
+        try list.setPinned(true, computer, in: work.id)
+        XCTAssertEqual(list.space(work.id)?.pins, [computer])
+        XCTAssertEqual(list.space(work.id)?.members, [])
+    }
+
+    /// All shows what this device had pinned until its pins are changed on any device, and is never listed as a space.
+    func testAllKeepsPinsOfItsOwnBesideTheSpaces() throws {
+        let list = SpaceList(file: file)
+        let bot = CustomSpace.Member(hub: "studio", id: UUID()), noodlet = CustomSpace.Member(hub: "studio", id: UUID())
+        list.firstPins = { [bot] }
+        var sent: [[UUID]] = []
+        list.onChange = { saved, _ in sent.append(saved) }
+        XCTAssertEqual(list.space(CustomSpace.allID)?.pins, [bot])
+        XCTAssertEqual(list.kept, [])
+
+        try list.setPinned(true, noodlet, in: CustomSpace.allID)
+        try list.arrangePins([noodlet, bot], in: CustomSpace.allID)
+        let work = try list.add(named: "Work"), home = try list.add(named: "Home")
+        try list.move(fromOffsets: [1], toOffset: 0)
+        XCTAssertEqual(list.spaces.map(\.id), [home.id, work.id])
+        XCTAssertEqual(sent.prefix(2), [[CustomSpace.allID], [CustomSpace.allID]])
+
+        let again = SpaceList(file: file)
+        XCTAssertEqual(again.space(CustomSpace.allID)?.pins, [noodlet, bot])
+        XCTAssertEqual(again.spaces.map(\.name), ["Home", "Work"])
+        // Unpinning the last one leaves none, not the first ones again.
+        again.firstPins = { [bot] }
+        try again.setPinned(false, noodlet, in: CustomSpace.allID)
+        try again.setPinned(false, bot, in: CustomSpace.allID)
+        XCTAssertEqual(again.space(CustomSpace.allID)?.pins, [])
+    }
+
+    /// Each device had pins of its own in All: the first time they meet none is lost, and from then on the last change wins.
+    func testTheFirstPinsFromAnotherDeviceJoinThisOnes() {
+        let list = SpaceList(file: file)
+        let shared = CustomSpace.Member(hub: "studio", id: UUID()), here = CustomSpace.Member(hub: "studio", id: UUID())
+        let there = CustomSpace.Member(hub: "home", id: UUID())
+        list.firstPins = { [here, shared] }
+        var sent: [[UUID]] = []
+        list.onChange = { saved, _ in sent.append(saved) }
+        func all(_ pins: [CustomSpace.Member]) -> CustomSpace { CustomSpace(id: CustomSpace.allID, name: "", pins: pins) }
+
+        list.applyRemote(saved: [all([there, shared])], deleted: [])
+        XCTAssertEqual(list.space(CustomSpace.allID)?.pins, [there, shared, here])
+        XCTAssertEqual(sent, [[CustomSpace.allID]])
+
+        list.applyRemote(saved: [all([shared])], deleted: [])
+        XCTAssertEqual(list.space(CustomSpace.allID)?.pins, [shared])
+        XCTAssertEqual(sent.count, 1)
     }
 
     /// Edits made here are handed on for iCloud; those from iCloud are kept without being sent back.
@@ -92,7 +140,7 @@ import XCTest
         XCTAssertEqual(sent.map(\.1), [[], [], [work.id]])
 
         sent = []
-        let home = CustomSpace(name: "Home", members: [CustomSpace.Member(hub: "studio", conversation: UUID())])
+        let home = CustomSpace(name: "Home", members: [CustomSpace.Member(hub: "studio", id: UUID())])
         let errands = CustomSpace(name: "errands")
         list.applyRemote(saved: [home, errands], deleted: [])
         // By name, the same on every device.

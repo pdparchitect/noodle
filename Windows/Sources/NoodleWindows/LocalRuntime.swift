@@ -575,7 +575,7 @@ extension LocalRuntime {
     }
 
     func setPinned(_ pinned: Bool, conversation: Foundation.UUID) throws {
-        try hub.setPinned(pinned, conversation: conversation, for: owner)
+        try hub.setPinned(pinned, conversation, for: owner)
     }
 
     /// Archives or brings back the bot of a conversation, or the group it is. An archived bot stops until it is back.

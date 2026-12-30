@@ -96,16 +96,20 @@ extension NoodleStore {
     }
 }
 
-/// Keeps the list of noodlets current while the sidebar shows the Library or something is searched for, and leaves its
+/// Keeps the list of noodlets current while the sidebar shows the Library or a pinned noodlet, or something is searched for, and leaves its
 /// page when it is turned off.
 struct LibraryUpdater: ViewModifier {
     @Environment(NoodleStore.self) private var store
     let shown: Bool
+    /// Whether a noodlet may be pinned.
+    let pinned: Bool
+
+    private var needed: Bool { shown || pinned || store.showsCommandPalette || store.sidebarSearch != nil }
 
     func body(content: Content) -> some View {
         content
-            .task(id: shown || store.showsCommandPalette || store.sidebarSearch != nil) {
-                guard shown || store.showsCommandPalette || store.sidebarSearch != nil, store.connectsServices else { return }
+            .task(id: needed) {
+                guard needed, store.connectsServices else { return }
                 while !Task.isCancelled {
                     _ = try? await store.applets.listedNoodlets()
                     try? await Task.sleep(for: .seconds(5))
@@ -155,6 +159,46 @@ struct LibrarySearchRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contextMenu { LibraryMenu(item: item) }
+    }
+}
+
+/// A pinned noodlet, computer or browser in the sidebar, drawn like the bots and groups beside it.
+struct LibraryPin: View {
+    let item: LibraryListing
+    var isTile = false
+
+    private var detail: String {
+        if let detail = item.detail, !detail.isEmpty { return detail }
+        return switch item.kind {
+        case .noodlet: "Noodlet"
+        case .computer: "Computer"
+        case .browser: "Browser"
+        }
+    }
+
+    var body: some View {
+        if isTile {
+            SidebarItemTile(title: item.title, detail: detail) { LibraryIcon(item: item, size: $0) }
+        } else {
+            SidebarItemRow(title: item.title, detail: detail) { LibraryIcon(item: item, size: $0) }.sidebarItemInsets()
+        }
+    }
+}
+
+/// The menu of something in the Library, wherever it is shown.
+struct LibraryMenu: View {
+    @Environment(NoodleStore.self) private var store
+    let item: LibraryListing
+
+    var body: some View {
+        Button("Open") { store.openListing(item) }
+        Divider()
+        if store.isPinned(item.pin) {
+            Button("Unpin") { store.setPinned(false, item.pin) }
+        } else {
+            Button("Pin") { store.setPinned(true, item.pin) }
+        }
     }
 }
 
@@ -240,7 +284,7 @@ private struct LibraryCard: View {
             let copy = await store.libraryClip(of: item)
             if !Task.isCancelled { clip = copy }
         }
-        .contextMenu { Button("Open", action: open) }
+        .contextMenu { LibraryMenu(item: item) }
         .task(id: item.id) {
             // Only a preview its bot presented; without one the card shows the icon.
             guard item.kind == .noodlet else { return }

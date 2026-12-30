@@ -117,13 +117,34 @@ import XCTest
         XCTAssertEqual(f.store.pinnedConversations.map(\.id), [group.id, f.directB.id])
         XCTAssertEqual(f.store.directConversations.map(\.id), [f.directA.id])
         XCTAssertTrue(f.store.groupConversations.isEmpty)
-        try f.repository.savePinnedConversationIDs(f.store.pinnedConversationIDs + [UUID()])
         f.store.reload()
-        XCTAssertEqual(f.store.pinnedConversationIDs, [group.id, f.directB.id])
-        XCTAssertEqual(try f.repository.loadPinnedConversationIDs(), [group.id, f.directB.id])
+        XCTAssertEqual(f.store.allPinnedConversationIDs, [group.id, f.directB.id])
         f.store.setPinned(false, conversationID: group.id)
         XCTAssertEqual(f.store.pinnedConversations.map(\.id), [f.directB.id])
         XCTAssertEqual(f.store.groupConversations.map(\.id), [group.id])
+        XCTAssertEqual(f.store.spaceList.space(CustomSpace.allID)?.pins.map(\.id), [f.directB.id])
+    }
+
+    /// A pin goes with its conversation, but not while it only cannot be read.
+    func testDeletingWhatIsPinnedUnpinsIt() throws {
+        let f = try fixture(), group = try f.group(name: "Launch team")
+        try f.repository.savePinnedConversationIDs([group.id, f.directB.id])
+        f.store.reload()
+        f.store.setPinned(true, conversationID: f.directA.id)
+        XCTAssertEqual(f.store.pinnedConversations.map(\.id), [group.id, f.directB.id, f.directA.id])
+
+        let file = f.repository.conversationDirectory(id: group.id).appendingPathComponent("conversation.json")
+        let away = file.appendingPathExtension("away")
+        try FileManager.default.moveItem(at: file, to: away)
+        f.store.reload()
+        XCTAssertFalse(f.store.conversations.contains { $0.id == group.id })
+        try FileManager.default.moveItem(at: away, to: file)
+        f.store.reload()
+        XCTAssertEqual(f.store.pinnedConversations.map(\.id), [group.id, f.directB.id, f.directA.id])
+
+        try f.repository.deleteConversation(id: group.id)
+        f.store.reload()
+        XCTAssertEqual(f.store.spaceList.space(CustomSpace.allID)?.pins.map(\.id), [f.directB.id, f.directA.id])
         XCTAssertEqual(try f.repository.loadPinnedConversationIDs(), [f.directB.id])
     }
 
@@ -134,7 +155,7 @@ import XCTest
         f.store.movePins(fromOffsets: [2], toOffset: 0)
 
         XCTAssertEqual(f.store.pinnedConversations.map(\.id), [f.directB.id, group.id, f.directA.id])
-        XCTAssertEqual(try f.repository.loadPinnedConversationIDs(), [f.directB.id, group.id, f.directA.id])
+        XCTAssertEqual(f.store.spaceList.space(CustomSpace.allID)?.pins.map(\.id), [f.directB.id, group.id, f.directA.id])
     }
 
     /// A muted group leaves Unread and the Dock's count but keeps its dot, and stays muted after a reload.
@@ -261,14 +282,14 @@ import XCTest
 
         let newest = f.store.sidebarSections(.newestFirst)
         XCTAssertEqual(newest.unread.map(\.id), [])
-        XCTAssertEqual(newest.pinned.map(\.id), [f.directA.id, group.id])
+        XCTAssertEqual(newest.pinned.compactMap { $0.conversation?.id }, [f.directA.id, group.id])
         XCTAssertEqual(newest.bots.map(\.id), [directC.id, f.directB.id])
         let unreadFirst = f.store.sidebarSections(.unreadFirst)
-        XCTAssertEqual(unreadFirst.pinned.map(\.id), [f.directA.id, group.id], "Pins keep their order")
+        XCTAssertEqual(unreadFirst.pinned.compactMap { $0.conversation?.id }, [f.directA.id, group.id], "Pins keep their order")
         XCTAssertEqual(unreadFirst.bots.map(\.id), [f.directB.id, directC.id])
         let section = f.store.sidebarSections(.unreadSection)
         XCTAssertEqual(section.unread.map(\.id), [f.directB.id], "Pins stay pinned")
-        XCTAssertEqual(section.pinned.map(\.id), [f.directA.id, group.id])
+        XCTAssertEqual(section.pinned.compactMap { $0.conversation?.id }, [f.directA.id, group.id])
         XCTAssertEqual(section.bots.map(\.id), [directC.id])
         XCTAssertEqual(section.groups.map(\.id), [])
     }

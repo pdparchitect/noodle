@@ -4,7 +4,7 @@
 
 ### Added
 
-- People can put their pinned bots and groups in the order they want, and it is the same on all their devices.
+- People can pin their noodlets, computers and browsers beside their bots and groups in the Hub’s space, and put their pins in the order they want. Both are the same on all their devices.
 - People’s own noodlets, computers and browsers show in Noodle’s Library and open from there, without a card a bot shared.
 
 ## [0.77.0] - 2026-12-30

@@ -52,9 +52,9 @@ final class SpacesTests: XCTestCase {
     }
 
     func testStoredMembersAndPinsSurviveLeavingAndRejoining() {
-        let old = CustomSpace.Member(hub: nil, conversation: UUID())
-        let own = CustomSpace.Member(hub: "own", conversation: UUID())
-        let remote = CustomSpace.Member(hub: "studio", conversation: UUID())
+        let old = CustomSpace.Member(hub: nil, id: UUID())
+        let own = CustomSpace.Member(hub: "own", id: UUID())
+        let remote = CustomSpace.Member(hub: "studio", id: UUID())
         let work = CustomSpace(name: "Work", members: [old, own, remote], pins: [remote, own, old])
         let away = Spaces(stored: work.id.uuidString, here: here, hubs: [], custom: [work])
         let joined = Spaces(stored: work.id.uuidString, here: here, hubs: hubs, custom: [work])
@@ -62,17 +62,21 @@ final class SpacesTests: XCTestCase {
         func resolve(_ key: String?, _ id: UUID) -> UUID? {
             key == nil ? id : mirrored
         }
-        XCTAssertEqual(away.customPins(resolve: resolve), [own.conversation, old.conversation])
+        XCTAssertEqual(away.customPins(resolve: resolve), [own.id, old.id])
         XCTAssertNil(away.heldMember(for: mirrored, in: work, resolve: resolve))
-        XCTAssertEqual(joined.customPins(resolve: resolve), [mirrored, own.conversation, old.conversation])
-        XCTAssertEqual(joined.heldMember(for: old.conversation, in: work, resolve: resolve), old)
-        XCTAssertEqual(joined.heldMember(for: own.conversation, in: work, resolve: resolve), own)
+        XCTAssertEqual(joined.customPins(resolve: resolve), [mirrored, own.id, old.id])
+        XCTAssertEqual(joined.heldPin(for: mirrored, in: work, resolve: resolve), remote)
+        let all = CustomSpace(id: CustomSpace.allID, name: "", pins: [remote, old])
+        XCTAssertEqual(joined.pins(in: all, resolve: resolve), [mirrored, old.id])
+        XCTAssertEqual(away.pins(in: all, resolve: resolve), [old.id])
+        XCTAssertEqual(joined.heldMember(for: old.id, in: work, resolve: resolve), old)
+        XCTAssertEqual(joined.heldMember(for: own.id, in: work, resolve: resolve), own)
         XCTAssertEqual(joined.heldMember(for: mirrored, in: work, resolve: resolve), remote)
     }
 
     func testPhoneHasNoLocalChoiceAndKeepsHubIdentitiesDistinct() {
         let id = UUID()
-        let members = ["home", "studio", nil].map { CustomSpace.Member(hub: $0, conversation: id) }
+        let members = ["home", "studio", nil].map { CustomSpace.Member(hub: $0, id: id) }
         let work = CustomSpace(name: "Work", members: members)
         let phone = Spaces(stored: work.id.uuidString, hubs: hubs, custom: [work])
         XCTAssertEqual(phone.choices.map(\.choice), [.all, .hub("studio"), .hub("home"), .custom(work.id)])

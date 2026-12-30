@@ -504,7 +504,8 @@ private actor RecordedSubscriptions: PushSubscriptions {
 @MainActor @Suite struct HubChatsTests {
     private func paired(to hub: FakeHub, directory: URL = FileManager.default.temporaryDirectory
         .appendingPathComponent(UUID().uuidString),
-                        admits: @escaping @Sendable (LinkPublicKey) -> Bool = { _ in true }) async throws -> (HubChats, LinkServer) {
+                        admits: @escaping @Sendable (LinkPublicKey) -> Bool = { _ in true },
+                        spaceList: SpaceList? = nil) async throws -> (HubChats, LinkServer) {
         let identity = LinkIdentity()
         let server = try LinkServer(identity: identity, port: 0, admits: admits) { _, data in
             if case .success(.subscribe) = LinkProtocol.decode(data) {
@@ -522,8 +523,10 @@ private actor RecordedSubscriptions: PushSubscriptions {
         let pairing = HubPairing(directory: directory, deviceName: "iPhone")
         await pairing.join(invitation.url().absoluteString)
         try #require(pairing.hub != nil)
-        return (HubChats(pairing: pairing), server)
+        return (HubChats(pairing: pairing, spaceList: spaceList ?? spaces(in: directory)), server)
     }
+
+    private func spaces(in directory: URL) -> SpaceList { SpaceList(file: directory.appendingPathComponent("spaces.json")) }
 
     /// The live stream opens even when a conversation does not load, as on a lossy link: the rest
     /// still load, the failure is kept, and what the Hub pushes arrives.
@@ -1023,15 +1026,22 @@ private actor RecordedSubscriptions: PushSubscriptions {
         let atlas = try await chats.create(LinkBotDraft(name: "Atlas", provider: "codex"))
         #expect(chats.sortedThreads.map(\.id) == [atlas.id, scout.id])
 
-        chats.togglePin(scout)
+        try chats.togglePin(scout)
 
         #expect(chats.isPinned(scout))
         #expect(chats.sortedThreads.map(\.id) == [scout.id, atlas.id])
-        let relaunched = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPhone"))
+        let relaunched = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPhone"), spaceList: spaces(in: directory))
         #expect(relaunched.isPinned(scout))
+
+        // In the order they were pinned, which can be changed, as on the Mac.
+        try chats.togglePin(atlas)
+        #expect(chats.sortedThreads.map(\.id) == [scout.id, atlas.id])
+        // Pinned by an earlier version, on this phone alone.
+        try JSONEncoder().encode([scout.id, UUID()]).write(to: directory.appendingPathComponent("pins.json"))
+        #expect(relaunched.pinsFromBefore == [chats.spaceMember(of: scout)])
     }
 
-    /// In a Hub's own space pins are the Hub's, shared with the user's other devices; All keeps this phone's own.
+    /// In a Hub's own space pins are the Hub's; All's follow the person.
     @Test func pinsInAHubsSpaceAreKeptOnTheHub() async throws {
         let hub = FakeHub()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -1063,7 +1073,7 @@ private actor RecordedSubscriptions: PushSubscriptions {
         try await chats.apply(.pinChanged(conversationID: scout.conversationID, pinnedAt: Date(timeIntervalSinceReferenceDate: 1)))
 
         let threads = chats.listedThreads.map { (chats, $0) }
-        #expect(HubChats.sorted(threads, onHub: true).map(\.1.id) == [scout.id, atlas.id])
+        #expect(HubChats.sorted(threads, pins: chats.hubPins).map(\.1.id) == [scout.id, atlas.id])
     }
 
     /// A space the person made holds only its members, named by their Hub and conversation there as on the Mac,
@@ -1076,9 +1086,9 @@ private actor RecordedSubscriptions: PushSubscriptions {
         let atlas = try await chats.create(LinkBotDraft(name: "Atlas", provider: "codex"))
         _ = try await chats.create(LinkBotDraft(name: "Nova", provider: "codex"))
         let member = chats.spaceMember(of: atlas)
-        #expect(member == CustomSpace.Member(hub: chats.pairing.hub?.key.x963.base64EncodedString(), conversation: atlas.conversationID))
+        #expect(member == CustomSpace.Member(hub: chats.pairing.hub?.key.x963.base64EncodedString(), id: atlas.conversationID))
         let space = CustomSpace(name: "Work", members: [chats.spaceMember(of: scout), member,
-                                                        CustomSpace.Member(hub: "left", conversation: UUID())],
+                                                        CustomSpace.Member(hub: "left", id: UUID())],
                                 pins: [chats.spaceMember(of: scout)])
 
         // Scout is older than Atlas, but pinned.
@@ -1234,7 +1244,7 @@ private actor RecordedSubscriptions: PushSubscriptions {
 
         let key = CurrentHub.space(of: chats.pairing)
         let id = { (bot: LinkBot) in WidgetBot.id(hub: key, conversationID: bot.conversationID) }
-        // In All the Hub's pins are not this phone's, so the newest comes first.
+        // In All the Hub's pins are not All's, so the newest comes first.
         #expect(source.bots.map(\.id) == [id(atlas), id(scout)])
         #expect(source.bots.map(\.face.name) == ["Atlas", "Scout"])
         #expect(source.bots.allSatisfy { $0.hubName == "Studio" })
@@ -1268,16 +1278,17 @@ private actor RecordedSubscriptions: PushSubscriptions {
     }
 
     @Test func twoHubsKeepTheirOwnPinsAndCustomSpacesAcrossSelections() async throws {
-        let (first, firstServer) = try await paired(to: FakeHub())
+        let list = spaces(in: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let (first, firstServer) = try await paired(to: FakeHub(), spaceList: list)
         defer { firstServer.stop() }
-        let (second, secondServer) = try await paired(to: FakeHub())
+        let (second, secondServer) = try await paired(to: FakeHub(), spaceList: list)
         defer { secondServer.stop() }
         try await first.reload()
         try await second.reload()
         let scout = try #require(first.agents.first)
         let other = try #require(second.agents.first)
         let atlas = try await first.create(LinkBotDraft(name: "Atlas", provider: "codex"))
-        second.togglePin(other)
+        try second.togglePin(other)
         try await first.toggleHubPin(scout)
         let firstKey = CurrentHub.space(of: first.pairing)
         let secondKey = CurrentHub.space(of: second.pairing)
@@ -1314,8 +1325,8 @@ private actor RecordedSubscriptions: PushSubscriptions {
         }
         let (atlas, nova, scout, zed) = (bot("Atlas"), bot("Nova"), bot("Scout"), bot("Zed"))
         let bots = [zed, scout, nova, atlas]
-        let work = CustomSpace(name: "Work", members: [CustomSpace.Member(hub: "studio", conversation: scout.conversationID),
-                                                      CustomSpace.Member(hub: "other", conversation: nova.conversationID)])
+        let work = CustomSpace(name: "Work", members: [CustomSpace.Member(hub: "studio", id: scout.conversationID),
+                                                      CustomSpace.Member(hub: "other", id: nova.conversationID)])
         func order(_ space: String, members: [LinkBot]) -> [String] {
             let spaces = Spaces(stored: space, hubs: [("studio", "Studio"), ("other", "Other")], custom: [work])
             let inSpace = GroupEditor.inSpace(spaces, hub: "studio")
@@ -1503,14 +1514,14 @@ private actor RecordedSubscriptions: PushSubscriptions {
         defer { server.stop() }
         try await chats.reload()
         let atlas = try await chats.create(LinkBotDraft(name: "Atlas", provider: "codex"))
-        chats.togglePin(atlas)
+        try chats.togglePin(atlas)
 
         try await chats.delete(atlas)
 
         #expect(!chats.agents.contains { $0.id == atlas.id })
         #expect(!chats.isPinned(atlas))
         #expect(await hub.created.isEmpty)
-        let relaunched = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPhone"))
+        let relaunched = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPhone"), spaceList: spaces(in: directory))
         #expect(!relaunched.agents.contains { $0.id == atlas.id })
         #expect(!relaunched.isPinned(atlas))
     }
@@ -3013,13 +3024,13 @@ private actor RecordedSubscriptions: PushSubscriptions {
         try await chats.updateGroup(group)
         #expect(chats.groups.map(\.draft.name) == ["Night Crew"])
         #expect(HubChats(pairing: HubPairing(directory: directory, deviceName: "iPhone")).groups.map(\.draft.name) == ["Night Crew"])
-        chats.togglePin(group)
+        try chats.togglePin(group)
 
         try await chats.deleteGroup(group)
 
         #expect(chats.groups.isEmpty)
         #expect(await hub.groups.isEmpty)
-        let relaunched = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPhone"))
+        let relaunched = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPhone"), spaceList: spaces(in: directory))
         #expect(relaunched.groups.isEmpty)
         #expect(!relaunched.isPinned(group))
     }

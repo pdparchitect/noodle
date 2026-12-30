@@ -206,7 +206,7 @@ enum LinkWireSamples {
 
     static var fullComputer: LinkComputer {
         var computer = LinkComputer(id: id(0xA0), name: "Box", description: "Linux box", kind: "linux", state: "running",
-                                    symbol: "desktopcomputer", colour: 3, icon: picture, botIDs: [id(0x01)], hasDesktop: true)
+                                    symbol: "desktopcomputer", colour: 3, icon: picture, botIDs: [id(0x01)], hasDesktop: true, pinnedAt: date(86))
         computer.iconDigest = digest
         return computer
     }
@@ -214,7 +214,7 @@ enum LinkWireSamples {
 
     static var fullBrowser: LinkBrowser {
         var browser = LinkBrowser(id: id(0xB0), name: "Work", description: "Signed in to work", symbol: "briefcase", colour: 5,
-                                  icon: picture, paused: true, botIDs: [id(0x01), id(0x02)])
+                                  icon: picture, paused: true, botIDs: [id(0x01), id(0x02)], pinnedAt: date(87))
         browser.iconDigest = digest
         return browser
     }
@@ -520,7 +520,7 @@ enum LinkWireSamples {
             S.response("signInForm", .signInForm(signInForm)),
             S.response("noodlets", .noodlets([
                 LinkKeptNoodlet(id: id(0xC0), manifest: Data("{}".utf8), botID: id(0x01), openedAt: Date(timeIntervalSince1970: 1_700_000_000),
-                                pictureRevision: "10-1", clipRevision: "20-2"),
+                                pictureRevision: "10-1", clipRevision: "20-2", pinnedAt: date(88)),
                 LinkKeptNoodlet(id: id(0xC1), manifest: Data("{}".utf8))])),
             S.response("done", .done),
             S.response("failure", .failure("Something went wrong.")),

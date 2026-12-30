@@ -166,7 +166,7 @@ import ProductIdentity
                                isWorking: false, isPinned: false, isArchived: false, isOwned: true,
                                tip: MarkdownPlainText.convert(approval.reason), detail: "\(group.agent.displayName) · \(approval.providerTitle)",
                                work: approval.conversationID(in: store.conversations + store.archived, agentID: group.agent.id)
-                                   .map { CustomSpace.Member(hub: nil, conversation: $0) })
+                                   .map { CustomSpace.Member(hub: nil, id: $0) })
             }
         }
     }

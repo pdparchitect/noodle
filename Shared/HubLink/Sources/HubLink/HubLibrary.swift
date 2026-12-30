@@ -21,6 +21,16 @@ import Observation
     public func refresh() async throws {
         guard pairing.status?.hasLibrary == true else { return }
         guard case .noodlets(let listed) = try await pairing.request(.noodlets) else { throw LinkError("The Hub sent an unexpected answer.") }
+        keep(listed)
+    }
+
+    public func setPinnedAt(_ date: Date?, of id: UUID) {
+        var updated = noodlets
+        for index in updated.indices where updated[index].id == id { updated[index].pinnedAt = date }
+        keep(updated)
+    }
+
+    private func keep(_ listed: [LinkKeptNoodlet]) {
         guard listed != noodlets else { return }
         noodlets = listed
         try? JSONEncoder().encode(listed).write(to: url, options: .atomic)

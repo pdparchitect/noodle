@@ -186,6 +186,11 @@ final class ChatsCacheFile: @unchecked Sendable {
     }
 }
 
+extension SpaceList {
+    /// The spaces the person made and All's pins, as this phone keeps them.
+    static let phone = SpaceList(file: URL.applicationSupportDirectory.appendingPathComponent("spaces.json"))
+}
+
 /// A phone has no local conversations. A member is already the ID the phone needs, including its Hub key.
 private extension Spaces {
     var phoneMembers: Set<CustomSpace.Member>? {
@@ -218,8 +223,8 @@ private extension Spaces {
     var error: String?
     /// Whether the list is known: from the last sync saved on this phone, or from the Hub itself.
     private(set) var isLoaded = false
-    /// Pins shown in All belong to this phone alone; those of the Hub's own space are its bots' and groups' `pinnedAt`.
-    private var pinned: Set<UUID>
+    /// Keeps All's pins; those of the Hub's own space are its bots' and groups' `pinnedAt`.
+    @ObservationIgnored private let spaceList: SpaceList
     /// When each conversation was last read on this phone. Nil until the first sync after installing, which
     /// starts from the Hub's read marks and counts the rest of what is already there as read.
     private var seen: [UUID: Date]?
@@ -307,14 +312,14 @@ private extension Spaces {
 
     init(pairing: HubPairing, networkChanges: @escaping @Sendable () -> AsyncStream<Void> = NetworkChanges.live,
          pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-         backoff: HubBackoff = HubBackoff()) {
+         backoff: HubBackoff = HubBackoff(), spaceList: SpaceList = .phone) {
         self.pairing = pairing
+        self.spaceList = spaceList
         self.networkChanges = networkChanges
         self.pause = pause
         self.backoff = backoff
         cacheFile = ChatsCacheFile.at(pairing.directory.appendingPathComponent("chats.json"))
         linkPreviews = LinkPreviews(folder: pairing.directory.appendingPathComponent("Link Previews", isDirectory: true))
-        pinned = Set((try? JSONDecoder().decode([UUID].self, from: Data(contentsOf: pairing.directory.appendingPathComponent("pins.json")))) ?? [])
         seen = try? JSONDecoder().decode([UUID: Date].self, from: Data(contentsOf: seenURL))
         drafts = (try? JSONDecoder().decode([UUID: String].self, from: Data(contentsOf: draftsURL))) ?? [:]
         fetchedBackgrounds = Set((try? FileManager.default.contentsOfDirectory(atPath: backgroundsFolder.path)) ?? [])
@@ -774,18 +779,21 @@ private extension Spaces {
 
     var sortedThreads: [HubThread] { Self.sorted(threads.map { (self, $0) }).map(\.1) }
 
-    /// Pinned first, then newest conversation first, as in Messages, across however many Hubs. A Hub's
-    /// pins keep the order they were pinned in, as on the Mac.
-    static func sorted(_ threads: [(HubChats, HubThread)], onHub: Bool = false) -> [(HubChats, HubThread)] {
-        threads.sorted { lhs, rhs in
-            let (left, right) = (lhs.0.isPinned(lhs.1, onHub: onHub), rhs.0.isPinned(rhs.1, onHub: onHub))
-            if left != right { return left }
-            if onHub, left, let first = lhs.0.hubPin(of: lhs.1.conversationID), let second = rhs.0.hubPin(of: rhs.1.conversationID),
-               first != second {
-                return first < second
-            }
+    /// Pinned first, in their order, then newest conversation first, as in Messages, across however many Hubs: All's
+    /// pins unless others are given.
+    static func sorted(_ threads: [(HubChats, HubThread)], pins: [CustomSpace.Member]? = nil) -> [(HubChats, HubThread)] {
+        let pins = pins ?? threads.first?.0.allPins ?? []
+        let places = Dictionary(pins.enumerated().map { ($1, $0) }) { first, _ in first }
+        return threads.sorted { lhs, rhs in
+            let left = places[lhs.0.spaceMember(of: lhs.1)], right = places[rhs.0.spaceMember(of: rhs.1)]
+            if left != right { return (left ?? .max) < (right ?? .max) }
             return lhs.0.recency(of: lhs.1) > rhs.0.recency(of: rhs.1)
         }
+    }
+
+    /// The pins of the space shown: All's, a Hub's own, or those of one the person made.
+    static func pins(in spaces: Spaces, of hubs: [HubChats]) -> [CustomSpace.Member] {
+        spaces.phonePins ?? spaces.selectedHub(in: hubs)?.hubPins ?? hubs.first?.allPins ?? []
     }
 
     /// A bot or group as the search sees it, as the Mac's sidebar does: a group is found by its bots' names too.
@@ -815,24 +823,16 @@ private extension Spaces {
 
     /// Each space keeps its own pins. Unpinned conversations stay in recency order.
     static func threads(in spaces: Spaces, of hubs: [HubChats]) -> [(HubChats, HubThread)] {
-        guard let members = spaces.phoneMembers, let pins = spaces.phonePins else {
-            let selected = spaces.selectedHub(in: hubs)
-            let shown = selected.map { [$0] } ?? hubs
-            return sorted(shown.flatMap { hub in hub.listedThreads.map { (hub, $0) } }, onHub: selected != nil)
-        }
-        let listed = hubs.flatMap { hub in hub.listedThreads.filter { members.contains(hub.spaceMember(of: $0)) }.map { (hub, $0) } }
-        return listed.sorted { lhs, rhs in
-            let left = pins.firstIndex(of: lhs.0.spaceMember(of: lhs.1))
-            let right = pins.firstIndex(of: rhs.0.spaceMember(of: rhs.1))
-            if (left == nil) != (right == nil) { return left != nil }
-            if let left, let right { return left < right }
-            return lhs.0.recency(of: lhs.1) > rhs.0.recency(of: rhs.1)
-        }
+        let pins = pins(in: spaces, of: hubs), members = spaces.phoneMembers
+        let shown = spaces.selectedHub(in: hubs).map { [$0] } ?? hubs
+        return sorted(shown.flatMap { hub in
+            hub.listedThreads.filter { members?.contains(hub.spaceMember(of: $0)) != false }.map { (hub, $0) }
+        }, pins: pins)
     }
 
     /// How a space names the bot or group: by this Hub's key and its conversation here, as the Mac does.
     func spaceMember(of conversation: some HubConversation) -> CustomSpace.Member {
-        CustomSpace.Member(hub: CurrentHub.space(of: pairing), conversation: conversation.conversationID)
+        CustomSpace.Member(hub: CurrentHub.space(of: pairing), id: conversation.conversationID)
     }
 
     /// When the conversation last moved, or the bot or group was made.
@@ -840,9 +840,9 @@ private extension Spaces {
         latestMessage(of: conversation)?.createdAt ?? conversation.createdAt
     }
 
-    /// This phone's pin, or with `onHub` the one the Hub keeps for all the user's devices.
+    /// All's pin, or with `onHub` the one the Hub keeps for all the user's devices.
     func isPinned(_ conversation: some HubConversation, onHub: Bool = false) -> Bool {
-        onHub ? hubPin(of: conversation.conversationID) != nil : pinned.contains(conversation.id)
+        onHub ? hubPin(of: conversation.conversationID) != nil : allPins.contains(spaceMember(of: conversation))
     }
 
     /// Pins or unpins on the Hub, for every device. It shows at once, and goes back when the Hub refuses.
@@ -867,14 +867,23 @@ private extension Spaces {
         saveCache()
     }
 
-    func togglePin(_ conversation: some HubConversation) {
-        if pinned.remove(conversation.id) == nil { pinned.insert(conversation.id) }
-        savePins()
+    /// All's pins, on every Hub, in order.
+    var allPins: [CustomSpace.Member] { spaceList.space(CustomSpace.allID)?.pins ?? [] }
+
+    /// What the Hub keeps pinned in its own space, in order.
+    var hubPins: [CustomSpace.Member] {
+        threads.compactMap { thread in hubPin(of: thread.conversationID).map { ($0, spaceMember(of: thread)) } }.sorted { $0.0 < $1.0 }.map(\.1)
     }
 
-    private func savePins() {
-        try? JSONEncoder().encode(pinned.sorted { $0.uuidString < $1.uuidString })
-            .write(to: pairing.directory.appendingPathComponent("pins.json"), options: .atomic)
+    /// Pins or unpins in All, for all the person's devices.
+    func togglePin(_ conversation: some HubConversation) throws {
+        try spaceList.setPinned(!isPinned(conversation), spaceMember(of: conversation), in: CustomSpace.allID)
+    }
+
+    /// What this phone had pinned while All's pins were each device's own.
+    var pinsFromBefore: [CustomSpace.Member] {
+        let ids = (try? JSONDecoder().decode([UUID].self, from: Data(contentsOf: pairing.directory.appendingPathComponent("pins.json")))) ?? []
+        return ids.compactMap { id in threads.first { $0.id == id } }.sorted { recency(of: $0) > recency(of: $1) }.map(spaceMember(of:))
     }
 
     /// Makes a bot on the Hub, which checks that the user's plan lends its harness.
@@ -992,7 +1001,7 @@ private extension Spaces {
         read[conversation.conversationID] = nil
         linkPreviews.forget(conversation.conversationID)
         if seen?.removeValue(forKey: conversation.conversationID) != nil { saveSeen(updating: conversation.conversationID) }
-        if pinned.remove(conversation.id) != nil { savePins() }
+        if isPinned(conversation) { try? togglePin(conversation) }
     }
 
     /// Starts a failed bot again, as Kick does on the Mac: at once, or after the question the Hub returns.
@@ -2093,7 +2102,7 @@ struct AgentsView: View {
     @AppStorage(ConversationRowDetail.key) private var rowDetail = ConversationRowDetail.standard.rawValue
     @AppStorage(ConversationListStyle.key) private var listStyle = ConversationListStyle.standard.rawValue
     /// The spaces the person made, kept on this phone.
-    @State private var spaceList = SpaceList(file: URL.applicationSupportDirectory.appendingPathComponent("spaces.json"))
+    private let spaceList = SpaceList.phone
     /// Carries them to the person's other devices through iCloud.
     @State private var spaceSync: SpaceCloudSync?
     /// A new space, starting with the bot or group it was made from, if any.
@@ -2183,10 +2192,6 @@ struct AgentsView: View {
         .onChange(of: opening, initial: true, open)
         // Pushes bring changes while the app runs; coming to the front asks as well.
         .task(id: phase == .active) {
-            if spaceSync == nil {
-                spaceSync = SpaceCloudSync.ifEntitled(list: spaceList,
-                                                      stateFile: URL.applicationSupportDirectory.appendingPathComponent("spaces-sync.json"))
-            }
             if phase == .active { await spaceSync?.fetch() }
         }
         .onChange(of: chats.flatMap { $0.listedThreads.map(\.conversationID) }) {
@@ -2208,6 +2213,12 @@ struct AgentsView: View {
         // Not while the phone is away, so the Hub knows at once to notify it instead.
         .task(id: FollowKey(hubs: pairings.map(CurrentHub.name), away: phase == .background)) {
             chats = pairings.map { pairing in chats.first { $0.pairing === pairing } ?? HubChats(pairing: pairing) }
+            let hubs = chats
+            spaceList.firstPins = { hubs.flatMap(\.pinsFromBefore) }
+            if spaceSync == nil {
+                spaceSync = SpaceCloudSync.ifEntitled(list: spaceList,
+                                                      stateFile: URL.applicationSupportDirectory.appendingPathComponent("spaces-sync.json"))
+            }
             guard phase != .background else { return }
             await withTaskGroup(of: Void.self) { group in
                 for hub in chats { group.addTask { await hub.follow() } }
@@ -2792,23 +2803,18 @@ struct AgentsView: View {
         }
     }
 
-    /// This phone's pin in All, the Hub's in its space, or the one a space the person made keeps.
+    /// Whether the space shown has it pinned.
     private var isPinned: (Row) -> Bool {
-        let spaces = spaces
-        if let pins = spaces.phonePins.map(Set.init) {
-            return { pins.contains($0.chats.spaceMember(of: $0.thread)) }
-        }
-        let onHub = spaces.selectedHub(in: chats) != nil
-        return { $0.chats.isPinned($0.thread, onHub: onHub) }
+        let pins = Set(HubChats.pins(in: spaces, of: chats))
+        return { pins.contains($0.chats.spaceMember(of: $0.thread)) }
     }
 
     private func togglePin(_ row: Row) {
-        if let customSpace {
+        guard spaceChats != nil else {
             let pinned = isPinned(row)
-            changeSpaces { try spaceList.setPinned(!pinned, row.chats.spaceMember(of: row.thread), in: customSpace.id) }
+            changeSpaces { try spaceList.setPinned(!pinned, row.chats.spaceMember(of: row.thread), in: customSpace?.id ?? CustomSpace.allID) }
             return
         }
-        guard spaceChats != nil else { return row.chats.togglePin(row.thread) }
         Task {
             do { try await row.chats.toggleHubPin(row.thread) }
             catch { row.chats.error = error.localizedDescription }
@@ -5041,7 +5047,7 @@ struct GroupEditor: View {
     @State private var listedFirst: Set<UUID>
     /// The space shown in the title menu, whose bots come next.
     @AppStorage("space") private var space = ""
-    @State private var spaceList = SpaceList(file: URL.applicationSupportDirectory.appendingPathComponent("spaces.json"))
+    private let spaceList = SpaceList.phone
 
     init(chats: HubChats, group: LinkGroup?, hubs: [HubChats] = [], created: @escaping (HubChats, LinkGroup) -> Void = { _, _ in }) {
         _chats = State(initialValue: chats)
@@ -5087,7 +5093,7 @@ struct GroupEditor: View {
             let holdsAll = spaces.shown == .all || spaces.shown == .hub(hub)
             return { _ in holdsAll }
         }
-        return { members.contains(CustomSpace.Member(hub: hub, conversation: $0.conversationID)) }
+        return { members.contains(CustomSpace.Member(hub: hub, id: $0.conversationID)) }
     }
 
     var body: some View {

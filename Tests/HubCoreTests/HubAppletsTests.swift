@@ -9,6 +9,7 @@ import HubCore
 import HubLink
 import HubMac
 import NoodleCore
+import NoodleHubClient
 import XCTest
 
 /// Noodlets a Hub bot links to open live for its owner, and only those it made: a noodlet is the
@@ -104,10 +105,10 @@ import XCTest
     private func fixture() async throws -> Fixture {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodle-hub-applets-\(UUID())")
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-        let applet = FakeApplet(), surfaces = FakeSurfaces(width: 640)
+        let applet = FakeApplet(), surfaces = FakeSurfaces(width: 640), browser = HubBrowsersTests.FakeBrowser()
         let hub = Hub(root: root.appendingPathComponent("Hub"), messenger: nil,
                       computer: { try HubComputersTests.FakeComputer().call($0) },
-                      browser: { try HubBrowsersTests.FakeBrowser().call($0) }, applet: { applet.call($0) },
+                      browser: { try browser.call($0) }, applet: { applet.call($0) },
                       surfaces: SurfaceOpeners(computer: { _ in try surfaces.open("computer") },
                                                browser: { _ in try surfaces.open("browser") },
                                                applet: { try surfaces.open($0.sessionID!.uuidString) }))
@@ -187,6 +188,33 @@ import XCTest
         catch { XCTAssertEqual(error.localizedDescription, LinkProtocol.noodletForgotten) }
         guard case .noodlets(let left) = try await f.device.request(.noodlets) else { return XCTFail("no noodlets") }
         XCTAssertEqual(left, [])
+    }
+
+    /// The Hub keeps what someone pinned in its space, noodlets among their bots and in their order, for all their devices;
+    /// nobody pins what is not theirs.
+    func testNoodletsArePinnedAmongTheBots() async throws {
+        let f = try await fixture()
+        let alfred = try f.hub.bots.create(LinkBotDraft(name: "Alfred", provider: "claude-code"), for: f.ada)
+        let mine = try item("Mine", by: alfred.id), macs = try item("The Mac's", by: nil)
+        f.applet.items = [mine, macs]
+        guard case .browser(let browser) = try await f.device.request(.createBrowser(LinkBrowserDraft(name: "Work"))) else { return XCTFail("no browser") }
+        for id in [mine.noodletID!, alfred.conversationID, browser.id] { _ = try await f.device.request(.pin(LinkPin(conversationID: id, pinned: true))) }
+        for other in [macs.noodletID!, UUID()] {
+            do { _ = try await f.device.request(.pin(LinkPin(conversationID: other, pinned: true))); XCTFail("pinned what is not hers") } catch {}
+        }
+
+        let mirror = HubMirror(pairing: f.device, repository: WorkspaceRepository(rootURL: f.root.appendingPathComponent("Local")),
+                               directory: f.root.appendingPathComponent("Mirror"))
+        await f.device.refresh()
+        try await mirror.sync()
+        try await mirror.refreshBrowsers()
+        XCTAssertEqual(mirror.pins, [mine.noodletID!, alfred.conversationID, browser.id])
+        try await mirror.arrangePins([browser.id, mine.noodletID!, alfred.conversationID])
+        try await mirror.setPinned(false, alfred.conversationID)
+        XCTAssertEqual(mirror.pins, [browser.id, mine.noodletID!])
+        try await mirror.sync()
+        try await mirror.refreshBrowsers()
+        XCTAssertEqual(mirror.pins, [browser.id, mine.noodletID!], "As the Hub keeps them")
     }
 
     /// Once the Hub stops offering noodlets their list is empty, and devices hear to ask again.

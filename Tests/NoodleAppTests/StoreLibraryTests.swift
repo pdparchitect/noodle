@@ -39,6 +39,51 @@ import XCTest
         XCTAssertEqual(f.store.library.map(\.title), ["Chess"])
     }
 
+    /// Noodlets, computers and browsers are pinned among the bots, in All and in a space holding their bot, in any order.
+    func testTheLibraryIsPinnedAmongTheBots() throws {
+        let f = try fixture()
+        f.store.applets.noodlets = [try noodlet("Chess", "games", bot: f.a.id), try noodlet("Notes", "writing", bot: f.b.id)]
+        var browsers = BrowserAssignments()
+        browsers.browsers = [RemoteBrowser(id: UUID(), name: "Work")]
+        try browsers.save(root: f.repository.rootURL)
+        try f.store.browsers.reloadAssignments()
+        func titles() -> [String] {
+            f.store.pinned.map { switch $0.content { case .conversation(let one): f.store.title(for: one); case .library(let item): item.title } }
+        }
+        let chess = f.store.library[0], browser = f.store.library[2]
+        XCTAssertFalse(f.store.pinsMayHoldNoodlets)
+
+        f.store.setPinned(true, chess.pin)
+        f.store.setPinned(true, conversationID: f.directB.id)
+        f.store.setPinned(true, browser.pin)
+        XCTAssertEqual(titles(), ["Chess", "Grace", "Work"])
+        XCTAssertTrue(f.store.isPinned(chess.pin))
+        XCTAssertEqual(f.store.directConversations.map(\.id), [f.directA.id])
+        XCTAssertEqual(f.store.allPinnedConversationIDs, [f.directB.id])
+        XCTAssertTrue(f.store.pinsMayHoldNoodlets)
+
+        f.store.movePins(fromOffsets: [2], toOffset: 0)
+        XCTAssertEqual(titles(), ["Work", "Chess", "Grace"])
+
+        let space = try XCTUnwrap(f.store.addSpace(named: "Work"))
+        addTeardownBlock { @MainActor in f.store.showSpace(nil) }
+        f.store.setMember(true, of: space.id, conversationID: f.directA.id)
+        XCTAssertEqual(titles(), [], "Its pins are its own")
+        f.store.setPinned(true, conversationID: f.directA.id)
+        f.store.setPinned(true, chess.pin)
+        XCTAssertEqual(titles(), ["Ada", "Chess"])
+        // Not shown while Applet has yet to list it, and back in its place after.
+        let listed = f.store.applets.noodlets
+        f.store.applets.noodlets = []
+        XCTAssertEqual(titles(), ["Ada"])
+        f.store.applets.noodlets = listed
+        XCTAssertEqual(titles(), ["Ada", "Chess"])
+
+        f.store.showSpace(nil)
+        f.store.setPinned(false, chess.pin)
+        XCTAssertEqual(titles(), ["Work", "Grace"])
+    }
+
     /// The sidebar's search finds what the shown space holds; the command palette finds everything.
     func testTheLibraryIsFoundBySearchAndInTheCommandPalette() throws {
         let f = try fixture()
