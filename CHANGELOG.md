@@ -6,6 +6,8 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.117.0] - 2026-12-30
+
 ### Added
 
 - Library in the sidebar: your noodlets by category, with the ones you opened last under Recent, then your computers and browsers, from this Mac and from your Hubs. Click a line to see them as cards, search them and open one. A noodlet’s card shows its preview, and plays its preview video when you rest the pointer on it; the small picture beside a name opens that bot’s profile. It follows the space you are in: a Hub’s space shows what that Hub keeps, and a space of your own what its bots made or use. Turn it on with View → Sidebar → Show Library. Categories, Recent and preview videos need the next version of Noodle Applet.

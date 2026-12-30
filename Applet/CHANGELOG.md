@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-30
+
 ### Added
 
 - Noodle’s new Library lists your noodlets by category, with the ones you opened last first, and plays their preview videos. Those you hide here stay out of it.
