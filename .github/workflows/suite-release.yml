@@ -49,6 +49,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.action != 'none'
     runs-on: macos-26
+    environment: mac-release
     # The disk image and both installers are notarized one after another.
     timeout-minutes: 90
     permissions:

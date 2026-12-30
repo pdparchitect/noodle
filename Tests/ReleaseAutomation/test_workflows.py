@@ -45,6 +45,32 @@ def matches_paths(paths, patterns):
     return False
 
 
+class ReleaseSecretsTests(unittest.TestCase):
+    """Release secrets live in environments that only main may use, never in the whole repository's reach."""
+
+    def test_every_job_that_reads_a_secret_names_its_environment(self):
+        ios = {'APP_STORE_CONNECT_API_KEY_P8', 'APP_STORE_CONNECT_KEY_ID', 'APP_STORE_CONNECT_ISSUER_ID'}
+        held = {
+            'mac-release': ios | {'MACOS_CERTIFICATE_P12', 'MACOS_CERTIFICATE_PASSWORD',
+                                  'MACOS_INSTALLER_CERTIFICATE_P12', 'MACOS_INSTALLER_CERTIFICATE_PASSWORD',
+                                  'SPARKLE_PRIVATE_KEY', 'NOODLE_PROVISIONING_PROFILE', 'HUB_PROVISIONING_PROFILE',
+                                  'CLOUDKIT_MANAGEMENT_TOKEN'},
+            'ios-release': ios,
+            'windows-release': {'WINSPARKLE_PRIVATE_KEY'},
+            'push-production': {'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID', 'APNS_KEY_P8', 'APNS_KEY_ID', 'PUSH_SEAL_KEY'},
+            'embed-production': {'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID'},
+        }
+        for path in sorted((ROOT / '.github/workflows').glob('*.yml')):
+            for name, job in workflow(path.name)['jobs'].items():
+                # A job that calls another workflow cannot name an environment; the jobs it calls do.
+                read = set(re.findall(r'\$\{\{\s*secrets\.(\w+)', json.dumps(job))) - {'GITHUB_TOKEN'}
+                if 'uses' in job or not read:
+                    continue
+                with self.subTest(workflow=path.name, job=name):
+                    self.assertIn(job.get('environment'), held)
+                    self.assertLessEqual(read, held[job['environment']])
+
+
 class IncubatorImagesWorkflowTests(unittest.TestCase):
     """Both products use one independent image release pipeline; app releases keep the latest channel."""
 
@@ -491,7 +517,7 @@ class WorkflowTests(unittest.TestCase):
     def test_noodle_publishes_fixed_name_assets_only_after_checksum_verification(self):
         publish = next(step['run'] for step in self.jobs['publish-noodle']['steps']
                        if 'gh release create' in step.get('run', ''))
-        for scenario in ['valid', 'valid-without-feed', 'corrupt', 'corrupt-dmg', 'missing-dmg', 'corrupt-windows', 'missing-windows', 'existing']:
+        for scenario in ['valid', 'missing-feed', 'corrupt', 'corrupt-dmg', 'missing-dmg', 'corrupt-windows', 'missing-windows', 'existing']:
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 (root / 'dist').mkdir()
@@ -506,7 +532,7 @@ class WorkflowTests(unittest.TestCase):
                 (root / 'dist' / (disk_image + '.sha256')).write_text(f'{digest}  {disk_image}\n')
                 for name in ['appcast.xml', 'release-notes.md']:
                     (root / 'dist' / name).write_text('fixture')
-                if scenario != 'valid-without-feed':
+                if scenario != 'missing-feed':
                     (root / 'dist' / 'appcast-windows.xml').write_text('fixture')
                 for name in ['Noodle-windows-arm64.zip', 'Noodle-windows-x86_64.zip', 'Noodle-windows-arm64.msi', 'Noodle-windows-x86_64.msi']:
                     (root / 'dist' / name).write_bytes(b'prepared archive')
@@ -532,7 +558,7 @@ class WorkflowTests(unittest.TestCase):
                          'TEST_GH_LOG': str(log), 'TEST_RELEASE_EXISTS': '0' if scenario == 'existing' else '1'},
                     capture_output=True, text=True)
                 commands = log.read_text()
-                if scenario in ('valid', 'valid-without-feed'):
+                if scenario == 'valid':
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIn('--draft --verify-tag', commands)
                     self.assertIn('release edit v1.2.3 --draft=false --latest', commands)
@@ -545,9 +571,6 @@ class WorkflowTests(unittest.TestCase):
                                   'dist/Noodle-windows-arm64.msi dist/Noodle-windows-arm64.msi.sha256 '
                                   'dist/Noodle-windows-x86_64.msi dist/Noodle-windows-x86_64.msi.sha256 '
                                   'dist/appcast-windows.xml', commands)
-                elif scenario == 'valid-without-feed':
-                    self.assertIn('dist/Noodle-windows-x86_64.msi.sha256 --draft', commands)
-                    self.assertNotIn('appcast-windows.xml', commands)
                 else:
                     self.assertNotEqual(result.returncode, 0)
                     self.assertNotIn('release create', commands)
