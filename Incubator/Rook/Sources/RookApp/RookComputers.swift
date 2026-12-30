@@ -343,7 +343,7 @@ enum NewComputerKind: String, Identifiable {
     case linux, ssh
     var id: Self { self }
     /// As Noodle Computer names them, but a server reached over SSH is a connection here.
-    var title: String { self == .linux ? "New Linux Container" : "New SSH Connection" }
+    var title: String { self == .linux ? "New Container" : "New SSH Connection" }
 }
 
 /// Shows Noodle Computer's sheet for `kind`, with its download progress, then tells `created` which computer it made.

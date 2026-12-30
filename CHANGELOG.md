@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Changed
+
+- Bots know about Linux computers, whole Ubuntu systems a Linux server runs, and that Desktop and Shell computers are containers.
+
 ## [0.116.1] - 2026-12-30
 
 ### Changed

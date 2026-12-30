@@ -86,9 +86,14 @@ The sharing is staged, so the Mac app's core changes only when someone can check
    so Mac users are not made to install Windows again for a name alone.
    macOS on QEMU, on Apple silicon Macs running Linux, is done the same way: a thin disk on one base, under
    reims-vgpu's QEMU, with the base made unattended (`MacOSSetup` goes through Setup Assistant from recorded steps).
-   Its agent (`Resources/macOS/guest`) speaks Windows' agent protocol, so `WindowsAgent` serves both, over a network
+   Its agent (`Resources/Agent`) speaks Windows' agent protocol, so `WindowsAgent` serves both, over a network
    card of its own, as virtio's console and sockets do not start in macOS on QEMU. The Mac's macOS computers have no
    agent yet; giving them this one, over a virtio socket, makes both hosts answer alike.
+   Linux computers on QEMU are done the same way, on either processor: a thin disk on one base, made unattended from
+   Ubuntu's cloud image by cloud-init (`Resources/Linux/guest`), with the same agent over virtio-serial, as Windows'.
+   A computer's kind is its system's family, and its release (Ubuntu 24.04, Windows 11) is in its template and its
+   record, so another release is another template of the same kind. The Mac has no Linux computers yet; its old
+   Alpine one is unused.
 3. Later, once a Mac can be checked by hand. Put `ComputerStore` behind what the dispatcher needs, and
    fold the Mac's `ComputerProvider` onto ncomputerd's dispatcher, so one dispatcher serves both.
 

@@ -425,6 +425,6 @@ public enum ComputerExternalPeer {
             state: session.phase.label, symbol: appearance?.iconSymbol ?? session.computer.displaySymbol,
             colour: appearance?.iconColour ?? 0, icon: (icon?.count ?? 0) <= 65_536 ? icon : nil,
             hasWebDisplay: session.computer.hasScreen && session.computer.kind.behavior.clientService?.liveView == true,
-            owner: session.computer.hubOwner.map { ComputerOwner(id: $0.id, name: $0.name) })
+            owner: session.computer.hubOwner.map { ComputerOwner(id: $0.id, name: $0.name) }, release: session.computer.release)
     }
 }

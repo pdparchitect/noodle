@@ -37,11 +37,13 @@ public struct RemoteComputer: Codable, Hashable, Identifiable, Sendable {
     public var hasWebDisplay: Bool?
     /// Whom Noodle Hub keeps it for, as the Hub last said.
     public var owner: ComputerOwner?
+    /// The release of its kind's system, as "Ubuntu 24.04", where its provider says.
+    public var release: String?
     public init(id: UUID, name: String, description: String? = nil, kind: String, state: String, symbol: String, colour: Int = 0, icon: Data? = nil, hasWebDisplay: Bool? = nil,
-                owner: ComputerOwner? = nil) {
+                owner: ComputerOwner? = nil, release: String? = nil) {
         self.id = id; self.name = name; self.description = description; self.kind = kind; self.state = state
         self.symbol = symbol; self.colour = colour; self.icon = icon
-        self.hasWebDisplay = hasWebDisplay; self.owner = owner
+        self.hasWebDisplay = hasWebDisplay; self.owner = owner; self.release = release
     }
 }
 
@@ -139,13 +141,18 @@ public struct ComputerDraft: Codable, Equatable, Sendable {
 }
 
 /// A kind of computer a client may make.
+/// What a provider can make. A virtual machine's template names its kind, as Linux, and the release of that kind's
+/// system it installs, as Ubuntu 24.04: each release is a template of its own, and a client offers one entry for a kind,
+/// with a choice of release once there is more than one.
 public struct ComputerTemplateSummary: Codable, Equatable, Identifiable, Sendable {
     public var id: String
     public var name: String
     public var description: String
     public var symbol: String
-    public init(id: String, name: String, description: String, symbol: String) {
-        self.id = id; self.name = name; self.description = description; self.symbol = symbol
+    public var kind: String?
+    public var release: String?
+    public init(id: String, name: String, description: String, symbol: String, kind: String? = nil, release: String? = nil) {
+        self.id = id; self.name = name; self.description = description; self.symbol = symbol; self.kind = kind; self.release = release
     }
 }
 

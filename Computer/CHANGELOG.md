@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- New Linux Container is now New Container.
+
 ## [0.42.0] - 2026-12-29
 
 ### Added

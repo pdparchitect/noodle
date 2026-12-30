@@ -510,10 +510,10 @@ Noodle Server Computer is a download of its own, for Linux on
 [arm64](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Computer-linux-arm64.tar.gz)
 or [x86_64](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-Computer-linux-x86_64.tar.gz),
 released with Noodle Server. It runs computers for the people on your server: they make their own
-from Noodle and give them to their bots, as with Noodle Computer on a Mac. Windows computers
-need a machine with KVM, on either processor, Linux computers need an Arm machine with KVM for
-now, and macOS computers need an Apple silicon Mac running Linux. It also runs the computers you
-add, such as one you reach over SSH.
+from Noodle and give them to their bots, as with Noodle Computer on a Mac. Windows and
+[Linux](#linux-computers) computers need a machine with KVM, on either processor, containers need
+an Arm machine with KVM for now, and [macOS](#macos-computers) computers need an Apple silicon Mac
+running Linux. It also runs the computers you add, such as one you reach over SSH.
 
 It brings what its computers run on. These steps are for Ubuntu 24.04; elsewhere, install the same
 packages. Install the few things it uses from the system:
@@ -536,7 +536,7 @@ echo net.ipv4.ip_forward=1 | sudo tee /etc/sysctl.d/90-ncomputerd.conf && sudo s
 sudo systemctl daemon-reload && sudo systemctl enable --now ncomputerd
 ```
 
-Linux computers reach the network through the server, which is why it forwards their traffic. To
+Containers reach the network through the server, which is why it forwards their traffic. To
 update, run the same commands from the new download, except the one that installs the
 configuration, then restart it with `sudo systemctl restart ncomputerd`. Computers keep running
 while it restarts.
@@ -559,6 +559,8 @@ plans:
       types: [windows, shell]
 ```
 
+The kinds are `windows`, `macos`, `ubuntu-24.04` for Linux, and `desktop` and `shell` for containers.
+
 To turn computers off for everyone, for a while or for good, add `enabled: false` under
 `computers:`; to leave them out of one plan, add it under that plan's `computers:` instead.
 People keep their computers for when they're back, but meanwhile neither they nor their bots can
@@ -574,6 +576,14 @@ plans:
     computers:
       enabled: false
 ```
+
+### Linux computers
+
+A Linux computer is a whole Ubuntu 24.04 system with its own desktop, as on a server of its own,
+where bots can install software and run services. The first one anyone makes downloads Ubuntu and
+its desktop, about 1.5 GB, and sets them up by itself, which takes about 15 minutes; nobody needs to
+be at a screen. Each one after it is ready in under a minute. A Linux computer starts with 4 processors, 4 GB
+of memory and a 64 GB disk, and its disk can grow. Updates are left to whoever uses it.
 
 ### macOS computers
 

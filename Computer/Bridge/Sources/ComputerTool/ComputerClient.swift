@@ -42,7 +42,7 @@ public struct ComputerClient: Sendable {
     #if os(macOS)
     public static let instructions = """
         Noodle Computer runs Linux computers, this Mac's own Local Mac account, Windows computers and servers reached over SSH. \
-        This app sees only computers it created or a person lent it. Start with list. template and create make a Linux computer; \
+        This app sees only computers it created or a person lent it. Start with list. template and create make a container; \
         every other kind has to be lent, so use borrow to ask the person for one of theirs. update and delete work only on \
         computers this app created. Pass computer as a name or ID; it may be left out when there is only one. start a stopped \
         computer, open a terminal, then write commands and read their output from the returned offset; close each terminal you \
@@ -51,7 +51,7 @@ public struct ComputerClient: Sendable {
         first allowed in, before it creates a computer, and before it borrows one. A result's idle lists computers you started \
         and then left unused; stop each one you no longer need.
 
-        Linux terminals run as the agent account and start in /workspace; use sudo for administrative work. \
+        Container terminals run as the agent account and start in /workspace; use sudo for administrative work. \
         A Local Mac is a standard account on this Mac, not a virtual machine: its terminals are zsh in ~/workspace, and its \
         transfer paths are inside the account's home, so /workspace/a.txt is ~/workspace/a.txt. Windows is experimental and \
         needs macOS 27: its terminals are PowerShell, through ConPTY; its transfer paths start with the drive letter, so \
@@ -62,7 +62,7 @@ public struct ComputerClient: Sendable {
 
     #else
     public static let instructions = """
-        Noodle Computer runs Linux computers, Windows computers, macOS computers and servers reached over SSH on this \
+        Noodle Computer runs containers, Linux computers, Windows computers, macOS computers and servers reached over SSH on this \
         machine. You use them as the account you run as. Start with list. template and create make a computer; update and delete \
         change and remove one. Pass computer as a name or ID; it may be left out when there is only one. start a stopped \
         computer, open a terminal, then write commands and read their output from the returned offset; close each terminal you \
@@ -70,10 +70,11 @@ public struct ComputerClient: Sendable {
         download move one file between this machine and an absolute path in the computer. A result's idle lists computers you \
         started and then left unused; stop each one you no longer need.
 
-        Linux terminals run as the agent account and start in /workspace; use sudo for administrative work. \
-        Windows terminals are PowerShell; its transfer paths start with the drive letter, so /C/Users/agent/a.txt is \
-        C:\\Users\\agent\\a.txt. macOS terminals are zsh, as the agent account, starting in /Users/agent. Right after \
-        Windows or macOS starts, calls answer that it is still starting until Noodle Computer's helper inside it connects, so \
+        Container terminals run as the agent account and start in /workspace; use sudo for administrative work. \
+        Linux computers are whole Ubuntu systems: their terminals are bash, as the agent account, starting in /home/agent, \
+        with sudo that asks no password. Windows terminals are PowerShell; its transfer paths start with the drive letter, so \
+        /C/Users/agent/a.txt is C:\\Users\\agent\\a.txt. macOS terminals are zsh, as the agent account, starting in \
+        /Users/agent. Right after Windows, macOS or Linux starts, calls answer that it is still starting until Noodle Computer's helper inside it connects, so \
         try again in a minute. An SSH computer's terminals are the server's own shell.
         """
     #endif

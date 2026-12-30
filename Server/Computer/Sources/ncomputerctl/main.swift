@@ -21,12 +21,12 @@ COMMANDS:
                                  --password    Signs in with a password, asked for here.
                                  Neither, for a server that lets the account in as it is.
   list                           Lists the computers, with who each is kept for and whether a newer image is out.
-  set <name>                     Changes what a stopped Linux, Windows or macOS computer runs with, from its next start:
+  set <name>                     Changes what a stopped container, Linux, Windows or macOS computer runs with, from its next start:
                                  --cpus N      Processors.
                                  --memory N    Memory, in GB.
-                                 --disk N      Disk, in GB: a Windows disk grows, never shrinks; a macOS disk stays as it was made.
+                                 --disk N      Disk, in GB: a Windows or Linux disk grows, never shrinks; a macOS disk stays as it was made.
                                  --network on|off
-  update <name>                  Moves a Linux computer to its image's newest version, keeping people's files. It
+  update <name>                  Moves a container to its image's newest version, keeping people's files. It
                                  stops meanwhile and runs again after, if it ran.
   remove <name>                  Removes a computer and its sign-in.
 
@@ -125,10 +125,11 @@ func secret() throws -> SSHSecret? {
             let owner = computer.hubOwner.map { ", kept for \($0.name)" } ?? ""
             let update = computers.imageUpdateAvailable(computer.id) ? ", newer image out: ncomputerctl update \(computer.name)" : ""
             let resources = computer.kind == .ssh ? "" : ", \(computer.cpuCount) CPUs, \(computer.memoryGiB) GB memory, \(computer.diskGiB) GB disk"
-            return "\(computer.name)\t\(computer.ssh?.address ?? computer.kind.title)\(resources)\(owner)\(update)"
+            return "\(computer.name)\t\(computer.ssh?.address ?? computer.release ?? computer.kind.title)\(resources)\(owner)\(update)"
         }.joined(separator: "\n"), document: ["computers": all.map { computer -> [String: Any] in
             var fields: [String: Any] = ["id": computer.id, "name": computer.name, "kind": computer.kind.title,
                                          "imageUpdate": computers.imageUpdateAvailable(computer.id)]
+            if let release = computer.release { fields["release"] = release }
             if let address = computer.ssh?.address { fields["address"] = address } else {
                 fields["cpus"] = computer.cpuCount; fields["memoryGiB"] = computer.memoryGiB; fields["diskGiB"] = computer.diskGiB
                 fields["network"] = computer.networkEnabled

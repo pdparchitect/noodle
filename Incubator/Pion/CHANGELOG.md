@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- File → New Linux Container is now File → New Container.
+
 ## [0.28.3] - 2026-12-30
 
 ### Fixed

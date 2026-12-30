@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- Linux computers: Noodle Server Computer runs whole Ubuntu 24.04 systems with their own desktop, on either processor with KVM, for people to make, give to their bots and watch, as Windows and macOS computers. The first one sets Ubuntu up by itself; each one after it is a copy, ready in minutes. Bots work in bash, with `sudo`, and can install software and run services. A plan names them `ubuntu-24.04` in its computer `types`.
+- Each kind of computer says which release of its system it installs, as Ubuntu 24.04, Windows 11 or macOS 27.3.1, and `ncomputerctl list` shows each computer’s.
+
+### Changed
+
+- Computers from Noodle Computer’s own images, Desktop and Shell, are called containers, not Linux computers.
+
 ## [0.21.0] - 2026-12-30
 
 ### Added
