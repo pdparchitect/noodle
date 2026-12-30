@@ -41,7 +41,8 @@ const PERMISSIONS: Record<string, { name: string, icon: string }> = {
 }
 const CATEGORIES = ['Games', 'Productivity', 'Utilities', 'Developer', 'Data', 'Creativity', 'Media', 'Writing', 'Learning', 'Lifestyle']
 
-// On a phone, which cannot install one, the page offers to send its own link to a Mac instead. On a Mac no browser
+// On a phone, which cannot install one, the page offers to send its own link to a Mac instead, and shows the noodlet's
+// picture rather than a way to play it: most are made for a keyboard or a mouse (#788). On a Mac no browser
 // says whether Applet is there, but opening it takes the focus from the page: when nothing does, it is probably missing.
 export const SCRIPT = `(() => {
   const at = (id) => document.getElementById(id);
@@ -50,8 +51,16 @@ export const SCRIPT = `(() => {
   fit();
   addEventListener('resize', fit);
   more.addEventListener('click', () => { summary.className += ' whole'; fit(); });
-  const theatre = at('theatre');
-  if (theatre) {
+  const phone = navigator.share && matchMedia('(pointer: coarse)').matches, theatre = at('theatre');
+  if (theatre && phone) {
+    const shot = theatre.querySelector('.shot');
+    theatre.remove();
+    if (shot) {
+      document.querySelector('main').append(shot);
+      // Moving a video stops it.
+      if (shot.play) shot.play().catch(() => {});
+    }
+  } else if (theatre) {
     const main = document.querySelector('main'), glow = at('glow'), screen = at('screen'), full = at('full'), play = theatre.querySelector('.play');
     const { width, height } = play.dataset;
     const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
@@ -84,7 +93,7 @@ export const SCRIPT = `(() => {
     });
     full.addEventListener('click', () => { screen.requestFullscreen().then(() => screen.firstChild.focus(), () => {}); });
   }
-  if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+  if (phone) {
     document.documentElement.classList.add('phone');
     at('send').addEventListener('click', () => {
       navigator.share({ title: document.title, url: location.href }).catch(() => {});
@@ -111,6 +120,7 @@ export const SCRIPT = `(() => {
 export const STYLE = `:root{color-scheme:light dark;--bg:#fbfbfd;--ink:#1d1d1f;--gray:#6e6e73;--line:#e3e3e7;--card:#fff;--soft:#0000000a;--blue:#0a7cff;--shade:#0003}
 @media (prefers-color-scheme:dark){:root{--bg:#0e0f12;--ink:#f5f5f7;--gray:#a1a1a8;--line:#2b2c30;--card:#1c1d21;--soft:#ffffff10;--blue:#2b8cff;--shade:#000a}.logo{filter:invert(1)}}
 *{box-sizing:border-box}
+html{touch-action:manipulation}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.47 -apple-system,system-ui,"Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased}
 a{color:var(--blue);text-decoration:none}
 p{margin:0;overflow-wrap:anywhere}
@@ -161,7 +171,6 @@ main:has(+#theatre){padding-bottom:18px}
 .round:hover{background:#ffffff30;color:#fff}.round:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
 .round svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 [hidden]{display:none!important}
-.phone #pill .install{display:none}
 .shot{display:block;width:100%;margin-top:34px;border-radius:14px;box-shadow:0 0 0 1px var(--line),0 50px 90px -30px var(--shade),0 18px 40px -20px var(--shade)}
 .sorry{text-align:center}.sorry .summary{margin-inline:auto}
 dialog{width:min(440px,calc(100vw - 32px));padding:34px 30px 26px;border:0;border-radius:26px;background:var(--card);color:var(--ink);text-align:center;box-shadow:0 0 0 1px var(--line),0 50px 120px -20px #000b}
