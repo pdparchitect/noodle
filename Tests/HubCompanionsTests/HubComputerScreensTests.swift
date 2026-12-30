@@ -41,8 +41,8 @@ import XCTest
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("hub-screens-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-        let access = HubAccess(url: root.appendingPathComponent("access.json"), personal: true)
-        let owner = try XCTUnwrap(access.users.first), provider = Provider()
+        let access = HubAccess(url: root.appendingPathComponent("access.json"))
+        let owner = try access.addUser(named: "Ada"), next = try access.addUser(named: "Bob"), provider = Provider()
         access.setOwner(owner, ofComputer: provider.id)
         let computers = HubComputers(root: root, access: access, tools: ToolProviderRegistry(), assignments: ToolAssignmentStore(),
                                      stagingRoot: { root }, call: { provider.answer($0) },
@@ -62,12 +62,14 @@ import XCTest
         XCTAssertEqual(stopped, Data("first".utf8))
         XCTAssertEqual(provider.previews, 1)
         // Nobody else sees it, and it goes when the computer is its owner's no more.
-        let others = await computers.screen(of: provider.id, for: HubUser(name: "Bea"))
+        let others = await computers.screen(of: provider.id, for: next)
         XCTAssertNil(others)
         let folder = root.appendingPathComponent("ComputerScreens").path
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder).count, 1)
-        access.setOwner(nil, ofComputer: provider.id)
+        access.setOwner(next, ofComputer: provider.id)
         await computers.refresh()
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder), [])
+        let handed = await computers.screen(of: provider.id, for: next)
+        XCTAssertNil(handed)
     }
 }

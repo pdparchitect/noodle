@@ -396,6 +396,7 @@ import Observation
     /// Reads names and states from Noodle Computer; computers deleted there are dropped here.
     public func refresh() async {
         await reload()
+        forgetScreens()
         await synchronizeOwners()
     }
 
