@@ -12,7 +12,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
-- In Choose Conversation, a message to an archived or suspended bot no longer goes to another bot whose name it starts with.
+- In Choose Conversation and the command palette (⌘K), a message to an archived or suspended bot no longer goes to another bot whose name it starts with.
 - Something you share privately is shared once, also when the connection drops and you try again.
 - A file shared for one use that the bot still has open says so on its card, and you can remove it.
 - Files from private shares that a stopped command left behind are deleted.

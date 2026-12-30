@@ -56,14 +56,17 @@ struct CommandPaletteItem: Identifiable {
 
 extension View {
     /// The command palette over this window, listing `items` when it opens. A command runs once the palette has gone,
-    /// so one that opens a sheet can.
-    func commandPalette(isPresented: Binding<Bool>, items: @escaping () -> [CommandPaletteItem]) -> some View {
-        modifier(CommandPalettePresenter(isPresented: isPresented, items: items))
+    /// so one that opens a sheet can. `namesLeftOut` are bots and groups it doesn't list, so a message to one of them
+    /// goes to no other.
+    func commandPalette(isPresented: Binding<Bool>, namesLeftOut: @escaping () -> [CommandPaletteEntry<String>] = { [] },
+                        items: @escaping () -> [CommandPaletteItem]) -> some View {
+        modifier(CommandPalettePresenter(isPresented: isPresented, namesLeftOut: namesLeftOut, items: items))
     }
 }
 
 private struct CommandPalettePresenter: ViewModifier {
     @Binding var isPresented: Bool
+    let namesLeftOut: () -> [CommandPaletteEntry<String>]
     let items: () -> [CommandPaletteItem]
     @State private var chosen: CommandPaletteItem?
     @State private var confirming: CommandPaletteItem?
@@ -75,7 +78,7 @@ private struct CommandPalettePresenter: ViewModifier {
                 chosen = nil
                 if item.confirmation != nil { confirming = item } else { item.run() }
             }) {
-                CommandPaletteSheet(items: items()) { item in
+                CommandPaletteSheet(items: items(), namesLeftOut: namesLeftOut()) { item in
                     chosen = item
                     isPresented = false
                 }
@@ -94,6 +97,7 @@ private struct CommandPalettePresenter: ViewModifier {
 /// A search field over a list of what it finds. The arrow keys move through the list, Return chooses and Escape closes.
 struct CommandPaletteSheet: View {
     let items: [CommandPaletteItem]
+    var namesLeftOut: [CommandPaletteEntry<String>] = []
     let choose: (CommandPaletteItem) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
@@ -104,7 +108,7 @@ struct CommandPaletteSheet: View {
         let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let entries = items.map { CommandPaletteEntry(id: $0.id, kind: $0.kind, title: $0.title, keywords: $0.keywords,
                                                         takesMessages: $0.send != nil) }
-        guard let message = CommandPalette.message(in: text, to: entries) else {
+        guard let message = CommandPalette.message(in: text, to: entries + namesLeftOut) else {
             return CommandPalette.results(entries, for: text).compactMap { byID[$0.id] }
         }
         // Choosing one opens it, as without a message, and sends it.

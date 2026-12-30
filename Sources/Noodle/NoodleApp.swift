@@ -666,7 +666,11 @@ struct RootView: View {
                 store.creationSheet = .group
             }
         }
-        .commandPalette(isPresented: $store.showsCommandPalette) { commandPaletteItems }
+        .commandPalette(isPresented: $store.showsCommandPalette, namesLeftOut: {
+            store.conversations.filter { store.isArchived($0) }.map {
+                CommandPaletteEntry(id: $0.id.uuidString, kind: $0.kind == .group ? .group : .bot, title: store.title(for: $0), takesMessages: false)
+            }
+        }) { commandPaletteItems }
     }
 
     private var listDetail: some View {
