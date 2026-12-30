@@ -303,6 +303,11 @@ them.
 
 ## Shortcuts and settings
 
+Search Spotlight for a bot's or group's name, or words from its description, and
+choose it to open its chat, even when Noodle is closed. Spotlight is given the
+names, descriptions and pictures, never what is said in a conversation. Archived
+bots and groups are left out.
+
 After launching Noodle once, search Spotlight for **Send to Agent**, choose an
 **Agent or Group**, and enter a **Message**. The same action is available in
 Shortcuts. Replies appear in the chosen conversation in Noodle.

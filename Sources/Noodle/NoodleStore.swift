@@ -321,6 +321,7 @@ final class NoodleStore {
     @ObservationIgnored private let noodletOverlay = NoodletAnnotationOverlay()
     @ObservationIgnored private var hubMirrorTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
     @ObservationIgnored private let botWidgets = BotWidgetPublisher()
+    @ObservationIgnored private let spotlight = SpotlightPublisher()
     let harnessSetup: HarnessSetupController
     let connectsServices: Bool
     private var transcriptRefreshTask: Task<Void, Never>?
@@ -3335,7 +3336,10 @@ final class NoodleStore {
                 self.runtime.checkWakes(repository: self.repository)
                 self.runtime.checkSessionCleanup(repository: self.repository)
                 if !self.ringingCalls.isEmpty { self.dropCallsOfGoneBots() }
-                if self.connectsServices { self.botWidgets.publish(self.widgetBots) }
+                if self.connectsServices {
+                    self.botWidgets.publish(self.widgetBots)
+                    if self.storageReady { self.spotlight.publish(self.spotlightEntries) }
+                }
             }
         }
         harnessUpdateTask = harnessSetup.keepUpdated(runtime)
