@@ -612,3 +612,35 @@ figure { margin: 0; }
   .prod .tile.moss .pic { position: absolute; right: 0; top: 0; width: 59%; height: 100%; margin: 0; object-fit: cover; }
 }
 .prod .tile .points h3 { display: block; font-size: 19px; letter-spacing: -.01em; }
+
+/* Enterprise: each policy drawn as the choice it makes, allowed or not. */
+.policies .w4 { grid-column: span 4; }
+.policies .tile { display: flex; flex-direction: column; padding: 34px 36px 36px; }
+.policies .tile h3 { font-size: 27px; }
+.policies .tile > p { max-width: 42ch; margin-bottom: 30px; font-size: 17px; }
+.policies .tile > ul, .policies .lock { margin-top: auto; }
+.home .plum { background: radial-gradient(90% 80% at 12% 0%, rgba(255,255,255,.16), transparent 65%), linear-gradient(160deg, #3b3758 0%, #6a6488 60%, #978fac 100%); color: #fff; }
+.home .plum p { color: rgba(255,255,255,.88); }
+.policies .harness li { background: rgba(255,255,255,.95); color: #1c1e22; }
+.home .plum img { filter: none; }
+.policies .harness .no { background: rgba(255,255,255,.1); color: rgba(255,255,255,.62); }
+.home .plum .no img { filter: invert(1); opacity: .6; }
+.rules { display: grid; gap: 10px; }
+.rules li { display: flex; align-items: center; gap: 12px; min-height: 54px; padding: 0 16px; border-radius: 14px; background: color-mix(in srgb, var(--ink) 6%, transparent); font-size: 16px; font-weight: 500; }
+.rules li img { width: 24px; height: 24px; }
+.rules code { font: 500 15px/1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 0; }
+.rules li::after { flex: none; margin-left: auto; }
+.rules .yes::after, .rules .no::after { content: "✓"; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #2fae66; color: #fff; font: 700 12px/1 var(--text); }
+.rules .no::after { content: "✕"; background: #d9534a; }
+.rules .no { color: var(--gray); }
+.rules .switch::after { content: ""; width: 42px; height: 24px; border-radius: 12px; background: radial-gradient(circle at 12px 50%, #fff 9.5px, transparent 10px), color-mix(in srgb, var(--ink) 26%, transparent); }
+.rules .switch.on::after { background: radial-gradient(circle at 30px 50%, #fff 9.5px, transparent 10px), var(--blue); }
+.plum .rules li { background: rgba(255,255,255,.95); color: #1c1e22; }
+.plum .rules .no { background: rgba(255,255,255,.12); color: rgba(255,255,255,.78); }
+.lock { position: relative; display: grid; place-items: center; min-height: 128px; border: 2px dashed color-mix(in srgb, var(--ink) 26%, transparent); border-radius: 22px; }
+.lock img { width: 52px; height: 52px; }
+.lock span { position: absolute; left: 18px; top: 12px; font-size: 13px; color: var(--gray); }
+.policies .lock + .rules { margin-top: 10px; }
+@media (prefers-color-scheme: dark) { .policies .tile:not(.plum) img { filter: invert(1); } }
+@media (max-width: 1000px) { .policies .w4 { grid-column: 1 / -1; } }
+@media (max-width: 734px) { .policies .tile { padding: 28px 24px; } }

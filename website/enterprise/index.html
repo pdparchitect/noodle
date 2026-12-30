@@ -19,15 +19,8 @@
   <link rel="icon" type="image/png" sizes="32x32" href="../assets/favicon-32.png" />
   <link rel="stylesheet" href="../styles.css" />
   <style>
-    .policies { row-gap: 44px; }
     .download.alt .dl { background: var(--bg); }
     .download.alt .dl:hover { background: var(--raised); }
-    @media (min-width: 901px) {
-      .policies { grid-template-columns: repeat(8, 1fr); }
-      .policies > div { grid-column: span 2; }
-      .policies > div:nth-child(5) { grid-column: 2 / span 2; }
-    }
-    @media (max-width: 734px) { .policies { row-gap: 28px; } }
   </style>
 </head>
 <body class="home prod sky-enterprise">
@@ -70,7 +63,7 @@
     </section>
     <section class="facts">
       <div class="wrap facts-grid">
-        <div><h3>Applies while Noodle runs</h3><p>Install, change or remove a profile and Noodle follows within a minute, without a restart.</p></div>
+        <div><h3>Applies while Noodle runs</h3><p>Install, change or remove a profile while people work. Noodle follows within a minute, without a restart.</p></div>
         <div><h3>Removed cleanly</h3><p>What a profile forbids stops, but nothing is deleted. Remove the profile and everyone's own settings come back.</p></div>
         <div><h3>Clear in the app</h3><p>Settings your profile controls are locked, and Settings › General lists every policy in force under Managed by your organisation.</p></div>
       </div>
@@ -80,14 +73,22 @@
         <h2>Seven things you control.</h2>
         <p class="lead">Every setting is optional. Without a profile, Noodle works as it always does.</p>
       </div>
-      <div class="wrap priv-grid policies">
-        <div><h3>Harnesses</h3><p>Choose which harnesses people can use. Agents set to any other don't start.</p></div>
-        <div><h3>Unrestricted access</h3><p>Decide whether agents may run outside the macOS sandbox. When you don't allow it, every agent runs sandboxed.</p></div>
-        <div><h3>Tool connections</h3><p>Turn MCP tool connections off, or allow and block them by catalogue entry and by server address.</p></div>
-        <div><h3>Browsers and computers</h3><p>Decide whether people and their agents can use Noodle Browser and Noodle Computer from Noodle.</p></div>
-        <div><h3>Hosting a Hub</h3><p>Decide whether people can turn on Let My Devices Reach This Mac, which serves their own devices from their Mac.</p></div>
-        <div><h3>Connecting to Hubs</h3><p>Decide whether people can join Noodle Hubs, and limit Noodle to your own Hub's addresses.</p></div>
-        <div><h3>Updates</h3><p>Fix automatic checks and installs on or off, or turn off Noodle's own updates and leave them to your MDM.</p></div>
+      <div class="board inner policies">
+        <div class="tile w7 plum"><h3>Harnesses</h3><p>Choose which harnesses people can use. Agents set to any other don't start.</p>
+          <ul class="harness" aria-hidden="true"><li><img src="../assets/harness-claude.svg" alt="" />Claude Code</li><li><img src="../assets/harness-codex.svg" alt="" />Codex</li><li class="no"><img src="../assets/harness-grok.svg" alt="" />Grok Build</li><li class="no"><img src="../assets/harness-muse.svg" alt="" />Muse Code</li><li class="no"><img src="../assets/harness-antigravity.svg" alt="" />Antigravity</li><li class="no"><img src="../assets/harness-opencode.svg" alt="" />OpenCode</li><li class="no"><img src="../assets/harness-fx.svg" alt="" />FX</li><li>Local models</li></ul></div>
+        <div class="tile w5"><h3>Unrestricted access</h3><p>Decide whether agents may run outside the macOS sandbox. When you don't allow it, every agent runs sandboxed.</p>
+          <div class="lock" aria-hidden="true"><img src="../assets/symbol-noodle.svg" alt="" /><span>macOS sandbox</span></div>
+          <ul class="rules" aria-hidden="true"><li class="switch">Unrestricted access</li></ul></div>
+        <div class="tile w4"><h3>Tool connections</h3><p>Turn MCP tool connections off, or allow and block them by catalogue entry and by server address.</p>
+          <ul class="rules" aria-hidden="true"><li class="yes">Linear</li><li class="yes"><code>*.example.com</code></li><li class="no">Any other server</li></ul></div>
+        <div class="tile w4"><h3>Browsers and computers</h3><p>Decide whether people and their agents can use Noodle Browser and Noodle Computer from Noodle.</p>
+          <ul class="rules" aria-hidden="true"><li class="switch on"><img src="../assets/symbol-browser.svg" alt="" />Browsers</li><li class="switch"><img src="../assets/symbol-computer.svg" alt="" />Computers</li></ul></div>
+        <div class="tile w4"><h3>Updates</h3><p>Fix automatic checks and installs on or off, or turn off Noodle's own updates and leave them to your MDM.</p>
+          <ul class="rules" aria-hidden="true"><li class="switch on">Check automatically</li><li class="switch on">Install automatically</li></ul></div>
+        <div class="tile w5"><h3>Hosting a Hub</h3><p>Decide whether people can turn on Let My Devices Reach This Mac, which serves their own devices from their Mac.</p>
+          <ul class="rules" aria-hidden="true"><li class="switch">Let My Devices Reach This Mac</li></ul></div>
+        <div class="tile w7 plum"><h3>Connecting to Hubs</h3><p>Decide whether people can join Noodle Hubs, and limit Noodle to your own Hub's addresses.</p>
+          <ul class="rules" aria-hidden="true"><li class="yes"><img src="../assets/symbol-hub.svg" alt="" /><code>hub.example.com</code></li><li class="no"><img src="../assets/symbol-hub.svg" alt="" />Any other Hub</li></ul></div>
       </div>
     </section>
     <section class="feature" id="licence">
@@ -97,8 +98,8 @@
       </div>
       <div class="wrap facts-grid kinds">
         <div><h3>Personal use and small businesses</h3><p>Personal use is free. So are businesses with fewer than 100 people, employees and contractors together, and under US$1 million in revenue the year before (2019 dollars, adjusted for inflation).</p></div>
-        <div><h3>Larger organisations ask us</h3><p>Larger organisations need a licence from us to manage Noodle with profiles. Running Noodle without a profile needs none. For now we grant it free or on favourable terms, so you can deploy Noodle today without worrying about licence costs.</p></div>
-        <div><h3>No keys, no checks</h3><p>Noodle doesn't check for a licence or limit managed settings without one.</p></div>
+        <div><h3>Larger organisations ask us</h3><p>Larger organisations need a licence from us to manage Noodle with profiles, but not to run it without one. For now we grant licences free or on favourable terms.</p></div>
+        <div><h3>No keys, no checks</h3><p>Noodle has no licence keys to hand out, enter or renew. It doesn't check for a licence on anyone's Mac, and no managed setting is limited or switched off without one.</p></div>
       </div>
       <div class="wrap narrow">
         <div class="ctas">
