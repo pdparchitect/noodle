@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
+- A computer’s card in the Library shows what was last on its screen, also while the computer is off. For one kept on a Hub, the Hub needs its next version too.
 - Right-click a bot’s icon while you edit the bot to copy it or save it as a PNG. In the Bot Icon window you can paste a picture there too.
 
 ### Fixed

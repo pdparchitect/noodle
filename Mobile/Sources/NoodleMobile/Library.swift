@@ -334,7 +334,11 @@ private struct LibraryCard: View {
         .accessibilityAddTraits(.isButton)
         .contextMenu { LibraryMenu(item: item, pins: pins, open: open) } preview: { LibraryPeek(item: item, picture: image) }
         .task(id: item.id) {
-            if item.listing.kind == .noodlet { picture = await item.chats.library.picture(of: item.listing.id) }
+            switch item.listing.kind {
+            case .noodlet: picture = await item.chats.library.picture(of: item.listing.id)
+            case .computer: await item.chats.pairing.screen(ofComputer: item.listing.id) { picture = $0 }
+            case .browser: break
+            }
         }
     }
 }

@@ -753,6 +753,8 @@ public struct LinkKeptNoodlet: Codable, Equatable, Identifiable, Sendable {
 /// Whose picture: a bot's or a person's, the icon of a connection, computer or browser, or a noodlet's preview.
 public enum LinkPictureOwner: Codable, Hashable, Sendable {
     case bot(UUID), connection(UUID), computer(UUID), browser(UUID), person(UUID), noodlet(UUID)
+    /// What was last on a computer's screen; nil where nothing was seen yet, or it has none.
+    case computerScreen(UUID)
 }
 
 /// Pictures travel apart from the lists that show them: a list carries each one's digest, and

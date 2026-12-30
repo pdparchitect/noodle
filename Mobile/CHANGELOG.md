@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- A computer’s card in the Library shows what was last on its screen, also while the computer is off. The Hub needs its next version too.
+
 ### Changed
 
 - Hold a card in the Library and it shows nearly as wide as the screen, in the shape of its picture.
