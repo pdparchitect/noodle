@@ -188,6 +188,11 @@ test('shows a phone the picture of a noodlet that plays in the page, and no way 
   }
 })
 
+test('keeps a double tap from zooming the page, and leaves pinching to zoom', async () => {
+  assert.ok(Get.STYLE.includes('html{touch-action:manipulation}'))
+  assert.ok(!/user-scalable|maximum-scale/.test((await get('/github/a/b', web())).body))
+})
+
 test('lets a noodlet that plays in the page read game controllers', () => {
   // Without the stars WebKit throws from getGamepads() in the sandboxed frame, and a game that asks each frame stays black.
   assert.ok(Get.SCRIPT.includes("frame.allow = 'autoplay *; gamepad *'"))

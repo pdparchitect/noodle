@@ -120,6 +120,7 @@ export const SCRIPT = `(() => {
 export const STYLE = `:root{color-scheme:light dark;--bg:#fbfbfd;--ink:#1d1d1f;--gray:#6e6e73;--line:#e3e3e7;--card:#fff;--soft:#0000000a;--blue:#0a7cff;--shade:#0003}
 @media (prefers-color-scheme:dark){:root{--bg:#0e0f12;--ink:#f5f5f7;--gray:#a1a1a8;--line:#2b2c30;--card:#1c1d21;--soft:#ffffff10;--blue:#2b8cff;--shade:#000a}.logo{filter:invert(1)}}
 *{box-sizing:border-box}
+html{touch-action:manipulation}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.47 -apple-system,system-ui,"Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased}
 a{color:var(--blue);text-decoration:none}
 p{margin:0;overflow-wrap:anywhere}
