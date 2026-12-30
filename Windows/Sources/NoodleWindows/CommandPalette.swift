@@ -17,7 +17,9 @@ struct PaletteItem {
     var picture: Picture?
     var glyph = ""
     var shortcut: NoodleShortcut?
-    let run: @MainActor () -> Void
+    var run: @MainActor () -> Void
+    /// Sends a message typed after its name, for a bot or group.
+    var send: (@MainActor (String) -> Void)?
 
     /// A command, acting on `target` when it names one, which it is then found by too.
     static func command(_ title: String, glyph: String, on target: String? = nil, shortcut: NoodleShortcut? = nil,
@@ -28,7 +30,8 @@ struct PaletteItem {
 
     /// The sidebar's bots and groups, the most recent first, each once: not its held calls or tasks, which open on their
     /// own, nor found messages.
-    static func conversations(in sections: [ChatSection], open: @escaping @MainActor (String) -> Void) -> [Self] {
+    static func conversations(in sections: [ChatSection], open: @escaping @MainActor (String) -> Void,
+                              send: (@MainActor (String, String) -> Void)? = nil) -> [Self] {
         var seen = Set<String>()
         let rows = sections.flatMap(\.rows).filter {
             !$0.id.hasPrefix("approval/") && !$0.id.hasPrefix("task/") && !$0.id.hasPrefix("match/") && seen.insert($0.id).inserted
@@ -36,8 +39,10 @@ struct PaletteItem {
         return rows.sorted { $0.lastActivity > $1.lastActivity }.map { row in
             let about = row.tip.components(separatedBy: "\n").first ?? ""
             let isGroup = if case .group = row.picture { true } else { false }
-            return Self(id: row.id, kind: isGroup ? .group : .bot, title: row.title, detail: about,
-                        keywords: row.tip.isEmpty ? [] : [row.tip], picture: row.picture) { open(row.id) }
+            var item = Self(id: row.id, kind: isGroup ? .group : .bot, title: row.title, detail: about,
+                            keywords: row.tip.isEmpty ? [] : [row.tip], picture: row.picture, run: { open(row.id) })
+            if let send { item.send = { send($0, row.id) } }
+            return item
         }
     }
 
@@ -71,8 +76,18 @@ struct PaletteItem {
     /// The items `text` finds, best first.
     static func results(_ items: [Self], for text: String) -> [Self] {
         let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let entries = items.map { CommandPaletteEntry(id: $0.id, kind: $0.kind, title: $0.title, keywords: $0.keywords) }
-        return CommandPalette.results(entries, for: text).compactMap { byID[$0.id] }
+        let entries = items.map { CommandPaletteEntry(id: $0.id, kind: $0.kind, title: $0.title, keywords: $0.keywords,
+                                                        takesMessages: $0.send != nil) }
+        guard let message = CommandPalette.message(in: text, to: entries) else {
+            return CommandPalette.results(entries, for: text).compactMap { byID[$0.id] }
+        }
+        // Choosing one opens it, as without a message, and sends it.
+        return message.recipients.compactMap { byID[$0.id] }.map { item in
+            var row = item
+            row.detail = "Send “\(message.body)”"
+            row.run = { item.run(); item.send?(message.body) }
+            return row
+        }
     }
 }
 

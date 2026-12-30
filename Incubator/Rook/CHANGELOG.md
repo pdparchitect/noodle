@@ -2,9 +2,22 @@
 
 ## [Unreleased]
 
+### Added
+
+- Send a message from the command palette (⌘K): type @, an agent’s name and your message, such as @James have a look, then Return. It goes to that agent and the conversation opens. # does the same for a Mission or group.
+- Pin computers beside your Missions, agents and groups: right-click one in the sidebar and choose Pin.
+- Drag your pins in the sidebar to put them in the order you want, in the list or as icons.
+- Computers are in the sidebar’s search by name.
+- Usage has a **Tasks** measure: how many tasks your agents completed over the period, counted once each from this version on, with the average tokens and cost per task.
+
 ### Changed
 
 - New Linux Container is now New Container.
+
+### Fixed
+
+- What you pin on this Mac shows at once on the devices that use it as a Hub, and what you pin there shows here.
+- Holding ↑ or ↓ in the command palette (⌘K) moves through the whole list, not by one row.
 
 ## [0.18.5] - 2026-12-29
 

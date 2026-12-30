@@ -127,8 +127,6 @@ import UniformTypeIdentifiers
     private let toolAssignments = ToolAssignmentStore()
     private var loop: Task<Void, Never>?
     private var transcriptRevisions: [UUID: TranscriptRevision] = [:]
-    /// Pinned conversations, in the order pinned, kept where Noodle keeps them.
-    private(set) var pinnedIDs: [UUID] = []
     @ObservationIgnored private var wakeObserver: NSObjectProtocol?
     /// Whether the transcripts there at launch were read, so later messages count as new.
     private var launchRead = false
@@ -201,7 +199,12 @@ import UniformTypeIdentifiers
         store.onChange = { [weak self] in Task { @MainActor in self?.reloadPion() } }
         messenger.onTasksChanged = { [weak self] id in
             // The champion's devices list the agents again to see the change.
-            Task { @MainActor in self?.reloadTasks(of: id); self?.thisMac.hub?.bots.tasksChanged(of: id) }
+            Task { @MainActor in
+                guard let self else { return }
+                self.reloadTasks(of: id)
+                self.runtime.recordFinishedTasks(of: id, repository: self.repository)
+                self.thisMac.hub?.bots.tasksChanged(of: id)
+            }
         }
         messenger.onApprovalsChanged = { [weak self] id in Task { @MainActor in self?.approvals.reload(agent: id) } }
         connectApprovals()
@@ -446,7 +449,7 @@ import UniformTypeIdentifiers
         do {
             let kept = try repository.keptConversationSettings(of: known)
             groupNotificationSettings = kept.notifications
-            if kept.pins != pinnedIDs { pinnedIDs = kept.pins }
+            try thisMac.reloadPins()
         } catch { problem = error.localizedDescription }
         do { unread = try ConversationUnread.load(from: repository, keeping: known) }
         catch { problem = error.localizedDescription }
@@ -701,7 +704,7 @@ import UniformTypeIdentifiers
     /// open Investigations by severity first. Closed ones keep a section of their own.
     func sidebarSections(_ order: ConversationOrder) -> SidebarSections {
         let listed = conversations.filter { investigation($0.id)?.isClosed != true }
-        let sections = order.sections(listed, pinned: pinnedIDs,
+        let sections = order.sections(listed, pinned: pins,
                                       lastActivity: lastActivity(of:),
                                       isUnread: { self.countsAsUnread($0.id) })
         let rest = sections.rest
@@ -722,16 +725,17 @@ import UniformTypeIdentifiers
                                         ?? conversation.displayName)
     }
 
-    func isPinned(_ id: UUID) -> Bool { pinnedIDs.contains(id) }
+    /// What is pinned, in order: conversations, and computers and the rest by their IDs.
+    var pins: [UUID] { thisMac.pins }
 
-    func setPinned(_ pinned: Bool, conversationID: UUID) {
-        guard pinned != isPinned(conversationID) else { return }
-        var updated = pinnedIDs.filter { $0 != conversationID }
-        if pinned { updated.append(conversationID) }
-        do {
-            try repository.savePinnedConversationIDs(updated)
-            pinnedIDs = updated
-        } catch { problem = error.localizedDescription }
+    func isPinned(_ id: UUID) -> Bool { pins.contains(id) }
+
+    func setPinned(_ pinned: Bool, _ id: UUID) {
+        do { try thisMac.setPinned(pinned, id) } catch { problem = error.localizedDescription }
+    }
+
+    func arrangePins(_ shown: [UUID]) {
+        do { try thisMac.arrangePins(shown) } catch { problem = error.localizedDescription }
     }
 
     /// The line under a row's name, as Noodle's View > Sidebar Line chooses it.

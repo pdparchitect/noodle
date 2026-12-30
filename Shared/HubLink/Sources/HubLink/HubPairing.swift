@@ -496,7 +496,7 @@ import Observation
     public func channel(_ request: LinkRequest) async throws -> LinkChannel {
         guard let hub else { throw LinkError("This Mac has not joined a Noodle Hub.") }
         let video = switch request {
-        case .openSurface, .openComputerSurface: true
+        case .openSurface, .openOwn: true
         default: false
         }
         let channel = try await LinkClient.channel(try LinkProtocol.encode(request), identity: try identity(),
@@ -578,37 +578,59 @@ import Observation
     private static let leavingName = "leaving.json"
 }
 
-/// A noodlet a bot shared, opened to run on this device. The Hub forgets what it opened when it
+/// What a device opens on its Hub, from a card or as the person's own.
+extension HubPairing {
+    /// Opens it live. Video comes down the channel as `LinkSurface` messages; send the viewer's controls up it with
+    /// `LinkSurface.control`.
+    public func open(_ source: LinkSource) async throws -> LinkChannel { try await channel(source.surface) }
+
+    /// Opens a noodlet to run on this device.
+    public func openNoodlet(_ source: LinkSource) async throws -> LinkNoodletSession {
+        try await LinkNoodletSession.open(source) { try await self.request($0) }
+    }
+
+    /// The sign-in fields of the page a browser shows, while this device watches it live.
+    public func signInForm(_ source: LinkSource) async throws -> LinkSignInForm {
+        guard let ask = source.signInForm, case .signInForm(let form) = try await request(ask) else {
+            throw LinkError("The Hub did not answer. Try again.")
+        }
+        return form
+    }
+
+    /// Fills the form `signInForm` found with what the person entered, once.
+    public func fillSignIn(_ entry: LinkSignInEntry, form: LinkSignInForm, for source: LinkSource) async throws {
+        _ = try await request(.fillSignIn(entry.fill(form, for: source)))
+    }
+}
+
+/// A noodlet a bot shared or one of the person's own, opened to run on this device. The Hub forgets what it opened when it
 /// restarts, so this opens it again when the Hub says so, and the person never sees it.
 public actor LinkNoodletSession {
     public typealias Request = @Sendable (LinkRequest) async throws -> LinkResponse
-    private let conversationID: UUID
-    private let attachmentID: UUID
+    private let source: LinkSource
     private let request: Request
     public private(set) var noodlet: LinkNoodlet
 
-    private init(conversationID: UUID, attachmentID: UUID, request: @escaping Request, noodlet: LinkNoodlet) {
-        self.conversationID = conversationID
-        self.attachmentID = attachmentID
+    private init(source: LinkSource, request: @escaping Request, noodlet: LinkNoodlet) {
+        self.source = source
         self.request = request
         self.noodlet = noodlet
     }
 
-    public static func open(conversationID: UUID, attachmentID: UUID, request: @escaping Request) async throws -> LinkNoodletSession {
-        LinkNoodletSession(conversationID: conversationID, attachmentID: attachmentID, request: request,
-                           noodlet: try await ready(conversationID, attachmentID, request))
+    public static func open(_ source: LinkSource, request: @escaping Request) async throws -> LinkNoodletSession {
+        LinkNoodletSession(source: source, request: request, noodlet: try await ready(source, request))
     }
 
-    private static func ready(_ conversationID: UUID, _ attachmentID: UUID, _ request: Request) async throws -> LinkNoodlet {
-        guard case .noodlet(let noodlet) = try await request(.noodlet(conversationID: conversationID, attachmentID: attachmentID))
-        else { throw LinkError("The Hub sent an unexpected answer.") }
+    private static func ready(_ source: LinkSource, _ request: Request) async throws -> LinkNoodlet {
+        guard let ask = source.noodlet else { throw LinkError("That is not a noodlet.") }
+        guard case .noodlet(let noodlet) = try await request(ask) else { throw LinkError("The Hub sent an unexpected answer.") }
         return noodlet
     }
 
     /// Opens the noodlet again if `error` says the Hub forgot it: whether it did.
     public func renew(after error: Error) async throws -> Bool {
         guard (error as? LinkError)?.message == LinkProtocol.noodletForgotten else { return false }
-        noodlet = try await Self.ready(conversationID, attachmentID, request)
+        noodlet = try await Self.ready(source, request)
         return true
     }
 

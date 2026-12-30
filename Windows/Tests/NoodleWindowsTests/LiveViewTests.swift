@@ -126,7 +126,7 @@ struct LiveSessionTests {
         func action(_ desktop: Bool?, files: Bool = true, live: Bool = true, terminal: Bool = false) -> String? {
             let computer = LinkComputer(id: UUID(), name: "Box", kind: "linux", state: "Running", symbol: "pc", hasDesktop: desktop)
             let status = LinkStatus(hubName: "Hub", userName: "Ada", planName: "", harnesses: [], endpoints: [],
-                                    browsesComputerFiles: files, opensComputerTerminals: terminal, opensComputerSurfaces: live)
+                                    browsesComputerFiles: files, opensComputerTerminals: terminal, hasLibrary: live)
             return ComputerWindow.action(for: computer, status: status)
         }
         #expect(action(true) == "Open")

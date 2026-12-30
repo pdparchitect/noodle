@@ -119,7 +119,7 @@ import NoodleCore
 
     /// A live view of a tab of one of the user's browsers: video down the socket, what the person
     /// does up it. While it is open, the browser's bots wait.
-    public func openSurface(browser: UUID, tab: UUID, for user: HubUser) async throws -> SurfaceSocket {
+    public func openSurface(browser: UUID, tab: UUID?, for user: HubUser) async throws -> SurfaceSocket {
         try owned(browser, by: user)
         do { return try await surface(BrowserRequest(.surfaceStream, browserID: browser, tabID: tab)) }
         catch {
@@ -338,7 +338,7 @@ extension HubBrowsers: HubBrowsing {
         await idle().filter { access.offers(.browsers, toBot: $0.agentID) }.map { HubIdleNotice(agentID: $0.agentID, note: $0.note) }
     }
 
-    public func liveView(browser: UUID, tab: UUID, for user: HubUser) async throws -> any HubLiveView {
+    public func liveView(browser: UUID, tab: UUID?, for user: HubUser) async throws -> any HubLiveView {
         SurfaceLiveView(socket: try await openSurface(browser: browser, tab: tab, for: user))
     }
 }

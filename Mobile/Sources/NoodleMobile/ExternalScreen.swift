@@ -158,17 +158,17 @@ struct ConnectedControllersView: View {
     }
 }
 
-/// The conversation's noodlets, which the controller's View button shows over a game on the TV
+/// The noodlets beside the one playing, which the controller's View button shows over a game on the TV
 /// to switch to another or close the game, without touching the phone.
 struct NoodletMenu {
-    enum Item: Equatable { case noodlet(LinkAttachment), closeGame }
-    enum Action: Equatable { case move(Int), resume, open(LinkAttachment), closeGame }
+    enum Item: Equatable { case noodlet(LiveItem), closeGame }
+    enum Action: Equatable { case move(Int), resume, open(LiveItem), closeGame }
 
-    var choices: [LinkAttachment] = []
-    var current: UUID?
+    var choices: [LiveItem] = []
+    var current: LinkSource?
     /// Opened from Play, whose stack of cards it shows.
     var fromPlay = false
-    var open: (LinkAttachment) -> Void = { _ in }
+    var open: (LiveItem) -> Void = { _ in }
 
     var items: [Item] { choices.map(Item.noodlet) + [.closeGame] }
 
@@ -183,7 +183,7 @@ struct NoodletMenu {
         case .back: return .resume
         case .choose:
             switch items[index] {
-            case .noodlet(let attachment): return attachment.id == current ? .resume : .open(attachment)
+            case .noodlet(let item): return item.id == current ? .resume : .open(item)
             case .closeGame: return .closeGame
             }
         }
@@ -226,11 +226,11 @@ struct NoodletMenuView: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 16).fill(.white.opacity(0.12))
                 switch item {
-                case .noodlet(let attachment):
-                    if let data = attachment.card?.image, let image = DecodedImages.picture(data) {
+                case .noodlet(let item):
+                    if let data = item.image, let image = DecodedImages.picture(data) {
                         Image(uiImage: image).resizable().scaledToFill()
                     } else {
-                        Image(systemName: attachment.liveSymbol).font(.system(size: 48))
+                        Image(systemName: item.symbol).font(.system(size: 48))
                     }
                 case .closeGame:
                     Image(systemName: "xmark").font(.system(size: 48))
@@ -249,7 +249,7 @@ struct NoodletMenuView: View {
 
     private func title(_ item: NoodletMenu.Item) -> String {
         switch item {
-        case .noodlet(let attachment): attachment.liveTitle
+        case .noodlet(let item): item.title
         case .closeGame: "Close Game"
         }
     }
@@ -279,7 +279,7 @@ struct NoodletMenuView: View {
         switch menu.respond(to: input, at: selected) {
         case .move(let index): self.selected = index
         case .resume: dismiss(hardware)
-        case .open(let attachment): dismiss(hardware); menu.open(attachment)
+        case .open(let item): dismiss(hardware); menu.open(item)
         case .closeGame: dismiss(hardware); close()
         }
     }

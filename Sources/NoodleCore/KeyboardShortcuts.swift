@@ -259,39 +259,45 @@ public enum ShortcutError: LocalizedError {
     }
 }
 
-/// Tells a quick double tap of one modifier on its own from the same modifier used in a shortcut or a ⌘-click. Fed every
-/// change of the held modifiers with when a key or mouse button was last pressed, it answers the modifier on the second
-/// tap. Times, not a count read on hearing of a change, as an app that was busy hears of a whole shortcut at once.
+/// Tells a quick double tap of one modifier on its own from the same modifier used in a shortcut or a ⌘-click. Told of
+/// every change of the held modifiers and every key or mouse button pressed, in order, it answers the modifier on the
+/// second tap.
 public struct ModifierDoubleTap: Sendable {
     /// Longest press that still counts as a tap, and longest time between the two releases.
     public static let tapLimit: TimeInterval = 0.35
     public static let pairLimit: TimeInterval = 0.5
-    private var pressed: (modifier: KeyBinding.Modifiers, at: TimeInterval)?
-    private var lastTap: (modifier: KeyBinding.Modifiers, pressedAt: TimeInterval, at: TimeInterval)?
-    /// After a combination of modifiers, nothing counts until all are let go.
+    private var pressed: (modifier: KeyBinding.Modifiers, at: TimeInterval, inputCount: Int)?
+    private var lastTap: (modifier: KeyBinding.Modifiers, at: TimeInterval, inputCount: Int)?
+    /// After a modifier used with anything else, nothing counts until all are let go.
     private var waitsForRelease = false
 
     public init() {}
 
-    /// `lastInput` is when a key or mouse button was last pressed, as known now, on the same clock as `time`, when the
-    /// modifiers changed. One pressed since the first tap began, even after this change, makes it no double tap.
-    public mutating func update(held: KeyBinding.Modifiers, lastInput: TimeInterval, at time: TimeInterval) -> KeyBinding.Modifiers? {
+    /// A key or mouse button was pressed: whatever modifier is held is no tap, and neither was one before it.
+    public mutating func input() {
+        if pressed != nil { waitsForRelease = true }
+        pressed = nil; lastTap = nil
+    }
+
+    /// `inputCount` is how many keys and mouse buttons have been pressed so far, for those `input` is never told of, such
+    /// as a shortcut the system took. Any change from the first press to the last release makes it no double tap.
+    public mutating func update(held: KeyBinding.Modifiers, inputCount: Int = 0, at time: TimeInterval) -> KeyBinding.Modifiers? {
         if held.isEmpty {
             defer { pressed = nil; waitsForRelease = false }
-            guard !waitsForRelease, let press = pressed, time - press.at <= Self.tapLimit, lastInput < press.at else {
+            guard !waitsForRelease, let press = pressed, time - press.at <= Self.tapLimit, inputCount == press.inputCount else {
                 lastTap = nil
                 return nil
             }
             if let last = lastTap, last.modifier == press.modifier, time - last.at <= Self.pairLimit,
-               lastInput < last.pressedAt {
+               inputCount == last.inputCount {
                 lastTap = nil
                 return press.modifier
             }
-            lastTap = (press.modifier, press.at, time)
+            lastTap = (press.modifier, time, inputCount)
             return nil
         }
         if KeyBinding.doubleTap(held).isValid, pressed == nil, !waitsForRelease {
-            pressed = (held, time)
+            pressed = (held, time, inputCount)
         } else if pressed?.modifier != held {
             pressed = nil; lastTap = nil; waitsForRelease = true
         }

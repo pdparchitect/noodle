@@ -482,7 +482,7 @@ private struct LibraryView: View {
         if !categories.isEmpty {
           Section("Categories", isExpanded: $categoriesExpanded) {
             ForEach(categories, id: \.self) { category in
-              Label(category.capitalized, systemImage: AppletLibrary.symbol(forCategory: category))
+              Label(category.capitalized, systemImage: NoodletManifest.symbol(forCategory: category))
                 .tag(LibraryFilter.category(category))
             }
           }

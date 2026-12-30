@@ -11,8 +11,8 @@ import NoodleRuntimeSettings
 /// Signing in to the page of a Hub bot's browser watched live in a panel, as on the iPhone: the header's
 /// Sign In… button asks the Hub once for the page's fields, and the live view shows them in a sheet.
 @MainActor @Observable final class HubBrowserSignIn {
-    let target: HubSurfaceTarget
-    private let mirror: HubMirror?
+    private let source: LinkSource
+    private let pairing: HubPairing
     /// Whether the picture shows, so there is a page to sign in to.
     var showing = false
     /// The sign-in fields of the page shown, while the sheet for them is open.
@@ -20,28 +20,26 @@ import NoodleRuntimeSettings
     var problem: String?
     private(set) var finding = false
 
-    init(target: HubSurfaceTarget, mirror: HubMirror?) {
-        self.target = target
-        self.mirror = mirror
+    init(source: LinkSource, pairing: HubPairing) {
+        self.source = source
+        self.pairing = pairing
     }
 
     /// Only a Hub whose status says it signs in to browsers offers it; older Hubs never show the button.
-    var available: Bool { showing && mirror?.signsInToBrowsers == true }
+    var available: Bool { showing && pairing.status?.signsInToBrowsers == true }
 
     /// Asks the Hub, once, for the sign-in fields of the page shown.
     func find() {
-        guard let mirror else { return }
         finding = true
         Task {
             defer { finding = false }
-            do { form = try await mirror.signInForm(attachment: target.attachmentID, in: target.conversationID) }
+            do { form = try await pairing.signInForm(source) }
             catch { problem = error.localizedDescription }
         }
     }
 
     func fill(_ entry: LinkSignInEntry, form: LinkSignInForm) async throws {
-        guard let mirror else { throw LinkError("Join that Noodle Hub again to open this.") }
-        try await mirror.fillSignIn(entry, form: form, attachment: target.attachmentID, in: target.conversationID)
+        try await pairing.fillSignIn(entry, form: form, for: source)
     }
 }
 

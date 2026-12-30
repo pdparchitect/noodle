@@ -181,7 +181,7 @@ struct LocalRuntimeTests {
         let section = try #require(source.sections.first)
         #expect(section.title == "Approvals")
         #expect(section.rows.map(\.id) == [first, second].map { HubSource.approvalID($0.id) })
-        #expect(section.rows.first?.work == CustomSpace.Member(hub: nil, conversation: ben.conversation.id))
+        #expect(section.rows.first?.work == CustomSpace.Member(hub: nil, id: ben.conversation.id))
         #expect(section.rows.first?.title == "suspend m.okafor@kestrel.example")
         #expect(section.rows.first?.detail == "Ben · Workspace")
         #expect(section.rows.first?.tip == "Signed in from a known-bad IP")

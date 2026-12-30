@@ -34,10 +34,12 @@ public struct LinkUsageSummary: Codable, Equatable, Sendable {
         public var tokens: Tokens
         /// In US dollars, where the harness says.
         public var cost: Double?
+        /// Tasks completed.
+        public var tasks: Int?
         /// Of all the tokens in the period, from 0 to 1.
         public var share: Double?
-        public init(name: String, tokens: Tokens, cost: Double?, share: Double?) {
-            self.name = name; self.tokens = tokens; self.cost = cost; self.share = share
+        public init(name: String, tokens: Tokens, cost: Double?, tasks: Int? = nil, share: Double?) {
+            self.name = name; self.tokens = tokens; self.cost = cost; self.tasks = tasks; self.share = share
         }
     }
 
@@ -61,11 +63,13 @@ public struct LinkUsageSummary: Codable, Equatable, Sendable {
     public var by: LinkUsageQuery.Grouping
     public var tokens: Tokens
     public var cost: Double?
+    public var tasks: Int?
     public var rows: [Row]
     public var limits: [Limit]
 
-    public init(from: Date, to: Date, by: LinkUsageQuery.Grouping, tokens: Tokens, cost: Double?, rows: [Row], limits: [Limit]) {
-        self.from = from; self.to = to; self.by = by; self.tokens = tokens; self.cost = cost; self.rows = rows; self.limits = limits
+    public init(from: Date, to: Date, by: LinkUsageQuery.Grouping, tokens: Tokens, cost: Double?, tasks: Int? = nil,
+                rows: [Row], limits: [Limit]) {
+        self.from = from; self.to = to; self.by = by; self.tokens = tokens; self.cost = cost; self.tasks = tasks; self.rows = rows; self.limits = limits
     }
 }
 
@@ -77,6 +81,11 @@ extension LinkUsageSummary {
         case 10_000...: "\(count / 1000)k"
         default: "\(count)"
         }
+    }
+
+    /// Completed tasks in words, or nil without any.
+    public static func shown(tasks count: Int?) -> String? {
+        count.flatMap { $0 > 0 ? "\($0) \($0 == 1 ? "task" : "tasks") done" : nil }
     }
 
     /// A cost in dollars, to the cent.

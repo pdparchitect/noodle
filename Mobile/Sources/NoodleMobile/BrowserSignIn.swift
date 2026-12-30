@@ -7,19 +7,6 @@ import SwiftUI
 extension HubChats {
     /// Whether the Hub finds and fills the sign-in fields of a browser watched live.
     var signsInToBrowsers: Bool { pairing.status?.signsInToBrowsers == true }
-
-    /// The sign-in fields of the page a browser card shows, while this phone watches it live.
-    func signInForm(_ attachment: LinkAttachment, in conversation: some HubConversation) async throws -> LinkSignInForm {
-        guard case .signInForm(let form) = try await pairing.request(.signInForm(conversationID: conversation.conversationID,
-                                                                                  attachmentID: attachment.id)) else {
-            throw LinkError("The Hub did not answer. Try again.")
-        }
-        return form
-    }
-
-    func fillSignIn(_ fill: LinkSignInFill) async throws {
-        _ = try await pairing.request(.fillSignIn(fill))
-    }
 }
 
 /// Native fields for a page's sign-in form, so the Passwords key and one-time codes from Messages appear

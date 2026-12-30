@@ -85,7 +85,8 @@ the day-to-day work.
 <summary><b>Missions, groups and agents</b></summary>
 
 The sidebar lists your Missions, most severe first, then your groups and your agents.
-Tasks waiting on you appear by default. In **View → Sidebar**, you can hide tasks, show
+Pin what you use most, computers included, from its menu, and drag
+your pins into the order you want. Tasks waiting on you appear by default. In **View → Sidebar**, you can hide tasks, show
 all open tasks, or include closed Missions. Choose **Show Tools** to see your connections
 with the same rounded icons as on their tool pages.
 

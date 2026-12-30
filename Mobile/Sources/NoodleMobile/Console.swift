@@ -7,38 +7,15 @@ import NoodleBrand
 import NoodletRuntime
 import SwiftUI
 
-/// A noodlet in the console's library: its newest share in any of the person's conversations.
+/// One of the person's noodlets on the console's shelves.
 struct ConsoleTitle: Identifiable {
     let hub: HubChats
-    let thread: HubThread
-    let attachment: LinkAttachment
-    let sharedAt: Date
+    let item: LiveItem
+    /// The bots that made it.
+    let detail: String
     let isGame: Bool
 
-    var id: UUID { attachment.id }
-
-    /// The noodlet itself, whichever conversation shared it.
-    @MainActor var key: String? { Console.noodlet(of: attachment).map { "\(hub.pairing.directory.path):\($0)" } }
-}
-
-/// A noodlet's share, kept once the console found it earlier in a conversation than this phone keeps.
-struct ConsoleShare: Codable {
-    var attachment: LinkAttachment
-    var sharedAt: Date
-}
-
-/// What the console found in each of a Hub's conversations before the messages this phone keeps,
-/// so a long history is looked through once.
-struct ConsoleHistory: Codable {
-    struct Scanned: Codable {
-        /// Where the part looked through starts; nothing before it is left once it reaches 0.
-        var from: Int
-        var shares: [ConsoleShare]
-    }
-
-    var conversations: [UUID: Scanned] = [:]
-
-    @MainActor static func url(for hub: HubChats) -> URL { hub.pairing.directory.appendingPathComponent("console.json") }
+    var id: LinkSource { item.id }
 }
 
 struct ConsoleShelf: Identifiable {
@@ -113,8 +90,8 @@ enum ConsolePad {
     }
 }
 
-/// The phone as a games console: every noodlet the person's bots shared on their Hubs, games first,
-/// played on the phone or, with a TV connected, on the TV with the phone as the controller.
+/// The phone as a games console: every noodlet the person has on their Hubs, games first, played on the
+/// phone or, with a TV connected, on the TV with the phone as the controller.
 @MainActor @Observable final class Console {
     private(set) var hubs: [HubChats] = []
     var selection = ConsoleSelection()
@@ -122,24 +99,25 @@ enum ConsolePad {
     private(set) var playing: ConsoleTitle?
     /// Whether the start-up has finished and the shelves show.
     var booted = false
-    private(set) var isScanning = false
-    /// Cards with their pictures and names, as fetched.
-    private var cards: [UUID: LinkAttachment] = [:]
-    private var histories: [URL: ConsoleHistory] = [:]
-    /// Whether each noodlet is a game, read from its files once per visit to the shelves.
-    @ObservationIgnored private var games: [String: Bool] = [:]
+    private(set) var isLoading = false
+    private var pictures: [LinkSource: Data] = [:]
     /// A controller in hand steers the shelves.
     @ObservationIgnored let hardware = HardwareGamepad()
 
-    func show(_ hubs: [HubChats]) {
+    /// Shows what this phone knows of each Hub's noodlets, then asks for them again and for their pictures.
+    func show(_ hubs: [HubChats]) async {
         self.hubs = hubs
-        for hub in hubs where histories[ConsoleHistory.url(for: hub)] == nil {
-            let url = ConsoleHistory.url(for: hub)
-            histories[url] = (try? JSONDecoder().decode(ConsoleHistory.self, from: Data(contentsOf: url))) ?? ConsoleHistory()
-        }
+        isLoading = true
+        for hub in hubs { try? await hub.library.refresh() }
+        isLoading = false
+        for title in titles { await fetchPicture(title) }
     }
 
-    var shelves: [ConsoleShelf] { Self.shelves(Self.titles(shares)) }
+    var shelves: [ConsoleShelf] {
+        Self.shelves(HubChats.library(of: hubs).filter { $0.listing.kind == .noodlet }.map {
+            ConsoleTitle(hub: $0.chats, item: $0.live, detail: $0.chats.names(of: $0.listing.bots), isGame: $0.listing.isGame)
+        })
+    }
 
     var titles: [ConsoleTitle] { shelves.flatMap(\.titles) }
 
@@ -149,111 +127,21 @@ enum ConsolePad {
         return shelves.indices.contains(at.shelf) ? shelves[at.shelf].titles[at.item] : nil
     }
 
-    /// Every share of a noodlet in the conversations listed, from the history looked through and the messages this phone keeps.
-    private var shares: [ConsoleTitle] {
-        hubs.filter(\.offersNoodlets).flatMap { hub in
-            let history = histories[ConsoleHistory.url(for: hub)]
-            return hub.listedThreads.flatMap { thread in
-                ((history?.conversations[thread.conversationID]?.shares ?? []) + Self.shares(in: hub.messages(of: thread))).map {
-                    ConsoleTitle(hub: hub, thread: thread, attachment: $0.attachment, sharedAt: $0.sharedAt,
-                                 isGame: isGame($0.attachment, card: cards[$0.attachment.id]?.card, in: hub))
-                }
-            }
-        }
-    }
-
-    static func shares(in messages: [LinkMessage]) -> [ConsoleShare] {
-        messages.flatMap { message -> [ConsoleShare] in
-            guard case .bot = message.author else { return [] }
-            return message.attachments.filter { $0.liveKind == .noodlet }.map { ConsoleShare(attachment: $0, sharedAt: message.createdAt) }
-        }
-    }
-
-    /// One title per noodlet, by its newest share, newest first.
-    static func titles(_ shares: [ConsoleTitle]) -> [ConsoleTitle] {
-        var seen = Set<String>()
-        return shares.sorted { $0.sharedAt > $1.sharedAt }.filter { $0.key.map { seen.insert($0).inserted } ?? false }
-    }
-
     static func shelves(_ titles: [ConsoleTitle]) -> [ConsoleShelf] {
         [ConsoleShelf(kind: .games, titles: titles.filter(\.isGame)), ConsoleShelf(kind: .noodlets, titles: titles.filter { !$0.isGame })]
             .filter { !$0.titles.isEmpty }
     }
 
-    /// The noodlet a link points at, by the ID its files are kept under.
-    nonisolated static func noodlet(of attachment: LinkAttachment) -> String? { attachment.url.flatMap { $0.host?.lowercased() } }
-
-    /// Whether a noodlet is a game: as its card from the Hub says, or else as its files on this phone do.
-    static func isGame(_ attachment: LinkAttachment, card: LinkCardInfo?, cache: URL) -> Bool {
-        card?.isGame ?? isGame(attachment, cache: cache)
+    /// The card a title shows: with its picture once fetched.
+    func shown(_ title: ConsoleTitle) -> LiveItem {
+        var item = title.item
+        item.image = pictures[title.id]
+        return item
     }
 
-    /// Whether a noodlet is a game by its files: known once it has been opened on this phone.
-    static func isGame(_ attachment: LinkAttachment, cache: URL) -> Bool {
-        guard let id = noodlet(of: attachment) else { return false }
-        let folder = cache.appendingPathComponent(id)
-        for revision in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where !revision.hasPrefix(".") {
-            guard let data = try? Data(contentsOf: folder.appendingPathComponent(revision).appendingPathComponent("noodlet.json")),
-                  let manifest = try? JSONDecoder().decode(NoodletManifest.self, from: data) else { continue }
-            return manifest.controls != nil || manifest.category == "games"
-        }
-        return false
-    }
-
-    private func isGame(_ attachment: LinkAttachment, card: LinkCardInfo?, in hub: HubChats) -> Bool {
-        if let known = card?.isGame { return known }
-        let key = "\(hub.pairing.directory.path):\(Self.noodlet(of: attachment) ?? "")"
-        if let known = games[key] { return known }
-        let known = Self.isGame(attachment, cache: hub.noodletCache)
-        games[key] = known
-        return known
-    }
-
-    /// The card a title shows: with its picture and name once fetched.
-    func shown(_ title: ConsoleTitle) -> LinkAttachment { cards[title.id] ?? title.attachment }
-
-    func fetchCard(_ title: ConsoleTitle) async {
-        guard cards[title.id] == nil else { return }
-        let card = await title.hub.sharedAttachment(title.attachment, in: title.thread)
-        // The card may move its noodlet to the other shelf; the one chosen stays chosen.
-        let chosen = selected
-        cards[title.id] = card
-        if let chosen { select(chosen) }
-    }
-
-    /// Every card, so each noodlet is on its shelf before the stack reaches it.
-    func fetchCards() async {
-        for title in titles { await fetchCard(title) }
-    }
-
-    /// Looks through each conversation's messages before those this phone keeps, newest first, once.
-    func scan() async {
-        guard !isScanning else { return }
-        isScanning = true
-        defer { isScanning = false }
-        for hub in hubs {
-            let url = ConsoleHistory.url(for: hub)
-            for thread in hub.listedThreads {
-                var scanned = histories[url]?.conversations[thread.conversationID]
-                guard var from = scanned?.from ?? hub.loadedStart(of: thread), scanned == nil || from > 0 else { continue }
-                var shares = scanned?.shares ?? []
-                do {
-                    repeat {
-                        if from > 0 {
-                            let page = try await hub.messages(of: thread, before: from)
-                            shares = Self.shares(in: page.messages) + shares
-                            from = page.messages.isEmpty ? 0 : page.start ?? 0
-                        }
-                        scanned = ConsoleHistory.Scanned(from: from, shares: shares)
-                        histories[url, default: ConsoleHistory()].conversations[thread.conversationID] = scanned
-                        try? JSONEncoder().encode(histories[url]).write(to: url, options: .atomic)
-                    } while from > 0
-                } catch {
-                    // The Hub is out of reach: the rest waits for the next visit.
-                    break
-                }
-            }
-        }
+    func fetchPicture(_ title: ConsoleTitle) async {
+        guard pictures[title.id] == nil else { return }
+        pictures[title.id] = await title.hub.fetched(title.item).image
     }
 
     func move(_ input: HardwareGamepad.MenuInput) {
@@ -287,15 +175,11 @@ enum ConsolePad {
         playing = title
     }
 
-    /// Back to the shelves, where a noodlet just opened may now be known as a game.
-    func leave() {
-        playing = nil
-        games = [:]
-    }
+    func leave() { playing = nil }
 
     /// Switches to another noodlet from the menu over the one playing.
-    func open(_ attachment: LinkAttachment) {
-        if let title = titles.first(where: { $0.id == attachment.id }) { play(title) }
+    func open(_ item: LiveItem) {
+        if let title = titles.first(where: { $0.id == item.id }) { play(title) }
     }
 
     /// The controller in hand steers the shelves, taking it back from a noodlet that has closed.
@@ -321,7 +205,7 @@ struct ConsoleView: View {
     var body: some View {
         Group {
             if let playing = console.playing {
-                NoodletScreen(chats: playing.hub, thread: playing.thread, attachment: console.shown(playing))
+                NoodletScreen(chats: playing.hub, item: console.shown(playing))
                     .id(playing.id)
                     .environment(\.noodletMenu, NoodletMenu(choices: console.titles.map(console.shown), current: playing.id, fromPlay: true) { next in
                         console.open(next)
@@ -344,11 +228,7 @@ struct ConsoleView: View {
             KeepAwake.resting = false
             KeepAwake.set(false)
         }
-        .task {
-            console.show(hubs)
-            await console.scan()
-            await console.fetchCards()
-        }
+        .task { await console.show(hubs) }
     }
 
     /// On the phone, or on the TV while the phone becomes its controller.
@@ -421,15 +301,15 @@ private struct ConsoleHome: View {
             let shelves = console.shelves
             let at = console.selection.clamped(shelves.map(\.titles.count))
             ZStack(alignment: .top) {
-                ConsoleBackdrop(image: console.selected.flatMap { console.shown($0).card?.image })
+                ConsoleBackdrop(image: console.selected.flatMap { console.shown($0).image })
                 VStack(spacing: 0) {
                     ConsoleTopBar(onTV: onTV, shelves: shelves.map(\.name), shelf: at.shelf, exit: exit) { console.show(shelf: $0) }
                     Spacer(minLength: 0)
                     if shelves.indices.contains(at.shelf) {
                         let titles = shelves[at.shelf].titles
                         ConsoleCarousel(count: titles.count, selected: at.item, cardWidth: cardWidth, interactive: !onTV) { item, chosen in
-                            ConsoleCard(attachment: console.shown(titles[item]), isGame: titles[item].isGame, chosen: chosen, width: cardWidth)
-                                .task { await console.fetchCard(titles[item]) }
+                            ConsoleCard(item: console.shown(titles[item]), isGame: titles[item].isGame, chosen: chosen, width: cardWidth)
+                                .task { await console.fetchPicture(titles[item]) }
                         } select: { item in
                             console.select(titles[item])
                         } activate: { item in
@@ -439,7 +319,7 @@ private struct ConsoleHome: View {
                         .transition(.opacity)
                     }
                     if let selected = console.selected {
-                        ConsoleCaption(title: console.shown(selected).liveTitle, detail: subtitle(selected), cardWidth: cardWidth, onTV: onTV)
+                        ConsoleCaption(title: selected.item.title, detail: subtitle(selected), cardWidth: cardWidth, onTV: onTV)
                     }
                     Spacer(minLength: 0)
                 }
@@ -448,7 +328,7 @@ private struct ConsoleHome: View {
                 .animation(.easeOut(duration: 0.25), value: at.shelf)
                 if shelves.isEmpty {
                     Group {
-                        if console.isScanning || console.hubs.contains(where: { !$0.isLoaded }) {
+                        if console.isLoading || console.hubs.contains(where: { !$0.isLoaded }) {
                             ProgressView().tint(.white)
                         } else {
                             ContentUnavailableView("No Noodlets", systemImage: "gamecontroller")
@@ -467,7 +347,7 @@ private struct ConsoleHome: View {
     }
 
     private func subtitle(_ title: ConsoleTitle) -> String {
-        console.hubs.count > 1 ? "\(title.thread.name) · \(title.hub.pairing.hubName)" : title.thread.name
+        ([title.detail] + (console.hubs.count > 1 ? [title.hub.pairing.hubName] : [])).filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
@@ -582,8 +462,8 @@ struct ConsoleMenuView: View {
                     Spacer(minLength: 0)
                     ConsoleCarousel(count: items.count, selected: selected, cardWidth: cardWidth, interactive: false) { index, chosen in
                         switch items[index] {
-                        case .noodlet(let attachment):
-                            ConsoleCard(attachment: attachment, isGame: false, chosen: chosen, width: cardWidth)
+                        case .noodlet(let item):
+                            ConsoleCard(item: item, isGame: false, chosen: chosen, width: cardWidth)
                         case .closeGame:
                             ConsoleSymbolCard(symbol: "house.fill", chosen: chosen, width: cardWidth)
                         }
@@ -602,7 +482,7 @@ struct ConsoleMenuView: View {
 
     private func title(_ item: NoodletMenu.Item) -> String {
         switch item {
-        case .noodlet(let attachment): attachment.liveTitle
+        case .noodlet(let item): item.title
         case .closeGame: "Home"
         }
     }
@@ -631,7 +511,7 @@ private struct ConsoleBackdrop: View {
 }
 
 private struct ConsoleCard: View {
-    let attachment: LinkAttachment
+    let item: LiveItem
     let isGame: Bool
     let chosen: Bool
     let width: CGFloat
@@ -640,12 +520,12 @@ private struct ConsoleCard: View {
         let shape = RoundedRectangle(cornerRadius: width * 0.07, style: .continuous)
         ZStack {
             shape.fill(Color(white: 0.16))
-            if let data = attachment.card?.image, let image = DecodedImages.picture(data) {
+            if let data = item.image, let image = DecodedImages.picture(data) {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
                 VStack(spacing: 8) {
-                    Image(systemName: isGame ? "gamecontroller.fill" : attachment.liveSymbol).font(.system(size: width * 0.16))
-                    Text(attachment.liveTitle).font(.system(size: width * 0.07, weight: .semibold)).lineLimit(1).padding(.horizontal, 8)
+                    Image(systemName: isGame ? "gamecontroller.fill" : item.symbol).font(.system(size: width * 0.16))
+                    Text(item.title).font(.system(size: width * 0.07, weight: .semibold)).lineLimit(1).padding(.horizontal, 8)
                 }
                 .foregroundStyle(.white.opacity(0.8))
             }
@@ -656,7 +536,7 @@ private struct ConsoleCard: View {
         .shadow(color: .white.opacity(chosen ? 0.35 : 0), radius: width * 0.08)
         .animation(.easeOut(duration: 0.2), value: chosen)
         .accessibilityElement()
-        .accessibilityLabel(attachment.liveTitle)
+        .accessibilityLabel(item.title)
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }
@@ -732,7 +612,7 @@ private struct ConsoleController: View {
             VStack(spacing: 10) {
                 Image(systemName: "tv").font(.system(size: 34))
                 if let selected = console.selected {
-                    Text(console.shown(selected).liveTitle).font(.title3.weight(.semibold)).lineLimit(1)
+                    Text(selected.item.title).font(.title3.weight(.semibold)).lineLimit(1)
                 }
             }
             .foregroundStyle(.white.opacity(0.8))

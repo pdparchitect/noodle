@@ -16,9 +16,9 @@ final class LinkSignInTests: XCTestCase {
         let expected: [(String, LinkRequest)] = [
             (#"{"signInForm":{"conversationID":"\#(a)","attachmentID":"\#(b)"}}"#, .signInForm(conversationID: a, attachmentID: b)),
             (#"{"fillSignIn":{"_0":{"conversationID":"\#(a)","attachmentID":"\#(b)","token":"\#(c)","password":"pw"}}}"#,
-             .fillSignIn(LinkSignInFill(conversationID: a, attachmentID: b, token: c, password: "pw"))),
+             .fillSignIn(LinkSignInFill(source: .card(conversationID: a, attachmentID: b), token: c, password: "pw"))),
             (#"{"fillSignIn":{"_0":{"conversationID":"\#(a)","attachmentID":"\#(b)","token":"\#(c)","oneTimeCode":"123456","submit":true}}}"#,
-             .fillSignIn(LinkSignInFill(conversationID: a, attachmentID: b, token: c, oneTimeCode: "123456", submit: true))),
+             .fillSignIn(LinkSignInFill(source: .card(conversationID: a, attachmentID: b), token: c, oneTimeCode: "123456", submit: true))),
         ]
         for (json, request) in expected {
             XCTAssertEqual(try LinkProtocol.decoder.decode(LinkRequest.self, from: Data(json.utf8)), request, json)
@@ -46,7 +46,7 @@ final class LinkSignInTests: XCTestCase {
     }
 
     func testWhatAPersonTypedNeverShowsInADescription() {
-        let fill = LinkSignInFill(conversationID: a, attachmentID: b, token: c, username: "ada@example.com", password: "correct horse",
+        let fill = LinkSignInFill(source: .card(conversationID: a, attachmentID: b), token: c, username: "ada@example.com", password: "correct horse",
                                   newPassword: "battery staple", oneTimeCode: "482913")
         let request = LinkRequest.fillSignIn(fill)
         var dumped = ""
@@ -72,8 +72,8 @@ final class LinkSignInEntryTests: XCTestCase {
         entry.username = "ada@example.com"
         entry.password = "correct horse"
         entry.oneTimeCode = "482913"
-        XCTAssertEqual(entry.fill(form(.email, .password), conversationID: conversation, attachmentID: attachment),
-                       LinkSignInFill(conversationID: conversation, attachmentID: attachment, token: token,
+        XCTAssertEqual(entry.fill(form(.email, .password), for: .card(conversationID: conversation, attachmentID: attachment)),
+                       LinkSignInFill(source: .card(conversationID: conversation, attachmentID: attachment), token: token,
                                       username: "ada@example.com", password: "correct horse"),
                        "a code went to a page without a code field")
     }
@@ -81,16 +81,16 @@ final class LinkSignInEntryTests: XCTestCase {
     func testACodeIsSentWithoutSpacesAndNothingEmptyIsSent() {
         var entry = LinkSignInEntry()
         entry.oneTimeCode = " 482913 "
-        XCTAssertEqual(entry.fill(form(.username, .oneTimeCode), conversationID: conversation, attachmentID: attachment),
-                       LinkSignInFill(conversationID: conversation, attachmentID: attachment, token: token, oneTimeCode: "482913"))
+        XCTAssertEqual(entry.fill(form(.username, .oneTimeCode), for: .card(conversationID: conversation, attachmentID: attachment)),
+                       LinkSignInFill(source: .card(conversationID: conversation, attachmentID: attachment), token: token, oneTimeCode: "482913"))
     }
 
     func testTheFormIsSubmittedOnlyWhenAsked() {
         var entry = LinkSignInEntry()
         entry.password = "correct horse"
-        XCTAssertFalse(entry.fill(form(.password), conversationID: conversation, attachmentID: attachment).submit)
+        XCTAssertFalse(entry.fill(form(.password), for: .card(conversationID: conversation, attachmentID: attachment)).submit)
         entry.submit = true
-        XCTAssertTrue(entry.fill(form(.password), conversationID: conversation, attachmentID: attachment).submit)
+        XCTAssertTrue(entry.fill(form(.password), for: .card(conversationID: conversation, attachmentID: attachment)).submit)
     }
 
     func testNothingEnteredIsEmpty() {

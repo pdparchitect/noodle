@@ -95,6 +95,7 @@ import XCTest
         _ = try await provider.handle(request, peer: identity.hubID)
         let cleared = try await provider.handle(ComputerRequest(.list), peer: identity.hubID).computers
         XCTAssertNil(cleared?.first?.owner)
+        XCTAssertEqual(cleared?.first?.hub, true, "Still the Hub's, for nobody")
     }
 
     /// A Desktop has its screen whether or not it runs, so its panel says Desktop as it starts.

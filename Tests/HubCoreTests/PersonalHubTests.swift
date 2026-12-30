@@ -448,6 +448,13 @@ import XCTest
         guard case .bots(let bots) = try await f.device.request(.bots) else { return XCTFail("no bots") }
         let pinned = bots.filter { $0.pinnedAt != nil }.sorted { $0.pinnedAt! < $1.pinnedAt! }.map(\.conversationID)
         XCTAssertEqual(pinned, [ada.id, eli.id])
+
+        // One the phone does not have, such as a bot on another Hub, keeps its place.
+        let elsewhere = UUID()
+        try f.repository.savePinnedConversationIDs([ada.id, elsewhere, eli.id])
+        _ = try await f.device.request(.arrangePins([eli.id, ada.id]))
+        XCTAssertEqual(try f.repository.loadPinnedConversationIDs(), [eli.id, elsewhere, ada.id])
+        XCTAssertEqual(edited, 2)
     }
 
     /// The Mac's own group levels are the phone's: muting a group or choosing Mentions only for all groups on the
@@ -841,7 +848,7 @@ import XCTest
             _ = try await f.device.request(.createBrowser(LinkBrowserDraft(name: "Work")))
             XCTFail("the phone made a browser")
         } catch {}
-        for request in [LinkRequest.openComputerTerminal(LinkComputerTerminal(computerID: UUID(), columns: 80, rows: 24)), .openComputerSurface(id: UUID())] {
+        for request in [LinkRequest.openComputerTerminal(LinkComputerTerminal(computerID: UUID(), columns: 80, rows: 24)), .openOwn(.computer(UUID()))] {
             var first: Data?
             if let channel = try? await f.device.channel(request) {
                 defer { channel.cancel() }

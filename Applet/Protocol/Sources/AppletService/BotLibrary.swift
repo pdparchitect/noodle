@@ -9,7 +9,9 @@ import Foundation
     public let root: URL
     public let secrets: AppletSecrets
     public let folders: [BotFolder]
+    public private(set) var openedAt: [String: Date]
     private let links: NoodletRegistry
+    private var openedFile: URL { root.appendingPathComponent("Opened.json") }
 
     public init(root: URL, folders: [BotFolder], secrets: AppletSecrets) throws {
         self.root = root
@@ -17,10 +19,13 @@ import Foundation
         self.secrets = secrets
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         links = try NoodletRegistry(file: root.appendingPathComponent("NoodletLinks.json"))
+        openedAt = (try? JSONDecoder().decode([String: Date].self, from: Data(contentsOf: root.appendingPathComponent("Opened.json")))) ?? [:]
     }
 
+    public var listed: [NoodletPackage] { known.filter { openedAt[$0.key] != nil || isPresented($0.key) } }
+
     /// Every noodlet a bot made that it knows, outside hidden folders.
-    public var listed: [NoodletPackage] {
+    private var known: [NoodletPackage] {
         links.packages().filter { owner(of: $0) != nil && !$0.pathComponents.contains { $0.hasPrefix(".") } }
             .compactMap { try? NoodletPackage(url: $0) }
     }
@@ -45,12 +50,16 @@ import Foundation
     }
 
     public func packages(madeBy bot: String) -> [NoodletPackage] {
-        listed.filter { owner(of: $0.url) == bot }
+        known.filter { owner(of: $0.url) == bot }
     }
 
     public func know(_ package: NoodletPackage) throws { _ = try linkID(for: package) }
 
-    public func remember(_ package: NoodletPackage) { _ = try? linkID(for: package) }
+    public func remember(_ package: NoodletPackage, at date: Date) {
+        _ = try? linkID(for: package)
+        openedAt[package.key] = date
+        try? JSONEncoder().encode(openedAt).write(to: openedFile, options: .atomic)
+    }
 
     /// Everything here is a bot's, so nothing is listed apart.
     public func markHub(_ key: String) {}

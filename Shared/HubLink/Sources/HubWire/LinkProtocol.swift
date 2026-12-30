@@ -177,8 +177,11 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     /// This user has read a conversation up to a message, on this device. The Hub keeps the
     /// furthest and pushes `readChanged` to the user's devices.
     case markRead(LinkReadMark)
-    /// Pins or unpins one of this user's conversations, for all their devices. The Hub pushes `pinChanged`.
+    /// Pins or unpins one of this user's conversations, noodlets, computers or browsers, for all their devices. The Hub pushes `pinChanged`.
     case pin(LinkPin)
+    /// Puts this user's pins in this order, for all their devices. The Hub pushes `pinChanged` for each
+    /// that moved. Pins left out keep their places among the rest.
+    case arrangePins([UUID])
     /// Approves or declines a call one of this user's bots is holding for them, listed in `LinkBot.approvals`.
     /// An approved one runs on the Hub before this answers `done`; the bot is woken with the outcome.
     case decideApproval(LinkApprovalDecision)
@@ -243,9 +246,14 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     /// `surfaceOpened` first, then what the shell prints, a piece a frame, until it ends; or `surfaceFailed` and the end.
     /// The device sends what is typed and the terminal's size up it as `TerminalInput`. `opensComputerTerminals` knows it.
     case openComputerTerminal(LinkComputerTerminal)
-    /// Opens one of this user's computers live, as `openSurface` does the one a card shows, with no card and as the person
-    /// rather than a bot. `opensComputerSurfaces` knows it.
-    case openComputerSurface(id: UUID)
+    /// Opens something of this user's own live, as `openSurface` does what a card shows, with no card and as the person
+    /// rather than a bot. `hasLibrary` knows it and the requests for the noodlets a card did not bring.
+    case openOwn(LinkItem)
+    /// The noodlets this user's bots made, as far as a bot presented them or a person opened them, and those a bot shared
+    /// with them posted to them.
+    case noodlets
+    /// A piece of the preview video of one of this user's noodlets, from `offset`. Answers with a chunk.
+    case noodletClip(id: UUID, offset: Int)
     /// This user's browsers on the Hub.
     case browsers
     /// Makes a browser for this user. Answers with it; it reaches no bot until assigned.
@@ -263,6 +271,8 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     /// watching asks, for their device to offer its own fields and passwords. Answered with `signInForm`.
     /// Only a Hub whose status says `signsInToBrowsers` knows it.
     case signInForm(conversationID: UUID, attachmentID: UUID)
+    /// The same of one of this user's browsers opened with `openOwn`.
+    case ownSignInForm(browserID: UUID)
     /// Fills the form `signInForm` found with what the person typed or picked, once. Answered with `done`.
     case fillSignIn(LinkSignInFill)
     /// Opens a channel for a voice call with the bot of one of this user's conversations. See
@@ -299,6 +309,9 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     /// Readies a noodlet a bot shared in one of this user's conversations to run on this device.
     /// Answered with `noodlet`.
     case noodlet(conversationID: UUID, attachmentID: UUID)
+    /// Readies one of this user's own noodlets to run on this device, as `noodlet` does the one a card shows. Answered
+    /// with `noodlet`.
+    case ownNoodlet(id: UUID)
     /// A piece of the noodlet a `noodlet` answer readied, starting at `offset`. Answered with `chunk`,
     /// empty and with no total while the Hub is still packing it.
     case noodletArchive(grant: UUID, offset: Int)
@@ -659,9 +672,79 @@ public struct LinkNoodletCall: Codable, Equatable, Sendable {
     }
 }
 
-/// Whose picture: a bot's or a person's, or the icon of a connection, computer or browser.
+extension LinkPublicKey {
+    /// How devices name the Hub with this key among their spaces and lists.
+    public var spaceKey: String { x963.base64EncodedString() }
+}
+
+/// Something of a person's own on their Hub, as the Hub's lists name it.
+public enum LinkItem: Codable, Hashable, Sendable {
+    case computer(UUID), browser(UUID), noodlet(UUID)
+}
+
+/// How a device reaches something to open: through a card a bot shared, or as the person's own.
+public enum LinkSource: Hashable, Sendable {
+    case card(conversationID: UUID, attachmentID: UUID)
+    case own(LinkItem)
+
+    /// What opens it live.
+    public var surface: LinkRequest {
+        switch self {
+        case .card(let conversation, let attachment): .openSurface(conversationID: conversation, attachmentID: attachment)
+        case .own(let item): .openOwn(item)
+        }
+    }
+
+    /// What readies it to run on this device; nil for what is not a noodlet.
+    public var noodlet: LinkRequest? {
+        switch self {
+        case .card(let conversation, let attachment): .noodlet(conversationID: conversation, attachmentID: attachment)
+        case .own(.noodlet(let id)): .ownNoodlet(id: id)
+        case .own: nil
+        }
+    }
+
+    /// What finds the sign-in fields of its page; nil for what is not a browser.
+    public var signInForm: LinkRequest? {
+        switch self {
+        case .card(let conversation, let attachment): .signInForm(conversationID: conversation, attachmentID: attachment)
+        case .own(.browser(let id)): .ownSignInForm(browserID: id)
+        case .own: nil
+        }
+    }
+}
+
+/// A noodlet one of a person's bots made, or a bot shared with them posted to them, as their Hub lists it.
+public struct LinkKeptNoodlet: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    /// Its noodlet.json, which says its title, category and icon.
+    public var manifest: Data
+    /// The bot that made it; nil on a person's own Mac for one no bot did.
+    public var botID: UUID?
+    /// When a person last opened it, on any device; nil for one of a bot shared with them.
+    public var openedAt: Date?
+    /// What changes whenever its preview picture does, which `picture` gives; nil without one.
+    public var pictureRevision: String?
+    /// The same of its preview video, which `noodletClip` gives.
+    public var clipRevision: String?
+    /// When its user pinned it in this Hub's space, which orders their pins; nil when they have not.
+    public var pinnedAt: Date?
+
+    public init(id: UUID, manifest: Data, botID: UUID? = nil, openedAt: Date? = nil, pictureRevision: String? = nil, clipRevision: String? = nil,
+                pinnedAt: Date? = nil) {
+        self.id = id
+        self.manifest = manifest
+        self.botID = botID
+        self.openedAt = openedAt
+        self.pictureRevision = pictureRevision
+        self.clipRevision = clipRevision
+        self.pinnedAt = pinnedAt
+    }
+}
+
+/// Whose picture: a bot's or a person's, the icon of a connection, computer or browser, or a noodlet's preview.
 public enum LinkPictureOwner: Codable, Hashable, Sendable {
-    case bot(UUID), connection(UUID), computer(UUID), browser(UUID), person(UUID)
+    case bot(UUID), connection(UUID), computer(UUID), browser(UUID), person(UUID), noodlet(UUID)
 }
 
 /// Pictures travel apart from the lists that show them: a list carries each one's digest, and
@@ -825,6 +908,7 @@ public enum LinkResponse: Codable, Equatable, Sendable {
     case computerFiles(LinkComputerFolder)
     case browsers([LinkBrowser])
     case browser(LinkBrowser)
+    case noodlets([LinkKeptNoodlet])
     /// A piece of a file, and the file's full size.
     case chunk(data: Data, total: Int)
     /// A picture, or none when there is nothing to show yet.
@@ -863,7 +947,7 @@ public enum LinkEvent: Codable, Equatable, Sendable {
     case botPhase(botID: UUID, phase: LinkBotPhase)
     /// This user read a conversation further, on one of their devices: every message sent up to `upTo`.
     case readChanged(conversationID: UUID, upTo: Date)
-    /// This user pinned a conversation, on one of their devices, or unpinned it: nil.
+    /// This user pinned a conversation, noodlet, computer or browser, on one of their devices, or unpinned it: nil.
     case pinChanged(conversationID: UUID, pinnedAt: Date?)
     /// This user changed how one of their groups notifies them, on one of their devices.
     case notificationsChanged(conversationID: UUID, notifications: LinkNotifications)
@@ -879,6 +963,8 @@ public enum LinkEvent: Codable, Equatable, Sendable {
     case computerCreated(requestID: UUID, computer: LinkComputer?, error: String?)
     /// This user's browsers or their bots changed.
     case browsersChanged
+    /// This user's noodlets changed, or one was opened.
+    case noodletsChanged
     /// A surface channel is ready; video follows as `LinkSurface` packets.
     case surfaceOpened(sessionID: UUID)
     /// What a surface channel was opened for could not be shown, and why; the channel ends.
@@ -1100,9 +1186,11 @@ public struct LinkBrowser: Codable, Equatable, Identifiable, Sendable {
     public var paused: Bool
     /// The bots it is assigned to.
     public var botIDs: [UUID]
+    /// When its user pinned it in this Hub's space, which orders their pins; nil when they have not.
+    public var pinnedAt: Date?
 
     public init(id: UUID, name: String, description: String? = nil, symbol: String = "globe", colour: Int = 0,
-                icon: Data? = nil, paused: Bool = false, botIDs: [UUID] = []) {
+                icon: Data? = nil, paused: Bool = false, botIDs: [UUID] = [], pinnedAt: Date? = nil) {
         self.id = id
         self.name = name
         self.description = description
@@ -1111,6 +1199,7 @@ public struct LinkBrowser: Codable, Equatable, Identifiable, Sendable {
         self.icon = icon
         self.paused = paused
         self.botIDs = botIDs
+        self.pinnedAt = pinnedAt
     }
 }
 
@@ -1251,11 +1340,15 @@ public struct LinkComputer: Codable, Equatable, Identifiable, Sendable {
     public var hasDesktop: Bool?
     /// The release of its system it runs, as Ubuntu 24.04; nil for a kind without releases or from a Hub that does not say.
     public var release: String?
+    /// When its user pinned it in this Hub's space, which orders their pins; nil when they have not.
+    public var pinnedAt: Date?
 
     public init(id: UUID, name: String, description: String? = nil, kind: String, state: String, symbol: String,
-                colour: Int = 0, icon: Data? = nil, botIDs: [UUID] = [], hasDesktop: Bool? = nil, release: String? = nil) {
+                colour: Int = 0, icon: Data? = nil, botIDs: [UUID] = [], hasDesktop: Bool? = nil, release: String? = nil,
+                pinnedAt: Date? = nil) {
         self.hasDesktop = hasDesktop
         self.release = release
+        self.pinnedAt = pinnedAt
         self.id = id
         self.name = name
         self.description = description
@@ -1441,8 +1534,9 @@ public struct LinkStatus: Codable, Equatable, Sendable {
     public var browsesComputerFiles: Bool
     /// Whether the Hub takes `openComputerTerminal`, so a device may offer a computer's terminal.
     public var opensComputerTerminals: Bool
-    /// Whether the Hub takes `openComputerSurface`, so a device may show a computer live from its list of them.
-    public var opensComputerSurfaces: Bool
+    /// Whether the Hub lists its user's noodlets and opens their own things with no card, so a device may show them in
+    /// its Library.
+    public var hasLibrary: Bool
     /// Whether the user may run noodlets on the Hub and watch them live, so a device may offer Run on Hub. A Hub from
     /// before it could say lets everyone.
     public var streamsNoodlets: Bool
@@ -1463,7 +1557,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
                 notifiesMentions: Bool = false, groupNotifications: LinkNotifications? = nil, suspendsBots: Bool = false,
                 stopsBots: Bool = false, hostsGroupMembers: Bool = false, showsActivity: Bool = false,
                 browsesComputerFiles: Bool = false, opensComputerTerminals: Bool = false,
-                opensComputerSurfaces: Bool = false, streamsNoodlets: Bool = true, offersComputers: Bool = true,
+                hasLibrary: Bool = false, streamsNoodlets: Bool = true, offersComputers: Bool = true,
                 offersBrowsers: Bool = true, offersNoodlets: Bool = true) {
         self.hubName = hubName
         self.userName = userName
@@ -1491,7 +1585,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         self.showsActivity = showsActivity
         self.browsesComputerFiles = browsesComputerFiles
         self.opensComputerTerminals = opensComputerTerminals
-        self.opensComputerSurfaces = opensComputerSurfaces
+        self.hasLibrary = hasLibrary
         self.streamsNoodlets = streamsNoodlets
         self.offersComputers = offersComputers
         self.offersBrowsers = offersBrowsers
@@ -1502,7 +1596,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         case hubName, userName, planName, harnesses, endpoints, protocolVersion, canPairDevices, isAdmin, canShareBots, userID, avatar, imageModel,
              keepsAnnotations, signsInToBrowsers, ringsThroughPush, callPushExpiresAt, explainsPauses, mutesGroups,
              notifiesMentions, groupNotifications, suspendsBots, stopsBots, hostsGroupMembers, showsActivity, browsesComputerFiles,
-             opensComputerTerminals, opensComputerSurfaces, streamsNoodlets, offersComputers, offersBrowsers, offersNoodlets
+             opensComputerTerminals, hasLibrary, streamsNoodlets, offersComputers, offersBrowsers, offersNoodlets
     }
 
     public init(from decoder: Decoder) throws {
@@ -1533,7 +1627,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         showsActivity = try c.decode(.showsActivity, or: false)
         browsesComputerFiles = try c.decode(.browsesComputerFiles, or: false)
         opensComputerTerminals = try c.decode(.opensComputerTerminals, or: false)
-        opensComputerSurfaces = try c.decode(.opensComputerSurfaces, or: false)
+        hasLibrary = try c.decode(.hasLibrary, or: false)
         streamsNoodlets = try c.decode(.streamsNoodlets, or: true)
         offersComputers = try c.decode(.offersComputers, or: true)
         offersBrowsers = try c.decode(.offersBrowsers, or: true)
@@ -2210,7 +2304,30 @@ public struct LinkArchiveChange: Codable, Equatable, Sendable {
     }
 }
 
-/// A conversation to pin or unpin for its user.
+/// The order of pins, which the person changes by dragging.
+public enum PinOrder {
+    /// `pins` with the `shown` ones in the order given, in the places those held: a list may show only some of them,
+    /// such as those one space holds.
+    public static func arranged<ID: Hashable>(_ pins: [ID], as shown: [ID]) -> [ID] {
+        var seen = Set<ID>()
+        let held = Set(pins)
+        let moving = shown.filter { held.contains($0) && seen.insert($0).inserted }
+        var next = moving.makeIterator()
+        return pins.map { seen.contains($0) ? next.next() ?? $0 : $0 }
+    }
+
+    /// The dates that put `order` first to last: the ones its pins had, each later than the one before.
+    public static func dates<ID: Hashable>(_ pins: [ID: Date], as order: [ID]) -> [ID: Date] {
+        var last = Date.distantPast
+        return Dictionary(uniqueKeysWithValues: zip(order, pins.values.sorted()).map { id, date in
+            // A millisecond apart, since dates cross the link rounded.
+            last = max(date, last.addingTimeInterval(0.001))
+            return (id, last)
+        })
+    }
+}
+
+/// A conversation, or a noodlet, computer or browser by its ID, to pin or unpin for its user.
 public struct LinkPin: Codable, Equatable, Sendable {
     public var conversationID: UUID
     public var pinned: Bool

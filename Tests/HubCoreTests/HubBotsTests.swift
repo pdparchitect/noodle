@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import AppKit
+import AppletBridge
 import Foundation
 import HubCore
 import HubLink
@@ -440,6 +441,18 @@ import XCTest
         XCTAssertEqual(page.messages.first?.author, .bot(bot.id))
     }
 
+    /// A noodlet a bot shares may be new to its owner's Library, so their devices ask for it again.
+    func testANoodletABotSharesIsPushedToTheOwnersDevices() async throws {
+        let f = try await fixture()
+        let bot = try await createBot(f)
+        f.hub.bots.checkForChanges()
+        let events = try await f.device.subscribe()
+        let link = try f.hub.repository.importLinkAttachment(NoodletLink.url(for: UUID()), into: bot.conversationID, card: LinkCard(title: "Chess"))
+        _ = try f.hub.repository.sendAgentMessage(agentID: bot.id, conversationID: bot.conversationID, body: "Your move.", attachmentIDs: [link.id])
+        f.hub.bots.checkForChanges()
+        try await expect("the noodlet", in: events) { $0 == .noodletsChanged }
+    }
+
     /// A bot taking a message changes no count, yet the devices still show it delivered, reply or not.
     func testTakingAMessageIsPushedToTheOwnersDevices() async throws {
         let f = try await fixture()
@@ -501,6 +514,29 @@ import XCTest
             _ = try await other.request(.pin(LinkPin(conversationID: bot.conversationID, pinned: true)))
             XCTFail("Pinned another user's conversation")
         } catch {}
+    }
+
+    func testPinsAreArrangedOnTheHub() async throws {
+        let f = try await fixture()
+        let bot = try await createBot(f)
+        guard case .group(let group) = try await f.device.request(.createGroup(LinkGroupDraft(name: "House", botIDs: [bot.id]))) else {
+            return XCTFail("no group")
+        }
+        for id in [group.id, bot.conversationID] {
+            _ = try await f.device.request(.pin(LinkPin(conversationID: id, pinned: true)))
+        }
+        let answer = try await f.device.request(.arrangePins([bot.conversationID, group.id]))
+        XCTAssertEqual(answer, .done)
+        guard case .bots(let bots) = try await f.device.request(.bots), case .groups(let groups) = try await f.device.request(.groups) else {
+            return XCTFail("no lists")
+        }
+        XCTAssertLessThan(try XCTUnwrap(bots.first?.pinnedAt), try XCTUnwrap(groups.first?.pinnedAt))
+
+        // Someone else's order says nothing of these pins.
+        let grace = try f.hub.access.addUser(named: "Grace")
+        try f.hub.bots.arrangePins([group.id, bot.conversationID], for: grace)
+        guard case .bots(let after) = try await f.device.request(.bots) else { return XCTFail("no bots") }
+        XCTAssertEqual(after.first?.pinnedAt, bots.first?.pinnedAt)
     }
 
     /// Reading on one device reads on all of the user's devices, and a device that joins later starts from it.

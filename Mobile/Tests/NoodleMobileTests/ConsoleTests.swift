@@ -7,67 +7,22 @@ import HubLink
 import SwiftUI
 import Testing
 
-/// The console lists every noodlet the person's bots shared, games first, and is steered like a games console.
+/// The console shows the person's noodlets, games first, and is steered like a games console.
 @MainActor @Suite struct ConsoleTests {
-    private func hub() -> HubChats {
-        HubChats(pairing: HubPairing(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
-                                     deviceName: "iPhone"))
-    }
-
-    private let thread = HubThread.bot(LinkBot(id: UUID(), conversationID: UUID(), draft: LinkBotDraft(name: "Scout", provider: "claude"),
-                                               createdAt: Date(timeIntervalSince1970: 0)))
-
-    private func noodlet(_ name: String, id: UUID = UUID()) -> LinkAttachment {
-        LinkAttachment(id: UUID(), filename: "\(name).noodlet", mediaType: "application/x-noodlet", byteCount: 0,
-                       url: URL(string: "noodlet://\(id.uuidString)"))
-    }
-
-    private func title(_ attachment: LinkAttachment, on hub: HubChats, at seconds: TimeInterval, game: Bool = false) -> ConsoleTitle {
-        ConsoleTitle(hub: hub, thread: thread, attachment: attachment, sharedAt: Date(timeIntervalSince1970: seconds), isGame: game)
-    }
-
-    @Test func aNoodletSharedTwiceIsListedOnceByItsNewestShare() {
-        let studio = hub(), id = UUID()
-        let old = noodlet("Racer", id: id), new = noodlet("Racer 2", id: id), other = noodlet("Notes")
-        let titles = Console.titles([title(old, on: studio, at: 1), title(other, on: studio, at: 2), title(new, on: studio, at: 3)])
-        #expect(titles.map(\.attachment.id) == [new.id, other.id])
+    private func title(_ name: String, game: Bool = false) -> ConsoleTitle {
+        let hub = HubChats(pairing: HubPairing(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
+                                               deviceName: "iPhone"))
+        let item = LiveItem(source: .own(.noodlet(UUID())), kind: .noodlet, title: name, symbol: "square.grid.2x2")
+        return ConsoleTitle(hub: hub, item: item, detail: "Scout", isGame: game)
     }
 
     @Test func gamesComeBeforeOtherNoodlets() {
-        let studio = hub()
-        let notes = title(noodlet("Notes"), on: studio, at: 3), racer = title(noodlet("Racer"), on: studio, at: 1, game: true)
+        let notes = title("Notes"), racer = title("Racer", game: true)
         let shelves = Console.shelves([notes, racer])
         #expect(shelves.map(\.kind) == [.games, .noodlets])
         #expect(shelves.map { $0.titles.map(\.id) } == [[racer.id], [notes.id]])
         #expect(Console.shelves([notes]).map(\.kind) == [.noodlets])
         #expect(Console.shelves([]).isEmpty)
-    }
-
-    /// A noodlet is known as a game once its files are on this phone: it declared controls or the games category.
-    @Test func aNoodletIsAGameByTheFilesThisPhoneKeeps() throws {
-        let studio = hub()
-        func keep(_ manifest: String) throws -> LinkAttachment {
-            let id = UUID(), folder = studio.noodletCache.appendingPathComponent(id.uuidString.lowercased()).appendingPathComponent("abc1")
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try Data(manifest.utf8).write(to: folder.appendingPathComponent("noodlet.json"))
-            return noodlet("Kept", id: id)
-        }
-        let base = #""version":1,"title":"T","runtime":"web","entry":"index.html""#
-        #expect(Console.isGame(try keep("{\(base),\"controls\":{\"buttons\":[{\"key\":\"space\"}]}}"), cache: studio.noodletCache))
-        #expect(Console.isGame(try keep("{\(base),\"category\":\"games\"}"), cache: studio.noodletCache))
-        #expect(!Console.isGame(try keep("{\(base)}"), cache: studio.noodletCache))
-        #expect(!Console.isGame(noodlet("Never Opened"), cache: studio.noodletCache))
-    }
-
-    /// The Hub's card says whether a noodlet is a game before its files are ever on this phone.
-    @Test func aNoodletIsAGameByItsCard() {
-        let studio = hub()
-        var racer = noodlet("Racer")
-        #expect(!Console.isGame(racer, card: nil, cache: studio.noodletCache))
-        racer.card = LinkCardInfo(title: "Racer", isGame: true)
-        #expect(Console.isGame(racer, card: racer.card, cache: studio.noodletCache))
-        racer.card?.isGame = false
-        #expect(!Console.isGame(racer, card: racer.card, cache: studio.noodletCache))
     }
 
     @Test func theSelectionMovesAlongAShelfAndBetweenShelves() {
@@ -113,7 +68,7 @@ import Testing
     /// A controller starts the chosen noodlet only once the console has started, and moves nothing while one plays.
     @Test func choosingPlaysTheSelectedNoodlet() {
         let console = Console()
-        let racer = title(noodlet("Racer"), on: hub(), at: 1, game: true)
+        let racer = title("Racer", game: true)
         console.respond(.choose)
         #expect(console.playing == nil)
         console.booted = true

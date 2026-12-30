@@ -3,12 +3,14 @@
 
 import AppKit
 import BrowserEngine
+import BrowserService
 import ComputerEngine
 import HubLink
 import NoodleCore
 import NoodleRuntime
 import NoodleRuntimeSettings
 import NoodleSettingsUI
+import NoodletRuntime
 import PionCore
 import SwiftUI
 
@@ -171,59 +173,82 @@ struct MainWindow: View {
 
 private struct AppletSidebar: View {
     @ObservedObject var library: AppletLibrary
-    @ObservedObject var runtime: AppletRuntime
     let icons: Bool
     let selected: String?
+    let pins: [UUID]
+    let pinned: ((UUID) -> Binding<Bool>)?
     let select: (String) -> Void
-    let report: (String) -> Void
 
     var body: some View {
-        let categories = library.categoryGroups(in: .personal)
-        Group {
-            if !categories.isEmpty {
-                if icons {
-                    SidebarGridHeading(title: "Applets")
-                    ConversationIconGrid { items(categories) }.padding(.vertical, 4)
-                } else {
-                    Section("Applets") { items(categories) }
+        let categories = library.categoryGroups(in: .personal).filter { !pins.contains($0.pinID) }
+        if !categories.isEmpty {
+            SidebarSection(title: "Applets", icons: icons) {
+                ForEach(categories) { category in
+                    AppletCategoryItem(category: category, icons: icons, selected: selected == category.id,
+                                       pinned: pinned?(category.pinID)) { select(category.id) }
+                        .tag(WindowState.SidebarItem.appletCategory(category.id))
                 }
             }
         }
-        .onChange(of: runtime.error) { _, error in
-            if let error { runtime.error = nil; report(error) }
+    }
+}
+
+private struct AppletCategoryItem: View {
+    let category: AppletLibrary.Category
+    let icons: Bool
+    let selected: Bool
+    let pinned: Binding<Bool>?
+    let select: () -> Void
+
+    var body: some View {
+        let count = category.entries.count
+        SidebarPlace(title: category.id.capitalized, detail: count == 1 ? "1 applet" : "\(count) applets",
+                     icons: icons, selected: selected, select: select) { size in
+            Image(systemName: NoodletManifest.symbol(forCategory: category.id))
+                .font(.system(size: size * 0.48, weight: .medium))
+                .foregroundStyle(Color.markInk)
+                .graphiteDisc(size: size)
         }
-        .onChange(of: library.error) { _, error in
-            if let error { library.error = nil; report(error) }
+        .contextMenu {
+            if let pinned { Button(pinned.wrappedValue ? "Unpin" : "Pin") { pinned.wrappedValue.toggle() } }
         }
     }
+}
 
-    private func items(_ categories: [AppletLibrary.Category]) -> some View {
-        ForEach(categories) { category in
-            let title = category.id.capitalized
-            let count = category.entries.count
-            let detail = count == 1 ? "1 applet" : "\(count) applets"
-            if icons {
-                Button { select(category.id) } label: {
-                    SidebarItemTile(title: title, detail: detail, selected: selected == category.id) { size in
-                        icon(category.id, size: size)
-                    }
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected == category.id ? .isSelected : [])
-                .help(title)
-            } else {
-                SidebarItemRow(title: title, detail: detail) { size in icon(category.id, size: size) }
-                    .sidebarItemInsets()
-                    .tag(WindowState.SidebarItem.appletCategory(category.id))
+private extension AppletLibrary.Category {
+    /// How the pins name it.
+    var pinID: UUID { UUID(naming: "pion.applet-category.\(id)") }
+}
+
+/// An applet's own icon.
+private struct AppletIcon: View {
+    let library: AppletLibrary
+    let entry: LibraryEntry
+    let size: CGFloat
+
+    var body: some View {
+        if let icon = library.icon(of: entry) {
+            Image(nsImage: icon).resizable().scaledToFit().frame(width: size, height: size)
+        } else {
+            Image(systemName: "square.grid.2x2").font(.system(size: size * 0.6)).foregroundStyle(.secondary).frame(width: size, height: size)
+        }
+    }
+}
+
+/// Says what went wrong with an applet, whether or not the sidebar lists any.
+private struct AppletProblems: ViewModifier {
+    @ObservedObject var library: AppletLibrary
+    @ObservedObject var runtime: AppletRuntime
+    let report: (String) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: runtime.error) { _, error in
+                if let error { runtime.error = nil; report(error) }
             }
-        }
-    }
-
-    private func icon(_ category: String, size: CGFloat) -> some View {
-        Image(systemName: AppletLibrary.symbol(forCategory: category))
-            .font(.system(size: size * 0.48, weight: .medium))
-            .foregroundStyle(Color.markInk)
-            .graphiteDisc(size: size)
+            .onChange(of: library.error) { _, error in
+                if let error { library.error = nil; report(error) }
+            }
     }
 }
 
@@ -279,10 +304,12 @@ struct Sidebar: View {
 
     var body: some View {
         let line = ConversationRowDetail(rawValue: rowDetail) ?? .standard
-        Group {
+        reportingApplets(Group {
             if let search = model.sidebarSearch(window.searchText, showingAll: showsAllMentions, mentions: window.mentions) {
+                let others = found(window.searchText)
                 SidebarSearchResults(
                     sections: [("Investigations", search.investigations), ("Agents", search.agents), ("Groups", search.groups)],
+                    others: others,
                     mentions: search.mentions, hiddenMentions: search.hiddenMentions, term: ConversationSearch(window.searchText),
                     selection: model.selection, select: { model.selection = $0 },
                     pickMessage: { match in
@@ -295,7 +322,7 @@ struct Sidebar: View {
                     mentionTitle: { model.title(of: $0) },
                     row: { ConversationChoiceRow(model: model, conversation: $0, line: line).sidebarItemInsets() },
                     menu: { ConversationRowMenu(model: model, window: window, conversation: $0) })
-                .overlay { if search.isEmpty { ContentUnavailableView.search(text: window.searchText) } }
+                .overlay { if search.isEmpty, others.isEmpty { ContentUnavailableView.search(text: window.searchText) } }
             } else {
                 if ConversationListStyle(rawValue: style) == .icons {
                     ScrollView {
@@ -311,7 +338,7 @@ struct Sidebar: View {
                     .listStyle(.sidebar)
                 }
             }
-        }
+        })
         .modifier(SidebarToolDialogs(controller: model.connectionsController))
         .environment(\.sidebarItemDensity, .compact)
         // As in Noodle: Tab in the list goes to the message field, and Shift-Tab there comes back.
@@ -358,7 +385,7 @@ struct Sidebar: View {
         let closed = model.investigations.filter(\.isClosed).sorted { $0.updatedAt > $1.updatedAt }
         SidebarApprovals(store: model, agents: model.agents, inList: !icons)
         SidebarTasks(store: model, filter: taskFilter, inList: !icons)
-        conversations(sections.pinned, header: "Pinned", line: line, icons: icons)
+        pinned(sections.pinned, line: line, icons: icons)
         conversations(sections.unread, header: "Unread", line: line, icons: icons)
         conversations(sections.investigations, header: "Investigations", line: line, icons: icons)
         if showsClosed, !closed.isEmpty {
@@ -377,17 +404,17 @@ struct Sidebar: View {
         }
         conversations(sections.agents, header: "Agents", line: line, icons: icons)
         conversations(sections.groups, header: "Groups", line: line, icons: icons)
-        if let computers, OrganisationStatus.shared.allows(.computers) {
-            PionComputerSidebar(store: computers, icons: icons, selected: window.selectedComputer, interactive: !model.isScripted,
-                                select: { select(.computer($0)) })
+        if let computers {
+            ComputerSidebar(store: computers, sessions: { shownComputers }, icons: icons, selected: window.selectedComputer, pins: model.pins,
+                            pinned: pinning, tag: { WindowState.SidebarItem.computer($0) }, select: { select(.computer($0)) })
         }
         if let browsers, OrganisationStatus.shared.allows(.browsers) {
-            PionBrowserSidebar(presentation: browsers, icons: icons, selected: window.selectedBrowser, interactive: !model.isScripted,
+            PionBrowserSidebar(presentation: browsers, icons: icons, selected: window.selectedBrowser, pins: model.pins, pinned: pinning,
                                select: { select(.browser($0)) })
         }
         if let applets {
-            AppletSidebar(library: applets.library, runtime: applets.runtime, icons: icons, selected: window.selectedAppletCategory,
-                          select: { select(.appletCategory($0)) }, report: { model.problem = $0 })
+            AppletSidebar(library: applets.library, icons: icons, selected: window.selectedAppletCategory, pins: model.pins, pinned: pinning,
+                          select: { select(.appletCategory($0)) })
         }
         if showsTools, !model.connectionsController.registry.connections.isEmpty {
             if icons {
@@ -403,6 +430,93 @@ struct Sidebar: View {
                     }
                 }
             }
+        }
+    }
+
+    private var shownComputers: [ComputerSession] { OrganisationStatus.shared.allows(.computers) ? computers?.sessions ?? [] : [] }
+    private var shownBrowsers: [BrowserProfile] { OrganisationStatus.shared.allows(.browsers) ? browsers?.library.profiles ?? [] : [] }
+    private var shownApplets: [AppletLibrary.Category] { applets?.library.categoryGroups(in: .personal) ?? [] }
+    /// Nil in a scenario, where only conversations offer their menu.
+    private var pinning: ((UUID) -> Binding<Bool>)? { model.isScripted ? nil : { model.pinning($0) } }
+
+    private enum Pin: Identifiable {
+        case conversation(BotConversation), computer(ComputerSession), browser(BrowserProfile), applets(AppletLibrary.Category)
+        var id: UUID {
+            switch self {
+            case .conversation(let conversation): conversation.id
+            case .computer(let session): session.id
+            case .browser(let profile): profile.id
+            case .applets(let category): category.pinID
+            }
+        }
+    }
+
+    private func pinned(_ conversations: [BotConversation], line: ConversationRowDetail, icons: Bool) -> some View {
+        Observed(object: computers) {
+            Observed(object: browsers?.library) {
+                Observed(object: applets?.library) {
+                    let known = conversations.map(Pin.conversation) + shownComputers.map(Pin.computer) + shownBrowsers.map(Pin.browser)
+                        + shownApplets.map(Pin.applets)
+                    SidebarPins(items: model.pins.compactMap { id in known.first { $0.id == id } }, icons: icons, arrange: model.arrangePins) {
+                        pinnedItem($0, line: line, icons: icons)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func pinnedItem(_ pin: Pin, line: ConversationRowDetail, icons: Bool) -> some View {
+        switch pin {
+        case .conversation(let conversation): conversationItem(conversation, line: line, icons: icons)
+        case .computer(let session):
+            if let computers {
+                ComputerSidebarItem(store: computers, session: session, icons: icons, selected: window.selectedComputer == session.id,
+                                    pinned: pinning?(session.id)) { select(.computer(session.id)) }
+                    .tag(WindowState.SidebarItem.computer(session.id))
+            }
+        case .browser(let profile):
+            if let browsers {
+                PionBrowserSidebarItem(presentation: browsers, profile: profile, icons: icons, selected: window.selectedBrowser == profile.id,
+                                       pinned: pinning?(profile.id)) { select(.browser(profile.id)) }
+                    .tag(WindowState.SidebarItem.browser(profile.id))
+            }
+        case .applets(let category):
+            AppletCategoryItem(category: category, icons: icons, selected: window.selectedAppletCategory == category.id,
+                               pinned: pinning?(category.pinID)) { select(.appletCategory(category.id)) }
+                .tag(WindowState.SidebarItem.appletCategory(category.id))
+        }
+    }
+
+    /// The computers, browsers and applets a search finds by name, as Noodle finds what its Library holds.
+    private func found(_ text: String) -> [(title: String, rows: [(id: String, view: AnyView)])] {
+        guard let search = ConversationSearch(text) else { return [] }
+        let entries = Dictionary(uniqueKeysWithValues: shownApplets.flatMap(\.entries).map { (UUID(naming: $0.id), $0) })
+        let listed = entries.map { LibraryListing(id: $0.key, kind: .noodlet, title: $0.value.title) }
+            + shownComputers.map { LibraryListing(id: $0.id, kind: .computer, title: $0.computer.name) }
+            + shownBrowsers.map { LibraryListing(id: $0.id, kind: .browser, title: $0.name) }
+        return LibrarySection.found(search, in: listed, noodlets: "Applets").map { section in
+            (section.title, section.items.map { ($0.id.uuidString, AnyView(foundRow($0, applet: entries[$0.id]))) })
+        }
+    }
+
+    @ViewBuilder private func foundRow(_ item: LibraryListing, applet: LibraryEntry?) -> some View {
+        if let applet, let applets {
+            SidebarFoundRow(title: item.title, open: { applets.runtime.open(applet.package) }) {
+                AppletIcon(library: applets.library, entry: applet, size: $0)
+            }
+        } else if let computers, let session = shownComputers.first(where: { $0.id == item.id }) {
+            ComputerFoundRow(store: computers, session: session, pinned: pinning?(item.id)) { select(.computer(item.id)) }
+        } else if let browsers, let profile = shownBrowsers.first(where: { $0.id == item.id }) {
+            SidebarFoundRow(title: item.title, open: { select(.browser(item.id)) }) { BrowserProfileIcon(profile: profile, size: $0) }
+                .modifier(PionBrowserMenu(presentation: browsers, profile: profile, pinned: pinning?(item.id)))
+        }
+    }
+
+    @ViewBuilder private func reportingApplets(_ content: some View) -> some View {
+        if let applets {
+            content.modifier(AppletProblems(library: applets.library, runtime: applets.runtime) { model.problem = $0 })
+        } else {
+            content
         }
     }
 
@@ -437,37 +551,31 @@ struct Sidebar: View {
 
     @ViewBuilder private func conversations(_ items: [BotConversation], header: String, line: ConversationRowDetail, icons: Bool) -> some View {
         if !items.isEmpty {
-            if icons {
-                SidebarGridHeading(title: header)
-                ConversationIconGrid { conversationItems(items, line: line, icons: true) }
-                    .padding(.vertical, 4)
-            } else {
-                Section(header) { conversationItems(items, line: line, icons: false) }
+            SidebarSection(title: header, icons: icons) {
+                ForEach(items) { conversationItem($0, line: line, icons: icons) }
             }
         }
     }
 
-    private func conversationItems(_ items: [BotConversation], line: ConversationRowDetail, icons: Bool) -> some View {
-        ForEach(items) { conversation in
-            Group {
-                if icons {
-                    let agent = conversation.kind == .direct ? model.agent(conversation.participantIDs.first) : nil
-                    let pause = agent.flatMap { model.interruption(of: $0) }
-                    let working = agent.map { model.phase(of: $0) == .working } ?? false
-                    let detail = model.investigation(conversation.id)?.sidebarDetail ?? model.rowDetail(for: conversation, showing: line)
-                    tile(id: conversation.id, name: model.title(of: conversation),
-                         detail: pause ?? (working ? "Working" : detail), paused: pause != nil && agent?.isSuspended() != true,
-                         working: working) { size in
-                        ConversationPicture(model: model, conversation: conversation, size: size)
-                    }
-                } else {
-                    ConversationChoiceRow(model: model, conversation: conversation, line: line).sidebarItemInsets()
+    private func conversationItem(_ conversation: BotConversation, line: ConversationRowDetail, icons: Bool) -> some View {
+        Group {
+            if icons {
+                let agent = conversation.kind == .direct ? model.agent(conversation.participantIDs.first) : nil
+                let pause = agent.flatMap { model.interruption(of: $0) }
+                let working = agent.map { model.phase(of: $0) == .working } ?? false
+                let detail = model.investigation(conversation.id)?.sidebarDetail ?? model.rowDetail(for: conversation, showing: line)
+                tile(id: conversation.id, name: model.title(of: conversation),
+                     detail: pause ?? (working ? "Working" : detail), paused: pause != nil && agent?.isSuspended() != true,
+                     working: working) { size in
+                    ConversationPicture(model: model, conversation: conversation, size: size)
                 }
+            } else {
+                ConversationChoiceRow(model: model, conversation: conversation, line: line).sidebarItemInsets()
             }
-            .tag(WindowState.SidebarItem.conversation(conversation.id))
-            .conversationDropTarget { model.drop($0, onConversation: conversation.id) }
-            .contextMenu { ConversationRowMenu(model: model, window: window, conversation: conversation) }
         }
+        .tag(WindowState.SidebarItem.conversation(conversation.id))
+        .conversationDropTarget { model.drop($0, onConversation: conversation.id) }
+        .contextMenu { ConversationRowMenu(model: model, window: window, conversation: conversation) }
     }
 
     private func tile<Picture: View>(id: UUID, name: String, detail: String, paused: Bool = false, working: Bool = false,
@@ -515,7 +623,7 @@ extension MainWindow {
     private var computersAllowed: Bool { computers != nil && OrganisationStatus.shared.allows(.computers) }
     private var browsersAllowed: Bool { browsers != nil && OrganisationStatus.shared.allows(.browsers) }
 
-    /// Every Investigation, group and agent, the most recent first, then the computers and browsers, then the
+    /// Every Investigation, group and agent, the most recent first, then the computers, browsers and applets, then the
     /// commands of the menus and the sidebar's, acting on what the window shows.
     var commandPaletteItems: [CommandPaletteItem] {
         var items = model.conversations.sorted { model.lastActivity(of: $0) > model.lastActivity(of: $1) }.map(paletteItem)
@@ -533,6 +641,14 @@ extension MainWindow {
                                    detail: profile.tabs.count == 1 ? "1 tab" : "\(profile.tabs.count) tabs",
                                    icon: AnyView(BrowserProfileIcon(profile: profile, size: 24))) {
                     window.selectSidebarItem(.browser(profile.id), in: model, fromKeyboard: false)
+                }
+            }
+        }
+        if let applets {
+            items += applets.library.categoryGroups(in: .personal).flatMap(\.entries).map { entry in
+                CommandPaletteItem(id: "applet:" + entry.id, kind: .noodlet, title: entry.title, detail: "Applet",
+                                   icon: AnyView(AppletIcon(library: applets.library, entry: entry, size: 24))) {
+                    applets.runtime.open(entry.package)
                 }
             }
         }
@@ -557,6 +673,9 @@ extension MainWindow {
         if let conversation = model.conversation(model.selection), window.sidebarItem(in: model) == .conversation(conversation.id) {
             items += paletteCommands(for: conversation)
         }
+        if let id = window.selectedComputer, computersAllowed, let session = computers?.sessions.first(where: { $0.id == id }) {
+            items.append(pinCommand(id, name: session.computer.name))
+        }
         if let id = window.selectedComputer, computersAllowed, let computers, let session = computers.sessions.first(where: { $0.id == id }),
            !session.phase.busy {
             let running = session.phase == .running
@@ -565,6 +684,7 @@ extension MainWindow {
             })
         }
         if let id = window.selectedBrowser, browsersAllowed, let browsers, let profile = browsers.library.profiles.first(where: { $0.id == id }) {
+            items.append(pinCommand(id, name: profile.name))
             items.append(.command("Edit Browser…", symbol: "pencil", on: profile.name) { browsers.editing = profile })
             items.append(.command(profile.paused ? "Resume Agents" : "Pause Agents", symbol: profile.paused ? "play" : "pause",
                                   on: profile.name) {
@@ -591,9 +711,18 @@ extension MainWindow {
         return CommandPaletteItem(id: conversation.id.uuidString, kind: conversation.kind == .group ? .group : .bot,
                                   title: model.title(of: conversation),
                                   detail: model.investigation(conversation.id)?.sidebarDetail ?? about, keywords: [about] + members,
-                                  icon: AnyView(ConversationPicture(model: model, conversation: conversation, size: 24))) {
+                                  icon: AnyView(ConversationPicture(model: model, conversation: conversation, size: 24)),
+                                  send: !model.takesMessages(conversation) ? nil : { [model] text in
+                                      do { try model.sendFromShortcut(text, files: [], to: conversation.id) }
+                                      catch { model.problem = error.localizedDescription }
+                                  }) {
             window.selectSidebarItem(.conversation(conversation.id), in: model, fromKeyboard: false)
         }
+    }
+
+    private func pinCommand(_ id: UUID, name: String) -> CommandPaletteItem {
+        let pinned = model.isPinned(id)
+        return .command(pinned ? "Unpin" : "Pin", symbol: pinned ? "pin.slash" : "pin", on: name) { model.setPinned(!pinned, id) }
     }
 
     /// The sidebar menu's commands for the selected conversation.
@@ -607,10 +736,7 @@ extension MainWindow {
             .command("Float on Top", symbol: "pip", on: name) { PionWindows.float(id) },
         ]
         if !closed {
-            let pinned = model.isPinned(id)
-            items.append(.command(pinned ? "Unpin" : "Pin", symbol: pinned ? "pin.slash" : "pin", on: name) {
-                model.setPinned(!pinned, conversationID: id)
-            })
+            items.append(pinCommand(id, name: name))
             items.append(.command(investigation != nil ? "Edit Investigation…" : agent != nil ? "Edit Agent…" : "Edit Group…",
                                   symbol: "pencil", on: name) { window.edit(conversation, in: model) })
         }
@@ -667,7 +793,7 @@ struct ConversationRowMenu: View {
         Button("Float on Top") { PionWindows.float(conversation.id) }
         Divider()
         Button(model.isPinned(conversation.id) ? "Unpin" : "Pin") {
-            model.setPinned(!model.isPinned(conversation.id), conversationID: conversation.id)
+            model.setPinned(!model.isPinned(conversation.id), conversation.id)
         }
         .disabled(closed)
         if agent == nil {
@@ -727,6 +853,11 @@ struct ConversationRowMenu: View {
 @MainActor private let activityWindows = ActivityWindows()
 
 extension PionModel {
+    /// For a menu that pins or unpins.
+    func pinning(_ id: UUID) -> Binding<Bool> {
+        Binding(get: { self.isPinned(id) }, set: { self.setPinned($0, id) })
+    }
+
     func showActivity(for agent: AgentRecord) {
         activityWindows.show(agent: agent, log: runtime.activity.log(for: agent.id))
     }

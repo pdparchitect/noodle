@@ -140,7 +140,7 @@ final class LinkWireGoldenTests: XCTestCase {
         XCTAssertEqual(form, LinkSignInForm(token: ida, host: "", pageHost: "", secure: false, crossOrigin: true,
                                             fields: [LinkSignInField(kind: .password)]))
         XCTAssertEqual(try decode(LinkSignInFill.self, #"{"conversationID":"\#(a)","attachmentID":"\#(b)","token":"\#(a)"}"#),
-                       LinkSignInFill(conversationID: ida, attachmentID: idb, token: ida))
+                       LinkSignInFill(source: .card(conversationID: ida, attachmentID: idb), token: ida))
 
         let invitation = try decode(LinkInvitation.self, #"""
             {"hubKey":"\#(LinkWireSamples.hubKey.x963.base64EncodedString())","joinKey":"\#(LinkWireSamples.joinKey.base64EncodedString())",

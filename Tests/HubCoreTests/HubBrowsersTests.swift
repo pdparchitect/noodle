@@ -90,7 +90,7 @@ import XCTest
         let browser = self.browser, computer = self.computer, surfaces = self.surfaces
         let hub = Hub(root: root.appendingPathComponent("Hub"), messenger: nil,
                       computer: { try computer.call($0) }, browser: { try browser.call($0) },
-                      surfaces: SurfaceOpeners(browser: { try surfaces.open("\($0.browserID!) \($0.tabID!)") }))
+                      surfaces: SurfaceOpeners(browser: { try surfaces.open("\($0.browserID!) \($0.tabID?.uuidString ?? "-")") }))
         try hub.repository.prepare()
         let family = try hub.access.addPlan(named: "Family")
         hub.access.set(HubHarness(provider: .claudeCode, profile: nil), included: true, in: family)
@@ -430,7 +430,7 @@ import XCTest
         guard case .status(let status) = try await device.request(.status) else { return XCTFail("no status") }
         XCTAssertTrue(status.signsInToBrowsers)
         let ask = LinkRequest.signInForm(conversationID: bot.conversationID, attachmentID: card.id)
-        let fill = LinkSignInFill(conversationID: bot.conversationID, attachmentID: card.id, token: FakeBrowser.signInToken,
+        let fill = LinkSignInFill(source: .card(conversationID: bot.conversationID, attachmentID: card.id), token: FakeBrowser.signInToken,
                                   username: "ada@example.com", password: "correct horse")
         for request in [ask, .fillSignIn(fill)] {
             do { _ = try await device.request(request); XCTFail("signed in with nobody watching") }
@@ -448,6 +448,31 @@ import XCTest
         XCTAssertEqual(browser.filled.map(\.browser), [made.id])
         XCTAssertEqual(browser.filled.map(\.values), [BrowserSignInValues(token: FakeBrowser.signInToken, username: "ada@example.com",
                                                                           password: "correct horse")])
+    }
+
+    /// A browser from someone's own list opens with no card, on the tab it was left on, and is signed in to as one
+    /// opened from a card is. Another person's stays closed.
+    func testAPersonOpensTheirBrowserWithNoCard() async throws {
+        browser.features = [SurfaceSocket.feature, BrowserSignInForm.feature]
+        let (device, bot, card, made, _) = try await sharedTab()
+        let source = LinkSource.own(.browser(made.id))
+        let (fromCard, _) = try await device.firstSurfacePackets(.openSurface(conversationID: bot.conversationID, attachmentID: card.id))
+        defer { fromCard.cancel() }
+        do { _ = try await device.signInForm(source); XCTFail("signed in to a view not open") }
+        catch { XCTAssertEqual(error.localizedDescription, "Open the browser live to sign in.") }
+
+        let (channel, _) = try await device.firstSurfacePackets(source.surface)
+        defer { channel.cancel() }
+        channel.send(LinkSurface.control(.input(.text("hi"))))
+        await waitUntil { !surfaces.inputs.isEmpty }
+        XCTAssertEqual(surfaces.inputs.map(\.view), ["\(made.id) -"])
+        let form = try await device.signInForm(source)
+        var entry = LinkSignInEntry()
+        entry.username = "ada@example.com"
+        try await device.fillSignIn(entry, form: form, for: source)
+        XCTAssertEqual(browser.filled.map(\.browser), [made.id])
+        let refused = try? await device.firstSurfacePackets(.openOwn(.browser(UUID())))
+        XCTAssertNil(refused)
     }
 
     /// Watching another card in the same conversation does not let a device sign in to this one.

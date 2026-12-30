@@ -1,0 +1,399 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+import HubLink
+import NoodletRuntime
+import SwiftUI
+
+/// A noodlet, computer or browser of the person's, on the Hub that keeps it.
+struct LibraryItem: Identifiable {
+    let chats: HubChats
+    let listing: LibraryListing
+
+    var id: CustomSpace.Member { listing.pin }
+
+    /// What opens it.
+    var live: LiveItem {
+        let (item, kind): (LinkItem, LinkAttachment.LiveKind) = switch listing.kind {
+        case .noodlet: (.noodlet(listing.id), .noodlet)
+        case .computer: (.computer(listing.id), .computer)
+        case .browser: (.browser(listing.id), .browser)
+        }
+        return LiveItem(source: .own(item), kind: kind, title: listing.title, symbol: listing.symbol)
+    }
+
+    /// Says what it is beside a bot or group.
+    var line: String {
+        switch listing.kind {
+        case .noodlet: "Noodlet"
+        case .computer: "Computer"
+        case .browser: "Browser"
+        }
+    }
+}
+
+extension LibraryListing {
+    var symbol: String {
+        switch kind {
+        case .noodlet: "square.grid.2x2"
+        case .computer: "desktopcomputer"
+        case .browser: "globe"
+        }
+    }
+}
+
+extension LibrarySection {
+    var symbol: String {
+        switch self {
+        case .recent: "clock"
+        case .category(let name): NoodletManifest.symbol(forCategory: name)
+        case .computers: "desktopcomputer"
+        case .browsers: "globe"
+        }
+    }
+}
+
+extension HubChats {
+    /// Everything these Hubs keep for the person, the noodlets opened last first.
+    static func library(of hubs: [HubChats]) -> [LibraryItem] {
+        hubs.flatMap { hub in
+            hub.library.listings(computers: hub.computers, browsers: hub.browsers) { $0 }.map { LibraryItem(chats: hub, listing: $0) }
+        }.sorted {
+            let (left, right) = ($0.listing.openedAt ?? .distantPast, $1.listing.openedAt ?? .distantPast)
+            return left == right ? $0.listing.title.localizedStandardCompare($1.listing.title) == .orderedAscending : left > right
+        }
+    }
+
+    /// What the shown space holds of it, as on the Mac.
+    static func library(in spaces: Spaces, of hubs: [HubChats]) -> [LibraryItem] {
+        let items = library(of: hubs)
+        let bots = threads(in: spaces, of: hubs).flatMap { _, thread in
+            switch thread {
+            case .bot(let bot): [bot.id]
+            case .group(let group): group.draft.botIDs
+            }
+        }
+        let held = Set(spaces.library(items.map(\.listing), bots: Set(bots)).map(\.pin))
+        return items.filter { held.contains($0.id) }
+    }
+
+    func names(of bots: Set<UUID>) -> String {
+        agents.filter { bots.contains($0.id) }.map(\.draft.name).joined(separator: ", ")
+    }
+
+    /// One of the person's own noodlets with its preview picture.
+    func fetched(_ item: LiveItem) async -> LiveItem {
+        guard case .own(.noodlet(let id)) = item.source else { return item }
+        var fetched = item
+        fetched.image = await library.picture(of: id)
+        return fetched
+    }
+}
+
+/// What the person pinned, in the order shown: a bot or group, or something from the Library.
+enum HomePin<Row>: Identifiable {
+    case conversation(CustomSpace.Member, Row), item(LibraryItem)
+
+    var id: CustomSpace.Member {
+        switch self {
+        case .conversation(let member, _): member
+        case .item(let item): item.id
+        }
+    }
+
+    /// The pins this phone can show, in their order.
+    static func resolved(_ pins: [CustomSpace.Member], rows: [(CustomSpace.Member, Row)], library: @autoclosure () -> [LibraryItem]) -> [Self] {
+        let known = Dictionary(rows) { first, _ in first }
+        // The Library is asked only for pins that are no conversation.
+        let items = pins.allSatisfy { known[$0] != nil } ? [:] : Dictionary(library().map { ($0.id, $0) }) { first, _ in first }
+        return pins.compactMap { pin in known[pin].map { .conversation(pin, $0) } ?? items[pin].map { .item($0) } }
+    }
+}
+
+/// How the shown space's pins are changed from wherever something is shown.
+struct PinActions {
+    var isPinned: (CustomSpace.Member) -> Bool = { _ in false }
+    var setPinned: (Bool, CustomSpace.Member) -> Void = { _, _ in }
+}
+
+/// Opens something from the Library over the whole screen.
+struct LibraryItemScreen: View {
+    let item: LibraryItem
+    /// The noodlets beside it.
+    var beside: [LibraryItem] = []
+
+    var body: some View {
+        switch item.listing.kind {
+        case .noodlet:
+            // The menu over it switches among noodlets of the same Hub.
+            let others = beside.filter { $0.listing.kind == .noodlet && $0.chats === item.chats }
+            NoodletPlayer(chats: item.chats, choices: (others.contains { $0.id == item.id } ? others : [item]).map(\.live), playing: item.live) {
+                await item.chats.fetched($0)
+            }
+        case .computer: ComputerScreen(chats: item.chats, id: item.listing.id, name: item.listing.title)
+        case .browser: LiveSurfaceScreen(chats: item.chats, item: item.live)
+        }
+    }
+}
+
+/// A noodlet's icon, or a computer's or browser's picture.
+struct LibraryIcon: View {
+    let item: LibraryItem
+    let size: CGFloat
+
+    var body: some View {
+        let id = item.listing.id
+        switch item.listing.kind {
+        case .noodlet:
+            let manifest = item.chats.library.noodlets.first { $0.id == id }.flatMap { try? JSONDecoder().decode(NoodletManifest.self, from: $0.manifest) }
+            if let manifest {
+                NoodletIcon(manifest, package: nil, size: size)
+            } else {
+                Image(systemName: item.listing.symbol).font(.system(size: size * 0.6)).foregroundStyle(.secondary).frame(width: size, height: size)
+            }
+        case .computer:
+            if let computer = item.chats.computers.first(where: { $0.id == id }) { avatar(computer.name, computer.symbol, computer.colour, computer.icon) }
+        case .browser:
+            if let browser = item.chats.browsers.first(where: { $0.id == id }) { avatar(browser.name, browser.symbol, browser.colour, browser.icon) }
+        }
+    }
+
+    private func avatar(_ name: String, _ symbol: String, _ colour: Int, _ icon: Data?) -> some View {
+        AgentAvatar(draft: LinkBotDraft(name: name, provider: "", avatarSymbolName: symbol, avatarColorIndex: colour, avatarImageData: icon), size: size)
+    }
+}
+
+/// Open and Pin, wherever something of the Library is shown.
+struct LibraryMenu: View {
+    let item: LibraryItem
+    let pins: PinActions
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) { Label("Open", systemImage: "arrow.up.forward.app") }
+        if pins.isPinned(item.id) {
+            Button { pins.setPinned(false, item.id) } label: { Label("Unpin", systemImage: "pin.slash.fill") }
+        } else {
+            Button { pins.setPinned(true, item.id) } label: { Label("Pin", systemImage: "pin.fill") }
+        }
+    }
+}
+
+/// Something of the Library a search found.
+struct LibraryRow: View {
+    let item: LibraryItem
+
+    var body: some View {
+        HStack(spacing: 12) {
+            LibraryIcon(item: item, size: 48)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.listing.title).font(.headline).lineLimit(1)
+                Text(item.listing.detail ?? item.chats.names(of: item.listing.bots)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 4)
+        .contentShape(.rect)
+    }
+}
+
+/// The noodlets, computers and browsers of the space shown: a row of cards for each kind, whose title opens them all.
+struct LibraryScreen: View {
+    let title: String
+    let items: [LibraryItem]
+    let isLoaded: Bool
+    let pins: PinActions
+    let refresh: () async -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+    @State private var opening: LibraryItem?
+
+    private var shelves: [(section: LibrarySection, items: [LibraryItem])] {
+        let byID = Dictionary(items.map { ($0.id, $0) }) { first, _ in first }
+        return LibrarySection.shelves(items.map(\.listing), categories: NoodletManifest.knownCategories).map { shelf in
+            (section: shelf.section, items: shelf.items.compactMap { byID[$0.pin] })
+        }
+    }
+
+    private var found: [LibraryItem]? {
+        ConversationSearch(search).map { search in items.filter { search.matches($0.listing.title) } }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let found { LibraryGrid(items: found, pins: pins) { opening = $0 } } else { rows }
+            }
+            .overlay {
+                if found?.isEmpty == true {
+                    ContentUnavailableView.search(text: search)
+                } else if items.isEmpty {
+                    if isLoaded { ContentUnavailableView("No Noodlets, Computers or Browsers", systemImage: "square.grid.2x2") } else { ProgressView() }
+                }
+            }
+            .searchField(text: $search)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.keyboardShortcut(.cancelAction) }
+            }
+            .navigationDestination(for: LibrarySection.self) { section in
+                LibraryGrid(items: shelves.first { $0.section == section }?.items ?? [], pins: pins) { opening = $0 }
+                    .navigationTitle(section.title)
+            }
+        }
+        .task { await refresh() }
+        .fullScreenCover(item: $opening) { LibraryItemScreen(item: $0, beside: items) }
+    }
+
+    private var rows: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 24) {
+                ForEach(shelves, id: \.section) { shelf in
+                    VStack(alignment: .leading, spacing: 10) {
+                        NavigationLink(value: shelf.section) {
+                            HStack(spacing: 6) {
+                                Image(systemName: shelf.section.symbol).foregroundStyle(.secondary)
+                                Text(shelf.section.title).foregroundStyle(.primary)
+                                Text("\(shelf.items.count)").foregroundStyle(.secondary).monospacedDigit()
+                                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                            }
+                            .font(.headline)
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 16)
+                        .accessibilityAddTraits(.isHeader)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(spacing: 12) {
+                                ForEach(shelf.items) { item in
+                                    LibraryCard(item: item, pins: pins) { opening = item }.frame(width: 200)
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 16)
+        }
+    }
+}
+
+private struct LibraryGrid: View {
+    let items: [LibraryItem]
+    let pins: PinActions
+    let open: (LibraryItem) -> Void
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 280), spacing: 12)], spacing: 12) {
+                ForEach(items) { item in LibraryCard(item: item, pins: pins) { open(item) } }
+            }
+            .padding(16)
+        }
+    }
+}
+
+/// A noodlet's preview picture over its name, or a computer or browser. Holding a noodlet plays its preview video.
+private struct LibraryCard: View {
+    let item: LibraryItem
+    let pins: PinActions
+    let open: () -> Void
+    @State private var picture: Data?
+
+    private var image: UIImage? { picture.flatMap { DecodedImages.picture($0) } }
+
+    var body: some View {
+        let bots = item.chats.agents.filter { item.listing.bots.contains($0.id) }
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        Button(action: open) {
+            VStack(alignment: .leading, spacing: 0) {
+                Color.clear
+                    .aspectRatio(16 / 10, contentMode: .fit)
+                    .overlay {
+                        if let image { Image(uiImage: image).resizable().scaledToFill() } else { LibraryIcon(item: item, size: 56) }
+                    }
+                    .clipped()
+                HStack(spacing: 8) {
+                    if image != nil { LibraryIcon(item: item, size: 22) }
+                    Text(item.listing.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Spacer(minLength: 0)
+                    HStack(spacing: -6) { ForEach(bots.prefix(3)) { AgentAvatar(face: BotFace($0), size: 20) } }
+                }
+                .padding(10)
+            }
+            .background(.fill.quaternary)
+            .clipShape(shape)
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .hoverEffect(.lift)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([item.listing.title, item.listing.detail ?? bots.map(\.draft.name).joined(separator: ", ")].filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityAddTraits(.isButton)
+        .contextMenu { LibraryMenu(item: item, pins: pins, open: open) } preview: { LibraryPeek(item: item, picture: image) }
+        .task(id: item.id) {
+            if item.listing.kind == .noodlet { picture = await item.chats.library.picture(of: item.listing.id) }
+        }
+    }
+}
+
+/// What holding a card shows over its menu: the noodlet's preview, moving where it has a video.
+private struct LibraryPeek: View {
+    let item: LibraryItem
+    let picture: UIImage?
+    @State private var clip: URL?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Color(.secondarySystemBackground)
+            .frame(width: 320, height: 200)
+            .overlay {
+                if let picture { Image(uiImage: picture).resizable().scaledToFill() } else { LibraryIcon(item: item, size: 88) }
+            }
+            .overlay { if let clip { ClipView(url: clip) } }
+            .clipped()
+            .task {
+                guard item.listing.kind == .noodlet, !reduceMotion else { return }
+                clip = try? await item.chats.library.clip(of: item.listing.id)
+            }
+    }
+}
+
+/// Puts the shown space's pins in order.
+struct PinArranger: View {
+    struct Pin: Identifiable {
+        let id: CustomSpace.Member
+        let title: String
+        let icon: AnyView
+    }
+
+    let pins: [Pin]
+    let arrange: ([CustomSpace.Member]) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(pins) { pin in
+                    HStack(spacing: 12) {
+                        pin.icon
+                        Text(pin.title).lineLimit(1)
+                    }
+                }
+                .onMove { source, destination in
+                    var order = pins.map(\.id)
+                    order.move(fromOffsets: source, toOffset: destination)
+                    arrange(order)
+                }
+            }
+            .environment(\.editMode, .constant(.active))
+            .navigationTitle("Arrange Pins")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.keyboardShortcut(.cancelAction) }
+            }
+        }
+    }
+}

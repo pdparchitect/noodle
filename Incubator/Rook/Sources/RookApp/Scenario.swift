@@ -88,6 +88,8 @@ struct RookScenario: Decodable {
         var address: String?
         var description: String?
         var state: State?
+        /// Pinned after the conversations that are, in the order listed.
+        var pinned: Bool?
         enum State: String, Decodable { case running, stopped, starting }
     }
 
@@ -414,7 +416,9 @@ struct RookScenario: Decodable {
                 }
             }
         }
-        try model.repository.savePinnedConversationIDs((scenario.conversations ?? []).filter { $0.pinned == true }.compactMap { conversationIDs[$0.key] })
+        try model.repository.savePinnedConversationIDs(
+            (scenario.conversations ?? []).filter { $0.pinned == true }.compactMap { conversationIDs[$0.key] }
+            + (scenario.computers ?? []).filter { $0.pinned == true }.compactMap { computerIDs[$0.key] })
         for agent in scenario.agents {
             guard let agentID = agentIDs[agent.key] else { continue }
             for task in agent.tasks ?? [] {

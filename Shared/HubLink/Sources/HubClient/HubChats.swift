@@ -293,8 +293,8 @@ public enum HubThread: Equatable, Sendable {
             if pairing.takeSignInPage(for: id, url: url) { onSignInPage?(id, url) }
         case .backgroundChanged(let id, let background):
             keep(background, for: id)
-        // What only the Mac and phone apps show: live views, calls and effects.
-        case .computerCreated, .surfaceOpened,
+        // What only the Mac and phone apps show: the Library, live views, calls and effects.
+        case .noodletsChanged, .computerCreated, .surfaceOpened,
              .surfaceFailed, .surfaceControls, .usersChanged, .effectWaiting, .callRinging, .callStopped,
              // Only a device that runs bots gets these.
              .hostedNote:

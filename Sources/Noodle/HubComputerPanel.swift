@@ -52,8 +52,10 @@ struct HubComputerPlace: Hashable {
     convenience init(_ id: UUID, on mirror: HubMirror, card: HubSurfaceTarget?) {
         self.init(card: card, computer: { mirror.computers.first { $0.id == id } }, status: { mirror.pairing.status },
                   live: { card in
-                      if let card { return HubLiveStream(try await mirror.openSurface(attachment: card.attachmentID, in: card.conversationID)) }
-                      return HubLiveStream(try await mirror.openSurface(computer: id))
+                      if case .card(let conversation, let attachment)? = card?.place {
+                          return HubLiveStream(try await mirror.pairing.open(mirror.source(of: attachment, in: conversation)))
+                      }
+                      return HubLiveStream(try await mirror.pairing.open(.own(.computer(id))))
                   },
                   files: { mirror.files(of: id) }, shell: { mirror.terminal(on: id) })
     }

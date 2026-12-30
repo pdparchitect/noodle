@@ -85,7 +85,7 @@ public struct HubPlan: Identifiable, Codable, Hashable, Sendable {
 }
 
 /// What a Hub's owner can leave out, for everyone or for a plan, keeping everything else they set for it.
-public enum HubOffer: Sendable {
+public enum HubOffer: CaseIterable, Sendable {
     case computers, browsers, noodlets
 }
 

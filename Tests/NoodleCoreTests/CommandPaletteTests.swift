@@ -22,7 +22,7 @@ final class CommandPaletteTests: XCTestCase {
         XCTAssertEqual(CommandPaletteQuery(">arch"), CommandPaletteQuery(scope: .commands, term: "arch"))
         XCTAssertEqual(CommandPaletteQuery("@ al"), CommandPaletteQuery(scope: .bots, term: "al"))
         XCTAssertEqual(CommandPaletteQuery("#"), CommandPaletteQuery(scope: .groups, term: ""))
-        XCTAssertEqual(CommandPaletteQuery("!ka"), CommandPaletteQuery(scope: .machines, term: "ka"))
+        XCTAssertEqual(CommandPaletteQuery("!ka"), CommandPaletteQuery(scope: .library, term: "ka"))
         XCTAssertEqual(CommandPaletteQuery(" al "), CommandPaletteQuery(scope: nil, term: "al"))
         // Only the first character is a prefix.
         XCTAssertEqual(CommandPaletteQuery("a>b"), CommandPaletteQuery(scope: nil, term: "a>b"))
@@ -35,6 +35,27 @@ final class CommandPaletteTests: XCTestCase {
         XCTAssertEqual(ids("#"), ["team"])
         // Computers and browsers share one prefix.
         XCTAssertEqual(ids("!"), ["kali", "research"])
+    }
+
+    /// @ or #, a whole name and then more words is a message to it, unless the words are more of another's name.
+    func testANameAndTextFindsWhoTheMessageIsFor() {
+        XCTAssertEqual(ids("@alfred have a look"), ["alfred"])
+        XCTAssertEqual(ids("@ALFRED, have a look"), ["alfred"])
+        XCTAssertEqual(ids("#launch team are we ready?"), ["team"])
+        for text in ["alfred have a look", "@alf have a look", "@alfreds have a look", "@launch team ready?", "!kali hello", ">new bot hello"] {
+            XCTAssertEqual(ids(text), [], text)
+        }
+        let entries = [
+            Entry(id: "lucky", kind: .bot, title: "Lucky"),
+            Entry(id: "starling", kind: .bot, title: "Lucky Starling"),
+            Entry(id: "other", kind: .bot, title: "Zoe"),
+            Entry(id: "zoe", kind: .bot, title: "Zoé"),
+        ]
+        func found(_ text: String) -> [String] { CommandPalette.results(entries, for: text).map(\.id) }
+        XCTAssertEqual(found("@lucky star"), ["starling"], "Still typing the longer name")
+        XCTAssertEqual(found("@lucky starling hello"), ["starling"])
+        XCTAssertEqual(found("@lucky hello"), ["lucky"])
+        XCTAssertEqual(found("@zoe hello"), ["other", "zoe"], "Two of one name are both offered")
     }
 
     func testTitlesThatStartWithTheTermComeFirstThenWordsThenAnywhereThenKeywords() {

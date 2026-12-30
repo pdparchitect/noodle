@@ -55,7 +55,7 @@ struct PionScenario: Decodable {
 
     /// A web page's card as it shows without the network: its title, and a picture in the scenario's folder.
     /// A browser in the real Browser views, never opening a page.
-    struct Browser: Decodable { let key: String; let name: String; var description: String?; var symbol: String?; let agents: [String] }
+    struct Browser: Decodable { let key: String; let name: String; var description: String?; var symbol: String?; let agents: [String]; var pinned: Bool? }
     struct LinkPreview: Decodable { let url: URL; var title: String?; var image: String? }
 
     struct Status: Decodable {
@@ -508,7 +508,10 @@ struct PionScenario: Decodable {
                 }
             }
         }
-        try model.repository.savePinnedConversationIDs((scenario.conversations ?? []).filter { $0.pinned == true }.compactMap { conversationIDs[$0.key] })
+        try model.repository.savePinnedConversationIDs(
+            (scenario.conversations ?? []).filter { $0.pinned == true }.compactMap { conversationIDs[$0.key] }
+            + (scenario.computers ?? []).filter { $0.pinned == true }.compactMap { computerIDs[$0.key] }
+            + (scenario.browsers ?? []).filter { $0.pinned == true }.compactMap { browserIDs[$0.key] })
         for agent in scenario.agents {
             guard let agentID = agentIDs[agent.key] else { continue }
             for task in agent.tasks ?? [] {

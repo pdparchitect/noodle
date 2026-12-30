@@ -1,0 +1,132 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+import Foundation
+import HubWire
+import Observation
+
+/// The person's own noodlets on a Hub, as this device last heard of them, kept for when the Hub is out of reach.
+@MainActor @Observable public final class HubLibrary {
+    public private(set) var noodlets: [LinkKeptNoodlet]
+    /// What each noodlet's manifest says, read once.
+    @ObservationIgnored private var about: [UUID: NoodletAbout] = [:]
+    @ObservationIgnored private let pairing: HubPairing
+    private var url: URL { pairing.directory.appendingPathComponent("noodlets.json") }
+
+    public init(pairing: HubPairing) {
+        self.pairing = pairing
+        noodlets = (try? JSONDecoder().decode([LinkKeptNoodlet].self,
+                                              from: Data(contentsOf: pairing.directory.appendingPathComponent("noodlets.json")))) ?? []
+        about = Self.about(noodlets)
+    }
+
+    /// Asks the Hub for them again. A Hub from before it listed them has none.
+    public func refresh() async throws {
+        guard pairing.status?.hasLibrary == true else { return }
+        guard case .noodlets(let listed) = try await pairing.request(.noodlets) else { throw LinkError("The Hub sent an unexpected answer.") }
+        keep(listed)
+    }
+
+    public func setPinnedAt(_ date: Date?, of id: UUID) {
+        var updated = noodlets
+        for index in updated.indices where updated[index].id == id { updated[index].pinnedAt = date }
+        keep(updated)
+    }
+
+    private func keep(_ listed: [LinkKeptNoodlet]) {
+        guard listed != noodlets else { return }
+        about = Self.about(listed)
+        noodlets = listed
+        try? JSONEncoder().encode(listed).write(to: url, options: .atomic)
+    }
+
+    /// A noodlet's preview picture, fetched once for as long as it stays the same; nil without one.
+    public func picture(of id: UUID) async -> Data? {
+        guard let noodlet = noodlets.first(where: { $0.id == id }), let revision = noodlet.pictureRevision else { return nil }
+        let pairing = pairing
+        let file = try? await NoodletPreview.file(id, revision: revision, kind: "png", in: folder) { _ in
+            guard case .picture(let data?) = try await pairing.request(.picture(.noodlet(id))) else { return nil }
+            return (data, true)
+        }
+        return file.flatMap { try? Data(contentsOf: $0) }
+    }
+
+    /// A copy of a noodlet's preview video, fetched once for as long as it stays the same; nil without one.
+    public func clip(of id: UUID) async throws -> URL? {
+        guard let noodlet = noodlets.first(where: { $0.id == id }), let revision = noodlet.clipRevision else { return nil }
+        let pairing = pairing
+        return try await NoodletPreview.file(id, revision: revision, kind: "mp4", in: folder) { offset in
+            guard case .chunk(let data, let total) = try await pairing.request(.noodletClip(id: id, offset: offset)) else { return nil }
+            return (data, offset + data.count >= total)
+        }
+    }
+
+    private var folder: URL { NoodletPreview.folder.appendingPathComponent(pairing.directory.lastPathComponent, isDirectory: true) }
+
+    /// What this Hub keeps for the person, for the Library: `bots` names a bot of the Hub's as this device knows it.
+    public func listings(computers: [LinkComputer], browsers: [LinkBrowser], bots: (UUID) -> UUID?) -> [LibraryListing] {
+        guard let hub = pairing.hub else { return [] }
+        let key = hub.key.spaceKey, status = pairing.status
+        var items: [LibraryListing] = []
+        if status?.offersNoodlets != false {
+            items += noodlets.map { noodlet in
+                let about = about[noodlet.id]
+                return LibraryListing(id: noodlet.id, kind: .noodlet, title: about?.title ?? "Noodlet", category: about?.category,
+                                      isGame: about.map { $0.category == "games" || $0.controls != nil } ?? false, hub: key,
+                                      bots: Set([noodlet.botID.flatMap(bots)].compactMap { $0 }), openedAt: noodlet.openedAt)
+            }
+        }
+        if status?.offersComputers != false {
+            items += computers.map {
+                LibraryListing(id: $0.id, kind: .computer, title: $0.name, detail: hub.name, hub: key, bots: Set($0.botIDs.compactMap(bots)))
+            }
+        }
+        // Opened with no card only by a Hub that knows how.
+        if status?.offersBrowsers != false, status?.hasLibrary == true {
+            items += browsers.map {
+                LibraryListing(id: $0.id, kind: .browser, title: $0.name, detail: hub.name, hub: key, bots: Set($0.botIDs.compactMap(bots)))
+            }
+        }
+        return items
+    }
+
+    /// What the Library says of a noodlet, from its manifest.
+    private struct NoodletAbout: Decodable {
+        struct Controls: Decodable {}
+        var title: String
+        var category: String?
+        var controls: Controls?
+    }
+
+    private static func about(_ noodlets: [LinkKeptNoodlet]) -> [UUID: NoodletAbout] {
+        Dictionary(noodlets.compactMap { noodlet in
+            (try? JSONDecoder().decode(NoodletAbout.self, from: noodlet.manifest)).map { (noodlet.id, $0) }
+        }) { first, _ in first }
+    }
+}
+
+/// Copies of noodlets' preview pictures and videos, wherever each noodlet is kept.
+public enum NoodletPreview {
+    public static let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Noodlet Previews", isDirectory: true)
+
+    /// The copy of one in `folder`, read a piece at a time from each offset until done, unless it is there already. Nil when
+    /// `read` has none.
+    public static func file(_ id: UUID, revision: String, kind: String, in folder: URL = folder,
+                            read: (_ offset: Int) async throws -> (data: Data, done: Bool)?) async throws -> URL? {
+        let files = FileManager.default, copy = folder.appendingPathComponent("\(id)-\(revision).\(kind)")
+        if files.fileExists(atPath: copy.path) { return copy }
+        var data = Data(), done = false
+        while !done {
+            guard let piece = try await read(data.count), !piece.data.isEmpty else { return nil }
+            try Task.checkCancellation()
+            data += piece.data
+            done = piece.done
+        }
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        for old in try files.contentsOfDirectory(atPath: folder.path) where old.hasPrefix(id.uuidString) && old.hasSuffix(".\(kind)") {
+            try? files.removeItem(at: folder.appendingPathComponent(old))
+        }
+        try data.write(to: copy, options: .atomic)
+        return copy
+    }
+}

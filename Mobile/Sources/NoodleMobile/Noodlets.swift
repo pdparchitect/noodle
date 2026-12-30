@@ -13,21 +13,21 @@ enum ScreenControlHaptics {
     static let key = "screenControlHaptics"
 }
 
-/// A noodlet opened from a conversation, which the controller's View button can swap for another
-/// of the conversation's noodlets while it plays on the TV, without closing.
+/// A noodlet opened from a conversation or the Library, which the controller's View button can swap for another
+/// of those beside it while it plays on the TV, without closing.
 struct NoodletPlayer: View {
     let chats: HubChats
-    let thread: HubThread
-    /// The conversation's noodlets, newest first.
-    let choices: [LinkAttachment]
-    @State var playing: LinkAttachment
+    /// The conversation's noodlets, newest first, or the Library's.
+    let choices: [LiveItem]
+    @State var playing: LiveItem
     /// Where the person asked to open the first one, if they did.
     @State var requested: NoodletManifest.Placement?
-    /// The choices with their pictures and names, as the conversation's cards show them.
-    @State private var fetched: [UUID: LinkAttachment] = [:]
+    /// One of them with its picture and name, as its card shows them.
+    let fetch: (LiveItem) async -> LiveItem
+    @State private var fetched: [LinkSource: LiveItem] = [:]
 
     var body: some View {
-        NoodletScreen(chats: chats, thread: thread, attachment: playing, requested: requested)
+        NoodletScreen(chats: chats, item: playing, requested: requested)
             .id(playing.id)
             .environment(\.noodletMenu, NoodletMenu(choices: Self.shown(choices, fetched: fetched), current: playing.id) { next in
                 requested = nil
@@ -35,13 +35,13 @@ struct NoodletPlayer: View {
             })
             .task {
                 for choice in choices where fetched[choice.id] == nil {
-                    fetched[choice.id] = await chats.sharedAttachment(choice, in: thread)
+                    fetched[choice.id] = await fetch(choice)
                 }
             }
     }
 
     /// Shared links carry no card, so each shows as fetched once it is.
-    static func shown(_ choices: [LinkAttachment], fetched: [UUID: LinkAttachment]) -> [LinkAttachment] {
+    static func shown(_ choices: [LiveItem], fetched: [LinkSource: LiveItem]) -> [LiveItem] {
         choices.map { fetched[$0.id] ?? $0 }
     }
 
@@ -50,12 +50,11 @@ struct NoodletPlayer: View {
     static func keepsAwake(onTV: Bool, controllerConnected: Bool, loading: Bool = false) -> Bool { onTV || controllerConnected || loading }
 }
 
-/// A noodlet a bot shared: run on this phone, or watched live from the Hub, where the person last
+/// A noodlet a bot shared or one of the person's own: run on this phone, or watched live from the Hub, where the person last
 /// chose or its bot suggested. A Hub from before phones ran noodlets always shows it live.
 struct NoodletScreen: View {
     let chats: HubChats
-    let thread: HubThread
-    let attachment: LinkAttachment
+    let item: LiveItem
     /// Where the person asked to open it from its card's menu, remembered for next time.
     var requested: NoodletManifest.Placement?
     var places = NoodletPlaces()
@@ -68,13 +67,13 @@ struct NoodletScreen: View {
     var body: some View {
         switch place {
         case .hub?:
-            LiveSurfaceScreen(chats: chats, thread: thread, attachment: attachment,
+            LiveSurfaceScreen(chats: chats, item: item,
                               runHere: readied.map { _ in { choose(.device) } })
         case .device?:
             if let readied {
                 NoodletDeviceScreen(chats: chats, session: readied.session, noodlet: readied.noodlet, manifest: readied.manifest,
                                     previous: readied.previous,
-                                    title: attachment.card?.title ?? readied.manifest.title,
+                                    title: readied.manifest.title,
                                     runOnHub: readied.manifest.streams && chats.streamsNoodlets ? { choose(.hub) } : nil)
             }
         case nil:
@@ -96,7 +95,7 @@ struct NoodletScreen: View {
 
     private func ready() async {
         do {
-            let session = try await chats.openNoodlet(attachment, in: thread)
+            let session = try await chats.pairing.openNoodlet(item.source)
             let noodlet = await session.noodlet
             let manifest = try JSONDecoder().decode(NoodletManifest.self, from: noodlet.manifest)
             readied = (session, noodlet, manifest,

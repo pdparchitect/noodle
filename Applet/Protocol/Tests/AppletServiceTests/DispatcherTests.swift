@@ -163,6 +163,69 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
         XCTAssertEqual(listed.items?.count, 0)
     }
 
+    /// The person's own list says enough to show each noodlet; a bot's does not carry it.
+    func testTheHostsOwnListDescribesEachNoodlet() async throws {
+        let dispatcher = try dispatcher()
+        let opened = await open(dispatcher, try noodlet(manifest: #"{"version":1,"title":"Chess","runtime":"html","entry":"index.html","category":"games"}"#))
+        _ = await dispatcher.perform(AppletRequest(.present, sessionID: opened.sessionID), caller: hub)
+        let own = await dispatcher.perform(AppletRequest(.list), caller: hub)
+        let item = try XCTUnwrap(own.items?.first)
+        XCTAssertNotNil(item.pictureRevision)
+        XCTAssertEqual(item.manifest?.category, "games")
+        XCTAssertEqual(item.bot, bot)
+        var asked = AppletRequest(.list)
+        asked.owner = bot
+        let forBot = await dispatcher.perform(asked, caller: hub)
+        XCTAssertEqual(forBot.items?.count, 1)
+        XCTAssertNil(forBot.items?.first?.manifest)
+        XCTAssertNil(forBot.items?.first?.bot)
+    }
+
+    /// What a bot only tried is nobody's yet: the list holds what a bot presented or a person opened, and says when.
+    func testTheHostsOwnListHoldsWhatWasPresentedOrOpenedByAPerson() async throws {
+        let dispatcher = try dispatcher()
+        dispatcher.now = { Date(timeIntervalSince1970: 1000) }
+        let opened = await open(dispatcher, try noodlet())
+        let tried = await dispatcher.perform(AppletRequest(.list), caller: hub)
+        XCTAssertEqual(tried.items?.count, 0)
+
+        var archive = AppletRequest(.archive)
+        archive.noodletID = opened.noodletID
+        archive.owner = bot
+        _ = await dispatcher.perform(archive, caller: hub)
+        let unasked = await dispatcher.perform(AppletRequest(.list), caller: hub)
+        XCTAssertEqual(unasked.items?.count, 0)
+        archive.forPerson = true
+        _ = await dispatcher.perform(archive, caller: hub)
+        let listed = await dispatcher.perform(AppletRequest(.list), caller: hub)
+        XCTAssertEqual(listed.items?.map(\.noodletID), [opened.noodletID])
+        XCTAssertEqual(listed.items?.first?.openedAt, Date(timeIntervalSince1970: 1000))
+        let kept = try BotLibrary(root: root.appendingPathComponent("Applet"), folders: [], secrets: AppletSecrets(storage: MemorySecrets()))
+        XCTAssertEqual(Array(kept.openedAt.values), [Date(timeIntervalSince1970: 1000)], "Kept past a restart")
+    }
+
+    func testTheHostsOwnListOffersAPreviewVideo() async throws {
+        let dispatcher = try dispatcher()
+        let opened = await open(dispatcher, try noodlet())
+        _ = await dispatcher.perform(AppletRequest(.present, sessionID: opened.sessionID), caller: hub)
+        let silent = await dispatcher.perform(AppletRequest(.list), caller: hub)
+        XCTAssertNil(silent.items?.first?.clipID)
+
+        let key = try XCTUnwrap(dispatcher.library.listed.first?.key), video = Data("video".utf8)
+        let folder = root.appendingPathComponent("Applet/Thumbnails")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try video.write(to: folder.appendingPathComponent("\(key).mp4"))
+        let listed = await dispatcher.perform(AppletRequest(.list), caller: hub)
+        let item = try XCTUnwrap(listed.items?.first)
+        XCTAssertNotNil(item.clipRevision)
+        var read = AppletRequest(.artifact)
+        read.artifactID = try XCTUnwrap(item.clipID)
+        let answered = await dispatcher.perform(read, caller: hub)
+        XCTAssertEqual(answered.data, video)
+        let again = await dispatcher.perform(AppletRequest(.list), caller: hub)
+        XCTAssertEqual(again.items, listed.items, "Nothing changed, so the list is the same")
+    }
+
     func testAScreenshotIsAPNGOfWhatThePageShows() async throws {
         let dispatcher = try dispatcher()
         let opened = await open(dispatcher, try noodlet())

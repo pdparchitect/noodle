@@ -70,9 +70,8 @@ public struct LinkSignInForm: Codable, Equatable, Sendable {
 /// form `signInForm` found. The Hub hands it to the browser and keeps nothing; descriptions and mirrors
 /// of it leave the values out, so they cannot reach a log.
 public struct LinkSignInFill: Codable, Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
-    /// The live view's conversation and attachment, as `openSurface` named them.
-    public var conversationID: UUID
-    public var attachmentID: UUID
+    /// The live view it is for, as it was opened.
+    public var source: LinkSource
     public var token: UUID
     /// Goes into username and email fields.
     public var username: String?
@@ -82,10 +81,9 @@ public struct LinkSignInFill: Codable, Equatable, Sendable, CustomStringConverti
     /// Submits the form once filled.
     public var submit: Bool
 
-    public init(conversationID: UUID, attachmentID: UUID, token: UUID, username: String? = nil, password: String? = nil,
+    public init(source: LinkSource, token: UUID, username: String? = nil, password: String? = nil,
                 newPassword: String? = nil, oneTimeCode: String? = nil, submit: Bool = false) {
-        self.conversationID = conversationID
-        self.attachmentID = attachmentID
+        self.source = source
         self.token = token
         self.username = username
         self.password = password
@@ -95,13 +93,14 @@ public struct LinkSignInFill: Codable, Equatable, Sendable, CustomStringConverti
     }
 
     private enum CodingKeys: String, CodingKey {
-        case conversationID, attachmentID, token, username, password, newPassword, oneTimeCode, submit
+        case conversationID, attachmentID, browserID, token, username, password, newPassword, oneTimeCode, submit
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        conversationID = try c.decode(UUID.self, forKey: .conversationID)
-        attachmentID = try c.decode(UUID.self, forKey: .attachmentID)
+        source = if let browser = try c.decodeIfPresent(UUID.self, forKey: .browserID) { .own(.browser(browser)) } else {
+            .card(conversationID: try c.decode(UUID.self, forKey: .conversationID), attachmentID: try c.decode(UUID.self, forKey: .attachmentID))
+        }
         token = try c.decode(UUID.self, forKey: .token)
         username = try c.decodeIfPresent(String.self, forKey: .username)
         password = try c.decodeIfPresent(String.self, forKey: .password)
@@ -110,12 +109,29 @@ public struct LinkSignInFill: Codable, Equatable, Sendable, CustomStringConverti
         submit = try c.decode(.submit, or: false)
     }
 
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch source {
+        case .card(let conversation, let attachment):
+            try c.encode(conversation, forKey: .conversationID)
+            try c.encode(attachment, forKey: .attachmentID)
+        case .own(.browser(let id)): try c.encode(id, forKey: .browserID)
+        case .own: throw LinkError("Only a browser is signed in to.")
+        }
+        try c.encode(token, forKey: .token)
+        try c.encodeIfPresent(username, forKey: .username)
+        try c.encodeIfPresent(password, forKey: .password)
+        try c.encodeIfPresent(newPassword, forKey: .newPassword)
+        try c.encodeIfPresent(oneTimeCode, forKey: .oneTimeCode)
+        try c.encode(submit, forKey: .submit)
+    }
+
     public var description: String {
-        "LinkSignInFill(conversationID: \(conversationID), attachmentID: \(attachmentID), token: \(token), values: redacted, submit: \(submit))"
+        "LinkSignInFill(source: \(source), token: \(token), values: redacted, submit: \(submit))"
     }
     public var debugDescription: String { description }
     public var customMirror: Mirror {
-        Mirror(self, children: ["conversationID": conversationID, "attachmentID": attachmentID, "token": token, "submit": submit],
+        Mirror(self, children: ["source": source, "token": token, "submit": submit],
                displayStyle: .struct)
     }
 }
@@ -131,12 +147,12 @@ public struct LinkSignInEntry: Equatable, Sendable {
 
     public init() {}
 
-    public func fill(_ form: LinkSignInForm, conversationID: UUID, attachmentID: UUID) -> LinkSignInFill {
+    public func fill(_ form: LinkSignInForm, for source: LinkSource) -> LinkSignInFill {
         let kinds = Set(form.fields.map(\.kind))
         func value(_ text: String, _ wanted: LinkSignInField.Kind...) -> String? {
             !text.isEmpty && !kinds.isDisjoint(with: wanted) ? text : nil
         }
-        return LinkSignInFill(conversationID: conversationID, attachmentID: attachmentID, token: form.token,
+        return LinkSignInFill(source: source, token: form.token,
                               username: value(username, .username, .email), password: value(password, .password),
                               newPassword: value(newPassword, .newPassword),
                               oneTimeCode: value(oneTimeCode.trimmingCharacters(in: .whitespaces), .oneTimeCode), submit: submit)

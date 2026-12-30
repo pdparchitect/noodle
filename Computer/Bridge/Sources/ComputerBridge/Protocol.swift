@@ -39,6 +39,8 @@ public struct RemoteComputer: Codable, Hashable, Identifiable, Sendable {
     public var owner: ComputerOwner?
     /// The release of its kind's system, as "Ubuntu 24.04", where its provider says.
     public var release: String?
+    /// Whether it is Noodle Hub's, for one of its people or for nobody any more, rather than this Mac's own.
+    public var hub: Bool?
     public init(id: UUID, name: String, description: String? = nil, kind: String, state: String, symbol: String, colour: Int = 0, icon: Data? = nil, hasWebDisplay: Bool? = nil,
                 owner: ComputerOwner? = nil, release: String? = nil) {
         self.id = id; self.name = name; self.description = description; self.kind = kind; self.state = state
@@ -423,6 +425,7 @@ public struct ComputerReference: Codable, Hashable, Sendable {
         // whom the Hub keeps it for is the Hub's.
         self.computer.description = nil
         self.computer.owner = nil
+        self.computer.hub = nil
         self.terminalPreview = String(terminalPreview.suffix(2000)); self.view = view; self.previewImage = previewImage
     }
 }
@@ -448,6 +451,7 @@ public struct ComputerCard: Codable, Hashable, Sendable {
         self.computer = computer; self.agentID = agentID; self.terminalID = terminalID
         self.computer.description = nil
         self.computer.owner = nil
+        self.computer.hub = nil
         self.capturedAt = Date(); self.terminalPreview = String(terminalPreview.suffix(2000))
         self.view = view; self.previewImage = previewImage
     }

@@ -8,7 +8,8 @@ import Foundation
 import Security
 #endif
 
-/// A space as one record in the person's private iCloud database, in a zone of its own, its contents encrypted.
+/// A space as one record in the person's private iCloud database, in a zone of its own, its contents encrypted. All's
+/// has only its pins, and no name, which a version from before All was kept passes over.
 public enum SpaceRecords {
     public static let recordType = "Space"
     public static let zoneID = CKRecordZone.ID(zoneName: "Spaces", ownerName: CKCurrentUserDefaultName)
@@ -18,16 +19,17 @@ public enum SpaceRecords {
     /// Over the fields iCloud last returned, when there are some, so saving it is a change rather than a conflict.
     public static func record(for space: CustomSpace, systemFields: Data?) -> CKRecord {
         let record = systemFields.flatMap(record(systemFields:)) ?? CKRecord(recordType: recordType, recordID: recordID(for: space.id))
+        record.encryptedValues["pins"] = try? JSONEncoder().encode(space.pins)
+        guard space.id != CustomSpace.allID else { return record }
         record.encryptedValues["name"] = space.name
         record.encryptedValues["members"] = try? JSONEncoder().encode(space.members)
-        record.encryptedValues["pins"] = try? JSONEncoder().encode(space.pins)
         record.encryptedValues["position"] = space.position
         return record
     }
 
     public static func space(from record: CKRecord) -> CustomSpace? {
         guard record.recordType == recordType, let id = UUID(uuidString: record.recordID.recordName),
-              let name: String = record.encryptedValues["name"] else { return nil }
+              let name = record.encryptedValues["name"] as String? ?? (id == CustomSpace.allID ? "" : nil) else { return nil }
         return CustomSpace(id: id, name: name, members: members(record.encryptedValues["members"]), pins: members(record.encryptedValues["pins"]),
                            position: record.encryptedValues["position"])
     }
@@ -51,7 +53,7 @@ public enum SpaceRecords {
     }
 }
 
-/// Carries the spaces the person made between their devices through their own iCloud. When two devices change
+/// Carries the spaces the person made, and All's pins, between their devices through their own iCloud. When two devices change
 /// the same space before hearing of each other, the one that sends last wins.
 @MainActor public final class SpaceCloudSync: CKSyncEngineDelegate {
     private let list: SpaceList
@@ -102,7 +104,7 @@ public enum SpaceRecords {
 
     private func sendEverything() {
         engine?.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: SpaceRecords.zoneID))])
-        send(saved: list.spaces.map(\.id), deleted: [])
+        send(saved: list.kept.map(\.id), deleted: [])
     }
 
     private func save() {
@@ -128,7 +130,7 @@ public enum SpaceRecords {
                 if deletion.reason == .encryptedDataReset {
                     sendEverything()
                 } else {
-                    list.applyRemote(saved: [], deleted: list.spaces.map(\.id))
+                    list.applyRemote(saved: [], deleted: list.kept.map(\.id))
                 }
             }
         case .fetchedRecordZoneChanges(let changes):

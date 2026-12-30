@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- Noodle’s new Library lists your noodlets by category, with the ones you opened last first, and plays their preview videos. Those you hide here stay out of it.
+- A noodlet a bot shows you is in the library at once, before you first open it.
+
 ### Changed
 
 - With Show in Dock off, Noodle Applet is now in the Dock while a noodlet or any other window is open, so it has its menu bar and is in the app switcher like any other app. It leaves the Dock when you close the last one. With one noodlet open, the icon is that noodlet’s own.

@@ -1196,6 +1196,20 @@ class TestSpeedTests(unittest.TestCase):
         for path in ['Sources/HubCore/HubBots.swift', 'Tests/HubCoreTests/HubBotsTests.swift']:
             self.assertIn('noodle', scope.affected([path]), path)
 
+    def test_windows_checks_both_configurations_with_separate_builds(self):
+        job = self.jobs['test-windows']
+        self.assertEqual(job['strategy']['matrix']['configuration'], ['debug', 'release'])
+        self.assertFalse(job['strategy']['fail-fast'])
+        for config, script in [('debug', 'test-windows'), ('release', 'package-windows-release')]:
+            active = [step.get('run', '') for step in job['steps']
+                      if 'if' not in step or condition(step['if'], {'matrix.configuration': config})]
+            self.assertEqual([run for run in active if run in (
+                './scripts/test-windows.ps1', './scripts/package-windows-release.ps1')],
+                [f'./scripts/{script}.ps1'])
+            if config == 'debug':
+                self.assertIn('NoodleBrand/Faces/', ' '.join(active))
+        self.assertNotIn('actions/cache', json.dumps(job))
+
     def test_build_caches_restore_everywhere_but_only_main_saves_them(self):
         for job, built in [('test-noodle', 'tests'), ('test-hub', 'build')]:
             steps = self.jobs[job]['steps']
