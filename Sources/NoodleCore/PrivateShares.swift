@@ -316,6 +316,16 @@ public final class PrivateShares: @unchecked Sendable {
                 return try load(id) != before
             }
             if changed == true { onChanged?(id) }
+            closeLeftovers(of: id, now: now)
+        }
+    }
+
+    /// Files a killed command left behind, and those opened just as their share ended.
+    private func closeLeftovers(of agentID: UUID, now: Date) {
+        lock.withLock {
+            guard let shares = try? load(agentID) else { return }
+            ShareFiles.sweep(keeping: Set(shares.filter { $0.state == .shared || $0.openedUntil != nil }.map(\.id)),
+                             workspace: repository.directory(forAgentID: agentID), now: now)
         }
     }
 
@@ -574,6 +584,18 @@ enum ShareFiles {
         guard let folder = try? WorkspaceMailbox(workspace: workspace, path: path) else { return }
         if let command { return folder.removeTree(share.uuidString + "-" + command.uuidString) }
         for name in (try? folder.names()) ?? [] where name.hasPrefix(share.uuidString) { folder.removeTree(name) }
+    }
+
+    /// How long a command's files stay when nothing deleted them; none is expected to run longer.
+    static let commandKept: TimeInterval = 86_400
+
+    static func sweep(keeping live: Set<UUID>, workspace: URL, now: Date) {
+        guard let folder = try? WorkspaceMailbox(workspace: workspace, path: path) else { return }
+        for name in (try? folder.names()) ?? [] {
+            let isCommand = name.count > 36, share = UUID(uuidString: String(name.prefix(36)))
+            let made = (try? FileManager.default.attributesOfItem(atPath: folder.url.appendingPathComponent(name).path))?[.modificationDate] as? Date
+            if share.map(live.contains) != true || (isCommand && now.timeIntervalSince(made ?? now) > commandKept) { folder.removeTree(name) }
+        }
     }
 
     static func removeAll(workspace: URL) {
