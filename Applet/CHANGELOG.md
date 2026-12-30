@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The sound in a recording of a noodlet that draws slowly lasts to the end. It could jump back, and stop before the picture did.
+
 ## [0.39.0] - 2026-12-30
 
 ### Added
