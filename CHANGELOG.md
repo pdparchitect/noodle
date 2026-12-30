@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Changed
+
+- The Library in the sidebar looks like your bots and groups: large icons when the sidebar shows icons, and rows that name what you opened last in a list.
+
 ## [0.117.0] - 2026-12-30
 
 ### Added
