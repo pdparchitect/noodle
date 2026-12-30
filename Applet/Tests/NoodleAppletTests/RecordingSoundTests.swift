@@ -45,10 +45,38 @@ import XCTest
         XCTAssertGreaterThan(levels(0.5, 1.5), 0.2, "The music playing before the recording is missing.")
     }
 
-    /// Opens `page` in the background, records it for three seconds while `during` runs, and
+    /// A page that freezes loses sound, which must not pull what it plays afterwards ahead of the picture.
+    func testSoundStaysWithThePictureAfterThePageFroze() async throws {
+        let page = """
+            <title>Tone</title><script>
+            const context = new AudioContext(), tone = context.createOscillator(), gain = context.createGain();
+            gain.gain.value = 0;
+            tone.connect(gain).connect(context.destination);
+            tone.start();
+            // The page's clock stands still while it is filmed, so what takes 400 ms is counted beforehand.
+            let x = 1, turns = 0;
+            const work = count => { for (let i = 0; i < count; i++) x = Math.sin(x + i); };
+            window.measure = () => { for (const start = performance.now(); performance.now() - start < 400;) { work(10000); turns += 10000; } };
+            window.go = () => {
+              for (const at of [600, 1200, 1800, 2400]) setTimeout(() => work(turns), at);
+              setTimeout(() => { gain.gain.value = 0.5; }, 7000);
+              setTimeout(() => { gain.gain.value = 0; }, 8000);
+            };
+            </script>
+            """
+        let (levels, _) = try await record(page, seconds: 9) { session in
+            _ = try await session.web?.evaluate("go(); return true")
+        } before: { session in
+            _ = try await session.web?.evaluate("await context.resume(); measure(); return true")
+        }
+        XCTAssertLessThan(levels(6.2, 6.8), 0.01, "The sound is ahead of the picture.")
+        XCTAssertGreaterThan(levels(7.45, 7.85), 0.1, "The sound is not where the page played it.")
+    }
+
+    /// Opens `page` in the background, records it for `seconds` while `during` runs, and
     /// returns the recording's sound levels and whether the page stayed muted on the Mac.
     private func record(
-        _ page: String, during: (NoodletSession) async throws -> Void,
+        _ page: String, seconds: Double = 3, during: (NoodletSession) async throws -> Void,
         before: (NoodletSession) async throws -> Void = { _ in }
     ) async throws -> (levels: (Double, Double) -> Double, muted: Bool) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -78,14 +106,14 @@ import XCTest
 
         var record = AppletRequest(.recordStart)
         record.sessionID = sessionID
-        // Ask for exactly the three seconds recorded. A film stopped once its time is up finishes
+        // Ask for exactly the seconds recorded. A film stopped once its time is up finishes
         // the frames a busy machine still owes it; one stopped early is cut where filming has
-        // reached, and its sound with it, which can leave less than three seconds.
-        record.duration = 3
+        // reached, and its sound with it, which can leave less.
+        record.duration = seconds
         _ = try await runtime.handle(record, identity: AppletBuildIdentity.current.noodleID).checked()
         let clock = ContinuousClock(), start = clock.now
         try await during(session)
-        try await Task.sleep(until: start + .seconds(3))
+        try await Task.sleep(until: start + .seconds(seconds))
         var stop = AppletRequest(.recordStop)
         stop.sessionID = sessionID
         _ = try await runtime.handle(stop, identity: AppletBuildIdentity.current.noodleID).checked()
