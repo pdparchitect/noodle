@@ -3,17 +3,17 @@
 
 import Foundation
 
-/// What the command palette lists. Bots and groups come first, as the switcher it mostly is, then computers and
-/// browsers, then commands, which act on what the window shows.
+/// What the command palette lists. Bots and groups come first, as the switcher it mostly is, then noodlets,
+/// computers and browsers, then commands, which act on what the window shows.
 public enum CommandPaletteKind: Sendable {
-    case bot, group, machine, browser, command
+    case bot, group, noodlet, machine, browser, command
 
     /// Which typed prefix narrows the palette to this kind.
     public var scope: CommandPaletteScope {
         switch self {
         case .bot: .bots
         case .group: .groups
-        case .machine, .browser: .machines
+        case .noodlet, .machine, .browser: .library
         case .command: .commands
         }
     }
@@ -21,7 +21,7 @@ public enum CommandPaletteKind: Sendable {
     fileprivate var section: Int {
         switch self {
         case .bot, .group: 0
-        case .machine, .browser: 1
+        case .noodlet, .machine, .browser: 1
         case .command: 2
         }
     }
@@ -33,8 +33,8 @@ public enum CommandPaletteScope: Character, CaseIterable, Sendable {
     case bots = "@"
     /// Groups, and the Investigations and Missions that are groups too.
     case groups = "#"
-    /// Computers and browsers.
-    case machines = "!"
+    /// Noodlets, computers and browsers.
+    case library = "!"
 }
 
 /// What was typed: an optional scope, then the term.

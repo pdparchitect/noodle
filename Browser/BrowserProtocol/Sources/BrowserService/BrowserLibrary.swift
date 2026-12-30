@@ -49,7 +49,11 @@ public struct BrowserProfile: Codable, Identifiable, Equatable, Sendable {
         self.id = id; self.name = name; self.colour = colour; symbol = "globe"
         muted = true; paused = false; tabs = []; downloads = []
     }
-    public var remote: RemoteBrowser { .init(id: id, name: name, description: description, symbol: symbol, colour: colour, icon: catalogueIcon, muted: muted, paused: paused, tabCount: tabs.count, owner: hubOwner) }
+    public var remote: RemoteBrowser {
+        var remote = RemoteBrowser(id: id, name: name, description: description, symbol: symbol, colour: colour, icon: catalogueIcon, muted: muted, paused: paused, tabCount: tabs.count, owner: hubOwner)
+        remote.hub = hub
+        return remote
+    }
     private var catalogueIcon: Data? {
         #if canImport(AppKit)
         guard let iconImage, let source = CGImageSourceCreateWithData(iconImage as CFData, nil),

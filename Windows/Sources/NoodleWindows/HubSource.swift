@@ -578,5 +578,5 @@ import ProductIdentity
 }
 
 extension HubChats {
-    var spaceKey: String? { pairing.hub?.key.x963.base64EncodedString() }
+    var spaceKey: String? { pairing.hub?.key.spaceKey }
 }

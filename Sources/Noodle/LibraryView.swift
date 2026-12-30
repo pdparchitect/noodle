@@ -1,0 +1,306 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+import AppKit
+import AppletBridge
+import HubLink
+import NoodleCore
+import NoodleRuntime
+import NoodleRuntimeSettings
+import NoodleSettingsUI
+import NoodletRuntime
+import SwiftUI
+
+extension LibrarySection {
+    var symbol: String {
+        switch self {
+        case .recent: "clock"
+        case .category(let name): NoodletManifest.symbol(forCategory: name)
+        case .computers: "desktopcomputer"
+        case .browsers: "globe"
+        }
+    }
+
+    /// What the shown space holds, by row.
+    @MainActor static func shelves(in store: NoodleStore) -> [(section: LibrarySection, items: [LibraryListing])] {
+        shelves(store.library, categories: NoodletManifest.knownCategories)
+    }
+}
+
+/// The Library at the foot of the sidebar when View › Sidebar › Show Library is on: one line for each category of
+/// noodlets, then computers and browsers, each opening its page in the main window.
+struct SidebarLibrary: View {
+    static let key = "sidebarShowsLibrary"
+    @Environment(NoodleStore.self) private var store
+    /// In a list, a section; in the icon grid, the same lines under a title.
+    let inList: Bool
+
+    var body: some View {
+        let shelves = LibrarySection.shelves(in: store)
+        if !shelves.isEmpty {
+            if inList {
+                Section("Library") {
+                    ForEach(shelves, id: \.section) { shelf in
+                        row(shelf.section, count: shelf.items.count).tag(SidebarSelection.library(shelf.section))
+                    }
+                }
+            } else {
+                SidebarGridHeading(title: "Library")
+                VStack(spacing: 0) {
+                    ForEach(shelves, id: \.section) { shelf in
+                        let selected = store.libraryShown == shelf.section
+                        Button { store.showLibrary(shelf.section) } label: {
+                            row(shelf.section, count: shelf.items.count)
+                                .padding(.horizontal, 6)
+                                .background(Color.accentColor.opacity(selected ? 0.18 : 0), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+    }
+
+    private func row(_ section: LibrarySection, count: Int) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: section.symbol).font(.system(size: 13)).foregroundStyle(.secondary).frame(width: 20)
+                .accessibilityHidden(true)
+            Text(section.title).font(.system(size: 13)).lineLimit(1)
+            Spacer(minLength: 4)
+            Text("\(count)").font(.system(size: 11.5)).monospacedDigit().foregroundStyle(.secondary)
+        }
+        // A list adds its own space around each row.
+        .frame(height: inList ? 18 : 24)
+        .listRowInsets(EdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 10))
+        .listRowSeparator(.hidden)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// View › Sidebar › Show Library.
+struct SidebarLibraryToggle: View {
+    @AppStorage(SidebarLibrary.key) private var showsLibrary = false
+
+    var body: some View { Toggle("Show Library", isOn: $showsLibrary) }
+}
+
+extension NoodleStore {
+    /// A copy of a noodlet's preview video on this Mac; nil without one.
+    func libraryClip(of item: LibraryListing) async -> URL? {
+        if let hub = item.hub { return try? await mirror(withSpaceKey: hub)?.library.clip(of: item.id) }
+        guard let noodlet = applets.noodlets.first(where: { $0.noodletID == item.id }), let revision = noodlet.clipRevision else { return nil }
+        return try? await NoodletPreview.file(item.id, revision: revision, kind: "mp4") { await self.applets.clip(of: noodlet, from: $0) }
+    }
+}
+
+/// Keeps the list of noodlets current while the sidebar shows the Library or something is searched for, and leaves its
+/// page when it is turned off.
+struct LibraryUpdater: ViewModifier {
+    @Environment(NoodleStore.self) private var store
+    let shown: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: shown || store.showsCommandPalette || store.sidebarSearch != nil) {
+                guard shown || store.showsCommandPalette || store.sidebarSearch != nil, store.connectsServices else { return }
+                while !Task.isCancelled {
+                    _ = try? await store.applets.listedNoodlets()
+                    try? await Task.sleep(for: .seconds(5))
+                }
+            }
+            .onChange(of: shown, initial: true) { if !shown { store.closeLibrary() } }
+    }
+}
+
+extension NoodleStore {
+    /// Everything in the Library whatever the space, for the command palette, the noodlets opened last first.
+    var paletteLibrary: [CommandPaletteItem] {
+        everyLibraryListing.sorted { ($0.openedAt ?? .distantPast) > ($1.openedAt ?? .distantPast) }.map { item in
+            let bots = agents.filter { item.bots.contains($0.id) }.map(\.displayName)
+            let kind: CommandPaletteKind = switch item.kind {
+            case .noodlet: .noodlet
+            case .computer: .machine
+            case .browser: .browser
+            }
+            return CommandPaletteItem(id: "library:\(item.hub ?? ""):\(item.id)", kind: kind, title: item.title,
+                                      detail: item.kind == .noodlet ? bots.joined(separator: ", ") : item.detail ?? "",
+                                      keywords: bots + [item.category, item.detail].compactMap { $0 },
+                                      icon: AnyView(LibraryIcon(item: item, size: 24).environment(self))) { self.openListing(item) }
+        }
+    }
+
+    func openListing(_ item: LibraryListing) {
+        Task {
+            do { try await open(item) } catch is CancellationError {} catch { errorMessage = error.localizedDescription }
+        }
+    }
+}
+
+/// Something of the Library a search in the sidebar found, which a click opens.
+struct LibrarySearchRow: View {
+    @Environment(NoodleStore.self) private var store
+    let item: LibraryListing
+
+    var body: some View {
+        Button { store.openListing(item) } label: {
+            HStack(spacing: 8) {
+                LibraryIcon(item: item, size: 22)
+                Text(item.title).font(.system(size: 13)).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .frame(height: 26)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// One row of the Library as cards, in the main window.
+struct LibraryPage: View {
+    @Environment(NoodleStore.self) private var store
+    let section: LibrarySection
+    @State private var search = ""
+
+    var body: some View {
+        let items = LibrarySection.shelves(in: store).first { $0.section == section }?.items
+        let found = items?.filter { search.isEmpty || SearchQuery.matches(search, [$0.title, $0.detail]) } ?? []
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 200, maximum: 340), spacing: 18)], spacing: 18) {
+                ForEach(found) { LibraryCard(item: $0) }
+            }
+            .padding(20)
+        }
+        .overlay { if found.isEmpty, !search.isEmpty { ContentUnavailableView.search(text: search) } }
+        .searchable(text: $search, placement: .toolbar, prompt: "Search \(section.title)")
+        .foldsToolbarSearch()
+        .toolbar {
+            ToolbarSpacer(.flexible)
+            DefaultToolbarItem(kind: .search, placement: .automatic)
+        }
+        // Its last one went, or another space holds none.
+        .onChange(of: items == nil, initial: true) { _, gone in if gone { store.closeLibrary() } }
+        .onChange(of: section) { search = "" }
+    }
+}
+
+private struct LibraryCard: View {
+    @Environment(NoodleStore.self) private var store
+    let item: LibraryListing
+    @State private var picture: NSImage?
+    @State private var hovered = false
+    /// Its preview video, played in place of its picture while the pointer rests on it.
+    @State private var clip: URL?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: open) {
+            VStack(alignment: .leading, spacing: 0) {
+                Color.primary.opacity(0.05)
+                    .frame(height: item.kind == .noodlet ? 130 : 96)
+                    .overlay {
+                        if let picture { Image(nsImage: picture).resizable().aspectRatio(contentMode: .fill) } else { LibraryIcon(item: item, size: 56) }
+                    }
+                    // Clicks are the card's.
+                    .overlay { if let clip { ClipView(url: clip).allowsHitTesting(false).accessibilityHidden(true) } }
+                    .clipped()
+                HStack(spacing: 8) {
+                    if picture != nil { LibraryIcon(item: item, size: 22) }
+                    Text(item.title).font(.system(size: 13.5, weight: .semibold)).lineLimit(1).help(item.title)
+                    Spacer(minLength: 0)
+                    // A noodlet's detail is its bot, whose picture says it.
+                    if item.kind != .noodlet, let detail = item.detail {
+                        Text(detail).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    // Room for the pictures, which are buttons of their own over the card's.
+                    bots.hidden()
+                }
+                .frame(height: 24)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+            }
+            .background(Color(nsColor: .controlBackgroundColor))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(hovered ? 0.25 : 0.1)) }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([item.title, item.detail].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(.default, open)
+        .overlay(alignment: .bottomTrailing) { bots.frame(height: 24).padding(.horizontal, 12).padding(.vertical, 9) }
+        .onHover { hovered = $0 }
+        .task(id: hovered) {
+            clip = nil
+            // Only where the pointer rests, not on every card it crosses.
+            guard hovered, !reduceMotion, item.kind == .noodlet, (try? await Task.sleep(for: .milliseconds(250))) != nil else { return }
+            let copy = await store.libraryClip(of: item)
+            if !Task.isCancelled { clip = copy }
+        }
+        .contextMenu { Button("Open", action: open) }
+        .task(id: item.id) {
+            // Only a preview its bot presented; without one the card shows the icon.
+            guard item.kind == .noodlet else { return }
+            if let hub = item.hub { return picture = await store.mirror(withSpaceKey: hub)?.library.picture(of: item.id).flatMap(NSImage.init(data:)) }
+            guard store.connectsServices else { return }
+            picture = try? await NoodletAttachmentCard.load(NoodletLink.url(for: item.id), from: store.applets, presentedOnly: true).image
+        }
+    }
+
+    private func open() { store.openListing(item) }
+
+    /// The bots that made it or use it, each picture opening its profile; past three, the rest as a number.
+    @ViewBuilder private var bots: some View {
+        let bots = store.agents.filter { item.bots.contains($0.id) }
+        if !bots.isEmpty {
+            HStack(spacing: 4) {
+                HStack(spacing: -6) { ForEach(bots.prefix(3)) { AgentProfileButton(agent: $0, size: 22) } }
+                if bots.count > 3 {
+                    Text("+\(bots.count - 3)").font(.system(size: 11)).foregroundStyle(.secondary)
+                        .help(bots.dropFirst(3).map(\.displayName).formatted(.list(type: .and)))
+                }
+            }
+            .fixedSize()
+        }
+    }
+}
+
+/// A noodlet's icon, or a computer's or browser's picture, wherever it is kept.
+struct LibraryIcon: View {
+    @Environment(NoodleStore.self) private var store
+    let item: LibraryListing
+    let size: CGFloat
+
+    var body: some View {
+        let mirror = item.hub.flatMap { store.mirror(withSpaceKey: $0) }
+        switch item.kind {
+        case .noodlet:
+            let manifest = item.hub == nil ? store.applets.noodlets.first { $0.noodletID == item.id }?.manifest
+                : mirror?.library.noodlets.first { $0.id == item.id }.flatMap { try? JSONDecoder().decode(NoodletManifest.self, from: $0.manifest) }
+            if let manifest {
+                NoodletIcon(manifest, package: nil, size: size)
+            } else {
+                Image(systemName: "square.grid.2x2").font(.system(size: size * 0.6)).foregroundStyle(.secondary)
+            }
+        case .computer:
+            if let kept = mirror?.computers.first(where: { $0.id == item.id }) {
+                avatar(kept.name, kept.symbol, kept.colour, kept.icon, size)
+            } else if let own = store.computers.registry.computers.first(where: { $0.id == item.id }) {
+                avatar(own.name, own.symbol, own.colour, own.icon, size)
+            }
+        case .browser:
+            if let kept = mirror?.browsers.first(where: { $0.id == item.id }) {
+                avatar(kept.name, kept.symbol, kept.colour, kept.icon, size)
+            } else if let own = store.browsers.registry.browsers.first(where: { $0.id == item.id }) {
+                avatar(own.name, own.symbol, own.colour, own.icon, size)
+            }
+        }
+    }
+
+    private func avatar(_ name: String, _ symbol: String, _ colour: Int, _ icon: Data?, _ size: CGFloat) -> some View {
+        CompanionAssignmentAvatar(item: CompanionAssignmentItem(id: item.id, name: name, state: "", symbol: symbol, colour: colour, icon: icon), size: size)
+    }
+}

@@ -34,7 +34,7 @@ import NoodleRuntimeSettings
     private func readied(_ manifest: String, places: NoodletPlaces, hubRuns: Bool = true) async throws -> HubNoodletRun {
         let run = HubNoodletRun(target: HubSurfaceTarget(conversationID: UUID(), attachmentID: UUID(), title: "Orbit", noodlet: true), places: places)
         let noodlet = LinkNoodlet(grant: UUID(), noodletID: UUID(), revision: "1", byteCount: 1, manifest: Data(manifest.utf8))
-        try await run.use(try await LinkNoodletSession.open(conversationID: UUID(), attachmentID: UUID()) { _ in .noodlet(noodlet) }, hubRuns: hubRuns)
+        try await run.use(try await LinkNoodletSession.open(.card(conversationID: UUID(), attachmentID: UUID())) { _ in .noodlet(noodlet) }, hubRuns: hubRuns)
         return run
     }
 

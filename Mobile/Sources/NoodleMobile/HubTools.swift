@@ -85,9 +85,6 @@ extension HubChats {
 
     // MARK: Computers and browsers
 
-    /// One of this user's computers live, with no card of it.
-    func openSurface(computer: UUID) async throws -> LinkChannel { try await pairing.channel(.openComputerSurface(id: computer)) }
-
     func computerTemplates() async throws -> [LinkComputerTemplate] {
         guard case .computerTemplates(let templates) = try await pairing.request(.computerTemplates) else {
             throw LinkError("The Hub sent an unexpected answer.")
@@ -174,19 +171,6 @@ extension HubChats {
         guard var bot = self.agent(agent.id) else { throw LinkError("The bot is no longer on the Hub.") }
         bot.draft.imageGeneration = on
         try await update(bot)
-    }
-
-    /// Opens the live view of what a link in the bot's conversation points at.
-    func openSurface(_ attachment: LinkAttachment, in conversation: some HubConversation) async throws -> LinkChannel {
-        try await pairing.channel(.openSurface(conversationID: conversation.conversationID, attachmentID: attachment.id))
-    }
-
-    /// Opens a noodlet a bot shared to run on this phone.
-    func openNoodlet(_ attachment: LinkAttachment, in conversation: some HubConversation) async throws -> LinkNoodletSession {
-        let pairing = pairing
-        return try await LinkNoodletSession.open(conversationID: conversation.conversationID, attachmentID: attachment.id) {
-            try await pairing.request($0)
-        }
     }
 
     /// Shared links use the same metadata as their cards, without starting their live views.
@@ -1072,6 +1056,12 @@ struct LiveSurfaceScreen: View {
 
     private var title: String { attachment?.card?.title ?? computer?.name ?? "Live" }
 
+    /// How the Hub knows what is shown.
+    private var source: LinkSource? {
+        if let attachment, let thread { return .card(conversationID: thread.conversationID, attachmentID: attachment.id) }
+        return computer.map { .own(.computer($0.id)) }
+    }
+
     private func toggleMarkUp() {
         guard still == nil else {
             still = nil
@@ -1153,10 +1143,8 @@ struct LiveSurfaceScreen: View {
         }
         .tvConnectionAlert(isPresented: $connectingTV)
         .sheet(isPresented: Binding(get: { signInForm != nil }, set: { if !$0 { signInForm = nil } })) {
-            if let form = signInForm, let thread, let attachment {
-                BrowserSignInSheet(form: form) { entry in
-                    try await chats.fillSignIn(entry.fill(form, conversationID: thread.conversationID, attachmentID: attachment.id))
-                }
+            if let form = signInForm, let source {
+                BrowserSignInSheet(form: form) { try await chats.pairing.fillSignIn($0, form: form, for: source) }
             }
         }
         .alert("Can't Sign In", isPresented: Binding(get: { signInProblem != nil }, set: { if !$0 { signInProblem = nil } })) {
@@ -1190,11 +1178,11 @@ struct LiveSurfaceScreen: View {
 
     /// Asks the Hub, once, for the sign-in fields of the page shown.
     private func findSignIn() {
-        guard let thread, let attachment else { return }
+        guard let source else { return }
         findingSignIn = true
         Task {
             defer { findingSignIn = false }
-            do { signInForm = try await chats.signInForm(attachment, in: thread) }
+            do { signInForm = try await chats.pairing.signInForm(source) }
             catch { signInProblem = error.localizedDescription }
         }
     }
@@ -1202,10 +1190,8 @@ struct LiveSurfaceScreen: View {
     private func follow() async {
         feed.onFirstPicture = { showing = true }
         do {
-            let channel: LinkChannel
-            if let attachment, let thread { channel = try await chats.openSurface(attachment, in: thread) }
-            else if let computer { channel = try await chats.openSurface(computer: computer.id) }
-            else { throw LinkError("The computer is no longer on the Hub.") }
+            guard let source else { throw LinkError("The computer is no longer on the Hub.") }
+            let channel = try await chats.pairing.open(source)
             self.channel = channel
             defer { channel.cancel() }
             // A noodlet with no keys still gets the View button's menu.

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- Noodle’s new Library lists your noodlets by category, with the ones you opened last first, and plays their preview videos. Those you hide here stay out of it.
+- A noodlet a bot shows you is in the library at once, before you first open it.
+
 ## [0.38.0] - 2026-12-30
 
 ### Added

@@ -127,6 +127,16 @@ import XCTest
         XCTAssertEqual(try f.repository.loadPinnedConversationIDs(), [f.directB.id])
     }
 
+    func testDraggingPinsKeepsTheirNewOrder() throws {
+        let f = try fixture(), group = try f.group(name: "Launch team")
+        for id in [group.id, f.directA.id, f.directB.id] { f.store.setPinned(true, conversationID: id) }
+
+        f.store.movePins(fromOffsets: [2], toOffset: 0)
+
+        XCTAssertEqual(f.store.pinnedConversations.map(\.id), [f.directB.id, group.id, f.directA.id])
+        XCTAssertEqual(try f.repository.loadPinnedConversationIDs(), [f.directB.id, group.id, f.directA.id])
+    }
+
     /// A muted group leaves Unread and the Dock's count but keeps its dot, and stays muted after a reload.
     /// Bots' own conversations always notify.
     func testAMutedGroupLeavesUnreadAndTheDockCount() throws {

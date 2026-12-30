@@ -32,7 +32,7 @@ final class LinkNoodletSessionTests: XCTestCase {
 
     func testAForgottenNoodletIsReadiedAgain() async throws {
         let hub = Hub()
-        let session = try await LinkNoodletSession.open(conversationID: UUID(), attachmentID: UUID()) { try await hub.answer($0) }
+        let session = try await LinkNoodletSession.open(.card(conversationID: UUID(), attachmentID: UUID())) { try await hub.answer($0) }
         let first = await session.noodlet.grant
         await hub.forget()
         let files = try await session.archive(from: 0)

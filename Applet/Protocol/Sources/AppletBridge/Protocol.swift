@@ -114,6 +114,8 @@ public struct AppletRequest: Codable, Sendable {
     public var annotation: AppletAnnotation?
     /// Given when the person agreed to close a bot's test session of the noodlet to open it.
     public var closeTestSession: Bool?
+    /// Given by a Hub when a person opens a noodlet from one of their devices, so it counts as opened.
+    public var forPerson: Bool?
     public init(_ operation: AppletOperation, sessionID: UUID? = nil) {
         self.operation = operation
         self.sessionID = sessionID
@@ -301,7 +303,7 @@ public struct AppletRenderingState: Codable, Sendable {
     public var lastAnimationFrameTimestamp: Double?
 }
 
-public struct AppletItem: Codable, Sendable, Identifiable {
+public struct AppletItem: Codable, Sendable, Identifiable, Equatable {
     public var id: String { path }
     public var path: String
     public var noodletID: UUID?
@@ -310,6 +312,16 @@ public struct AppletItem: Codable, Sendable, Identifiable {
     public var runtime: String
     public var sessionID: UUID?
     public var state: String?
+    /// For the host app's own library, never for a bot: what the noodlet says of itself, the bot whose workspace holds
+    /// it, and when a person last opened it.
+    public var manifest: NoodletManifest?
+    public var bot: String?
+    public var openedAt: Date?
+    /// What changes whenever its preview picture does, which `info` gives; none without one.
+    public var pictureRevision: String?
+    /// Its preview video, read as an `artifact`, and what changes whenever the video does; none without one.
+    public var clipID: UUID?
+    public var clipRevision: String?
     public init(
         path: String, title: String, runtime: String, sessionID: UUID? = nil, state: String? = nil
     ) {

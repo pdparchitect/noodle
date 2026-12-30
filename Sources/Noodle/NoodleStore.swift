@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import AppKit
+import AppletBridge
+import BrowserBridge
+import ComputerBridge
 import Foundation
 import HubCore
 import HubLink
@@ -132,10 +135,29 @@ final class NoodleStore {
     /// What the main window shows, remembered so Noodle opens on it again next time.
     var selectedConversationID: UUID? {
         didSet {
-            if selectedConversationID != oldValue {
+            if selectedConversationID != nil { libraryShown = nil }
+            // The Library in its place leaves it remembered.
+            if selectedConversationID != oldValue, libraryShown == nil {
                 UserDefaults.standard.set(selectedConversationID?.uuidString, forKey: Self.selectionKey)
             }
         }
+    }
+    /// The part of the Library the main window shows in place of a conversation.
+    private(set) var libraryShown: LibrarySection?
+    func showLibrary(_ section: LibrarySection) {
+        libraryShown = section
+        selectedConversationID = nil
+    }
+    /// Back to the conversation it was opened over.
+    func closeLibrary() {
+        guard libraryShown != nil else { return }
+        libraryShown = nil
+        selectedConversationID = savedConversationID ?? conversations.first { !isArchived($0) }?.id
+    }
+    /// The one the main window was left on last time, while it is still there and not archived.
+    private var savedConversationID: UUID? {
+        let saved = UserDefaults.standard.string(forKey: Self.selectionKey).flatMap(UUID.init(uuidString:))
+        return conversations.first { $0.id == saved && !isArchived($0) }?.id
     }
     static let selectionKey = "Noodle.selectedConversation"
     var searchText = "" {
@@ -585,7 +607,7 @@ final class NoodleStore {
                order: hubSpaceOrder, custom: customSpaces)
     }
 
-    private func mirror(withSpaceKey key: String) -> HubMirror? {
+    func mirror(withSpaceKey key: String) -> HubMirror? {
         hubMirrors.first { Self.spaceKey(of: $0) == key }
     }
 
@@ -617,7 +639,7 @@ final class NoodleStore {
         UserDefaults.standard.set(space, forKey: Self.spaceKey)
     }
 
-    private static func spaceKey(of mirror: HubMirror) -> String? { mirror.pairing.hub?.key.x963.base64EncodedString() }
+    private static func spaceKey(of mirror: HubMirror) -> String? { mirror.pairing.hub?.key.spaceKey }
 
     /// The joined Hubs in the order the person put their spaces in, after All.
     var spaceMirrors: [HubMirror] {
@@ -752,17 +774,68 @@ final class NoodleStore {
         return conversations.filter { !isArchived($0) && space?.contains($0.id) != false }
     }
 
-    /// What the sidebar shows while searching, whatever its style: bots and groups by name, then each message
+    /// What the shown space holds of the Library.
+    var library: [LibraryListing] {
+        let held = shownSpaceConversationIDs
+        return spaces.library(everyLibraryListing, bots: Set(conversations.filter { held?.contains($0.id) != false }.flatMap(\.participantIDs)))
+    }
+
+    /// The noodlets, computers and browsers on this Mac and on its Hubs.
+    var everyLibraryListing: [LibraryListing] {
+        func assigned(_ agents: [String: Set<UUID>], _ id: UUID) -> Set<UUID> {
+            Set(agents.compactMap { $0.value.contains(id) ? UUID(uuidString: $0.key) : nil })
+        }
+        var items = applets.noodlets.compactMap { item in
+            item.noodletID.map {
+                let bot = item.bot.flatMap(UUID.init(uuidString:))
+                return LibraryListing(id: $0, kind: .noodlet, title: item.title, detail: bot.flatMap { id in agents.first { $0.id == id }?.displayName },
+                                      category: item.manifest?.category, bots: bot.map { [$0] } ?? [], openedAt: item.openedAt)
+            }
+        }
+        // Those a Hub on this Mac keeps are its people's, listed by the Hub.
+        items += computers.registry.computers.filter { $0.hub != true && $0.owner == nil }.map {
+            LibraryListing(id: $0.id, kind: .computer, title: $0.name, detail: $0.state.capitalized, bots: assigned(computers.registry.agents, $0.id))
+        }
+        items += browsers.registry.browsers.filter { $0.hub != true && $0.owner == nil }.map {
+            LibraryListing(id: $0.id, kind: .browser, title: $0.name, bots: assigned(browsers.registry.agents, $0.id))
+        }
+        for mirror in hubMirrors {
+            items += mirror.library.listings(computers: mirror.computers, browsers: mirror.browsers) { mirror.localAgentID(remote: $0) }
+        }
+        return items
+    }
+
+    /// Opens something from the Library, in the app it runs in or, on a Hub, live.
+    func open(_ item: LibraryListing) async throws {
+        if let hub = item.hub {
+            guard let mirror = mirror(withSpaceKey: hub) else { return }
+            switch item.kind {
+            case .noodlet: surfacePanels.open(HubSurfaceTarget(.noodlet(item.id), hub: hub, title: item.title), store: self)
+            case .browser: surfacePanels.open(HubSurfaceTarget(.browser(item.id), hub: hub, title: item.title), store: self)
+            case .computer: surfacePanels.open(computer: item.id, on: mirror, title: item.title, store: self)
+            }
+            return
+        }
+        switch item.kind {
+        case .noodlet: try await noodletAnnotations.open(NoodletLink.url(for: item.id), from: nil, region: nil, selection: nil)
+        case .browser: try await browsers.open(BrowserLink.url(browser: item.id, tab: nil))
+        case .computer: try await computers.open(ComputerLink.url(computer: item.id, terminal: nil, view: nil))
+        }
+    }
+
+    /// What the sidebar shows while searching, whatever its style: bots, groups and the Library by name, then each message
     /// that says the term.
     struct SidebarSearch {
         var bots: [BotConversation] = []
         var groups: [BotConversation] = []
+        /// Noodlets, computers and browsers, each kind under its title.
+        var library: [(title: String, items: [LibraryListing])] = []
         var mentions: [LinkMessageMatch] = []
         /// How many more mentions Show All would list.
         var hiddenMentions = 0
         var isFindingMentions = false
 
-        var isEmpty: Bool { bots.isEmpty && groups.isEmpty && mentions.isEmpty && !isFindingMentions }
+        var isEmpty: Bool { bots.isEmpty && groups.isEmpty && library.isEmpty && mentions.isEmpty && !isFindingMentions }
     }
 
     /// Nil while nothing is searched for.
@@ -776,6 +849,10 @@ final class NoodleStore {
                 members: conversation.kind == .group ? participants(for: conversation).map(\.displayName) : [])
         })
         var result = SidebarSearch(bots: sections.bots.compactMap { byID[$0] }, groups: sections.groups.compactMap { byID[$0] })
+        let named = library.filter { search.matches($0.title) }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        result.library = [("Noodlets", .noodlet), ("Computers", .computer), ("Browsers", .browser)].map { (title: String, kind: LibraryListing.Kind) in
+            (title, named.filter { $0.kind == kind })
+        }.filter { !$0.items.isEmpty }
         guard let found = mentions.matches(for: search) else {
             result.isFindingMentions = true
             return result
@@ -843,6 +920,36 @@ final class NoodleStore {
             thisMac.hub?.pinsChanged()
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Moves pins as the sidebar's drag hands them over, in the shown space's own order.
+    func movePins(fromOffsets source: IndexSet, toOffset destination: Int) {
+        var shown = pinnedConversations.map(\.id)
+        shown.move(fromOffsets: source, toOffset: destination)
+        arrangePins(shown)
+    }
+
+    /// Puts the pins the sidebar shows in this order, in the shown space's own.
+    func arrangePins(_ shown: [UUID]) {
+        guard shown != pinnedConversations.map(\.id) else { return }
+        if let custom = shownCustomSpace {
+            let members = shown.compactMap { heldMember(for: $0, in: custom) }
+            changeSpaces { try spaceList.arrangePins(members, in: custom.id) }
+        } else if let mirror = spaceMirror {
+            Task {
+                do { try await mirror.arrangePins(shown) }
+                catch { errorMessage = error.localizedDescription }
+            }
+        } else {
+            let updated = PinOrder.arranged(pinnedConversationIDs, as: shown)
+            do {
+                try repository.savePinnedConversationIDs(updated)
+                pinnedConversationIDs = updated
+                thisMac.hub?.pinsChanged()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 
@@ -1070,10 +1177,8 @@ final class NoodleStore {
                conversations.contains(where: { $0.id == selectedConversationID }) {
                 return
             }
-            // The one it was left on last time, while it is still there and not archived.
-            let saved = UserDefaults.standard.string(forKey: Self.selectionKey).flatMap(UUID.init(uuidString:))
-            selectedConversationID = conversations.first { $0.id == saved && !isArchived($0) }?.id
-                ?? conversations.first { !isArchived($0) }?.id
+            guard libraryShown == nil else { return }
+            selectedConversationID = savedConversationID ?? conversations.first { !isArchived($0) }?.id
         } catch {
             errorMessage = error.localizedDescription
         }

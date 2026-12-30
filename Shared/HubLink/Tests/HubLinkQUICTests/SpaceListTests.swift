@@ -53,6 +53,25 @@ import XCTest
         XCTAssertTrue(SpaceList(file: file).spaces.isEmpty)
     }
 
+    func testPinsAreArrangedAmongThoseOutOfReach() throws {
+        let list = SpaceList(file: file)
+        let work = try list.add(named: "Work")
+        let members = (0..<3).map { CustomSpace.Member(hub: "studio-\($0)", conversation: UUID()) }
+        for member in members {
+            try list.setMember(true, member, of: work.id)
+            try list.setPinned(true, member, in: work.id)
+        }
+        var saved: [UUID] = []
+        list.onChange = { changed, _ in saved = changed }
+
+        // The middle one's Hub is out of reach, so it is not shown.
+        try list.arrangePins([members[2], members[0]], in: work.id)
+
+        XCTAssertEqual(list.space(work.id)?.pins, [members[2], members[1], members[0]])
+        XCTAssertEqual(saved, [work.id])
+        XCTAssertEqual(SpaceList(file: file).space(work.id)?.pins, [members[2], members[1], members[0]])
+    }
+
     /// Only members are pinned.
     func testPinningAddsNoMember() async throws {
         let list = SpaceList(file: file)

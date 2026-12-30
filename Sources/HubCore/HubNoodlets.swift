@@ -6,18 +6,18 @@ import Foundation
 import HubWire
 import NoodleRuntime
 
-/// Noodlets its bots shared, run on a person's own device. The Hub hands out their files and
-/// answers their pages' calls on data and secrets, which stay with Noodle Applet on this Mac.
+/// The noodlets of the Hub's people: which are whose, and those run on a person's own device. The Hub hands out their
+/// files and answers their pages' calls on data and secrets, which stay with Noodle Applet on this Mac.
 /// Each opening gets a grant only its user's devices can use, for as long as they keep using it.
-/// Applet is asked as the bot that shared the noodlet, so it too checks the noodlet is the bot's.
+/// Applet is asked as the bot that made the noodlet, so it too checks the noodlet is the bot's.
 @MainActor final class HubNoodlets {
     private struct Grant {
         let user: UUID
         let noodlet: UUID
-        /// The bot that shared it, as Applet knows it.
-        let bot: String
-        /// The conversation it was shared in, which the user must still be able to open.
-        let conversation: UUID
+        /// The bot that made it, as Applet knows it; nil on a person's own Mac for one no bot did.
+        let bot: String?
+        /// Whether the user may still open it, as they could when they did.
+        let mayOpen: @MainActor () -> Bool
         let archive: UUID
         /// The archive's size, as Applets from before it was packed in the background tell it.
         let byteCount: Int
@@ -27,25 +27,101 @@ import NoodleRuntime
     /// How long a grant lasts unused.
     static let lifetime: TimeInterval = 12 * 3600
     private let applets: any HubNoodletRunning
+    private let access: HubAccess
     private let now: () -> Date
-    /// Whether a user can still open a conversation.
-    private let canOpen: (_ conversation: UUID, _ user: UUID) -> Bool
     private var grants: [UUID: Grant] = [:]
     /// Calls arriving in pieces, by their id, until the last piece.
     private var pending: [UUID: (grant: UUID, data: Data, started: Date)] = [:]
 
-    init(applets: any HubNoodletRunning, now: @escaping () -> Date, canOpen: @escaping (_ conversation: UUID, _ user: UUID) -> Bool) {
+    init(applets: any HubNoodletRunning, access: HubAccess, now: @escaping () -> Date) {
         self.applets = applets
+        self.access = access
         self.now = now
-        self.canOpen = canOpen
+    }
+
+    /// The user's own: those their bots made. On a person's own Mac also what no bot made, but nothing of a bot their
+    /// devices do not see.
+    private func items(of user: HubUser) async throws -> [AppletItem] {
+        try await applets.listedNoodlets().filter { item in
+            guard let bot = item.bot.flatMap(UUID.init(uuidString:)) else { return access.isPersonal && item.bot == nil }
+            return owns(bot, user)
+        }
+    }
+
+    private func item(_ id: UUID, of user: HubUser) async throws -> AppletItem {
+        guard let item = try await items(of: user).first(where: { $0.noodletID == id }) else {
+            throw LinkError("That noodlet is not yours or no longer exists.")
+        }
+        return item
+    }
+
+    private func owns(_ bot: UUID, _ user: HubUser) -> Bool { access.owner(ofBot: bot) == user.id && !access.isHidden(bot) }
+
+    func keeps(noodletOf bot: UUID?, for user: HubUser) -> Bool { bot.map { owns($0, user) } ?? access.isPersonal }
+
+    func list(for user: HubUser) async throws -> [LinkKeptNoodlet] {
+        try await items(of: user).compactMap { item in
+            guard let id = item.noodletID, let manifest = item.manifest else { return nil }
+            return LinkKeptNoodlet(id: id, manifest: try JSONEncoder().encode(manifest), botID: item.bot.flatMap(UUID.init(uuidString:)),
+                                   openedAt: item.openedAt, pictureRevision: item.pictureRevision, clipRevision: item.clipRevision)
+        }
+    }
+
+    /// The bot that made one of the user's own noodlets; nil for one no bot did.
+    func maker(of id: UUID, for user: HubUser) async throws -> UUID? {
+        try await item(id, of: user).bot.flatMap(UUID.init(uuidString:))
+    }
+
+    func picture(of id: UUID, for user: HubUser) async throws -> Data? {
+        _ = try await item(id, of: user)
+        var request = AppletRequest(.info)
+        request.noodletID = id
+        request.includePreview = true
+        let response = try await applets.companion(request)
+        return response.mediaType == "image/png" ? response.data : nil
+    }
+
+    func clip(of id: UUID, from offset: Int, for user: HubUser) async throws -> (Data, Int) {
+        guard let clip = try await item(id, of: user).clipID else { throw LinkError("That noodlet has no preview video.") }
+        var request = AppletRequest(.artifact)
+        request.artifactID = clip
+        request.offset = offset
+        let response = try await applets.companion(request)
+        guard let data = response.data, let total = response.byteCount else { throw LinkError("Noodle Applet did not answer.") }
+        return (data, total)
+    }
+
+    /// `operation` on a noodlet as Applet is asked for it, for `bot` or on a person's own Mac for them. Opened by the
+    /// user whose bot made it, it is among those they opened last.
+    private func request(_ operation: AppletOperation, _ noodlet: UUID, of bot: UUID?, by user: HubUser) -> AppletRequest {
+        var request = AppletRequest(operation)
+        request.noodletID = noodlet
+        request.owner = bot?.uuidString.lowercased()
+        if [.archive, .open].contains(operation), keeps(noodletOf: bot, for: user) { request.forPerson = true }
+        return request
+    }
+
+    /// Starts a noodlet for the user to watch live, with the keys it plays with.
+    func liveView(_ noodlet: UUID, of bot: UUID?, for user: HubUser) async throws -> (any HubLiveView, Gamepad?) {
+        var start = request(.open, noodlet, of: bot, by: user)
+        start.mode = "background"
+        let started = try await applets.companion(start)
+        guard let session = started.sessionID else { throw LinkError("Noodle Applet did not start the noodlet.") }
+        return (try await applets.liveView(AppletRequest(.surfaceStream, sessionID: session)), started.controls)
+    }
+
+    /// Refuses a noodlet that needs what only the device in the person's hands has.
+    func checkRunsHere(_ noodlet: UUID, of bot: UUID?, for user: HubUser) async throws {
+        guard try await applets.companion(request(.info, noodlet, of: bot, by: user)).permissions?.isEmpty != false else {
+            throw LinkError("This noodlet uses the camera, microphone or screen, so it runs on your device. Update Noodle to open it.")
+        }
     }
 
     /// Answered at once with the size of its files, or when `packed`, for a device from before
     /// that, once its archive is written, with the archive's size.
-    func open(_ noodlet: UUID, of bot: UUID, in conversation: UUID, for user: UUID, packed: Bool = false) async throws -> LinkNoodlet {
-        var request = AppletRequest(.archive)
-        request.noodletID = noodlet
-        request.owner = bot.uuidString.lowercased()
+    func open(_ noodlet: UUID, of bot: UUID?, for user: HubUser, packed: Bool = false,
+              mayOpen: @escaping @MainActor () -> Bool) async throws -> LinkNoodlet {
+        let request = request(.archive, noodlet, of: bot, by: user)
         let response = try await applets.companion(request)
         guard let archive = response.artifactID, let revision = response.revision, let byteCount = response.byteCount,
               let manifest = response.manifest else {
@@ -68,7 +144,7 @@ import NoodleRuntime
         }
         grants = grants.filter { now().timeIntervalSince($0.value.used) < Self.lifetime }
         let grant = UUID()
-        grants[grant] = Grant(user: user, noodlet: noodlet, bot: bot.uuidString.lowercased(), conversation: conversation,
+        grants[grant] = Grant(user: user.id, noodlet: noodlet, bot: request.owner, mayOpen: mayOpen,
                               archive: archive, byteCount: byteCount, used: now())
         return LinkNoodlet(grant: grant, noodletID: noodlet, revision: revision, byteCount: size,
                            manifest: try JSONEncoder().encode(manifest))
@@ -108,7 +184,7 @@ import NoodleRuntime
 
     private func granted(_ id: UUID, to user: UUID) throws -> Grant {
         guard var grant = grants[id], grant.user == user, now().timeIntervalSince(grant.used) < Self.lifetime,
-              canOpen(grant.conversation, user) else {
+              grant.mayOpen() else {
             throw LinkError(LinkProtocol.noodletForgotten)
         }
         grant.used = now()

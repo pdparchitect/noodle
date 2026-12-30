@@ -22,7 +22,7 @@ final class CommandPaletteTests: XCTestCase {
         XCTAssertEqual(CommandPaletteQuery(">arch"), CommandPaletteQuery(scope: .commands, term: "arch"))
         XCTAssertEqual(CommandPaletteQuery("@ al"), CommandPaletteQuery(scope: .bots, term: "al"))
         XCTAssertEqual(CommandPaletteQuery("#"), CommandPaletteQuery(scope: .groups, term: ""))
-        XCTAssertEqual(CommandPaletteQuery("!ka"), CommandPaletteQuery(scope: .machines, term: "ka"))
+        XCTAssertEqual(CommandPaletteQuery("!ka"), CommandPaletteQuery(scope: .library, term: "ka"))
         XCTAssertEqual(CommandPaletteQuery(" al "), CommandPaletteQuery(scope: nil, term: "al"))
         // Only the first character is a prefix.
         XCTAssertEqual(CommandPaletteQuery("a>b"), CommandPaletteQuery(scope: nil, term: "a>b"))

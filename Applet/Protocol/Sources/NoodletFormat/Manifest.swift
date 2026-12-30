@@ -126,6 +126,13 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
     "games", "productivity", "utilities", "developer", "data",
     "creativity", "media", "writing", "learning", "lifestyle",
   ]
+  private static let categorySymbols = [
+    "games": "gamecontroller", "productivity": "checklist", "utilities": "wrench.and.screwdriver",
+    "developer": "chevron.left.forwardslash.chevron.right", "data": "chart.bar",
+    "creativity": "paintbrush", "media": "play.rectangle", "writing": "text.alignleft",
+    "learning": "graduationcap", "lifestyle": "heart",
+  ]
+  public static func symbol(forCategory category: String) -> String { categorySymbols[category] ?? "square.grid.2x2" }
   public static let knownPermissions = ["microphone", "camera", "speech-recognition", "screen-capture", "local-network", "bluetooth"]
   /// Each permission as a question names it.
   public static let permissionNames = [

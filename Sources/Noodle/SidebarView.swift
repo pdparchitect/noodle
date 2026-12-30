@@ -65,6 +65,9 @@ private struct SidebarEmptyState: View {
     }
 }
 
+/// What the sidebar's list has selected.
+enum SidebarSelection: Hashable { case conversation(UUID), library(LibrarySection) }
+
 private struct SidebarList: View {
     @Environment(NoodleStore.self) private var store
     private func showTool(_ connection: ToolConnection) {
@@ -78,6 +81,7 @@ private struct SidebarList: View {
     @AppStorage(ConversationListStyle.key) private var style = ConversationListStyle.standard.rawValue
     @AppStorage(TaskListFilter.key) private var taskFilter = TaskListFilter.standard
     @AppStorage(SidebarTools.key) private var showsTools = false
+    @AppStorage(SidebarLibrary.key) private var showsLibrary = false
     @Binding var kickRequest: AgentKickRequest?
     @Binding var newSessionAgent: AgentRecord?
     let searchIsFocused: Bool
@@ -97,23 +101,25 @@ private struct SidebarList: View {
                     VStack(alignment: .leading, spacing: 0) {
                         approvals(inList: false)
                         SidebarTasks(store: store, filter: taskFilter, inList: false)
-                        grid("Pinned", sections.pinned)
+                        grid("Pinned", sections.pinned, arrange: store.arrangePins)
                         grid("Unread", sections.unread)
                         grid("Bots", sections.bots)
                         grid("Groups", sections.groups)
+                        if showsLibrary { SidebarLibrary(inList: false) }
                         if showsTools { SidebarTools(controller: store.connectionsController, inList: false, open: showTool) }
                     }
                     .padding(.horizontal, 10)
                     .padding(.bottom, 10)
                 }
             } else {
-                List(selection: Binding(get: { store.selectedConversationID }, set: select)) {
+                List(selection: Binding(get: { selection }, set: select)) {
                     approvals(inList: true)
                     SidebarTasks(store: store, filter: taskFilter, inList: true)
-                    section("Pinned", sections.pinned)
+                    section("Pinned", sections.pinned, move: store.movePins)
                     section("Unread", sections.unread)
                     section("Bots", sections.bots)
                     section("Groups", sections.groups)
+                    if showsLibrary { SidebarLibrary(inList: true) }
                     if showsTools { SidebarTools(controller: store.connectionsController, inList: true, open: showTool) }
                 }
                 .listStyle(.sidebar)
@@ -121,13 +127,26 @@ private struct SidebarList: View {
         }
         .modifier(ConversationListKeyboardNavigation(
             hasSelection: store.selectedConversationID != nil,
-            selection: store.selectedConversationID,
+            selection: selection,
             searchIsFocused: searchIsFocused,
             focusComposer: focusComposer,
             focusRequest: focusRequest
         ))
         .onChange(of: store.selectedConversationID) { _, conversationID in
             store.markConversationRead(conversationID)
+        }
+        .modifier(LibraryUpdater(shown: showsLibrary))
+    }
+
+    private var selection: SidebarSelection? {
+        store.libraryShown.map(SidebarSelection.library) ?? store.selectedConversationID.map(SidebarSelection.conversation)
+    }
+
+    private func select(_ row: SidebarSelection?) {
+        switch row {
+        case .library(let section): store.showLibrary(section)
+        case .conversation(let id): select(id)
+        case nil: select(UUID?.none)
         }
     }
 
@@ -148,6 +167,9 @@ private struct SidebarList: View {
     private func searchResults(_ search: NoodleStore.SidebarSearch) -> some View {
         SidebarSearchResults(
             sections: [("Bots", search.bots), ("Groups", search.groups)],
+            others: search.library.map { section in
+                (section.title, section.items.map { ("\($0.hub ?? ""):\($0.id)", AnyView(LibrarySearchRow(item: $0))) })
+            },
             mentions: search.mentions, hiddenMentions: search.hiddenMentions, term: ConversationSearch(store.searchText),
             selection: store.selectedConversationID, select: select,
             pickMessage: { match in
@@ -163,14 +185,15 @@ private struct SidebarList: View {
     }
 
     @ViewBuilder
-    private func section(_ title: String, _ conversations: [BotConversation]) -> some View {
+    private func section(_ title: String, _ conversations: [BotConversation], move: ((IndexSet, Int) -> Void)? = nil) -> some View {
         if !conversations.isEmpty {
             Section(title) {
                 ForEach(conversations) { conversation in
                     conversationRow(conversation)
-                        .tag(conversation.id)
+                        .tag(SidebarSelection.conversation(conversation.id))
                         .contextMenu { menu(for: conversation) }
                 }
+                .onMove(perform: move)
             }
         }
     }
@@ -186,22 +209,20 @@ private struct SidebarList: View {
 
     /// A section as a grid of pictures under its title, set like a list's section header.
     @ViewBuilder
-    private func grid(_ title: String, _ conversations: [BotConversation]) -> some View {
+    private func grid(_ title: String, _ conversations: [BotConversation], arrange: (([UUID]) -> Void)? = nil) -> some View {
         if !conversations.isEmpty {
             SidebarGridHeading(title: title)
-            ConversationIconGrid {
-                ForEach(conversations) { conversation in
-                    ConversationIcon(conversationID: conversation.id, isGroup: conversation.kind == .group,
-                        isSelected: store.selectedConversationID == conversation.id,
-                        content: ConversationRowContent(conversation, store: store, detail: ConversationRowDetail(rawValue: rowDetail) ?? .standard))
-                        .equatable()
-                        // Like a row clicked: selected, and its input focused.
-                        .onTapGesture {
-                            store.selectedConversationID = conversation.id
-                            DispatchQueue.main.async(execute: focusComposer)
-                        }
-                        .contextMenu { menu(for: conversation) }
-                }
+            ArrangeableIconGrid(items: conversations, arrange: arrange) { conversation in
+                ConversationIcon(conversationID: conversation.id, isGroup: conversation.kind == .group,
+                    isSelected: store.selectedConversationID == conversation.id,
+                    content: ConversationRowContent(conversation, store: store, detail: ConversationRowDetail(rawValue: rowDetail) ?? .standard))
+                    .equatable()
+                    // Like a row clicked: selected, and its input focused.
+                    .onTapGesture {
+                        store.selectedConversationID = conversation.id
+                        DispatchQueue.main.async(execute: focusComposer)
+                    }
+                    .contextMenu { menu(for: conversation) }
             }
             .padding(.vertical, 4)
         }
@@ -275,6 +296,68 @@ private struct SidebarList: View {
                 Button("Archive Bot") { store.setArchived(true, agentID: agent.id) }
             }
         }
+    }
+}
+
+/// A grid of pictures. With `arrange`, one dragged onto another's place takes it while the others make room, and the
+/// new order is handed over once it is let go.
+struct ArrangeableIconGrid<Item: Identifiable, Icon: View>: View where Item.ID == UUID {
+    let items: [Item]
+    var arrange: (([UUID]) -> Void)?
+    @ViewBuilder let icon: (Item) -> Icon
+    @State private var frames: [UUID: CGRect] = [:]
+    /// The picture in hand, where in it the pointer took hold, where the pointer is, and the order so far.
+    @State private var dragged: (id: UUID, grip: CGPoint, pointer: CGPoint, order: [UUID])?
+
+    private static var space: String { "icons" }
+
+    var body: some View {
+        ConversationIconGrid {
+            ForEach(shown) { item in
+                icon(item)
+                    .offset(offset(of: item.id))
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { frames[item.id] = $0 }
+                    // The one in hand stays under the pointer while the others make room.
+                    .transaction { if dragged?.id == item.id { $0.animation = nil } }
+                    .zIndex(dragged?.id == item.id ? 1 : 0)
+                    // A press that moves is a drag, not a click.
+                    .highPriorityGesture(drag(item.id), including: arrange == nil ? .subviews : .all)
+            }
+        }
+        .coordinateSpace(.named(Self.space))
+    }
+
+    /// One pinned or unpinned during the drag shows last or goes.
+    private var shown: [Item] {
+        guard let order = dragged?.order else { return items }
+        return order.compactMap { id in items.first { $0.id == id } } + items.filter { !order.contains($0.id) }
+    }
+
+    private func offset(of id: UUID) -> CGSize {
+        guard let dragged, dragged.id == id, let frame = frames[id] else { return .zero }
+        return CGSize(width: dragged.pointer.x - dragged.grip.x - frame.minX, height: dragged.pointer.y - dragged.grip.y - frame.minY)
+    }
+
+    private func drag(_ id: UUID) -> some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .named(Self.space))
+            .onChanged { value in
+                guard let frame = frames[id] else { return }
+                var next = dragged ?? (id, CGPoint(x: value.startLocation.x - frame.minX, y: value.startLocation.y - frame.minY),
+                                       value.location, items.map(\.id))
+                next.pointer = value.location
+                dragged = next
+                guard let from = next.order.firstIndex(of: id),
+                      let to = next.order.firstIndex(where: { $0 != id && frames[$0]?.contains(value.location) == true }) else { return }
+                next.order.insert(next.order.remove(at: from), at: to)
+                withAnimation(.snappy) { dragged = next }
+            }
+            .onEnded { _ in
+                let order = dragged?.order
+                withAnimation(.snappy) {
+                    if let order { arrange?(order) }
+                    dragged = nil
+                }
+            }
     }
 }
 

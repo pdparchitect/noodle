@@ -120,6 +120,7 @@ import NoodletWeb
             // The package whose owner was just checked, not its path resolved again: a link swapped in
             // since would lead to another's files, data and secrets.
             if [.archive, .store].contains(request.operation), let package = named {
+                if request.forPerson == true { library.remember(package, at: now()) }
                 var response = AppletResponse()
                 if let call = request.store {
                     let data = try NoodletSession.dataRoot(of: package, test: false, root: library.root)
@@ -168,8 +169,7 @@ import NoodletWeb
                             includingResourceValuesForKeys: nil, relativeTo: nil)
                     }
                     #endif
-                    let thumbnail = library.root.appendingPathComponent("Thumbnails/\(package.key).png")
-                    if let picture = preview.map({ $0(package) }) ?? thumbnail,
+                    if let picture = picture(of: package),
                        let size = try? picture.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 4 * 1_048_576 {
                         response.data = try? Data(contentsOf: picture)
                         response.mediaType = "image/png"
@@ -203,7 +203,10 @@ import NoodletWeb
             }
             if request.operation == .list {
                 var response = AppletResponse()
-                let packages = owner == "local" ? library.listed : library.packages(madeBy: owner)
+                let own = owner == "local"
+                // Noodle's Library shows the person's own; those of Noodle Hub's people come from the Hub.
+                let left = identity == callers.noodle ? Set(library.hidden + library.hub) : []
+                let packages = own ? library.listed.filter { !left.contains($0.key) } : library.packages(madeBy: owner)
                 response.items = try packages.map { package in
                     let session = preferredSession(sessions.values.filter {
                         $0.package.key == package.key && (owner == "local" || $0.owner == owner)
@@ -212,6 +215,18 @@ import NoodletWeb
                                           sessionID: session?.id, state: session?.state)
                     item.noodletID = try library.linkID(for: package)
                     item.url = item.noodletID.map(NoodletLink.url)
+                    if own {
+                        item.manifest = package.manifest
+                        item.bot = library.owner(of: package.url)
+                        item.openedAt = library.openedAt[package.key]
+                        item.pictureRevision = picture(of: package).flatMap(Self.revision(ofFile:))
+                        let clip = library.root.appendingPathComponent("Thumbnails/\(package.key).mp4")
+                        if let revision = Self.revision(ofFile: clip) {
+                            // One already offered keeps its ID, so an unchanged list stays the same.
+                            item.clipID = artifacts.first { $0.value.url == clip && $0.value.owner == owner }?.key ?? register(clip, owner: owner)
+                            item.clipRevision = revision
+                        }
+                    }
                     return item
                 }
                 if liveView != nil { response.features = [SurfaceSocket.feature] }
@@ -233,6 +248,7 @@ import NoodletWeb
                 let package = try NoodletPackage(url: canonical)
                 if fromHub(identity, path: canonical.path) { library.markHub(package.key) }
                 try library.know(package)
+                if request.operation == .open, request.forPerson == true { library.remember(package, at: now()) }
                 if request.operation == .validate {
                     var response = try packageInfo(package)
                     response.state = "valid"
@@ -524,6 +540,18 @@ import NoodletWeb
         return response
     }
 
+    /// The noodlet's preview picture, whether or not there is one yet.
+    private func picture(of package: NoodletPackage) -> URL? {
+        preview.map { $0(package) } ?? library.root.appendingPathComponent("Thumbnails/\(package.key).png")
+    }
+
+    /// What changes whenever the file does; nil when there is none.
+    private static func revision(ofFile url: URL) -> String? {
+        guard let file = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+              let size = file.fileSize, let changed = file.contentModificationDate else { return nil }
+        return "\(size)-\(Int(changed.timeIntervalSince1970 * 1000))"
+    }
+
     private func belongs(_ package: NoodletPackage, owner: String) -> Bool {
         library.owner(of: package.url) == owner
     }
@@ -613,7 +641,7 @@ import NoodletWeb
             session.state = "running"
             log.append("lifecycle", "Ready.")
             session.watchForFreezes()
-            if foreground { library.remember(package) }
+            if foreground { library.remember(package, at: now()) }
             changed?()
             return status(session)
         } catch {
@@ -652,7 +680,7 @@ import NoodletWeb
         }
         session.page?.show()
         session.mode = "foreground"
-        library.remember(session.package)
+        library.remember(session.package, at: now())
     }
 
     @discardableResult func status(_ session: NoodletSession) -> AppletResponse {

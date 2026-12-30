@@ -137,6 +137,11 @@ public struct CustomSpace: Identifiable, Codable, Hashable, Sendable {
         }
     }
 
+    /// Puts the pins shown in this order, among those out of reach.
+    public func arrangePins(_ shown: [CustomSpace.Member], in id: UUID) throws {
+        try update(id) { $0.pins = PinOrder.arranged($0.pins, as: shown) }
+    }
+
     private func update(_ id: UUID, _ change: (inout CustomSpace) -> Void) throws {
         guard let index = spaces.firstIndex(where: { $0.id == id }) else { return }
         var updated = spaces

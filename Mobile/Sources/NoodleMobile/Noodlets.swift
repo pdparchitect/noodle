@@ -96,7 +96,7 @@ struct NoodletScreen: View {
 
     private func ready() async {
         do {
-            let session = try await chats.openNoodlet(attachment, in: thread)
+            let session = try await chats.pairing.openNoodlet(.card(conversationID: thread.conversationID, attachmentID: attachment.id))
             let noodlet = await session.noodlet
             let manifest = try JSONDecoder().decode(NoodletManifest.self, from: noodlet.manifest)
             readied = (session, noodlet, manifest,

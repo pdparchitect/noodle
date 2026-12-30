@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A computer Noodle Hub keeps for nobody any more, such as after its person was removed, stays out of your own in Noodle’s new Library.
+
 ## [0.42.0] - 2026-12-29
 
 ### Added

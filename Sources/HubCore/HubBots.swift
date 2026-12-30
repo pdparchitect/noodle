@@ -1973,6 +1973,11 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                     for member in conversation.participantIDs where member != author { woken.insert(member) }
                 }
             }
+            // A noodlet a bot shares may be new to its owner's Library.
+            let shared = known.map { messages.dropFirst($0.count).flatMap { $0.attachmentIDs ?? [] } } ?? []
+            if !shared.isEmpty, let files = try? attachments(in: conversation.id), shared.contains(where: { files[$0]?.companion?.isNoodlet == true }) {
+                onChange?(owner, .noodletsChanged)
+            }
             // A bot taking the person's message changes no count, but devices still show it delivered.
             let delivered = messages.filter { $0.author == .user && $0.delivery == .delivered }.count
             transcripts[conversation.id] = (size, modified, messages.count, delivered, latestReaction)
@@ -2135,6 +2140,23 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         pins[id] = pinned ? Date() : nil
         try savePins()
         onChange?(user.id, .pinChanged(conversationID: id, pinnedAt: pins[id]))
+    }
+
+    /// Puts the user's pins in this order and tells their devices each one that moved.
+    public func arrangePins(_ order: [UUID], for user: HubUser) throws {
+        let owned = order.filter { pins[$0] != nil && (try? ownedConversation($0, by: user)) != nil }
+        guard pinsURL != nil else {
+            try repository.savePinnedConversationIDs(PinOrder.arranged(try repository.loadPinnedConversationIDs(), as: owned))
+            pinsChanged(for: user)
+            onPinsEdited?()
+            return
+        }
+        let before = pins
+        pins.merge(PinOrder.dates(pins.filter { owned.contains($0.key) }, as: owned)) { $1 }
+        try savePins()
+        for id in owned where before[id] != pins[id] {
+            onChange?(user.id, .pinChanged(conversationID: id, pinnedAt: pins[id]))
+        }
     }
 
     /// Noodle's own pins changed: tells the user's devices each pin that came, went or moved.

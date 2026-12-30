@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- People can put their pinned bots and groups in the order they want, and it is the same on all their devices.
+- People’s own noodlets, computers and browsers show in Noodle’s Library and open from there, without a card a bot shared.
+
 ## [0.77.0] - 2026-12-30
 
 ### Added

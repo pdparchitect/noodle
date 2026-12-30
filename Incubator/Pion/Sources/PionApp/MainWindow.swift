@@ -9,6 +9,7 @@ import NoodleCore
 import NoodleRuntime
 import NoodleRuntimeSettings
 import NoodleSettingsUI
+import NoodletRuntime
 import PionCore
 import SwiftUI
 
@@ -220,7 +221,7 @@ private struct AppletSidebar: View {
     }
 
     private func icon(_ category: String, size: CGFloat) -> some View {
-        Image(systemName: AppletLibrary.symbol(forCategory: category))
+        Image(systemName: NoodletManifest.symbol(forCategory: category))
             .font(.system(size: size * 0.48, weight: .medium))
             .foregroundStyle(Color.markInk)
             .graphiteDisc(size: size)

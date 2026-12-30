@@ -26,15 +26,15 @@ import ProductIdentity
     @ObservationIgnored public var onGrantsChange: (([UUID: Set<String>]) -> Void)?
     /// Hands on noodlets bots opened and then left running unused, so each bot is asked to close its own.
     @ObservationIgnored public var onIdle: (([AppletIdleNotice]) -> Void)?
-    /// `connection` and `surface` reach Noodle Applet on this Mac unless given.
+    /// `connection` and `surface` reach Noodle Applet on this Mac unless given; one given is there unless `isInstalled` says no.
     public init(
         connection: (@Sendable (AppletRequest) async throws -> AppletResponse)? = nil,
         surface: (@Sendable (AppletRequest) async throws -> SurfaceSocket)? = nil,
-        isInstalled: @escaping @Sendable () -> Bool = { AppletApplication.isInstalled(at: AppletApplication.locate()) }
+        isInstalled: (@Sendable () -> Bool)? = nil
     ) {
         self.connection = connection
         self.surface = surface
-        self.isInstalled = isInstalled
+        self.isInstalled = isInstalled ?? { connection != nil || AppletApplication.isInstalled(at: AppletApplication.locate()) }
     }
     public func start(agents: [AgentRecord]) { start(agents: agents, monitoring: true) }
     public func start(agents: [AgentRecord], monitoring: Bool) {
@@ -68,12 +68,41 @@ import ProductIdentity
     }
     /// Never launches Noodle Applet: a noodlet only runs while it is open.
     public func checkIdle() async {
-        let request = AppletRequest(.idle)
+        guard let idle = await answer(AppletRequest(.idle))?.idle, !idle.isEmpty else { return }
+        onIdle?(idle)
+    }
+    /// What Noodle Applet says while it is open.
+    private func answer(_ request: AppletRequest) async -> AppletResponse? {
         let response = if let connection { try? await connection(request) } else {
             try? await AppletConnection.call(request, socket: AppletConnection.socketURL(), team: AppletConnection.signingTeam())
         }
-        guard let idle = try? response?.checked().idle, !idle.isEmpty else { return }
-        onIdle?(idle)
+        return try? response?.checked()
+    }
+    /// The person's noodlets on this Mac, as Noodle Applet last listed them.
+    public internal(set) var noodlets: [AppletItem] = []
+    @ObservationIgnored private var hasListed = false
+    /// The noodlets as they are now, or while Noodle Applet is closed as it last listed them; launched only to list
+    /// them a first time.
+    @discardableResult public func listedNoodlets() async throws -> [AppletItem] {
+        guard isInstalled() else {
+            if !noodlets.isEmpty { noodlets = [] }
+            return []
+        }
+        let request = AppletRequest(.list)
+        let listed = hasListed ? await answer(request) : try await call(request).checked()
+        guard let items = listed?.items else { return noodlets }
+        hasListed = true
+        if items != noodlets { noodlets = items }
+        return items
+    }
+    /// A piece of the noodlet's preview video from `offset`; nil without one or while Noodle Applet is closed, which is
+    /// never launched for a video.
+    public func clip(of item: AppletItem, from offset: Int) async -> (data: Data, done: Bool)? {
+        guard let id = item.clipID else { return nil }
+        var request = AppletRequest(.artifact)
+        request.artifactID = id
+        request.offset = offset
+        return await answer(request).flatMap { piece in piece.data.map { ($0, piece.done == true) } }
     }
     public func openLibrary() async throws {
         guard

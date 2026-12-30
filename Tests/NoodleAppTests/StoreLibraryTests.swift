@@ -1,0 +1,109 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+import AppletBridge
+import BrowserBridge
+import ComputerBridge
+import Foundation
+import HubLink
+import NoodleCore
+@testable import NoodleRuntime
+import XCTest
+@testable import Noodle
+
+@MainActor final class StoreLibraryTests: XCTestCase {
+    private func fixture() throws -> StoreFixture {
+        let f = try StoreFixture(); addTeardownBlock { @MainActor in f.cleanUp() }; return f
+    }
+
+    private func noodlet(_ title: String, _ category: String, bot: UUID? = nil) throws -> AppletItem {
+        var item = AppletItem(path: "/\(title).noodlet", title: title, runtime: "html")
+        item.noodletID = UUID()
+        item.manifest = try JSONDecoder().decode(NoodletManifest.self, from: Data(
+            #"{"version":1,"title":"\#(title)","runtime":"html","entry":"index.html","category":"\#(category)"}"#.utf8))
+        item.bot = bot?.uuidString
+        return item
+    }
+
+    func testASpaceOfYourOwnHoldsWhatItsBotsMade() throws {
+        let f = try fixture()
+        f.store.applets.noodlets = [try noodlet("Chess", "games", bot: f.a.id), try noodlet("Notes", "writing", bot: f.b.id),
+                                    try noodlet("Installed", "games")]
+        XCTAssertEqual(f.store.library.map(\.title), ["Chess", "Notes", "Installed"])
+        XCTAssertEqual(f.store.library.map(\.detail), ["Ada", "Grace", nil])
+
+        let work = try XCTUnwrap(f.store.addSpace(named: "Work"))
+        f.store.setMember(true, of: work.id, conversationID: f.directA.id)
+        f.store.showSpace(custom: work.id)
+        addTeardownBlock { @MainActor in f.store.showSpace(nil) }
+        XCTAssertEqual(f.store.library.map(\.title), ["Chess"])
+    }
+
+    /// The sidebar's search finds what the shown space holds; the command palette finds everything.
+    func testTheLibraryIsFoundBySearchAndInTheCommandPalette() throws {
+        let f = try fixture()
+        var notes = try noodlet("Violet Notes", "writing", bot: f.b.id)
+        notes.openedAt = Date(timeIntervalSince1970: 1000)
+        f.store.applets.noodlets = [try noodlet("Chess", "games", bot: f.a.id), notes]
+        var browsers = BrowserAssignments()
+        browsers.browsers = [RemoteBrowser(id: UUID(), name: "Ultraviolet")]
+        try browsers.save(root: f.repository.rootURL)
+        try f.store.browsers.reloadAssignments()
+
+        f.store.searchText = "violet"
+        let search = try XCTUnwrap(f.store.sidebarSearch)
+        XCTAssertEqual(search.library.map(\.title), ["Noodlets", "Browsers"])
+        XCTAssertEqual(search.library.flatMap(\.items).map(\.title), ["Violet Notes", "Ultraviolet"])
+        XCTAssertFalse(search.isEmpty)
+
+        let work = try XCTUnwrap(f.store.addSpace(named: "Work"))
+        f.store.setMember(true, of: work.id, conversationID: f.directA.id)
+        f.store.showSpace(custom: work.id)
+        addTeardownBlock { @MainActor in f.store.showSpace(nil) }
+        XCTAssertEqual(f.store.sidebarSearch?.library.count, 0)
+
+        let palette = f.store.paletteLibrary
+        XCTAssertEqual(palette.map(\.title), ["Violet Notes", "Chess", "Ultraviolet"], "The noodlet opened last comes first")
+        XCTAssertEqual(palette.map(\.kind), [.noodlet, .noodlet, .browser])
+        XCTAssertEqual(palette.map(\.detail), ["Grace", "Ada", ""])
+    }
+
+    /// A Hub on this Mac keeps its people's computers and browsers in the same apps; they are not this person's.
+    func testWhatAHubHereKeepsIsLeftOut() throws {
+        let f = try fixture()
+        var computers = ComputerAssignments(), browsers = BrowserAssignments()
+        var computer = RemoteComputer(id: UUID(), name: "Mine", kind: "Linux", state: "Stopped", symbol: "terminal")
+        computers.computers = [computer]
+        computer.id = UUID(); computer.name = "Eve's"; computer.hub = true; computer.owner = ComputerOwner(id: UUID(), name: "Eve")
+        computers.computers.append(computer)
+        computer.id = UUID(); computer.name = "Left behind"; computer.owner = nil
+        computers.computers.append(computer)
+        var browser = RemoteBrowser(id: UUID(), name: "Work")
+        browsers.browsers = [browser]
+        browser.id = UUID(); browser.name = "Left behind too"; browser.hub = true
+        browsers.browsers.append(browser)
+        try computers.save(root: f.repository.rootURL)
+        try browsers.save(root: f.repository.rootURL)
+        try f.store.computers.reloadAssignments()
+        try f.store.browsers.reloadAssignments()
+        XCTAssertEqual(f.store.library.map(\.title), ["Mine", "Work"])
+    }
+
+    func testTheLibraryTakesTheConversationsPlaceUntilOneIsChosen() throws {
+        let f = try fixture()
+        f.store.selectedConversationID = f.directB.id
+        f.store.showLibrary(.recent)
+        XCTAssertEqual(f.store.libraryShown, .recent)
+        XCTAssertNil(f.store.selectedConversationID)
+        f.store.reload()
+        XCTAssertNil(f.store.selectedConversationID, "News from bots leaves the Library open")
+
+        f.store.closeLibrary()
+        XCTAssertNil(f.store.libraryShown)
+        XCTAssertEqual(f.store.selectedConversationID, f.directB.id)
+
+        f.store.showLibrary(.computers)
+        f.store.selectedConversationID = f.directA.id
+        XCTAssertNil(f.store.libraryShown)
+    }
+}

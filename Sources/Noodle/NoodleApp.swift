@@ -485,7 +485,7 @@ struct RootView: View {
         else { composerFocusRequest = UUID() }
     }
 
-    /// Every bot and group, the most recent first, then the commands of the sidebar's and the menus', acting on the
+    /// Every bot and group, the most recent first, then the Library, then the commands of the sidebar's and the menus', acting on the
     /// selected conversation.
     private var commandPaletteItems: [CommandPaletteItem] {
         let conversations = store.conversations
@@ -507,6 +507,7 @@ struct RootView: View {
                     DispatchQueue.main.async(execute: focusSelectedComposer)
                 }
         }
+        items += store.paletteLibrary
         if store.canCreateBot { items.append(.command("New Bot", symbol: "person.crop.circle.badge.plus", shortcut: .newBot) { store.showNewBot() }) }
         if !store.agents.isEmpty {
             items.append(.command("New Group", symbol: "person.3", shortcut: .newGroup) { store.creationSheet = .group })
@@ -589,7 +590,9 @@ struct RootView: View {
                 // Last: a toolbar(removing:) applied after it swallows the column width, even one removing nothing.
                 .navigationSplitViewColumnWidth(min: 280, ideal: 326, max: 380)
         } detail: {
-            if showsColumns { ConversationColumns(model: columns) } else { listDetail }
+            if let section = store.libraryShown {
+                LibraryPage(section: section)
+            } else if showsColumns { ConversationColumns(model: columns) } else { listDetail }
         }
         .navigationSplitViewStyle(.balanced)
         .background(SelectedConversationWindowHost())
@@ -605,7 +608,7 @@ struct RootView: View {
                 ToolbarItem(placement: .navigation) { createMenu }
             }
 
-            if showsColumns { ToolbarItem(placement: .principal) { ColumnSwitcher(model: columns) } }
+            if showsColumns, store.libraryShown == nil { ToolbarItem(placement: .principal) { ColumnSwitcher(model: columns) } }
 
             // Each item reads only what it shows from toolbarState. Any change inside an item makes AppKit
             // measure it and retile the whole toolbar, so a switch that shows the same controls changes nothing.

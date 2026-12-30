@@ -1307,6 +1307,8 @@ private extension Spaces {
         // Live views have their own channels.
         case .surfaceOpened, .surfaceFailed, .surfaceControls:
             return
+        case .noodletsChanged:
+            return
         case .usersChanged:
             usersChanges += 1
             return
