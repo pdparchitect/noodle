@@ -52,8 +52,8 @@
   <main id="main" class="legal">
     <div class="wrap">
       <h1>Privacy</h1>
-      <p class="updated">Last updated: 26 November 2026</p>
-      <p>Noodle is a free family of apps for running AI agents on your Mac, iPhone and iPad, made by the Noodle project. Noodle's source code is publicly available under the Functional Source License: <a href="https://github.com/pdparchitect/noodle">https://github.com/pdparchitect/noodle</a></p>
+      <p class="updated">Last updated: 30 December 2026</p>
+      <p>Noodle is a free family of apps for running AI agents on your own computers and using them from your iPhone and iPad, made by the Noodle project. Its source code is public, and the <a href="../terms/">terms</a> list its licences: <a href="https://github.com/pdparchitect/noodle">https://github.com/pdparchitect/noodle</a></p>
       <h2>The short version</h2>
       <ul>
         <li>Running agents does not send your conversations, files, Google data or sign-ins to Noodle's developers. Apart from the technical data listed below, they only see what you choose to send them, such as TestFlight feedback or an email.</li>
@@ -62,24 +62,25 @@
         <li>A few services the developers use see limited technical data, such as IP addresses. They are listed below.</li>
       </ul>
       <h2>What Noodle keeps, and where</h2>
-      <p><strong>On your Mac.</strong> Noodle stores your conversations, agent workspaces and settings on your Mac.</p>
-      <p><strong>On a Hub.</strong> Noodle Hub runs agents for a group, such as a family or a team. A Hub keeps its conversations, agent files, memory and tool sign-ins on the Mac that runs it. If you join someone else's Hub, that data is on their Mac, not yours.</p>
+      <p><strong>On your Mac or PC.</strong> Noodle stores your conversations, agent workspaces and settings on the Mac or Windows PC you run it on.</p>
+      <p><strong>On a Hub.</strong> Noodle Hub and Noodle Server run agents for a group, such as a family or a team. A Hub keeps its conversations, agent files, memory, tool sign-ins and the picture you choose there on the computer that runs it. If you join someone else's Hub, that data is on their computer, within reach of whoever runs it.</p>
       <p><strong>On your iPhone and iPad.</strong> Noodle Mobile connects to Hubs. It keeps your Hub pairings, widget data and some cached content on your device.</p>
       <p><strong>In your iCloud.</strong> Spaces you create, with their names, members and pins, sync between your Mac and iPhone through your own private iCloud, encrypted. Noodle's developers cannot read them.</p>
-      <p><strong>Sign-ins.</strong> Sign-ins for tools you connect, such as Google, are kept in the macOS Keychain of the Mac or Hub that uses them. They are not synced to iCloud and are never written to an agent's files. Each restricted agent gets its own copy of your AI provider sign-in in its workspace, so it can work.</p>
+      <p><strong>Sign-ins.</strong> Sign-ins for tools you connect, such as Google, are kept on the computer that uses them: in the Keychain on a Mac, and encrypted on Windows and on Noodle Server for Linux. They are not synced to iCloud and are never written to an agent's files. Each restricted agent gets its own copy of your AI provider sign-in in its workspace, so it can work.</p>
       <p><strong>Voice.</strong> Voice messages are transcribed on your device, on your Mac or iPhone. The agent then receives the audio and the transcript. Voice calls are different: your voice is sent to OpenAI through the agent's sign-in.</p>
       <h2>What your agents can reach</h2>
-      <p>A new agent is restricted. It can use its own workspace, the folders you share with it, its conversations, and the tools, computers and browsers you assign to it. It cannot read your other files, other agents' files, Noodle's own storage or your Keychain, though it may see that some files exist. It can reach the internet. These file restrictions apply to the agent itself; assigned tools, computers and browsers can act with their own permissions.</p>
+      <p>A new agent is restricted. It can use its own workspace, the folders you share with it, its conversations, and the tools, computers and browsers you assign to it. On a Mac and on Linux, it cannot read your other files, other agents' files, Noodle's own storage or your Keychain, though it may see that some files exist. It can reach the internet. These file restrictions apply to the agent itself; assigned tools, computers and browsers can act with their own permissions.</p>
+      <p><strong>On Windows the limit is lighter.</strong> A restricted agent can change files only in its own folder, but it can read anything your Windows account can. What it reads can go to its AI provider.</p>
       <p>A Local Mac computer is a separate macOS user account on your Mac. It can reach what macOS lets that account reach. It is not a virtual machine.</p>
       <p>If you make an agent unrestricted, it runs as you and can reach your files and signed-in services.</p>
-      <p>Within the access you give, agents use their tools without asking you each time.</p>
+      <p>Within the access you give, agents mostly use their tools without asking you each time. When a connected service marks a tool as destructive, such as one that deletes something, Noodle holds the call until you approve it.</p>
       <h2>Your AI provider</h2>
       <p>Noodle does not sell a model. Each agent uses an account you already have, such as Claude, ChatGPT or Gemini, or a model that runs on your Mac.</p>
-      <p>Everything an agent works on is sent to that provider: your prompts, the files it reads, and what its tools return. That includes Google data, if the agent uses a Google connection.</p>
-      <p><strong>If an agent switches provider.</strong> Harness fallback is off unless you turn it on in Settings › Harnesses and choose a list. It applies to agents on your Mac. Agents on a Noodle Hub don't switch. With fallback on, an agent that runs out of usage continues with the next provider in your list, and can switch back once the original harness has usage again. The next provider receives what the agent works with: its instructions, its workspace and memory files, new messages, and the conversation history it can read. If the next harness uses a model running on your Mac, that work is not sent to a cloud AI provider.</p>
-      <p>Whether the provider trains AI models on this depends on your account type and settings. Many consumer accounts may use your conversations for training unless you turn it off, and some do not let you turn it off. API and business accounts usually do not by default. Models that run on your Mac send nothing. Noodle cannot control this, so check your provider's settings.</p>
+      <p>Everything an agent works on is sent to that provider: your messages, other people's messages in its groups, the files it reads, and what its tools, computers and browsers return. That includes Google data, if the agent uses a Google connection. A model that runs on your Mac sends none of this to a provider.</p>
+      <p><strong>If an agent switches provider.</strong> Harness fallback is off unless you turn it on in Settings › Harness and choose a list. On a Noodle Hub or Server, whoever runs it decides, for the Hub or for each plan. With fallback on, an agent that runs out of usage continues with the next provider in the list, and can switch back once the original harness has usage again. The next provider receives what the agent works with: its instructions, its workspace and memory files, new messages, and the conversation history it can read. If the next harness uses a model running on your Mac, that work is not sent to a cloud AI provider.</p>
+      <p>Whether the provider trains AI models on this depends on your account type and settings. Many consumer accounts may use your conversations for training unless you turn it off, and some do not let you turn it off. API and business accounts usually do not by default. Noodle cannot control this, so check your provider's settings.</p>
       <h2>Google user data</h2>
-      <p>Noodle can connect to Gmail, Google Calendar, Google Docs and Google Drive. You choose whether to connect each one, from the Noodle Mac app. Each connection asks only for its own permissions:</p>
+      <p>Noodle can connect to Gmail, Google Calendar, Google Docs and Google Drive. You choose whether to connect each one. Each connection asks only for its own permissions:</p>
       <ul>
         <li><strong>Gmail</strong> (<code>gmail.modify</code>): search and read email, create and list drafts, and add or remove labels. Noodle's Gmail connection offers no send or delete action today.</li>
         <li><strong>Google Calendar</strong> (<code>calendar.calendarlist.readonly</code>, <code>calendar.events</code>): see your calendars and events, suggest times, create, change and delete events, and respond to invitations.</li>
@@ -88,17 +89,17 @@
       </ul>
       <p>These actions come from Google's own connection servers. Noodle passes them on to the agents you assign.</p>
       <p><strong>How it is used.</strong> Noodle uses Google data only to provide the features you turn on: the agents you assign a connection to use it for the tasks you give them, including recurring ones. Noodle's developers do not use it for advertising, do not sell it, and do not use it to train AI models.</p>
-      <p><strong>Where it goes.</strong> Google data goes from Google to the Noodle app on your Mac, or to your Hub. From there it goes to the agent that asked for it, and to that agent's AI provider (see above). It does not reach any server run by Noodle's developers.</p>
+      <p><strong>Where it goes.</strong> Google data goes from Google to the computer that holds the connection: your own, or your Hub's. From there it goes to the agent that asked for it, and to that agent's AI provider (see above). It does not reach any server run by Noodle's developers.</p>
       <p><strong>How long it is kept.</strong> Noodle has no separate Google-data cache. Content an agent has used stays where the agent put it, such as in conversations, its workspace, files it saved or the agent tool's session files, until you delete it.</p>
       <p><strong>How to remove it.</strong> Removing a connection, revoking access, and deleting copies are three separate steps.</p>
       <ul>
-        <li><em>Remove the connection.</em> In Noodle, go to Settings › Tools, select the connection and choose Remove Connection. Agents lose access at once, and the stored sign-in is deleted from the Keychain.</li>
+        <li><em>Remove the connection.</em> In Noodle, go to Settings › Tools, select the connection and choose Remove Connection. Agents lose access at once, and the stored sign-in is deleted from that computer.</li>
         <li><em>Revoke access at Google.</em> Removing a connection does not cancel Noodle's access on Google's side. To do that, open your Google Account's list of apps with access (<a href="https://myaccount.google.com/connections">https://myaccount.google.com/connections</a>), choose Noodle, then select Remove all access. This ends access for all of that Google account's Noodle Google connections.</li>
-        <li><em>Delete copies.</em> Neither step deletes Google data an agent already used. It can still be in conversations, agent workspaces, agent tool session files, a Hub or your backups. Delete those to remove it. Copies sent to your AI provider follow that provider's deletion rules.</li>
+        <li><em>Delete copies.</em> Neither step deletes Google data an agent already used. It can still be in conversations, agent workspaces, agent tool session files, a group on a Hub or your backups. Delete those to remove it. Copies sent to your AI provider follow that provider's deletion rules.</li>
       </ul>
       <p><strong>Limited Use.</strong> Noodle's use of information received from Google APIs will adhere to the Google API Services User Data Policy (<a href="https://developers.google.com/terms/api-services-user-data-policy">https://developers.google.com/terms/api-services-user-data-policy</a>), including the Limited Use requirements.</p>
       <h2>Services the developers use</h2>
-      <p>Noodle has no servers that can read your content. Noodle Push, below, carries call alerts it cannot read. These services the developers use see some technical data:</p>
+      <p>Noodle's developers run no server that receives your conversations or your agents' files. The services below see some technical data:</p>
       <ul>
         <li><strong>Noodle Push</strong> (push.usenoodle.app) rings your iPhone when an agent calls, even when Noodle Mobile is closed. The developers run it on Cloudflare. Noodle Push itself writes nothing to disk.</li>
         <li class="sub"><em>Signing up.</em> Your iPhone sends Push its Apple call token, a public key and a signature. Push sends back a sealed copy of the token that only Push can open, and keeps nothing. Your Hub or Mac keeps the sealed token, your iPhone's signed permission to ring it, and a key from your iPhone used to encrypt who is calling.</li>
@@ -108,12 +109,18 @@
         <li class="sub"><em>Logs.</em> Push's own logs contain no IP addresses, tokens or call contents. Cloudflare keeps request logs for up to seven days. They may include IP addresses and approximate location.</li>
       </ul>
       <ul>
+        <li><strong>Noodlet pages</strong> (get.usenoodle.app) show a noodlet someone published on GitHub, so you can install it or play it in your browser. Its pictures load from GitHub. The developers run these pages on Cloudflare, with request logs turned off and no cookies.</li>
+        <li><strong>Video player</strong> (embed.usenoodle.app) lets a noodlet show a YouTube video. It runs the same way. YouTube sees your IP address and the video you watch, under Google's privacy policy.</li>
+        <li><strong>Sign-in pages.</strong> When you connect some tools, the service sends your browser back to Noodle through a page on usenoodle.app. The page passes on a one-time code and stores nothing. The code is useless without a secret that stays in Noodle.</li>
         <li><strong>GitHub</strong> hosts this website, the app downloads and the update feed. It sees the IP address and browser or app information of each request, such as website visits, downloads and daily update checks, under GitHub's privacy statement.</li>
         <li><strong>Apple iCloud (CloudKit)</strong> delivers new-message notifications to Noodle Mobile. It holds a random device code, a conversation ID and an unread count. It holds no message content.</li>
         <li><strong>Cloudflare</strong> provides DNS for usenoodle.app and carries website visits, so it sees visitors' IP addresses and browser information.</li>
         <li><strong>Apple TestFlight.</strong> Noodle Mobile is a beta on TestFlight. While you test it, Apple collects crash logs and usage information and shares them with Noodle's developers; this cannot be turned off. Feedback you send through TestFlight also reaches them. If you joined through the public link, they do not see your name or email address. On the Mac, Apple's settings control whether you share diagnostics with Apple.</li>
       </ul>
-      <p>When you ask, Noodle downloads agent tools and models from their publishers. It also checks those publishers regularly for new versions of the agent tools it installed, and installs them automatically unless you turn this off in Settings. The publishers see these requests.</p>
+      <h2>Other connections Noodle makes</h2>
+      <p><strong>Links.</strong> To show a preview of a web link in a conversation, Noodle opens that page from your device, so the site sees your IP address. Links to devices on your own network get no preview.</p>
+      <p><strong>Publishing noodlets.</strong> If you connect a GitHub account in Noodle Applet, its sign-in stays in your Keychain. What you choose to publish goes to a public GitHub repository. Applet can then open a draft post on X in your browser, and nothing is posted until you send it.</p>
+      <p><strong>Downloads.</strong> When you ask, Noodle downloads agent tools and models from their publishers. It also checks those publishers regularly for new versions of the agent tools it installed, and installs them automatically unless you turn this off in Settings. The publishers see these requests.</p>
       <h2>Changes</h2>
       <p>If this policy changes, we will update this page and the date at the top. Earlier versions stay in the public history of the website's code.</p>
       <h2>Contact</h2>
