@@ -918,6 +918,17 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.endShare" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "endShare" : {
+        "botID" : "00000000-0000-0000-0000-000000000001",
+        "shareID" : "00000000-0000-0000-0000-000000000048"
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.enroll" : {
     "fetchesPictures" : true,
     "request" : {
@@ -2044,6 +2055,33 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.sharePrivately" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "sharePrivately" : {
+        "_0" : {
+          "answering" : "00000000-0000-0000-0000-000000000048",
+          "botID" : "00000000-0000-0000-0000-000000000001",
+          "expiry" : "hour",
+          "items" : [
+            {
+              "name" : "P12_PASSWORD",
+              "secret" : "hunter2"
+            },
+            {
+              "filename" : "dist.p12",
+              "name" : "Signing certificate",
+              "upload" : "00000000-0000-0000-0000-00000000004A"
+            }
+          ],
+          "messageID" : "00000000-0000-0000-0000-000000000049",
+          "note" : "For the build"
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.signIn" : {
     "fetchesPictures" : true,
     "request" : {
@@ -2369,6 +2407,20 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.uploadShareFile" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "uploadShareFile" : {
+        "_0" : {
+          "data" : "AQID",
+          "offset" : 0,
+          "upload" : "00000000-0000-0000-0000-00000000004A"
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.users" : {
     "fetchesPictures" : true,
     "request" : {
@@ -2492,6 +2544,9 @@
           "00000000-0000-0000-0000-000000000050",
           "00000000-0000-0000-0000-000000000051"
         ],
+        "shares" : [
+
+        ],
         "status" : "Reading papers",
         "statusSetAt" : 1700000150,
         "statusStaleAt" : 1700001950,
@@ -2562,6 +2617,9 @@
         "sharedWith" : [
 
         ],
+        "shares" : [
+
+        ],
         "tasks" : [
 
         ]
@@ -2588,6 +2646,58 @@
         "id" : "00000000-0000-0000-0000-000000000002",
         "sharedWith" : [
 
+        ],
+        "shares" : [
+
+        ],
+        "tasks" : [
+
+        ]
+      }
+    }
+  },
+  "response.bot.shares" : {
+    "bot" : {
+      "_0" : {
+        "approvals" : [
+
+        ],
+        "canCall" : false,
+        "conversationID" : "00000000-0000-0000-0000-000000000012",
+        "createdAt" : 1700000000,
+        "draft" : {
+          "avatarColorIndex" : 0,
+          "backstory" : "",
+          "imageGeneration" : false,
+          "name" : "Bo",
+          "provider" : "codex",
+          "publicDescription" : ""
+        },
+        "id" : "00000000-0000-0000-0000-000000000002",
+        "sharedWith" : [
+
+        ],
+        "shares" : [
+          {
+            "createdAt" : 1700000000,
+            "expiresAt" : 1700003600,
+            "id" : "00000000-0000-0000-0000-000000000048",
+            "items" : [
+              {
+                "filename" : "dist.p12",
+                "kind" : "file",
+                "name" : "Signing certificate"
+              },
+              {
+                "kind" : "secret",
+                "name" : "P12_PASSWORD"
+              }
+            ],
+            "note" : "To sign the build",
+            "once" : true,
+            "requested" : true,
+            "state" : "shared"
+          }
         ],
         "tasks" : [
 
@@ -2649,6 +2759,9 @@
             "00000000-0000-0000-0000-000000000050",
             "00000000-0000-0000-0000-000000000051"
           ],
+          "shares" : [
+
+          ],
           "status" : "Reading papers",
           "statusSetAt" : 1700000150,
           "statusStaleAt" : 1700001950,
@@ -2707,6 +2820,9 @@
           "sharedWith" : [
 
           ],
+          "shares" : [
+
+          ],
           "tasks" : [
 
           ]
@@ -2730,6 +2846,9 @@
           "owner" : "Dee",
           "phase" : "working",
           "sharedWith" : [
+
+          ],
+          "shares" : [
 
           ],
           "tasks" : [

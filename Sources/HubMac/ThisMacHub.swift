@@ -48,6 +48,8 @@ import Observation
     @ObservationIgnored public var decideApproval: ((_ approval: UUID, _ agent: UUID, _ approve: Bool) async throws -> AgentApproval)?
     /// Approving a tool's calls by a bot here for a while, from the owner's devices. Nil for an app that holds no calls.
     @ObservationIgnored public var approvalGranting: AgentApprovalGranting?
+    /// What the owner shares with the bots here privately, the app's own, so their devices share there too.
+    @ObservationIgnored public var shares: PrivateShares?
 
     @ObservationIgnored private let repository: WorkspaceRepository
     @ObservationIgnored private let runtime: AgentRuntimeCoordinator
@@ -157,7 +159,7 @@ import Observation
         if on, hub == nil {
             let hub = PersonalHub(name: name, directory: placement.directory, repository: repository,
                                   runtime: runtime, applets: applets, profiles: profiles, service: service,
-                                  devicesManageTools: devicesManageTools, sharing: sharing, port: placement.port ?? PersonalHub.port,
+                                  devicesManageTools: devicesManageTools, sharing: sharing, shares: shares, port: placement.port ?? PersonalHub.port,
                                   router: placement.router, localEndpoints: placement.localEndpoints)
             // Copies of bots kept on joined Hubs are those Hubs', not this Mac's.
             hub.bots.isHidden = { [weak self] in self?.isHidden($0) ?? true }

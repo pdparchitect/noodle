@@ -3857,6 +3857,8 @@ struct ChatView: View {
     @State private var photos: [PhotosPickerItem] = []
     @State private var takingPhoto = false
     @State private var importing = false
+    /// Files and secrets being shared with the bot privately, or its request being answered.
+    @State private var sharing: PrivateShareRequest?
     /// The live link open full screen. Held here, not by its card: the conversation unloads rows it
     /// lays out again, as on rotating the phone, and a cover presented by a row would close with it.
     @State private var watching: LinkAttachment?
@@ -4128,6 +4130,8 @@ struct ChatView: View {
         .environment(\.watchLive) { watchingAt = $1; watching = $0 }
         .environment(\.reviewPatch) { reviewing = $0 }
         .environment(\.forwardAttachment) { forwarding = $0 }
+        .environment(\.sharePrivately) { sharing = $0 }
+        .sheet(item: $sharing) { PrivateShareSheet(chats: chats, request: $0).formSheetSizing() }
         .sheet(item: $forwarding) { ForwardSheet(request: $0, hubs: joinedHubs.isEmpty ? [chats] : joinedHubs).formSheetSizing() }
         .sheet(item: $reviewing) { request in
             PatchReviewScreen(request: request, viewed: chats.viewedPatchFiles(request.attachment, in: thread),
@@ -4341,6 +4345,9 @@ struct ChatView: View {
             }
             attachOption("Photos", systemImage: "photo.on.rectangle.angled", tint: .blue) { pickingPhotos = true }
             attachOption("Files", systemImage: "folder.fill", tint: .cyan) { importing = true }
+            if let bot = chats.thread(threadID)?.bot, bot.owner == nil {
+                attachOption("Share Privately", systemImage: "lock.fill", tint: .indigo) { sharing = PrivateShareRequest(bot: bot, share: nil) }
+            }
         }
         .padding(8)
         .frame(width: 230, alignment: .leading)
@@ -4760,6 +4767,9 @@ private struct Bubble: View {
                     .modifier(Reactions(badges: reactions, shown: index == 0 && !message.reactions.isEmpty))
             }
         }
+        if let id = message.share, let bot = thread.bot {
+            PrivateShareCard(chats: chats, bot: bot, share: bot.shares.first { $0.id == id })
+        }
         if let url = MessageRendering.firstURL(in: message.body) {
             LinkPreviewCard(url: url, previews: chats.linkPreviews, conversationID: thread.conversationID)
         }
@@ -4807,7 +4817,9 @@ private struct Bubble: View {
 
     /// A message of files alone carries a body like "Sent 2 attachments", which the files already show.
     private var showsText: Bool {
-        !(message.attachments.count > 0 && message.body.wholeMatch(of: /Sent \d+ attachments?/) != nil)
+        // What you shared shows as its card; a bot's request says why in its own words above one.
+        !(message.share != nil && message.author == .you)
+            && !(message.attachments.count > 0 && message.body.wholeMatch(of: /Sent \d+ attachments?/) != nil)
             && !(message.attachments.contains { $0.voice != nil } && message.body == OutgoingMessages.voiceBody)
     }
 

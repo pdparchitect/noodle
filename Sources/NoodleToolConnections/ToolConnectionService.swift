@@ -91,6 +91,13 @@ public actor ToolConnectionService {
         httpConfiguration = Self.guardedConfiguration
         bundleIdentifier = Bundle.main.bundleIdentifier
     }
+    /// systemd's key for a server, which its private shares are encrypted with too; nil where it was given none.
+    public static func serverKey(environment: [String: String] = ProcessInfo.processInfo.environment) -> Data? {
+        guard let path = environment["CREDENTIALS_DIRECTORY"], !path.isEmpty,
+              let directory = try? WorkspaceMailbox(workspace: URL(fileURLWithPath: path), path: ""),
+              let key = try? directory.read(ConnectionFileStorage.keyName, limit: 32), key.count == 32 else { return nil }
+        return key
+    }
     /// Sessions that reach only public HTTPS services, and give up after 90 seconds.
     static let guardedConfiguration: @Sendable () -> URLSessionConfiguration = {
         let configuration = URLSessionConfiguration.ephemeral

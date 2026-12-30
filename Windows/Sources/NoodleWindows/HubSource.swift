@@ -275,7 +275,7 @@ import ProductIdentity
                          unavailable: chats.composerUnavailableReason(for: thread), messages: messages,
                          hasEarlier: chats.hasEarlier(thread), isWorking: working, canStop: thread.bot.map(chats.canStop) ?? false,
                          unreachable: unreachable(chats), background: background(of: thread, on: chats),
-                         isOwnBot: thread.bot.map { $0.owner == nil } ?? false,
+                         isOwnBot: thread.bot.map { $0.owner == nil } ?? false, canSharePrivately: thread.bot.map { $0.owner == nil } ?? false,
                          pause: thread.bot.flatMap(Self.pause),
                          loadingHistory: !chats.isLoaded && chats.error == nil,
                          mentionable: bots.map { ShownMention(bot: $0.id, name: $0.draft.name, chat: Self.chat(of: $0, on: chats)) })
@@ -360,7 +360,10 @@ import ProductIdentity
                             canDiscard: chats.unsent[message.id] != nil && !chats.sending.contains(message.id),
                             task: message.task?.title,
                             authorChat: { if case .bot(let id) = message.author, let bot = chats.bots.first(where: { $0.id == id }) {
-                                Self.chat(of: bot, on: chats) } else { nil } }())
+                                Self.chat(of: bot, on: chats) } else { nil } }(),
+                            share: message.share.map { id in
+                                ShownShare(share: chats.bots.first { $0.conversationID == message.conversationID }?.shares.first { $0.id == id })
+                            })
     }
 
     private func name(of author: LinkMessage.Author, in chats: HubChats) -> String {
@@ -390,6 +393,17 @@ import ProductIdentity
     func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws {
         guard let row = row(id) else { return }
         try await row.chats.send(text, files: files, to: row.thread, interrupt: interrupt)
+    }
+
+    func share(_ items: [(name: String, content: ShareContent)], in id: String, answering request: UUID?, note: String?,
+               for expiry: LinkShare.Expiry) async throws {
+        guard let row = row(id), let bot = row.thread.bot else { return }
+        try await row.chats.pairing.share(items, with: bot.id, answering: request, note: note, for: expiry)
+    }
+
+    func endShare(_ share: UUID, in id: String) async throws {
+        guard let row = row(id), let bot = row.thread.bot else { return }
+        try await row.chats.pairing.endShare(share, of: bot.id)
     }
 
     private func message(_ id: UUID, in chat: String) -> (HubList.Row, LinkMessage)? {

@@ -7,6 +7,7 @@
 - People can pin their noodlets, computers and browsers beside their bots and groups in the Hub’s space, and put their pins in the order they want. Both are the same on all their devices.
 - People’s own noodlets, computers and browsers show in Noodle’s Library and open from there, without a card a bot shared. So do the noodlets a bot shared with them sent them, for as long as it is shared with them.
 - `noodlectl usage` says how many tasks bots completed, in all and in each row, counted once each from this version on.
+- People can share files and secrets with their bots here privately, and bots can ask for them. They are kept encrypted and deleted once used, expired or removed. On Linux, a server without the `noodle-tool-key` credential keeps them only until it restarts.
 
 ## [0.21.0] - 2026-12-30
 

@@ -191,6 +191,14 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     /// Stops one of those before it ends; the bot's next call to the tool waits again. Answered with `done`, also when it
     /// had ended.
     case stopApprovals(LinkApprovalStop)
+    /// Shares files and secrets with one of this user's bots privately, or answers its request, listed in
+    /// `LinkBot.shares`. Files are sent first with `uploadShareFile`. Answered with `done`.
+    case sharePrivately(LinkShareDraft)
+    /// One piece of a file for a private share, starting at `offset`. Pieces go in order. The Hub keeps them in memory
+    /// only, until the share takes them. Answered with `done`.
+    case uploadShareFile(LinkSharePiece)
+    /// Declines a bot's request, or removes what was shared. Answered with `done`.
+    case endShare(botID: UUID, shareID: UUID)
     /// Sets how one of this user's groups notifies them, for all their devices. The Hub pushes
     /// `notificationsChanged`. Only a Hub whose status says `mutesGroups` knows it.
     case setNotifications(LinkNotificationsChange)
@@ -1841,12 +1849,14 @@ public struct LinkBot: Codable, Equatable, Identifiable, Sendable {
     /// For its owner: the tools they approved for a while, the first to end first. Nil where that can't be done, as for a
     /// bot the Hub itself runs, for someone it is shared with, and from a Hub from before it.
     public var approvalGrants: [LinkApprovalGrant]?
+    /// For its owner: what they share with it privately and what it asks for, oldest first, with what ended lately.
+    public var shares: [LinkShare]
 
     public init(id: UUID, conversationID: UUID, draft: LinkBotDraft, createdAt: Date, phase: LinkBotPhase? = nil,
                 readUpTo: Date? = nil, status: String? = nil, archivedAt: Date? = nil, background: LinkBackground? = nil,
                 sharedWith: [UUID] = [], owner: String? = nil, canCall: Bool = false, pinnedAt: Date? = nil, pause: LinkBotPause? = nil,
                 suspendedUntil: Date? = nil, tasks: [LinkTask] = [], approvals: [LinkApproval] = [],
-                approvalGrants: [LinkApprovalGrant]? = nil, statusSetAt: Date? = nil, statusStaleAt: Date? = nil) {
+                approvalGrants: [LinkApprovalGrant]? = nil, shares: [LinkShare] = [], statusSetAt: Date? = nil, statusStaleAt: Date? = nil) {
         self.id = id
         self.conversationID = conversationID
         self.draft = draft
@@ -1865,13 +1875,14 @@ public struct LinkBot: Codable, Equatable, Identifiable, Sendable {
         self.tasks = tasks
         self.approvals = approvals
         self.approvalGrants = approvalGrants
+        self.shares = shares
         self.statusSetAt = statusSetAt
         self.statusStaleAt = statusStaleAt
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, conversationID, draft, createdAt, phase, readUpTo, status, statusSetAt, statusStaleAt, archivedAt, background, sharedWith, owner, canCall, pinnedAt, pause,
-             suspendedUntil, tasks, approvals, approvalGrants
+             suspendedUntil, tasks, approvals, approvalGrants, shares
     }
 
     public init(from decoder: Decoder) throws {
@@ -1896,6 +1907,7 @@ public struct LinkBot: Codable, Equatable, Identifiable, Sendable {
         tasks = try c.decode(.tasks, or: [])
         approvals = try c.decode(.approvals, or: [])
         approvalGrants = try c.decodeIfPresent([LinkApprovalGrant].self, forKey: .approvalGrants)
+        shares = try c.decode(.shares, or: [])
     }
 
     /// Whether its status is so old that it may no longer hold.
@@ -1965,6 +1977,111 @@ extension LinkApproval {
     /// One notification per held call, so deciding it anywhere takes back just that one.
     public static func notificationIdentifier(_ id: UUID) -> String { "approval-\(id.uuidString)" }
     public var notificationIdentifier: String { Self.notificationIdentifier(id) }
+}
+
+/// Files and secrets shared with a bot privately, or that it asks for, as its owner's devices show them on the message
+/// that carries its ID. What was shared never comes back over the link.
+public struct LinkShare: Codable, Equatable, Identifiable, Sendable {
+    public enum State: String, Codable, Sendable { case waiting, shared, used, expired, declined, removed, withdrawn }
+    public enum Kind: String, Codable, Sendable { case file, secret }
+    public enum Expiry: String, Codable, CaseIterable, Sendable { case once, hour, day, untilRemoved }
+
+    public struct Item: Codable, Equatable, Sendable {
+        public var name: String
+        public var kind: Kind
+        public var filename: String?
+        public init(name: String, kind: Kind, filename: String? = nil) { self.name = name; self.kind = kind; self.filename = filename }
+    }
+
+    public var id: UUID
+    /// Whether the bot asked for it.
+    public var requested: Bool
+    public var items: [Item]
+    public var note: String?
+    public var state: State
+    public var once: Bool
+    public var expiresAt: Date?
+    public var createdAt: Date
+
+    public init(id: UUID, requested: Bool, items: [Item], note: String? = nil, state: State, once: Bool = false, expiresAt: Date? = nil, createdAt: Date) {
+        self.id = id; self.requested = requested; self.items = items; self.note = note; self.state = state
+        self.once = once; self.expiresAt = expiresAt; self.createdAt = createdAt
+    }
+}
+
+/// How every app words a share.
+extension LinkShare {
+    public var title: String {
+        switch state {
+        case .waiting: "Wants You to Share Privately"
+        case .shared: "Shared Privately"
+        case .used: "Used"
+        case .expired: "Expired"
+        case .declined: "Declined"
+        case .removed: "Removed"
+        case .withdrawn: "No Longer Needed"
+        }
+    }
+
+    /// For the card of one no longer listed.
+    public static let endedTitle = "No Longer Shared"
+
+    /// When what is shared goes; nil for one that holds nothing.
+    public var expiryText: String? {
+        guard state == .shared else { return nil }
+        if once { return "Can be used once" }
+        guard let expiresAt else { return "Until you remove it" }
+        return "Expires \(expiresAt.formatted(Calendar.current.isDateInToday(expiresAt) ? .dateTime.hour().minute() : .dateTime.weekday().hour().minute()))"
+    }
+
+    public static let messageAction = "Share Privately…"
+    /// Everything in one share.
+    public static let byteLimit = 25 * 1_048_576
+}
+
+extension LinkShare.Expiry {
+    public var title: String {
+        switch self {
+        case .once: "After One Use"
+        case .hour: "After 1 Hour"
+        case .day: "After 1 Day"
+        case .untilRemoved: "When Removed"
+        }
+    }
+}
+
+/// What a person shares with one of their bots.
+public struct LinkShareDraft: Codable, Equatable, Sendable {
+    public struct Item: Codable, Equatable, Sendable {
+        public var name: String
+        /// The secret itself, or nil for a file.
+        public var secret: String?
+        /// The file sent with `uploadShareFile`, and its name.
+        public var upload: UUID?
+        public var filename: String?
+        public init(name: String, secret: String) { self.name = name; self.secret = secret }
+        public init(name: String, upload: UUID, filename: String) { self.name = name; self.upload = upload; self.filename = filename }
+    }
+
+    public var botID: UUID
+    /// The bot's request this answers, or nil for one the person starts.
+    public var answering: UUID?
+    /// The message to post for one the person starts, so sending again posts it once.
+    public var messageID: UUID
+    public var items: [Item]
+    public var note: String?
+    public var expiry: LinkShare.Expiry
+
+    public init(botID: UUID, answering: UUID? = nil, messageID: UUID = UUID(), items: [Item], note: String? = nil, expiry: LinkShare.Expiry) {
+        self.botID = botID; self.answering = answering; self.messageID = messageID; self.items = items; self.note = note; self.expiry = expiry
+    }
+}
+
+public struct LinkSharePiece: Codable, Equatable, Sendable {
+    public var upload: UUID
+    public var offset: Int
+    public var data: Data
+    public init(upload: UUID, offset: Int, data: Data) { self.upload = upload; self.offset = offset; self.data = data }
 }
 
 /// The owner's decision on a call one of their bots holds.
@@ -2480,11 +2597,14 @@ public struct LinkMessage: Codable, Equatable, Identifiable, Sendable {
     public var call: LinkCallRecord?
     /// Set when its user wrote it from one of a bot's tasks.
     public var task: LinkTaskReference?
+    /// The private share its card shows, one of its bot's `shares`; one no longer there has ended.
+    public var share: UUID?
 
     public init(id: UUID, conversationID: UUID, author: Author, body: String, createdAt: Date, delivered: Bool,
                 attachments: [LinkAttachment] = [], reactions: [LinkReaction] = [], call: LinkCallRecord? = nil,
-                task: LinkTaskReference? = nil) {
+                task: LinkTaskReference? = nil, share: UUID? = nil) {
         self.task = task
+        self.share = share
         self.attachments = attachments
         self.reactions = reactions
         self.call = call
@@ -2496,7 +2616,7 @@ public struct LinkMessage: Codable, Equatable, Identifiable, Sendable {
         self.delivered = delivered
     }
 
-    private enum CodingKeys: String, CodingKey { case id, conversationID, author, body, createdAt, delivered, attachments, reactions, call, task }
+    private enum CodingKeys: String, CodingKey { case id, conversationID, author, body, createdAt, delivered, attachments, reactions, call, task, share }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -2510,6 +2630,7 @@ public struct LinkMessage: Codable, Equatable, Identifiable, Sendable {
         reactions = try c.decode(.reactions, or: [])
         call = try c.decodeIfPresent(LinkCallRecord.self, forKey: .call)
         task = try c.decodeIfPresent(LinkTaskReference.self, forKey: .task)
+        share = try c.decodeIfPresent(UUID.self, forKey: .share)
     }
 }
 

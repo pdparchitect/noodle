@@ -325,6 +325,8 @@ public struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
     /// True for a message written before the conversation was here, brought along with it, such as a group's latest
     /// messages given to a Hub's copy of a group kept on a Mac. It woke nobody here.
     public var imported: Bool?
+    /// The `PrivateShare` its card shows; what was shared is never in the message.
+    public var share: UUID?
 
     public init(
         id: UUID = UUID(),

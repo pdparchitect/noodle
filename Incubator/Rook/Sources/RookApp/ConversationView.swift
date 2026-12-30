@@ -514,6 +514,7 @@ struct MessageRow: View {
                             }
                         }
                     }
+                    privateShare
                     // The whole column, not the text's indented share of it, so two cards fit side by side.
                     filesWithReactions
                     HStack(spacing: 6) {
@@ -534,6 +535,7 @@ struct MessageRow: View {
                             .padding(.leading, 30)
                             .overlay(alignment: .topTrailing) { reactions.offset(x: 5, y: -12) }
                     }
+                    privateShare.padding(.leading, 30)
                     linkPreview.padding(.leading, 30)
                     filesWithReactions.padding(.leading, 30)
                 }
@@ -601,7 +603,14 @@ struct MessageRow: View {
     private var hasLinkPreview: Bool { MessageLinkPreviews.url(for: message, attachments: model.files(of: message)) != nil }
 
     /// As in Noodle: a voice message with nothing but its recordings shows no text of its own.
-    private var showsText: Bool { VoiceMessage.showsText(message.body, with: model.files(of: message)) }
+    /// What the person shared shows as its card; an agent's request says why in its own words above one.
+    private var showsText: Bool { !(message.share != nil && message.author == .user) && VoiceMessage.showsText(message.body, with: model.files(of: message)) }
+
+    @ViewBuilder private var privateShare: some View {
+        if message.share != nil {
+            PrivateShareCard(desk: model.privateShares, agent: model.privateSharePartner(in: conversation), message: message)
+        }
+    }
 
     /// Reactions mark the text, and the files only when there is no text to mark.
     private var filesWithReactions: some View {

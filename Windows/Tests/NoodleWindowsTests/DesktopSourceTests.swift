@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
+import HubClient
 import HubLink
 import NoodleBrand
 import NoodleCore
@@ -635,6 +636,10 @@ struct DesktopSourceTests {
     let unreadCount = 1
     func show(_ id: String?) { selected = id }
     func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws { sent.append(id) }
+    var shared: [String] = []
+    func share(_ items: [(name: String, content: ShareContent)], in id: String, answering request: UUID?, note: String?,
+               for expiry: LinkShare.Expiry) async throws { shared.append(id) }
+    func endShare(_ share: UUID, in id: String) async throws { shared.append(id) }
     var loadingHistory = false
     var history: [UUID] = []
     var pages: [[UUID]] = []

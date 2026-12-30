@@ -39,11 +39,11 @@ import NoodleVoicePeer
     public let link: HubLinkService
 
     /// `computer`, `browser` and `applet` reach Noodle Computer, Browser and Applet on this Mac,
-    /// `surfaces` opens their live views, and `runtime` runs the bots; tests pass their own.
+    /// `surfaces` opens their live views, `runtime` runs the bots and `shareKey` encrypts what people share privately; tests pass their own.
     public init(root: URL, messenger: URL?, linkPort: UInt16 = LinkEndpoint.defaultPort, router: (any RouterPortMapper)? = nil,
                 computer: ComputerToolProvider.Transport? = nil, browser: BrowserToolProvider.Transport? = nil,
                 applet: (@Sendable (AppletRequest) async throws -> AppletResponse)? = nil, surfaces: SurfaceOpeners = SurfaceOpeners(),
-                runtime: AgentRuntimeCoordinator? = nil) {
+                runtime: AgentRuntimeCoordinator? = nil, shareKey: @escaping @Sendable () throws -> Data = PrivateShares.keychainKey()) {
         repository = WorkspaceRepository(rootURL: root, launcherExecutableURL: messenger)
         // Only the Hub's own storage holds harnesses its Agent Host will trust.
         if let runtime {
@@ -87,7 +87,8 @@ import NoodleVoicePeer
         bots = HubBots(repository: repository, runtime: self.runtime, access: access, connections: connections, computers: computers, browsers: browsers,
                        applets: applets,
                        uploads: root.appendingPathComponent("Uploads", isDirectory: true), readMarks: root.appendingPathComponent("read.json"),
-                       pins: root.appendingPathComponent("pins.json"), notifications: root.appendingPathComponent("notifications.json"))
+                       pins: root.appendingPathComponent("pins.json"), notifications: root.appendingPathComponent("notifications.json"),
+                       shares: PrivateShares(repository: repository, key: shareKey))
         // On a Mac a Hub takes calls and makes small pictures of conversation files.
         bots.makeCallPeer = { VoiceCallPeer() }
         bots.makeCallAudio = { peer, send in try HubCallAudio(peer: peer, send: send).receive }

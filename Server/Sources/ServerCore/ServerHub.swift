@@ -123,10 +123,17 @@ import NoodleRuntime
         let browsers: (any HubBrowsing)? = nil
         let applets: (any HubNoodletRunning)? = nil
         #endif
+        #if os(macOS)
+        let shareKey = PrivateShares.keychainKey()
+        #else
+        // Without a key of its own the server keeps shares only while it runs.
+        let shareKey = ToolConnectionService.serverKey().map { key in { @Sendable in key } } ?? PrivateShares.temporaryKey()
+        #endif
         bots = HubBots(repository: repository, runtime: self.runtime, access: access, connections: connections,
                        computers: computers, browsers: browsers, applets: applets,
                        uploads: root.appendingPathComponent("Uploads", isDirectory: true), readMarks: root.appendingPathComponent("read.json"),
-                       pins: root.appendingPathComponent("pins.json"), notifications: root.appendingPathComponent("notifications.json"))
+                       pins: root.appendingPathComponent("pins.json"), notifications: root.appendingPathComponent("notifications.json"),
+                       shares: PrivateShares(repository: repository, key: shareKey))
         #if os(Linux)
         if let applets {
             // The applet tool, granted and answered as on a Mac's Hub.

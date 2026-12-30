@@ -38,6 +38,7 @@ struct ChatView: View {
     @State private var composerFocused = false
     @State private var pickers = AttachmentPickers()
     @State private var showingAttachmentMenu = false
+    @State private var sharingPrivately = false
     @State private var selectedAttachmentID: UUID?
     @State private var attachmentOpenTask: Task<Void, Never>?
     @State private var screenCapturePreview = ScreenCapturePreviewController()
@@ -227,6 +228,9 @@ struct ChatView: View {
         .onDisappear {
             nameCompletion.detach()
         }
+        .sheet(isPresented: $sharingPrivately) {
+            if let agent = store.privateSharePartner(in: conversation) { PrivateShareSheet(desk: store.privateShares, agent: agent).noodleSheetSizing() }
+        }
     }
 
     @ViewBuilder private var composerControls: some View {
@@ -254,7 +258,8 @@ struct ChatView: View {
                     ComposerAttachmentMenu(isPresented: $showingAttachmentMenu,
                         attachFile: { pickers.attachFile(to: conversation.id) },
                         choosePhoto: { pickers.choosePhoto(for: conversation.id) },
-                        capture: { showCapture(.window) })
+                        capture: { showCapture(.window) },
+                        sharePrivately: store.privateSharePartner(in: conversation) == nil ? nil : { sharingPrivately = true })
                 }
             VoiceMessageComposer(
                 recorder: store.voiceRecorder(for: conversation.id),

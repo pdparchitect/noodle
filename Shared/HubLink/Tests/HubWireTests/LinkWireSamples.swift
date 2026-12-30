@@ -330,6 +330,11 @@ enum LinkWireSamples {
             S.request("arrangePins", .arrangePins([id(0x12), id(0x11)])),
             S.request("decideApproval", .decideApproval(LinkApprovalDecision(botID: id(0x01), approvalID: id(0x43), approve: true))),
             S.request("allowApprovals", .allowApprovals(LinkApprovalAllowance(botID: id(0x01), approvalID: id(0x43), seconds: 3600))),
+            S.request("sharePrivately", .sharePrivately(LinkShareDraft(botID: id(0x01), answering: id(0x48), messageID: id(0x49), items: [
+                .init(name: "P12_PASSWORD", secret: "hunter2"), .init(name: "Signing certificate", upload: id(0x4A), filename: "dist.p12"),
+            ], note: "For the build", expiry: .hour))),
+            S.request("uploadShareFile", .uploadShareFile(LinkSharePiece(upload: id(0x4A), offset: 0, data: Data([1, 2, 3])))),
+            S.request("endShare", .endShare(botID: id(0x01), shareID: id(0x48))),
             S.request("stopApprovals", .stopApprovals(LinkApprovalStop(botID: id(0x01), grantID: id(0x47)))),
             S.request("setNotifications", .setNotifications(LinkNotificationsChange(conversationID: id(0x60), notifications: .muted))),
             S.request("setNotifications.default", .setNotifications(LinkNotificationsChange(conversationID: id(0x60),
@@ -462,6 +467,11 @@ enum LinkWireSamples {
             S.response("bot", .bot(fullBot)),
             S.response("bot.minimal", .bot(minimalBot)),
             S.response("bot.approvalGrants", .bot(grantingBot)),
+            S.response("bot.shares", .bot(LinkBot(id: id(0x02), conversationID: id(0x12), draft: minimalDraft, createdAt: date(), shares: [
+                LinkShare(id: id(0x48), requested: true, items: [.init(name: "Signing certificate", kind: .file, filename: "dist.p12"),
+                                                                 .init(name: "P12_PASSWORD", kind: .secret)],
+                          note: "To sign the build", state: .shared, once: true, expiresAt: date(3600), createdAt: date()),
+            ]))),
             S.response("groups", .groups([fullGroup, minimalGroup])),
             S.response("group", .group(fullGroup)),
             S.response("group.hosted", .group(hostedGroup)),

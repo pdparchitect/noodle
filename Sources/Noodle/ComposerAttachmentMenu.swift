@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import AppKit
+import HubLink
 import NoodleCore
 import PhotosUI
 import SwiftUI
@@ -12,6 +13,8 @@ struct ComposerAttachmentMenu: NSViewRepresentable {
     let attachFile: () -> Void
     let choosePhoto: () -> Void
     let capture: () -> Void
+    /// Nil where nothing can be shared privately, such as in a group.
+    var sharePrivately: (() -> Void)? = nil
 
     func makeNSView(context: Context) -> MenuAnchor { MenuAnchor() }
 
@@ -57,6 +60,14 @@ struct ComposerAttachmentMenu: NSViewRepresentable {
                     if binding.modifiers.contains(.control) { item.keyEquivalentModifierMask.insert(.control) }
                 }
                 menu.addItem(item)
+            }
+            if let share = configuration.sharePrivately {
+                let item = NSMenuItem(title: LinkShare.messageAction, action: #selector(selectItem(_:)), keyEquivalent: "")
+                item.image = NSImage(systemSymbolName: "lock.doc", accessibilityDescription: nil)
+                item.target = self
+                item.tag = actions.count
+                actions.append(share)
+                menu.insertItem(item, at: 2)
             }
             menu.popUp(positioning: nil, at: NSPoint(x: bounds.minX, y: bounds.maxY + 5), in: self)
             let action = selectedAction
