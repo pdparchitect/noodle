@@ -119,20 +119,20 @@ import XCTest
         XCTAssertNil(missing.icon.iconSymbol)
     }
 
-    func testBrowserCardTextAndSymbolContrastAcrossThePalette() throws {
+    func testBrowserCardSymbolContrastAcrossThePalette() throws {
         for scheme in [ColorScheme.light, .dark] {
             for colour in IconPalette.gradients.indices {
-                let view = LibraryBrowserPreview.background(colour, in: scheme)
-                    .frame(width: 48, height: 24).environment(\.colorScheme, scheme)
+                let view = LibraryBrowserPreview.badgeBackground(colour)
+                    .frame(width: 42, height: 42).environment(\.colorScheme, scheme)
                 let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(ImageRenderer(content: view).cgImage))
                 var minimum: CGFloat = 21
                 for x in 0..<bitmap.pixelsWide {
                     for y in 0..<bitmap.pixelsHigh {
                         let level = AccentLink.luminance(try XCTUnwrap(bitmap.colorAt(x: x, y: y))) + 0.05
-                        minimum = min(minimum, scheme == .dark ? 1.05 / level : level / 0.05)
+                        minimum = min(minimum, 1.05 / level)
                     }
                 }
-                XCTAssertGreaterThanOrEqual(minimum, 4.5, "Palette \(colour), \(scheme)")
+                XCTAssertGreaterThanOrEqual(minimum, 3, "Palette \(colour), \(scheme)")
             }
         }
     }

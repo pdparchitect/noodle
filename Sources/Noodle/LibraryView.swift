@@ -283,33 +283,34 @@ private extension NoodleStore {
 struct LibraryBrowserPreview: View {
     let icon: IconAppearance
     let caption: String?
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.displayScale) private var scale
 
-    /// Keep even the lightest yellow dark enough for white, and the deepest indigo light enough for black.
-    static func background(_ colour: Int, in scheme: ColorScheme) -> some View {
+    /// The white symbol needs contrast even at the yellow end of the brightest gradient.
+    static func badgeBackground(_ colour: Int) -> some View {
         LinearGradient(colors: IconPalette.gradients[IconPalette.clamped(colour)], startPoint: .topLeading, endPoint: .bottomTrailing)
-            .overlay(scheme == .dark ? Color.black.opacity(0.62) : Color.white.opacity(0.54))
+            .overlay(Color.black.opacity(0.44))
     }
 
     var body: some View {
-        Self.background(icon.iconColour, in: scheme)
-            .overlay {
-                VStack(spacing: 7) {
-                    if let data = icon.iconImage, let image = IconImage.thumbnail(data, pixels: Int(42 * scale)) {
-                        Image(decorative: image, scale: scale).resizable().scaledToFill().frame(width: 42, height: 42).clipShape(Circle())
-                    } else {
-                        Image(systemName: icon.iconSymbol ?? "globe")
-                            .font(.system(size: 30, weight: .medium)).symbolRenderingMode(.monochrome)
-                            .frame(height: 42)
-                    }
-                    if let caption {
-                        Text(caption).font(.system(size: 12, weight: .medium)).lineLimit(1).help(caption)
-                    }
+        VStack(spacing: 7) {
+            Group {
+                if let data = icon.iconImage, let image = IconImage.thumbnail(data, pixels: Int(42 * scale)) {
+                    Image(decorative: image, scale: scale).resizable().scaledToFill()
+                } else {
+                    Self.badgeBackground(icon.iconColour)
+                        .overlay {
+                            Image(systemName: icon.iconSymbol ?? "globe")
+                                .font(.system(size: 16, weight: .semibold)).symbolRenderingMode(.monochrome).foregroundStyle(.white)
+                        }
                 }
-                .foregroundStyle(scheme == .dark ? Color.white : Color.black)
-                .padding(.horizontal, 12)
             }
+            .frame(width: 42, height: 42)
+            .clipShape(Circle())
+            if let caption {
+                Text(caption).font(.system(size: 12, weight: .medium)).lineLimit(1).help(caption)
+            }
+        }
+        .padding(.horizontal, 12)
     }
 }
 
