@@ -22,7 +22,9 @@ enum PlayShelf {
             return title(item, category)
         }
         guard let offer else { return titles }
-        for category in PlayCategories(titles.map(\.category)).ordered {
+        // With no playable Hub titles, Games still offers a way to enable local play.
+        let categories = PlayCategories(titles.map(\.category)).ordered
+        for category in categories.isEmpty ? ["games"] : categories {
             let action = offer == .install ? "Install Noodle Applet" : "Update Noodle Applet"
             titles.append(PlayTitle(id: "applet-\(offer.rawValue)-\(category)", name: action, category: category,
                 opened: nil, picture: { nil }, clip: { nil }, offer: offer == .install
