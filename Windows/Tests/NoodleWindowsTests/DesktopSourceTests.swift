@@ -573,7 +573,7 @@ struct DesktopSourceTests {
         #expect(found.first?.rows == [home.row(pinned: true)])
         var opened: String?
         let computers = [home, work].map { item in
-            PaletteItem.computer(item, bots: item.hub == "home" ? ["Ada"] : []) { opened = $0 }
+            PaletteItem.listing(item, bots: item.hub == "home" ? ["Ada"] : []) { opened = $0 }
         }
         #expect(PaletteItem.results(computers, for: "!").count == 2)
         #expect(PaletteItem.results(computers, for: "@").isEmpty)

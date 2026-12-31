@@ -8,11 +8,11 @@ import Observation
 import WinSDK
 import WinUI
 
-/// Each computer has one window, whether opened from a card or from Computers.
+/// One live window per Hub item. Computers may also have a terminal or files.
 @MainActor final class ComputerWindow {
     struct Key: Hashable {
         let hub: ObjectIdentifier
-        let computer: Foundation.UUID
+        let item: LinkItem
     }
     private static var opened: [Key: ComputerWindow] = [:]
 
@@ -24,8 +24,12 @@ import WinUI
     }
 
     static func show(on chats: HubChats, computer: Foundation.UUID, title: String, card: LinkRequest? = nil) {
-        guard chats.offersComputers else { return }
-        let key = Key(hub: chats.id, computer: computer)
+        show(on: chats, item: .computer(computer), title: title, card: card)
+    }
+
+    static func show(on chats: HubChats, item: LinkItem, title: String, card: LinkRequest? = nil) {
+        guard chats.offers(item) else { return }
+        let key = Key(hub: chats.id, item: item)
         if let viewer = opened[key] {
             if let card {
                 viewer.card = card
@@ -36,7 +40,7 @@ import WinUI
             try? viewer.window.activate()
             return
         }
-        let viewer = ComputerWindow(title: title, chats: chats, computer: computer, card: card)
+        let viewer = ComputerWindow(title: title, chats: chats, item: item, card: card)
         opened[key] = viewer
         viewer.window.closed.addHandler { _, _ in
             MainActor.assumeIsolated {
@@ -48,7 +52,12 @@ import WinUI
                 viewer.window.systemBackdrop = nil
             }
         }
-        viewer.trackParts()
+        if case .computer = item {
+            viewer.trackParts()
+        } else {
+            viewer.mode.visibility = .collapsed
+            viewer.show(.live)
+        }
         try? viewer.window.activate()
     }
 
@@ -61,7 +70,7 @@ import WinUI
 
     static func closeExcept(_ hubs: [HubChats]) {
         let kept = Set(hubs.map(\.id))
-        for (key, viewer) in opened where !kept.contains(key.hub) {
+        for (key, viewer) in opened where !kept.contains(key.hub) || !viewer.chats.offers(key.item) {
             viewer.stopDesktop()
             try? viewer.window.close()
         }
@@ -74,7 +83,8 @@ import WinUI
     private let notice: TextBlock
     private let message: TextBlock
     private let retry: Button
-    private let computer: Foundation.UUID
+    private let item: LinkItem
+    private var computer: Foundation.UUID? { if case .computer(let id) = item { return id }; return nil }
     private var card: LinkRequest?
     private var part: HubComputerPart?
     private var files: ComputerFilesPane?
@@ -83,12 +93,12 @@ import WinUI
     private let desktop: Grid
     private let browser: Grid
     private let shell: Grid
-    private var request: LinkRequest { card ?? .openOwn(.computer(computer)) }
+    private var request: LinkRequest { card ?? .openOwn(item) }
     private var session: LiveSession?
     private var canvas: DesktopCanvas?
 
-    private init(title: String, chats: HubChats, computer: Foundation.UUID, card: LinkRequest?) {
-        self.computer = computer
+    private init(title: String, chats: HubChats, item: LinkItem, card: LinkRequest?) {
+        self.item = item
         self.card = card
         self.chats = chats
         window.title = "\(title) — \(chats.hubName)"
@@ -186,7 +196,7 @@ import WinUI
         let item: SelectorBarItem = Xaml.find(root, name)
         item.visibility = .visible
         mode.selectedItem = item
-        if next == .terminal {
+        if next == .terminal, let computer {
             if terminal == nil {
                 let pane = ComputerTerminalPane { [computer, chats] in HubComputerTerminal(computer: computer, on: chats.pairing) }
                 terminal = pane
@@ -195,7 +205,7 @@ import WinUI
             terminal?.focus()
             return
         }
-        if next == .files {
+        if next == .files, let computer {
             if files == nil {
                 let pane = ComputerFilesPane(window: window, files: HubComputerFiles(computer: computer, on: chats.pairing))
                 files = pane

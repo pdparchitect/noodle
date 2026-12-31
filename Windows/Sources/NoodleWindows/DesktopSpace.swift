@@ -20,7 +20,7 @@ extension LibraryListing {
     func row(pinned: Bool) -> ChatRow {
         ChatRow(id: sidebarID, title: title, lastActivity: .distantPast, picture: .person(title),
                 isUnread: false, isWorking: false, isPinned: pinned, isArchived: false, isOwned: true,
-                tip: detail ?? "", detail: detail ?? "", listing: self)
+                tip: detail ?? kindName, detail: detail ?? kindName, listing: self)
     }
 }
 

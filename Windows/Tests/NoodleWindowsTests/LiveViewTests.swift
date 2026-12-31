@@ -146,8 +146,8 @@ struct LiveSessionTests {
 
     @Test func twoHubsMayHaveTheSameComputerID() {
         let first = NSObject(), second = NSObject(), id = UUID()
-        #expect(ComputerWindow.Key(hub: ObjectIdentifier(first), computer: id) !=
-                ComputerWindow.Key(hub: ObjectIdentifier(second), computer: id))
+        #expect(ComputerWindow.Key(hub: ObjectIdentifier(first), item: .computer(id)) !=
+                ComputerWindow.Key(hub: ObjectIdentifier(second), item: .computer(id)))
     }
 
     @Test func theComputerButtonNamesASingleViewAndOpensAChoice() {

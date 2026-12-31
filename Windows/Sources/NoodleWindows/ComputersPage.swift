@@ -62,7 +62,7 @@ import WinUI
         let sections = available.map { chats in
             var pins: [LibraryListing: Bool] = [:]
             if let space, let pinned = space.pins {
-                for item in space.library where item.hub == chats.spaceKey {
+                for item in space.library where item.kind == .computer && item.hub == chats.spaceKey {
                     pins[item] = pinned.contains(item.sidebarID)
                 }
             }
