@@ -4,16 +4,14 @@
 import Foundation
 import HubCore
 import HubLink
-import HubMac
 import NoodleCore
 import XCTest
 
 /// A bot that runs on its owner's Mac, which the Hub keeps the conversations of for the people it
-/// is shared with, over real QUIC on this Mac.
+/// is shared with, over loopback QUIC.
 @MainActor final class HubHostedBotsTests: XCTestCase {
     private struct Fixture {
-        let hub: Hub
-        let link: HubLinkService
+        let hub: TestHub
         let ada: HubUser
         /// Ada's Mac, which hosts the bot.
         let mac: HubPairing
@@ -22,34 +20,19 @@ import XCTest
     }
 
     private func fixture() async throws -> Fixture {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodle-hub-hosted-\(UUID())")
-        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-        let hub = Hub(root: root.appendingPathComponent("Hub"), messenger: nil)
-        try hub.repository.prepare()
-        let link = HubLinkService(hubName: "Mac mini", directory: root.appendingPathComponent("Hub/Link"),
-                                  access: hub.access, profiles: hub.harnessProfiles, bots: hub.bots, port: 0,
-                                  localEndpoints: { [LinkEndpoint(host: "::1", port: $0)] }, pushDelay: .zero)
-        await link.start()
-        addTeardownBlock { await MainActor.run { link.stop() } }
-        guard case .listening = link.state else { throw XCTSkip("Could not listen: \(link.state)") }
+        let hub = try TestHub(self)
+        try await hub.start()
         let ada = try hub.access.addUser(named: "Ada")
-        let mac = try await device("Mac", of: ada, root: root, link: link)
+        let mac = try await hub.device("Mac", of: ada)
         let grace = try hub.access.addUser(named: "Grace")
-        let phone = try await device("Grace", of: grace, root: root, link: link)
-        return Fixture(hub: hub, link: link, ada: ada, mac: mac, grace: grace, gracesPhone: phone)
-    }
-
-    private func device(_ name: String, of user: HubUser, root: URL, link: HubLinkService) async throws -> HubPairing {
-        let device = HubPairing(directory: root.appendingPathComponent("Devices/\(UUID())"), deviceName: name)
-        await device.join(try link.invite(user).url().absoluteString)
-        XCTAssertNil(device.error)
-        return device
+        let phone = try await hub.device("Grace", of: grace)
+        return Fixture(hub: hub, ada: ada, mac: mac, grace: grace, gracesPhone: phone)
     }
 
     /// Ada's Mac publishes its bot and shares it with Grace.
     private func host(_ f: Fixture, id: UUID = UUID(), name: String = "Alfred") async throws -> UUID {
         guard case .hostedBot(let bot) = try await f.mac.request(.host(.publish(id: id, LinkBotDraft(name: name, provider: "")))) else {
-            throw XCTSkip("unexpected answer")
+            throw LinkError("Unexpected Hub reply")
         }
         XCTAssertEqual(bot.id, id)
         _ = try await f.mac.request(.shareBot(id: id, people: [f.grace.id]))
@@ -57,25 +40,25 @@ import XCTest
     }
 
     private func bots(of device: HubPairing) async throws -> [LinkBot] {
-        guard case .bots(let bots) = try await device.request(.bots) else { throw XCTSkip("unexpected answer") }
+        guard case .bots(let bots) = try await device.request(.bots) else { throw LinkError("Unexpected Hub reply") }
         return bots
     }
 
     private func hosted(by device: HubPairing) async throws -> [LinkHostedBot] {
-        guard case .hostedBots(let bots) = try await device.request(.host(.bots)) else { throw XCTSkip("unexpected answer") }
+        guard case .hostedBots(let bots) = try await device.request(.host(.bots)) else { throw LinkError("Unexpected Hub reply") }
         return bots
     }
 
     private func messages(in conversation: UUID, of device: HubPairing) async throws -> [LinkMessage] {
         guard case .messages(let page) = try await device.request(.messagePage(LinkMessagePage(conversationID: conversation, after: 0))) else {
-            throw XCTSkip("unexpected answer")
+            throw LinkError("Unexpected Hub reply")
         }
         return page.messages
     }
 
     private func hostMessages(in conversation: UUID, of device: HubPairing) async throws -> [LinkMessage] {
         guard case .messages(let page) = try await device.request(.host(.messagePage(LinkMessagePage(conversationID: conversation, after: 0)))) else {
-            throw XCTSkip("unexpected answer")
+            throw LinkError("Unexpected Hub reply")
         }
         return page.messages
     }
@@ -143,8 +126,7 @@ import XCTest
         let f = try await fixture()
         let id = try await host(f)
         guard let graces = try await bots(of: f.gracesPhone).first else { return XCTFail("not shared") }
-        let root = f.mac.directory.deletingLastPathComponent().deletingLastPathComponent()
-        let adasPhone = try await device("iPhone", of: f.ada, root: root, link: f.link)
+        let adasPhone = try await f.hub.device("iPhone", of: f.ada)
         let file = LinkAttachment(id: UUID(), filename: "a.txt", mediaType: "text/plain", byteCount: 1)
         let refused: [LinkHostRequest] = [
             .publish(id: id, LinkBotDraft(name: "Mine", provider: "")),
@@ -268,8 +250,7 @@ import XCTest
         let f = try await fixture()
         _ = try await host(f)
         guard let graces = try await bots(of: f.gracesPhone).first else { return XCTFail("not shared") }
-        let root = f.mac.directory.deletingLastPathComponent().deletingLastPathComponent()
-        let adasPhone = try await device("iPhone", of: f.ada, root: root, link: f.link)
+        let adasPhone = try await f.hub.device("iPhone", of: f.ada)
         let macEvents = try await f.mac.subscribe()
         let phoneEvents = try await adasPhone.subscribe()
         _ = try await f.mac.request(.status)

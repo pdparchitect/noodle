@@ -9,23 +9,6 @@ import XCTest
 /// Each bot's heartbeat and access are in its agent.json: what the file says is what the bot runs with, from its next
 /// start, and a copied folder brings them along. Nothing set is the safe default.
 @MainActor final class BotSettingsTests: XCTestCase {
-    @MainActor final class StandInProcess: AgentRuntimeProcess {
-        let launch: AgentRuntimeLaunch
-        var configuration: AgentRecord { launch.agent }
-        var snapshot: AgentRuntimeSnapshot
-        var isAlive = false
-        var hasInterruptedWork = false
-        var canReceiveHeartbeat = false
-        init(_ launch: AgentRuntimeLaunch) { self.launch = launch; snapshot = .init(agentID: launch.agent.id, phase: .offline, detail: "") }
-        func start() { isAlive = true; snapshot.phase = .ready; launch.onSnapshot(snapshot) }
-        func stop(completion: @escaping (Bool) -> Void) { isAlive = false; completion(true) }
-        func notify(immediately: Bool) -> UUID { UUID() }
-        func promoteNotification(_ id: UUID) {}
-        func heartbeat() {}
-        func wake() {}
-        func organize() {}
-    }
-
     private let root = FileManager.default.temporaryDirectory.appendingPathComponent("bot-settings-\(UUID().uuidString)")
     private var suite = "bot-settings-\(UUID().uuidString)"
 
