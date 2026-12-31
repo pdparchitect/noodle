@@ -60,11 +60,23 @@ struct LibraryWindow: View {
                 .searchFocused($searchIsFocused)
                 .foldsToolbarSearch()
                 .navigationDestination(for: LibrarySection.self) { section in
-                    LibraryPage(section: section) { path = [] }.navigationTitle(section.title)
+                    LibraryPage(section: section) { path = [] }.navigationTitle("Library")
                 }
         }
         .toolbar {
-            if store.spaceChoices.count > 1 { ToolbarItem(placement: .navigation) { SidebarSpacePicker() } }
+            let choices = store.spaceChoices
+            if choices.count > 1 {
+                ToolbarItem(placement: .primaryAction) {
+                    Picker("Space", selection: Binding(get: { store.shownSpace }, set: { store.show($0) })) {
+                        ForEach(choices, id: \.choice) { entry in
+                            Text(entry.title).tag(entry.choice)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .padding(.horizontal, 6)
+                    .help("Space")
+                }
+            }
         }
         .frame(minWidth: 560, minHeight: 420)
         .onReceive(NotificationCenter.default.publisher(for: .focusLibrarySearch)) { _ in
@@ -90,6 +102,7 @@ struct LibraryWindow: View {
         } else if shelves.isEmpty {
             ContentUnavailableView("No Noodlets, Computers or Browsers", systemImage: "square.grid.2x2",
                                    description: Text("What your bots make and use shows here."))
+                .navigationSubtitle(Self.subtitle([]))
         } else {
             Cards(groups: shelves.map { (.section($0.section), $0.items) }) { path = [$0] }
         }
@@ -98,12 +111,25 @@ struct LibraryWindow: View {
     enum Group: Hashable {
         case section(LibrarySection)
         case results(String)
+
+        var title: String {
+            switch self {
+            case .section(let section): section.title
+            case .results(let title): title
+            }
+        }
     }
 
     /// A noodlet may be in Recent, its category and Private at once.
     struct Place: Hashable {
         let group: Group
         let item: CustomSpace.Member
+    }
+
+    /// Count each card once even when it also appears in Recent or Private.
+    static func subtitle(_ groups: [(group: Group, items: [LibraryListing])]) -> String {
+        let count = Set(groups.lazy.flatMap { $0.items }.map(\.pin)).count
+        return count == 1 ? "1 item" : "\(count) items"
     }
 
     /// The same keyboard navigation for the shelves, a category page and all the kinds of search results together.
@@ -139,9 +165,7 @@ struct LibraryWindow: View {
                                     }
                                     .contentMargins(.horizontal, 20, for: .scrollContent)
                                 } else {
-                                    if case .results(let title) = group.group {
-                                        Text(title).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                                    }
+                                    Text(group.group.title).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
                                     LibraryGrid(items: group.items) { card($0, in: group.group) }
                                         .onGeometryChange(for: Int.self) { LibraryGridLayout.columns(in: $0.size.width) }
                                             action: { columns = $0 }
@@ -174,6 +198,7 @@ struct LibraryWindow: View {
                 .onReceive(NotificationCenter.default.publisher(for: .focusLibrarySearch)) { _ in pending = nil }
                 .onDisappear { pending = nil }
             }
+            .navigationSubtitle(LibraryWindow.subtitle(groups))
         }
 
         private func card(_ item: LibraryListing, in group: Group) -> some View {
