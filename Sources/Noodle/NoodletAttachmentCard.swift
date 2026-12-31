@@ -4,7 +4,6 @@
 import AppKit
 import AppletBridge
 import NoodleRuntime
-import QuickLookThumbnailing
 import SwiftUI
 
 struct NoodletAttachmentCard: View {
@@ -52,16 +51,22 @@ struct NoodletAttachmentCard: View {
 
     /// The live noodlet's title and thumbnail, kept for the conversation's Shared popover.
     @MainActor static func load(_ url: URL, from applets: AppletController, presentedOnly: Bool = false) async throws -> (title: String, image: NSImage?) {
-        let access = try await oneOfFew { try await applets.resolvePreview(url) }
-        defer { withExtendedLifetime(access) {} }
-        var image = access.imageData.flatMap(NSImage.init(data:))
-        // An embedded host keeps its previews private. Quick Look may start another app's renderer.
-        if image == nil, !presentedOnly { image = NSImage(contentsOf: access.url.appendingPathComponent("preview.png")) }
-        if image == nil, !presentedOnly {
-            let request = QLThumbnailGenerator.Request(fileAt: access.url,
-                size: CGSize(width: 560, height: 300), scale: 1, representationTypes: .all)
-            image = (try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request))?.nsImage
+        let access: NoodletPreviewAccess
+        do { access = try await oneOfFew { try await applets.resolvePreview(url) } }
+        catch {
+            if !Task.isCancelled {
+                NSLog("Cannot resolve local noodlet preview (%@ %ld)", (error as NSError).domain, (error as NSError).code)
+            }
+            throw error
         }
+        // Quick Look may start another app's renderer. Only use stills already on this Mac.
+        func decode(_ data: Data) -> NSImage? {
+            let image = NSImage(data: data)
+            if image == nil { NSLog("Cannot decode local noodlet preview") }
+            return image
+        }
+        var image = access.imageData.flatMap(decode)
+        if image == nil, !presentedOnly { image = access.packagePicture().flatMap(decode) }
         loaded[url] = (access.title, image)
         return (access.title, image)
     }

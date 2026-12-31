@@ -53,6 +53,53 @@ import XCTest
         XCTAssertNil(requests.first?.mode)
     }
 
+    func testLocalCardsPreferPresentedStillsThenUseOnlyBoundedPicturesInsideThePackage() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let package = root.appendingPathComponent("Game").appendingPathExtension(AppletBuildIdentity.current.fileExtension)
+        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("{}".utf8).write(to: package.appendingPathComponent("noodlet.json"))
+        let file = package.appendingPathComponent("preview.png")
+        let id = UUID(), url = NoodletLink.url(for: id)
+        let bookmark = try package.bookmarkData()
+        func picture(_ width: Int) throws -> Data {
+            let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: 1, bitsPerSample: 8,
+                                          samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                          bytesPerRow: 0, bitsPerPixel: 0)
+            return try XCTUnwrap(bitmap?.representation(using: .png, properties: [:]))
+        }
+        func load(presented: Data? = nil, embedded: Bool = false) async throws -> Int? {
+            let controller = AppletController(connection: { _ in
+                var response = AppletResponse()
+                response.noodletID = id
+                response.previewBookmark = bookmark
+                response.data = presented
+                response.mediaType = "image/png"
+                return response
+            })
+            let card = try await NoodletAttachmentCard.load(url, from: controller, presentedOnly: embedded)
+            return card.image?.representations.first?.pixelsWide
+        }
+
+        let png = try picture(2)
+        try png.write(to: file)
+        let bundled = try await load()
+        XCTAssertEqual(bundled, 2)
+        let presented = try await load(presented: picture(1))
+        XCTAssertEqual(presented, 1)
+        let embedded = try await load(embedded: true)
+        XCTAssertNil(embedded)
+        try (png + Data(count: 4 * 1_048_576 + 1 - png.count)).write(to: file)
+        let oversized = try await load()
+        XCTAssertNil(oversized)
+        try FileManager.default.removeItem(at: file)
+        let outside = root.appendingPathComponent("outside.png")
+        try png.write(to: outside)
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: outside)
+        let linked = try await load()
+        XCTAssertNil(linked)
+    }
+
     /// A missing offline preview must not cause Quick Look to render a package in another app.
     func testEmbeddedCardUsesOnlyThePresentedPicture() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

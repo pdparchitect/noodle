@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Fixed
+
+- On Mac, Play, the Library and conversation cards use the picture that came with a local noodlet when Applet has no saved preview.
+
 ## [0.119.0] - 2026-12-31
 
 ### Added
