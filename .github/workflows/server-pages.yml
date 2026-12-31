@@ -1,0 +1,88 @@
+name: Server WebKit on Ubuntu
+
+on:
+  workflow_call:
+    inputs:
+      packaged:
+        type: boolean
+        required: true
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/server-pages.yml'
+      - 'scripts/test-server-pages.py'
+      - 'Server/Applet/nappletd.*'
+      - 'Server/Browser/nbrowserd.*'
+
+permissions:
+  contents: read
+
+jobs:
+  pages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Check the host and install runtime dependencies
+        run: |
+          key=kernel.apparmor_restrict_unprivileged_userns
+          sysctl "$key"
+          if [[ $(sysctl -n "$key") != 1 ]]; then sudo sysctl -w "$key=1"; fi
+          test "$(sysctl -n "$key")" = 1
+          sudo aa-enabled
+          sudo apt-get update
+          sudo apt-get install -y curl libcurl4t64 bzip2 bubblewrap libegl1 libgl1 libgles2 libegl-mesa0 \
+            libgl1-mesa-dri libgbm1 fonts-dejavu-core fontconfig-config
+
+      - name: Use the archives built for release
+        if: inputs.packaged
+        uses: actions/download-artifact@v7
+        with:
+          name: server-release-ubuntu-24.04
+          path: dist
+
+      - name: Exercise the 0.22.0 upgrade on pull requests and manual runs
+        if: ${{ !inputs.packaged }}
+        run: |
+          mkdir -p dist/server-0.22.0
+          cd dist/server-0.22.0
+          for product in Browser Applet; do
+            file="Noodle-Server-$product-linux-x86_64.tar.gz"
+            curl --fail --location --retry 3 --proto '=https' -O "https://github.com/pdparchitect/noodle/releases/download/server-v0.22.0/$file"
+          done
+          echo '22604d36c37fea65b81d7953e9d5e85d66867b2507a1c3b7539c73e0c934e9b8  Noodle-Server-Browser-linux-x86_64.tar.gz' > Noodle-Server-Browser-linux-x86_64.tar.gz.sha256
+          echo 'f33d6e0a896b84195f1bd7483dc5a74106744dd9337c7506ef6c77ffd813af3f  Noodle-Server-Applet-linux-x86_64.tar.gz' > Noodle-Server-Applet-linux-x86_64.tar.gz.sha256
+
+      - name: Install both services and open a page in each
+        env:
+          PACKAGED: ${{ inputs.packaged }}
+        run: |
+          cd dist/server-*
+          for product in Browser Applet; do
+            service="n${product,,}d"
+            file="Noodle-Server-$product-linux-x86_64.tar.gz"
+            sha256sum -c "$file.sha256"
+            tar -xzf "$file"
+            if [[ "$PACKAGED" != true ]]; then
+              cp "$GITHUB_WORKSPACE/Server/$product/$service.apparmor" "$service/"
+            fi
+            sudo useradd --system --no-create-home --shell /usr/sbin/nologin "$service"
+            sudo cp -r "$service" /usr/local/lib/
+            sudo ln -s "/usr/local/lib/$service/$service" /usr/local/bin/
+            sudo install -D -m 644 "$service/$service.yaml" "/etc/$service/$service.yaml"
+            sudo install -m 644 "$service/$service.service" /etc/systemd/system/
+            sudo install -m 644 "$service/$service.apparmor" "/etc/apparmor.d/$service"
+            sudo apparmor_parser -r "/etc/apparmor.d/$service"
+            sudo systemctl daemon-reload
+            sudo systemctl enable --now "$service"
+            sudo -u "$service" timeout 60 python3 -I - "$service" < "$GITHUB_WORKSPACE/scripts/test-server-pages.py"
+            sudo grep -q "^$service " "/proc/$(systemctl show -p MainPID --value "$service")/attr/current"
+            test "$(systemctl show -p NRestarts --value "$service")" = 0
+          done
+
+      - name: Show service logs on failure
+        if: failure()
+        run: sudo journalctl -b -u nbrowserd -u nappletd --no-pager -n 100

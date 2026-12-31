@@ -133,6 +133,12 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  pages:
+    needs: build
+    uses: ./.github/workflows/server-pages.yml
+    with:
+      packaged: true
+
   # noodled for the Mac, signed with Developer ID and notarized.
   macos:
     runs-on: macos-26
