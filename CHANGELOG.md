@@ -6,6 +6,8 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.118.0] - 2026-12-31
+
 ### Added
 
 - The Library has a Private category for noodlets marked private.

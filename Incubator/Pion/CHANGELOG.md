@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-31
+
 ### Added
 
 - Keep Pion running, in Settings > General: Pion opens at login, and again if it crashes or is force quit. While it stays closed or stops responding, a notification tells you after five minutes and then every hour. Until you turn it on, General is marked and the sidebar offers it.
