@@ -37,7 +37,40 @@ import Observation
     /// Only Play repeats directions. Other menus still move once per tilt.
     @ObservationIgnored public var repeatsDirections = false
     @ObservationIgnored private var repeating: Task<Void, Never>?
-    @ObservationIgnored private var menuDown: [String: TimeInterval] = [:]
+    enum ReturnButton { case escape, menu }
+    private final class Press {
+        let time: TimeInterval
+        var returned = false
+        var timer: DispatchWorkItem?
+        init(_ time: TimeInterval) { self.time = time }
+        deinit { timer?.cancel() }
+    }
+    @ObservationIgnored private var menuDown: [ReturnButton: Press] = [:]
+    @ObservationIgnored var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    @ObservationIgnored var scheduleHold: (TimeInterval, DispatchWorkItem) -> Void = { delay, work in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+    @ObservationIgnored var stillPressed: (ReturnButton, GCController?, TimeInterval) -> Bool = { button, controller, down in
+        switch button {
+        case .escape:
+            #if os(macOS)
+            guard CGEventSource.keyState(.combinedSessionState, key: 53) else { return false }
+            // A second press may already be down behind a queued release. Do not consume it.
+            if let up = NSApp?.nextEvent(matching: .keyUp, until: .distantPast, inMode: .default, dequeue: false),
+               up.timestamp >= down { return false }
+            return true
+            #else
+            return false
+            #endif
+        case .menu:
+            guard let controller else { return false }
+            if let input = controller.input.buttons[GCInputButtonMenu]?.pressedInput {
+                return input.isPressed && input.lastPressedStateTimestamp == down
+            }
+            let menu = controller.extendedGamepad?.buttonMenu ?? controller.microGamepad?.buttonMenu
+            return menu?.isPressed == true && controller.physicalInputProfile.lastEventTimestamp == down
+        }
+    }
     public private(set) var usesEscape = false
     public private(set) var category: String?
     public private(set) var hasView = false
@@ -45,7 +78,7 @@ import Observation
     /// While set, the controller steers this menu instead of the game, whose keys are let go.
     @ObservationIgnored public var menu: ((MenuInput) -> Void)? {
         didSet {
-            if menu != nil { set([:]) }
+            if menu != nil { menuDown.removeAll(); set([:]) }
             resetDirections()
         }
     }
@@ -104,6 +137,7 @@ import Observation
     }
 
     func prepare(_ gamepad: Gamepad, onKey: @escaping (GamepadKeyChange) -> Void) {
+        if self.gamepad != gamepad { menuDown.removeAll() }
         usesEscape = gamepad.menu == "escape"
         self.gamepad = gamepad
         self.onKey = onKey
@@ -159,7 +193,8 @@ import Observation
             if let input = next.input.buttons[GCInputButtonMenu]?.pressedInput {
                 input.pressedDidChangeHandler = { [weak self] _, input, pressed in
                     let time = input.lastPressedStateTimestamp
-                    MainActor.assumeIsolated { self?.menuButton(pressed, key: gamepad.menu, at: time) }
+                    let latency = input.lastPressedStateLatency
+                    MainActor.assumeIsolated { self?.menuButton(pressed, key: gamepad.menu, at: time, latency: latency) }
                 }
             } else {
                 // Virtual and older profiles may expose Menu only on the gamepad.
@@ -198,32 +233,46 @@ import Observation
     }
 
     /// A controller without View can hold Menu to return. A tap still belongs to the game.
-    func menuButton(_ pressed: Bool, key: String?, at time: TimeInterval) {
+    func menuButton(_ pressed: Bool, key: String?, at time: TimeInterval, latency: TimeInterval = 0) {
         if let menu {
             if pressed { menu(.back) }
         } else if !hasView, onView != nil {
-            menuPress("menu", pressed, key: key, at: time)
+            menuPress(.menu, pressed, key: key, at: time, latency: latency)
         } else if let key {
             set("menu", pressed ? [key] : [])
         }
     }
 
     public func playEscape(_ pressed: Bool, at time: TimeInterval) {
-        if usesEscape { menuPress("keyboard", pressed, key: "escape", at: time) }
-        else if pressed { onView?() }
+        if usesEscape {
+            menuPress(.escape, pressed, key: "escape", at: time, latency: uptime() - time)
+        } else if pressed { onView?() }
     }
 
-    /// Only the release can tell a hold from a tap whose release was queued during a stall.
-    /// Keep the two input clocks separate and ignore repeats and unmatched releases.
-    private func menuPress(_ source: String, _ pressed: Bool, key: String?, at time: TimeInterval) {
+    /// A timer can act only on the original press, while it is physically down.
+    /// If the release is queued, its timestamp decides even if we process it much later.
+    private func menuPress(_ button: ReturnButton, _ pressed: Bool, key: String?, at time: TimeInterval, latency: TimeInterval) {
         if pressed {
-            if menuDown[source] == nil { menuDown[source] = time }
+            guard menuDown[button] == nil else { return }
+            let press = Press(time)
+            menuDown[button] = press
+            let work = DispatchWorkItem { [weak self, weak press] in
+                MainActor.assumeIsolated {
+                    guard let self, let press, self.menuDown[button] === press, !press.returned,
+                          self.stillPressed(button, self.connected, press.time) else { return }
+                    press.returned = true
+                    self.onView?()
+                }
+            }
+            press.timer = work
+            scheduleHold(max(0, 1 - max(0, latency)), work)
             return
         }
-        guard let down = menuDown.removeValue(forKey: source), time >= down else { return }
-        if time - down >= 1 {
+        guard let press = menuDown.removeValue(forKey: button), !press.returned, time >= press.time else { return }
+        if time - press.time >= 1 {
             onView?()
         } else if let key {
+            let source = button == .escape ? "keyboard" : "menu"
             set(source, [key])
             set(source, [])
         }

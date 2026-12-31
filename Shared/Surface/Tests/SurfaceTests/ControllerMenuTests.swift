@@ -214,6 +214,91 @@ import Testing
         #expect(keys.count == 4 && exits == 2)
     }
 
+    @Test func theControllerProbeReadsTheButtonEvenBeforeItsCallbackRuns() throws {
+        let hardware = HardwareGamepad()
+        let controller = GCController.withMicroGamepad()
+        let button = try #require(controller.microGamepad?.buttonMenu)
+        button.setValue(1)
+        let time = controller.physicalInputProfile.lastEventTimestamp
+        #expect(hardware.stillPressed(.menu, controller, time))
+        button.setValue(0)
+        #expect(!hardware.stillPressed(.menu, controller, time))
+    }
+
+    @Test func theTimerReturnsOnTheOriginalHoldAndIgnoresItsRelease() {
+        let hardware = HardwareGamepad()
+        var exits = 0, keys: [GamepadKeyChange] = [], timers: [DispatchWorkItem] = []
+        var delays: [TimeInterval] = []
+        hardware.prepare(Gamepad(menu: "escape")) { keys.append($0) }
+        hardware.onView = { exits += 1 }
+        hardware.uptime = { 10.25 }
+        hardware.scheduleHold = { delays.append($0); timers.append($1) }
+        hardware.stillPressed = { button, _, down in
+            switch button {
+            case .escape: down == 10
+            case .menu: down == 70
+            }
+        }
+        hardware.playEscape(true, at: 10)
+        hardware.playEscape(true, at: 10.2)
+        hardware.menuButton(true, key: "escape", at: 70, latency: 0.125)
+        #expect(delays == [0.75, 0.875] && exits == 0)
+        timers[0].perform()
+        #expect(exits == 1)
+        hardware.playEscape(true, at: 11.1)
+        hardware.playEscape(false, at: 11.2)
+        #expect(timers.count == 2 && exits == 1 && keys.isEmpty)
+        timers[1].perform()
+        #expect(exits == 2)
+        hardware.menuButton(false, key: "escape", at: 71.2)
+        #expect(exits == 2 && keys.isEmpty)
+    }
+
+    @Test func queuedReleasesBeatTheTimerEvenWhenDeliveryStalls() {
+        let hardware = HardwareGamepad()
+        var exits = 0, keys: [GamepadKeyChange] = [], timers: [DispatchWorkItem] = []
+        hardware.prepare(Gamepad(menu: "escape")) { keys.append($0) }
+        hardware.onView = { exits += 1 }
+        hardware.uptime = { 100 }
+        hardware.scheduleHold = { delay, work in
+            #expect(delay == 0)
+            timers.append(work)
+        }
+        hardware.stillPressed = { _, _, _ in false }
+        hardware.playEscape(true, at: 10)
+        hardware.menuButton(true, key: "menu", at: 50, latency: 2)
+        timers[0].perform()
+        timers[1].perform()
+        #expect(exits == 0 && keys.isEmpty)
+        hardware.playEscape(false, at: 10.1)
+        hardware.menuButton(false, key: "menu", at: 50.2)
+        #expect(keys.map(\.key) == ["escape", "escape", "menu", "menu"] && exits == 0)
+        hardware.playEscape(true, at: 30)
+        timers[2].perform()
+        hardware.playEscape(false, at: 31)
+        #expect(exits == 1 && keys.count == 4)
+    }
+
+    @Test func aTimerCannotClaimAnotherPressOrADetachedPlayer() {
+        let hardware = HardwareGamepad()
+        var exits = 0, timers: [DispatchWorkItem] = []
+        hardware.prepare(Gamepad(menu: "escape")) { _ in }
+        hardware.onView = { exits += 1 }
+        hardware.scheduleHold = { _, work in timers.append(work) }
+        hardware.stillPressed = { _, _, _ in true }
+        hardware.playEscape(true, at: 1)
+        hardware.playEscape(false, at: 1.1)
+        hardware.playEscape(true, at: 2)
+        #expect(timers[0].isCancelled)
+        timers[0].perform()
+        #expect(exits == 0)
+        hardware.detach()
+        #expect(timers[1].isCancelled)
+        timers[1].perform()
+        hardware.playEscape(false, at: 3)
+        #expect(exits == 0)
+    }
+
     /// Controller handlers arrive on the main queue: waits for `done`, or a moment for nothing to arrive.
     private static func settle(until done: () -> Bool = { false }) async {
         for _ in 0..<40 where !done() { try? await Task.sleep(for: .milliseconds(10)) }
