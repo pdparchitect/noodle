@@ -103,6 +103,15 @@ extension WPEEngine {
         return "null"
     }
 
+    func testSecureNoodletHasNoWebRTCTransportOutsideTheProxy() async throws {
+        let page = try await page("<p>Ready</p>")
+        defer { page.stop() }
+        let secure = try await page.evaluate("return window.isSecureContext")
+        XCTAssertEqual(secure, "true")
+        let unavailable = try await page.evaluate("return typeof RTCPeerConnection === 'undefined' && typeof webkitRTCPeerConnection === 'undefined'")
+        XCTAssertEqual(unavailable, "true")
+    }
+
     /// The page's own pixels, red as it is drawn, in the order the shared PNG writer reads.
     func testAPictureIsThePagesPixelsInBlueGreenRedOrder() async throws {
         let page = try await page("<html><body style='margin:0;background:#ff0000'></body></html>")

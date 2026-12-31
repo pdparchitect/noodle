@@ -11,14 +11,15 @@ let package = Package(
     products: [
         .library(name: "NoodleWPE", targets: ["NoodleWPE"]),
     ],
+    dependencies: [.package(path: "../../Applet/Protocol")],
     targets: [
         /// WPE WebKit, from the system's or the bundled build's pkg-config: wpewebkit, or libwpewebkit-2.0-dev.
         .systemLibrary(name: "CWPE", pkgConfig: "wpe-webkit-2.0"),
         /// WebKit on a thread of its own, behind calls any thread may make; and PNG through libpng, which WebKit
         /// carries too.
         .target(name: "CNoodleWPE", dependencies: ["CWPE"], linkerSettings: [.linkedLibrary("png16")]),
-        .target(name: "NoodleWPE", dependencies: ["CNoodleWPE"]),
-        .testTarget(name: "NoodleWPETests", dependencies: ["NoodleWPE"]),
+        .target(name: "NoodleWPE", dependencies: ["CNoodleWPE", .product(name: "NoodletWeb", package: "Protocol")]),
+        .testTarget(name: "NoodleWPETests", dependencies: ["NoodleWPE", .product(name: "NoodletWeb", package: "Protocol")]),
     ],
     swiftLanguageModes: [.v5]
 )
