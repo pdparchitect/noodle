@@ -9,11 +9,11 @@ import Testing
 
 /// The console shows the person's noodlets, games first, and is steered like a games console.
 @MainActor @Suite struct ConsoleTests {
-    private func title(_ name: String, game: Bool = false) -> ConsoleTitle {
+    private func title(_ name: String, category: String = "writing") -> ConsoleTitle {
         let hub = HubChats(pairing: HubPairing(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
                                                deviceName: "iPhone"))
         let item = LiveItem(source: .own(.noodlet(UUID())), kind: .noodlet, title: name, symbol: "square.grid.2x2")
-        return ConsoleTitle(hub: hub, item: item, detail: "Scout", isGame: game)
+        return ConsoleTitle(hub: hub, item: item, detail: "Scout", category: category)
     }
 
     @Test func onlyRoomyTabletWindowsAndConnectedScreensUseTheGrid() {
@@ -99,8 +99,8 @@ import Testing
 
     @Test func narrowSplitViewAndGridRestoreTheSameGameAfterReordering() {
         let console = Console()
-        let a = title("A", game: true), b = title("B", game: true)
-        let c = title("C", game: true), notes = title("Notes")
+        let a = title("A", category: "games"), b = title("B", category: "games")
+        let c = title("C", category: "games"), notes = title("Notes")
         console.selection = ConsoleSelection(shelf: 0, item: 1)
         console.updateGrid([a, b, c, notes], restoring: true)
         #expect(console.board.current?.id == b.gridID)
@@ -116,7 +116,7 @@ import Testing
     @Test func phoneRemoteUsesGridMovesAndKeepsSteeringWhenDisplaysChange() {
         let console = Console()
         console.booted = true
-        let titles = ["A", "B", "C", "D"].map { title($0, game: true) }
+        let titles = ["A", "B", "C", "D"].map { title($0, category: "games") }
         console.updateGrid(titles, restoring: true)
         var exits = 0
         console.takeController { exits += 1 }
@@ -142,19 +142,25 @@ import Testing
         console.booted = true
         console.hardware.menu?(.back)
         #expect(exits == 1)
-        console.play(title("Race", game: true))
+        console.play(title("Race", category: "games"))
         #expect(console.hardware.menu == nil)
         console.respond(.back)
         #expect(exits == 1)
     }
 
     @Test func gamesComeBeforeOtherNoodlets() {
-        let notes = title("Notes"), racer = title("Racer", game: true)
+        let notes = title("Notes"), racer = title("Racer", category: "games")
         let shelves = Console.shelves([notes, racer])
-        #expect(shelves.map(\.kind) == [.games, .noodlets])
+        #expect(shelves.map(\.id) == ["games", "writing"])
         #expect(shelves.map { $0.titles.map(\.id) } == [[racer.id], [notes.id]])
-        #expect(Console.shelves([notes]).map(\.kind) == [.noodlets])
+        #expect(Console.shelves([notes]).map(\.id) == ["writing"])
         #expect(Console.shelves([]).isEmpty)
+        let radio = title("Radio", category: "media"), paint = title("Paint", category: "creativity")
+        let all = Console.shelves([notes, paint, radio, racer])
+        #expect(all.map(\.name) == ["Games", "Media", "Creativity", "Writing"])
+        var selection = ConsoleSelection()
+        selection.select(paint.gridID, in: all)
+        #expect(selection.title(in: all)?.gridID == paint.gridID)
     }
 
     @Test func theSelectionMovesAlongAShelfAndBetweenShelves() {
@@ -200,7 +206,7 @@ import Testing
     /// A controller starts the chosen noodlet only once the console has started, and moves nothing while one plays.
     @Test func choosingPlaysTheSelectedNoodlet() {
         let console = Console()
-        let racer = title("Racer", game: true)
+        let racer = title("Racer", category: "games")
         console.respond(.choose)
         #expect(console.playing == nil)
         console.booted = true

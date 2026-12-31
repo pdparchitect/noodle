@@ -73,6 +73,11 @@ struct NoodletCard: View {
             Spacer()
           }.padding(12)
         }.frame(height: 160).clipped()
+          .overlay(alignment: .bottomLeading) {
+            if entry.package.manifest.category == "games", entry.package.manifest.playCategory == nil {
+              ControllerNote()
+            }
+          }
       }.buttonStyle(.plain)
       VStack(alignment: .leading, spacing: 8) {
         HStack {

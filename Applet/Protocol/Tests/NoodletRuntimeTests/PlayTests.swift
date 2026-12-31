@@ -11,15 +11,15 @@ import Surface
 import Testing
 
 @MainActor struct PlayTests {
-    private func title(_ id: String, _ name: String, game: Bool = true, day: Int? = nil) -> PlayTitle {
-        PlayTitle(id: id, name: name, game: game, opened: day.map { Date(timeIntervalSince1970: Double($0)) },
+    private func title(_ id: String, _ name: String, category: String = "games", day: Int? = nil) -> PlayTitle {
+        PlayTitle(id: id, name: name, category: category, opened: day.map { Date(timeIntervalSince1970: Double($0)) },
                   picture: { nil }, clip: { nil })
     }
 
     @Test func controllerReachesBothTabsAndRestoresTheExactTitleAfterItMoves() {
         let board = PlayBoard()
         let entries = [title("mac", "Orbit"), title("hub", "Orbit", day: 2),
-                       title("tool", "Clock", game: false, day: 4), title("new", "Coast", day: 2)]
+                       title("tool", "Clock", category: "utilities", day: 4), title("new", "Coast", day: 2)]
         board.update(entries)
         #expect(board.items.map(\.id) == ["new", "hub", "mac"])
         var opened: String?
@@ -42,6 +42,30 @@ import Testing
         #expect(board.current?.still != nil)
     }
 
+    @Test func tabsComeAndGoWhileTheSameTitleStaysSelected() {
+        let board = PlayBoard()
+        let player = title("radio", "Radio", category: "media")
+        let game = title("orbit", "Orbit")
+        let sketch = title("draw", "Sketch", category: "creativity")
+        board.update([game])
+        #expect(board.tabs.isEmpty && board.current?.id == "orbit")
+        board.update([player, game])
+        #expect(board.tabs == ["games", "media"])
+        board.update([sketch, player, game])
+        #expect(board.tabs == ["games", "media", "creativity"])
+        board.move(.up)
+        board.move(.right)
+        board.move(.right)
+        board.move(.right)
+        #expect(board.onTabs && board.current?.id == "draw")
+        board.update([sketch])
+        #expect(board.tabs.isEmpty && !board.onTabs && board.current?.id == "draw")
+        board.update([game, player, title("draw", "Sketch", category: "writing")])
+        #expect(board.category == "writing" && board.current?.id == "draw")
+        board.update([game, player])
+        #expect(board.category == "games" && board.current?.id == "orbit")
+    }
+
     @Test func portraitMakesRoomForMoreRowsAndRotationKeepsTheChosenGame() {
         let tablet = PlayScreen.Layout(size: CGSize(width: 834, height: 1194), display: .tablet)
         let landscape = PlayScreen.Layout(size: CGSize(width: 1194, height: 834), display: .tablet)
@@ -49,9 +73,9 @@ import Testing
         #expect(!landscape.portrait && landscape.columns == 3)
         #expect(PlayScreen.Layout(size: CGSize(width: 3440, height: 1440), display: .television).columns == 4)
         let board = PlayBoard()
-        board.update((1...40).map { title("\($0)", "Game \($0)") } + [title("other", "Notes", game: false)])
+        board.update((1...40).map { title("\($0)", "Game \($0)") } + [title("other", "Notes", category: "utilities")])
         board.focus("other")
-        #expect(!board.games)
+        #expect(board.category == "utilities")
         board.focus("31")
         board.columns = tablet.columns
         board.move(.down)
@@ -94,16 +118,17 @@ import Testing
 
     @Test func noGamesAndAnEmptyLibraryNeedNoPointer() {
         let board = PlayBoard()
-        var exits = 0
+        var exits = 0, libraries = 0
         board.exit = { exits += 1 }
-        board.update([title("map", "Map", game: false)])
+        board.openLibrary = { libraries += 1 }
+        board.update([title("map", "Map", category: "utilities")])
         board.move(.up)
         #expect(!board.onTabs && board.current?.id == "map")
         board.update([])
         board.move(.down)
         board.move(.choose)
         board.move(.back)
-        #expect(exits == 2)
+        #expect(exits == 1 && libraries == 1)
     }
 
     #if os(macOS)
@@ -212,7 +237,7 @@ import XCTest
         defer { app.setActivationPolicy(policy) }
         app.setActivationPolicy(.regular)
         func title(_ id: String, _ name: String) -> PlayTitle {
-            PlayTitle(id: id, name: name, game: true, opened: nil, picture: { nil }, clip: { nil })
+            PlayTitle(id: id, name: name, category: "games", opened: nil, picture: { nil }, clip: { nil })
         }
         let first = title("1", "Dunes"), game = title("2", "Orbit Hop")
         let window = PlayWindow(screen: screen, local: false, load: { [first, game] }, launch: { _, _, _ in })

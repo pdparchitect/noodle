@@ -22,6 +22,9 @@ public struct LibraryListing: Identifiable, Hashable, Sendable {
         guard kind == .noodlet else { return nil }
         return Gamepad.playCategory(category: category, hasControls: hasControls == true)
     }
+    public var gameWithoutController: Bool {
+        kind == .noodlet && category == "games" && playCategory == nil
+    }
     /// A noodlet marked private, which can't be published.
     public var isPrivate: Bool
     /// The key of the Hub that keeps it; nil for this device's own.

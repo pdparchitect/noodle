@@ -394,6 +394,7 @@ private struct LibraryCard: View {
                         if let image { Image(uiImage: image).resizable().scaledToFill() } else { LibraryIcon(item: item, size: 56) }
                     }
                     .clipped()
+                    .overlay(alignment: .bottomLeading) { if item.listing.gameWithoutController { ControllerNote() } }
                 HStack(spacing: 8) {
                     if image != nil { LibraryIcon(item: item, size: 22) }
                     Text(item.listing.title).font(.subheadline.weight(.semibold)).lineLimit(1)
@@ -409,7 +410,8 @@ private struct LibraryCard: View {
         .buttonStyle(.plain)
         .hoverEffect(.lift)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([item.listing.title, item.listing.detail ?? bots.map(\.draft.name).joined(separator: ", ")].filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityLabel([item.listing.title, item.listing.detail ?? bots.map(\.draft.name).joined(separator: ", "),
+                             item.listing.gameWithoutController ? ControllerNote.text : ""].filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityAddTraits(.isButton)
         .contextMenu { LibraryMenu(item: item, pins: pins, open: open) } preview: { LibraryPeek(item: item, picture: image) }
         .task(id: item.id) {

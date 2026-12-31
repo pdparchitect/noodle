@@ -2145,6 +2145,7 @@ struct AgentsView: View {
     @State private var approvalProblem: String?
     @State private var showsAllTasks = false
     @State private var showingConsole = false
+    @State private var libraryAfterPlay = false
     @State private var showingLibrary = false
     /// The row of the Library tapped in the list, whose page the Library opens on.
     @State private var librarySection: LibrarySection?
@@ -2673,7 +2674,12 @@ struct AgentsView: View {
                 }
             }
             .approvalProblem($approvalProblem)
-            .fullScreenCover(isPresented: $showingConsole) { ConsoleView(hubs: chats) }
+            .fullScreenCover(isPresented: $showingConsole, onDismiss: {
+                if libraryAfterPlay {
+                    libraryAfterPlay = false
+                    showingLibrary = true
+                }
+            }) { ConsoleView(hubs: chats) { libraryAfterPlay = true } }
             .fullScreenCover(item: $openingItem) { LibraryItemScreen(item: $0, beside: libraryItems) }
             .sheet(isPresented: $showingLibrary, onDismiss: { librarySection = nil }) {
                 LibraryScreen(title: spaces.shown == .all ? "Library" : "\(spaceTitle) Library", items: libraryItems,

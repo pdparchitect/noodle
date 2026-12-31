@@ -276,6 +276,7 @@ struct LibraryCard: View {
                     // Clicks are the card's.
                     .overlay { if let clip { ClipView(url: clip).allowsHitTesting(false).accessibilityHidden(true) } }
                     .clipped()
+                    .overlay(alignment: .bottomLeading) { if item.gameWithoutController { ControllerNote() } }
                 HStack(spacing: 8) {
                     if picture != nil { LibraryIcon(item: item, size: 22) }
                     Text(item.title).font(.system(size: 13.5, weight: .semibold)).lineLimit(1).help(item.title)
@@ -312,7 +313,7 @@ struct LibraryCard: View {
         case .computer: "computer"
         case .browser: "browser"
         }
-        return [item.title, kind, item.detail].compactMap { $0 }.joined(separator: ", ")
+        return [item.title, kind, item.detail, item.gameWithoutController ? ControllerNote.text : nil].compactMap { $0 }.joined(separator: ", ")
     }
 
     var body: some View {

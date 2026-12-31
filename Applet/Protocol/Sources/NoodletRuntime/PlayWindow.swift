@@ -27,7 +27,7 @@ import SwiftUI
     private var launchTask: Task<Void, Never>?
     public var display: UInt32 { (screen?.deviceDescription[.init("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0 }
 
-    public static func show(local: Bool, refresh: @escaping @MainActor () -> [Refresh],
+    public static func show(local: Bool, openLibrary: @escaping @MainActor () -> Void, refresh: @escaping @MainActor () -> [Refresh],
                             load: @escaping Load, launch: @escaping Launch) {
         if let current {
             if current.playing == nil || current.isVisible { current.makeKeyAndOrderFront(nil) }
@@ -35,6 +35,10 @@ import SwiftUI
         }
         guard let screen = NSApp.keyWindow?.screen ?? NSScreen.main else { return }
         let window = PlayWindow(screen: screen, local: local, refresh: refresh, load: load, launch: launch)
+        window.board.openLibrary = { [weak window] in
+            window?.close()
+            openLibrary()
+        }
         current = window
         window.showLibrary()
     }
