@@ -67,3 +67,45 @@ extension ClipView: UIViewRepresentable {
     public func updateUIView(_ view: Screen, context: Context) {}
 }
 #endif
+
+public struct CardClip: View {
+    let revision: String?
+    let active: Bool
+    let fetch: @MainActor (String) async throws -> URL?
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var playing: URL?
+
+    public init(revision: String?, active: Bool, fetch: @escaping @MainActor (String) async throws -> URL?) {
+        self.revision = revision
+        self.active = active
+        self.fetch = fetch
+    }
+
+    public var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            Color.clear
+            if active, !reduced, let playing {
+                ClipView(url: playing).id(playing)
+            } else if revision != nil, !reduced {
+                Image(systemName: "play.fill").font(.caption2).foregroundStyle(.white)
+                    .padding(5).background(.black.opacity(0.55), in: Circle()).padding(6)
+            }
+        }
+        .clipped().allowsHitTesting(false).accessibilityHidden(true)
+        .task(id: active && !reduced ? revision : nil) {
+            playing = nil
+            let result = await Self.afterRest(active: active, reduced: reduced, revision: revision, fetch: fetch)
+            if !Task.isCancelled { playing = result }
+        }
+    }
+
+    static func afterRest(active: Bool, reduced: Bool, revision: String?,
+                          fetch: @MainActor (String) async throws -> URL?) async -> URL? {
+        guard active, !reduced, let revision else { return nil }
+        do {
+            try await Task.sleep(for: .milliseconds(300))
+            let file = try await fetch(revision)
+            return Task.isCancelled ? nil : file
+        } catch { return nil }
+    }
+}

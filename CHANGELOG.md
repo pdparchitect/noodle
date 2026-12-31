@@ -12,6 +12,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
+- Point to a noodlet card in a conversation to play its silent preview. Move away to return to the picture.
 - Drag folders from Finder onto the Folders sheet to add several at once.
 
 ### Fixed

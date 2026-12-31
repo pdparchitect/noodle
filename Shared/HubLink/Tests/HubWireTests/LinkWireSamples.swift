@@ -406,6 +406,7 @@ enum LinkWireSamples {
             S.request("startCall.answering", .startCall(LinkCallStart(conversationID: id(0x11), answering: id(0xE9)))),
             S.request("linkPreview", .linkPreview(conversationID: id(0x11), attachmentID: id(0x70))),
             S.request("attachmentPreview", .attachmentPreview(conversationID: id(0x11), attachmentID: id(0x70), pixels: 256)),
+            S.request("linkCardClip", .linkCardClip(conversationID: id(0x11), attachmentID: id(0x70), previewRevision: "r1", offset: 4)),
             S.request("linkCard", .linkCard(conversationID: id(0x11), attachmentID: id(0x70))),
             S.request("picture.bot", .picture(.bot(id(0x01)))),
             S.request("picture.connection", .picture(.connection(id(0x90)))),

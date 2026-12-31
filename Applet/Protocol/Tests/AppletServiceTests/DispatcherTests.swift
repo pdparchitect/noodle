@@ -210,6 +210,11 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
         _ = await dispatcher.perform(AppletRequest(.present, sessionID: opened.sessionID), caller: hub)
         let silent = await dispatcher.perform(AppletRequest(.list), caller: hub)
         XCTAssertNil(silent.items?.first?.clipID)
+        var card = AppletRequest(.info)
+        card.includePreview = true
+        card.noodletID = opened.noodletID
+        let still = await dispatcher.perform(card, caller: hub)
+        XCTAssertNil(still.previewRevision)
 
         let key = try XCTUnwrap(dispatcher.library.listed.first?.key), video = Data("video".utf8)
         let folder = root.appendingPathComponent("Applet/Thumbnails")
@@ -218,12 +223,28 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
         let listed = await dispatcher.perform(AppletRequest(.list), caller: hub)
         let item = try XCTUnwrap(listed.items?.first)
         XCTAssertNotNil(item.clipRevision)
+        let preview = await dispatcher.perform(card, caller: hub)
+        card.previewRevision = try XCTUnwrap(preview.previewRevision)
+        card.offset = 1
+        let piece = await dispatcher.perform(card, caller: hub)
+        XCTAssertEqual(piece.data, video.dropFirst())
+        XCTAssertEqual(piece.byteCount, video.count)
         var read = AppletRequest(.artifact)
         read.artifactID = try XCTUnwrap(item.clipID)
         let answered = await dispatcher.perform(read, caller: hub)
         XCTAssertEqual(answered.data, video)
         let again = await dispatcher.perform(AppletRequest(.list), caller: hub)
         XCTAssertEqual(again.items, listed.items, "Nothing changed, so the list is the same")
+
+        try Data("another".utf8).write(to: folder.appendingPathComponent("\(key).png"), options: .atomic)
+        let changed = await dispatcher.perform(card, caller: hub)
+        XCTAssertNil(changed.data)
+        card.previewRevision = nil
+        let new = await dispatcher.perform(card, caller: hub)
+        card.previewRevision = try XCTUnwrap(new.previewRevision)
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("\(key).mp4"))
+        let deleted = await dispatcher.perform(card, caller: hub)
+        XCTAssertNil(deleted.data)
     }
 
     func testAScreenshotIsAPNGOfWhatThePageShows() async throws {

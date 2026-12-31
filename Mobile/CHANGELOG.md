@@ -2,12 +2,17 @@
 
 ## [Unreleased]
 
+### Added
+
+- Touch and hold a noodlet card to play its video preview. On iPad, you can also point to it.
+
 ### Changed
 
 - In Edit Bot, one Sharing row shows the total across Hubs. Choose a Hub to see its people.
 
 ### What to Test
 
+- Hold a noodlet card with a video in a group, then tap to open it. Check that Reduce Motion keeps the picture still.
 - Open Sharing with one Hub and then several. Check that the counts follow changes when you go back and that an offline Hub leaves the others available.
 
 ## [0.74.0] - 2026-12-31

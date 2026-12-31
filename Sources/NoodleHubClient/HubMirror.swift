@@ -1904,6 +1904,7 @@ import Observation
 }
 
 @MainActor extension Array where Element == HubMirror {
+    /// Keep the Mac’s order and counts, even when a Hub is offline. If its people are unknown, its own row reports that.
     public func sharing(of agent: UUID) async -> [LinkHubSharing] {
         await withTaskGroup(of: (Int, LinkHubSharing?).self) { group in
             for (index, hub) in enumerated() {

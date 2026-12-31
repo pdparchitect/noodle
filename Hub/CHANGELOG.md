@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- People who can see a noodlet card in a conversation can now play its preview video there.
+
 ## [0.82.0] - 2026-12-31
 
 ### Changed

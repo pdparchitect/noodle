@@ -154,12 +154,34 @@ import NoodletWeb
                         throw AppletError("\(AppletFormat.title) not registered. Validate the package first.")
                     }
                 } else { throw AppletError("Provide --id, --path, or --session for info.") }
-                var response = try packageInfo(package)
-                if let session = find(request, owner: owner) { response = status(session) }
+                var response = AppletResponse()
+                if request.previewRevision == nil {
+                    response = try packageInfo(package)
+                    if let session = find(request, owner: owner) { response = status(session) }
+                }
                 if request.includePreview == true {
                     let hub = identity == callers.hub
                     guard owner == "local", identity == callers.noodle || hub else {
                         throw AppletError("Preview access is reserved for the Noodle interface.")
+                    }
+                    let picture = picture(of: package)
+                    let video = library.root.appendingPathComponent("Thumbnails/\(package.key).mp4")
+                    let revision = Self.previewRevision(picture, video)
+                    if let expected = request.previewRevision {
+                        guard expected == revision else { throw AppletError("The preview changed.") }
+                        let offset = request.offset ?? 0
+                        let reader = try FileHandle(forReadingFrom: video)
+                        defer { try? reader.close() }
+                        let size = try reader.seekToEnd()
+                        guard offset >= 0, offset < size, size <= Int.max else { throw AppletError("Invalid preview offset.") }
+                        try reader.seek(toOffset: UInt64(offset))
+                        let data = try reader.read(upToCount: 512 * 1024)
+                        guard expected == Self.previewRevision(picture, video) else { throw AppletError("The preview changed.") }
+                        response.data = data
+                        response.byteCount = Int(size)
+                        response.mediaType = "video/mp4"
+                        response.previewRevision = expected
+                        return response
                     }
                     #if canImport(Darwin)
                     // A plain bookmark carries an ephemeral scope for cross-process handoff. Noodle Hub
@@ -169,10 +191,13 @@ import NoodletWeb
                             includingResourceValuesForKeys: nil, relativeTo: nil)
                     }
                     #endif
-                    if let picture = picture(of: package),
+                    if let picture,
                        let size = try? picture.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 4 * 1_048_576 {
                         response.data = try? Data(contentsOf: picture)
                         response.mediaType = "image/png"
+                        if response.data != nil, revision == Self.previewRevision(picture, video) {
+                            response.previewRevision = revision
+                        }
                     }
                 }
                 return response
@@ -550,6 +575,18 @@ import NoodletWeb
         guard let file = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
               let size = file.fileSize, let changed = file.contentModificationDate else { return nil }
         return "\(size)-\(Int(changed.timeIntervalSince1970 * 1000))"
+    }
+
+    private static func previewRevision(_ picture: URL?, _ clip: URL) -> String? {
+        func stamp(_ file: URL) -> String? {
+            guard let info = try? FileManager.default.attributesOfItem(atPath: file.path),
+                  info[.type] as? FileAttributeType == .typeRegular,
+                  let inode = info[.systemFileNumber] as? NSNumber, let size = info[.size] as? NSNumber, size.intValue > 0,
+                  let changed = info[.modificationDate] as? Date else { return nil }
+            return "\(inode)-\(size)-\(changed.timeIntervalSince1970.bitPattern)"
+        }
+        guard let picture, let still = stamp(picture), let video = stamp(clip) else { return nil }
+        return NoodletPackage.digest(Data("\(clip.lastPathComponent)-\(still)-\(video)".utf8))
     }
 
     private func belongs(_ package: NoodletPackage, owner: String) -> Bool {
