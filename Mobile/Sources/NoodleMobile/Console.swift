@@ -217,7 +217,7 @@ enum ConsolePad {
 
     /// The noodlet takes the controller in hand while it plays.
     func play(_ title: ConsoleTitle) {
-        board.intro.skip()
+        board.leaveShelves()
         select(title)
         releaseController()
         playing = title

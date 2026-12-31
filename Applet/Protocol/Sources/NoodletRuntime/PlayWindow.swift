@@ -81,6 +81,7 @@ import SwiftUI
             NSApp.activate(ignoringOtherApps: true)
         }
         board.pad.menu = { [weak board] move in
+            board?.hints.dismiss()
             guard board?.intro.skip() == false else { return }
             board?.pointing = false
             board?.controller = true
@@ -99,7 +100,7 @@ import SwiftUI
 
     func start(_ title: PlayTitle) {
         guard playing == nil else { return }
-        board.intro.skip()
+        board.leaveShelves()
         let id = UUID()
         playing = id
         refresh?.cancel()
@@ -235,6 +236,10 @@ import SwiftUI
         if event.type == .mouseMoved || event.type == .leftMouseDown {
             board.controller = false
             board.pointing = true
+            if playing == nil {
+                let layout = PlayScreen.Layout(size: frame.size, display: .desktop)
+                board.hints.hover(distanceFromBottom: event.locationInWindow.y, scale: layout.scale)
+            }
         }
         super.sendEvent(event)
     }

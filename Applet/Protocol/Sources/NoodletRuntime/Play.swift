@@ -47,12 +47,50 @@ struct PlayButtons: Equatable {
     }
 }
 
+/// Each opening gets a single four-second reminder. Rebuilding the view on
+/// rotation or a display change can resume that interval, never restart it.
+struct PlayHints {
+    private var deadline: ContinuousClock.Instant?
+    private(set) var dismissed = false
+    private(set) var atEdge = false
+
+    mutating func start(afterIntro: Bool, now: ContinuousClock.Instant) -> ContinuousClock.Instant? {
+        guard afterIntro, !dismissed else { return nil }
+        if deadline == nil { deadline = now.advanced(by: .seconds(4)) }
+        return deadline
+    }
+
+    mutating func dismiss(keepingPointer: Bool = false) {
+        dismissed = true
+        if !keepingPointer { atEdge = false }
+    }
+
+    /// Leave room to reach the Exit button from the bottom without losing it.
+    mutating func hover(distanceFromBottom: CGFloat, scale: CGFloat) {
+        let reveal = distanceFromBottom <= (atEdge ? 80 : 18) * scale
+        if reveal != atEdge { atEdge = reveal }
+    }
+
+    func visible(controller: Bool, instructions: Bool, voiceOver: Bool) -> Bool {
+        instructions || voiceOver || atEdge || (!controller && !dismissed)
+    }
+}
+
 /// The same moves from a controller or the keyboard. Selection survives a change in order.
 @MainActor @Observable public final class PlayBoard {
     public let intro = PlayIntro()
+    var hints = PlayHints()
+
+    public func leaveShelves() {
+        intro.skip()
+        hints.dismiss()
+    }
 
     public init() {
-        pad.onOtherMenuButton = { [weak intro] in intro?.skip() }
+        pad.onOtherMenuButton = { [weak self] in
+            self?.intro.skip()
+            self?.hints.dismiss()
+        }
     }
 
     private(set) var tabs: [String] = []
@@ -69,6 +107,12 @@ struct PlayButtons: Equatable {
     public var activate: (PlayTitle) -> Void = { _ in }
     public var openLibrary: () -> Void = {}
     public var exit: () -> Void = {}
+
+    var needsInstructions: Bool { problem != nil || (current == nil && !loading) }
+
+    func showsHints(voiceOver: Bool) -> Bool {
+        hints.visible(controller: pad.hasController, instructions: needsInstructions, voiceOver: voiceOver)
+    }
 
     var buttons: PlayButtons? {
         controller && pad.hasController ? PlayButtons(category: pad.category, hasView: pad.hasView) : nil
@@ -212,6 +256,7 @@ public struct PlayScreen: View {
     let board: PlayBoard
     let local: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
     public var body: some View {
         GeometryReader { proxy in
@@ -246,6 +291,14 @@ public struct PlayScreen: View {
                 .font(.system(size: 20 * scale, weight: .medium, design: .rounded))
             }
             .onChange(of: columns, initial: true) { board.columns = columns }
+        }
+        .onChange(of: board.pad.hasController, initial: true) {
+            if board.pad.hasController { board.hints.dismiss() }
+        }
+        .task(id: board.intro.finished) {
+            guard let deadline = board.hints.start(afterIntro: board.intro.finished, now: .now) else { return }
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.35)) { board.hints.dismiss(keepingPointer: true) }
         }
         .background(.black).foregroundStyle(.white).buttonStyle(.plain)
         .preferredColorScheme(.dark)
@@ -350,14 +403,27 @@ public struct PlayScreen: View {
         }
     }
 
-    @ViewBuilder private func footer(_ scale: CGFloat) -> some View {
-        if display == .tablet && board.buttons == nil {
-            Button { board.move(.back) } label: {
-                Text("Exit Play").bold().padding(.horizontal, 32).frame(minHeight: 44)
-                    .background(.white.opacity(0.15), in: Capsule())
+    private func footer(_ scale: CGFloat) -> some View {
+        let visible = board.showsHints(voiceOver: voiceOver)
+        return HStack {
+            // Fade only the instructions. The footer keeps its space, and touch always has a way out.
+            Group {
+                if display == .tablet && board.buttons == nil {
+                    Text(board.loading || board.needsInstructions ? "" : "Tap to select, then tap to play")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    hints(scale)
+                }
             }
-        } else {
-            hints(scale)
+            .opacity(visible ? 1 : 0)
+            .allowsHitTesting(visible)
+            .accessibilityHidden(!visible)
+            if display == .tablet {
+                Button { board.exit() } label: {
+                    Text("Exit Play").bold().padding(.horizontal, 32).frame(minHeight: 44)
+                        .background(.white.opacity(0.15), in: Capsule())
+                }
+            }
         }
     }
 

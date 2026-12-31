@@ -16,6 +16,75 @@ import Testing
                   picture: { nil }, clip: { nil })
     }
 
+    @Test func hintClockStartsAfterTheIntroAndSurvivesRotationAndKeys() {
+        let board = PlayBoard()
+        board.update([title("a", "A"), title("b", "B")])
+        let now = ContinuousClock.now
+        #expect(board.hints.start(afterIntro: board.intro.finished, now: now) == nil)
+        board.intro.skip()
+        let deadline = board.hints.start(afterIntro: board.intro.finished, now: now)
+        #expect(deadline == now.advanced(by: .seconds(4)))
+        board.move(.right)
+        #expect(board.hints.start(afterIntro: true, now: now.advanced(by: .seconds(2))) == deadline)
+        board.hints.dismiss(keepingPointer: true)
+        board.move(.left)
+        #expect(!board.showsHints(voiceOver: false))
+        #expect(board.hints.start(afterIntro: true, now: now.advanced(by: .seconds(8))) == nil)
+    }
+
+    @Test func connectedPadHidesHintsImmediatelyButTheTVLayoutAloneDoesNot() {
+        let board = PlayBoard()
+        board.controller = true
+        board.update([title("a", "A")])
+        #expect(board.showsHints(voiceOver: false))
+        #expect(!board.hints.visible(controller: true, instructions: false, voiceOver: false))
+        board.hints.dismiss()
+        #expect(!board.showsHints(voiceOver: false))
+        #expect(board.showsHints(voiceOver: true))
+        #expect(board.hints.visible(controller: true, instructions: false, voiceOver: true))
+    }
+
+    @Test func emptyAndErrorScreensKeepInstructionsEvenAfterTheHintsFade() {
+        let board = PlayBoard()
+        board.hints.dismiss()
+        board.update([])
+        #expect(board.showsHints(voiceOver: false))
+        board.update([title("a", "A")])
+        board.problem = "Offline"
+        #expect(board.showsHints(voiceOver: false))
+        #expect(board.hints.visible(controller: true, instructions: board.needsInstructions, voiceOver: false))
+        board.move(.choose)
+        #expect(!board.showsHints(voiceOver: false))
+    }
+
+    @Test func bottomEdgeRevealsExitUntilPointerLeavesTheFooter() {
+        let board = PlayBoard()
+        board.update([title("a", "A")])
+        board.hints.hover(distanceFromBottom: 1, scale: 1)
+        board.hints.dismiss(keepingPointer: true)
+        #expect(board.showsHints(voiceOver: false))
+        board.hints.hover(distanceFromBottom: 50, scale: 1)
+        #expect(board.showsHints(voiceOver: false))
+        board.hints.hover(distanceFromBottom: 120, scale: 1)
+        #expect(!board.showsHints(voiceOver: false))
+        board.hints.hover(distanceFromBottom: 2, scale: 1)
+        #expect(board.showsHints(voiceOver: false))
+        board.leaveShelves()
+        #expect(!board.showsHints(voiceOver: false))
+    }
+
+    @Test func returningFromAGameNeverRestartsHintsButOpeningPlayAgainDoes() {
+        let board = PlayBoard()
+        board.update([title("a", "A")])
+        board.leaveShelves()
+        board.update([title("a", "A")])
+        #expect(!board.showsHints(voiceOver: false))
+        #expect(board.hints.start(afterIntro: true, now: .now) == nil)
+        let reopened = PlayBoard()
+        reopened.update([title("a", "A")])
+        #expect(reopened.showsHints(voiceOver: false))
+    }
+
     @Test func controllerReachesBothTabsAndRestoresTheExactTitleAfterItMoves() {
         let board = PlayBoard()
         let entries = [title("mac", "Orbit"), title("hub", "Orbit", day: 2),
