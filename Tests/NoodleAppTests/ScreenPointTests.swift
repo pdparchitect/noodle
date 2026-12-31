@@ -14,7 +14,9 @@ final class ScreenPointTests: XCTestCase {
             [kCGWindowNumber as String: NSNumber(value: id), kCGWindowOwnerPID as String: NSNumber(value: 12),
              kCGWindowBounds as String: rect.dictionaryRepresentation, kCGWindowLayer as String: 0]
         }
-        let windows = [window(1, display), window(2, .zero), window(3, display), window(4, display)]
+        var systemOverlay = window(9, display)
+        systemOverlay[kCGWindowLayer as String] = 23
+        let windows = [systemOverlay, window(1, display), window(2, .zero), window(3, display), window(4, display)]
         XCTAssertEqual(ScreenPoint.window(at: point, in: windows, excluding: [1])?.id, 3)
         XCTAssertNil(ScreenPoint.window(at: .zero, in: windows, excluding: []))
     }

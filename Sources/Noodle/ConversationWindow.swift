@@ -76,6 +76,10 @@ struct ConversationWindowView: View {
             }
 
             ToolbarItem(placement: .primaryAction) {
+                if conversation != nil { PointToolbarControl(store: store, conversationID: conversationID) }
+            }
+
+            ToolbarItem(placement: .primaryAction) {
                 if conversation != nil {
                     Button { store.returnConversationToMainWindow(conversationID) } label: {
                         Label("Show in Main Window", systemImage: "pip.exit")

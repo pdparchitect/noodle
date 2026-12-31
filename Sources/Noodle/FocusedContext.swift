@@ -119,6 +119,25 @@ enum FocusedContextReader {
         return context
     }
 
+    /// Only geometry and roles while aiming. Resolve against the window's app, so the
+    /// overlay never becomes the target and pointing doesn't change the front app.
+    nonisolated static func target(at point: CGPoint, display: CGRect, excluding overlays: Set<CGWindowID>) -> ScreenPoint {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let window = ScreenPoint.window(at: point, in: windows, excluding: overlays)
+        var bounds: CGRect?
+        if let window, let hit = hitTest(window.pid, at: point),
+           let role = string(hit, kAXRoleAttribute), ![kAXWindowRole, kAXApplicationRole, "AXWebArea", kAXUnknownRole].contains(role) {
+            bounds = frame(hit)
+        }
+        return ScreenPoint(point: point, display: display, window: window, element: bounds)
+    }
+
+    private nonisolated static func hitTest(_ pid: pid_t, at point: CGPoint) -> AXUIElement? {
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(application(pid), Float(point.x), Float(point.y), &hit) == .success else { return nil }
+        return hit
+    }
+
     private nonisolated static func application(_ pid: pid_t) -> AXUIElement {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, timeout)

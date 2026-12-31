@@ -22,7 +22,7 @@ struct ScreenPoint: Equatable, Sendable {
         for item in windows {
             guard let id = item[kCGWindowNumber as String] as? CGWindowID, !overlays.contains(id),
                   let pid = item[kCGWindowOwnerPID as String] as? pid_t,
-                  let layer = item[kCGWindowLayer as String] as? Int, layer >= 0,
+                  let layer = item[kCGWindowLayer as String] as? Int, layer >= 0, layer < CGWindowLevelForKey(.dockWindow),
                   (item[kCGWindowAlpha as String] as? Double) != 0,
                   let bounds = item[kCGWindowBounds as String] as? NSDictionary,
                   let frame = CGRect(dictionaryRepresentation: bounds), frame.contains(point) else { continue }
