@@ -298,7 +298,8 @@ public func narrowed<Entry>(_ entries: [Entry], by query: String, name: (Entry) 
 // MARK: The message field
 
 /// Where each line of the message field starts and ends in what is typed, breaking at new lines and at the edge.
-public func fieldLines(_ input: [Character], width: Int) -> [Range<Int>] {
+/// Each element is a single editing step, either a character or a whole attachment label.
+public func fieldLines(_ input: [String], width: Int) -> [Range<Int>] {
     var lines: [Range<Int>] = []
     var start = 0, used = 0
     let width = max(1, width)

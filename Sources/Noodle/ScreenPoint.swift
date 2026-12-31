@@ -61,12 +61,4 @@ struct ScreenPoint: Equatable, Sendable {
         return CGRect(x: min(max(frame.minX, floor(point.x - w / 2)), frame.maxX - w),
                       y: min(max(frame.minY, floor(point.y - h / 2)), frame.maxY - h), width: w, height: h)
     }
-
-    static func commentEdge(at point: CGPoint, size: CGSize, visible: CGRect) -> NSRectEdge {
-        let space: [(NSRectEdge, CGFloat)] = [
-            (.maxX, visible.maxX - point.x - size.width), (.minX, point.x - visible.minX - size.width),
-            (.minY, point.y - visible.minY - size.height), (.maxY, visible.maxY - point.y - size.height)
-        ]
-        return space.first { $0.1 >= 30 }?.0 ?? space.max { $0.1 < $1.1 }!.0
-    }
 }

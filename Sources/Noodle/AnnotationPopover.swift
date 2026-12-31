@@ -127,7 +127,7 @@ extension AttachmentPreviewController {
         scroll.layer?.borderWidth = 1; scroll.layer?.borderColor = NSColor.separatorColor.cgColor
         scroll.layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
         let input = AnnotationCommentTextView(frame: NSRect(x: 0, y: 0, width: 316, height: 88))
-        input.drawsBackground = false; input.isRichText = false
+        input.drawsBackground = false; input.isRichText = false; input.allowsUndo = true
         input.font = .systemFont(ofSize: 14); input.textContainerInset = NSSize(width: 9, height: 10)
         input.autoresizingMask = [.width]; input.isVerticallyResizable = true
         input.textContainer?.widthTracksTextView = true; input.setAccessibilityLabel("Annotation comment")
@@ -155,13 +155,14 @@ extension AttachmentPreviewController {
         positionComment()
         content.window?.title = "Add annotation"
         content.window?.makeKey(); content.window?.makeFirstResponder(input)
+        commentCompletion.attach(to: input)
         updateCommands()
     }
 
     func positionComment() {
         guard let editor = commentPanel, let panel = annotationWindow, let popover = commentPopover else { return }
         if let point = pointPreview?.anchor, let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) {
-            let edge = ScreenPoint.commentEdge(at: point, size: popover.contentSize, visible: screen.visibleFrame)
+            let edge = annotationCommentEdge(at: point, size: popover.contentSize, visible: screen.visibleFrame)
             editor.setFrame(NSRect(origin: point, size: .init(width: 1, height: 1)), display: true)
             popover.show(relativeTo: editor.contentView!.bounds, of: editor.contentView!, preferredEdge: edge)
             return
@@ -182,6 +183,14 @@ extension AttachmentPreviewController {
         editor.setFrame(anchor, display: true)
         popover.show(relativeTo: editor.contentView!.bounds, of: editor.contentView!, preferredEdge: preferredEdge)
     }
+}
+
+func annotationCommentEdge(at point: CGPoint, size: CGSize, visible: CGRect) -> NSRectEdge {
+    let space: [(NSRectEdge, CGFloat)] = [
+        (.maxX, visible.maxX - point.x - size.width), (.minX, point.x - visible.minX - size.width),
+        (.minY, point.y - visible.minY - size.height), (.maxY, visible.maxY - point.y - size.height)
+    ]
+    return space.first { $0.1 >= 30 }?.0 ?? space.max { $0.1 < $1.1 }!.0
 }
 
 @MainActor func annotationLabel(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular) -> NSTextField {

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-31
+
+### Added
+
+- Run `noodle-browser --version` to see the app version, build date and commit.
+
 ## [0.24.4] - 2026-12-31
 
 ### Fixed

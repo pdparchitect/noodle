@@ -1335,6 +1335,22 @@ import WinUI
         let id = item.conversationID
         item.dragSource = row
         row.canDrag = true
+        // CanDrag gives the content the tap that normally invokes the navigation item.
+        // Keep drags and right-clicks separate from taps, and use the same selection as the keyboard.
+        row.tapped.addHandler { [weak self, weak item] _, args in
+            MainActor.assumeIsolated {
+                guard let self, let item, self.sidebarItems[id] === item else { return }
+                args?.handled = true
+                if id.hasPrefix("library/") {
+                    self.openListing(id)
+                } else {
+                    self.navigation.selectedItem = item
+                    if self.selection == id, self.page == nil {
+                        _ = try? (Xaml.find(self.conversation.root, "Composer") as TextBox).focus(.programmatic)
+                    }
+                }
+            }
+        }
         item.allowDrop = true
         row.dragStarting.addHandler { [weak self] _, args in
             MainActor.assumeIsolated {

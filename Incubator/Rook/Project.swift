@@ -10,6 +10,9 @@ import ProjectDescription
 let version = (try? String(contentsOfFile: "VERSION", encoding: .utf8))?
     .trimmingCharacters(in: .whitespacesAndNewlines) ?? "0.0.0"
 
+// PR builds need the same sources and dependencies, without app assets or packaging scripts.
+let compileOnly = Environment.compileOnly.getBoolean(default: false)
+
 /// Every signed target uses the same identity, hardened, as the Agent Host requires.
 let signing: SettingsDictionary = [
     "CODE_SIGN_STYLE": "Automatic",
@@ -83,6 +86,7 @@ func helper(_ name: String, sources: SourceFilesList, dependencies: [TargetDepen
 let project = Project(
     name: "Rook",
     packages: [
+        .local(path: "../../Shared/Product"),
         .local(path: "."),
         .local(path: "../.."),
         .local(path: "../../Shared/SettingsUI"),
@@ -224,8 +228,9 @@ let project = Project(
                 "../../Computer/Sources/NoodleComputer/LocalMacView.swift",
                 "../../Computer/Sources/NoodleComputer/StorageView.swift",
             ],
-            resources: [
+            resources: compileOnly ? [] : [
                 "Support/Assets.xcassets",
+                "../../Shared/Product/NOTICE",
                 // Harness marks the shared settings draw, from Noodle's catalog.
                 "../../Support/Assets.xcassets",
                 .folderReference(path: "../../Support/ToolIcons"),
@@ -236,7 +241,7 @@ let project = Project(
                 "../../Computer/Support/KERNEL-NOTICE.txt",
             ],
             entitlements: .file(path: "Support/Rook.entitlements"),
-            scripts: [embedHelpers, trimSparkle, computerRuntime],
+            scripts: compileOnly ? [] : [embedHelpers, trimSparkle, computerRuntime],
             dependencies: [
                 .package(product: "RookCore"),
                 .package(product: "NoodleBrand"),
@@ -352,7 +357,7 @@ let project = Project(
             ]) { $1 })
         ),
         helper("messenger", sources: ["../../Sources/NoodleMessenger/**"],
-               dependencies: [.package(product: "NoodleCore"), .package(product: "NoodleToolScripting")]),
+               dependencies: [.package(product: "BuildInformation"), .package(product: "NoodleCore"), .package(product: "NoodleToolScripting")]),
         helper("NoodleAppleAgent", sources: ["../../Sources/NoodleAppleAgent/**"],
                dependencies: [.package(product: "NoodleCore"), .package(product: "NoodleAppleRuntime")],
                settings: [

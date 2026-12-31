@@ -1,6 +1,7 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+import BuildInformation
 import Foundation
 #if os(Windows)
 import WindowsPOSIX
@@ -11,6 +12,8 @@ import NoodleCore
 import NoodleHarnessExecution
 import HubLink
 import ServerCore
+
+NoodleBuild.server.reportVersionIfRequested()
 
 // Each bot's workspace links its messenger to noodled, which is the messenger when started under that name.
 if MessengerCLI.shouldHandle() {
@@ -24,10 +27,12 @@ let usage = """
 USAGE: noodled <command> [--config <path>]
 
 COMMANDS:
+  version          Show the version and build.
   setup            Sets up this Linux machine as a Noodle Server, step by step, asking before each change.
   run              Serves devices until stopped.
 
 OPTIONS:
+  --version          Show the version and build.
   --config <path>    The configuration file (default: \(ServerConfiguration.defaultFile.path)).
 """
 
@@ -76,7 +81,12 @@ switch arguments.first {
 case "run":
     let configuration = loadConfiguration()
     #if os(Linux) || os(macOS) || os(Windows)
-    if let problem = PlatformHarnessIsolation().problem() {
+    let sandboxProblem = PlatformHarnessIsolation().problem()
+    let currentGroups = BotGroups.current()
+    let capabilities = configuration.startupCapabilities(sandboxProblem: sandboxProblem, groups: currentGroups)
+    print(NoodleBuild.server.startup("noodled", configuration: configurationFile, data: configuration.data,
+                                     socket: configuration.socket, capabilities: capabilities))
+    if let problem = sandboxProblem {
         print("noodled could not start: \(problem)")
         exit(1)
     }
@@ -85,7 +95,7 @@ case "run":
     var groups: BotGroups?
     if configuration.limitsBots {
         #if os(Linux)
-        guard let found = BotGroups.current() else {
+        guard let found = currentGroups else {
             print("noodled could not start: this machine has no control groups to hold bots to the file's limits.")
             exit(1)
         }

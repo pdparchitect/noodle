@@ -24,8 +24,10 @@ import Glibc
         // A base left being made when ncomputerd stopped is turned off rather than left holding its memory; the next
         // Linux computer made starts it again.
         Task { @MainActor [weak self] in
-            guard let self, self.making == nil else { return }
-            await self.turnOff(self.linux.appendingPathComponent("making"))
+            guard let self else { return }
+            await QEMUBases(data: data, system: .linux).whenIdle {
+                await self.turnOff(self.linux.appendingPathComponent("making"))
+            }
         }
     }
 
@@ -53,22 +55,26 @@ import Glibc
     public func install(_ computer: Computer, in folder: URL,
                         progress: @escaping @MainActor (String) -> Void) async throws -> WindowsAgent {
         guard let firmware = WindowsFirmware.find(data: data), let guest else { throw ComputerError(unavailable() ?? "Linux cannot run here.") }
-        let base = UbuntuBase.current(in: data)
-        try await ensure(base, firmware: firmware, guest: guest, progress: progress)
-        progress("Setting up Ubuntu")
-        var machine = UbuntuMachine(folder: folder, id: computer.id, firmware: firmware, cpus: computer.cpuCount, memoryGiB: computer.memoryGiB)
-        machine.network = computer.networkEnabled
-        try FileManager.default.createDirectory(at: machine.run, withIntermediateDirectories: true)
-        // The computer's own files skip a copy-on-write file system's copying.
-        _ = try? await QEMUWindows.run("chattr", ["+C", folder.path])
-        try base.folder.lastPathComponent.write(to: folder.appendingPathComponent("base"), atomically: true, encoding: .utf8)
-        try await QEMUWindows.run("qemu-img", machine.thinDisk(on: base.disk, gibibytes: computer.diskGiB))
-        try? FileManager.default.removeItem(at: machine.variables)
-        try FileManager.default.copyItem(at: base.variables, to: machine.variables)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: machine.variables.path)
-        // The account's password is the base's, kept for whoever signs in themselves; bots use the agent.
-        if let password = FileManager.default.contents(atPath: base.password.path) {
-            FileManager.default.createFile(atPath: folder.appendingPathComponent("password").path, contents: password, attributes: [.posixPermissions: 0o600])
+        let machine = try await QEMUBases(data: data, system: .linux).install { destination in
+            try await make(UbuntuBase(folder: destination), firmware: firmware, guest: guest, progress: progress)
+        } attach: { source in
+            let base = UbuntuBase(folder: source)
+            progress("Setting up Ubuntu")
+            var machine = UbuntuMachine(folder: folder, id: computer.id, firmware: firmware, cpus: computer.cpuCount, memoryGiB: computer.memoryGiB)
+            machine.network = computer.networkEnabled
+            try FileManager.default.createDirectory(at: machine.run, withIntermediateDirectories: true)
+            // The computer's own files skip a copy-on-write file system's copying.
+            _ = try? await QEMUWindows.run("chattr", ["+C", folder.path])
+            try base.folder.lastPathComponent.write(to: folder.appendingPathComponent("base"), atomically: true, encoding: .utf8)
+            try await QEMUWindows.run("qemu-img", machine.thinDisk(on: base.disk, gibibytes: computer.diskGiB))
+            try? FileManager.default.removeItem(at: machine.variables)
+            try FileManager.default.copyItem(at: base.variables, to: machine.variables)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: machine.variables.path)
+            // The account's password is the base's, kept for whoever signs in themselves; bots use the agent.
+            if let password = FileManager.default.contents(atPath: base.password.path) {
+                _ = FileManager.default.createFile(atPath: folder.appendingPathComponent("password").path, contents: password, attributes: [.posixPermissions: 0o600])
+            }
+            return machine
         }
         try await Self.seedDisc(machine.seed, in: machine.run, userData: UbuntuSetup.computerUserData,
                                 metaData: UbuntuSetup.metaData(instance: computer.id.uuidString.lowercased(), hostname: UbuntuSetup.hostname(for: computer.name)))
@@ -225,17 +231,6 @@ import Glibc
 
     // MARK: The base
 
-    /// Makes the base unless a current one is there; a second computer made meanwhile waits for the same one.
-    private var making: Task<Void, Error>?
-    private func ensure(_ base: UbuntuBase, firmware: WindowsFirmware, guest: URL, progress: @escaping @MainActor (String) -> Void) async throws {
-        if base.isCurrent { return }
-        if let making { return try await making.value }
-        let task = Task { try await self.make(base, firmware: firmware, guest: guest, progress: progress) }
-        making = task
-        defer { making = nil }
-        try await task.value
-    }
-
     private func make(_ base: UbuntuBase, firmware: WindowsFirmware, guest: URL, progress: @escaping @MainActor (String) -> Void) async throws {
         if let free = (try? FileManager.default.attributesOfFileSystem(forPath: data.path))?[.systemFreeSize] as? NSNumber {
             try UbuntuBase.checkRoom(available: free.int64Value)
@@ -282,8 +277,6 @@ import Glibc
             try? FileManager.default.removeItem(at: staging)
             throw error
         }
-        try? FileManager.default.removeItem(at: base.folder)
-        try FileManager.default.createDirectory(at: base.folder, withIntermediateDirectories: true)
         try FileManager.default.moveItem(at: machine.disk, to: base.disk)
         try FileManager.default.moveItem(at: machine.variables, to: base.variables)
         try base.finish(password: password)

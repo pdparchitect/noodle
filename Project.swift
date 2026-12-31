@@ -124,6 +124,7 @@ func toolExtension(_ name: String) -> Target {
 let project = Project(
     name: "Noodle",
     packages: [
+        .local(path: "Shared/Product"),
         .local(path: "."),
         .local(path: "Applet/Protocol"),
         .local(path: "Shared/SettingsUI"),
@@ -185,6 +186,7 @@ let project = Project(
             sources: ["Sources/Noodle/**"],
             resources: [
                 "Support/Assets.xcassets",
+                "Shared/Product/NOTICE",
                 .folderReference(path: "Support/ToolIcons"),
                 .folderReference(path: "Support/VoicePreviews"),
                 .folderReference(path: "Support/ThirdParty"),
@@ -318,7 +320,7 @@ let project = Project(
         toolExtension("Browser"),
         toolExtension("Computer"),
         helper("messenger", sources: ["Sources/NoodleMessenger/**"],
-               dependencies: [.package(product: "NoodleCore"), .package(product: "NoodleToolScripting")]),
+               dependencies: [.package(product: "BuildInformation"), .package(product: "NoodleCore"), .package(product: "NoodleToolScripting")]),
         // Its Info.plist is linked in as the root package does: an Info.plist Xcode builds itself would
         // make it add an application identifier entitlement, which the harness must not carry.
         helper("NoodleAppleAgent", sources: ["Sources/NoodleAppleAgent/**"],

@@ -105,6 +105,109 @@ import NoodleCore
                           "without one, Noodle's avatar")
     }
 
+    private func withEditor(_ test: (ComposerNameCompletion, NSTextView, UserDefaults) throws -> Void) rethrows {
+        let window = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 480, height: 80),
+                              styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let editor = ComposerTextView(frame: window.contentView!.bounds)
+        window.contentView = editor
+        editor.isRichText = false
+        editor.allowsUndo = true
+        editor.isAutomaticSpellingCorrectionEnabled = false
+        window.makeFirstResponder(editor)
+        let suite = "ComposerNameCompletionTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.set([String](), forKey: "Noodle.composer.recentEmoji")
+        let completion = ComposerNameCompletion(defaults: defaults)
+        completion.attach(to: editor, agents: [AgentRecord(displayName: "Ada"), AgentRecord(displayName: "Mara")])
+        defer {
+            completion.detach()
+            window.close()
+            defaults.removePersistentDomain(forName: suite)
+        }
+        try test(completion, editor, defaults)
+    }
+
+    private func key(_ code: UInt16, _ characters: String = "") -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                         context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
+    }
+
+    private func type(_ text: String, in editor: NSTextView, with completion: ComposerNameCompletion) {
+        for character in text {
+            XCTAssertFalse(completion.handle(key(0, String(character))))
+            editor.insertText(String(character), replacementRange: editor.selectedRange())
+        }
+    }
+
+    func testKeyboardChoiceKeepsFocusAndUndoRestoresTypedName() {
+        withEditor { completion, editor, defaults in
+            type("Hi 👋 :sm", in: editor, with: completion)
+            XCTAssertTrue(completion.handle(key(125)))
+            XCTAssertTrue(completion.handle(key(126)))
+            XCTAssertTrue(completion.handle(key(125)))
+            XCTAssertTrue(completion.handle(returnKey([])))
+            XCTAssertEqual(editor.string, "Hi 👋 😏")
+            XCTAssertTrue(editor.window?.firstResponder === editor)
+            XCTAssertEqual(defaults.stringArray(forKey: "Noodle.composer.recentEmoji"), ["😏"])
+            XCTAssertFalse(completion.handle(returnKey([])), "A second Return belongs to the sender")
+            editor.undoManager?.undo()
+            XCTAssertEqual(editor.string, "Hi 👋 :sm")
+        }
+    }
+
+    func testClosingColonAndUndoDoNotOpenAnotherList() {
+        withEditor { completion, editor, _ in
+            type("(:smile:", in: editor, with: completion)
+            XCTAssertEqual(editor.string, "(😄")
+            editor.undoManager?.undo()
+            XCTAssertEqual(editor.string, "(:smile:")
+            XCTAssertFalse(completion.handle(returnKey([])))
+        }
+    }
+
+    func testEscapeLeavesTheDraftAndTypingAgainNarrowsMentions() {
+        withEditor { completion, editor, _ in
+            type(":sm", in: editor, with: completion)
+            XCTAssertTrue(completion.handle(key(53)))
+            XCTAssertEqual(editor.string, ":sm")
+            XCTAssertFalse(completion.handle(returnKey([])))
+            type(" @ma", in: editor, with: completion)
+            XCTAssertTrue(completion.handle(key(48)))
+            XCTAssertEqual(editor.string, ":sm Mara ")
+        }
+    }
+
+    func testDeleteWidensTheListAndTabChoosesTheFirstMatch() {
+        withEditor { completion, editor, _ in
+            type(":smir", in: editor, with: completion)
+            for _ in 0..<2 {
+                XCTAssertFalse(completion.handle(key(51, "\u{7f}")))
+                editor.deleteBackward(nil)
+            }
+            XCTAssertTrue(completion.handle(key(48)))
+            XCTAssertEqual(editor.string, "😄")
+        }
+    }
+
+    func testPasteMarkedTextAndCaretChangesStayOutOfTheWay() {
+        withEditor { completion, editor, _ in
+            let pasteboard = NSPasteboard.withUniqueName()
+            defer { pasteboard.releaseGlobally() }
+            pasteboard.setString(":smile: :sm", forType: .string)
+            XCTAssertTrue(editor.readSelection(from: pasteboard, type: .string))
+            XCTAssertEqual(editor.string, ":smile: :sm")
+            XCTAssertFalse(completion.handle(returnKey([])))
+            type(" :sm", in: editor, with: completion)
+            editor.setSelectedRange(NSRange(location: 0, length: 0))
+            XCTAssertFalse(completion.handle(key(48)))
+            editor.setMarkedText(":sm", selectedRange: NSRange(location: 3, length: 0), replacementRange: editor.selectedRange())
+            XCTAssertTrue(editor.hasMarkedText())
+            XCTAssertFalse(completion.handle(returnKey([])))
+            XCTAssertFalse(completion.handle(key(53)))
+        }
+    }
+
     private func bitmap(_ image: NSImage) throws -> NSBitmapImageRep {
         NSBitmapImageRep(cgImage: try XCTUnwrap(image.cgImage(forProposedRect: nil, context: nil, hints: nil)))
     }

@@ -12,6 +12,7 @@ let package = Package(
         .executable(name: "nbrowserd", targets: ["nbrowserd"]),
     ],
     dependencies: [
+        .package(path: "../../Shared/Product"),
         .package(path: "../../Browser/BrowserProtocol"),
         // The rules that keep a page off this machine's network, as noodlets are kept.
         .package(path: "../../Applet/Protocol"),
@@ -35,6 +36,7 @@ let package = Package(
             .product(name: "Yams", package: "Yams"),
         ], plugins: ["BuildFrames"]),
         .executableTarget(name: "nbrowserd", dependencies: [
+            .product(name: "BuildInformation", package: "Product"),
             "NBrowserKit",
             .product(name: "NoodleWPE", package: "WPE"),
             .product(name: "SurfaceEncoding", package: "SurfaceEncoding"),

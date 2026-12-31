@@ -21,7 +21,7 @@ if ($LASTEXITCODE -ne 0) { throw "Git LFS could not fetch the bots' faces." }
 & "$root/Windows/generate-bindings.ps1" -Architecture $arch
 $app = @('build', '-c', 'release', '--package-path', "$root/Windows") + $SwiftWindowsFlags
 Invoke-Swift @app --product NoodleWindows
-Invoke-Swift @app --product NoodleWindowsMessenger
+Invoke-ReleaseBuild @app --product NoodleWindowsMessenger
 $appBin = (Invoke-Swift @app --show-bin-path | Select-Object -Last 1).Trim()
 $stage = Join-Path ([IO.Path]::GetTempPath()) "noodle-windows-$([guid]::NewGuid())"
 $folder = New-Item -ItemType Directory (Join-Path $stage 'Noodle')

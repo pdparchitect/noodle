@@ -231,6 +231,7 @@ struct AnnotationPreviewContent: View {
                 .padding(7).background(.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 7))
                 .overlay(RoundedRectangle(cornerRadius: 7).stroke(.white.opacity(0.18)))
                 .frame(height: 90).focused($editorFocused)
+                .modifier(CommentCompletion(focused: editorFocused))
                 .accessibilityLabel("Edit annotation comment")
                 .onAppear { editorFocused = true }
                 .onExitCommand { isEditing = false; editError = nil }

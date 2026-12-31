@@ -157,6 +157,7 @@ struct TaskComposer<Leading: View>: View {
                 .lineLimit(3...6)
                 .textFieldStyle(.roundedBorder)
                 .focused($isFocused)
+                .modifier(CommentCompletion(focused: isFocused))
             HStack {
                 leading()
                 Spacer()

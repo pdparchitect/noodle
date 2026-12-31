@@ -123,6 +123,7 @@ private struct AttachmentPreviewMount: NSViewControllerRepresentable {
     private var finishAfterPopoverClose: (() -> Void)?
     var overlay: NSPanel?
     var commentInput: NSTextView?
+    let commentCompletion = ComposerNameCompletion()
     var pending: Pending?
     var pendingImage: NSImage?
     var pointPreview: PointPreview?
@@ -435,6 +436,13 @@ private struct AttachmentPreviewMount: NSViewControllerRepresentable {
             return event
         }
         let flags = event.modifierFlags.intersection([.command, .shift, .control, .option])
+        // Give the list first refusal before Escape cancels the popover or
+        // Return saves a point. This monitor can precede the editor's own.
+        if let input = commentInput, input.window === window, window.firstResponder === input,
+           [53, 36, 76].contains(event.keyCode), commentCompletion.handle(event) {
+            if event.keyCode == 53 { annotationEscapeDown = true }
+            return nil
+        }
         if event.keyCode == 53, pending != nil || busy || closingPopover != nil {
             annotationEscapeDown = true
             if closingPopover == nil { cancelAnnotation() }
@@ -687,6 +695,7 @@ private struct AttachmentPreviewMount: NSViewControllerRepresentable {
         let popover = commentPopover
         let children = [commentPanel, overlay].compactMap { $0 }
         commentPopover = nil
+        commentCompletion.detach()
         commentInput = nil; pending = nil; pendingImage = nil; pointPreview = nil
         textAnchorInPreview = nil; previewResponder = nil; busy = false
         let finish = { [weak self] in

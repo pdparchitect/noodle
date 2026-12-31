@@ -16,6 +16,138 @@ import Testing
         return ConsoleTitle(hub: hub, item: item, detail: "Scout", isGame: game)
     }
 
+    @Test func onlyRoomyTabletWindowsAndConnectedScreensUseTheGrid() {
+        let portrait = CGSize(width: 834, height: 1194)
+        let landscape = CGSize(width: 1194, height: 834)
+        #expect(ConsoleLayout.grid(size: portrait, phone: false, onTV: false))
+        #expect(ConsoleLayout.grid(size: landscape, phone: false, onTV: false))
+        #expect(!ConsoleLayout.grid(size: landscape, phone: true, onTV: false))
+        #expect(!ConsoleLayout.grid(size: CGSize(width: 599, height: 900), phone: false, onTV: false))
+        #expect(!ConsoleLayout.grid(size: CGSize(width: 900, height: 479), phone: false, onTV: false))
+        #expect(ConsoleLayout.grid(size: CGSize(width: 600, height: 480), phone: false, onTV: false))
+        #expect(ConsoleLayout.grid(size: CGSize(width: 1920, height: 1080), phone: true, onTV: true))
+    }
+
+    @Test func previewsStopForGamesBackgroundMotionAndPowerSettings() {
+        #expect(ConsolePreview.enabled(active: true, playing: false, reduceMotion: false, lowPower: false))
+        #expect(!ConsolePreview.enabled(active: true, playing: true, reduceMotion: false, lowPower: false))
+        #expect(!ConsolePreview.enabled(active: false, playing: false, reduceMotion: false, lowPower: false))
+        #expect(!ConsolePreview.enabled(active: true, playing: false, reduceMotion: true, lowPower: false))
+        #expect(!ConsolePreview.enabled(active: true, playing: false, reduceMotion: false, lowPower: true))
+    }
+
+    @Test func downloadsRequireAnOnlineUnconstrainedPathOnAnyNetwork() {
+        #expect(!ConsolePreview.canDownload(online: false, constrained: false))
+        #expect(!ConsolePreview.canDownload(online: false, constrained: true))
+        #expect(!ConsolePreview.canDownload(online: true, constrained: true))
+        #expect(ConsolePreview.canDownload(online: true, constrained: false))
+    }
+
+    @Test func onlyTheGameWhereTheCarouselRestsLoadsAClip() async throws {
+        var fetched: [Int] = []
+        let url = URL(fileURLWithPath: "/preview.mp4")
+        var selection: Task<URL?, Never>?
+        for i in 0..<40 {
+            selection?.cancel()
+            selection = Task { await ConsolePreview.afterRest { fetched.append(i); return url } }
+            await Task.yield()
+        }
+        #expect(fetched.isEmpty)
+        let file = await selection?.value
+        #expect(file == url)
+        #expect(fetched == [39])
+    }
+
+    @Test func aMissingOrLateClipLeavesThePictureAlone() async {
+        let missing = await ConsolePreview.afterRest { nil }
+        #expect(missing == nil)
+        let late = Task {
+            await ConsolePreview.afterRest {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return URL(fileURLWithPath: "/late.mp4")
+            }
+        }
+        let file = await late.value
+        #expect(file == nil)
+    }
+
+    @Test func lowDataCanReadACachedClipButNeverRequestsOne() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let cache = NoodletPreview.folder.appendingPathComponent(directory.lastPathComponent)
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            try? FileManager.default.removeItem(at: cache)
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let id = UUID()
+        let item = LinkKeptNoodlet(id: id, manifest: Data(), clipRevision: "one")
+        try JSONEncoder().encode([item]).write(to: directory.appendingPathComponent("noodlets.json"))
+        // An unpaired Hub throws if any request reaches it.
+        let library = HubLibrary(pairing: HubPairing(directory: directory, deviceName: "iPhone"))
+        let source = LinkSource.own(.noodlet(id))
+        #expect(ConsolePreview(library: library, source: source, isGame: true, chosen: true)?.id == id)
+        #expect(ConsolePreview(library: library, source: source, isGame: true, chosen: false) == nil)
+        #expect(ConsolePreview(library: library, source: source, isGame: false, chosen: true) == nil)
+        #expect(ConsolePreview(library: library, source: .own(.noodlet(UUID())), isGame: true, chosen: true) == nil)
+        let download = ConsolePreview.canDownload(online: true, constrained: true)
+        let missing = try await library.clip(of: id, allowDownload: download)
+        #expect(missing == nil)
+        let cached = try await NoodletPreview.file(id, revision: "one", kind: "mp4", in: cache) { @Sendable _ in (Data([1]), true) }
+        let found = try await library.clip(of: id, allowDownload: download)
+        #expect(found == cached && found != nil)
+    }
+
+    @Test func narrowSplitViewAndGridRestoreTheSameGameAfterReordering() {
+        let console = Console()
+        let a = title("A", game: true), b = title("B", game: true)
+        let c = title("C", game: true), notes = title("Notes")
+        console.selection = ConsoleSelection(shelf: 0, item: 1)
+        console.updateGrid([a, b, c, notes], restoring: true)
+        #expect(console.board.current?.id == b.gridID)
+        let reordered = [c, a, b, notes]
+        console.updateGrid(reordered, restoring: false)
+        let narrow = Console.shelves(reordered)
+        #expect(console.selection.title(in: narrow)?.gridID == b.gridID)
+        console.selection = console.selection.moved(.left, counts: [3, 1])
+        console.updateGrid(reordered, restoring: true)
+        #expect(console.board.current?.id == a.gridID)
+    }
+
+    @Test func phoneRemoteUsesGridMovesAndKeepsSteeringWhenDisplaysChange() {
+        let console = Console()
+        console.booted = true
+        let titles = ["A", "B", "C", "D"].map { title($0, game: true) }
+        console.updateGrid(titles, restoring: true)
+        var exits = 0
+        console.takeController { exits += 1 }
+        defer { console.releaseController() }
+        console.showGrid(.tablet)
+        console.showGrid(.television)
+        console.hideGrid(.tablet)
+        console.respond(.down)
+        #expect(console.board.current?.id == titles[3].gridID)
+        console.respond(.back)
+        #expect(exits == 1)
+        console.hideGrid(.television)
+        console.respond(.back)
+        #expect(exits == 2 && !console.hardware.repeatsDirections)
+    }
+
+    @Test func backClosesTheCarouselOnlyWhileTheShelvesOwnTheController() {
+        let console = Console()
+        var exits = 0
+        console.takeController { exits += 1 }
+        console.hardware.menu?(.back)
+        #expect(exits == 0)
+        console.booted = true
+        console.hardware.menu?(.back)
+        #expect(exits == 1)
+        console.play(title("Race", game: true))
+        #expect(console.hardware.menu == nil)
+        console.respond(.back)
+        #expect(exits == 1)
+    }
+
     @Test func gamesComeBeforeOtherNoodlets() {
         let notes = title("Notes"), racer = title("Racer", game: true)
         let shelves = Console.shelves([notes, racer])

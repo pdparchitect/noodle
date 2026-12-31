@@ -46,7 +46,7 @@ jobs:
       pull-requests: read
       checks: read
     outputs:
-      # The suites this run tests: "checks" and NAME for each test-NAME job. A release runs every one.
+      # The suites this run tests: "checks" and NAME for each test-NAME job. PRs can also select the compile-only jobs.
       suites: ${{ steps.scope.outputs.suites }}
       noodle: ${{ steps.versions.outputs.noodle }}
       computer: ${{ steps.versions.outputs.computer }}
@@ -564,10 +564,38 @@ jobs:
       - name: Pack the Omarchy plugin as a release does
         run: bash scripts/package-omarchy-release.sh "$RUNNER_TEMP/omarchy"
 
+  compile-rook:
+    name: Compile Rook
+    needs: [versions]
+    if: github.event_name == 'pull_request' && contains(fromJSON(needs.versions.outputs.suites), 'rook')
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: bash scripts/compile-incubator-app.sh Rook
+
+  compile-pion:
+    name: Compile Pion
+    needs: [versions]
+    if: github.event_name == 'pull_request' && contains(fromJSON(needs.versions.outputs.suites), 'pion')
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: bash scripts/compile-incubator-app.sh Pion
+
   # One check for main's ruleset to require: every test job passed or was skipped.
   ci-passed:
     name: CI passed
-    needs: [workflow-lint, versions, checks, test-noodle, test-shared, test-noodle-macos27, test-computer, test-applet, test-bridge, test-browser, test-hub, test-mobile, test-terminal, test-terminal-linux, test-terminal-windows, test-server, test-server-linux, test-server-windows, test-windows, test-omarchy]
+    needs: [workflow-lint, versions, checks, test-noodle, test-shared, test-noodle-macos27, test-computer, test-applet, test-bridge, test-browser, test-hub, test-mobile, test-terminal, test-terminal-linux, test-terminal-windows, test-server, test-server-linux, test-server-windows, test-windows, test-omarchy, compile-rook, compile-pion]
     if: always()
     runs-on: ubuntu-latest
     steps:

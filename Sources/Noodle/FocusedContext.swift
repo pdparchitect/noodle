@@ -73,7 +73,7 @@ enum FocusedContextReader {
 
     /// True when Chromium was asked to keep its pages ready, which `release` undoes.
     nonisolated static func prepare(pid: pid_t, bundleIdentifier: String?) -> Bool {
-        guard AXIsProcessTrusted() else { return false }
+        guard pid != getpid(), AXIsProcessTrusted() else { return false }
         let app = application(pid)
         // Electron's own switch; other apps ignore it.
         AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
@@ -84,12 +84,13 @@ enum FocusedContextReader {
     }
 
     nonisolated static func release(pid: pid_t) {
+        guard pid != getpid() else { return }
         AXUIElementSetAttributeValue(application(pid), "AXEnhancedUserInterface" as CFString, kCFBooleanFalse)
     }
 
     nonisolated static func read(pid: pid_t, appName: String, bundleIdentifier: String?) -> FocusedContext {
         var context = FocusedContext(appName: appName, bundleIdentifier: bundleIdentifier)
-        guard AXIsProcessTrusted() else { return context }
+        guard pid != getpid(), AXIsProcessTrusted() else { return context }
         let app = application(pid)
         if let window = element(app, kAXFocusedWindowAttribute) {
             context.windowTitle = string(window, kAXTitleAttribute)
@@ -103,7 +104,7 @@ enum FocusedContextReader {
     /// A drop never borrows the focused field in another part of the window.
     nonisolated static func read(_ target: ScreenPoint, context: FocusedContext) -> (FocusedContext, ContextFieldCapture?) {
         var context = context
-        guard let window = target.window, AXIsProcessTrusted(),
+        guard let window = target.window, window.pid != getpid(), AXIsProcessTrusted(),
               let hit = hitTest(window.pid, at: target.point) else { return (context, nil) }
         context.pageURL = page(containing: hit)
         guard ContextFieldReader.kind(hit) != nil, let rect = frame(hit),
@@ -158,6 +159,9 @@ enum FocusedContextReader {
     }
 
     private nonisolated static func hitTest(_ pid: pid_t, at point: CGPoint) -> AXUIElement? {
+        // For our own windows AX calls NSView.hitTest directly on this background thread.
+        // Keep the Window Server frame and the plain mark around the pointer instead.
+        guard pid != getpid() else { return nil }
         var hit: AXUIElement?
         guard AXUIElementCopyElementAtPosition(application(pid), Float(point.x), Float(point.y), &hit) == .success else { return nil }
         return hit
@@ -204,7 +208,7 @@ enum ContextFieldReader {
     private static let timeout: Float = 1
 
     nonisolated static func capture(pid: pid_t, context: FocusedContext) -> ContextFieldCapture? {
-        guard AXIsProcessTrusted() else { return nil }
+        guard pid != getpid(), AXIsProcessTrusted() else { return nil }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, timeout)
         guard let focused = element(app, kAXFocusedUIElementAttribute), kind(focused) != nil else { return nil }

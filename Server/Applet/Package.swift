@@ -12,6 +12,7 @@ let package = Package(
         .executable(name: "nappletd", targets: ["nappletd"]),
     ],
     dependencies: [
+        .package(path: "../../Shared/Product"),
         .package(path: "../../Applet/Protocol"),
         .package(path: "../../Shared/TrustedFiles"),
         // WPE WebKit, headless, as nbrowserd runs it too.
@@ -31,6 +32,7 @@ let package = Package(
             .product(name: "Yams", package: "Yams"),
         ]),
         .executableTarget(name: "nappletd", dependencies: [
+            .product(name: "BuildInformation", package: "Product"),
             "NAppletKit",
             .product(name: "NoodleWPE", package: "WPE"),
             .product(name: "SurfaceEncoding", package: "SurfaceEncoding"),

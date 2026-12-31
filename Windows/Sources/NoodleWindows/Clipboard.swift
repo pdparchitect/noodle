@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
+import HubClient
 import NoodleCore
 import WinSDK
-import WinSDK.WIC
 
 /// The Windows clipboard, through its own calls: text a message copies, files Explorer copied for pasting, and what a
 /// paste into the composer attaches.
@@ -131,7 +131,7 @@ enum Clipboard {
         let text = self.text()
         // Office and other apps put a picture of what was copied beside its words, which a paste of them means; only a
         // clipboard without words, as a screenshot or a picture copied from a browser, gives its picture.
-        let png = files.isEmpty && text == nil ? picture() : nil
+        let png = files.isEmpty && text == nil ? WindowsClipboard.picture() : nil
         return AttachmentTransfer.pastedPayloads(fileURLs: files, png: png, tiff: nil, text: text, textAsAttachment: textAsAttachment)
     }
 
@@ -149,6 +149,43 @@ enum Clipboard {
         }
     }
 
+    /// Publish PNG for modern apps and a device-independent bitmap for older Windows programs.
+    static func copyIcon(png: Data, dib: Data, owner: UInt64) throws {
+        let format = RegisterClipboardFormatW("PNG".wide)
+        guard format != 0, let handle = HWND(bitPattern: UInt(owner)) else { throw CocoaError(.fileWriteUnknown) }
+        func block(_ data: Data) throws -> HGLOBAL {
+            guard let memory = GlobalAlloc(UINT(GMEM_MOVEABLE), SIZE_T(data.count)) else { throw CocoaError(.fileWriteUnknown) }
+            guard let bytes = GlobalLock(memory) else {
+                GlobalFree(memory)
+                throw CocoaError(.fileWriteUnknown)
+            }
+            data.copyBytes(to: bytes.assumingMemoryBound(to: UInt8.self), count: data.count)
+            GlobalUnlock(memory)
+            return memory
+        }
+        // Allocate before emptying the clipboard. Windows owns each successful transfer.
+        var picture: HGLOBAL? = try block(png)
+        defer { if let picture { GlobalFree(picture) } }
+        var bitmap: HGLOBAL? = try block(dib)
+        defer { if let bitmap { GlobalFree(bitmap) } }
+        guard OpenClipboard(handle) else { throw CocoaError(.fileWriteUnknown) }
+        defer { CloseClipboard() }
+        guard EmptyClipboard(), SetClipboardData(format, picture) != nil else { throw CocoaError(.fileWriteUnknown) }
+        picture = nil
+        if SetClipboardData(UINT(CF_DIB), bitmap) != nil { bitmap = nil }
+    }
+
+    /// Invoked only by Paste on the icon. Explorer files take precedence over bitmap representations.
+    static func iconPicture() -> Data? {
+        let images = ["png", "jpg", "jpeg", "gif", "heic", "webp", "bmp", "tif", "tiff"]
+        if let url = files()?.first(where: { images.contains($0.pathExtension.lowercased()) }) {
+            guard let info = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+                  info.isRegularFile == true, let size = info.fileSize, size <= BackgroundPicture.limit else { return nil }
+            return try? Data(contentsOf: url)
+        }
+        return WindowsClipboard.picture()
+    }
+
     /// The text on the clipboard, if any.
     static func text() -> String? {
         guard IsClipboardFormatAvailable(UINT(CF_UNICODETEXT)), OpenClipboard(nil) else { return nil }
@@ -157,56 +194,5 @@ enum Clipboard {
         defer { GlobalUnlock(memory) }
         let text = String(decodingCString: pointer.assumingMemoryBound(to: UInt16.self), as: UTF16.self)
         return text.isEmpty ? nil : text
-    }
-
-    /// The picture on the clipboard as PNG: as copied, from apps that put a PNG there, or from the bitmap that
-    /// screenshots and other apps put there, encoded with Windows Imaging Component.
-    static func picture() -> Data? {
-        let pngFormat = RegisterClipboardFormatW("PNG".wide)
-        let hasPNG = pngFormat != 0 && IsClipboardFormatAvailable(pngFormat)
-        guard hasPNG || IsClipboardFormatAvailable(UINT(CF_BITMAP)), OpenClipboard(nil) else { return nil }
-        defer { CloseClipboard() }
-        if hasPNG, let memory = GetClipboardData(pngFormat), let pointer = GlobalLock(memory) {
-            defer { GlobalUnlock(memory) }
-            return Data(bytes: pointer, count: Int(GlobalSize(memory)))
-        }
-        guard let bitmap = GetClipboardData(UINT(CF_BITMAP)) else { return nil }
-        return png(from: HBITMAP(OpaquePointer(bitmap)))
-    }
-
-    /// A bitmap as PNG, through Windows Imaging Component, its alpha ignored, as a screenshot's is often left empty.
-    private static func png(from bitmap: HBITMAP) -> Data? {
-        var clsid = CLSID_WICImagingFactory, iid = IID_IWICImagingFactory
-        var object: UnsafeMutableRawPointer?
-        guard CoCreateInstance(&clsid, nil, DWORD(CLSCTX_INPROC_SERVER.rawValue), &iid, &object) >= 0,
-              let factory = object?.assumingMemoryBound(to: IWICImagingFactory.self) else { return nil }
-        defer { _ = factory.pointee.lpVtbl.pointee.Release(factory) }
-        var source: UnsafeMutablePointer<IWICBitmap>?
-        guard factory.pointee.lpVtbl.pointee.CreateBitmapFromHBITMAP(factory, bitmap, nil, WICBitmapIgnoreAlpha, &source) >= 0,
-              let source else { return nil }
-        defer { _ = source.pointee.lpVtbl.pointee.Release(source) }
-        var stream: UnsafeMutablePointer<IStream>?
-        guard CreateStreamOnHGlobal(nil, true, &stream) >= 0, let stream else { return nil }
-        defer { _ = stream.pointee.lpVtbl.pointee.Release(stream) }
-        var format = GUID_ContainerFormatPng
-        var encoder: UnsafeMutablePointer<IWICBitmapEncoder>?
-        guard factory.pointee.lpVtbl.pointee.CreateEncoder(factory, &format, nil, &encoder) >= 0, let encoder else { return nil }
-        defer { _ = encoder.pointee.lpVtbl.pointee.Release(encoder) }
-        var frame: UnsafeMutablePointer<IWICBitmapFrameEncode>?
-        guard encoder.pointee.lpVtbl.pointee.Initialize(encoder, stream, WICBitmapEncoderNoCache) >= 0,
-              encoder.pointee.lpVtbl.pointee.CreateNewFrame(encoder, &frame, nil) >= 0, let frame else { return nil }
-        defer { _ = frame.pointee.lpVtbl.pointee.Release(frame) }
-        let picture = UnsafeMutablePointer<IWICBitmapSource>(OpaquePointer(source))
-        guard frame.pointee.lpVtbl.pointee.Initialize(frame, nil) >= 0,
-              frame.pointee.lpVtbl.pointee.WriteSource(frame, picture, nil) >= 0,
-              frame.pointee.lpVtbl.pointee.Commit(frame) >= 0,
-              encoder.pointee.lpVtbl.pointee.Commit(encoder) >= 0 else { return nil }
-        // The stream's own length: the memory under it may be larger.
-        var length = STATSTG()
-        var memory: HGLOBAL?
-        guard stream.pointee.lpVtbl.pointee.Stat(stream, &length, DWORD(STATFLAG_NONAME.rawValue)) >= 0,
-              GetHGlobalFromStream(stream, &memory) >= 0, let memory, let bytes = GlobalLock(memory) else { return nil }
-        defer { GlobalUnlock(memory) }
-        return Data(bytes: bytes, count: Int(length.cbSize.QuadPart))
     }
 }

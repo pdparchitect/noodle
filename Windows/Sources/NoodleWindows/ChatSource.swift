@@ -33,7 +33,7 @@ import NoodleRuntime
     var isOnScreen: Bool { get set }
     func loadEarlier(_ id: String) async throws
     /// Sends words and files; `interrupt` ends the bot's turn so it reads them at once.
-    func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws
+    func send(_ text: String, files: [URL], recording: VoiceUpload?, to id: String, interrupt: Bool) async throws
     /// Shares files and secrets with the conversation's bot privately, or answers its request.
     func share(_ items: [(name: String, content: ShareContent)], in id: String, answering request: UUID?, note: String?,
                for expiry: LinkShare.Expiry) async throws
@@ -78,6 +78,10 @@ struct MessageResult {
 }
 
 extension ChatSource {
+    func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws {
+        try await send(text, files: files, recording: nil, to: id, interrupt: interrupt)
+    }
+
     /// Check again when the person clicks. The bot can answer, or be archived, while the menu is open.
     func poke(_ id: String) async throws {
         guard chat(id)?.canPoke == true else { return }
@@ -142,13 +146,21 @@ extension ChatSource {
 
 /// Key actions owned by the composer. A nil action leaves the key with the Windows text editor.
 enum ComposerAction: Equatable {
-    case complete(String), dismiss, send(interrupt: Bool)
+    case complete(String), moveEmoji(Int), dismiss, send(interrupt: Bool)
+
+    /// A plain character, Backspace or Delete can narrow or widen a shortcode. A shortcut cannot.
+    static func editsShortcode(_ code: Int32, control: Bool, alt: Bool, composing: Bool) -> Bool {
+        !composing && !control && !alt && (code == 8 || code == 46 || (0x30...0x5A).contains(code) ||
+            (0x60...0x6F).contains(code) || (0xBA...0xE2).contains(code))
+    }
 
     static func key(_ code: Int32, control: Bool, shift: Bool, alt: Bool, composing: Bool,
-                    suggestion: String?) -> Self? {
+                    suggestion: String?, choosingEmoji: Bool = false) -> Self? {
         guard !composing, !shift, !alt else { return nil }
         if let suggestion, !control {
             switch code {
+            case 0x26, 0x28:
+                return choosingEmoji ? .moveEmoji(code == 0x26 ? -1 : 1) : nil
             case 9, 13: return .complete(suggestion)
             case 27: return .dismiss
             default: break
@@ -567,8 +579,8 @@ struct ShownReaction: Equatable {
         return (first.mentions(in: id) + second.mentions(in: id)).filter { seen.insert($0.name).inserted }
     }
     func loadEarlier(_ id: String) async throws { try await owner(id).loadEarlier(id) }
-    func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws {
-        try await owner(id).send(text, files: files, to: id, interrupt: interrupt)
+    func send(_ text: String, files: [URL], recording: VoiceUpload?, to id: String, interrupt: Bool) async throws {
+        try await owner(id).send(text, files: files, recording: recording, to: id, interrupt: interrupt)
     }
     func share(_ items: [(name: String, content: ShareContent)], in id: String, answering request: UUID?, note: String?,
                for expiry: LinkShare.Expiry) async throws {

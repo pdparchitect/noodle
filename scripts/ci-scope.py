@@ -8,7 +8,8 @@ CI itself, and anything this cannot place, run every suite, as do releases and m
 A push to main that only lands a pull request whose last run passed CI runs none: that pull request
 already ran them. Other pushes run what they change. A release pull request, changing only VERSION and
 CHANGELOG.md files, runs none either: the release run on main tests everything before publishing. The
-result is the JSON list `suites`: "checks" for the checks job and NAME for each test-NAME job.
+result is the JSON list `suites`: "checks" for the checks job and NAME for each test-NAME job,
+and on pull requests the affected compile-NAME jobs.
 """
 import fnmatch
 import json
@@ -57,6 +58,8 @@ SUITES = {
     "omarchy": ([], ["scripts/package-omarchy-release.sh"]),
 }
 EVERYTHING = ["checks", *SUITES]
+PR_APPS = {"rook": "Incubator/Rook", "pion": "Incubator/Pion"}
+COMPILE_SCRIPT = "scripts/compile-incubator-app.sh"
 # The same files the workflow's trigger leaves out: they never start a run, so they never widen one.
 IGNORED = ["**.md", "docs/**", "website/**", "Scenarios/**", ".github/workflows/website.yml"]
 # The workflows, their own tests and the release scripts can break any suite or the release itself.
@@ -125,12 +128,57 @@ def inside(path, directory):
     return directory == "" or path == directory or path.startswith(directory + "/")
 
 
+def owner(path, nodes):
+    # The innermost package owns a file: Server/Computer, for example, is independent of Server.
+    return max((node for node in nodes if node and inside(path, node)), key=len, default="")
+
+
+def pr_compiles(paths, nodes):
+    """The apps a PR needs to compile, without widening the release or push suites."""
+    # These apps link libraries from local packages, but only compile selected files from the
+    # executable targets. Project.swift lists those sources individually or with a directory glob.
+    executables = ("Sources/Noodle/", "Computer/Sources/NoodleComputer/", "Applet/Sources/NoodleApplet/",
+                   "Browser/Sources/NoodleBrowser/")
+
+    def needs_build(path, project, packages):
+        if path in (".github/workflows/release.yml", "scripts/ci-scope.py", "scripts/install-tuist.sh",
+                    COMPILE_SCRIPT):
+            return True
+        if any(fnmatch.fnmatchcase(path, pattern) for pattern in IGNORED):
+            return False
+        direct = nodes.get(project, (set(), set()))[1]
+        if path.endswith((".swift", ".metal", ".plist")) and any(inside(path, source) for source in direct):
+            return True
+        if path.startswith(executables):
+            return False
+        package = owner(path, nodes)
+        if package not in packages:
+            return False
+        relative = path.removeprefix(package + "/")
+        if relative in ("Package.swift", "Package.resolved"):
+            return True
+        if package == project and (relative in ("Project.swift", "Tuist.swift") or
+                                   relative.endswith((".plist", ".entitlements", ".resolved"))):
+            return True
+        return "Sources" in Path(relative).parts and "Tests" not in Path(relative).parts
+
+    builds = []
+    for name, project in PR_APPS.items():
+        packages = closure([project], nodes)
+        if any(needs_build(path, project, packages) for path in paths):
+            builds.append(name)
+    return builds
+
+
 def affected(paths, nodes=None):
     """The suites a set of changed paths needs, in workflow order."""
     nodes = graph() if nodes is None else nodes
     selected = {"checks"}
     for path in paths:
         if any(fnmatch.fnmatchcase(path, pattern) for pattern in IGNORED):
+            continue
+        # Only the PR builds use these files. They need no unrelated test runners.
+        if path == COMPILE_SCRIPT or path.startswith("Incubator/Shared/"):
             continue
         extra = {suite for suite, (_, files) in SUITES.items() if path in files}
         if extra:
@@ -144,14 +192,10 @@ def affected(paths, nodes=None):
             return list(EVERYTHING)
         if any(path.startswith(prefix) for prefix in SEPARATE):
             continue
-        # The innermost package owns a file: one inside another's folder, as Server/Computer is in Server's, is
-        # its own and not built by the outer one.
-        owners = {node for node in nodes if node and inside(path, node)}
-        owners = {max(owners, key=len)} if owners else owners
-        if not owners:
-            if not any(path == prefix or path.startswith(prefix) for prefix in ROOT_FILES):
-                return list(EVERYTHING)
-            owners = {""}
+        package = owner(path, nodes)
+        if not package and not any(path.startswith(prefix) for prefix in ROOT_FILES):
+            return list(EVERYTHING)
+        owners = {package}
         owners |= {node for node, (_, built) in nodes.items() if any(inside(path, other) for other in built)}
         selected |= {suite for suite, (roots, _) in SUITES.items() if owners & closure(roots, nodes)}
     return [suite for suite in EVERYTHING if suite in selected]
@@ -209,14 +253,17 @@ def scope(environment, root=ROOT):
     merged = event == "pull_request" and resolves("HEAD^2", root)
     # A release pull request: the versions job has checked its notes, and the release run on main
     # tests everything before anything is published.
-    if merged and release_only(changed("HEAD^1", root=root)):
-        return [], "a release pull request: the release run on main tests every suite before publishing"
-    if environment.get("RELEASE") == "true":
-        return list(EVERYTHING), "a release is being validated: every suite runs"
     if event == "pull_request":
         if not merged:
-            return list(EVERYTHING), "the pull request's merge commit is missing: every suite runs"
-        return affected(changed("HEAD^1", root=root), graph(root)), "the pull request's changes"
+            return [*EVERYTHING, *PR_APPS], "the pull request's merge commit is missing: every suite runs"
+        paths = changed("HEAD^1", root=root)
+        if release_only(paths):
+            return [], "a release pull request: the release run on main tests every suite before publishing"
+        nodes = graph(root)
+        suites = EVERYTHING if environment.get("RELEASE") == "true" else affected(paths, nodes)
+        return [*suites, *pr_compiles(paths, nodes)], "the pull request's changes"
+    if environment.get("RELEASE") == "true":
+        return list(EVERYTHING), "a release is being validated: every suite runs"
     if event == "push":
         before = environment.get("BEFORE", "")
         if not before.strip("0") or not resolves(before, root):

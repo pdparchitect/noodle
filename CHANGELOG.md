@@ -6,6 +6,25 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.120.0] - 2026-12-31
+
+### Added
+
+- On Mac, the Library shows how many items you’re viewing. Switch spaces beside Search, even inside a category.
+- On Windows, choose the microphone beside the message box to record, listen back and send a voice message to a local or Hub conversation. Your typed draft stays in the message box. If the microphone disconnects, you can still review and send what was recorded.
+- On Windows, right-click the icon in New Bot or Edit Bot to copy it, save it as a PNG, or paste a picture.
+- Run `messenger --version` to see the version and build that came with the app.
+- On Mac, type `:` and a name in a message or comment to find an emoji. Press Return or Tab to choose it, or type the whole name, like `:smile:`. The `@` list also narrows as you type.
+- On Windows, type `:` and a name in a message to find an emoji. Press Enter or Tab to choose it, or type the full name with both colons, like `:smile:`.
+
+### Fixed
+
+- On Mac, you can move a floating conversation by its title or toolbar again. Clicks in it no longer start pointing, only the crosshair does.
+- On Mac, pointing at one of Noodle’s own windows can no longer crash Noodle.
+- On Windows, clicking a pinned conversation opens it again. Dragging a pin still changes its place in the sidebar.
+- On Windows, Ctrl+K shows the full height of both lines in each result when you increase the text size.
+- On Mac, Play and the Library show the picture that came with a local noodlet when Applet has no saved preview. Conversation cards can still ask Quick Look for a thumbnail if both pictures are missing.
+
 ## [0.119.0] - 2026-12-31
 
 ### Added

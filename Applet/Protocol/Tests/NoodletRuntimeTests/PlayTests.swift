@@ -42,6 +42,40 @@ import Testing
         #expect(board.current?.still != nil)
     }
 
+    @Test func portraitMakesRoomForMoreRowsAndRotationKeepsTheChosenGame() {
+        let tablet = PlayScreen.Layout(size: CGSize(width: 834, height: 1194), display: .tablet)
+        let landscape = PlayScreen.Layout(size: CGSize(width: 1194, height: 834), display: .tablet)
+        #expect(tablet.portrait && tablet.columns == 2 && tablet.width > 340)
+        #expect(!landscape.portrait && landscape.columns == 3)
+        #expect(PlayScreen.Layout(size: CGSize(width: 3440, height: 1440), display: .television).columns == 4)
+        let board = PlayBoard()
+        board.update((1...40).map { title("\($0)", "Game \($0)") } + [title("other", "Notes", game: false)])
+        board.focus("other")
+        #expect(!board.games)
+        board.focus("31")
+        board.columns = tablet.columns
+        board.move(.down)
+        #expect(board.current?.id == "33")
+        board.columns = landscape.columns
+        #expect(board.current?.id == "33")
+        board.move(.down)
+        #expect(board.current?.id == "36")
+    }
+
+    @Test func tapSelectsBeforePlayingOnTabletAndOpensImmediatelyOnMac() {
+        let board = PlayBoard()
+        let first = title("a", "A"), second = title("b", "B")
+        board.update([first, second])
+        board.controller = true
+        var launched: [String] = []
+        board.activate = { launched.append($0.id) }
+        board.tap(second, tablet: true)
+        #expect(!board.controller && board.current?.id == "b" && launched.isEmpty)
+        board.tap(second, tablet: true)
+        board.tap(first, tablet: false)
+        #expect(launched == ["b", "a"])
+    }
+
     @Test func fortyTitlesEndWithOneBoxAndNoWrap() {
         let board = PlayBoard()
         board.update((1...40).map { title("\($0)", "Game \($0)") })

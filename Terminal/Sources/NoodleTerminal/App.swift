@@ -1,6 +1,7 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+import BuildInformation
 import Foundation
 import HubClient
 import HubLink
@@ -23,6 +24,8 @@ struct NoodleTerminalApp {
         USAGE: noodle
 
         OPTIONS:
+          --no-update-check       Skip the update notice and check.
+          --version               Show the version and build.
           -h, --help              Show help information.
 
         Type / in the app to see what it can do.
@@ -30,6 +33,15 @@ struct NoodleTerminalApp {
         """
 
     @MainActor static func main() async {
+        if CommandLine.arguments.dropFirst().first == "--no-update-check" {
+            let remaining = Array(CommandLine.arguments.dropFirst(2))
+            if remaining.isEmpty { return await chat(checkForUpdates: false) }
+            if NoodleBuild.requestsVersion(remaining) {
+                print(NoodleBuild.terminal)
+                return
+            }
+        }
+        NoodleBuild.terminal.reportVersionIfRequested()
         let arguments = Array(CommandLine.arguments.dropFirst())
         if arguments.contains(where: { $0 == "-h" || $0 == "--help" }) {
             print(usage, terminator: "")
@@ -39,11 +51,24 @@ struct NoodleTerminalApp {
             FileHandle.standardError.write(Data("Error: Unknown option '\(unknown)'\nUsage: noodle\n  See 'noodle --help' for more information.\n".utf8))
             exit(64)
         }
+        await chat(checkForUpdates: true)
+    }
+
+    @MainActor private static func chat(checkForUpdates: Bool) async {
         guard Console.isTerminal else {
             FileHandle.standardError.write(Data("noodle needs a terminal to run in.\n".utf8))
             exit(1)
         }
-        await App().run()
+        let app = App()
+        #if !NOODLE_NO_UPDATE_CHECK
+        if checkForUpdates, Console.errorIsTerminal, ProcessInfo.processInfo.environment["NOODLE_NO_UPDATE_CHECK"] != "1" {
+            let folder = App.directory.deletingLastPathComponent().appendingPathComponent("Updates", isDirectory: true)
+            Task(priority: .utility) {
+                app.updateNotice = await UpdateNotice.check(current: NoodleBuild.terminal.version, directory: folder)
+            }
+        }
+        #endif
+        await app.run()
     }
 }
 
@@ -116,13 +141,29 @@ struct Command {
 /// the lines that change are drawn again.
 @MainActor final class App {
     let console = Console()
+    var updateNotice: String?
     let hubs = HubList(directory: App.directory, deviceName: HubList.terminalDeviceName)
-    var current: HubList.Row.Key?
-    var input: [Character] = []
+    var current: HubList.Row.Key? {
+        didSet {
+            // When a conversation disappears or the space changes, never carry files to a different recipient.
+            if oldValue != current { emoji.reset() }
+            if oldValue != current, hasAttachments {
+                input.removeAttachments(cursor: &cursor)
+                suggestion = 0
+                tell("Conversation changed. Removed attachments.")
+            }
+        }
+    }
+    var input: [DraftItem] = []
+    private var textInput: String { String(input.compactMap(\.character)) }
+    private var hasAttachments: Bool { input.contains { $0.file != nil } }
+    private let pictures = FileManager.default.temporaryDirectory.appendingPathComponent("noodle-\(UUID())", isDirectory: true)
     var cursor = 0
     /// How many lines the transcript is scrolled up from its end.
     var scroll = 0
     var suggestion = 0
+    private var emoji = EmojiComposer()
+    private var emojiRows: [Int: Int] = [:]
     var picker: Picker? { didSet { scheduleRedraw() } }
     var prompt: Prompt? { didSet { scheduleRedraw() } }
     var notice: String? { didSet { scheduleRedraw() } }
@@ -135,6 +176,7 @@ struct Command {
     }
     /// The messages the last search found, once the Hubs answer.
     var found: [HubList.MessageMatch]?
+    var approvals = ApprovalPanel()
     /// Each Hub's users, kept while the app runs so a user's choices and the list agree.
     var users: [ObjectIdentifier: HubUsers] = [:]
     lazy var commands: [Command] = makeCommands()
@@ -152,7 +194,7 @@ struct Command {
 
     /// Where the Hubs are kept. A development build can be pointed at another folder, so trying it never touches the
     /// person's own pairing.
-    private static var directory: URL {
+    static var directory: URL {
         #if NOODLE_DEV_HOOKS
         if let folder = ProcessInfo.processInfo.environment["NOODLE_TERMINAL_HUBS"] { return URL(fileURLWithPath: folder, isDirectory: true) }
         #endif
@@ -187,7 +229,9 @@ struct Command {
     }
 
     func quit() -> Never {
+        try? FileManager.default.removeItem(at: pictures)
         console.stop()
+        if let updateNotice { try? FileHandle.standardError.write(contentsOf: Data((updateNotice + "\n").utf8)) }
         exit(0)
     }
 
@@ -343,7 +387,11 @@ struct Command {
         redrawScheduled = false
         // The conversation on screen stays put as others move up the list; one that left it gives way to the first.
         let listed = rows
-        if current == nil || !listed.contains(where: { $0.id == current }), let first = listed.first {
+        if listed.isEmpty, current != nil {
+            current = nil
+            scroll = 0
+            selected = nil
+        } else if let first = listed.first, current == nil || !listed.contains(where: { $0.id == current }) {
             current = first.id
             first.chats.shownConversation = first.thread.conversationID
             scroll = 0
@@ -359,10 +407,10 @@ struct Command {
             output += "\u{1B}[\(index + 1);1H\u{1B}[0m\u{1B}[K" + line + Style.reset
         }
         onScreen = lines
-        output += "\u{1B}[\(cursorAt.row);\(cursorAt.column)H\u{1B}[?25h"
+        if !approvals.reviewing { output += "\u{1B}[\(cursorAt.row);\(cursorAt.column)H\u{1B}[?25h" }
         console.write(output)
         redrawScheduled = false
-        if let row, row.chats.isUnread(row.thread) { row.chats.markRead(row.thread) }
+        if !approvals.reviewing, let row, row.chats.isUnread(row.thread) { row.chats.markRead(row.thread) }
     }
 
     func scheduleRedraw() {
@@ -380,12 +428,32 @@ struct Command {
     /// a list, or else the status line. A list pushes the transcript up instead of covering it.
     private func frame() -> [String] {
         let height = console.rows
+        let calls = pendingApprovals
+        for _ in approvals.refresh(calls) { announceApproval() }
+        if approvals.reviewing {
+            return approvals.lines(calls, width: width, height: height)
+        }
         let listed = rows
         let row = current.flatMap { key in listed.first { $0.id == key } }
         let field = fieldLines(row)
-        var below = listLines(listed)
-        below = Array(below.prefix(max(1, height - field.count - 3)))
-        let available = max(0, height - (2 + field.count + max(1, below.count)))
+        // Keep the approvals heading and first row even with a long picker or command list.
+        let reserved = calls.isEmpty ? 0 : 2
+        let limit = max(1, height - field.count - 3 - reserved)
+        emojiRows.removeAll()
+        let below: [String]
+        if emoji.isOpen, picker == nil, prompt == nil {
+            let matches = listWindow(count: emoji.count, selection: emoji.selection, height: min(limit, 5))
+            below = matches.enumerated().map { offset, index in
+                emojiRows[height - matches.count + 1 + offset] = index
+                let label = fitted(emoji.label(at: index), to: width - 3)
+                return index == emoji.selection ? (" ❯ " + label).styled(.accent) : "   " + label
+            }
+        } else {
+            below = Array(listLines(listed).prefix(limit))
+        }
+        let room = max(0, height - (2 + field.count + max(1, below.count)))
+        let header = approvals.lines(calls, width: width, height: room > 2 ? room - 1 : room)
+        let available = room - header.count
         let (all, spans) = transcript(row)
         // Scrolled back, the view stays on what it showed as messages arrive under it.
         if scroll > 0, lastTranscript.key == row?.id { scroll += all.count - lastTranscript.count }
@@ -399,8 +467,8 @@ struct Command {
         let shown = all[max(0, end - available)..<end]
         let padding = Array(repeating: "", count: available - shown.count)
         let rule = String(repeating: "─", count: width).styled(.dim)
-        cursorAt = cursorPosition(row, fieldTop: available + 2)
-        return padding + shown + [rule] + field + [rule] + (below.isEmpty ? [statusLine(listed, row)] : below)
+        cursorAt = cursorPosition(row, fieldTop: room + 2)
+        return header + padding + shown + [rule] + field + [rule] + (below.isEmpty ? [statusLine(listed, row)] : below)
     }
 
     /// The scroll that shows the lines `span` of a transcript `count` lines long, `available` at a time: as little
@@ -552,12 +620,21 @@ struct Command {
         let lines = TerminalScreen.fieldLines(shown, width: fieldWidth)
         let visible = visibleLines(lines)
         return visible.map { range in
-            (range.lowerBound == 0 ? Self.promptMark : "   ") + printable(String(shown[range]))
+            (range.lowerBound == 0 ? Self.promptMark : "   ") + printable(shown[range].joined())
         }
     }
 
     /// What the field shows of what is typed: a secret only as dots.
-    private var shownInput: [Character] { prompt?.isSecret == true ? input.map { _ in "•" } : input }
+    private var shownInput: [String] {
+        let available = max(1, width - promptWidth - 1)
+        if prompt?.isSecret == true { return Array(repeating: "•", count: input.count) }
+        return input.map { item in
+            switch item {
+            case .letter(let character): String(character)
+            case .attachment(_, let label): "[" + fitted(label, to: available - 2) + "]"
+            }
+        }
+    }
 
     private func visibleLines(_ lines: [Range<Int>]) -> ArraySlice<Range<Int>> {
         let at = fieldLine(of: cursor, in: lines)
@@ -574,7 +651,7 @@ struct Command {
         let visible = visibleLines(lines)
         let at = fieldLine(of: cursor, in: lines)
         let line = lines[at]
-        let column = columns(of: printable(String(shown[line.lowerBound..<cursor]))) + promptWidth + 1
+        let column = columns(of: printable(shown[line.lowerBound..<cursor].joined())) + promptWidth + 1
         return (fieldTop + (at - visible.startIndex), min(column, width))
     }
 
@@ -621,8 +698,8 @@ struct Command {
     /// What the message field offers while a command is typed: commands and bots and groups by name, or what may
     /// follow a command's name.
     func suggestions(_ listed: [HubList.Row]) -> [Suggestion] {
-        guard picker == nil, prompt == nil, input.first == "/", !input.contains("\n") else { return [] }
-        let body = String(input.dropFirst())
+        guard picker == nil, prompt == nil, input.first?.character == "/", !hasAttachments, !input.contains(where: { $0.character == "\n" }) else { return [] }
+        let body = String(textInput.dropFirst())
         if let space = body.firstIndex(of: " ") {
             let name = body[..<space].lowercased(), rest = String(body[body.index(after: space)...])
             guard let command = commands.first(where: { $0.name == name }), command.isAvailable(), let options = command.options else { return [] }
@@ -650,32 +727,71 @@ struct Command {
     // MARK: Keys
 
     func handle(_ key: Key) {
+        if case .click(let column, let line) = key {
+            if !approvals.reviewing, picker == nil, prompt == nil, column <= width,
+               let index = emojiRows[line] {
+                emoji.choose(index, in: &input, cursor: &cursor)
+            }
+            return
+        }
+        if approvals.reviewing { return handleApproval(key) }
         if picker != nil { return handlePicker(key) }
         if notice != nil, key != .escape {
             clearing?.cancel()
             notice = nil
+        }
+        if emoji.isOpen {
+            switch key {
+            case .up: emoji.move(-1); return
+            case .down: emoji.move(1); return
+            case .enter, .tab: emoji.choose(in: &input, cursor: &cursor); return
+            case .escape: emoji.reset(); return
+            default: break
+            }
+        }
+        switch key {
+        case .control("z"): emoji.undoChoice(in: &input, cursor: &cursor); return
+        case .wheelUp, .wheelDown, .pageUp, .pageDown, .control("l"): break
+        default: emoji.reset(); emojiRows.removeAll()
         }
         let options = suggestions(rows)
         if !options.isEmpty { suggestion = min(suggestion, options.count - 1) }
         switch key {
         case .text(let text):
             // A message being written leaves the chosen one; a command keeps it, to act on it.
-            if selected != nil, !(String(input) + text).hasPrefix("/") { selected = nil }
-            insert(text)
+            if selected != nil, !(textInput + text).hasPrefix("/") { selected = nil }
+            if prompt == nil, row != nil, input.first?.character != "/" {
+                emoji.type(text, in: &input, cursor: &cursor)
+                suggestion = 0
+            } else {
+                insert(text)
+            }
         case .paste(let text):
-            if selected != nil, !(String(input) + text).hasPrefix("/") { selected = nil }
+            if prompt == nil, input.first?.character != "/", row != nil {
+                do {
+                    if let files = try DraftItem.dropped(text) {
+                        attach(files)
+                        return
+                    }
+                } catch { tell(error.localizedDescription) }
+            }
+            if selected != nil, !(textInput + text).hasPrefix("/") { selected = nil }
             insert(text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n"))
+        case .control("v"):
+            if prompt == nil, input.first?.character != "/", row != nil { pasteImage() }
         case .enter:
             if let open = prompt {
-                let text = String(input)
+                let text = textInput
                 prompt = nil
                 setInput("")
                 open.finish(text)
             } else if options.indices.contains(suggestion) {
                 let option = options[suggestion]
                 if option.runs { submit(option.completion) } else { setInput(option.completion) }
+            } else if hasAttachments {
+                send(textInput, files: input.compactMap(\.file))
             } else {
-                submit(String(input))
+                submit(textInput)
             }
         case .tab:
             if options.indices.contains(suggestion) { setInput(options[suggestion].completion) }
@@ -693,21 +809,30 @@ struct Command {
             }
             cursor = input.count
         case .backspace:
-            if cursor > 0 { input.remove(at: cursor - 1); cursor -= 1; suggestion = 0 }
+            if cursor > 0 {
+                input.remove(at: cursor - 1)
+                cursor -= 1
+                suggestion = 0
+                if prompt == nil, row != nil { emoji.refresh(&input, cursor: &cursor) }
+            }
         case .delete:
-            if cursor < input.count { input.remove(at: cursor) }
+            if cursor < input.count {
+                input.remove(at: cursor)
+                if prompt == nil, row != nil { emoji.refresh(&input, cursor: &cursor) }
+            }
         case .control("d"):
             // Control-D deletes forward, as in a shell, and quits from an empty field.
             if !input.isEmpty { if cursor < input.count { input.remove(at: cursor) } } else if prompt == nil { quit() }
         case .control("u"): input.removeSubrange(0..<cursor); cursor = 0; suggestion = 0
         case .control("w"):
             var start = cursor
-            while start > 0, input[start - 1] == " " { start -= 1 }
-            while start > 0, input[start - 1] != " " { start -= 1 }
+            while start > 0, input[start - 1].character == " " { start -= 1 }
+            while start > 0, input[start - 1].character != " " { start -= 1 }
             input.removeSubrange(start..<cursor); cursor = start; suggestion = 0
         case .control("c"):
             if prompt != nil { closeAsking() } else if input.isEmpty { quit() } else { setInput("") }
         case .control("j"): insert("\n")
+        case .control("r"): if prompt == nil { reviewApprovals() }
         case .control("l"): repaint()
         case .control("o"): if prompt == nil { nextSpace() }
         case .escape:
@@ -715,7 +840,7 @@ struct Command {
             clearing?.cancel()
             notice = nil
             selected = nil
-            if !options.isEmpty { setInput("") }
+            setInput("")
         case .pageUp: scroll += max(1, console.rows - 8)
         case .pageDown: scroll = max(0, scroll - max(1, console.rows - 8))
         case .wheelUp: scroll += 3
@@ -724,27 +849,42 @@ struct Command {
         }
     }
 
-    func insert(_ text: String) {
-        input.insert(contentsOf: text.replacingOccurrences(of: "\t", with: "    "), at: cursor)
-        cursor += text.replacingOccurrences(of: "\t", with: "    ").count
+    private func attach(_ files: [DraftItem]) {
+        selected = nil
+        input.insert(contentsOf: files, at: cursor)
+        cursor += files.count
+        suggestion = 0
+    }
+
+    func pasteImage() {
+        do {
+            guard let png = try Desktop.clipboardPNG() else { return tell("No picture available on the clipboard.") }
+            attach([try .chip(HubDraftFile(png: png, in: pictures))])
+        } catch { tell(error.localizedDescription) }
+    }
+
+    private func insert(_ text: String) {
+        emoji.insertLiteral(text, in: &input, cursor: &cursor)
         suggestion = 0
     }
 
     func setInput(_ text: String) {
-        input = Array(text)
+        emoji.reset()
+        input = text.map(DraftItem.letter)
         cursor = input.count
         suggestion = 0
     }
 
     /// Up and Down in a field of several lines go from line to line, keeping the column where they can.
     private func moveLine(_ step: Int) {
-        let lines = TerminalScreen.fieldLines(input, width: max(1, width - promptWidth - 1))
+        let shown = shownInput
+        let lines = TerminalScreen.fieldLines(shown, width: max(1, width - promptWidth - 1))
         let at = fieldLine(of: cursor, in: lines), next = at + step
         guard lines.indices.contains(next) else { return }
-        let column = columns(of: String(input[lines[at].lowerBound..<cursor]))
+        let column = columns(of: shown[lines[at].lowerBound..<cursor].joined())
         var position = lines[next].lowerBound, used = 0
-        while position < lines[next].upperBound, used + columns(of: input[position]) <= column {
-            used += columns(of: input[position]); position += 1
+        while position < lines[next].upperBound, used + columns(of: shown[position]) <= column {
+            used += columns(of: shown[position]); position += 1
         }
         cursor = position
     }

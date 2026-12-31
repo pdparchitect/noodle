@@ -19,8 +19,11 @@ class QUICPackagingTests(unittest.TestCase):
             tools.mkdir()
             binaries = root / 'bin'
             binaries.mkdir()
-            for product in ['Server', 'Terminal']:
-                (root / product).mkdir()
+            shutil.copyfile(ROOT / 'scripts/with-release-stamp.py', root / 'scripts/with-release-stamp.py')
+            build_info = root / 'Shared/Product/Sources/BuildInformation'
+            build_info.mkdir(parents=True)
+            for product in ['', 'Server', 'Terminal', 'Computer', 'Browser']:
+                (root / product).mkdir(exist_ok=True)
                 (root / product / 'VERSION').write_text('1.2.3\n')
             for name in ['noodled.yaml', 'noodled.service', 'README.md']:
                 (root / 'Server' / name).write_text('fixture\n')
@@ -33,6 +36,13 @@ class QUICPackagingTests(unittest.TestCase):
                 path.write_text(f'#!/bin/sh\necho "USAGE: {name}"\n')
                 path.chmod(0o755)
             scripts = {
+                'git': '''#!/bin/sh
+case "$*" in
+    *"rev-parse --verify HEAD") echo 0123456789abcdef0123456789abcdef01234567 ;;
+    *"status --porcelain") exit 0 ;;
+    *) exit 1 ;;
+esac
+''',
                 'swift': '#!/bin/sh\ntest -f "$FAKE_ARCHIVE" || exit 1\nfor arg; do if [ "$arg" = --show-bin-path ]; then echo "$FAKE_BIN"; fi; done\n',
                 'strip': '#!/bin/sh\nexit 0\n',
                 # The checks job also runs on macOS. Only ownership options and the
@@ -79,6 +89,7 @@ echo Apache-2.0 > "$destination/openssl-LICENSE.txt"
                     run = subprocess.run(['bash', str(root / 'scripts' / script)], env=environment,
                                          text=True, capture_output=True)
                     self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                    self.assertFalse((build_info / 'ReleaseStamp.swift').exists())
                     archive, = (root / 'dist' / f'{product}-1.2.3').glob('*.tar.gz')
                     with tarfile.open(archive) as packed:
                         for name in ['msquic-LICENSE.txt', 'openssl-LICENSE.txt']:

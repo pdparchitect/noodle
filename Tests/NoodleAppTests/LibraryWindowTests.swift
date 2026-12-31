@@ -53,6 +53,46 @@ import XCTest
         XCTAssertNil(LibraryWindow.step(from: at(.browsers, computer), .up, in: shelves), "A card that has gone")
     }
 
+    func testSubtitleCountsVisibleItemsOnceAcrossShelvesPagesAndSearch() {
+        let game = LibraryListing(id: UUID(), kind: .noodlet, title: "Chess", category: "games",
+                                  isPrivate: true, openedAt: Date())
+        let other = LibraryListing(id: game.id, kind: .noodlet, title: "Go", hub: "work")
+        let shelves = LibrarySection.shelves([game, other], categories: ["games"])
+        XCTAssertEqual(LibraryWindow.subtitle(shelves.map { (.section($0.section), $0.items) }), "2 items")
+        XCTAssertEqual(LibraryWindow.subtitle([(.section(.privates), [game])]), "1 item")
+        XCTAssertEqual(LibraryWindow.subtitle([(.results("Noodlets"), [other])]), "1 item")
+        XCTAssertEqual(LibraryWindow.subtitle([]), "0 items")
+    }
+
+    func testSpacePickerAndCountFollowTheVisibleLibrary() async throws {
+        let saved = UserDefaults.standard.string(forKey: NoodleStore.spaceKey)
+        defer { UserDefaults.standard.set(saved, forKey: NoodleStore.spaceKey) }
+        let f = try fixture()
+        var chess = noodlet("Chess")
+        chess.bot = f.a.id.uuidString
+        f.store.applets.noodlets = [chess, noodlet("Go")]
+        let host = host(LibraryWindow().environment(f.store))
+        let window = try XCTUnwrap(host.window)
+        func hasSpacePicker() -> Bool {
+            window.toolbar?.items.contains { $0.label == "Space" } == true
+        }
+        try await wait { window.subtitle == "2 items" && window.toolbar != nil }
+        XCTAssertFalse(hasSpacePicker())
+        let space = try XCTUnwrap(f.store.addSpace(named: "Games"))
+        f.store.setMember(true, of: space.id, conversationID: f.directA.id)
+        try await wait { window.subtitle == "1 item" && hasSpacePicker() }
+        press(try await control("1 noodlet", in: host))
+        try await wait { !self.hasControl("1 noodlet", in: host) && self.hasControl("Chess", in: host) }
+        XCTAssertEqual(window.title, "Library")
+        XCTAssertEqual(window.subtitle, "1 item")
+        XCTAssertTrue(hasSpacePicker())
+        let search = try XCTUnwrap(window.toolbar?.items.compactMap { $0 as? NSSearchToolbarItem }.first)
+        edit(search.searchField, text: "Go")
+        try await wait { window.subtitle == "0 items" }
+        XCTAssertEqual(window.title, "Library")
+        XCTAssertTrue(hasSpacePicker())
+    }
+
     func testGridArrowsFollowTheWidthAndEachKindStartsANewRow() {
         let games = (0..<5).map { LibraryListing(id: UUID(), kind: .noodlet, title: "Game \($0)") }
         let browser = LibraryListing(id: UUID(), kind: .browser, title: "Work")

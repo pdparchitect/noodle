@@ -6,6 +6,8 @@ import HubClient
 import HubLink
 import NoodleBrand
 import Observation
+import NoodleCore
+import WinAppSDK
 import WindowsFoundation
 import WinUI
 
@@ -79,6 +81,7 @@ import WinUI
     private let dialog: ContentDialog
     private let name: TextBox, about: TextBox, backstory: TextBox
     private let harness: ComboBox, model: ComboBox, effort: ComboBox
+    private var usingIcon = false
     private let avatar: Button, icons: StackPanel, problem: TextBlock
     /// The icon picker's symbol and colour buttons, as last built.
     private var symbolButtons: [Button] = [], colourButtons: [Button] = []
@@ -172,6 +175,22 @@ import WinUI
         let flyout = Flyout()
         flyout.content = icons
         avatar.flyout = flyout
+        let menu = MenuFlyout()
+        for action in IconAction.allCases {
+            if action == .paste { menu.items.append(MenuFlyoutSeparator()) }
+            let item = MenuFlyoutItem()
+            item.text = action.rawValue
+            item.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.performIconAction(action) } }
+            menu.items.append(item)
+        }
+        avatar.contextFlyout = menu
+        avatar.previewKeyDown.addHandler { [weak self] _, args in MainActor.assumeIsolated {
+            guard let args else { return }
+            let key = Shortcuts.pressed(args.key.rawValue)
+            guard key.control, !key.shift, !key.alt, key.code == 0x56 || key.code == 0x43 else { return }
+            args.handled = true
+            self?.performIconAction(key.code == 0x56 ? .paste : .copy)
+        } }
         if bot == nil {
             let another = Xaml.load("""
             <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Width="32" Height="32" Padding="0"
@@ -402,7 +421,7 @@ import WinUI
 
     private func textChanged() {
         dialog.isPrimaryButtonEnabled = !name.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !draft.provider.isEmpty
-            && !background.isPreparing && budget?.isValid != false
+            && !usingIcon && !background.isPreparing && budget?.isValid != false
     }
 
     // MARK: Harness, model and effort
@@ -593,6 +612,10 @@ import WinUI
         }
         pictures.children.append(faces)
         icons.children.append(pictures)
+        let paste = Button()
+        paste.content = "Paste"
+        paste.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.performIconAction(.paste) } }
+        icons.children.append(paste)
         if draft.hasPicture {
             let remove = Button()
             remove.content = "Remove Picture"
@@ -650,7 +673,59 @@ import WinUI
     private static let facesID = UUID(uuidString: "00000000-0000-0000-0000-0000000FACE5")!
 
     /// The largest picture taken, as the Hub keeps pictures small.
-    static let pictureLimit = 1_000_000
+    nonisolated static let pictureLimit = 1_000_000
+
+    private enum IconAction: String, CaseIterable {
+        case copy = "Copy Icon", save = "Save Icon As…", paste = "Paste"
+    }
+
+    private func performIconAction(_ action: IconAction) {
+        guard !usingIcon, let id = root.xamlRoot?.contentIslandEnvironment?.appWindowId else { return }
+        try? avatar.flyout?.hide()
+        let icon = draft, filename = IconExport.filename(name.text)
+        usingIcon = true
+        avatar.isEnabled = false
+        textChanged()
+        Task { @MainActor in
+            defer {
+                usingIcon = false
+                avatar.isEnabled = true
+                textChanged()
+            }
+            do {
+                switch action {
+                case .paste:
+                    guard let data = Clipboard.iconPicture() else { throw CocoaError(.fileReadUnknown) }
+                    let picture = try await IconExport.pasted(data)
+                    draft.avatarImageData = picture
+                    draft.avatarImageDigest = nil
+                    showIcon()
+                case .copy, .save:
+                    let export = try await IconExport.make(icon)
+                    let png = try await export.png()
+                    if action == .copy {
+                        try Clipboard.copyIcon(png: png, dib: export.dib, owner: id.value)
+                    } else {
+                        let picker = FileSavePicker(id)
+                        picker.suggestedFileName = (filename as NSString).deletingPathExtension
+                        picker.defaultFileExtension = ".png"
+                        guard let target = try await picker.pickSaveFileAsync().get(), !target.path.isEmpty else { return }
+                        let url = URL(fileURLWithPath: target.path)
+                        guard url.pathExtension.lowercased() == "png" else { throw CocoaError(.fileWriteInvalidFileName) }
+                        try AtomicFile.write(png, to: url)
+                    }
+                }
+                problem.visibility = .collapsed
+            } catch {
+                switch action {
+                case .copy: problem.text = "Couldn’t copy the icon."
+                case .save: problem.text = "Couldn’t save the icon. Choose a PNG filename and a writable folder."
+                case .paste: problem.text = "Copy a picture or image file up to 50 MB, then paste again."
+                }
+                problem.visibility = .visible
+            }
+        }
+    }
 
     private func choosePicture() {
         try? avatar.flyout?.hide()

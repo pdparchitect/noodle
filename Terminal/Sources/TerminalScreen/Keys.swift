@@ -9,6 +9,7 @@ public enum Key: Equatable, Sendable {
     case up, down, left, right, home, end, pageUp, pageDown
     case control(Character)
     case wheelUp, wheelDown
+    case click(column: Int, row: Int)
 }
 
 /// Turns bytes into keys. A sequence or character cut off at the end of one read is kept for the next; an Escape
@@ -155,10 +156,16 @@ public struct KeyDecoder: Sendable {
         let final = Character(UnicodeScalar(rest[end]))
         let length = end - index + 1
         if parameters.hasPrefix("<"), final == "M" || final == "m" {
-            // An SGR mouse report: only the wheel matters. Shift, Option and Control add 4, 8 and 16.
-            let button = Int(parameters.dropFirst().split(separator: ";").first ?? "") ?? -1
+            // Only an unmodified primary press selects a row. Ignore releases and drags.
+            let fields = parameters.dropFirst().split(separator: ";", omittingEmptySubsequences: false)
+            guard fields.count == 3, let button = Int(fields[0]), final == "M" else { return .key(nil, length) }
+            if button == 0, let x = Int(fields[1]), let y = Int(fields[2]), x > 0, y > 0 {
+                return .key(.click(column: x, row: y), length)
+            }
             return .key(Self.wheel(button), length)
         }
+        // Terminals forwarding modified keys as CSI-u report Super-V (Command-V on a Mac) or Control-V.
+        if final == "u", parameters == "118;9" || parameters == "118;5" { return .key(.control("v"), length) }
         if parameters.isEmpty, final == "M" {
             // An older mouse report: three bytes follow, the first the button plus 32.
             guard rest.endIndex - end > 3 else { return .incomplete }

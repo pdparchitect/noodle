@@ -435,10 +435,7 @@ final class VoiceAudioSink: @unchecked Sendable {
 
     func snapshot() -> Snapshot {
         lock.lock(); defer { lock.unlock() }
-        let width = max(1, Int(ceil(Double(peaks.count) / 100)))
-        let waveform = stride(from: 0, to: peaks.count, by: width).map {
-            peaks[$0..<min($0 + width, peaks.count)].max() ?? 0
-        }
+        let waveform = VoiceMessage.waveform(from: peaks)
         return Snapshot(duration: Double(frames) / target.sampleRate, waveform: waveform, error: failure,
                         silentDuration: Double(frames - lastSignalFrame) / target.sampleRate,
                         liveWaveform: livePeaks)

@@ -69,21 +69,25 @@ import Glibc
     public func install(_ computer: Computer, in folder: URL,
                         progress: @escaping @MainActor (String) -> Void) async throws -> WindowsAgent {
         guard let runtime, let guest else { throw ComputerError(unavailable() ?? "macOS cannot run here.") }
-        let base = MacOSBase.current(in: data)
-        try await ensure(base, runtime: runtime, guest: guest, progress: progress)
-        progress("Setting up macOS")
-        try FileManager.default.createDirectory(at: folder.appendingPathComponent("run"), withIntermediateDirectories: true)
-        // The computer's own files skip a copy-on-write file system's copying.
-        _ = try? await QEMUWindows.run("chattr", ["+C", folder.path])
-        try base.folder.lastPathComponent.write(to: folder.appendingPathComponent("base"), atomically: true, encoding: .utf8)
-        let machine = try machine(for: computer, in: folder)
-        try await QEMUWindows.run("qemu-img", machine.thinDisk)
-        try? FileManager.default.removeItem(at: machine.aux)
-        try FileManager.default.copyItem(at: base.aux, to: machine.aux)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: machine.aux.path)
-        // The account's password is the base's, kept for whoever signs in themselves; bots use the agent.
-        if let password = FileManager.default.contents(atPath: base.password.path) {
-            FileManager.default.createFile(atPath: folder.appendingPathComponent("password").path, contents: password, attributes: [.posixPermissions: 0o600])
+        let machine = try await QEMUBases(data: data, system: .macOS).install { destination in
+            try await make(MacOSBase(folder: destination), runtime: runtime, guest: guest, progress: progress)
+        } attach: { source in
+            let base = MacOSBase(folder: source)
+            progress("Setting up macOS")
+            try FileManager.default.createDirectory(at: folder.appendingPathComponent("run"), withIntermediateDirectories: true)
+            // The computer's own files skip a copy-on-write file system's copying.
+            _ = try? await QEMUWindows.run("chattr", ["+C", folder.path])
+            try base.folder.lastPathComponent.write(to: folder.appendingPathComponent("base"), atomically: true, encoding: .utf8)
+            let machine = try machine(for: computer, in: folder)
+            try await QEMUWindows.run("qemu-img", machine.thinDisk)
+            try? FileManager.default.removeItem(at: machine.aux)
+            try FileManager.default.copyItem(at: base.aux, to: machine.aux)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: machine.aux.path)
+            // The account's password is the base's, kept for whoever signs in themselves; bots use the agent.
+            if let password = FileManager.default.contents(atPath: base.password.path) {
+                _ = FileManager.default.createFile(atPath: folder.appendingPathComponent("password").path, contents: password, attributes: [.posixPermissions: 0o600])
+            }
+            return machine
         }
         try await launch(machine, runtime: runtime)
         return try await reach(machine.agentSocket, in: folder, within: Self.agentWait)
@@ -92,8 +96,10 @@ import Glibc
     public func awaitInstallation(in folder: URL) async throws -> WindowsAgent {
         // A base this ncomputerd is not making, left by one that stopped while it made it, has nobody going through its
         // setup: it is turned off rather than left holding its memory and one of the Macs the licence allows.
-        if making == nil, let pid = Self.running(reimsFolder.appendingPathComponent("data/reims-ctl/vms/base/qemu.pid")) {
-            kill(pid, SIGKILL)
+        await QEMUBases(data: data, system: .macOS).whenIdle {
+            if let pid = Self.running(reimsFolder.appendingPathComponent("data/reims-ctl/vms/base/qemu.pid")) {
+                kill(pid, SIGKILL)
+            }
         }
         return try await reach(folder.appendingPathComponent("run/agent.sock"), in: folder, within: Self.agentWait)
     }
@@ -239,17 +245,6 @@ import Glibc
 
     // MARK: The base
 
-    /// Makes the base unless a current one is there; a second computer made meanwhile waits for the same one.
-    private var making: Task<Void, Error>?
-    private func ensure(_ base: MacOSBase, runtime: MacOSRuntime, guest: URL, progress: @escaping @MainActor (String) -> Void) async throws {
-        if base.isCurrent { return }
-        if let making { return try await making.value }
-        let task = Task { try await self.make(base, runtime: runtime, guest: guest, progress: progress) }
-        making = task
-        defer { making = nil }
-        try await task.value
-    }
-
     /// Where reims-ctl keeps its settings, downloads and machines while it makes the base: a folder of ncomputerd's,
     /// so nothing of the account's own reims-ctl is touched, with the runtime's QEMU and firmware as its install.
     private struct Reims {
@@ -387,8 +382,6 @@ import Glibc
               let identity = MacOSBase.Identity(record: (try? String(contentsOf: reims.machine.appendingPathComponent("vm.toml"), encoding: .utf8)) ?? "") else {
             throw ComputerError("reims-ctl did not say how to start the macOS it made.")
         }
-        try? FileManager.default.removeItem(at: base.folder)
-        try FileManager.default.createDirectory(at: base.folder, withIntermediateDirectories: true)
         let trimmed = reims.machine.appendingPathComponent("aux.img.trimmed")
         try FileManager.default.moveItem(at: reims.machine.appendingPathComponent("disk.img"), to: base.disk)
         try FileManager.default.moveItem(at: FileManager.default.fileExists(atPath: trimmed.path) ? trimmed : reims.machine.appendingPathComponent("aux.img"), to: base.aux)

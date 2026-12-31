@@ -10,6 +10,9 @@ import ProjectDescription
 let version = (try? String(contentsOfFile: "VERSION", encoding: .utf8))?
     .trimmingCharacters(in: .whitespacesAndNewlines) ?? "0.0.0"
 
+// PR builds need the same sources and dependencies, without app assets or packaging scripts.
+let compileOnly = Environment.compileOnly.getBoolean(default: false)
+
 /// Every signed target uses the same identity, hardened, as the Agent Host requires.
 let signing: SettingsDictionary = [
     "CODE_SIGN_STYLE": "Automatic",
@@ -105,6 +108,7 @@ func helper(_ name: String, sources: SourceFilesList, dependencies: [TargetDepen
 let project = Project(
     name: "Pion",
     packages: [
+        .local(path: "../../Shared/Product"),
         .local(path: "."),
         .local(path: "../.."),
         .local(path: "../../Shared/SettingsUI"),
@@ -275,8 +279,9 @@ let project = Project(
                 "../../Browser/Sources/NoodleBrowser/BrowserIconView.swift",
                 "../../Browser/Sources/NoodleBrowser/BrowserBackgroundSheet.swift",
             ],
-            resources: [
+            resources: compileOnly ? [] : [
                 "Support/Assets.xcassets",
+                "../../Shared/Product/NOTICE",
                 // Harness marks the shared settings draw, from Noodle's catalog.
                 "../../Support/Assets.xcassets",
                 .folderReference(path: "../../Support/ToolIcons"),
@@ -288,7 +293,7 @@ let project = Project(
             entitlements: .file(path: "Support/Pion.entitlements"),
             // TODO: Bring back once Pion has a proper release process, in place of the line above:
             // entitlements: .variable("$(PION_ENTITLEMENTS)"),
-            scripts: [embedHelpers, trimSparkle, computerRuntime, libraryGuides],
+            scripts: compileOnly ? [] : [embedHelpers, trimSparkle, computerRuntime, libraryGuides],
             dependencies: [
                 .package(product: "PionCore"),
                 .package(product: "AppletBridge"),
@@ -424,7 +429,7 @@ let project = Project(
             ]) { $1 })
         ),
         helper("messenger", sources: ["../../Sources/NoodleMessenger/**"],
-               dependencies: [.package(product: "NoodleCore"), .package(product: "NoodleToolScripting")],
+               dependencies: [.package(product: "BuildInformation"), .package(product: "NoodleCore"), .package(product: "NoodleToolScripting")],
                // The workspace copy parses --attach before contacting Pion.
                infoPlist: .dictionary(["EmbeddedAppletScheme": "$(PION_URL_SCHEME)-applet",
                                        "NoodleProductIdentifier": "$(PION_PRODUCT_BUNDLE_ID)"]),

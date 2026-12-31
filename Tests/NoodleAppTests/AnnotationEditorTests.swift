@@ -48,6 +48,40 @@ import NoodleCore
         XCTAssertTrue(handler(unrelated) === unrelated)
     }
 
+    func testCompletionGetsEscapeAndReturnBeforeTheComment() {
+        let recent = "Noodle.composer.recentEmoji"
+        let saved = UserDefaults.standard.object(forKey: recent)
+        UserDefaults.standard.set([String](), forKey: recent)
+        defer { UserDefaults.standard.set(saved, forKey: recent) }
+        let controller = AttachmentPreviewController()
+        let window = AnnotationCapturePanel(contentRect: NSRect(x: 60, y: 70, width: 340, height: 160),
+                                            styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let input = AnnotationCommentTextView(frame: window.contentView!.bounds)
+        window.contentView = input
+        controller.overlay = window
+        controller.pending = .init(source: source)
+        controller.commentInput = input
+        window.makeFirstResponder(input)
+        controller.commentCompletion.attach(to: input)
+        defer { controller.close() }
+
+        for text in [":", "s", "m"] {
+            XCTAssertFalse(controller.commentCompletion.handle(key(0, text, window: window)))
+            input.insertText(text, replacementRange: input.selectedRange())
+        }
+        XCTAssertNil(controller.handle(escape(window: window)))
+        XCTAssertNil(controller.handle(escape(window: window, repeating: true)))
+        XCTAssertNil(controller.handle(escape(window: window, .keyUp)))
+        XCTAssertNotNil(controller.pending)
+        XCTAssertEqual(input.string, ":sm")
+        XCTAssertFalse(controller.commentCompletion.handle(key(0, "i", window: window)))
+        input.insertText("i", replacementRange: input.selectedRange())
+        XCTAssertNil(controller.handle(key(36, "\r", window: window)))
+        XCTAssertNotNil(controller.pending)
+        XCTAssertEqual(input.string, "😄")
+    }
+
     /// The comment popover closes once per cancel and keeps its anchor until the close animation ends. A
     /// late close callback from an earlier popover cannot dismiss the one that replaced it.
     func testCommentPopoverClosesOnceAndStaleClosesAreIgnored() {

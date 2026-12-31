@@ -266,7 +266,11 @@ struct NoodletMenuView: View {
         hardware.onView = { [weak self, weak hardware] in
             guard let self, let hardware else { return }
             if self.selected == nil {
-                self.selected = menu().start
+                let choices = menu()
+                // Without View, HardwareGamepad calls here only for a one-second
+                // Menu hold. A tap still goes to the game.
+                if choices.fromPlay && !hardware.hasView { return close() }
+                self.selected = choices.start
                 hardware.menu = { [weak self] input in self?.respond(to: input, menu: menu(), hardware: hardware, close: close) }
             } else {
                 self.dismiss(hardware)
