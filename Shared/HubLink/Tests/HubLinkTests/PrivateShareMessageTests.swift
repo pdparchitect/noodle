@@ -1,6 +1,7 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+#if canImport(SwiftUI)
 import SwiftUI
 import XCTest
 @testable import HubLink
@@ -25,3 +26,4 @@ final class PrivateShareMessageTests: XCTestCase {
         }
     }
 }
+#endif
