@@ -43,6 +43,33 @@ import XCTest
         XCTAssertNotNil(team.thumbnailData)
     }
 
+    func testFailedUpdateRetriesTheLatestSnapshotAfterAPause() async throws {
+        let f = try StoreFixture()
+        addTeardownBlock { @MainActor in f.cleanUp() }
+        var now = ContinuousClock.now
+        var names: [String] = []
+        let publisher = SpotlightPublisher(index: .init(
+            add: { @MainActor in
+                self.steps.append("add")
+                names = $0.map(\.name)
+                if self.steps.count == 2 { throw CocoaError(.fileWriteUnknown) }
+            },
+            remove: { _ in XCTFail("A failed write requires a fresh index") },
+            removeAll: { @MainActor in self.steps.append("removeAll") }), now: { now })
+        await publish(f.store, with: publisher)
+        await publish(f.store, with: publisher)
+        XCTAssertEqual(steps, ["removeAll", "add"])
+        XCTAssertTrue(f.store.setArchived(true, agentID: f.a.id))
+        now += .seconds(29)
+        await publish(f.store, with: publisher)
+        XCTAssertEqual(steps.count, 2)
+        now += .seconds(1)
+        await publish(f.store, with: publisher)
+        await publish(f.store, with: publisher)
+        XCTAssertEqual(steps, ["removeAll", "add", "removeAll", "add"])
+        XCTAssertEqual(names, [f.b.displayName])
+    }
+
     func testOnlyWhatChangedIsIndexedAgainAndAnArchivedBotGoes() async throws {
         let f = try StoreFixture()
         addTeardownBlock { @MainActor in f.cleanUp() }
