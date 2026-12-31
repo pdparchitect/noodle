@@ -6,9 +6,11 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.121.0] - 2027-01-01
+
 ### Added
 
-- Activity shows the model the running harness reports and logs changes, including mid-turn switches.
+- Activity shows the model a bot is running on, as its harness reports it, and logs a line when it changes.
 - Point to a noodlet card in a conversation to play its silent preview. Move away to return to the picture.
 - Drag folders from Finder onto the Folders sheet to add several at once.
 - In Windows Hub chats, rest the pointer on a noodlet card to see a silent preview. Turning off Windows animations keeps the picture still.
@@ -16,29 +18,20 @@ All notable changes to Noodle are documented here, following
 
 ### Changed
 
-- If a noodlet finds no Bluetooth devices after ten seconds, the picker suggests what to check and keeps looking.
-- Private requests for files or secrets have a purple lock and outline until you answer or the request ends.
-- In Edit Bot, one Sharing row shows the total across Hubs. Choose a Hub to see its people.
-- On Windows, a private sharing request has a purple lock, title and border until you answer or the request ends.
-
-### Fixed
-
-- Activity now shows a Hub bot’s temporary login until the bot returns to its own.
-- Usage now counts Codex calls under the model serving each turn, including reroutes, and uses the model an ACP session reports even when it differs from the bot’s settings.
-- On Mac, model downloads double-check free space when macOS reports zero, so they can start when there is enough room.
-
-## [0.121.0] - 2026-12-31
-
-### Changed
-
 - Play hides shelf hints when a controller is connected or after four seconds. On Mac, move the pointer to the bottom to bring them back. VoiceOver keeps them visible.
 - When Play opens, the Noodle logo writes itself over the loading shelves. Press a key, click or use the controller to skip it. Reduce Motion skips it automatically.
 - On Mac, Play shows only games and other noodlets with controller support. Switch categories using the tabs, which appear only when there’s more than one category. Games without controller support still open from the Library.
 - Select or point to a game in the Library to see if it lacks controller support. If the bot that made the game can answer, right-click the card and choose Ask for Controller Support to prepare an editable message.
+- If a noodlet finds no Bluetooth devices after ten seconds, the picker suggests what to check and keeps looking.
+- On Mac and Windows, a bot’s request for a file, password or key stands out in purple until you answer or the request ends.
+- In Edit Bot, one Sharing row shows the total across Hubs. Choose a Hub to see its people.
 
 ### Fixed
 
 - On Windows, changes to spaces and pins now retry in order if Windows briefly denies access to the file. The window stays responsive while saving.
+- Activity now shows a Hub bot’s temporary login until the bot returns to its own.
+- Usage now counts tokens under the model a bot really ran on, also when Codex switches models during a turn or a harness runs another model than the one you chose.
+- On Mac, model downloads double-check free space when macOS reports zero, so they can start when there is enough room.
 
 ## [0.120.0] - 2026-12-31
 

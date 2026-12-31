@@ -2,20 +2,20 @@
 
 ## [Unreleased]
 
+## [0.82.0] - 2027-01-01
+
 ### Added
 
-- Activity shows the model the running harness reports and logs changes, including mid-turn switches.
+- Activity shows the model a bot is running on, as its harness reports it, and logs a line when it changes.
 - People who can see a noodlet card in a conversation can now play its preview video there.
-
-### Fixed
-
-- When a bot switches logins, its owner now sees the temporary login in Activity and a notice in their direct conversation.
-
-## [0.82.0] - 2026-12-31
 
 ### Changed
 
 - Devices can now tell which noodlets support a game controller, even when their category is Games.
+
+### Fixed
+
+- When a bot switches logins, its owner now sees the temporary login in Activity and a notice in their direct conversation.
 
 ## [0.81.0] - 2026-12-31
 

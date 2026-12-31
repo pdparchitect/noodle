@@ -2,24 +2,21 @@
 
 ## [Unreleased]
 
+## [0.26.0] - 2027-01-01
+
 ### Added
 
-- Activity shows the model the running harness reports and logs changes, including mid-turn switches.
-
-### Changed
-
-- Bots can use terminals and transfer files while you watch a computer. They still cannot stop it until you close the view.
-- On Noodle Server, uploads to macOS and Ubuntu computers now use larger chunks without the pauses needed by Windows.
-
-### Fixed
-
-- When a bot switches logins, its owner now sees the temporary login in Activity and a notice in their direct conversation.
-
-## [0.26.0] - 2026-12-31
+- Activity shows the model a bot is running on, as its harness reports it, and logs a line when it changes.
 
 ### Changed
 
 - Devices can now tell which noodlets support a game controller, even when their category is Games.
+- Bots can use terminals and transfer files while you watch a computer. They still cannot stop it until you close the view.
+- Uploads to macOS and Ubuntu computers are no longer held to about 4 MB a second.
+
+### Fixed
+
+- When a bot switches logins, its owner now sees the temporary login in Activity and a notice in their direct conversation.
 
 ## [0.25.0] - 2026-12-31
 
