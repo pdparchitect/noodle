@@ -6,6 +6,8 @@
 
 - Press Control-R to review a bot’s pending calls. Check the decoded values and original input, then scroll to the end to approve. You can decline at any time.
 - Drop files into a message or paste a screenshot with `/paste`. Review the attachments and press Return to send them with your text. Changing conversations removes the attachments and keeps your text.
+- Use noodle in scripts to list Hubs, bots, groups and pending approvals, read messages, check status and watch conversations.
+- Send text and files or kick a bot from a script. Kicks that need confirmation stay in the chat app.
 
 ## [0.7.0] - 2026-12-31
 

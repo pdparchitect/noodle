@@ -31,11 +31,18 @@ final class Console: @unchecked Sendable {
     private var savedOutput: DWORD = 0
     private var savedCodePage: UINT = 0
 
-    /// Whether both ends are a console, not a file or a pipe.
-    static var isTerminal: Bool {
+    static var inputIsTerminal: Bool {
         var mode: DWORD = 0
-        return GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &mode) && GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), &mode)
+        return GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &mode)
     }
+
+    static var outputIsTerminal: Bool {
+        var mode: DWORD = 0
+        return GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), &mode)
+    }
+
+    /// Whether both ends are a console, not a file or a pipe.
+    static var isTerminal: Bool { inputIsTerminal && outputIsTerminal }
 
     func start() {
         GetConsoleMode(inputHandle, &savedInput)
@@ -111,8 +118,9 @@ final class Console: @unchecked Sendable {
     #else
     private var saved = termios()
 
-    /// Whether both ends are a terminal, not a file or a pipe.
-    static var isTerminal: Bool { isatty(STDIN_FILENO) != 0 && isatty(STDOUT_FILENO) != 0 }
+    static var inputIsTerminal: Bool { isatty(STDIN_FILENO) != 0 }
+    static var outputIsTerminal: Bool { isatty(STDOUT_FILENO) != 0 }
+    static var isTerminal: Bool { inputIsTerminal && outputIsTerminal }
 
     func start() {
         tcgetattr(STDIN_FILENO, &saved)
