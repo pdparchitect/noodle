@@ -2,15 +2,12 @@
 
 ## [Unreleased]
 
-### Added
-
-- Run `messenger --version` to see the version and build that came with Rook.
-- Type `:` and a name in a message or comment to find an emoji. Press Return or Tab to choose it. The `@` list also narrows as you type.
-
 ## [0.20.0] - 2026-12-31
 
 ### Added
 
+- Run `messenger --version` to see the version and build that came with Rook.
+- Type `:` and a name in a message or comment to find an emoji. Press Return or Tab to choose it. The `@` list also narrows as you type.
 - Show Rook in the menu bar, in Settings > General. Its icon turns red while an open Mission is critical, and pulses while agents work on one. Its menu lists your recent open Missions with their severity, and your computers with their status: click one to open it.
 
 ### Changed

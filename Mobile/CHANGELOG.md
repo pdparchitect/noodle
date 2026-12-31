@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.73.0] - 2026-12-31
+
 ### Added
 
 - In Play, pause on a game to see a silent video preview when one is available.

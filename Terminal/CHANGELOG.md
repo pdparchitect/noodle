@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-31
+
 ### Added
 
 - Type `:sm` in a message to choose an emoji, or type `:smile:` to insert 😄. Control-Z undoes the change.

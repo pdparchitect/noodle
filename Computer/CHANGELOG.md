@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-31
+
 ### Added
 
 - Run `noodle-computer --version` to see the app version, build date and commit.

@@ -2,15 +2,12 @@
 
 ## [Unreleased]
 
-### Added
-
-- Run `messenger --version` to see the version and build that came with Pion.
-- Type `:` and a name in a message or comment to find an emoji. Press Return or Tab to choose it. The `@` list also narrows as you type.
-
 ## [0.31.0] - 2026-12-31
 
 ### Added
 
+- Run `messenger --version` to see the version and build that came with Pion.
+- Type `:` and a name in a message or comment to find an emoji. Press Return or Tab to choose it. The `@` list also narrows as you type.
 - Pion's menu in the menu bar lists your computers, each with its status: click one to open it.
 
 ### Changed

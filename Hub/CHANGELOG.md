@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.81.0] - 2026-12-31
+
 ### Added
 
 - Run `messenger --version` to see the version and build that came with the Hub.
