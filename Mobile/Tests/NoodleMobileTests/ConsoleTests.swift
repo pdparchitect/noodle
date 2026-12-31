@@ -36,11 +36,11 @@ import Testing
         #expect(!ConsolePreview.enabled(active: true, playing: false, reduceMotion: false, lowPower: true))
     }
 
-    @Test func lowDataOnCellularAndOfflineKeepDownloadsOff() {
-        #expect(!ConsolePreview.canDownload(online: true, cellular: true, constrained: true))
-        #expect(!ConsolePreview.canDownload(online: false, cellular: false, constrained: false))
-        #expect(ConsolePreview.canDownload(online: true, cellular: true, constrained: false))
-        #expect(ConsolePreview.canDownload(online: true, cellular: false, constrained: true))
+    @Test func downloadsRequireAnOnlineUnconstrainedPathOnAnyNetwork() {
+        #expect(!ConsolePreview.canDownload(online: false, constrained: false))
+        #expect(!ConsolePreview.canDownload(online: false, constrained: true))
+        #expect(!ConsolePreview.canDownload(online: true, constrained: true))
+        #expect(ConsolePreview.canDownload(online: true, constrained: false))
     }
 
     @Test func onlyTheGameWhereTheCarouselRestsLoadsAClip() async throws {
@@ -89,10 +89,11 @@ import Testing
         #expect(ConsolePreview(library: library, source: source, isGame: true, chosen: false) == nil)
         #expect(ConsolePreview(library: library, source: source, isGame: false, chosen: true) == nil)
         #expect(ConsolePreview(library: library, source: .own(.noodlet(UUID())), isGame: true, chosen: true) == nil)
-        let missing = try await library.clip(of: id, allowDownload: false)
+        let download = ConsolePreview.canDownload(online: true, constrained: true)
+        let missing = try await library.clip(of: id, allowDownload: download)
         #expect(missing == nil)
         let cached = try await NoodletPreview.file(id, revision: "one", kind: "mp4", in: cache) { @Sendable _ in (Data([1]), true) }
-        let found = try await library.clip(of: id, allowDownload: false)
+        let found = try await library.clip(of: id, allowDownload: download)
         #expect(found == cached && found != nil)
     }
 

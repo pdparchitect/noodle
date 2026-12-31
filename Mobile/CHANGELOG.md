@@ -10,7 +10,7 @@
 ### What to Test
 
 - Tap a game on iPad to select it and tap it again to play. Rotate or resize the window and check that the same game stays selected. On a connected screen, use the phone controls or a controller to switch tabs, launch a game, return and exit Play.
-- On iPhone, swipe quickly through Play, then rest on a game with a video. Only the centre card should fade into a silent preview. Start the game or switch apps to stop it. Check that Reduce Motion and Low Power Mode keep pictures still and Low Data Mode on mobile data skips new video downloads.
+- On iPhone, swipe quickly through Play, then rest on a game with a video. Only the centre card should fade into a silent preview. Start the game or switch apps to stop it. Check that Reduce Motion and Low Power Mode keep pictures still. With Low Data Mode on Wi-Fi or mobile data, only cached previews should play.
 
 ## [0.72.0] - 2026-12-31
 

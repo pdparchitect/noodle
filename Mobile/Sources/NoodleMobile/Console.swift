@@ -417,8 +417,7 @@ private struct ConsoleHome: View {
             defer { monitor.cancel() }
             for await path in monitor {
                 guard !Task.isCancelled else { return }
-                download = ConsolePreview.canDownload(online: path.status == .satisfied,
-                    cellular: path.usesInterfaceType(.cellular), constrained: path.isConstrained)
+                download = ConsolePreview.canDownload(online: path.status == .satisfied, constrained: path.isConstrained)
             }
         }
     }
@@ -651,8 +650,8 @@ struct ConsolePreview: Hashable {
         active && !playing && !reduceMotion && !lowPower
     }
 
-    static func canDownload(online: Bool, cellular: Bool, constrained: Bool) -> Bool {
-        online && !(cellular && constrained)
+    static func canDownload(online: Bool, constrained: Bool) -> Bool {
+        online && !constrained
     }
 
     @MainActor static func afterRest(_ load: @MainActor () async throws -> URL?) async -> URL? {
