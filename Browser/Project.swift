@@ -144,7 +144,7 @@ let project = Project(
             bundleId: "com.pdparchitect.noodle.browser.cli",
             deploymentTargets: .macOS("26.0"),
             sources: ["Sources/NoodleBrowserCLI/**"],
-            dependencies: [.package(product: "BrowserExternal")],
+            dependencies: [.package(product: "BuildInformation"), .package(product: "BrowserExternal")],
             settings: .settings(base: [
                 "PRODUCT_NAME": "noodle-browser",
                 "CODE_SIGNING_ALLOWED": "NO",

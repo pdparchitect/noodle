@@ -1,6 +1,7 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+import BuildInformation
 import BrowserBridge
 import Foundation
 import Glibc
@@ -8,6 +9,8 @@ import NBrowserKit
 import NoodleWPE
 import SurfaceEncoding
 import TrustedFiles
+
+NoodleBuild.server.reportVersionIfRequested()
 
 let usage = """
 USAGE: nbrowserd [--config <file>] [--client <account> ...]
@@ -21,6 +24,7 @@ clients; local-network: true lets pages reach this machine's network, and openh2
 Cisco's OpenH264, which live views are encoded with.
 
 OPTIONS:
+  --version           Show the version and build.
   --config <file>     Its file (default: \(ServicePlaces.current("nbrowserd").configuration.path), if there is one).
   --client <account>  An account that may use its browsers, such as noodled (default: noodled). Repeat for more.
 """
@@ -47,6 +51,10 @@ while let argument = arguments.popFirst() {
 let configuration: NBrowserConfiguration
 do { configuration = try NBrowserConfiguration.load(file, places: .current("nbrowserd"), trusting: "nbrowserd") }
 catch { fail(error.localizedDescription) }
+
+print(NoodleBuild.server.startup("nbrowserd", configuration: file ?? ServicePlaces.current("nbrowserd").configuration,
+                                 data: configuration.data, socket: configuration.socket,
+                                 capabilities: "OpenH264 allowed \(configuration.openH264), local network \(configuration.localNetwork)"))
 
 // Its own account and each client that exists here; each acts for the Hub's people, as noodled does.
 var users: Set<uid_t> = [getuid()]

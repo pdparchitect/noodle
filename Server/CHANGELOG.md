@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Run any server command or service with `--version` or `version` to see its build, even when it is offline. Services also log their build, machine, paths and available features when they start.
+
 ## [0.24.0] - 2026-12-31
 
 ### Added

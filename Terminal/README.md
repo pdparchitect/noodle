@@ -10,6 +10,19 @@ Noodle Hub.
 One conversation fills the window, newest message at the bottom, with the message field
 under it. Everything else is a command: type `/` to see them.
 
+## Update notices
+
+When you open chat, a release build checks GitHub for a newer Terminal version at most
+once every 24 hours. It requests the same public file for everyone, without sending your
+version, device details or account information. GitHub can see your IP address.
+If a newer version is available, you’ll see one line when you quit. The check never
+downloads or installs software. You can keep using Terminal while it checks.
+
+Run `noodle --no-update-check` to skip the check and notice for one session. Set
+`NOODLE_NO_UPDATE_CHECK=1` to turn them off. Package managers can set the same variable
+when building Terminal to disable checks for everyone using that build.
+Development builds, scripts and redirected output skip the check.
+
 ## Installing
 
 ### On a Mac
@@ -88,6 +101,30 @@ instead, or All again, and Control-O goes to the next. `/hub` lists your Hubs an
 they're connected; choose one to pair another device, manage its users if you're an admin,
 choose how groups notify you, or leave it.
 
+## Emoji
+
+Type `:sm` at the start of a message, after a space or after an opening bracket.
+Use Up and Down to highlight an emoji, then press Tab or Return to insert it.
+You can also click a row. Escape keeps the text you typed. Type a full name
+like `:smile:` to insert 😄 immediately. Control-Z restores the text in one step.
+
+Code between backticks, fenced code blocks and text the terminal marks as a paste
+stay as typed. Recent choices come first among similar matches for this session.
+
+## Attach files
+
+Drop one or more files into a message. You can also paste a list of file paths. Each file
+appears in brackets with its name and size. If the paste includes other words, a missing
+file or a folder, it stays as text.
+
+To attach a screenshot, use `/paste`. You can also press Control-V, or Command-V on a Mac,
+if your terminal passes the shortcut through. On Linux, this needs `wl-paste` or `xclip`.
+
+Type a message before or after the files and press Return to send everything together.
+Backspace immediately after an attachment removes it. Escape clears the draft.
+If the conversation changes, the attachments are removed and your text stays in place.
+You can send scripts as files. Noodle Terminal still won’t open a script you receive.
+
 ## Commands
 
 Type `/` and the commands appear under the message field. Keep typing to narrow them, use
@@ -111,7 +148,7 @@ Down to choose another. These act on the chosen message, or the newest:
 - `/copy` copies it, and `/react` adds or takes back a reaction.
 - `/open` opens one of its links or files, and `/save` saves a file to Downloads.
 - `/retry` sends a message that didn't go through again, and `/discard` deletes it.
-- `/file` and a path sends a file. You can drop a file on the window to type its path.
+- `/file` and a path sends a file. Use `/paste` to attach a picture from the clipboard.
 - `/private` shares files and secrets with your own bot without putting them in the
   conversation, answers what the bot asks for, and removes what you shared.
 
@@ -135,10 +172,25 @@ the people on your Hub if you're its admin. `/quit` leaves Noodle Terminal.
 
 To send a message that starts with a slash, type two.
 
+## Approvals
+
+When a bot needs your approval to use a tool, the call appears above the conversation,
+even in another space. Noodle Terminal sends a desktop notification on Mac and Linux
+and rings the terminal bell if it can’t send one.
+
+Press Control-R while writing a message, or type `/approvals`. Use the arrow keys to
+choose a call. Check the conversation, tool, decoded values and original input.
+Invisible characters appear as codes such as `<U+202E>`. The bot’s reason appears
+separately. Use Page Down to reach the end before approving. You can decline or
+close the review at any time.
+
+Press `a` to approve or `d` to decline, then `y` to confirm. Escape cancels the choice or
+closes the review. Once you decide on any device, the call disappears.
+
 ## Keys
 
 - Return sends what you typed. Control-J starts a new line.
-- Escape closes a list, stops a form, or leaves the chosen message.
+- Escape closes a list, stops a form, leaves the chosen message or clears the draft.
 - Page Up and Page Down scroll, and so does the mouse wheel; End goes back to the newest.
 - Control-U clears what's before the cursor, and Control-W the word before it.
 - Control-C clears the message field, or quits when it's empty.

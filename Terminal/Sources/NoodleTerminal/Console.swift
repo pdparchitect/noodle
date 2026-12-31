@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
+import HubClient
 #if os(Windows)
 import WinSDK
 #elseif canImport(Darwin)
@@ -17,6 +18,15 @@ import AppKit
 final class Console: @unchecked Sendable {
     private(set) var rows = 24
     private(set) var columns = 80
+
+    static var errorIsTerminal: Bool {
+        #if os(Windows)
+        var mode: DWORD = 0
+        return GetConsoleMode(GetStdHandle(STD_ERROR_HANDLE), &mode)
+        #else
+        return isatty(STDERR_FILENO) != 0
+        #endif
+    }
 
     /// What is sent on start and on stop: the alternate screen; no wrapping at the edge, so a line can never push
     /// the screen; pasted text marked as such; and the mouse wheel, reported in the extended form.
@@ -218,6 +228,46 @@ struct DesktopError: LocalizedError {
         try shellReveal(file)
         #else
         try open(file.deletingLastPathComponent())
+        #endif
+    }
+
+    /// Read only on an explicit paste gesture. A normal bracketed text paste never consults the clipboard.
+    static func clipboardPNG() throws -> Data? {
+        #if canImport(AppKit)
+        let board = NSPasteboard.general
+        if let data = board.data(forType: .png) { return data }
+        guard let data = board.data(forType: .tiff) else { return nil }
+        return NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:])
+        #elseif os(Windows)
+        return clipboardPicture()
+        #else
+        let environment = ProcessInfo.processInfo.environment
+        let arguments: [String]
+        if environment["WAYLAND_DISPLAY"] != nil, FileManager.default.isExecutableFile(atPath: "/usr/bin/wl-paste") {
+            arguments = ["/usr/bin/wl-paste", "--no-newline", "--type", "image/png"]
+        } else if environment["DISPLAY"] != nil, FileManager.default.isExecutableFile(atPath: "/usr/bin/xclip") {
+            arguments = ["/usr/bin/xclip", "-selection", "clipboard", "-out", "-target", "image/png"]
+        } else { return nil }
+        // A stalled clipboard owner must not hold the terminal indefinitely.
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/timeout")
+        process.arguments = ["--kill-after=1", "2"] + arguments
+        let pipe = Pipe()
+        process.standardInput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        process.standardOutput = pipe
+        try process.run()
+        defer { try? pipe.fileHandleForReading.close() }
+        var png = Data()
+        while let part = try pipe.fileHandleForReading.read(upToCount: 65_536), !part.isEmpty {
+            guard png.count + part.count <= HubDraftFile.pictureLimit else {
+                process.terminate()
+                throw DesktopError("The clipboard image is larger than 50 MB.")
+            }
+            png.append(part)
+        }
+        process.waitUntilExit()
+        return process.terminationStatus == 0 && !png.isEmpty ? png : nil
         #endif
     }
 

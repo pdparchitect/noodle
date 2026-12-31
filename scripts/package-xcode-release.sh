@@ -72,7 +72,7 @@ tuist="$(zsh "$project_root/scripts/install-tuist.sh")"
 (cd "$folder" && "$tuist" generate --no-open >&2)
 derived="$project_root/.build/$product-release"
 scheme="${app_name// /}"
-xcodebuild -workspace "$folder/$scheme.xcworkspace" -scheme "$scheme" \
+python3 "$project_root/scripts/with-release-stamp.py" xcodebuild -workspace "$folder/$scheme.xcworkspace" -scheme "$scheme" \
     -configuration Release -derivedDataPath "$derived" -destination 'generic/platform=macOS' \
     -archivePath "$staging/$scheme.xcarchive" -skipPackagePluginValidation -skipMacroValidation \
     ARCHS=arm64 CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$NOODLE_SIGNING_IDENTITY" DEVELOPMENT_TEAM="$team" \

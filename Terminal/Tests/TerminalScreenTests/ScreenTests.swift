@@ -58,6 +58,11 @@ final class KeyTests: XCTestCase {
         XCTAssertEqual(decoder.decode(Array(bytes[4...])), [.text("👍")])
     }
 
+    func testClipboardShortcutsOutsideBracketedPasteOnly() {
+        XCTAssertEqual(keys("\u{16}\u{1B}[118;9u\u{1B}[118;5u"), Array(repeating: .control("v"), count: 3))
+        XCTAssertEqual(keys("\u{1B}[200~\u{16}\u{1B}[201~"), [.paste("\u{16}")])
+    }
+
     func testPastedTextIsOnePasteWhateverItHolds() {
         XCTAssertEqual(keys("\u{1B}[200~line one\r\nline\u{1B}[A two\u{1B}[201~x"), [.paste("line one\r\nline\u{1B}[A two"), .text("x")])
         // Its end marker may be split between reads.
@@ -65,12 +70,12 @@ final class KeyTests: XCTestCase {
         XCTAssertEqual(keys("\u{1B}[200~ab", "cd\u{1B}[201~"), [.paste("abcd")])
     }
 
-    func testOnlyTheMouseWheelIsReported() {
+    func testMouseWheelAndPrimaryPress() {
         XCTAssertEqual(keys("\u{1B}[<64;10;5M\u{1B}[<65;10;5M"), [.wheelUp, .wheelDown])
         // With Shift, Option or Control held, still the wheel.
         XCTAssertEqual(keys("\u{1B}[<68;1;1M\u{1B}[<81;1;1M"), [.wheelUp, .wheelDown])
-        // Clicks and releases mean nothing here.
-        XCTAssertEqual(keys("\u{1B}[<0;10;5M\u{1B}[<0;10;5m"), [])
+        XCTAssertEqual(keys("\u{1B}[<0;10;", "5M\u{1B}[<0;10;5m"), [.click(column: 10, row: 5)])
+        XCTAssertEqual(keys("\u{1B}[<4;10;5M\u{1B}[<32;10;5M\u{1B}[<0;0;5M\u{1B}[<0;;3M"), [])
         // The older report: the button plus 32, then the column and row.
         XCTAssertEqual(keys("\u{1B}[M\u{60}!!\u{1B}[M\u{61}!!"), [.wheelUp, .wheelDown])
     }
@@ -178,12 +183,13 @@ final class LayoutTests: XCTestCase {
 
     func testTheFieldBreaksAtNewLinesAndTheEdge() {
         let input = Array("abcdef\ngh")
-        let lines = fieldLines(input, width: 4)
+        let lines = fieldLines(input.map(String.init), width: 4)
         XCTAssertEqual(lines, [0..<4, 4..<6, 7..<9])
         XCTAssertEqual(fieldLine(of: 0, in: lines), 0)
         XCTAssertEqual(fieldLine(of: 5, in: lines), 1)
         XCTAssertEqual(fieldLine(of: 9, in: lines), 2)
         XCTAssertEqual(fieldLines([], width: 4), [0..<0])
+        XCTAssertEqual(fieldLines(["a", "[file]", "b", "c"], width: 6), [0..<1, 1..<2, 2..<4])
     }
 
     func testCommandsAreReadFromTheLine() {
