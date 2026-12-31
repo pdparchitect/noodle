@@ -147,6 +147,21 @@ extension WPEEngine {
         XCTAssertEqual(scrolled, "120")
     }
 
+    func testViewerScrollMovesThePaneUnderThePointer() async throws {
+        let page = try await page("""
+            <!doctype html><body style="margin:0;height:2000px">
+            <div id="pane" style="overflow:auto;width:150px;height:150px"><div style="height:1000px"></div></div>
+            </body>
+            """)
+        defer { page.stop() }
+        try await page.deliver(.scroll(x: 50, y: 50, dx: 0, dy: 120))
+        let down = try await settled(page, "return pane.scrollTop === 120 ? scrollY : null")
+        XCTAssertEqual(down, "0")
+        try await page.deliver(.scroll(x: 50, y: 50, dx: 0, dy: -40))
+        let up = try await settled(page, "return pane.scrollTop === 80 ? scrollY : null")
+        XCTAssertEqual(up, "0")
+    }
+
     /// Media plays from the package itself, which WebKit reads in byte ranges; never from a local web address.
     func testMediaPlaysFromThePackage() async throws {
         let page = try await page("""

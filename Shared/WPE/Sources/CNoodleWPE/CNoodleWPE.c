@@ -592,6 +592,11 @@ static gboolean create(gpointer data) {
     }
 
     WebKitSettings *settings = webkit_settings_new();
+    // Headless WPE can deliver wheel events without moving the page when threaded scrolling is on.
+    // Let WebKit scroll on its main thread, including inside overflow containers.
+    g_autoptr(WebKitFeatureList) features = webkit_settings_get_all_features();
+    WebKitFeature *threaded = webkit_feature_list_find(features, "ThreadedScrolling");
+    if (threaded) webkit_settings_set_feature_enabled(settings, threaded, FALSE);
     // WebRTC has its own transport outside the session proxy.
     webkit_settings_set_enable_webrtc(settings, FALSE);
     webkit_settings_set_enable_webgl(settings, TRUE);
