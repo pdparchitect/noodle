@@ -158,9 +158,6 @@ struct CopilotTests {
     /// an update or removal can replace copilot.exe. The stand-in is built by .NET's own C# compiler, which Windows has.
     @Test func stoppingWhileCopilotUnpacksEndsTheCopyThatUnpacks() async throws {
         defer { cleanUp() }
-        let system = ProcessInfo.processInfo.environment["SystemRoot"] ?? #"C:\Windows"#
-        let compiler = try #require([#"\Microsoft.NET\Framework64\v4.0.30319\csc.exe"#, #"\Microsoft.NET\Framework\v4.0.30319\csc.exe"#]
-            .map { system + $0 }.first { FileManager.default.fileExists(atPath: $0) }, "Windows has .NET's C# compiler")
         let install = folder.appendingPathComponent("Install", isDirectory: true)
         try FileManager.default.createDirectory(at: install, withIntermediateDirectories: true)
         let source = folder.appendingPathComponent("copilot.cs"), program = install.appendingPathComponent("copilot.exe")
@@ -188,13 +185,7 @@ struct CopilotTests {
             return 0;
         } }
         """.utf8).write(to: source)
-        let csc = Process()
-        csc.executableURL = URL(fileURLWithPath: compiler)
-        csc.arguments = ["/nologo", "/out:" + Self.native(program), Self.native(source)]
-        csc.standardOutput = FileHandle.nullDevice
-        try csc.run()
-        await csc.ended()
-        #expect(csc.terminationStatus == 0)
+        try await compileStandIn(source, to: program)
 
         let repository = WorkspaceRepository(rootURL: folder.appendingPathComponent("Workspace", isDirectory: true))
         let bot = try repository.createAgent(named: "James", harnessIdentifier: "copilot").agent
