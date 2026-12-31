@@ -485,6 +485,37 @@ struct DesktopSourceTests {
         #expect(key(27) == nil)
     }
 
+    @Test func emojiNavigationOnlyTakesUnmodifiedKeysWhileOpen() {
+        func key(_ code: Int32, open: Bool = true, shift: Bool = false, composing: Bool = false) -> ComposerAction? {
+            ComposerAction.key(code, control: false, shift: shift, alt: false, composing: composing,
+                               suggestion: open ? "😄" : nil, choosingEmoji: open)
+        }
+        #expect(key(0x26) == .moveEmoji(-1))
+        #expect(key(0x28) == .moveEmoji(1))
+        #expect(key(9) == .complete("😄"))
+        #expect(key(13) == .complete("😄"))
+        #expect(key(27) == .dismiss)
+        #expect(key(13, open: false) == .send(interrupt: false))
+        #expect(key(13, shift: true) == nil)
+        for code: Int32 in [0x26, 0x28, 9, 27] {
+            #expect(key(code, open: false) == nil)
+            #expect(key(code, composing: true) == nil)
+        }
+        #expect(key(13, composing: true) == nil)
+        #expect(ComposerAction.key(0x28, control: false, shift: false, alt: false, composing: false, suggestion: "Ada") == nil)
+    }
+
+    @Test func pasteUndoAndIMEKeystrokesDoNotTriggerEmoji() {
+        for code: Int32 in [0xBA, 0x53, 8, 46] {
+            #expect(ComposerAction.editsShortcode(code, control: false, alt: false, composing: false))
+            #expect(!ComposerAction.editsShortcode(code, control: false, alt: false, composing: true))
+        }
+        for code: Int32 in [0x56, 0x5A, 0x59] {
+            #expect(!ComposerAction.editsShortcode(code, control: true, alt: false, composing: false))
+        }
+        #expect(!ComposerAction.editsShortcode(0x2D, control: false, alt: false, composing: false))
+    }
+
     @Test func completionsPreferTheConversationsOwnSource() {
         let pc = Source(), hub = Source()
         let desktop = DesktopSource(local: pc, remote: hub)
