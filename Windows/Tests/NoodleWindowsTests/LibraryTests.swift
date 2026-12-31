@@ -71,6 +71,32 @@ import Testing
         #expect(ComputerWindow.Key(hub: hub, item: a.linkItem) != ComputerWindow.Key(hub: hub, item: b.linkItem))
     }
 
+    @Test func sidebarKeepsFullTitlesWithoutRepeatingTheKind() {
+        let title = String(repeating: "Research & writing ", count: 16)
+        let note = LibraryListing(id: UUID(), kind: .noodlet, title: title, hub: "a")
+        let web = LibraryListing(id: UUID(), kind: .browser, title: title, detail: "Studio", hub: "b")
+        #expect(note.sidebarLabel == title + ", noodlet")
+        #expect(web.sidebarLabel == title + ", browser, Studio")
+        #expect(note.row(pinned: true).tip == title + "\nNoodlet")
+        #expect(web.row(pinned: false).tip == title + "\nStudio")
+    }
+
+    @Test func hundredsOfPinsKeepTheirHubAndOrderWhenSomeAreOffline() {
+        let ids = (0..<160).map { _ in UUID() }
+        let notes = ids.map { LibraryListing(id: $0, kind: .noodlet, title: "Note", hub: "a") }
+        let browsers = ids.map { LibraryListing(id: $0, kind: .browser, title: "Web", hub: "b") }
+        let entries = zip(notes, browsers).flatMap { [$0.1, $0.0] }
+        let all = CustomSpace(id: CustomSpace.allID, name: "", pins: entries.map(\.pin))
+        let a = SpaceHub(key: "a", name: "Studio", rows: [:], library: notes)
+        let b = SpaceHub(key: "b", name: "Work", rows: [:], library: browsers)
+        let space = DesktopSpace(stored: nil, order: HubSpaceOrder(), custom: [], hubs: [a, b], local: [], all: all)
+        #expect(space.pins == entries.map(\.sidebarID))
+        #expect(space.pins?.compactMap(space.member) == all.pins)
+        let offline = DesktopSpace(stored: nil, order: HubSpaceOrder(), custom: [], hubs: [a], local: [], all: all)
+        #expect(offline.pins == notes.map(\.sidebarID))
+        #expect(offline.member(browsers[0].sidebarID) == nil)
+    }
+
     @Test func largeShelvesLoadCompleteRowsAndKeepFocusWhenReflowed() {
         let first = LibraryPage.batchEnd(start: 0, count: 324, columns: 4, height: 720, through: 0)
         #expect(first == 32)
