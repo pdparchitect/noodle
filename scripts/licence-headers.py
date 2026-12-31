@@ -24,7 +24,7 @@ THIRD_PARTY = (
     "Sources/CPictures/stb",
     "Sources/CPictures/wuffs",
     "Sources/NoodleAppleRuntime/FoundationModelsUtilities",
-    "Sources/NoodleCore/Gemoji",
+    "Shared/Product/Sources/NoodleEmoji/Gemoji",
     "Sources/StableDiffusion",
 )
 # The languages whose comments start with //.

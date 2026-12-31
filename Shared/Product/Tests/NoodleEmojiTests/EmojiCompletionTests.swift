@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import XCTest
-@testable import NoodleCore
+@testable import NoodleEmoji
 
 final class EmojiCompletionTests: XCTestCase {
     private func request(_ text: String, recent: [String] = []) -> EmojiCompletion? {
