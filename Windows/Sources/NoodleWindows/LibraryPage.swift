@@ -119,11 +119,16 @@ extension LibrarySection {
     }
 }
 
-/// One shelf in the main pane. A new space can keep the page open only if it still has this shelf.
+/// The same cards in a category page, a horizontal shelf or a group of search results.
+/// An embedded group takes its items from the Library window and shares its search field.
 @MainActor final class LibraryPage {
     let root: ScrollViewer
+    enum Layout { case page, shelf, results }
     let section: LibrarySection
-    private let search: TextBox
+    private let layout: Layout
+    var move: ((_ down: Bool, _ column: Int) -> Void)?
+    var revealInWindow: ((Button) -> Void)?
+    private let search: TextBox?
     private let rows: StackPanel
     private let desktop: DesktopSource
     private let hubs: HubSource
@@ -139,51 +144,73 @@ extension LibrarySection {
     var back: (() -> Void)?
     var open: ((String) -> Void)?
 
-    init(section: LibrarySection, desktop: DesktopSource, hubs: HubSource) {
+    init(section: LibrarySection, desktop: DesktopSource, hubs: HubSource, layout: Layout = .page) {
+        self.layout = layout
         self.section = section
         self.desktop = desktop
         self.hubs = hubs
-        root = Xaml.page("""
-        <StackPanel Orientation="Horizontal" Spacing="12">
-          <Button x:Name="Back" AutomationProperties.Name="Back to conversations" ToolTipService.ToolTip="Back to conversations">
-            <FontIcon Glyph="&#xE72B;" FontSize="16"/>
-          </Button>
-          <TextBlock x:Name="Title" Style="{StaticResource TitleTextBlockStyle}"/>
-        </StackPanel>
-        <TextBox x:Name="Search"/>
-        <StackPanel x:Name="Rows" Spacing="12"/>
-        """, spacing: 16, maxWidth: 1440)
+        if layout == .page {
+            root = Xaml.page("""
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <Button x:Name="Back" AutomationProperties.Name="Back to conversations" ToolTipService.ToolTip="Back to conversations">
+                <FontIcon Glyph="&#xE72B;" FontSize="16"/>
+              </Button>
+              <TextBlock x:Name="Title" Style="{StaticResource TitleTextBlockStyle}"/>
+            </StackPanel>
+            <TextBox x:Name="Search"/>
+            <StackPanel x:Name="Rows" Spacing="12"/>
+            """, spacing: 16, maxWidth: 1440)
+            let search: TextBox = Xaml.find(root, "Search")
+            self.search = search
+            search.placeholderText = "Search " + section.title
+            try? AutomationProperties.setName(search, search.placeholderText)
+            (Xaml.find(root, "Title") as TextBlock).text = section.title
+        } else {
+            let horizontal = layout == .shelf
+            root = Xaml.load("""
+            <ScrollViewer xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                          HorizontalScrollMode="\(horizontal ? "Enabled" : "Disabled")"
+                          HorizontalScrollBarVisibility="\(horizontal ? "Auto" : "Disabled")"
+                          HorizontalContentAlignment="Stretch" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
+              <StackPanel x:Name="Rows" Spacing="12" Orientation="\(horizontal ? "Horizontal" : "Vertical")"/>
+            </ScrollViewer>
+            """) as! ScrollViewer
+            search = nil
+        }
         rows = Xaml.find(root, "Rows")
-        search = Xaml.find(root, "Search")
-        search.placeholderText = "Search " + section.title
-        try? AutomationProperties.setName(search, search.placeholderText)
-        (Xaml.find(root, "Title") as TextBlock).text = section.title
-        Xaml.onClick(root, "Back") { [weak self] _, _ in MainActor.assumeIsolated { self?.back?() } }
-        search.textChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.draw() } }
+        if let search {
+            Xaml.onClick(root, "Back") { [weak self] _, _ in MainActor.assumeIsolated { self?.back?() } }
+            search.textChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.draw() } }
+        }
         root.viewChanged.addHandler { [weak self] _, _ in
             MainActor.assumeIsolated {
-                guard let self, self.root.scrollableHeight > 0,
-                      self.root.scrollableHeight - self.root.verticalOffset <= self.root.viewportHeight else { return }
-                self.appendRows()
+                guard let self else { return }
+                if self.layout == .shelf {
+                    if self.root.scrollableWidth - self.root.horizontalOffset <= self.root.viewportWidth { self.appendRows() }
+                } else if self.root.scrollableHeight > 0, self.root.scrollableHeight - self.root.verticalOffset <= self.root.viewportHeight {
+                    self.appendRows()
+                }
             }
         }
         rows.sizeChanged.addHandler { [weak self] _, _ in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, self.layout != .shelf else { return }
                 let count = max(1, Int((self.rows.actualWidth + 12) / 232))
                 if count != self.columns { self.columns = count; self.draw() }
             }
         }
     }
 
-    func focusSearch() { _ = try? search.focus(.keyboard) }
+    func focusSearch() { _ = try? search?.focus(.keyboard) }
     func hide() {
         previews.forEach { $0.cancel() }
         previews.removeAll()
     }
 
-    func refresh(in space: DesktopSpace) {
-        guard let shelf = LibrarySection.windowsShelves(space.library).first(where: { $0.section == section })
+    func refresh(in space: DesktopSpace, group: [LibraryListing]? = nil) {
+        guard let shelf = group.map({ (section: section, items: $0) })
+                ?? LibrarySection.windowsShelves(space.library).first(where: { $0.section == section })
         else { back?(); return }
         let names = Dictionary(space.hubs.map { ($0.key, $0.name) }, uniquingKeysWith: { first, _ in first })
         var metadata: [CustomSpace.Member: String] = [:]
@@ -220,7 +247,41 @@ extension LibrarySection {
         }
     }
 
+    var focusedColumn: Int? {
+        guard let index = buttons.firstIndex(where: { $0.open.focusState != .unfocused || $0.pin.focusState != .unfocused }) else { return nil }
+        return layout == .shelf ? index : index % columns
+    }
+
+    func focus(column: Int, lastRow: Bool) {
+        guard !found.isEmpty else { return }
+        let start = layout == .results && lastRow ? (found.count - 1) / columns * columns : 0
+        let index = min(start + column, found.count - 1)
+        if index >= buttons.count { appendRows(through: index) }
+        _ = try? buttons[index].open.focus(.keyboard)
+    }
+
+    func extendResults(in viewer: ScrollViewer) {
+        guard layout == .results, buttons.count < found.count, let transform = try? root.transformToVisual(viewer),
+              let point = try? transform.transformPoint(.init(x: 0, y: 0)),
+              Double(point.y) + root.actualHeight < viewer.viewportHeight * 2 else { return }
+        appendRows()
+    }
+
     private func reveal(_ button: Button) {
+        revealInWindow?(button)
+        if layout == .shelf {
+            guard let transform = try? button.transformToVisual(root),
+                  let point = try? transform.transformPoint(.init(x: 0, y: 0)) else { return }
+            let left = Double(point.x)
+            let delta = left < 8 ? left - 8 : max(0, left + button.actualWidth + 8 - root.viewportWidth)
+            if delta != 0 { _ = try? root.changeView(max(0, root.horizontalOffset + delta), nil, nil, true) }
+            return
+        }
+        guard layout == .page else { return }
+        Self.reveal(button, in: root)
+    }
+
+    static func reveal(_ button: Button, in root: ScrollViewer) {
         guard let transform = try? button.transformToVisual(root),
               let point = try? transform.transformPoint(.init(x: 0, y: 0)) else { return }
         let top = Double(point.y), bottom = top + button.actualHeight
@@ -235,7 +296,7 @@ extension LibrarySection {
         let onPin = previous.map { $0.pin.focusState != .unfocused } == true
         buttons.removeAll()
         rows.children.clear()
-        let query = search.text
+        let query = search?.text ?? ""
         found = query.isEmpty ? items : items.filter { SearchQuery.matches(query, [$0.title, $0.detail, names[$0.hub ?? ""]]) }
         if found.isEmpty { rows.children.append(MessageText.plain("No matches.")); return }
         if let previous, let focused {
@@ -268,6 +329,7 @@ extension LibrarySection {
               <Grid.ColumnDefinitions>\(widths)</Grid.ColumnDefinitions>
             </Grid>
             """) as! Grid
+            if layout == .shelf { line.width = 220 }
             rows.children.append(line)
             for (index, item) in found[start...].prefix(columns).enumerated() {
                 let card = tile(item)
@@ -329,8 +391,16 @@ extension LibrarySection {
         for control in [button, pin] {
             control.previewKeyDown.addHandler { [weak self] _, args in
                 MainActor.assumeIsolated {
-                    guard let self, let args,
-                          let next = Self.step(Int(args.key.rawValue), from: index, count: self.found.count, columns: self.columns) else { return }
+                    guard let self, let args else { return }
+                    let key = Int(args.key.rawValue)
+                    let width = self.layout == .shelf ? self.found.count : self.columns
+                    guard let next = Self.step(key, from: index, count: self.found.count, columns: width) else {
+                        if let move = self.move, key == 0x26 || key == 0x28 {
+                            args.handled = true
+                            move(key == 0x28, index % width)
+                        }
+                        return
+                    }
                     args.handled = true
                     if next >= self.buttons.count { self.appendRows(through: next) }
                     _ = try? self.buttons[next].open.focus(.keyboard)
