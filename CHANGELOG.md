@@ -10,6 +10,7 @@ All notable changes to Noodle are documented here, following
 
 - On Windows, choose the microphone beside the message box to record, listen back and send a voice message to a local or Hub conversation. Your typed draft stays in the message box. If the microphone disconnects, you can still review and send what was recorded.
 - On Windows, right-click the icon in New Bot or Edit Bot to copy it, save it as a PNG, or paste a picture.
+- On Windows, type `:` and a name in a message to find an emoji. Press Enter or Tab to choose it, or type the full name with both colons, like `:smile:`.
 
 ## [0.119.0] - 2026-12-31
 

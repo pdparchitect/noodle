@@ -8,9 +8,14 @@ import PackageDescription
 let package = Package(
     name: "Product",
     platforms: [.macOS(.v15), .iOS("26.0")],
-    products: [.library(name: "ProductIdentity", targets: ["ProductIdentity"])],
+    products: [
+        .library(name: "ProductIdentity", targets: ["ProductIdentity"]),
+        .library(name: "NoodleEmoji", targets: ["NoodleEmoji"]),
+    ],
     targets: [
         .target(name: "ProductIdentity"),
         .testTarget(name: "ProductIdentityTests", dependencies: ["ProductIdentity"]),
+        .target(name: "NoodleEmoji"),
+        .testTarget(name: "NoodleEmojiTests", dependencies: ["NoodleEmoji"]),
     ]
 )
