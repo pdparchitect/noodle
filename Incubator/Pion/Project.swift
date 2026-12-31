@@ -274,7 +274,9 @@ let project = Project(
                 "Support/container-registry.json",
                 "Images/brand/desktop-wallpaper.png",
             ],
-            entitlements: .variable("$(PION_ENTITLEMENTS)"),
+            entitlements: .file(path: "Support/Pion.entitlements"),
+            // TODO: Bring back once Pion has a proper release process, in place of the line above:
+            // entitlements: .variable("$(PION_ENTITLEMENTS)"),
             scripts: [embedHelpers, trimSparkle, computerRuntime, libraryGuides],
             dependencies: [
                 .package(product: "PionCore"),
@@ -316,11 +318,12 @@ let project = Project(
                     "PRODUCT_BUNDLE_IDENTIFIER": "$(PION_APP_BUNDLE_ID)",
                     "PRODUCT_NAME": "$(PION_APP_NAME)",
                     "EXECUTABLE_NAME": "Pion",
+                    // TODO: Bring back once Pion has a proper release process:
                     // A public release passes PION_ENTITLEMENTS=Support/Pion-Release.entitlements and the
                     // Developer ID profile they need as PION_PROVISIONING_PROFILE.
-                    "PION_ENTITLEMENTS": "Support/Pion.entitlements",
-                    "PION_PROVISIONING_PROFILE": "",
-                    "PROVISIONING_PROFILE_SPECIFIER": "$(PION_PROVISIONING_PROFILE)",
+                    // "PION_ENTITLEMENTS": "Support/Pion.entitlements",
+                    // "PION_PROVISIONING_PROFILE": "",
+                    // "PROVISIONING_PROFILE_SPECIFIER": "$(PION_PROVISIONING_PROFILE)",
                     "ASSETCATALOG_COMPILER_APPICON_NAME": "PionIcon",
                     "ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME": "AccentColor",
                     "ENABLE_USER_SCRIPT_SANDBOXING": "NO",

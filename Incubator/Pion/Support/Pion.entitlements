@@ -2,6 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- TODO: Bring back once Pion has a proper release process, in a Pion-Release.entitlements that adds this key to
+	     the ones here. It lets time-sensitive notifications through a Focus, and the app cannot launch with it unless
+	     it embeds a matching Developer ID provisioning profile. The other parts carry the same TODO.
+	<key>com.apple.developer.usernotifications.time-sensitive</key>
+	<true/>
+	-->
 	<key>com.apple.security.app-sandbox</key>
 	<true/>
 	<!-- Dictation. -->

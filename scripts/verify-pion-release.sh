@@ -14,15 +14,16 @@ if [[ "$bundle" == com.pdparchitect.pion ]]; then zsh "$project_root/scripts/ver
 zsh "$project_root/scripts/verify-updater.sh" "$app"
 zsh "$project_root/scripts/verify-agent-host.sh" "$app"
 # The app and Send to Pion, each signed with exactly its file; the team prefixes their shared app group.
+policy_file=Pion.entitlements
+# TODO: Bring back once Pion has a proper release process:
 # A public release holds Pion-Release.entitlements instead, with the two keys its provisioning profile adds,
 # and must embed that profile.
-policy_file=Pion.entitlements
-if [[ -f "$app/Contents/embedded.provisionprofile" ]]; then
-    policy_file=Pion-Release.entitlements
-elif [[ "${NOODLE_REQUIRE_DEVELOPER_ID:-0}" == "1" ]]; then
-    print -u2 "A public release must embed its Developer ID provisioning profile."
-    exit 1
-fi
+# if [[ -f "$app/Contents/embedded.provisionprofile" ]]; then
+#     policy_file=Pion-Release.entitlements
+# elif [[ "${NOODLE_REQUIRE_DEVELOPER_ID:-0}" == "1" ]]; then
+#     print -u2 "A public release must embed its Developer ID provisioning profile."
+#     exit 1
+# fi
 team="$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
 signed="$(mktemp /tmp/pion-entitlements.XXXXXX)"
 trap 'rm -f "$signed"' EXIT
@@ -42,9 +43,10 @@ def fill(value):
     if isinstance(value, dict): return {key: fill(item) for key, item in value.items()}
     return value
 expected = fill(expected)
-if sys.argv[2].endswith('/Pion-Release.entitlements'):
-    expected['com.apple.application-identifier'] = f'{team}.{bundle}'
-    expected['com.apple.developer.team-identifier'] = team
+# TODO: Bring back once Pion has a proper release process:
+# if sys.argv[2].endswith('/Pion-Release.entitlements'):
+#     expected['com.apple.application-identifier'] = f'{team}.{bundle}'
+#     expected['com.apple.developer.team-identifier'] = team
 # A development build also carries the debugger's entitlement; a release never does.
 if bundle.endswith('.local'): signed.pop('com.apple.security.get-task-allow', None)
 if signed != expected:

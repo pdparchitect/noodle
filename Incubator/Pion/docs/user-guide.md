@@ -26,11 +26,10 @@ for your approval.
 Pion notifies you when an agent opens an Investigation, even while you are using
 Pion and whatever a group’s notifications are set to. To make sure it reaches you:
 
-1. In **System Settings → Notifications → Pion**, allow notifications and
-   time-sensitive notifications, and choose **Persistent** so each one stays
-   until you dismiss it.
+1. In **System Settings → Notifications → Pion**, allow notifications and choose
+   **Persistent** so each one stays until you dismiss it.
 2. In **System Settings → Focus**, choose each Focus you use, Do Not Disturb
-   included, and allow time-sensitive notifications.
+   included, and add Pion to the apps allowed to notify you.
 
 ## Dashboards and presentations
 

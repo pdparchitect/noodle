@@ -55,7 +55,8 @@ class ReleaseSecretsTests(unittest.TestCase):
             'mac-release': ios | {'MACOS_CERTIFICATE_P12', 'MACOS_CERTIFICATE_PASSWORD',
                                   'MACOS_INSTALLER_CERTIFICATE_P12', 'MACOS_INSTALLER_CERTIFICATE_PASSWORD',
                                   'SPARKLE_PRIVATE_KEY', 'NOODLE_PROVISIONING_PROFILE', 'HUB_PROVISIONING_PROFILE',
-                                  'PION_PROVISIONING_PROFILE',
+                                  # TODO: Bring back once Pion has a proper release process:
+                                  # 'PION_PROVISIONING_PROFILE',
                                   'CLOUDKIT_MANAGEMENT_TOKEN'},
             'ios-release': ios,
             'windows-release': {'WINSPARKLE_PRIVATE_KEY'},
@@ -156,6 +157,7 @@ class IncubatorImagesWorkflowTests(unittest.TestCase):
                                  {f'ghcr.io/pdparchitect/{product}-computer-{kind}-image:latest' for kind in ['shell', 'desktop']})
 
 
+@unittest.skip('TODO: Bring back once Pion has a proper release process')
 class PionEntitlementTests(unittest.TestCase):
     """Pion's urgent notifications need an entitlement macOS honours only with a provisioning profile."""
 

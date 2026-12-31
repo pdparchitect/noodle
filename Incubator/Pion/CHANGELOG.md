@@ -2,10 +2,6 @@
 
 ## [Unreleased]
 
-### Changed
-
-- The notification of an Investigation an agent opens, and of a call waiting for your approval, is time-sensitive: it reaches you through a Focus or Do Not Disturb that allows time-sensitive notifications.
-
 ## [0.29.0] - 2026-12-30
 
 ### Added

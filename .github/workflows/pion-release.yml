@@ -104,11 +104,13 @@ jobs:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-          PION_PROVISIONING_PROFILE: ${{ secrets.PION_PROVISIONING_PROFILE }}
+          # TODO: Bring back once Pion has a proper release process, with the secret set:
+          # PION_PROVISIONING_PROFILE: ${{ secrets.PION_PROVISIONING_PROFILE }}
         shell: zsh {0}
         run: |
           set -euo pipefail
-          : "${PION_PROVISIONING_PROFILE:?Missing PION_PROVISIONING_PROFILE secret}"
+          # TODO: Bring back once Pion has a proper release process:
+          # : "${PION_PROVISIONING_PROFILE:?Missing PION_PROVISIONING_PROFILE secret}"
           : "${MACOS_CERTIFICATE_P12:?Missing certificate}"
           : "${MACOS_CERTIFICATE_PASSWORD:?Missing certificate password}"
           : "${APP_STORE_CONNECT_API_KEY_P8:?Missing notarization key}"
@@ -129,8 +131,9 @@ jobs:
           [[ -n "$identity" ]]
           print -rn -- "$APP_STORE_CONNECT_API_KEY_P8" > "$RUNNER_TEMP/pion-notary.p8"
           print -rn -- "$SPARKLE_PRIVATE_KEY" > "$RUNNER_TEMP/pion-update.key"
-          print -rn -- "$PION_PROVISIONING_PROFILE" | base64 --decode > "$RUNNER_TEMP/pion.provisionprofile"
-          print "PION_PROVISIONING_PROFILE_PATH=$RUNNER_TEMP/pion.provisionprofile" >> "$GITHUB_ENV"
+          # TODO: Bring back once Pion has a proper release process:
+          # print -rn -- "$PION_PROVISIONING_PROFILE" | base64 --decode > "$RUNNER_TEMP/pion.provisionprofile"
+          # print "PION_PROVISIONING_PROFILE_PATH=$RUNNER_TEMP/pion.provisionprofile" >> "$GITHUB_ENV"
           print "NOODLE_SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
           print "APPLE_API_KEY_PATH=$RUNNER_TEMP/pion-notary.p8" >> "$GITHUB_ENV"
           print "APPLE_API_KEY_ID=$APP_STORE_CONNECT_KEY_ID" >> "$GITHUB_ENV"
