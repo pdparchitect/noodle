@@ -140,9 +140,9 @@ public final class ActivityWindowController: NSWindowController, NSWindowDelegat
     }
 
     func refresh() {
-        // The right side names the login only while the bot is away from its own.
-        if let frame = window?.contentView as? AnnotationPreviewFrame, frame.kindLabel != log.fallbackLogin ?? "" {
-            frame.kindLabel = log.fallbackLogin ?? ""
+        let title = log.activityTitle ?? ""
+        if let frame = window?.contentView as? AnnotationPreviewFrame, frame.kindLabel != title {
+            frame.kindLabel = title
         }
         if revision != log.revision {
             output.update(log.entries)

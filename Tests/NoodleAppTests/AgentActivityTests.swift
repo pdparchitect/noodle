@@ -316,21 +316,24 @@ import XCTest
         XCTAssertEqual((storage.attribute(.paragraphStyle, at: title, effectiveRange: nil) as? NSParagraphStyle)?.paragraphSpacingBefore ?? 0, 0)
     }
 
-    func testTitleShowsTheFallbackLoginOnTheRightOnlyWhileAway() throws {
+    func testActivityTitleFollowsHubHeaderEvenWithoutLines() throws {
         _ = NSApplication.shared
         let log = ActivityLog()
-        let controller = ActivityWindows().show(agent: AgentRecord(displayName: "Alfred"), log: log)
+        log.show(activityTitle: "Claude Code · Spare (temporary)", modelID: nil, fallbackLogin: "Claude Code · Spare")
+        let controller = ActivityWindowController(log: log)
         defer { controller.close() }
+        controller.updateTitle("Alfred")
+        controller.refresh()
         let frame = try XCTUnwrap(controller.window?.contentView as? AnnotationPreviewFrame)
         XCTAssertEqual(frame.filename, "Alfred - Activity")
-        XCTAssertEqual(frame.kindLabel, "")
-        log.fallbackLogin = "Claude Code · Spare"
+        XCTAssertEqual(frame.kindLabel, "Claude Code · Spare (temporary)")
+        log.show(activityTitle: "Claude Code", modelID: nil, fallbackLogin: nil)
         controller.refresh()
-        XCTAssertEqual(frame.kindLabel, "Claude Code · Spare")
-        XCTAssertEqual(frame.filename, "Alfred - Activity")
-        log.fallbackLogin = nil
+        XCTAssertEqual(frame.kindLabel, "Claude Code")
+        log.show(activityTitle: nil, modelID: nil, fallbackLogin: nil)
         controller.refresh()
         XCTAssertEqual(frame.kindLabel, "")
+        XCTAssertTrue(log.entries.isEmpty)
     }
 
     func testFollowLatestButtonShowsOnlyAwayFromBottom() throws {
