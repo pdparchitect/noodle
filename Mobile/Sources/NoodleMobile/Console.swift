@@ -782,7 +782,7 @@ private struct ConsoleTopBar: View {
                             }
                         }
                     }
-                    .scrollIndicators(.hidden)
+                    .scrollIndicators(.never)
                     .onChange(of: shelf, initial: true) { reader.scrollTo(shelf, anchor: .center) }
                 }
                 .fixedSize(horizontal: false, vertical: true)

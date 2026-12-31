@@ -187,11 +187,23 @@ import XCTest
         XCTAssertTrue(runtime.sessions.isEmpty)
     }
 
+    func testStandalonePlayExcludesGamesWithoutControls() async throws {
+        var manifest = NoodletManifest(title: "Board")
+        manifest.category = "games"
+        let (package, _) = try await install(manifest)
+        library.entries = [LibraryEntry(package: package, thumbnails: root)]
+        XCTAssertTrue(library.playEntries.isEmpty)
+    }
+
     func testStandalonePlayExcludesHiddenAndHubEntries() async throws {
-        let (package, _) = try await install()
+        var manifest = NoodletManifest(title: "Board")
+        manifest.category = "media"
+        manifest.controls = .init(buttons: [.init(key: "space")])
+        let (package, _) = try await install(manifest)
         let entry = LibraryEntry(package: package, thumbnails: root)
         library.entries = [entry]
-        XCTAssertEqual(library.playEntries, [entry])
+        XCTAssertEqual(library.playEntries.map(\.entry), [entry])
+        XCTAssertEqual(library.playEntries.map(\.category), ["media"])
         library.hidden = [entry.id]
         XCTAssertTrue(library.playEntries.isEmpty)
         library.hidden = []

@@ -240,7 +240,10 @@ import XCTest
             PlayTitle(id: id, name: name, category: "games", opened: nil, picture: { nil }, clip: { nil })
         }
         let first = title("1", "Dunes"), game = title("2", "Orbit Hop")
-        let window = PlayWindow(screen: screen, local: false, load: { [first, game] }, launch: { _, _, _ in })
+        // While playing, another title arrives before this one and a second category appears.
+        let newGame = title("3", "Comet")
+        let radio = PlayTitle(id: "4", name: "Radio", category: "media", opened: nil, picture: { nil }, clip: { nil })
+        let window = PlayWindow(screen: screen, local: false, load: { [newGame, first, game, radio] }, launch: { _, _, _ in })
         defer { window.close() }
         window.board.update([first, game])
         window.makeKeyAndOrderFront(nil)
@@ -269,6 +272,8 @@ import XCTest
         XCTAssertTrue(app.isActive)
         XCTAssertTrue(NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier)
         XCTAssertTrue(app.keyWindow === window && window.isVisible)
+        XCTAssertEqual(window.board.tabs, ["games", "media"])
+        XCTAssertEqual(window.board.index, 2)
         XCTAssertTrue(window.board.current?.id == game.id)
         XCTAssertEqual(window.frame, screen.frame)
         let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,

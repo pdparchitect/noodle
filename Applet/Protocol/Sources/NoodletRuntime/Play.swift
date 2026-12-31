@@ -12,7 +12,7 @@ import SwiftUI
     let name: String
     let source: String?
     let offer: String?
-    let category: String
+    public let category: String
     let opened: Date?
     let picture: @MainActor () async -> Image?
     let clip: @MainActor () async -> URL?
@@ -278,7 +278,7 @@ public struct PlayScreen: View {
                         .overlay(Capsule().inset(by: -5).stroke(.white, lineWidth: board.onTabs ? 3 : 0))
                         .padding(6)
                     }
-                    .scrollIndicators(.hidden)
+                    .scrollIndicators(.never)
                     .defaultScrollAnchor(.center, for: .alignment)
                     .onChange(of: board.category, initial: true) { reader.scrollTo(board.category, anchor: .center) }
                 }
@@ -325,7 +325,7 @@ public struct PlayScreen: View {
                     }
                 }.padding(.vertical, 10 * scale)
             }
-            .scrollIndicators(.hidden)
+            .scrollIndicators(.never)
             .defaultScrollAnchor(.center, for: .alignment)
             .onChange(of: columns) {
                 if let selected { reader.scrollTo(selected, anchor: .center) }
