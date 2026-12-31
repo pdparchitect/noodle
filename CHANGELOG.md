@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows, changes to spaces and pins now retry in order if Windows briefly denies access to the file. The window stays responsive while saving.
+
 ## [0.119.0] - 2026-12-31
 
 ### Added

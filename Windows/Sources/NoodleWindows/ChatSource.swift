@@ -419,11 +419,16 @@ struct ShownReaction: Equatable {
     var changed: (() -> Void)?
     var onReply: ((Reply) -> Void)?
 
-    let spaceList: SpaceList?
+    let spaceEdits: SpaceEdits?
+    var spaceList: SpaceList? { spaceEdits?.list }
+    private var importing: Set<String>?
+    private(set) var pinImport: Task<Void, Never>?
+    var importFailed: ((Error) -> Void)?
     let defaults: UserDefaults
 
-    init(local: ChatSource, remote: ChatSource, spaceList: SpaceList? = nil, defaults: UserDefaults = .standard) {
-        self.spaceList = spaceList
+    init(local: ChatSource, remote: ChatSource, spaceList: SpaceList? = nil, defaults: UserDefaults = .standard,
+         writer: SpaceWriter = SpaceWriter()) {
+        spaceEdits = spaceList.map { SpaceEdits($0, writer: writer) }
         self.defaults = defaults
         self.local = local
         self.remote = remote
@@ -448,8 +453,22 @@ struct ShownReaction: Equatable {
     }
 
     private func importHubPins() {
-        // A failed save leaves the Hub pending for the next refresh.
-        try? spaceList?.importFirstPins(from: Set(remote.pinHubs.filter { $0.value }.keys))
+        guard let spaceEdits else { return }
+        let loaded = Set(remote.pinHubs.filter { $0.value }.keys)
+        guard !loaded.isEmpty, loaded != importing else { return }
+        importing = loaded
+        // Enqueue before any subsequent unpin. Read the latest Hub state when the edit starts.
+        let task = spaceEdits.submit { [remote] list in
+            let before = list.kept
+            try list.importFirstPins(from: Set(remote.pinHubs.filter { $0.value }.keys))
+            return list.kept != before
+        }
+        pinImport = Task { [weak self] in
+            defer { if self?.importing == loaded { self?.importing = nil } }
+            do {
+                if try await task.value { self?.changed?() }
+            } catch { self?.importFailed?(error) }
+        }
     }
 
     static func isLocal(_ id: String) -> Bool { UUID(uuidString: id) != nil }
@@ -588,9 +607,11 @@ struct ShownReaction: Equatable {
     func setPinned(_ pinned: Bool, _ id: String) async throws {
         let space = shownSpace
         if let custom = space.pinSpace {
-            guard let member = space.member(id), space.ids?.contains(id) != false || id.hasPrefix("library/"),
-                  custom.pins.contains(member) != pinned else { return }
-            try spaceList?.setPinned(pinned, member, in: custom.id)
+            guard let member = space.member(id), space.ids?.contains(id) != false || id.hasPrefix("library/") else { return }
+            try await spaceEdits?.edit { list in
+                guard let current = list.space(custom.id), current.pins.contains(member) != pinned else { return }
+                try list.setPinned(pinned, member, in: custom.id)
+            }
             changed?()
         } else {
             guard !id.hasPrefix("library/") else { return }

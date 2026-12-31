@@ -72,7 +72,7 @@ import WinUI
         viewer = Xaml.find(frame, "Viewer")
         rows = Xaml.find(frame, "Rows")
         search = Xaml.find(frame, "Search")
-        if let list = desktop.spaceList { spaceMenu = SpaceMenu(desktop: desktop, list: list, root: frame) }
+        if let edits = desktop.spaceEdits { spaceMenu = SpaceMenu(desktop: desktop, edits: edits, root: frame) }
         window.title = "Library"
         window.systemBackdrop = MicaBackdrop()
         window.content = frame

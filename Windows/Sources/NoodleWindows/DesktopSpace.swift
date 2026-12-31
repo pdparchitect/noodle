@@ -117,13 +117,18 @@ extension DesktopSource {
     }
 
     /// Drag and keyboard moves affect only visible pins. SpaceList keeps unavailable ones in place.
-    func movePin(_ id: String, onto target: String, in choice: Spaces.Choice) throws {
+    func movePin(_ id: String, onto target: String, in choice: Spaces.Choice) async throws {
         let space = shownSpace
-        guard space.spaces.shown == choice, let pinSpace = space.pinSpace, id != target else { return }
-        var rows = sections(in: space).first { $0.title == "Pinned" }?.rows.map(\.id) ?? []
-        guard let from = rows.firstIndex(of: id), let to = rows.firstIndex(of: target) else { return }
-        rows.insert(rows.remove(at: from), at: to)
-        try spaceList?.arrangePins(rows.compactMap(space.member), in: pinSpace.id)
+        guard space.spaces.shown == choice, let pinSpace = space.pinSpace, id != target,
+              let moving = space.member(id), let destination = space.member(target) else { return }
+        let shown = sections(in: space).first { $0.title == "Pinned" }?.rows ?? []
+        let visible = Set(shown.compactMap { space.member($0.id) })
+        try await spaceEdits?.edit { list in
+            guard var pins = list.space(pinSpace.id)?.pins.filter(visible.contains),
+                  let from = pins.firstIndex(of: moving), let to = pins.firstIndex(of: destination) else { return }
+            pins.insert(pins.remove(at: from), at: to)
+            try list.arrangePins(pins, in: pinSpace.id)
+        }
         changed?()
     }
 
