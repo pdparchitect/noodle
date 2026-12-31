@@ -621,9 +621,6 @@ struct RootView: View {
             ToolbarSpacer(.flexible)
             ToolbarItem { MainToolbarPauseControl(state: toolbarState, kickRequest: $kickRequest) }
             ToolbarItem { MainToolbarCallControl(state: toolbarState) }
-            ToolbarItem {
-                if let id = toolbarState.shown.pointConversationID { PointToolbarControl(store: store, conversationID: id) }
-            }
             ToolbarItem { MainToolbarCompanionsMenu(state: toolbarState) }
 
         }
@@ -697,7 +694,6 @@ struct RootView: View {
         var info = Info.none
         var pausedConversationID: UUID?
         var call = Call.none
-        var pointConversationID: UUID?
         var companionsConversationID: UUID?
     }
 
@@ -721,7 +717,6 @@ private struct MainToolbarStateUpdater: View {
 
     private func shown(for conversation: BotConversation) -> MainToolbarState.Shown {
         var shown = MainToolbarState.Shown()
-        shown.pointConversationID = conversation.id
         if conversation.kind == .direct, let agent = store.participants(for: conversation).first, !store.isShared(agent.id) {
             shown.info = .editBot
         } else if conversation.kind == .group {

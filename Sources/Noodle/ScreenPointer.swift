@@ -21,7 +21,9 @@ struct PointToolbarControl: NSViewRepresentable {
         let button = PointButton(image: NSImage(systemSymbolName: "scope", accessibilityDescription: "Point at the screen")!,
                                  target: nil, action: #selector(PointButton.beginPointing))
         button.target = button
-        button.isBordered = false
+        button.bezelStyle = .accessoryBarAction
+        button.showsBorderOnlyWhileMouseInside = true
+        button.symbolConfiguration = .init(pointSize: 17, weight: .bold)
         button.setAccessibilityLabel("Point at the screen")
         button.toolTip = "Point at the screen. Drag to a place or click, then click the place. Escape cancels."
         return button
@@ -49,9 +51,24 @@ struct PointToolbarControl: NSViewRepresentable {
 
 @MainActor final class PointButton: NSButton {
     var start: ((Bool) -> Void)?
+    // NSToolbar starts a tracking loop before forwarding mouseDown to its
+    // controls. Take the press first so Escape can cancel a drag.
+    private var monitor: Any?
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+        guard window != nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            guard let self, let window = self.window, event.window === window, self.isEnabled,
+                  !self.isHiddenOrHasHiddenAncestor,
+                  self.visibleRect.contains(self.convert(event.locationInWindow, from: nil)) else { return event }
+            self.start?(true)
+            return nil
+        }
+    }
     override func mouseDown(with event: NSEvent) { start?(true) }
     @objc func beginPointing() { start?(false) }
-    override var intrinsicContentSize: NSSize { NSSize(width: 28, height: 26) }
+    override var intrinsicContentSize: NSSize { NSSize(width: 36, height: 28) }
 }
 
 @MainActor final class ScreenPointer {
@@ -72,7 +89,6 @@ struct PointToolbarControl: NSViewRepresentable {
         cancel()
         guard let window = button.window else { return }
         self.button = button
-        button.contentTintColor = .systemOrange
         self.drop = drop
         let rect = window.convertToScreen(button.convert(button.bounds, to: nil))
         origin = CGPoint(x: rect.midX, y: rect.midY)
@@ -105,6 +121,7 @@ struct PointToolbarControl: NSViewRepresentable {
             case .leftMouseUp:
                 guard let start = self.pressedAt else { return event }
                 self.pressedAt = nil
+                self.button?.highlight(false)
                 let now = NSEvent.mouseLocation
                 if hypot(now.x - start.x, now.y - start.y) > 4 { self.finish() }
             default: return event
@@ -128,7 +145,7 @@ struct PointToolbarControl: NSViewRepresentable {
         timer?.invalidate(); timer = nil
         monitors.forEach(NSEvent.removeMonitor); monitors.removeAll()
         panels.forEach { $0.orderOut(nil) }; panels.removeAll()
-        button?.contentTintColor = nil
+        button?.highlight(false)
         hover?.cancel(); hover = nil
         previous = nil; pressedAt = nil; drop = nil
     }
@@ -144,11 +161,19 @@ struct PointToolbarControl: NSViewRepresentable {
 
     private func move() {
         let location = NSEvent.mouseLocation
+        let overButton = hypot(location.x - origin.x, location.y - origin.y) < 15
+        guard location != previous || hover != nil else { return }
+        button?.highlight(pressedAt != nil && overButton)
+        if overButton {
+            previous = location
+            draw(to: location, mark: nil)
+            return
+        }
         guard let (_, height, point, display) = destination(location) else { return }
         if location != previous {
             previous = location
             draw(to: location, mark: nil)
-        } else if hover == nil { return }
+        }
         guard hover == nil else { return }
         let overlays = Set(panels.map { CGWindowID($0.windowNumber) })
         hover = Task {
@@ -225,11 +250,13 @@ private final class PointCanvas: NSView {
             orange.setStroke(); path.lineWidth = 3; path.stroke()
         }
         let distance = hypot(end.x - start.x, end.y - start.y)
-        guard distance > 14 else { return }
+        guard distance > 24 else { return }
         let control = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 + min(80, distance / 6))
         let angle = atan2(end.y - control.y, end.x - control.x)
         let arrow = NSBezierPath()
-        arrow.move(to: start)
+        // Leave the crosshair clear while the arrow is visible.
+        let direction = atan2(control.y - start.y, control.x - start.x)
+        arrow.move(to: CGPoint(x: start.x + 14 * cos(direction), y: start.y + 14 * sin(direction)))
         arrow.curve(to: end, controlPoint1: control, controlPoint2: control)
         for offset in [-0.45, 0.45] {
             arrow.move(to: end)

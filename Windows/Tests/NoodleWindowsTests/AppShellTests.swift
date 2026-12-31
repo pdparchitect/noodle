@@ -58,6 +58,35 @@ struct AppShellTests {
         #expect(sent == ["bob: have a look"])
     }
 
+    @MainActor @Test func tabKeepsTheChosenRecipientUntilThePrefixChanges() throws {
+        var sent: [String] = []
+        let items = ["local", "remote"].map { id in
+            PaletteItem(id: id, kind: .bot, title: "Renée", run: {}, send: { sent.append(id + " " + $0) })
+        }
+        let bot = items[1]
+        let offer = try #require(PaletteSelection.completion("@re", for: bot, caret: 3, length: 0, composing: false))
+        #expect(offer.replacement == "@Renée ")
+        #expect(PaletteSelection.completion("@re", for: bot, caret: 2, length: 0, composing: false) == nil)
+        #expect(PaletteSelection.completion("@re", for: bot, caret: 2, length: 1, composing: false) == nil)
+        #expect(PaletteSelection.completion("@re", for: bot, caret: 3, length: 0, composing: true) == nil)
+        let group = PaletteItem(id: "team", kind: .group, title: "Team", run: {})
+        #expect(PaletteSelection.completion("#te", for: group, caret: 3, length: 0, composing: false)?.replacement == "#Team ")
+        #expect(PaletteSelection.completion("Te", for: group, caret: 2, length: 0, composing: false)?.replacement == "Team")
+        var selection = PaletteSelection()
+        selection.accept(offer, for: bot)
+        let text = offer.replacement + "hello"
+        let rows = PaletteItem.results(items, for: text)
+        let selected = selection.index(in: rows, for: text)
+        #expect(selected == 1)
+        rows[Int(selected)].run()
+        #expect(sent == ["remote hello"])
+        selection.move(to: items[0])
+        #expect(selection.index(in: rows, for: text + "!") == 0)
+        selection.move(to: items[1])
+        #expect(selection.index(in: items, for: "@R") == 0)
+        #expect(selection.index(in: items, for: text) == 0)
+    }
+
     /// A shortcut pressed in a conversation's own window acts on that window's conversation, never on the one the main
     /// window has selected: Stop there, the palette on it in the main window; the rest are the app's own.
     @MainActor @Test func shortcutsInAConversationsWindowActOnItsConversation() {

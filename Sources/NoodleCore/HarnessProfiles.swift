@@ -194,10 +194,10 @@ public struct HarnessProfileStore: Sendable {
     }
 
     /// What points the harness at this profile instead of the user's home. Windows names the home's folders apart from
-    /// HOME, and Devin, Antigravity and Muse Code find their own by those, so they move with it.
+    /// HOME, so move those folders too for the harnesses that use them.
     public func environment(_ profile: HarnessProfile) -> [String: String] {
         #if os(Windows)
-        if [.devin, .antigravity, .muse].contains(profile.provider) {
+        if [.devin, .antigravity, .muse, .openCode].contains(profile.provider) {
             let home = loginHome(profile)
             func native(_ url: URL) -> String { url.withUnsafeFileSystemRepresentation { String(cString: $0!) } }
             return homeEnvironment(profile).merging([
@@ -226,13 +226,7 @@ public struct HarnessProfileStore: Sendable {
         case .claudeCode: ["CLAUDE_CONFIG_DIR": accountHome(profile).path]
         // FX has no setting for its folder either, and otherwise keeps logins in the Keychain.
         case .fx: ["HOME": loginHome(profile).path, "FX_DISABLE_KEYCHAIN": "1"]
-        // The login is in the data folder, but the background service it talks
-        // to is found through the state folder, so every folder moves.
-        case .openCode:
-            ["XDG_CONFIG_HOME": loginHome(profile).appendingPathComponent(".config", isDirectory: true).path,
-             "XDG_DATA_HOME": loginHome(profile).appendingPathComponent(".local/share", isDirectory: true).path,
-             "XDG_STATE_HOME": loginHome(profile).appendingPathComponent(".local/state", isDirectory: true).path,
-             "XDG_CACHE_HOME": loginHome(profile).appendingPathComponent(".cache", isDirectory: true).path]
+        case .openCode: OpenCodeStorage.homeEnvironment(loginHome(profile))
         // Copilot keeps logins in the Keychain, out of reach from another home, where it uses this
         // folder instead. Its package is unpacked once for every login, not into each home. Its own
         // setting names the folder too, where the home is not HOME, as on Windows.
@@ -256,7 +250,18 @@ public struct HarnessProfileStore: Sendable {
         default: []
         }
         let base = base.filter { !others.contains($0.key.uppercased()) }
-        return base.merging(environment(profile)) { _, profile in profile }
+        let settings = environment(profile)
+        #if os(Windows)
+        // Windows names variables without regard to case. Do not leave a second spelling of a home or
+        // an OpenCode override that could point a standalone sign-in back at the user's own CLI.
+        if profile.provider == .openCode {
+            return base.filter {
+                let name = $0.key.uppercased()
+                return settings[name] == nil && !name.hasPrefix("OPENCODE_")
+            }.merging(settings) { _, profile in profile }
+        }
+        #endif
+        return base.merging(settings) { _, profile in profile }
     }
 
     /// Where a restricted bot's copy of this profile's login comes from. Claude
