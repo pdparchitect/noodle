@@ -148,3 +148,54 @@ you drag, whichever your terminal uses.
 
 Messages show their formatting: bold, italics, code, lists and quotes, and links with where
 they go. Files are listed under their message; open or save them with `/open` and `/save`.
+
+## Using noodle from a script
+
+Run noodle without arguments to pair and chat first. Scripts on this computer use the
+same pairing and have your access to the Hub. Keep it private. Don’t copy it to a build
+server or give it to another agent.
+
+Start with these commands, replacing Studio and Team with your Hub and conversation.
+
+    noodle hubs
+    noodle --hub Studio bots ls
+    noodle --hub Studio groups ls
+    noodle --hub Studio status Team
+    noodle --hub Studio messages Team --limit 20
+    noodle --hub Studio approvals ls
+    noodle --hub Studio watch Team --bot Blake --match finished
+
+Use a name or an ID. With several Hubs, pass --hub. If names match more than once,
+noodle lists the matching IDs. Reading leaves messages unread, even while the chat app
+is open. To decide an approval, open Noodle interactively.
+
+Messages come newest page first. Use --limit from 1 to 100 (default 50). For the previous
+page pass its successor’s start as --before. For new messages pass the previous total
+count as --after. Positions start at zero.
+
+Watch starts with new messages and phase changes. Use --kind message or --kind phase,
+--bot with a name or ID, --mention with a name or --match with text. Filters combine.
+Mention and text filters show only messages. Watch prints one JSON object per line.
+A ready event marks the start. After a gap event, watch reconnects, prints reconnected
+and fetches missed messages where possible. Check status for phase changes during a gap.
+An edited message can appear again with the same ID.
+
+To send a message or kick a bot, use commands like these.
+
+    noodle --hub Studio send Team "Ready for review"
+    printf 'Here are the results' | noodle --hub Studio send Team - --attach report.txt
+    noodle --hub Studio kick Blake
+
+Put the message in one argument or pipe UTF-8 text. With no text or files, send reads
+the pipe. Use - to read the pipe alongside files. Repeat --attach for several files.
+With files alone, send leaves the pipe untouched.
+
+Sending returns the message ID, conversation ID and attachment IDs in JSON. If the answer is lost, noodle gives you the message ID and stops.
+Check messages for that ID before trying again. Kick returns the bot ID. If the Hub
+asks for confirmation, use /kick in the chat app instead.
+
+Commands other than watch print readable text in a terminal. Pipe the output or add --json for JSON.
+Dates in JSON are milliseconds since 1970. Hidden characters appear as codes in text
+and keep their original values when you read the JSON. Errors go to standard error.
+Exit codes are 2 for a refusal, 3 for no match, 4 for no pairing, 5 for a connection
+failure and 64 for invalid or ambiguous arguments.
