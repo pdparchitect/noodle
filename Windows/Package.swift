@@ -26,6 +26,7 @@ let package = Package(
     dependencies: [
         // Named, so it does not matter what the checkout folder is called.
         .package(name: "Noodle", path: ".."),
+        .package(path: "../Applet/Protocol"),
         .package(path: "../Shared/Brand"),
         .package(path: "../Shared/Document"),
         .package(path: "../Shared/HubLink"),
@@ -62,6 +63,7 @@ let package = Package(
                 .product(name: "NoodleToolConnections", package: "Noodle"),
                 .product(name: "HubLink", package: "HubLink"),
                 .product(name: "HubClient", package: "HubLink"),
+                .product(name: "NoodletFormat", package: "Protocol"),
                 .product(name: "ProductIdentity", package: "Product"),
                 .product(name: "NoodleWallpaperCore", package: "Wallpaper"),
                 .product(name: "NoodleBrand", package: "Brand"),

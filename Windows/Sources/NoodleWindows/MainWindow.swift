@@ -46,6 +46,8 @@ import WinUI
     private var desktop: DesktopSource? { source as? DesktopSource }
     private var tasks: TasksPage?
     private var computers: ComputersPage?
+    private var library: LibraryPage?
+    private var showsLibrary: Bool { desktop?.defaults.bool(forKey: "sidebarShowsLibrary") == true }
     private var previousChat: String?
     /// Conversations open in windows of their own, by their sidebar ID.
     private var windows: [String: ConversationWindow] = [:]
@@ -54,7 +56,13 @@ import WinUI
     /// The page beside the sidebar instead of the conversation, such as Settings, while one is.
     private var page: UIElement? {
         // Usage follows the bots' turns only while it shows.
-        didSet { if let usage, oldValue === usage.root, page !== usage.root { usage.hide() } }
+        didSet {
+            if let usage, oldValue === usage.root, page !== usage.root { usage.hide() }
+            if let library, oldValue === library.root, page !== library.root {
+                library.hide()
+                self.library = nil
+            }
+        }
     }
     private let root: Grid
     /// A conversation to open once the Hub lists it, such as a bot just made.
@@ -94,7 +102,7 @@ import WinUI
         try? window.setTitleBar(titleBar)
         titleBar.paneToggleRequested.addHandler { [navigation] _, _ in navigation.isPaneOpen.toggle() }
         navigation.selectionChanged.addHandler { [weak self] _, args in
-            guard let item = args?.selectedItem as? ConversationItem else { return }
+            guard let item = args?.selectedItem as? ConversationItem, !item.conversationID.hasPrefix("shelf/") else { return }
             MainActor.assumeIsolated { self?.select(item.conversationID) }
         }
         source.changed = { [weak self] in self?.refresh() }
@@ -209,8 +217,12 @@ import WinUI
                         // ItemInvoked precedes SelectionChanged. Only an explicit invocation takes focus
                         // from the sidebar, never a refresh or a right-click on another row.
                         let id = item.conversationID
+                        if id.hasPrefix("shelf/") {
+                            self?.showLibrary(id)
+                            return
+                        }
                         if id.hasPrefix("library/") {
-                            self?.openComputer(id)
+                            self?.openListing(id)
                             return
                         }
                         // Invoke handles a repeated click on the same search result, too.
@@ -499,6 +511,7 @@ import WinUI
                 open(.group(made.group), in: made.place)
             }
         case .searchConversations:
+            if let library, page === library.root { return library.focusSearch() }
             if let tasks, page === tasks.root { return tasks.focusSearch() }
             navigation.isPaneOpen = true
             _ = try? search.focus(.keyboard)
@@ -533,10 +546,11 @@ import WinUI
                 catch { await Dialog.tell("That didn’t work", error.localizedDescription, over: root) }
             }
         })
-        for item in hubs?.spaceHubs.flatMap(\.library) ?? [] {
-            let bots = hubs?.computerHubs.first { $0.spaceKey == item.hub }?.bots ?? []
+        let listings = hubs?.spaceHubs.flatMap(\.library) ?? []
+        for item in listings.sorted(by: { ($0.openedAt ?? .distantPast) > ($1.openedAt ?? .distantPast) }) {
+            let bots = hubs?.hubs.chats.first { $0.spaceKey == item.hub }?.bots ?? []
             let names = bots.filter { item.bots.contains($0.id) }.map { $0.draft.name }
-            items.append(.computer(item, bots: names) { [weak self] in self?.openComputer($0) })
+            items.append(.listing(item, bots: names) { [weak self] in self?.openListing($0) })
         }
         if !places.isEmpty {
             items.append(.command("New Bot", glyph: "\u{E8FA}", shortcut: .newBot) { [weak self] in self?.perform(.newBot) })
@@ -668,6 +682,18 @@ import WinUI
         }
         menu.items.append(order)
         if let desktop = source as? DesktopSource {
+            let toggle = ToggleMenuFlyoutItem()
+            toggle.text = "Show Library"
+            toggle.isChecked = showsLibrary
+            toggle.click.addHandler { [weak self] _, _ in
+                Task { @MainActor in
+                    guard let self, let desktop = self.desktop else { return }
+                    desktop.defaults.set(!self.showsLibrary, forKey: "sidebarShowsLibrary")
+                    desktop.defaults.synchronize()
+                    self.refresh()
+                }
+            }
+            menu.items.append(toggle)
             // Tasks, then which of them the sidebar lists, as the Mac's View › Sidebar offers them.
             menu.items.append(MenuFlyoutSeparator())
             add("Tasks") { [weak self] in self?.showTasks() }
@@ -961,7 +987,10 @@ import WinUI
             }
         }
         if let tasks, page === tasks.root { tasks.refresh() }
-        ComputerWindow.closeExcept(hubs?.computerHubs ?? [])
+        ComputerWindow.closeExcept(hubs?.hubs.chats ?? [])
+        if let library, page === library.root {
+            if let space, showsLibrary { library.refresh(in: space) } else { returnToChat() }
+        }
         if let computers, page === computers.root { computers.refresh() }
         let unread = source.unreadCount
         if unread != badgeCount {
@@ -991,7 +1020,11 @@ import WinUI
 
     /// The sidebar: every bot and group, or while searching those found, then the messages found.
     private func shownSections(in space: DesktopSpace?) -> [ChatSection] {
-        guard isSearching, let hubs else { return desktop?.sections(in: space) ?? source.sections }
+        guard isSearching, let hubs else {
+            var result = desktop?.sections(in: space) ?? source.sections
+            if showsLibrary, let space, let library = LibrarySection.sidebar(space.library) { result.append(library) }
+            return result
+        }
         let found = local.sections(matching: searchText) + hubs.sections(matching: searchText)
         return DesktopSource.searchSections(found, messages: foundMessages, in: space, search: ConversationSearch(searchText))
     }
@@ -1018,14 +1051,25 @@ import WinUI
         }
     }
 
-    private func openComputer(_ id: String) {
+    private func showLibrary(_ id: String) {
+        guard let desktop, let hubs, let section = sections.flatMap(\.rows).first(where: { $0.id == id })?.shelf?.section else { return }
+        library?.hide()
+        let shelf = LibraryPage(section: section, desktop: desktop, hubs: hubs)
+        shelf.back = { [weak self] in self?.returnToChat() }
+        shelf.open = { [weak self] in self?.openListing($0) }
+        library = shelf
+        showPage(shelf.root)
+        shelf.refresh(in: desktop.shownSpace)
+    }
+
+    private func openListing(_ id: String) {
         guard let hubs, let item = hubs.spaceHubs.flatMap(\.library).first(where: { $0.sidebarID == id }),
-              let chats = hubs.computerHubs.first(where: { $0.spaceKey == item.hub }) else { return }
-        ComputerWindow.show(on: chats, computer: item.id, title: item.title)
+              let chats = hubs.hubs.chats.first(where: { $0.spaceKey == item.hub }) else { return }
+        ComputerWindow.show(on: chats, item: item.linkItem, title: item.title)
     }
 
     private static func opensOnItsOwn(_ id: String) -> Bool {
-        id.hasPrefix("approval/") || id.hasPrefix("task/") || id.hasPrefix("library/")
+        id.hasPrefix("approval/") || id.hasPrefix("task/") || id.hasPrefix("library/") || id.hasPrefix("shelf/")
     }
 
     private func select(_ id: String) {
@@ -1152,17 +1196,20 @@ import WinUI
             snippet.text = line
             snippet.visibility = .visible
         }
-        if chat.listing == nil { (Xaml.find(row, "Time") as TextBlock).text = SidebarTimestamp.text(for: chat.lastActivity) }
+        let trailing: TextBlock = Xaml.find(row, "Time")
+        if let shelf = chat.shelf { trailing.text = String(shelf.count) }
+        else if chat.listing == nil { trailing.text = SidebarTimestamp.text(for: chat.lastActivity) }
         item.content = row
         try? AutomationProperties.setName(item, match ? title + ", " + chat.title : [title, chat.pause?.summary].compactMap { $0 }.joined(separator: ", "))
         // The bot's picture, or for a group the People glyph on a gradient, before the name.
         let picture: Grid = Xaml.find(row, "Picture")
-        if chat.listing != nil {
+        if let glyph = chat.listing?.glyph ?? chat.shelf?.section.glyph {
             item.selectsOnInvoked = false
             let icon = FontIcon()
-            icon.glyph = "\u{E7F4}"
+            icon.glyph = glyph
             picture.children.append(icon)
-            try? AutomationProperties.setName(item, "\(title), computer, \(chat.detail)")
+            let detail = chat.listing.map { $0.kindName.lowercased() + ", " + chat.detail } ?? chat.tip
+            try? AutomationProperties.setName(item, "\(title), \(detail)")
         } else {
             picture.children.append(BotAvatar.element(chat.picture, name: title, size: 24))
         }
@@ -1327,7 +1374,7 @@ import WinUI
             }
         }
         if chat.listing != nil {
-            add("Open") { [weak self] in self?.openComputer(id) }
+            add("Open") { [weak self] in self?.openListing(id) }
             if desktop?.shownSpace.pinSpace != nil { pins() }
             return
         }
@@ -1435,7 +1482,7 @@ enum Xaml {
 
     /// Stretch the viewport, then cap just its first column. A MaxWidth on the content itself
     /// centers narrow pages in a wide ScrollViewer and moves their left edge as the page changes.
-    static func page(_ contents: String = "", spacing: Int = 8) -> ScrollViewer {
+    static func page(_ contents: String = "", spacing: Int = 8, maxWidth: Int = 880) -> ScrollViewer {
         load("""
         <ScrollViewer xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -1443,7 +1490,7 @@ enum Xaml {
                       HorizontalContentAlignment="Stretch" VerticalContentAlignment="Top">
           <Grid Padding="24,16,24,24">
             <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*" MaxWidth="880"/>
+              <ColumnDefinition Width="*" MaxWidth="\(maxWidth)"/>
               <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <StackPanel x:Name="Content" Spacing="\(spacing)">\(contents)</StackPanel>

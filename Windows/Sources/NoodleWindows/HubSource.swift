@@ -24,6 +24,15 @@ import ProductIdentity
         return (store, row.thread.conversationID)
     }
 
+    private var libraries: [ObjectIdentifier: JoinedLibrary] = [:]
+
+    func library(on chats: HubChats) -> JoinedLibrary {
+        if let kept = libraries[chats.id], kept.chats === chats { return kept }
+        let library = JoinedLibrary(chats)
+        libraries[chats.id] = library
+        return library
+    }
+
     private var shown: String?
     private var running: Task<Void, Never>?
     private var changeScheduled = false
@@ -85,7 +94,14 @@ import ProductIdentity
             _ = sections
             _ = archived
             _ = ownerAway
-            _ = hubs.chats.map { ($0.isLoaded, $0.isConnected, $0.error, $0.computers, $0.pairing.status) }
+            let joined = Set(hubs.chats.map(\.id))
+            libraries = libraries.filter { joined.contains($0.key) }
+            for chats in hubs.chats {
+                _ = (chats.isLoaded, chats.error, chats.computers, chats.browsers, chats.pairing.status)
+                let joined = library(on: chats)
+                _ = joined.cache.noodlets
+                joined.followChanges()
+            }
             if let shown { _ = chat(shown) }
         } onChange: { [weak self] in
             Task { @MainActor in self?.scheduleChange() }
@@ -140,7 +156,7 @@ import ProductIdentity
             guard let key = chats.spaceKey else { return nil }
             let rows = chats.threads.map { ($0.conversationID, Self.id(HubList.Row(chats: chats, thread: $0).id)) }
             let computers = chats.computers.filter { ComputerWindow.action(for: $0, status: chats.pairing.status) != nil }
-            let library = HubLibrary.computers(computers, on: chats.pairing) { $0 }
+            let library = self.library(on: chats).listings(computers: computers)
             var bots: [UUID: Set<UUID>] = [:]
             if !library.isEmpty {
                 for bot in chats.bots { bots[bot.conversationID] = [bot.id] }

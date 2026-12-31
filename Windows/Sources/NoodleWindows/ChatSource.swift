@@ -249,6 +249,11 @@ struct ChatRow: Equatable, Identifiable {
     /// For a task or approval, the conversation it belongs to.
     var work: CustomSpace.Member? = nil
     var listing: LibraryListing? = nil
+    struct Shelf: Equatable {
+        let section: LibrarySection
+        let count: Int
+    }
+    var shelf: Shelf? = nil
 }
 
 extension ConversationRowDetail {

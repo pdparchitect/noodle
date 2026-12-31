@@ -35,7 +35,7 @@ struct PaletteItem {
                               send: (@MainActor (String, String) -> Void)? = nil) -> [Self] {
         var seen = Set<String>()
         let rows = sections.flatMap(\.rows).filter {
-            $0.listing == nil && !$0.id.hasPrefix("approval/") && !$0.id.hasPrefix("task/") && !$0.id.hasPrefix("match/") && seen.insert($0.id).inserted
+            $0.listing == nil && $0.shelf == nil && !$0.id.hasPrefix("approval/") && !$0.id.hasPrefix("task/") && !$0.id.hasPrefix("match/") && seen.insert($0.id).inserted
         }
         return rows.sorted { $0.lastActivity > $1.lastActivity }.map { row in
             let about = row.tip.components(separatedBy: "\n").first ?? ""
@@ -47,9 +47,15 @@ struct PaletteItem {
         }
     }
 
-    static func computer(_ item: LibraryListing, bots: [String], open: @escaping @MainActor (String) -> Void) -> Self {
-        Self(id: item.sidebarID, kind: .machine, title: item.title, detail: item.detail ?? "",
-             keywords: bots + [item.detail].compactMap { $0 }, glyph: "\u{E7F4}", run: { open(item.sidebarID) })
+    static func listing(_ item: LibraryListing, bots: [String], open: @escaping @MainActor (String) -> Void) -> Self {
+        let kind: CommandPaletteKind = switch item.kind {
+        case .noodlet: .noodlet
+        case .computer: .machine
+        case .browser: .browser
+        }
+        return Self(id: item.sidebarID, kind: kind, title: item.title,
+                    detail: item.kind == .noodlet ? bots.joined(separator: ", ") : item.detail ?? "",
+                    keywords: bots + [item.category, item.detail].compactMap { $0 }, glyph: item.glyph, run: { open(item.sidebarID) })
     }
 
     /// What a conversation's command does, given with the conversation it names.

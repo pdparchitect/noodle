@@ -97,6 +97,8 @@ public enum HubThread: Equatable, Sendable {
     public internal(set) var connections: [LinkConnection] = []
     public internal(set) var computers: [LinkComputer] = []
     public internal(set) var browsers: [LinkBrowser] = []
+    /// A device showing the Library reloads its cached list on this signal and when it reconnects.
+    public private(set) var noodletRevision = 0
     /// Each conversation's messages this device has, oldest first.
     public internal(set) var conversations: [UUID: [LinkMessage]] = [:]
     /// Where the earliest message here sits in each conversation; above zero, earlier ones wait on the Hub.
@@ -293,8 +295,9 @@ public enum HubThread: Equatable, Sendable {
             if pairing.takeSignInPage(for: id, url: url) { onSignInPage?(id, url) }
         case .backgroundChanged(let id, let background):
             keep(background, for: id)
-        // What only the Mac and phone apps show: the Library, live views, calls and effects.
-        case .noodletsChanged, .computerCreated, .surfaceOpened,
+        case .noodletsChanged:
+            noodletRevision &+= 1
+        case .computerCreated, .surfaceOpened,
              .surfaceFailed, .surfaceControls, .usersChanged, .effectWaiting, .callRinging, .callStopped,
              // Only a device that runs bots gets these.
              .hostedNote:
