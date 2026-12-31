@@ -2056,6 +2056,8 @@ public struct LinkShare: Codable, Equatable, Identifiable, Sendable {
 
 /// How every app words a share.
 extension LinkShare {
+    public var needsAnswer: Bool { state == .waiting }
+
     public var title: String {
         switch state {
         case .waiting: "Wants You to Share Privately"

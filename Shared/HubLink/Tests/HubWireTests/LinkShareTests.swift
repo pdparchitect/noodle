@@ -6,6 +6,18 @@ import HubWire
 import XCTest
 
 final class LinkShareTests: XCTestCase {
+    func testOnlyAWaitingShareNeedsAnAnswer() {
+        var share = used(openedUntil: nil)
+        share.requested = true
+        share.state = .waiting
+        XCTAssertTrue(share.needsAnswer)
+        for state in [LinkShare.State.shared, .used, .expired, .declined, .removed, .withdrawn] {
+            share.state = state
+            XCTAssertFalse(share.needsAnswer, state.rawValue)
+        }
+        XCTAssertFalse(used(openedUntil: Date().addingTimeInterval(600)).needsAnswer)
+    }
+
     private func used(openedUntil: Date?) -> LinkShare {
         LinkShare(id: UUID(), requested: false, items: [.init(name: "Notes", kind: .file)], state: .used, once: true, createdAt: Date(), openedUntil: openedUntil)
     }

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Private requests for files or secrets have a purple lock and outline until you answer or the request ends.
+
 ### Added
 
 - Drag folders from Finder onto the Folders sheet to add several at once.

@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Changed
 
+- Private requests for files or secrets have a purple lock and outline until you answer or the request ends.
 - In Edit Bot, one Sharing row shows the total across Hubs. Choose a Hub to see its people.
 
 ### Added

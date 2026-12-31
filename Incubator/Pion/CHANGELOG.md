@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Private requests for files or secrets have a purple lock and outline until you answer or the request ends.
+
 ### Added
 
 - Point to a noodlet card in a conversation to play its silent preview.

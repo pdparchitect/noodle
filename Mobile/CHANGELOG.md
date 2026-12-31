@@ -9,6 +9,7 @@
 
 ### Changed
 
+- Private requests for files or secrets have a purple lock and outline until you answer or the request ends.
 - In Edit Bot, one Sharing row shows the total across Hubs. Choose a Hub to see its people.
 
 ### Fixed
@@ -17,6 +18,7 @@
 
 ### What to Test
 
+- Check that only unanswered private requests are purple. Try Share and Decline in light and dark mode with Increase Contrast on.
 - Check that Activity starts with the harness name, follows a model switch without reopening the screen and clears the subtitle when the bot stops.
 - Open Activity while a bot is using another login. Check that its name is marked temporary and disappears when the bot returns to its own login.
 - Hold a noodlet card with a video in a group, then tap to open it. Check that Reduce Motion keeps the picture still.
