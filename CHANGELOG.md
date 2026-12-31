@@ -16,6 +16,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- On Linux servers, scrolling in live views of noodlets and browser pages now moves the content under the pointer.
 - On Windows, opening a chat from the command palette no longer briefly replaces sidebar pictures with initials.
 - On Windows, the attachment and send buttons line up with the message box and have equal spacing.
 
