@@ -12,12 +12,13 @@ Do not publish a release unless the user explicitly asks.
 
 # Issues
 
-Label every issue you create with each product and platform it is about, besides `bug` or `enhancement`:
+Label every issue you create with its type, and with each product and platform it is about:
 
+- Type, exactly one: `bug`, `enhancement` (a feature or improvement), `documentation`, or `task` (internal work or research).
 - Product: `noodle`, `hub`, `server`, `computer`, `browser`, `applet`, `terminal`, `pion`, `rook`.
 - Platform: `macos`, `windows`, `linux`, `ios`.
 
-Leave out either kind when the issue is general. If a label is missing on GitHub, create it with that name.
+Leave out product or platform when the issue is general.
 
 # Crediting people
 
