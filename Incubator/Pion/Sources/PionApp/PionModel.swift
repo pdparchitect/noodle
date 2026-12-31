@@ -30,6 +30,8 @@ import UniformTypeIdentifiers
     let harnessProfiles: HarnessProfilesController
     /// What the agents used, as Noodle keeps it, for the Usage window.
     let usage: UsageHistory
+    /// Whether Pion is opened again by itself, and what says it is not running.
+    let keepRunning = KeepRunning()
     /// Each agent's spending budget, counted from `usage`, as in Noodle.
     let budgets: BotBudgets
     let computers: ComputerController
@@ -720,6 +722,30 @@ import UniformTypeIdentifiers
             investigations: order.arranged(cases) { self.countsAsUnread($0.id) },
             groups: rest.filter { $0.kind == .group && investigation($0.id) == nil },
             agents: rest.filter { $0.kind == .direct })
+    }
+
+    /// Pion's menu bar item, off until turned on in Settings › General.
+    var showsMenuBar = UserDefaults.standard.bool(forKey: "PionShowsMenuBar") {
+        didSet { UserDefaults.standard.set(showsMenuBar, forKey: "PionShowsMenuBar") }
+    }
+
+    /// Open Investigations, the one with the newest message first.
+    var recentOpenInvestigations: [Investigation] {
+        conversations.compactMap { conversation in
+            investigation(conversation.id).flatMap { $0.isClosed ? nil : (investigation: $0, at: lastActivity(of: conversation)) }
+        }.sorted { $0.at > $1.at }.map(\.investigation)
+    }
+
+    /// The severity of the most severe open Investigation; nil while none is assessed.
+    var worstOpenSeverity: Investigation.Severity? { investigations.filter { !$0.isClosed }.compactMap(\.severity).max() }
+
+    /// Open Investigations an agent is working on. An agent's harness does not say which conversation a turn is for, so
+    /// a working agent counts for the one, of all its conversations, with the newest message.
+    var workingInvestigations: Set<UUID> {
+        Set(agents.filter { phase(of: $0) == .working }.compactMap { agent in
+            let latest = conversations.filter { $0.participantIDs.contains(agent.id) }.max { lastActivity(of: $0) < lastActivity(of: $1) }
+            return latest.flatMap { investigation($0.id) }.flatMap { $0.isClosed ? nil : $0.id }
+        })
     }
 
     /// An Investigation's title, an agent's name or a group's, as Noodle shows a name: its first line, shortened when long.

@@ -11,7 +11,9 @@
 	<key>LSBackgroundOnly</key>
 	<true/>
 	<!-- Linked in as it is, so nothing here is filled in by Xcode. -->
-	<key>NoodleHubGroup</key>
+	<key>NoodleKeeperGroup</key>
 	<string>S8VNVK39LH.com.pdparchitect.noodle.hub</string>
+	<key>NoodleKeptApp</key>
+	<string>com.pdparchitect.noodle.hub</string>
 </dict>
 </plist>

@@ -30,7 +30,11 @@ let package = Package(
             .product(name: "SurfaceRecording", package: "SurfaceEncoding"),
             .product(name: "Yams", package: "Yams"),
         ]),
-        .executableTarget(name: "nappletd", dependencies: ["NAppletKit", .product(name: "SurfaceEncoding", package: "SurfaceEncoding")]),
+        .executableTarget(name: "nappletd", dependencies: [
+            "NAppletKit",
+            .product(name: "NoodleWPE", package: "WPE"),
+            .product(name: "SurfaceEncoding", package: "SurfaceEncoding"),
+        ]),
         .testTarget(name: "NAppletKitTests", dependencies: [
             "NAppletKit", .product(name: "NoodletWeb", package: "Protocol"), .product(name: "SurfaceEncoding", package: "SurfaceEncoding"),
             .product(name: "TrustedFiles", package: "TrustedFiles"),

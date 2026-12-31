@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.79.0] - 2026-12-31
+
 ### Added
 
 - The last picture of a computer’s screen is kept for its owner’s Library, and deleted with the computer or when it goes to somebody else.

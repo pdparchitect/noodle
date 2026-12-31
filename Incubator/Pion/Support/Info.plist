@@ -100,6 +100,9 @@
 	<!-- Send to Pion leaves what it sends here, as Noodle's Send to Noodle does. -->
 	<key>NoodleSharedGroup</key>
 	<string>$(DEVELOPMENT_TEAM).$(PION_APP_BUNDLE_ID).sharing</string>
+	<!-- Where Pion notes that it is running, for the helper that opens it again. -->
+	<key>NoodleKeeperGroup</key>
+	<string>$(DEVELOPMENT_TEAM).$(PION_APP_BUNDLE_ID).sharing</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
 	<key>LSMultipleInstancesProhibited</key>

@@ -383,6 +383,7 @@ struct Sidebar: View {
     @ViewBuilder private func sections(line: ConversationRowDetail, icons: Bool) -> some View {
         let sections = model.sidebarSections(ConversationOrder(rawValue: order) ?? .standard)
         let closed = model.investigations.filter(\.isClosed).sorted { $0.updatedAt > $1.updatedAt }
+        KeepRunningNotice(model: model)
         SidebarApprovals(store: model, agents: model.agents, inList: !icons)
         SidebarTasks(store: model, filter: taskFilter, inList: !icons)
         pinned(sections.pinned, line: line, icons: icons)

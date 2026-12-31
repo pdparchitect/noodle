@@ -31,7 +31,11 @@ let package = Package(
             .product(name: "SurfaceEncoding", package: "SurfaceEncoding"),
             .product(name: "Yams", package: "Yams"),
         ]),
-        .executableTarget(name: "nbrowserd", dependencies: ["NBrowserKit", .product(name: "SurfaceEncoding", package: "SurfaceEncoding")]),
+        .executableTarget(name: "nbrowserd", dependencies: [
+            "NBrowserKit",
+            .product(name: "NoodleWPE", package: "WPE"),
+            .product(name: "SurfaceEncoding", package: "SurfaceEncoding"),
+        ]),
         .testTarget(name: "NBrowserKitTests", dependencies: [
             "NBrowserKit", .product(name: "BrowserService", package: "BrowserProtocol"), .product(name: "TrustedFiles", package: "TrustedFiles"),
         ]),

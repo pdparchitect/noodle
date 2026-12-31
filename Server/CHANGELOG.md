@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-31
+
 ### Added
 
 - The last picture of a computer’s screen is kept for its owner’s Library, and deleted with the computer or when it goes to somebody else.
@@ -10,6 +12,7 @@
 
 - Something you share privately is shared once, also when the connection drops and you try again.
 - Files from private shares that a stopped command left behind are deleted.
+- Browser and Applet include AppArmor profiles for Ubuntu 24.04 so opening the first page no longer stops the service. Both check at startup that WebKit can create its sandbox and explain how to fix a missing prerequisite.
 
 ## [0.22.0] - 2026-12-30
 

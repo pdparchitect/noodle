@@ -46,8 +46,8 @@ output="$project_root/dist/$product-$version"
 [[ ! -e "$output" ]] || { print -u2 "Release output already exists: $output"; exit 1; }
 [[ "$(uname -m)" == arm64 ]] || { print -u2 "Public $app_folder archives require Apple silicon."; exit 1; }
 
-# An app with Support/APP-Release.entitlements reaches iCloud in public releases, which takes its Developer
-# ID provisioning profile, passed as <APP>_PROVISIONING_PROFILE_PATH. Other builds never carry either.
+# An app with Support/APP-Release.entitlements holds more in public releases, such as iCloud, which takes its
+# Developer ID provisioning profile, passed as <APP>_PROVISIONING_PROFILE_PATH. Other builds never carry either.
 release_signing=()
 if [[ -f "$folder/Support/$app_folder-Release.entitlements" ]]; then
     profile_variable="${setting}_PROVISIONING_PROFILE_PATH"

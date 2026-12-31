@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-31
+
 ### Fixed
 
 - A file shared for one use that the bot still has open says so on its card, and you can remove it.

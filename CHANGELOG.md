@@ -9,6 +9,15 @@ All notable changes to Noodle are documented here, following
 ### Added
 
 - Choose **Window → Library** (**⌥⌘L**) to see your noodlets, computers and browsers in a window of their own: each category a row of cards, with a search over all of them and your spaces to switch between. Use the arrow keys and Return to choose and open cards, including on category pages and in search results. If a card disappears, focus moves to a nearby card. VoiceOver names the kind of card.
+
+### Fixed
+
+- Your own keyboard shortcuts all stay when a new version adds a shortcut whose key you already use. The new one starts without a key.
+
+## [0.118.0] - 2026-12-31
+
+### Added
+
 - The Library has a Private category for noodlets marked private.
 - Poke a bot to hear how it is getting on: right-click it, or a group, in the sidebar and choose **Poke**. It answers in a few lines, without you typing anything.
 - A computer’s card in the Library shows what was last on its screen, also while the computer is off. For one kept on a Hub, the Hub needs its next version too.
@@ -20,7 +29,6 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
-- Your own keyboard shortcuts all stay when a new version adds a shortcut whose key you already use. The new one starts without a key.
 - In Choose Conversation and the command palette (⌘K), a message to an archived or suspended bot no longer goes to another bot whose name it starts with.
 - Something you share privately is shared once, also when the connection drops and you try again.
 - A file shared for one use that the bot still has open says so on its card, and you can remove it.
