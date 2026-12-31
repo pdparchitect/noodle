@@ -4,6 +4,7 @@
 
 ### Added
 
+- Activity shows the model the bot is running as soon as its harness reports it.
 - Touch and hold a noodlet card to play its video preview. On iPad, you can also point to it.
 
 ### Changed
@@ -16,6 +17,7 @@
 
 ### What to Test
 
+- Check that Activity starts with the harness name, follows a model switch without reopening the screen and clears the subtitle when the bot stops.
 - Open Activity while a bot is using another login. Check that its name is marked temporary and disappears when the bot returns to its own login.
 - Hold a noodlet card with a video in a group, then tap to open it. Check that Reduce Motion keeps the picture still.
 - Open Sharing with one Hub and then several. Check that the counts follow changes when you go back and that an offline Hub leaves the others available.

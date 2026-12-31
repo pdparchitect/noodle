@@ -119,8 +119,12 @@ public final class ActivityWindowController: NSWindowController, NSWindowDelegat
             empty.centerXAnchor.constraint(equalTo: output.centerXAnchor),
             empty.centerYAnchor.constraint(equalTo: output.centerYAnchor)
         ])
-        panel.contentView = AnnotationPreviewFrame(content: content, filename: noun, kindLabel: "",
+        let frame = AnnotationPreviewFrame(content: content, filename: noun, kindLabel: "",
             closeHint: "Close \(noun) (Esc or ⌘W)", closeLabel: "Close \(noun)")
+        frame.kind.lineBreakMode = .byTruncatingMiddle
+        frame.kind.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        frame.kind.widthAnchor.constraint(lessThanOrEqualTo: frame.widthAnchor, multiplier: 0.65).isActive = true
+        panel.contentView = frame
         // Rendering is batched independently of token rate and runtime callbacks.
         timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -143,6 +147,7 @@ public final class ActivityWindowController: NSWindowController, NSWindowDelegat
         let title = log.activityTitle ?? ""
         if let frame = window?.contentView as? AnnotationPreviewFrame, frame.kindLabel != title {
             frame.kindLabel = title
+            frame.kind.toolTip = title.isEmpty ? nil : title
         }
         if revision != log.revision {
             output.update(log.entries)
@@ -411,7 +416,7 @@ final class ActivityEmptyLabel: NSTextField {
 /// A dark floating frame with a close button and a title, around a preview or a log.
 @MainActor public final class AnnotationPreviewFrame: NSVisualEffectView {
     private let title = NSTextField(labelWithString: "")
-    private let kind = NSTextField(labelWithString: "")
+    fileprivate let kind = NSTextField(labelWithString: "")
     public var filename: String {
         get { title.stringValue }
         set { title.stringValue = newValue }
