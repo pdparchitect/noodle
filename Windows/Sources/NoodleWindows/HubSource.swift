@@ -508,13 +508,14 @@ import ProductIdentity
         return (row, message, file)
     }
 
-    func openComputer(_ attachment: ShownAttachment, in id: String) throws {
-        guard let (row, _, file) = message(of: attachment, in: id),
-              let computer = LiveComputer.id(in: file.url), file.url == attachment.url else {
-            throw LinkError("This computer card is no longer available.")
+    func openLiveCard(_ attachment: ShownAttachment, in id: String) throws {
+        guard let (row, message, file) = message(of: attachment, in: id),
+              message.conversationID == row.thread.conversationID, file.url == attachment.url,
+              let item = LiveCard.item(in: file.url), row.chats.offers(item) else {
+            throw LinkError("This live view is no longer available.")
         }
-        ComputerWindow.show(on: row.chats, computer: computer, title: file.card?.title ?? file.filename,
-                            card: .openSurface(conversationID: row.thread.conversationID, attachmentID: file.id))
+        let card = LinkSource.card(conversationID: message.conversationID, attachmentID: file.id)
+        ComputerWindow.show(on: row.chats, item: item, title: file.card?.title ?? file.filename, card: card.surface)
     }
 
     /// Where a file can be forwarded: every bot and group that takes messages now, but its own conversation.

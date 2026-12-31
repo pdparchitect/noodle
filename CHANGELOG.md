@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- On Windows, click a noodlet card in a Hub conversation to open it live.
+
 ### Fixed
 
 - On Mac, model downloads double-check free space when macOS reports zero, so they can start when there is enough room.
