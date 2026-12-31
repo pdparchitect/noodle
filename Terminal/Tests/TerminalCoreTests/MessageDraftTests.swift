@@ -3,6 +3,7 @@
 
 import Foundation
 import HubClient
+import HubLink
 import Testing
 @testable import TerminalCore
 
@@ -43,9 +44,39 @@ struct MessageDraftTests {
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: first)
         #expect(throws: (any Error).self) { _ = try DraftItem.dropped(link.absoluteString) }
         #endif
-        try Data("#!/bin/sh\n".utf8).write(to: second)
-        #expect(throws: (any Error).self) { _ = try DraftItem.dropped(paste) }
-        #expect(throws: (any Error).self) { try DraftItem.check(second) }
+        #expect(throws: (any Error).self) { try DraftItem.check(folder) }
+    }
+
+    @Test func sendingScriptsDoesNotOpenThem() throws {
+        let script = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).sh")
+        defer { try? FileManager.default.removeItem(at: script) }
+        let data = Data("#!/bin/sh\n".utf8)
+        try data.write(to: script)
+        #if !os(Windows)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        #endif
+        let items = try #require(try DraftItem.dropped(script.absoluteString))
+        #expect(items.compactMap(\.file?.url) == [script])
+        #expect(try DraftItem.check(script) == data.count)
+        #expect(try !DownloadedAttachment.canOpen(script))
+    }
+
+    @Test func changingConversationKeepsTextAndInsertionPointButReleasesPictures() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let png = Data(AvatarDrawing.png(AvatarDrawing.picture(colours: [1], dimmed: false, scale: 1)))
+        var draft = try [DraftItem.letter("a"), .chip(HubDraftFile(png: png, in: folder)), .letter("b")]
+        let temporary = try #require(draft[1].file?.url)
+        let original = folder.appendingPathComponent("original.png")
+        try png.write(to: original)
+        draft.append(try .chip(HubDraftFile(original)))
+        var cursor = 2
+        draft.removeAttachments(cursor: &cursor)
+        #expect(cursor == 1)
+        #expect(draft.count == 2)
+        #expect(String(draft.compactMap(\.character)) == "ab")
+        #expect(!FileManager.default.fileExists(atPath: temporary.path))
+        #expect(try Data(contentsOf: original) == png)
     }
 
     @Test func removingAnImageChipDeletesOnlyItsTemporaryFile() throws {

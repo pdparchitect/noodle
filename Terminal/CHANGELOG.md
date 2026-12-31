@@ -4,7 +4,7 @@
 
 ### Added
 
-- Drop files into a message or paste a screenshot with `/paste`. Review the attachments and press Return to send them with your text.
+- Drop files into a message or paste a screenshot with `/paste`. Review the attachments and press Return to send them with your text. Changing conversations removes the attachments and keeps your text.
 
 ### Changed
 

@@ -35,7 +35,6 @@ package enum DraftItem {
         guard values.isRegularFile == true, values.isSymbolicLink != true, let size = values.fileSize else {
             throw LinkError("Choose a regular file instead of a link or device.")
         }
-        guard try DownloadedAttachment.canOpen(url) else { throw LinkError("This file can run code. Choose another file.") }
         return size
     }
 
@@ -96,5 +95,13 @@ package enum DraftItem {
         }
         guard quote == nil, !escaped, finish(), !result.isEmpty else { return nil }
         return result
+    }
+}
+
+extension Array where Element == DraftItem {
+    /// Keep the insertion point in the text when a recipient change releases the attached files.
+    package mutating func removeAttachments(cursor: inout Int) {
+        cursor = prefix(cursor).count { $0.character != nil }
+        removeAll { $0.file != nil }
     }
 }

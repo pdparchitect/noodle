@@ -99,6 +99,8 @@ if your terminal passes the shortcut through. On Linux, this needs `wl-paste` or
 
 Type a message before or after the files and press Return to send everything together.
 Backspace immediately after an attachment removes it. Escape clears the draft.
+If the conversation changes, the attachments are removed and your text stays in place.
+You can send scripts as files. Noodle Terminal still won’t open a script you receive.
 
 ## Commands
 

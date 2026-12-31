@@ -120,7 +120,11 @@ struct Command {
     var current: HubList.Row.Key? {
         didSet {
             // When a conversation disappears or the space changes, never carry files to a different recipient.
-            if oldValue != current, hasAttachments { setInput("") }
+            if oldValue != current, hasAttachments {
+                input.removeAttachments(cursor: &cursor)
+                suggestion = 0
+                tell("Conversation changed. Removed attachments.")
+            }
         }
     }
     var input: [DraftItem] = []
@@ -352,7 +356,11 @@ struct Command {
         redrawScheduled = false
         // The conversation on screen stays put as others move up the list; one that left it gives way to the first.
         let listed = rows
-        if current == nil || !listed.contains(where: { $0.id == current }), let first = listed.first {
+        if listed.isEmpty, current != nil {
+            current = nil
+            scroll = 0
+            selected = nil
+        } else if let first = listed.first, current == nil || !listed.contains(where: { $0.id == current }) {
             current = first.id
             first.chats.shownConversation = first.thread.conversationID
             scroll = 0
