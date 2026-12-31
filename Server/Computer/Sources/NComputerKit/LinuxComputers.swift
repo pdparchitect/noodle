@@ -219,6 +219,18 @@ import SurfaceWire
         await stop(computer.id)
         try FileManager.default.removeItem(at: library.directory(for: computer.id))
         secrets.delete(computer.id)
+        await cleanBases(for: computer.kind)
+    }
+
+    private func cleanBases(for kind: ComputerKind) async {
+        let system: QEMUBases.System
+        switch kind {
+        case .windows: system = .windows
+        case .macOS: system = .macOS
+        case .linux: system = .linux
+        default: return
+        }
+        await QEMUBases(data: library.root, system: system).cleanAfterDeletion()
     }
 
     // MARK: Clients'
@@ -336,6 +348,7 @@ import SurfaceWire
             try FileManager.default.removeItem(at: library.directory(for: id))
             secrets.delete(id)
             failed[id] = nil
+            await cleanBases(for: computer.kind)
             return .init()
         case .stop:
             // A person using the computer live keeps it running until they close the view.

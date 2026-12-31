@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- On Linux, rebuilding a Windows, macOS or Ubuntu base keeps existing computers on their original disk and firmware.
+
 ## [0.24.0] - 2026-12-31
 
 ### Added

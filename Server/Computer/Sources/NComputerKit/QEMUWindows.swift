@@ -46,23 +46,27 @@ import Glibc
     public func install(_ computer: Computer, in folder: URL,
                         progress: @escaping @MainActor (String) -> Void) async throws -> WindowsAgent {
         guard let firmware = WindowsFirmware.find(data: data), let guest else { throw ComputerError(unavailable() ?? "Windows cannot run here.") }
-        let base = WindowsBase(folder: data.appendingPathComponent("Windows", isDirectory: true))
-        try await ensure(base, firmware: firmware, guest: guest, progress: progress)
-        let (_, drivers) = try await media(progress: progress, windows: false)
+        let (machine, drivers) = try await QEMUBases(data: data, system: .windows).install { destination in
+            try await make(WindowsBase(folder: destination), firmware: firmware, guest: guest, progress: progress)
+        } attach: { source in
+            let base = WindowsBase(folder: source)
+            let (_, drivers) = try await media(progress: progress, windows: false)
 
-        progress("Setting up Windows")
-        var machine = WindowsMachine(folder: folder, firmware: firmware, cpus: computer.cpuCount, memoryGiB: computer.memoryGiB,
-                                     displayMode: computer.windowsDisplayMode)
-        machine.network = computer.networkEnabled
-        for directory in [machine.run, machine.tpm] { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
-        // New files there, the disk among them, skip a copy-on-write file system's copying.
-        _ = try? await Self.run("chattr", ["+C", folder.path])
-        try await Self.run("qemu-img", machine.thinDisk(on: base.disk, gibibytes: computer.diskGiB))
-        try? FileManager.default.removeItem(at: machine.variables)
-        try FileManager.default.copyItem(at: base.variables, to: machine.variables)
-        // The account's password is the base's, kept for whoever needs to sign in themselves; bots use the agent.
-        if let password = FileManager.default.contents(atPath: base.password.path) {
-            FileManager.default.createFile(atPath: folder.appendingPathComponent("password").path, contents: password, attributes: [.posixPermissions: 0o600])
+            progress("Setting up Windows")
+            var machine = WindowsMachine(folder: folder, firmware: firmware, cpus: computer.cpuCount, memoryGiB: computer.memoryGiB,
+                                         displayMode: computer.windowsDisplayMode)
+            machine.network = computer.networkEnabled
+            for directory in [machine.run, machine.tpm] { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+            // New files there, the disk among them, skip a copy-on-write file system's copying.
+            _ = try? await Self.run("chattr", ["+C", folder.path])
+            try await Self.run("qemu-img", machine.thinDisk(on: base.disk, gibibytes: computer.diskGiB))
+            try? FileManager.default.removeItem(at: machine.variables)
+            try FileManager.default.copyItem(at: base.variables, to: machine.variables)
+            // The account's password is the base's, kept for whoever needs to sign in themselves; bots use the agent.
+            if let password = FileManager.default.contents(atPath: base.password.path) {
+                _ = FileManager.default.createFile(atPath: folder.appendingPathComponent("password").path, contents: password, attributes: [.posixPermissions: 0o600])
+            }
+            return (machine, drivers)
         }
         let answers = try await answersDisc(in: machine.run, guest: guest, answerFile: nil)
         try await launch(machine, installing: .init(windows: nil, drivers: drivers, answers: answers))
@@ -78,17 +82,6 @@ import Glibc
         return try await settle(agent, machine)
     }
 
-    /// Makes the base unless a current one is there; a second computer made meanwhile waits for the same one.
-    private var making: Task<Void, Error>?
-    private func ensure(_ base: WindowsBase, firmware: WindowsFirmware, guest: URL, progress: @escaping @MainActor (String) -> Void) async throws {
-        if base.isCurrent { return }
-        if let making { return try await making.value }
-        let task = Task { try await self.make(base, firmware: firmware, guest: guest, progress: progress) }
-        making = task
-        defer { making = nil }
-        try await task.value
-    }
-
     /// Windows copied to the base's disk: Setup runs from Microsoft's disc with the answers, and QEMU stops at its
     /// first restart, before Windows' first start.
     private func make(_ base: WindowsBase, firmware: WindowsFirmware, guest: URL, progress: @escaping @MainActor (String) -> Void) async throws {
@@ -96,13 +89,14 @@ import Glibc
         guard let windows else { throw ComputerError("Windows' install disc is missing.") }
         progress("Installing Windows")
         // One left making the base when ncomputerd stopped is turned off: this one starts again.
-        if isRunning(in: base.staging) {
-            try? await QEMUMonitor.send(base.staging.appendingPathComponent("run/qmp.sock"), "quit")
-            if let pid = Self.number(in: base.staging.appendingPathComponent("run/qemu.pid")) { kill(pid_t(pid), SIGKILL) }
+        let staging = WindowsBase(folder: data.appendingPathComponent("Windows")).staging
+        if isRunning(in: staging) {
+            try? await QEMUMonitor.send(staging.appendingPathComponent("run/qmp.sock"), "quit")
+            if let pid = Self.number(in: staging.appendingPathComponent("run/qemu.pid")) { kill(pid_t(pid), SIGKILL) }
         }
-        try? FileManager.default.removeItem(at: base.staging)
-        try FileManager.default.createDirectory(at: base.staging, withIntermediateDirectories: true)
-        let machine = WindowsMachine(folder: base.staging, firmware: firmware, cpus: min(6, max(2, ProcessInfo.processInfo.activeProcessorCount)),
+        try? FileManager.default.removeItem(at: staging)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        let machine = WindowsMachine(folder: staging, firmware: firmware, cpus: min(6, max(2, ProcessInfo.processInfo.activeProcessorCount)),
                                      memoryGiB: Computer.defaultWindowsMemoryGiB())
         for directory in [machine.run, machine.tpm] { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
         _ = try? await Self.run("chattr", ["+C", base.folder.path])
@@ -122,9 +116,9 @@ import Glibc
             try? await QEMUMonitor.send(machine.monitor, "human-monitor-command", ["command-line": "sendkey ret"])
         }
         let deadline = ContinuousClock.now + .seconds(2 * 60 * 60)
-        while isRunning(in: base.staging) {
+        while isRunning(in: staging) {
             guard ContinuousClock.now < deadline else {
-                await stop(in: base.staging)
+                await stop(in: staging)
                 throw ComputerError("Windows did not finish copying itself in two hours.")
             }
             try await Task.sleep(for: .seconds(5))
@@ -133,11 +127,10 @@ import Glibc
         let size = ((try? FileManager.default.attributesOfItem(atPath: machine.disk.path))?[.size] as? Int) ?? 0
         guard size > 4 << 30 else { throw ComputerError("Windows Setup stopped before it copied Windows.") }
         for (from, to) in [(machine.disk, base.disk), (machine.variables, base.variables)] {
-            try? FileManager.default.removeItem(at: to)
             try FileManager.default.moveItem(at: from, to: to)
         }
         try base.markCurrent()
-        try? FileManager.default.removeItem(at: base.staging)
+        try? FileManager.default.removeItem(at: staging)
     }
 
     /// The disc a computer's first start reads: Noodle Computer's agent and its setup, the first sign-in's script,
