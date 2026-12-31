@@ -19,6 +19,8 @@ struct NWPage {
     char *filter_store;
     // The address asked for while the rules compile, loaded once they are in place.
     char *pending;
+    // Terminating one related view's process would also kill its opener or its other windows.
+    bool related;
 };
 
 struct NWSession {
@@ -423,11 +425,8 @@ static gboolean on_decide(WebKitWebView *view, WebKitPolicyDecision *decision, W
                                           (int32_t)webkit_uri_response_get_status_code(answer), lines->str);
         g_string_free(lines, TRUE);
     } else if (type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
-        // A new window is never opened here; `popup` hears of it, as `create` does.
-        WebKitNavigationAction *action =
-            webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision));
-        const char *uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
-        if (page->callbacks.popup && uri && *uri) page->callbacks.popup(page->context, uri);
+        // Let WebKit ask for a related view through create, preserving the link's own opener policy.
+        outcome = page->callbacks.popup && !page->rules ? 1 : 0;
     }
     if (outcome == 2) webkit_policy_decision_download(decision);
     else if (outcome == 1) webkit_policy_decision_use(decision);
@@ -547,16 +546,72 @@ void nw_choose_files(void *request, const char *const *paths, size_t count) {
     on_thread(choose_files, choice);
 }
 
-// A window a script opens: none opens here, and `popup` hears of it. A link's new window is asked of its policy
-// instead, which `on_decide` refuses, so it never comes here too.
+static void connect_view(NWPage *page, int width, int height, bool muted);
+
 static WebKitWebView *on_create(WebKitWebView *view, WebKitNavigationAction *action, NWPage *page) {
+    if (!page->context || !page->callbacks.popup || page->rules) return NULL;
     const char *uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
-    if (page->context && page->callbacks.popup && uri && *uri) page->callbacks.popup(page->context, uri);
-    return NULL;
+    if (uri && *uri && !page->callbacks.navigate(page->context, uri, false, webkit_web_view_get_uri(view))) return NULL;
+
+    // The related view inherits the network session. Reuse the browser's scripts and already compiled rules
+    // from the start, including for a window the opener writes into before its first navigation.
+    NWPage *child = g_new0(NWPage, 1);
+    child->callbacks = page->callbacks;
+    child->view = g_object_new(WEBKIT_TYPE_WEB_VIEW, "related-view", view,
+                               "settings", webkit_web_view_get_settings(view), "website-policies", webkit_web_view_get_website_policies(view),
+                               "user-content-manager", webkit_web_view_get_user_content_manager(view), NULL);
+    child->context = page->callbacks.popup(page->context, child);
+    page->related = child->related = true;
+    WPEView *parent = webkit_web_view_get_wpe_view(view);
+    connect_view(child, wpe_view_get_width(parent), wpe_view_get_height(parent), webkit_web_view_get_is_muted(view));
+    return g_object_ref(child->view);
 }
 
 static void on_close(WebKitWebView *view, NWPage *page) {
     if (page->context && page->callbacks.closed) page->callbacks.closed(page->context);
+}
+
+static gboolean frame_extension(gpointer directory) {
+    webkit_web_context_set_web_process_extensions_directory(web_context, directory);
+    return G_SOURCE_REMOVE;
+}
+
+void nw_frame_extension(const char *directory) {
+    static gsize installed;
+    if (g_once_init_enter(&installed)) {
+        on_thread_sync(frame_extension, (gpointer)directory);
+        g_once_init_leave(&installed, 1);
+    }
+}
+
+static gboolean on_frame(WebKitWebView *view, WebKitUserMessage *message, NWPage *page) {
+    if (!page->context || !g_str_equal(webkit_user_message_get_name(message), "frame")) return FALSE;
+    const char *name, *uri;
+    gboolean present;
+    g_variant_get(webkit_user_message_get_parameters(message), "(&s&sb)", &name, &uri, &present);
+    page->callbacks.frame(page->context, name, present ? uri : NULL);
+    return TRUE;
+}
+
+static void connect_view(NWPage *page, int width, int height, bool muted) {
+    g_object_set_data(G_OBJECT(page->view), "nw-page", page);
+    wpe_toplevel_resize(wpe_view_get_toplevel(webkit_web_view_get_wpe_view(page->view)), width, height);
+    webkit_web_view_set_is_muted(page->view, muted);
+    g_signal_connect(page->view, "decide-policy", G_CALLBACK(on_decide), page);
+    g_signal_connect(page->view, "load-changed", G_CALLBACK(on_load_changed), page);
+    g_signal_connect(page->view, "load-failed", G_CALLBACK(on_load_failed), page);
+    g_signal_connect(page->view, "web-process-terminated", G_CALLBACK(on_terminated), page);
+    g_signal_connect(page->view, "permission-request", G_CALLBACK(on_permission), page);
+    g_signal_connect(page->view, "script-dialog", G_CALLBACK(on_dialog), page);
+    g_signal_connect(page->view, "run-file-chooser", G_CALLBACK(on_choose), page);
+    g_signal_connect(page->view, "create", G_CALLBACK(on_create), page);
+    g_signal_connect(page->view, "close", G_CALLBACK(on_close), page);
+    if (page->callbacks.frame) g_signal_connect(page->view, "user-message-received", G_CALLBACK(on_frame), page);
+    if (page->callbacks.changed) {
+        g_signal_connect(page->view, "notify::uri", G_CALLBACK(on_changed), page);
+        g_signal_connect(page->view, "notify::title", G_CALLBACK(on_changed), page);
+        g_signal_connect(page->view, "notify::is-loading", G_CALLBACK(on_changed), page);
+    }
 }
 
 typedef struct {
@@ -618,23 +673,7 @@ static gboolean create(gpointer data) {
     g_object_unref(session);
     g_object_unref(settings);
     g_object_unref(manager);
-    g_object_set_data(G_OBJECT(page->view), "nw-page", page);
-    wpe_toplevel_resize(wpe_view_get_toplevel(webkit_web_view_get_wpe_view(page->view)), setup->width, setup->height);
-    webkit_web_view_set_is_muted(page->view, setup->muted);
-    g_signal_connect(page->view, "decide-policy", G_CALLBACK(on_decide), page);
-    g_signal_connect(page->view, "load-changed", G_CALLBACK(on_load_changed), page);
-    g_signal_connect(page->view, "load-failed", G_CALLBACK(on_load_failed), page);
-    g_signal_connect(page->view, "web-process-terminated", G_CALLBACK(on_terminated), page);
-    g_signal_connect(page->view, "permission-request", G_CALLBACK(on_permission), page);
-    g_signal_connect(page->view, "script-dialog", G_CALLBACK(on_dialog), page);
-    g_signal_connect(page->view, "run-file-chooser", G_CALLBACK(on_choose), page);
-    g_signal_connect(page->view, "create", G_CALLBACK(on_create), page);
-    g_signal_connect(page->view, "close", G_CALLBACK(on_close), page);
-    if (page->callbacks.changed) {
-        g_signal_connect(page->view, "notify::uri", G_CALLBACK(on_changed), page);
-        g_signal_connect(page->view, "notify::title", G_CALLBACK(on_changed), page);
-        g_signal_connect(page->view, "notify::is-loading", G_CALLBACK(on_changed), page);
-    }
+    connect_view(page, setup->width, setup->height, setup->muted);
     filter_page(page);
     return G_SOURCE_REMOVE;
 }
@@ -743,6 +782,7 @@ typedef struct {
     NWPage *page;
     char *body;
     char *world;
+    char *frame;
     void *call;
     NWResult result;
     NWPicture picture;
@@ -764,13 +804,34 @@ static void evaluated(GObject *view, GAsyncResult *result, gpointer data) {
     g_free(call);
 }
 
+static void frame_result(GObject *view, GAsyncResult *result, gpointer data) {
+    Call *call = data;
+    g_autoptr(GError) error = NULL;
+    g_autoptr(WebKitUserMessage) message = webkit_web_view_send_message_to_page_finish(WEBKIT_WEB_VIEW(view), result, &error);
+    if (message) {
+        const char *text = g_variant_get_string(webkit_user_message_get_parameters(message), NULL);
+        gboolean success = g_str_equal(webkit_user_message_get_name(message), "result");
+        call->result(call->call, success ? text : NULL, success ? NULL : text);
+    } else call->result(call->call, NULL, error ? error->message : "Frame is no longer available.");
+    g_free(call);
+}
+
 static gboolean evaluate(gpointer data) {
     Call *call = data;
     if (!call->page->view) {
         call->result(call->call, NULL, "The page is closed.");
+        g_free(call->frame);
         g_free(call->body);
         g_free(call->world);
         g_free(call);
+        return G_SOURCE_REMOVE;
+    }
+    if (call->frame) {
+        GVariant *args = g_variant_new("(ssb)", call->frame, call->body, call->world != NULL);
+        g_free(call->frame);
+        g_free(call->body);
+        g_free(call->world);
+        webkit_web_view_send_message_to_page(call->page->view, webkit_user_message_new("evaluate", args), NULL, frame_result, call);
         return G_SOURCE_REMOVE;
     }
     webkit_web_view_call_async_javascript_function(call->page->view, call->body, -1, NULL, call->world, NULL, NULL, evaluated, call);
@@ -778,8 +839,13 @@ static gboolean evaluate(gpointer data) {
 }
 
 void nw_page_evaluate(NWPage *page, const char *body, const char *world, void *call, NWResult done) {
+    nw_page_evaluate_frame(page, NULL, body, world, call, done);
+}
+
+void nw_page_evaluate_frame(NWPage *page, const char *frame, const char *body, const char *world, void *call, NWResult done) {
     Call *data = g_new0(Call, 1);
     data->page = page;
+    data->frame = g_strdup(frame);
     data->body = g_strdup(body);
     data->world = g_strdup(world);
     data->call = call;
@@ -930,7 +996,7 @@ static gboolean stop(gpointer data) {
         g_object_set_data(G_OBJECT(page->view), "nw-page", NULL);
         g_signal_handlers_disconnect_by_data(page->view, page);
         g_signal_handlers_disconnect_by_data(webkit_web_view_get_user_content_manager(page->view), page);
-        webkit_web_view_terminate_web_process(page->view);
+        if (!page->related) webkit_web_view_terminate_web_process(page->view);
         g_object_unref(page->view);
         page->view = NULL;
     }

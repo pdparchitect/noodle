@@ -160,6 +160,90 @@ import XCTest
         XCTAssertFalse(try XCTUnwrap(host.dispatcher.library.profile(browser).tabs.first?.url).contains("127.0.0.1"))
     }
 
+    private func dataPage(_ host: NBrowserHost, _ html: String) async throws -> (UUID, UUID) {
+        let (browser, tab) = try await page(host, "")
+        let view = try host.dispatcher.tab(browserID: browser, tabID: tab)
+        let url = try XCTUnwrap(URL(string: "data:text/html;base64," + Data(html.utf8).base64EncodedString()))
+        view.navigate(url)
+        try await until("the data page") { view.info.url == url.absoluteString && !view.info.loading }
+        return (browser, tab)
+    }
+
+    func testEmbeddedDocumentsHaveTheirOwnScriptWorldsAndTargets() async throws {
+        let host = try host()
+        defer { host.shutdown() }
+        let (browser, tab) = try await dataPage(host, """
+            <iframe srcdoc="<input id=i><button onclick='document.title=document.querySelector(&quot;input&quot;).value'>Go</button>"></iframe>
+            <iframe src="data:text/html,%3Cp%3E%45lsewhere%3C/p%3E"></iframe>
+            """)
+        let view = try host.dispatcher.tab(browserID: browser, tabID: tab)
+        try await until("two child documents") { view.pageFrames.count == 3 }
+        let frame = try XCTUnwrap(view.pageFrames.first { $0.value.url == "about:srcdoc" }?.key)
+        let other = try XCTUnwrap(view.pageFrames.first { !$0.value.isMain && $0.key != frame }?.key)
+        let inspected = try await ask(host, .inspect, browser, tab) { $0.frame = other }
+        XCTAssertTrue(inspected.text?.contains("Elsewhere") == true)
+        _ = try await ask(host, .eval, browser, tab) { $0.frame = frame; $0.text = "window.pageOnly = true; return true" }
+        let isolated = try await view.evaluate("return typeof window.pageOnly", frame: frame, world: .control)
+        XCTAssertEqual(isolated as? String, "undefined")
+        do {
+            _ = try await view.evaluate("throw Error('Inside the frame')", frame: other)
+            XCTFail("The embedded script should have failed.")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Inside the frame")
+        }
+        _ = try await ask(host, .fill, browser, tab) { $0.frame = frame; $0.target = "#i"; $0.text = "Ada" }
+        _ = try await ask(host, .click, browser, tab) { $0.frame = frame; $0.target = "button" }
+        try await until("the button in the frame") {
+            try await view.evaluate("return document.title", frame: frame) as? String == "Ada"
+        }
+        _ = try await view.evaluate("document.querySelector('iframe').srcdoc = '<p>Replacement</p>'; return true")
+        try await until("a new frame identity") { view.pageFrames.count == 3 && view.pageFrames[frame] == nil }
+        let replacement = try XCTUnwrap(view.pageFrames.first { $0.value.url == "about:srcdoc" }?.key)
+        let text = try await view.evaluate("return await Promise.resolve(document.body.innerText)", frame: replacement)
+        XCTAssertEqual(text as? String, "Replacement")
+        _ = try await view.evaluate("document.querySelector('iframe').remove(); return true")
+        try await until("the removed frame to disappear") { view.pageFrames[replacement] == nil }
+        XCTAssertNotNil(view.pageFrames[other])
+    }
+
+    func testRelatedWindowsCanPostBackAndCloseWithoutStoppingTheirOpener() async throws {
+        let host = try host()
+        defer { host.shutdown() }
+        let (browser, tab) = try await dataPage(host, """
+            <a target="_blank" rel="opener" href="about:blank">Open</a>
+            <script>onmessage = event => document.title = event.data</script>
+            """)
+        let view = try host.dispatcher.tab(browserID: browser, tabID: tab)
+        for (index, source) in ["window.open('about:blank')", "document.querySelector('a').click()"].enumerated() {
+            _ = try await view.evaluate("\(source); return true")
+            try await until("a related tab") { try host.dispatcher.library.profile(browser).tabs.count == 2 }
+            let child = try XCTUnwrap(host.dispatcher.library.profile(browser).tabs.last?.id)
+            let popup = try host.dispatcher.tab(browserID: browser, tabID: child)
+            _ = try await popup.evaluate("window.opener.postMessage('reply \(index)', '*'); return true")
+            try await until("a message to the opener") { view.info.title == "reply \(index)" }
+            try host.dispatcher.closeTab(browserID: browser, tabID: child)
+            let title = try await view.evaluate("return document.title")
+            XCTAssertEqual(title as? String, "reply \(index)")
+        }
+    }
+
+    func testRelatedWindowsRespectNoOpenerAndLocalNetworkRestrictions() async throws {
+        let host = try host()
+        defer { host.shutdown() }
+        let (browser, tab) = try await dataPage(host, """
+            <a target="_blank" rel="noopener" href="about:blank">Open</a>
+            """)
+        let view = try host.dispatcher.tab(browserID: browser, tabID: tab)
+        _ = try await view.evaluate("document.querySelector('a').click(); return true")
+        try await until("a separate tab") { try host.dispatcher.library.profile(browser).tabs.count == 2 }
+        let child = try XCTUnwrap(host.dispatcher.library.profile(browser).tabs.last?.id)
+        let popup = try host.dispatcher.tab(browserID: browser, tabID: child)
+        let separate = try await popup.evaluate("return window.opener === null")
+        XCTAssertEqual(separate as? Bool, true)
+        _ = try await popup.evaluate("location.href = 'http://127.0.0.1:61234/'; return true")
+        try await until("the popup's local address refusal") { popup.info.error == WPETab.localAddress }
+    }
+
     func testAPageThatOpensAWindowGetsATab() async throws {
         let host = try host()
         defer { host.shutdown() }

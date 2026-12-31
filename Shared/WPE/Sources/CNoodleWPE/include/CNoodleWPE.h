@@ -40,12 +40,14 @@ typedef struct {
     // A dialog the page waits on: kind 0 alert, 1 confirm, 2 prompt, 3 leaving the page. Answer it once with
     // nw_dialog_answer. Without this callback every dialog is dismissed at once.
     void (*dialog)(void *context, void *dialog, int32_t kind, const char *message, const char *default_text);
-    // The page asked for a new window at `uri`. None opens: the host opens a tab if it will.
-    void (*popup)(void *context, const char *uri);
+    // Return the context for a related browser page. The host adopts the page or stops it.
+    void *(*popup)(void *context, NWPage *related);
     // The page wants files for a file input; answer it once with nw_choose_files.
     void (*choose)(void *context, void *request, bool multiple);
     // The page closed itself.
     void (*closed)(void *context);
+    // A subframe document appeared, or went away when uri is NULL.
+    void (*frame)(void *context, const char *name, const char *uri);
 } NWCallbacks;
 
 typedef struct {
@@ -109,6 +111,9 @@ void nw_page_load(NWPage *page, const char *uri);
 void nw_page_go(NWPage *page, int32_t action);
 // Runs `body` as an async function's in the page, in the world named `world` or the page's own when NULL.
 void nw_page_evaluate(NWPage *page, const char *body, const char *world, void *call, NWResult done);
+// Browser's web process extension, installed once before making any views.
+void nw_frame_extension(const char *directory);
+void nw_page_evaluate_frame(NWPage *page, const char *frame, const char *body, const char *world, void *call, NWResult done);
 void nw_page_picture(NWPage *page, void *call, NWPicture done);
 void nw_page_set_muted(NWPage *page, bool muted);
 // kind: 0 move, 1 press, 2 release; button 1 the main one, 3 the secondary. `count` is a press's clicks so far.

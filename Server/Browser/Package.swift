@@ -22,6 +22,7 @@ let package = Package(
         .package(url: "https://github.com/jpsim/Yams.git", from: "5.1.0"),
     ],
     targets: [
+        .plugin(name: "BuildFrames", capability: .buildTool()),
         .target(name: "NBrowserKit", dependencies: [
             .product(name: "BrowserService", package: "BrowserProtocol"),
             .product(name: "BrowserBridge", package: "BrowserProtocol"),
@@ -30,7 +31,7 @@ let package = Package(
             .product(name: "TrustedFiles", package: "TrustedFiles"),
             .product(name: "SurfaceEncoding", package: "SurfaceEncoding"),
             .product(name: "Yams", package: "Yams"),
-        ]),
+        ], plugins: ["BuildFrames"]),
         .executableTarget(name: "nbrowserd", dependencies: [
             "NBrowserKit",
             .product(name: "NoodleWPE", package: "WPE"),
