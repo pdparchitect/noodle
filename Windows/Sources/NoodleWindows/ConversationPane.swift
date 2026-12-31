@@ -297,11 +297,15 @@ import WinUI
                 let typed = self.typing
                 self.typing = false
                 let previous = self.drafts[id].draft.text
-                self.drafts[id].draft.text = self.composer.text
+                let text = self.composer.text
+                // Fast keystrokes can queue several TextChanged events for the same final text.
+                // Only the first carries the key that opened the list.
+                guard text != previous else { return }
+                self.drafts[id].draft.text = text
                 self.dismissEmoji()
                 if typed, !self.composing, self.composer.focusState != .unfocused, let request = self.emojiRequest() {
                     // Deleting text after an existing shortcode must not expand it.
-                    if request.isComplete, self.composer.text.utf16.count <= previous.utf16.count { return }
+                    if request.isComplete, text.utf16.count <= previous.utf16.count { return }
                     self.dismissMentions()
                     self.emoji = request
                     if request.isComplete { self.insertEmoji(at: 0) } else { self.showEmoji() }
