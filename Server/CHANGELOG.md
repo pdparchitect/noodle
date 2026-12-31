@@ -9,6 +9,7 @@
 
 ### Changed
 
+- On Linux, transfers between service accounts use a filesystem clone where available and otherwise try an in-kernel copy. Filesystems without cloning still need room for both files.
 - On Linux, Browser and Applet check where a website name points before connecting, including after a redirect. Pages restricted to the public web need direct internet access, including on installations that previously used a company proxy.
 
 ### Fixed

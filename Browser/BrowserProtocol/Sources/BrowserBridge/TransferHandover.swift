@@ -29,7 +29,7 @@ extension BrowserConnection {
             let payload = try BrowserTransferFiles.staging(root: transfers, id: id, create: true)
             var (response, count) = try await TransferHandover.answer(
                 file: file, payload: payload, toProvider: request.operation == .upload,
-                copy: { try BrowserTransferFiles.copy(source: $0, destination: $1) }, answered: { $0.error == nil }, answer)
+                limit: BrowserTransferFiles.limit, copy: { try BrowserTransferFiles.copy(source: $0, destination: $1) }, answered: { $0.error == nil }, answer)
             if let count, let expected = response.byteCount, expected != count { response = BrowserResponse(error: "The transferred file is incomplete.") }
             return response
         } catch { return BrowserResponse(error: error.localizedDescription) }
