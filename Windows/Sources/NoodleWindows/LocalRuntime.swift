@@ -462,16 +462,30 @@ import WinSDK
 }
 
 extension LocalRuntime: ConversationActions {
-    func send(_ text: String, files: [URL], to conversationID: Foundation.UUID, interrupt: Bool) throws {
+    func send(_ text: String, files: [URL], recording: VoiceUpload? = nil, to conversationID: Foundation.UUID, interrupt: Bool) throws {
+        try Self.withAttachments(files, recording: recording, in: conversationID, repository: repository) { attachments in
+            let body = recording == nil ? PersonMessage.body(text, files: attachments.count) : VoiceMessage.messageBody
+            _ = try hub.send(body, id: Foundation.UUID(), attachmentIDs: attachments.map { $0.id }, in: conversationID, for: owner,
+                             interrupt: interrupt)
+        }
+    }
+
+    static func withAttachments(_ files: [URL], recording: VoiceUpload?, in conversationID: Foundation.UUID,
+                                repository: WorkspaceRepository, send: ([ConversationAttachment]) throws -> Void) throws {
         // All or none: files kept before one that failed, or before the send failed, go again, as Messenger's do.
         var attachments: [ConversationAttachment] = []
         do {
             for file in files {
                 attachments.append(try repository.importAttachment(from: file, into: conversationID, mediaType: HubChats.mediaType(of: file)))
             }
-            // Files sent without words say how many went, as on the Mac: a message is never empty.
-            _ = try hub.send(PersonMessage.body(text, files: attachments.count), id: Foundation.UUID(), attachmentIDs: attachments.map { $0.id }, in: conversationID, for: owner,
-                             interrupt: interrupt)
+            if let recording {
+                let voice = recording.voice
+                let metadata = VoiceMessage(transcript: voice.transcript, duration: voice.duration, waveform: voice.waveform,
+                                            localeIdentifier: voice.localeIdentifier)
+                attachments.append(try repository.importAttachment(from: recording.url, into: conversationID,
+                                                                   mediaType: "audio/wav", voice: metadata))
+            }
+            try send(attachments)
         } catch {
             for attachment in attachments { try? repository.removeAttachment(attachment) }
             throw error

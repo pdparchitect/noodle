@@ -301,6 +301,29 @@ struct LocalRuntimeTests {
         #expect(agents.first { $0.id == chosen.id }?.avatarImageData == nil)
     }
 
+    @Test func voiceRecordingGoesOnlyToTheIntendedLocalBot() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let runtime = try runtime(in: folder)
+        let ada = try runtime.repository.createAgent(named: "Ada").conversation
+        let bob = try runtime.repository.createAgent(named: "Bob").conversation
+        let recording = try VoiceRecordingTests.sample()
+        let source = StoreSource(folder: folder, runtime: runtime)
+        let file = folder.appendingPathComponent("note.txt")
+        try Data("Note".utf8).write(to: file)
+        try await source.send("", files: [file], recording: recording.upload(), to: ada.id.uuidString, interrupt: false)
+        let sent = try #require(runtime.repository.loadMessages(conversationID: ada.id).last)
+        #expect(sent.body == VoiceMessage.messageBody)
+        #expect(sent.attachmentIDs?.count == 2)
+        let files = try runtime.repository.loadAttachments(conversationID: ada.id)
+        let voice = try #require(files.first { $0.voice != nil })
+        #expect(voice.voice?.waveform == recording.voice.waveform)
+        #expect(voice.voice?.duration == recording.voice.duration)
+        #expect(try Data(contentsOf: runtime.repository.attachmentFileURL(voice)) == recording.wave)
+        #expect(try runtime.repository.loadAttachments(conversationID: bob.id).isEmpty)
+    }
+
     /// Files sent without words say how many went, as the Mac's do, and words still go as they were typed.
     /// Nothing here can start a harness, even on a PC signed in to Claude Code or Codex: Ada has no harness, and the
     /// runtime is never started, so its Hub wakes no bot for a message, as `HubBots.send` only does once running.

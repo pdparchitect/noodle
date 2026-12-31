@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
+- On Windows, choose the microphone beside the message box to record, listen back and send a voice message to a local or Hub conversation. Your typed draft stays in the message box.
 - In a floating conversation on Mac, drag the pointer to outline a place on the screen. A curved arrow stops at the outline so you can still read the text inside. You can also click the crosshair, then click the place. Use it to add another place after opening the conversation with ⌘⌘. Review the marked picture, add a comment and press Return to attach it. The preview tells you when the field’s text goes with it and when bots can fill the field for 15 minutes after sending.
 - On Windows, right-click a bot or group and choose **Poke** to ask how it’s going. A private file the bot still has open after one use now has **Remove** on its card.
 - In the Windows command palette (Ctrl+K), press Tab to finish the selected name. Start with `@` or `#` to write a message after it.

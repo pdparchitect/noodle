@@ -24,6 +24,14 @@ public struct VoiceMessage: Codable, Hashable, Sendable {
         (transcript?.utf8.count ?? 0) <= 128_000 && (localeIdentifier?.count ?? 0) <= 100
     }
 
+    /// At most 100 bars, preserving the loudest sample in each part of a recording.
+    public static func waveform(from peaks: [Float]) -> [Float] {
+        let width = max(1, Int(ceil(Double(peaks.count) / 100)))
+        return stride(from: 0, to: peaks.count, by: width).map {
+            peaks[$0..<min($0 + width, peaks.count)].max() ?? 0
+        }
+    }
+
     public static let messageBody = "Voice message"
 
     /// Whether a message has text to show: a voice message with nothing but its recordings has none.

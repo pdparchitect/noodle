@@ -432,9 +432,10 @@ import ProductIdentity
         try await row.chats.loadEarlier(row.thread)
     }
 
-    func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws {
-        guard let row = row(id) else { return }
-        try await row.chats.send(text, files: files, to: row.thread, interrupt: interrupt)
+    func send(_ text: String, files: [URL], recording: VoiceUpload?, to id: String, interrupt: Bool) async throws {
+        guard let row = row(id) else { throw LinkError("This conversation is no longer available.") }
+        try await row.chats.send(recording == nil ? text : VoiceMessage.messageBody, files: files, recording: recording,
+                                 to: row.thread, interrupt: interrupt)
     }
 
     func share(_ items: [(name: String, content: ShareContent)], in id: String, answering request: UUID?, note: String?,
