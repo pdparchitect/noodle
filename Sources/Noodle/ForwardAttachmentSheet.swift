@@ -48,6 +48,7 @@ struct ForwardAttachmentSheet: View {
     /// In the order chosen.
     @State private var chosenIDs: [UUID] = []
     @State private var comment = ""
+    @FocusState private var commentFocused: Bool
     @State private var failure: String?
 
     private var choosesSeveral: Bool {
@@ -88,6 +89,8 @@ struct ForwardAttachmentSheet: View {
             }
             if !choosesSeveral {
                 TextField("Comment", text: $comment)
+                    .focused($commentFocused)
+                    .modifier(CommentCompletion(focused: commentFocused))
                     .textFieldStyle(.roundedBorder)
             }
             if let failure {

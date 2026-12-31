@@ -230,6 +230,7 @@ let project = Project(
             ],
             resources: compileOnly ? [] : [
                 "Support/Assets.xcassets",
+                "../../Shared/Product/NOTICE",
                 // Harness marks the shared settings draw, from Noodle's catalog.
                 "../../Support/Assets.xcassets",
                 .folderReference(path: "../../Support/ToolIcons"),

@@ -5,6 +5,7 @@
 ### Added
 
 - Run `messenger --version` to see the version and build that came with Rook.
+- Type `:` and a name in a message or comment to find an emoji. Press Return or Tab to choose it. The `@` list also narrows as you type.
 
 ## [0.20.0] - 2026-12-31
 
