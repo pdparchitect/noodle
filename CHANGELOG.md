@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- Drag folders from Finder onto the Folders sheet to add several at once.
+
 ### Fixed
 
 - On Mac, model downloads double-check free space when macOS reports zero, so they can start when there is enough room.

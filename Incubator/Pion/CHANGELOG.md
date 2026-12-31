@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Drag folders from Finder onto the Folders sheet to add several at once.
+
 ## [0.31.1] - 2026-12-31
 
 ### Changed

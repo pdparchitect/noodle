@@ -138,7 +138,7 @@ struct NewBotSheet: View {
                                             footnote: "Who this bot is and what it cares about. Only this bot sees it.")
                     ConversationBackgroundSettingsRow(draft: $backgroundDraft)
                     if HubHarnessChoice(identifier: selectedHarnessIdentifier) == nil {
-                        FoldersSettingsRow(folders: $folders, owner: .bot)
+                        FoldersSettingsRow(folders: $folders, owner: .bot, root: store.repository.rootURL)
                     }
                 case .runtime:
                     AgentConfigurationFields(store: store, setup: store.harnessSetup,
@@ -367,7 +367,7 @@ struct EditBotSheet: View {
                         ConversationBackgroundSettingsRow(conversation: conversation, draft: $backgroundDraft)
                     }
                     if HubHarnessChoice(identifier: selectedHarnessIdentifier) == nil {
-                        FoldersSettingsRow(folders: $folders, owner: .bot)
+                        FoldersSettingsRow(folders: $folders, owner: .bot, root: store.repository.rootURL)
                     }
                     if let sharingHub {
                         BotSharingPicker(mirror: sharingHub, selectedIDs: $sharedWith)
@@ -794,7 +794,7 @@ struct GroupInfoSheet: View {
 
                 // A Hub's bots run there, out of reach of this Mac's folders.
                 if store.hubMirror(forConversation: conversation.id) == nil {
-                    FoldersSettingsRow(folders: $folders, owner: .group)
+                    FoldersSettingsRow(folders: $folders, owner: .group, root: store.repository.rootURL)
                 }
 
                 ConversationBackgroundSettingsRow(conversation: conversation, draft: $backgroundDraft)
@@ -941,7 +941,7 @@ struct NewGroupSheet: View {
                 .padding(.bottom, 14)
 
             if hub == nil {
-                FoldersSettingsRow(folders: $folders, owner: .group)
+                FoldersSettingsRow(folders: $folders, owner: .group, root: store.repository.rootURL)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 16)
             }
