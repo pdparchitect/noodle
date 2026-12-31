@@ -25,8 +25,14 @@ final class ProgressTextTests: XCTestCase {
     }
 
     func testCounts() {
+        XCTAssertEqual(ProgressText.items(0), "0 items")
+        XCTAssertEqual(ProgressText.items(1), "1 item")
+        XCTAssertEqual(ProgressText.items(2), "2 items")
+        XCTAssertEqual(ProgressText.items(1, completed: 0), "0 of 1 item")
+        XCTAssertEqual(ProgressText.items(1, completed: 1), "1 of 1 item")
+        XCTAssertEqual(ProgressText.items(2, completed: 1), "1 of 2 items")
         for item in 0...120 {
-            XCTAssertEqual(ProgressText.count(item, of: 120).count, 3)
+            XCTAssertEqual(ProgressText.items(120, completed: item).dropFirst(3), " of 120 items")
         }
     }
 }
