@@ -38,24 +38,6 @@ extension AppletRuntime {
       try self.beginPlay(response.checked(), display: display) { [weak window] in window?.finish(id) }
     }
   }
-
-  /// A slow launch must not take focus after cancellation. Never stop an older
-  /// session or a game another launch has since taken over.
-  func discardPlay(_ response: AppletResponse, existing: Set<UUID>) {
-    guard let id = response.sessionID, !existing.contains(id), let session = sessions[id],
-          session.web?.isPlaying != true else { return }
-    session.web?.window.close()
-  }
-
-  /// A local launch and a request from Noodle use the very same game window.
-  func beginPlay(_ response: AppletResponse, display: UInt32, ended: @escaping () -> Void) throws {
-    guard let id = response.sessionID, let runner = sessions[id]?.web else {
-      throw AppletError("The game closed before it could start.")
-    }
-    let screen = NSScreen.screens.first { ($0.deviceDescription[.init("NSScreenNumber")] as? NSNumber)?.uint32Value == display }
-    guard let screen = screen ?? NSScreen.main else { throw AppletError("There is no screen to play on.") }
-    try runner.startPlay(on: screen, ended: ended)
-  }
 }
 
 extension AppletLibrary {
