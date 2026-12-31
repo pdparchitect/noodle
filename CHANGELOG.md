@@ -31,6 +31,7 @@ All notable changes to Noodle are documented here, following
 ### Changed
 
 - The Library in the sidebar looks like your bots and groups: large icons when the sidebar shows icons, and rows that name what you opened last in a list.
+- A bot you tell to keep something you shared privately keeps a copy in its own workspace. Only you can tell it to, not a guest or another bot.
 
 ### Fixed
 
