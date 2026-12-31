@@ -2776,6 +2776,8 @@ public struct LinkCardInfo: Codable, Equatable, Sendable {
     public var isGame: Bool?
     /// Whether this noodlet declares controller support. Older Hubs and other kinds of cards omit it.
     public var hasControls: Bool?
+    /// Unlike Library listings, live cards have no manifest. Older cards only report whether this is a game.
+    public var supportsController: Bool { hasControls ?? (isGame == true) }
 
     public init(title: String, detail: String? = nil, image: Data? = nil, symbol: String? = nil, colour: Int? = nil,
                 icon: Data? = nil, capturedAt: Date? = nil, isGame: Bool? = nil, hasControls: Bool? = nil) {

@@ -21,17 +21,21 @@ final class LibraryTests: XCTestCase {
         let chess = Data(#"{"title":"Chess","category":"games"}"#.utf8)
         let media = Data(#"{"title":"Player","category":"media","controls":{}}"#.utf8)
         let items = [
+            // An older Hub sent the whole manifest but no separate flag.
             LinkKeptNoodlet(id: UUID(), manifest: chess),
-            LinkKeptNoodlet(id: UUID(), manifest: chess, hasControls: false),
-            LinkKeptNoodlet(id: UUID(), manifest: media, hasControls: true),
+            LinkKeptNoodlet(id: UUID(), manifest: media),
+            // An explicit flag wins in both directions.
+            LinkKeptNoodlet(id: UUID(), manifest: chess, hasControls: true),
+            LinkKeptNoodlet(id: UUID(), manifest: media, hasControls: false),
             LinkKeptNoodlet(id: UUID(), manifest: Data(#"{"title":"Notes","category":"writing"}"#.utf8))
         ]
         try JSONEncoder().encode(items).write(to: folder.appendingPathComponent("noodlets.json"))
         let library = HubLibrary(pairing: HubPairing(directory: folder, deviceName: "Laptop"))
         let listings = library.listings(computers: [], browsers: []) { $0 }
-        XCTAssertEqual(listings.map(\.isGame), [true, true, true, false])
-        XCTAssertEqual(listings.map(\.hasControls), [nil, false, true, nil])
-        XCTAssertEqual(listings.map(\.playCategory), ["games", nil, "media", nil])
+        XCTAssertEqual(listings.map(\.isGame), [true, true, true, true, false])
+        XCTAssertEqual(listings.map(\.hasControls), [false, true, true, false, false])
+        XCTAssertEqual(listings.map(\.playCategory), [nil, "media", "games", nil, nil])
+        XCTAssertNil(LibraryListing(id: UUID(), kind: .noodlet, title: "Chess", category: "games", isGame: true).playCategory)
         let tabs = PlayCategories(listings.map(\.playCategory)).tabs
         XCTAssertEqual(tabs, ["games", "media"])
         XCTAssertEqual(tabs.map(PlayCategories.title), tabs.map { LibrarySection.category($0).title })

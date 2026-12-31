@@ -16,11 +16,11 @@ public struct LibraryListing: Identifiable, Hashable, Sendable {
     public var category: String?
     /// A noodlet played as a game: in that category, or with keys of its own.
     public var isGame: Bool
-    /// Older Hubs only offered the broader game classification.
+    /// Controller support from the listing or its saved manifest.
     public var hasControls: Bool?
     public var playCategory: String? {
         guard kind == .noodlet else { return nil }
-        return Gamepad.playCategory(category: category, hasControls: hasControls ?? isGame)
+        return Gamepad.playCategory(category: category, hasControls: hasControls == true)
     }
     /// A noodlet marked private, which can't be published.
     public var isPrivate: Bool
