@@ -5,7 +5,9 @@
 ### Added
 
 - Run any server command or service with `--version` or `version` to see its build, even when it is offline. Services also log their build, machine, paths and available features when they start.
+
 ### Fixed
+
 - On Linux, rebuilding a Windows, macOS or Ubuntu base keeps existing computers on their original disk and firmware.
 
 ## [0.24.0] - 2026-12-31
