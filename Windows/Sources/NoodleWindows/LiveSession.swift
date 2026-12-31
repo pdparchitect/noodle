@@ -19,6 +19,7 @@ struct LiveStream {
     private(set) var failure: String?
     private(set) var notice: SurfaceNotice?
     var changed: (() -> Void)?
+    private(set) lazy var gamepad = LiveGamepad { [weak self] in self?.send(.input($0)) }
     var size: CGSize = .zero {
         didSet { if oldValue != size { reportSize() } }
     }
@@ -37,6 +38,7 @@ struct LiveStream {
     func close() {
         closed = true
         changed = nil
+        gamepad.controls = nil
         stream?.cancel()
         stream = nil
         reader?.cancel()
@@ -63,13 +65,14 @@ struct LiveStream {
         stream = channel
         let worker = VideoWorker()
         defer {
+            gamepad.controls = nil
             worker.stop()
             stream?.cancel()
             stream = nil
             reader = nil
         }
-        var waitingForKeyFrame = true
-        var last: UInt64?
+        var requestedKeyFrame = false
+        var expectedSequence: UInt64?
         var askedForFirstPicture = false
         do {
             for try await frame in channel.frames {
@@ -77,21 +80,23 @@ struct LiveStream {
                 switch LinkSurface.message(frame) {
                 case .opened?: reportSize()
                 case .failed(let reason)?: return fail(reason)
+                case .controls(let layout)?: gamepad.controls = layout
                 case .notice(let value)?:
                     notice = value
                     changed?()
                 case .packets(let packets)?:
                     for packet in packets {
                         if packet.keyFrame {
-                            waitingForKeyFrame = false
-                        } else if waitingForKeyFrame {
+                            requestedKeyFrame = false
+                        } else if requestedKeyFrame {
                             continue
-                        } else if let last, packet.sequence != last &+ 1, !packet.recovery {
-                            waitingForKeyFrame = true
+                        } else if expectedSequence == nil || (!packet.recovery && expectedSequence != packet.sequence) {
+                            // Media Foundation needs an initial key frame even for a recovery packet.
+                            requestedKeyFrame = true
                             send(.keyFrame)
                             continue
                         }
-                        last = packet.sequence
+                        expectedSequence = packet.sequence &+ 1
                         do {
                             let next = try await worker.decode(packet)
                             guard !closed else { return }
@@ -106,13 +111,12 @@ struct LiveStream {
                         } catch {
                             guard !closed else { return }
                             if packet.keyFrame { throw error }
-                            waitingForKeyFrame = true
+                            requestedKeyFrame = true
                             send(.keyFrame)
                         }
                     }
                 case nil:
                     if case .failure(let reason)? = try? LinkProtocol.decodeResponse(frame) { return fail(reason) }
-                default: break
                 }
             }
             if !closed { fail(LinkSurface.ending(reason: nil, showing: picture != nil) ?? "The live view ended.") }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import AppKit
+import ProgressText
 import NoodleCore
 import SwiftUI
 import NoodleRuntime
@@ -49,14 +50,6 @@ public struct AppleLocalModelsView: View {
     private var knownSupport: Bool? { checkedSupport ?? store.runtime.appleLocalModelsSupported }
     private var supported: Bool { knownSupport == true }
     private var checking: Bool { !checked && knownSupport == nil }
-    private static let downloadByteFormatter: ByteCountFormatter = {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        formatter.isAdaptive = false
-        formatter.zeroPadsFractionDigits = true
-        formatter.allowsNonnumericFormatting = false
-        return formatter
-    }()
 
     public var body: some View {
         VStack(spacing: 0) {
@@ -279,9 +272,7 @@ public struct AppleLocalModelsView: View {
         guard let progress = downloadProgress else { return "Preparing download…" }
         switch progress.phase {
         case .downloading:
-            let completed = Self.downloadByteFormatter.string(fromByteCount: progress.completedBytes)
-            let total = Self.downloadByteFormatter.string(fromByteCount: progress.totalBytes)
-            return "Downloading \(completed) of \(total)…"
+            return "Downloading \(ProgressText.transfer(progress.completedBytes, of: progress.totalBytes))…"
         case .verifying: return "Verifying model files…"
         case .importing: return "Importing model files…"
         }

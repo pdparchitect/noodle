@@ -6,18 +6,34 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.119.0] - 2026-12-31
+
 ### Added
 
+- In a floating conversation on Mac, drag the pointer to outline a place on the screen. A curved arrow stops at the outline so you can still read the text inside. You can also click the crosshair, then click the place. Use it to add another place after opening the conversation with ⌘⌘. Review the marked picture, add a comment and press Return to attach it. The preview tells you when the field’s text goes with it and when bots can fill the field for 15 minutes after sending.
+- On Windows, computer cards in the Library show the last screen the Hub has, even when the computer is off.
+- On Windows, right-click a bot or group and choose **Poke** to ask how it’s going. A private file the bot still has open after one use now has **Remove** on its card.
+- In the Windows command palette (Ctrl+K), press Tab to finish the selected name. Start with `@` or `#` to write a message after it.
+- On Windows, use an Xbox or compatible controller to play a game streamed from a Hub. Only the active game window receives input.
+- In Choose Conversation on Mac, press Tab to finish the selected name. With `@` or `#`, type your message after it. Return still opens the conversation straight away when there’s no message.
+- On Windows, press **Ctrl+Alt+L** or choose **Open Library Window** in the sidebar menu to browse the current space without leaving your conversation. Press **Ctrl+F** there to search all its noodlets, computers and browsers.
 - Choose **Window → Library** (**⌥⌘L**) to see your noodlets, computers and browsers in a window of their own: each category a row of cards, with a search over all of them and your spaces to switch between. Use the arrow keys and Return to choose and open cards, including on category pages and in search results. As you move, the window scrolls to keep the focused card clear of the edges. If a card disappears, focus moves to a nearby card. VoiceOver names the kind of card.
+- On Mac, choose **Window → Play** to browse games and other noodlets from this Mac and your Hubs full screen. Saved titles appear immediately while each library updates. Rest on a tile to watch its preview when available. Use a controller, the keyboard or the mouse. Press View on Xbox or Create on DualSense to return to the same tile. Press Esc on the keyboard. If the game uses Esc for its own menu, hold Esc for one second. While a game loads, Esc, B or Menu cancels the launch.
 - On Windows, choose Show Library from the sidebar menu to browse your joined Hubs’ noodlets, computers and browsers by category. Find them in sidebar search or Ctrl+K and open them live, even with the Library hidden.
 - On Windows, find Hub computers in sidebar search or with Ctrl+K and `!`. Pin them beside chats from search or Computers. In All and your own spaces, drag pins to reorder them or choose Move Up or Move Down from their menu. If a Hub is offline when you first edit pins in All, its old pins appear when it loads.
 
 ### Changed
 
+- Private shares now end after one use, one hour or one day. You can still remove them early. Anything shared without an end now expires one day after you first open the updated app or start the updated Hub.
 - On Windows, Noodle hides computer and noodlet cards that your Hub or plan turns off and leaves that Hub out of Computers when computers are off.
 
 ### Fixed
 
+- On Windows, a live Hub view can recover if it misses the first picture. Triple-clicks also reach the remote app.
+- On Windows, Files now shows “1 item” when only one entry is visible.
+- On Windows, hover over a pinned Library item to read its full name. Screen readers now announce the item type once.
+- Transfer and model download amounts keep their decimal places and stay aligned as they grow, including when switching from MB to GB.
+- Files shows when a Hub is still copying to or from a computer. With an updated Hub, copies that take over two minutes can finish or be cancelled.
 - If Spotlight can’t update the bots and groups it finds, Noodle tries again after 30 seconds.
 - Your own keyboard shortcuts all stay when a new version adds a shortcut whose key you already use. The new one starts without a key.
 - On Windows, opening a chat from the command palette no longer briefly replaces sidebar pictures with initials.
@@ -417,7 +433,6 @@ All notable changes to Noodle are documented here, following
 - Changing a bot’s harness saves its provider and login together. A configuration that exceeds the size limit leaves the previous settings readable.
 - Hub bots on token-limited plans wait when usage history is unavailable. Once spending can be verified, bots with tokens left resume automatically. Unlimited plans keep running.
 - Retrying computer creation after a registry write fails no longer leaves a duplicate when the provider can undo the first creation.
-
 - A notice that arrives while a bot’s wake schedule is unreadable no longer makes the bot miss an existing follow-up.
 - Mobile keeps updates and read positions from different chat windows when conversations reopen offline.
 - On Mobile, deleting a queued message from another window during an attachment upload now stops it from being sent.
@@ -493,15 +508,12 @@ All notable changes to Noodle are documented here, following
 ### Added
 
 - Agents can request temporary credentials from supported tool connections through the normal approval queue. Credentials are saved privately in their workspace; results describe the file and expiry without revealing secrets.
-
 - Noodle Server's Linux guide explains how to host several independent Hubs on one machine under separate accounts.
 
 ### Fixed
 
 - Agent instructions separate direct folder assignments from each group's folders and Library items, preserving each assignment's description when a path is shared by several teams.
-
 - Tool guidance describes CLI provider operations and JSON results without presenting native adapters as MCP servers or directing agents to configure their harness.
-
 - Usage loads faster when filtering a long history to one bot.
 
 ## [0.103.0] - 2026-12-03
@@ -509,12 +521,9 @@ All notable changes to Noodle are documented here, following
 ### Added
 
 - Pion agents can list their assigned computers and download evidence files for analysis.
-
 - The member picker shows each agent’s public description below its name, with its location beside the name when available.
-
 - Noodle Server has explicit network bindings by interface name or IP, multiple ports, additional advertised addresses and optional router port forwarding per binding. Without network settings it accepts only localhost connections.
 - Right-click a tool in the Mac sidebar to edit or remove its connection.
-
 - `noodlectl tool` manages each person's MCP connections: list, create, edit, inspect, check, assign to bots, forget credentials and delete. Tokens, credential pairs and client secrets can be entered privately or supplied through input; browser sign-in stays in the connected apps.
 - **Settings › General** lists every group with a Notifications choice of its own, with where it is kept (This Mac or the Hub's name), and lets you change each one there. **Reset All to Default** puts them all back on the default, on this Mac and on the Hubs you joined. With none, it says "Every group uses the default."
 - Noodle Server on Linux can securely keep tool connection sign-ins when its encryption key is supplied through systemd. Without a key, signed-in tools are refused with a clear error while tools needing no sign-in remain available.
@@ -533,12 +542,10 @@ All notable changes to Noodle are documented here, following
 - The Windows welcome page scrolls when a long Hub invitation or a short window would hide Join.
 - Harness restarts wait for the previous runtime to stop. New Session preserves the saved session if shutdown fails, and edits made during a switch apply to the next start.
 - A paused fallback retries when its own usage returns. Returning to the primary harness preserves safety stops and pauses that need session recovery.
-
 - Editing a Hub or Server tool connection from a connected app preserves its token or client authentication settings and saved credentials when the service address is unchanged.
 - A group's own Notifications choice (All Messages, Mentions Only or Muted) is no longer lost when Noodle quits and opens again. A choice now goes only when its group is deleted.
 - Dragging or saving a read-only attachment now marks the exported copy as downloaded before restoring its read-only permissions.
 - Bots on Noodle Server can restart or switch harnesses after a lost connection without getting stuck reporting that the bot is already running.
-
 - A bot's profile shows **Unsuspend** in full instead of cutting it short.
 - The Usage window opens wide enough to show all of its toolbar: Period, Bot, Group By and Measure, Disk included.
 - **Usage › Disk** shows None for Harnesses when Noodle has installed none of its own, as when every bot uses a harness you installed, instead of Zero kB.
@@ -1031,14 +1038,12 @@ All notable changes to Noodle are documented here, following
 
 - Bots' pictures show their status with less noise. A ready bot has no dot; a working one is circled by a turning arc; a stopped or starting one is greyed out. A bot waiting for Kick keeps its red dot.
 - A group of two shows its members' pictures diagonally across its circle, larger than before, and the borders between members' pictures are thinner on small pictures.
-
 - In View › As Columns, each column shows its own background, reaching up under the toolbar, and the window's background no longer changes with the focused column. The focused column's header is lighter and the others' darker, in place of the line under it.
 
 ### Fixed
 
 - Clicking a conversation in the sidebar starts typing in its message field again, in View › As List as in As Columns. Tab from the sidebar now reaches the focused column's message field too.
 - In View › As Columns, clicking into another column starts typing in its message field.
-
 - In View › As Columns, Noodle no longer quits when columns close while others further along are on screen, for example on switching to a space with fewer of them.
 
 ## [0.78.2] - 2026-10-28
@@ -2238,7 +2243,6 @@ All notable changes to Noodle are documented here, following
 - Clarify Browser skill sharing choices, put clickable page previews near the top, and direct agents to current help before claiming a capability is unavailable.
 - Use Computer’s shared assignment picker for bot browsers: Add Browsers, searchable choices, circular custom icons and removable assigned items.
 - Simplify Noodle Browser creation and use independent per-browser backgrounds with the suite’s appearance controls.
-
 - Align Noodle Browser with Computer and Applet: sidebar-based browser selection, suite appearance, native menus and matching Settings/Update flow.
 
 ### Added
@@ -2246,11 +2250,9 @@ All notable changes to Noodle are documented here, following
 - Add a Noodle Suite installer assembled from published app releases, with checksum-verified archive caching and reuse of unchanged Suite snapshots.
 - Let agents discover and invoke website WebMCP tools through the Browser CLI or JavaScript, with authenticated sessions, JSON arguments and explicit human form handoffs.
 - Ship a signed, notarized DMG alongside the ZIP, with large app and Applications icons and a drag-to-install layout.
-
 - Give browser agents virtual mouse commands for element hovering and clicks, with pointer state in CLI responses and guidance in the managed Browser skill.
 - Document Noodle Browser setup and connect its releases to the suite's shared publication and recovery process.
 - Add OpenCode v2 with its official logo, native installation and version checks, model/effort selection, ACP session recovery, and restricted per-bot credential, database, and cache storage.
-
 - Let agents present browser pages as preview attachments that open the saved page in its assigned Noodle Browser profile, with separate Dev/normal reference files.
 - Add standalone symbol SVGs and automatically compose the full icon SVG, PNG sizes and packaged macOS icon on every build.
 - Add Noodle Browser’s Build & Launch Dev Runbar entry, matching Computer and Applet.
@@ -2431,109 +2433,61 @@ All notable changes to Noodle are documented here, following
 ### Added
 
 - Add a concise enterprise introduction for prospective customers highlighting the benefits of native macOS integration, managed deployment, on-device AI, and connected business tools, linked from the README and documentation index.
-
 - Cover saved annotation preview editing, repeated saves, cancellation, blank comments, failed-save retry, read-only sent notes, original-conversation routing, missing images, and current/legacy image rendering with hidden native panels.
-
 - Cover saved general, chat, microphone, and heartbeat preferences with hidden-window tests, including native toggle and segmented-control changes, settings reopening, runtime recreation, and disconnected microphone recovery.
-
 - Cover native bot harness/model/effort selection, model search, default choices, creation, unavailable-harness validation, and preservation of saved settings with hidden-window tests.
-
 - Cover bot editor save, failed-save retry, blank-name validation, and cancel through native controls in hidden test windows.
-
 - Add persistent `preferences.md` to new and existing bot workspaces, initially containing only a `# Preferences` heading. Keep usage guidance in generated `AGENTS.md`, preserve existing contents across refreshes, and load preferences alongside backstory in Apple.
-
 - Teach assigned agents to automate the Computer desktop's visible, signed-in browser using bundled Puppeteer, hand sign-in to the user, and disconnect without closing shared tabs.
-
 - Cover draft-safe message failures, attachment-only sends, independent voice and command sends, reaction edits, and unread persistence through the app store.
-
 - Cover group creation, edits, deletion, participant wakeups, and conversation search through the app store with isolated workspaces.
-
 - Cover heartbeat deadlines, busy-bot deferral, activity resets, settings changes, and relaunch persistence with an injected clock.
-
 - Cover bot startup, workspace validation, restart stop-confirmation, shutdown, configuration changes, and session reset with isolated runtime fixtures.
-
 - Add MCP controller regression tests for saved-account failures, bot assignment isolation, forged and replayed bridge requests, and browser sign-in validation, cancellation, and timeout recovery, without provider accounts or Keychain access.
 
 ### Fixed
 
 - Keep complete mailbox messages readable during atomic replacement, while continuing to reject linked files. Exercise the production mailbox and composer in fixtures, and link native tests against current build outputs and bridge dependencies instead of stale object files.
-
 - Repair native fixture startup and close inherited IPC pipes during teardown so harness restarts can release their previous sessions.
-
 - Update runtime recovery messages and help to point to Kick in Harness settings, and align harness setup documentation with Apple Intelligence.
-
 - Open Computer attachments with the running provider, or the neighbouring local Computer build during development, instead of an older installed copy that cannot handle reference files.
-
 - Correct Computer skill and CLI guidance: attachments show saved previews and open the computer's normal desktop or human terminal, rather than resuming an agent's terminal session.
-
 - Avoid overlapping Quick Look loads when opening or repeatedly clicking attachments, and keep unavailable thumbnails retryable instead of caching a generic file icon.
-
 - Reuse the saved preset account when tool creation retries a failed workspace refresh, including after switching presets. Preserve independent accounts for separate creations and cover catalogue search, custom setup navigation, repeated clicks, cancellation, and save failures with hidden-window tests.
-
 - Stop old voice playback and clear its error when a message's recording changes, load the replacement recording, and reset the displayed playhead immediately on replay. Cover pause/resume, seeking, completion, failures, active-message handoff, and view removal with silent playback fixtures.
-
 - Reset reused link-preview cards when their URL changes and ignore results from the previous request. Cover shared requests, cached failures, metadata/image deadlines, cancellation, and visibility with controlled loaders and hidden views.
-
 - Keep a new MCP connection's identity across failed workspace-refresh retries and pass the saved account, including its allocated skill name, to completion and sign-in callbacks. Cover connection validation, editing, assignments, cancellation, and retry with hidden-window tests.
-
 - Preserve group metadata and member inbox positions when an edit cannot save every file, and retain the membership notice for a successful retry. Cover group search, membership controls, creation, validation, cancel, and failed-save retries with hidden-window tests.
-
 - Clear cancelled harness sign-ins immediately so users can retry, and ignore retired challenges and account checks. Bind setup results to the current installation so removed or replaced harnesses cannot be restored by a late callback. Discard version results returned after cancellation.
-
 - Cancel an unfinished capture-region drag when the image or selection mode changes, so mouse-up cannot annotate a replacement capture. Cover native capture-window close/reopen, keyboard save retries, permission recovery, and original-conversation routing.
-
 - Keep runtime errors and recovery actions in Harness settings, removing duplicate warnings and Retry Startup buttons from Security settings.
-
 - Add a blank line between companion headings and their paragraphs in generated `AGENTS.md` instructions.
-
 - Reject uploads and downloads when Computer access is revoked during the final provider handshake, and withhold catalogue and transfer results from retired bot sessions after removal or restart.
-
 - Discard annotation preparation results after close, navigation, or replacement, and prevent retired region canvases from modifying a newer draft. Report missing attachments before opening Quick Look; cover preview ownership, save retries, sent-note protection, and missing-image failures with hidden-window tests.
-
 - Restore prior bot settings and assignments when an edit fails, and grant a newly selected harness only after saving succeeds. Remove incomplete bot creations, preserve bot access on failed deletion, and restore staged workspaces and conversations if deletion cannot update every group. Keep successful saves distinct from Messenger startup failures.
-
 - Recheck Computer access after provider discovery and before terminal actions, retain newer discovery results over late responses, retry failed bridge-session writes, and always schedule terminal revocation after assignments are saved. Cover these races and uncertain-command delivery with controlled broker tests.
-
 - Keep runtime startup failed when a Codex session cannot be saved, scope approvals and callbacks to their active turn and connection, and prevent late Claude stop confirmations from overwriting restarted status. Bound Codex and Claude helper startup waits; cover Codex, Claude, and ACP recovery, cancellation, permissions, and transport failures in SwiftPM.
-
 - Make Kick explain account failures and ask before recovering a missing Grok session from conversation history. Preserve previous session references, files, settings, and unfinished work, and pause interrupted recovery until an explicit retry.
-
 - Keep region-annotation previews the same height before and after thumbnails load, preventing transcript rows from jumping during scrolling. Add real-thumbnail and full-chat layout regressions, and make transcript fixture timeouts detect a blocked main thread.
-
 - Clear Muse’s paused-runtime liveness after an explicit stop. Cover session resume, early turn completions, steering, staged approvals, and bounded history recovery in the default Swift test suite without a Muse account.
-
 - Discard late share-provider results after cancellation or replacement, and give each load its own draft so older callbacks cannot append to or remove the current share.
-
 - Prevent cancelled share composers from publishing content or recreating their drafts. Cover text/file sharing, duplicate filenames, and publication retry without opening the extension UI.
-
 - Preserve unreadable conversation history instead of replacing it during a send. Report the failure and retain the unsent text and attachments for retry.
-
 - Bind stop confirmations to the exact restart or access-change operation so a late confirmation cannot grant access or launch an outdated configuration during a newer transition.
-
 - Ignore status, approval, and heartbeat callbacks from retired runtimes, keeping restarted and removed bots isolated from late process events.
-
 - Cancel pending runtime recovery when a bot leaves the roster so delayed restarts cannot bring it back. Cover crash backoff, stable-runtime reset, wake recovery, and shutdown with controlled timers.
-
 - Restore restricted Codex HTTPS connections with a host-prepared public certificate bundle, preserving the sandbox and Keychain restrictions. Show active Codex connection failures and retries in bot status and lifecycle logs instead of leaving the bot silently busy.
-
 - Pause Grok bots when their saved session cannot be found, show the storage problem and recovery action, and preserve the session reference and unfinished work instead of repeatedly restarting with a sign-in warning.
-
 - Let conversation participants target the exact Applet session returned by shared opens using the shared link, conversation, and session ID together. Document hidden rendering limits, session diagnostics, and explicit headless animation stepping in generated CLI help and agent guidance.
 
 ### Changed
 
 - Remove the Preview menu; annotation actions remain available in Conversation and through keyboard shortcuts.
-
 - Show saved images for Computer attachments and open the referenced computer in Noodle Computer when clicked, keeping agent assignment checks on the CLI path.
-
 - Remove unused in-chat action approval and question forms, their pending-request queue, and sidebar indicators. Keep runtime permission replies tied to saved bot access, skip structured questions immediately without adding a replacement prompt.
-
 - Display the Apple harness as “Apple Intelligence” in settings and harness selections.
-
 - Store Backstory privately in `agent.json` and generate all of `AGENTS.md` without section markers, warning that edits are overwritten. Migrate existing backstories once before regeneration, preserve damaged sources for recovery, and register 0.14.0 as the migration milestone with conditional cleanup after it.
-
 - Publish Noodle as `Noodle-arm64.zip` with a matching checksum so the website can link directly to the latest download. Preserve existing migration-release downloads and defer website deployment until its download is available.
-
 - Skip app CI for ordinary Markdown, documentation assets, and website-only changes. Skip image builds and website deployment for README-only edits, while retaining checks for release metadata and the generated message reference.
 
 ## [0.13.0] - 2026-09-13
@@ -2541,78 +2495,44 @@ All notable changes to Noodle are documented here, following
 ### Fixed
 
 - Run sandbox and broker regressions on ordinary CI pushes as well as pull requests and releases. Require freshly built, ad-hoc signed CLI fixtures without developer credentials, include adapter session recovery checks, and cover membership revocation, cross-bot tokens, and invalid mailbox inputs.
-
 - Make the paused-capture regression deterministic so delayed CI scheduling cannot race its simulated pause against the preview acceptance timer.
-
 - Highlight autonomous access in orange in Security using the same regular caption weight as other settings labels, keep restricted access neutral, and move the Claude Code access requirement into a popover opened from its label.
-
 - Isolate restricted bots from other bots’ files, raw conversation storage, and shared harness histories. Broker Messenger access by bot identity and conversation membership, copy attachments into each workspace, give cloud harnesses private credential/session stores, and prevent workspace symlinks from redirecting app-side bridge or skill writes.
-
 - Correct the README's restricted-harness list and document how the sandbox is enforced, what it protects, and its limits around shared data, networking, tool access, and resource use.
-
 - Keep the Applet catalogue closed when loading a conversation's noodlet attachment previews. Use a dedicated background URL so sandboxed launches preserve the request, including when the companion is already starting.
-
 - Prevent conversation annotation updates from reattaching to a window during teardown and crashing Noodle.
-
 - Display the bot or group name as plain title text in separate chat windows, removing the small glass capsule on macOS 26.
-
 - Place the Heartbeat and Security bot-list scrollbars beside the rows so they no longer overlap the toggles.
-
 - Give draft annotation and attachment chips a frosted glass background so conversation text scrolling behind them stays blurred and their labels remain readable.
-
 - Use consistent status icons and text in Harness, Tools, and Companions settings, with green checks and labels for signed-in, ready, connected, and installed states.
-
 - Use matching single-line chips for draft annotations and files. Show annotation comment excerpts, with the full comment and source filename available on hover and in the preview.
-
 - Align draft annotations and attachment cards with the chat input, including while scrolling the attachment row.
-
 - Keep attachment region annotations aligned with the preview and preserve its rounded corners. Replace the bottom banner with the same pointer-following hint used in conversations, hiding it when selection begins.
-
 - Open noodlet attachments directly in Noodle Applet with full interaction, reusing an existing window instead of showing Quick Look’s file-information fallback. Keep the thumbnail in the conversation and update the agent skill to explain the behavior.
-
 - Show image stacks as overlapping thumbnails with part of every picture exposed. Each picture opens its normal preview directly.
-
 - Install the Applet skill automatically for every bot only while Noodle Applet is installed; remove its managed instructions and CLI links when the companion is removed, and restore them on reinstallation.
-
 - Fix Runbar and build-and-launch commands failing after a successful build by keeping generated-help progress messages out of the returned application path.
-
 - Make the capture comment divider span the preview width, removing the inset border at the image edge.
-
 - Hide unavailable, transparent, and tiny helper-window previews from Capture. Prioritize the current display, then other desktop windows, then windows filling other displays or Spaces, with larger areas first and app/title tie-breaks. Validate previews with a short live stream, recover from temporary capture pauses, and remove sources that fail on selection until Refresh retries them. Use one Capture menu item that opens the Windows tab, with Screens available in the picker.
-
 - Fix Apple replies repeating earlier answers or treating chat memory as a file task. Retrieve facts from original messages, preserve native tool sessions, and resume completed replies without repeating commands after interrupted delivery.
-
 - Give Apple chat a bounded excerpt of recent user messages, limit history retrieval across each turn, and recover chat context overflow with one tool-free attempt from retrieved messages. Avoid suggesting that a short question caused the harness to fill its context.
 
 ### Added
 
 - Add restricted sandbox support for Muse Code, with optional autonomous access. Keep restricted Muse sessions and runtime files inside the bot workspace while using its existing login and preserving once-only staged tool approvals.
-
 - Add restricted filesystem sandboxes for FX and Grok Build, with optional autonomous access in Security. Permit workspace files, Messenger replies, and the selected harness's account/session storage while protecting bot configuration, Noodle runtime state, unrelated files, and harness installations.
-
 - Open any bot chat or group in a separate window from the sidebar. Keep messages, drafts, attachments, and conversation details synchronized while browsing and scrolling independently.
-
 - Add bug report and feature request forms, and require before and after screenshots when reviewing visual pull requests.
-
 - Press Backspace (⌫) in a live or loading capture preview to return to the window or screen picker. Keep Backspace available for editing annotation comments.
-
 - Annotate selected conversation text with ⌘⇧A or a region of the Noodle window with ⌘⇧R, adding comments and source context to the message draft. Both actions are available in the Conversation menu. Select regions inside the existing window with a hint that follows the pointer and disappears when selection begins.
-
 - Attach live noodlets using `noodlet://UUID` bookmarks. Open their live creations on click, and let conversation participants use the shared creation through the Applet CLI.
-
 - Choose Wrap, Vertical, or Stack for images in Settings → Chat. Wrap is the default and fits previews across each message before starting another row; Vertical keeps the original layout, and Stack overlaps the pictures while keeping each one directly previewable.
 - Document noodlet window styles, sizing and frame restoration, native web requests without browser CORS, and Finder Quick Look for agents.
-
 - Add Noodle Applet as a companion, with a managed noodlet creation skill and authenticated CLI access for bots to build, run, inspect, capture, and share their creations.
-
 - Add a minimal black Noodle website with a product screenshot and a single download action, automatic GitHub Pages deployment for website changes on main, and custom domain setup instructions.
-
 - Open Capture with ⌘⇧S, defaulting to Windows or focusing an existing preview without losing annotations. Show the shortcut in the existing attachment menu and allow customization in Settings → Keybindings.
-
 - Add a Companions tab immediately before Update in Settings, showing installed companion app versions and offering an install link for missing apps, starting with Noodle Computer.
-
 - Capture screens and app windows from the attachment menu with thumbnail selection and a live preview. Include windows across all displays and Spaces, including full-screen apps, with a compact, resizable preview utility available across Spaces and a single close control. Capture a plain PNG or freeze the displayed frame with the annotation shortcut, mark a region, and add a comment before adding it to the message draft.
-
 - Add an experimental bundled Apple harness using the on-device Apple Intelligence model. Discover models through the helper, with one Default model initially; support reading and writing files, bounded shell commands, and Messenger replies through a separate restricted sandbox or the bot's explicitly enabled autonomous access.
 
 ### Changed
@@ -2676,11 +2596,8 @@ All notable changes to Noodle are documented here, following
 - Add regression tests for saved harness status, MCP icon validation, version probes, and attachment import failures.
 - Edit unsent annotation comments from the preview. Draft notes update in place; submitted annotations are read-only.
 - Annotate attachments in native Quick Look with ⌘⇧A for selected text or ⌘⇧R for a visual region. Save returns focus to the preview and adds a durable, clickable annotation attachment to the conversation draft. Text notes use plain text; visual notes use marked PNGs with comments and source metadata visible through the CLI. Composer and transcript attachments open a Quick Look-style annotation viewer with a compact translucent frame and a separate comment strip.
-
 - Choose Automatic, Send immediately, or Queue message delivery in Chat settings. Automatic is the default and uses on-device Apple Intelligence to recognize urgent messages and changes to ongoing work, falling back to queueing when unavailable. Immediate delivery steers Codex and Muse, and interrupts Claude Code, FX, and Grok before checking the inbox.
-
 - Start and stop voice recording in the active chat with ⌘⇧D, also shown in the Conversation menu and microphone tooltip. Stopping keeps the recording for review; Return sends and Escape discards.
-
 - Add a code of conduct for the Noodle community.
 - Add README badges for macOS, Swift, persistent agents, and individual or team work.
 - Add a contributing guide for issues, development, and pull requests.
@@ -2702,7 +2619,6 @@ All notable changes to Noodle are documented here, following
 ### Changed
 
 - Add a screenshot gallery to the Noodle README.
-
 - Clarify the README opening and download descriptions, describe Noodle Computer as computers for your AI agents, replace em dashes with colons, and keep system requirements in Getting started.
 - Share background import, presets, transitions and animated playback with Noodle Computer so both apps support the same media formats and behavior.
 
@@ -2716,21 +2632,13 @@ All notable changes to Noodle are documented here, following
 
 - Unread conversations show a blue dot centered beside the avatar, like Messages. The Dock icon shows the unread conversation count and clears when all conversations are read.
 - Request notification badge permission and restore the Dock count after launch and authorization so existing unread conversations appear on the icon.
-
 - Harness capabilities now determine bot access: Claude Code, FX, Grok Build and Muse Code always use autonomous access, overriding old restricted settings. Their Security switches stay on and disabled; creation explains the requirement, and startup errors appear inside the affected bot's row. Codex retains its configurable access setting.
-
 - Upgrade release workflow actions to Node.js 24 versions, removing Node.js 20 deprecation warnings during preparation, publication and recovery.
-
 - Require successful publication of every selected product before a release workflow can report success, including when GitHub skips a publication job.
-
 - Scope release tests by product and run independent suites concurrently: Noodle-only releases skip Computer compilation, and image-only releases skip app compilation. Computer releases retain Noodle integration coverage.
-
 - Fix image publication being skipped through an unchanged product’s job, and add recovery from verified release artifacts without rebuilding or moving tags.
-
 - Release automation reads the three VERSION files on main, checks and prepares every selected product before minting derived tags, then publishes the verified app archives and images. Manual tagging is no longer required.
-
 - README download links open the latest Noodle and Noodle Computer release pages, with installation instructions, so they stay current across releases.
-
 - Add a prominent Download section for Noodle and Noodle Computer above the README feature list, with separate requirements and getting-started instructions.
 
 ## [0.11.0] - 2026-09-10
@@ -2738,7 +2646,6 @@ All notable changes to Noodle are documented here, following
 ### Fixed
 
 - Clicking empty padding near the chat input's rounded edges focuses the editor; text selection, microphone and send controls keep their normal behavior.
-
 - Live voice recording shows fixed-width scrolling waveform bars on a consistent time scale, with clearer quiet-speech levels instead of progressively shrinking dashes. Saved audio keeps its full-recording overview.
 - Voice recording keeps the normal composer height and glass style. General settings now offers a microphone selector; silent input is called out in the recording bar, and waveform metering handles integer PCM audio as well as floating-point samples.
 - Group editor Members and Description headings use the same size and weight.
@@ -2753,7 +2660,6 @@ All notable changes to Noodle are documented here, following
 - Noodle Computer integration with shared computer assignments across bots, generated CLI skills, and quiet provider discovery/startup without requiring the Computer window to be open.
 - Interactive terminal and desktop attachment cards with Quick Look-style previews, remembered window geometry, and native-framebuffer thumbnails that avoid browser letterboxing and stretching.
 - Computer setup and unavailable previews offer the public Computer download flow. Capability checks explain incompatible app versions; missing apps, removed computers and revoked assignments remain explicit recoverable states.
-
 - Record voice messages from the composer on supported macOS 26 Macs, with a live waveform, on-device Apple transcription, Return to send and Escape to discard. Unsent recordings stay with their conversation; failed transcription offers retry or explicit audio-only sending. Chats show a compact audio player, with transcripts available from the context menu. Microphone access is requested only when recording is started.
 - Voice-message attachments preserve audio with optional transcript, duration and waveform metadata, including transcript delivery to all harnesses without duplicating the spoken text in the message body.
 - Muse Code harness with a theme-aware Meta mark, native-install detection, live MSP model catalogue and reasoning effort, terminal sign-in guidance, version checks, persistent sessions and interrupted-work recovery. Requires explicit per-bot autonomous access; the signed native binary is verified without executing its self-updating launcher.

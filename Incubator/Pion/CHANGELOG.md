@@ -2,9 +2,15 @@
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-31
+
 ### Added
 
 - Pion's menu in the menu bar lists your computers, each with its status: click one to open it.
+
+### Changed
+
+- Private shares now end after one use, one hour or one day. Anything shared without an end expires one day after you first open the updated Pion app.
 
 ## [0.30.0] - 2026-12-31
 

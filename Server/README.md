@@ -44,6 +44,36 @@ date in its name if you choose to start over.
 
 The rest of this page is what setup does, for doing it by hand, and how to run the server after.
 
+## Tab completion
+
+In Bash, Zsh or Fish, type `noodlectl tool ` and press Tab to see the commands. Try
+`noodlectl tool list --person ` for people or `ncomputerctl set ` for computers.
+Commands and options work offline. For names, use a shell running as the service account
+with the service running. Put `--config` and the path to your configuration before the
+command to choose a server. For example, type `noodlectl bot edit --person Ada `
+and press Tab for Ada's bots.
+
+Linux setup installs the completions. Open a new shell. Bash needs `bash-completion`
+for automatic loading, and Zsh needs `compinit`. For a manual installation or on a Mac,
+put the command on your PATH and run the line for your shell from the download folder.
+Use `ncomputerctl` in place of `noodlectl` for Server Computer on Linux.
+
+```
+# Bash
+source share/bash-completion/completions/noodlectl
+
+# Zsh
+autoload -Uz compinit && compinit
+source share/zsh/site-functions/_noodlectl
+
+# Fish
+source share/fish/vendor_completions.d/noodlectl.fish
+```
+
+To keep this across sessions, add the line for your shell to its startup file using the
+full path to the script. You can also print a fresh script with `noodlectl completion bash`,
+`noodlectl completion zsh` or `noodlectl completion fish`.
+
 ## Installing by hand
 
 These steps are for Ubuntu 24.04; elsewhere, install the same packages.
@@ -66,6 +96,7 @@ sudo useradd --system --no-create-home --shell /usr/sbin/nologin noodled
 sudo install -d -m 700 -o noodled -g noodled /var/lib/noodled
 sudo install -m 755 noodled /usr/local/bin/
 sudo install -m 755 noodlectl /usr/local/bin/
+sudo cp -R share/. /usr/local/share/
 sudo install -D -m 644 noodled.yaml /etc/noodled/noodled.yaml
 sudo install -m 644 noodled.service /etc/systemd/system/
 ```
@@ -75,6 +106,7 @@ To update, download it again and replace the commands and the service, then rest
 ```
 sudo install -m 755 noodled /usr/local/bin/
 sudo install -m 755 noodlectl /usr/local/bin/
+sudo cp -R share/. /usr/local/share/
 sudo install -m 644 noodled.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl restart noodled
 ```
@@ -530,6 +562,7 @@ sudo useradd --system --no-create-home --shell /usr/sbin/nologin ncomputerd
 sudo rm -rf /usr/local/lib/ncomputerd && sudo cp -r ncomputerd /usr/local/lib/
 sudo ln -sf /usr/local/lib/ncomputerd/ncomputerd /usr/local/lib/ncomputerd/ncomputerctl \
     /usr/local/lib/ncomputerd/ncomputer /usr/local/bin/
+sudo cp -R ncomputerd/share/. /usr/local/share/
 sudo install -D -m 644 ncomputerd/ncomputerd.yaml /etc/ncomputerd/ncomputerd.yaml
 sudo install -m 644 ncomputerd/ncomputerd.service /etc/systemd/system/
 echo net.ipv4.ip_forward=1 | sudo tee /etc/sysctl.d/90-ncomputerd.conf && sudo sysctl --system

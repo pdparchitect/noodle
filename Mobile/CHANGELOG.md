@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.72.0] - 2026-12-31
+
+### Changed
+
+- Share a file or secret privately for one use, one hour or one day. You can still remove it early.
+
+### What to Test
+
+- Check that Share Privately offers only those three choices. Share a file for an hour, check the time on its card and remove it early.
+- Move a large file to and from a computer on an updated Hub. Files shows when the Hub is copying, and you can cancel that step.
+
 ## [0.71.0] - 2026-12-31
 
 ### Added

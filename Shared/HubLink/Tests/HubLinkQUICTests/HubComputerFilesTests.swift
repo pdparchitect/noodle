@@ -128,6 +128,33 @@ import XCTest
         XCTAssertTrue(files.canName("a.txt", renaming: taken))
     }
 
+    func testLostPollRetriesOnlyTheStatus() async throws {
+        let computer = Computer()
+        var starts = 0, polls = 0
+        var copyID: UUID?
+        let files = HubComputerFiles(computer: computer.id) { request in
+            switch request {
+            case .downloadComputerFile(let fetch):
+                starts += 1
+                copyID = fetch.copyID
+                return .copyingComputerFile
+            case .computerFileCopy(let id, let cancel):
+                XCTAssertEqual(id, copyID)
+                XCTAssertFalse(cancel)
+                polls += 1
+                if polls == 1 { throw LinkError("Connection lost.", isUnreachable: true) }
+                return .chunk(data: Data([1]), total: 1)
+            default: throw LinkError("Unexpected request.")
+            }
+        }
+        let result = await files.download(computer.file("item"))
+        let copy = try XCTUnwrap(result)
+        defer { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) }
+        XCTAssertEqual(starts, 1)
+        XCTAssertEqual(polls, 2)
+        XCTAssertEqual(try Data(contentsOf: copy), Data([1]))
+    }
+
     func testFilesMoveInPiecesBothWays() async throws {
         let computer = Computer()
         computer.folders["/home/agent"] = [computer.file("a.txt", size: 8), computer.file("gone.txt")]

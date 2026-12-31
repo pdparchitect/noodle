@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.24.4] - 2026-12-31
+
+### Fixed
+
+- A menu a bot had opened by hovering could close before the bot clicked it.
+
 ## [0.24.3] - 2026-12-31
 
 ### Added

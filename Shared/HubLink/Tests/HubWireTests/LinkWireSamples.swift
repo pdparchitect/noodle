@@ -323,6 +323,11 @@ enum LinkWireSamples {
             S.request("send.minimal", .send(LinkOutgoingMessage(conversationID: id(0x11), id: id(0x84), body: "Plain"))),
             S.request("send.written", .send(LinkOutgoingMessage(conversationID: id(0x11), id: id(0x8B), body: "Away", writtenAt: date(30)))),
             S.request("upload", .upload(conversationID: id(0x11), attachment: fullAttachment, offset: 0, data: Data([9, 8, 7]))),
+            S.request("upload.point", .upload(conversationID: id(0x11), attachment: LinkAttachment(
+                id: id(0x72), filename: "comment.png", mediaType: "image/png", byteCount: 1,
+                annotation: LinkAnnotation(version: 2, sourceAttachmentID: id(0x71), sourceFilename: "Desktop",
+                                           comment: "Here", region: .init(x: 0, y: 0, width: 0.25, height: 0.25),
+                                           pointContext: "Context from Desktop")), offset: 0, data: Data([1]))),
             S.request("upload.minimal", .upload(conversationID: id(0x11), attachment: minimalAttachment, offset: 524_288, data: Data())),
             S.request("download", .download(conversationID: id(0x11), attachmentID: id(0x70), offset: 524_288)),
             S.request("react", .react(LinkReactionChange(conversationID: id(0x11), messageID: id(0x80), emoji: "👍", present: true))),
@@ -369,6 +374,11 @@ enum LinkWireSamples {
                 computerID: id(0xA0), path: "/home/agent/a.txt", offset: 4))),
             S.request("uploadComputerFile", .uploadComputerFile(LinkComputerFilePiece(
                 computerID: id(0xA0), path: "/home/agent/b.txt", size: 8, offset: 4, data: Data([1, 2, 3, 4])))),
+            S.request("downloadComputerFile.polling", .downloadComputerFile(LinkComputerFileFetch(
+                computerID: id(0xA0), path: "/home/agent/a.txt", offset: 0, copyID: id(0xA1)))),
+            S.request("uploadComputerFile.polling", .uploadComputerFile(LinkComputerFilePiece(
+                computerID: id(0xA0), path: "/home/agent/b.txt", size: 4, offset: 0, data: Data([1, 2, 3, 4]), copyID: id(0xA2)))),
+            S.request("computerFileCopy", .computerFileCopy(id: id(0xA1), cancel: false)),
             S.request("openOwn.computer", .openOwn(.computer(id(0xA0)))),
             S.request("openOwn.browser", .openOwn(.browser(id(0xB0)))),
             S.request("openOwn.noodlet", .openOwn(.noodlet(id(0xC0)))),
@@ -500,6 +510,7 @@ enum LinkWireSamples {
                                                                                      symbol: "terminal")])),
             S.response("computerFiles", .computerFiles(LinkComputerFolder(path: "/home/agent", files: [
                 LinkComputerFile(name: "a.txt", kind: "file", size: 13, modified: date(60), version: "13:1")]))),
+            S.response("copyingComputerFile", .copyingComputerFile),
             S.response("browsers", .browsers([fullBrowser, minimalBrowser])),
             S.response("browser", .browser(fullBrowser)),
             S.response("chunk", .chunk(data: Data([1, 2, 3, 4]), total: 10)),
@@ -585,6 +596,7 @@ enum LinkWireSamples {
             S.caller("full", LinkCallPushCaller(botID: id(0x01), botName: "Ada", conversationID: id(0x11), expiresAt: 1_700_000_045)),
             S.caller("noExpiry", LinkCallPushCaller(botID: id(0x01), botName: "Ada", conversationID: id(0x11))),
             S.value("publicKey", hubKey),
+            S.value("share.expiries", LinkShare.Expiry.allCases),
             S.value("endpoint", LinkEndpoint(host: "100.64.0.1", port: 38_415)),
             S.value("task.ranked", rankedTask),
             S.value("task.anchored", anchoredTask),

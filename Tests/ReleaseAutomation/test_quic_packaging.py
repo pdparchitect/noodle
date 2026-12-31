@@ -61,6 +61,8 @@ echo Apache-2.0 > "$destination/openssl-LICENSE.txt"
                 path = tools / name
                 path.write_text(content)
                 path.chmod(0o755)
+            # The Server's download carries the completions its own noodlectl prints.
+            shutil.copyfile(ROOT / 'scripts/package-server-completions.sh', root / 'scripts/package-server-completions.sh')
             environment = os.environ.copy()
             environment['PATH'] = str(tools) + os.pathsep + environment['PATH']
             environment['FAKE_BIN'] = str(binaries)
@@ -81,6 +83,9 @@ echo Apache-2.0 > "$destination/openssl-LICENSE.txt"
                     with tarfile.open(archive) as packed:
                         for name in ['msquic-LICENSE.txt', 'openssl-LICENSE.txt']:
                             self.assertIn(prefix + name, packed.getnames())
+                        for name in ['bash-completion/completions/noodlectl', 'zsh/site-functions/_noodlectl',
+                                     'fish/vendor_completions.d/noodlectl.fish']:
+                            (self.assertIn if product == 'server' else self.assertNotIn)(prefix + 'share/' + name, packed.getnames())
                         self.assertNotIn(prefix + 'libnoodle-quic.so', packed.getnames())
                         self.assertNotIn(prefix + 'libnoodle-quic.a', packed.getnames())
 

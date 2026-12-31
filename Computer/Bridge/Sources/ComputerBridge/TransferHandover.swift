@@ -29,7 +29,7 @@ extension ComputerConnection {
             let payload = try ComputerTransferFiles.staging(root: transfers, id: id, create: true)
             var (response, count) = try await TransferHandover.answer(
                 file: file, payload: payload, toProvider: request.operation == .fileUpload,
-                copy: { try ComputerTransferFiles.copy(source: $0, destination: $1) }, answered: { $0.error == nil }, answer)
+                limit: ComputerTransferFiles.limit, copy: { try ComputerTransferFiles.copy(source: $0, destination: $1) }, answered: { $0.error == nil }, answer)
             if let count, let expected = response.byteCount, expected != count { response = ComputerResponse(error: "The downloaded file is incomplete.") }
             return response
         } catch { return ComputerResponse(error: error.localizedDescription) }

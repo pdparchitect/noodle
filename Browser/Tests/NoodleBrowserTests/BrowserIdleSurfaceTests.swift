@@ -65,6 +65,44 @@ final class BrowserIdleSurfaceTests: XCTestCase {
         XCTAssertTrue(tab.web.window === window)
     }
 
+    @MainActor func testLocalInputTakesOverOnlyInTheWindowShowingTheTab() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = BrowserLibrary(root: root), runtime = BrowserRuntime(library: library)
+        defer { runtime.shutdown() }
+        let browser = try library.create(name: "Work").id
+        let first = try runtime.makeTab(browserID: browser), second = try runtime.makeTab(browserID: browser)
+        func show(_ tab: BrowserTab) -> NSPanel {
+            let panel = NSPanel(contentRect: .init(x: -10000, y: -10000, width: 800, height: 600),
+                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            panel.isReleasedWhenClosed = false
+            panel.contentView = BrowserWebContainer(web: tab.web)
+            panel.orderBack(nil)
+            panel.contentView?.layoutSubtreeIfNeeded()
+            return panel
+        }
+        let left = show(first), right = show(second)
+        defer { left.close(); right.close() }
+        func send(_ type: NSEvent.EventType, to window: NSWindow) throws {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: CGPoint(x: 30, y: 30), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: type == .mouseMoved ? 0 : 1, pressure: 0))
+            NSApp.sendEvent(event)
+        }
+        XCTAssertTrue(first.isShown && second.isShown)
+        try first.movePointer(to: .init(x: 80, y: 90))
+        try second.movePointer(to: .init(x: 80, y: 90))
+        XCTAssertTrue(first.pointerState.visible && second.pointerState.visible)
+        try send(.mouseMoved, to: right)
+        XCTAssertTrue(first.pointerState.visible)
+        XCTAssertFalse(second.pointerState.visible)
+        try second.movePointer(to: .init(x: 80, y: 90))
+        try send(.leftMouseDown, to: left)
+        try send(.leftMouseUp, to: left)
+        XCTAssertFalse(first.pointerState.visible)
+        XCTAssertTrue(second.pointerState.visible)
+    }
+
     @MainActor func testAPendingDialogKeepsItsPageAttached() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

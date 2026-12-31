@@ -171,7 +171,11 @@ struct ComputerFilesScreen: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(transfer.isUpload ? "Uploading \(transfer.name)" : "Downloading \(transfer.name)").font(.callout).lineLimit(1)
-                ProgressView(value: transfer.fraction)
+                if transfer.copying {
+                    ProgressView(transfer.copyMessage)
+                } else {
+                    ProgressView(value: transfer.fraction)
+                }
             }
             Button("Cancel") { files.cancelTransfer() }
         }

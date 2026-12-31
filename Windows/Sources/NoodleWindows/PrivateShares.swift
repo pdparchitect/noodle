@@ -156,6 +156,17 @@ import WinUI
 
 /// What a message with a private share shows: what it holds or the bot asks for, and when it goes.
 @MainActor enum PrivateShareCard {
+    static func actions(for share: LinkShare, answer: @escaping @MainActor (LinkShare) -> Void,
+                        end: @escaping @MainActor (LinkShare) -> Void) -> [(String, @MainActor () -> Void)] {
+        if share.state == .waiting {
+            return [("Share…", { answer(share) }), ("Decline", { end(share) })]
+        }
+        if share.state == .shared || share.isOpen {
+            return [("Remove", { end(share) })]
+        }
+        return []
+    }
+
     static func element(_ share: LinkShare?, answer: @escaping @MainActor (LinkShare) -> Void, end: @escaping @MainActor (LinkShare) -> Void) -> UIElement {
         let card = Xaml.load("""
         <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -178,11 +189,7 @@ import WinUI
             line.textWrapping = .wrap
             lines.children.append(line)
         }
-        let actions: [(String, @MainActor () -> Void)] = switch share.state {
-        case .waiting: [("Share…", { answer(share) }), ("Decline", { end(share) })]
-        case .shared: [("Remove", { end(share) })]
-        default: []
-        }
+        let actions = actions(for: share, answer: answer, end: end)
         guard !actions.isEmpty else { return card }
         let buttons = StackPanel()
         buttons.orientation = .horizontal

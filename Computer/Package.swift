@@ -24,6 +24,7 @@ let package = Package(
         .package(path: "../Shared/SettingsUI"),
         .package(path: "../Shared/Wallpaper"),
         .package(path: "../Shared/Product"),
+        .package(path: "../Shared/ProgressText"),
         .package(path: "Bridge"),
         // What a computer is, shared with ncomputerd on Linux.
         .package(path: "Core"),
@@ -66,6 +67,7 @@ let package = Package(
             .product(name: "ContainerizationOCI", package: "containerization")
         ], swiftSettings: appSettings),
         .executableTarget(name: "NoodleComputer", dependencies: [
+            .product(name: "ProgressText", package: "ProgressText"),
             "ComputerEngine",
             "NeptuneTransport",
             .product(name: "ComputerCore", package: "Core"),

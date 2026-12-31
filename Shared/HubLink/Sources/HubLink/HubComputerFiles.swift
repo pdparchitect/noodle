@@ -16,6 +16,8 @@ import Observation
         public var isUpload: Bool
         public var done: Int64
         public var total: Int64
+        public var copying = false
+        public var copyMessage: String { isUpload ? "Copying to the computer…" : "Copying from the computer…" }
         public var fraction: Double { total > 0 ? min(1, Double(done) / Double(total)) : 0 }
     }
 
@@ -166,12 +168,14 @@ import Observation
         let source = path(of: file.name)
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("computer-file-\(UUID().uuidString)", isDirectory: true)
         let copy = folder.appendingPathComponent(file.name)
+        let copyID = UUID()
         let fetched: Bool = await transferring(file.name, isUpload: false, total: file.size) { [self] in
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try await HubPairing.download(to: copy, byteCount: nil) { offset in
                 try Task.checkCancellation()
                 transfer?.done = Int64(offset)
-                return try await send(.downloadComputerFile(LinkComputerFileFetch(computerID: computer, path: source, offset: offset)))
+                let fetch = LinkComputerFileFetch(computerID: computer, path: source, offset: offset, copyID: copyID)
+                return try await moving(.downloadComputerFile(fetch), id: copyID)
             }
         }
         guard fetched else {
@@ -189,16 +193,49 @@ import Observation
             problem = "Choose a file, not a folder."
             return false
         }
+        let copyID = UUID()
         let sent: Bool = await transferring(file.lastPathComponent, isUpload: true, total: Int64(byteCount)) { [self] in
             try await HubPairing.upload(file, byteCount: byteCount) { offset, data in
                 try Task.checkCancellation()
                 transfer?.done = Int64(offset)
-                return try await send(.uploadComputerFile(LinkComputerFilePiece(
-                    computerID: computer, path: destination, size: Int64(byteCount), offset: Int64(offset), data: data)))
+                let piece = LinkComputerFilePiece(computerID: computer, path: destination, size: Int64(byteCount),
+                                                  offset: Int64(offset), data: data, copyID: copyID)
+                return try await moving(.uploadComputerFile(piece), id: copyID)
             }
         }
         if sent { await refresh() }
         return sent
+    }
+
+    /// Older Hubs ignore copyID and answer as before. Retry only the status check, never a write.
+    private func moving(_ request: LinkRequest, id: UUID) async throws -> LinkResponse {
+        var response = try await send(request)
+        guard case .copyingComputerFile = response else { return response }
+        transfer?.copying = true
+        defer { transfer?.copying = false }
+        var lastAnswer = ContinuousClock.now
+        var interval: Duration = .milliseconds(100)
+        return try await withTaskCancellationHandler {
+            while case .copyingComputerFile = response {
+                try await Task.sleep(for: interval)
+                interval = .seconds(1)
+                do {
+                    response = try await send(.computerFileCopy(id: id, cancel: false))
+                    lastAnswer = .now
+                } catch let error as LinkError where error.isUnreachable && lastAnswer.duration(to: .now) < LinkClient.answerWait {
+                    continue
+                } catch {
+                    if !Task.isCancelled {
+                        Task { [send] in _ = try? await send(.computerFileCopy(id: id, cancel: true)) }
+                    }
+                    throw error
+                }
+            }
+            try Task.checkCancellation()
+            return response
+        } onCancel: {
+            Task { @MainActor [self] in _ = try? await send(.computerFileCopy(id: id, cancel: true)) }
+        }
     }
 
     public func cancelTransfer() { cancelTransferring?() }
@@ -214,7 +251,7 @@ import Observation
         cancelTransferring = { task.cancel() }
         defer { transfer = nil; cancelTransferring = nil }
         do {
-            try await task.value
+            try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
             return true
         } catch {
             if !task.isCancelled { problem = error.localizedDescription }

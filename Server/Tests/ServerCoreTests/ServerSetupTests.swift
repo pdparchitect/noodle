@@ -129,9 +129,20 @@ final class ServerSetupTests: XCTestCase {
         let download = paths().running.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: download, withIntermediateDirectories: true)
         try Data().write(to: download.appendingPathComponent("noodlectl"))
+        let scripts = ["share/bash-completion/completions/noodlectl", "share/zsh/site-functions/_noodlectl",
+                       "share/fish/vendor_completions.d/noodlectl.fish"]
+        for script in scripts {
+            let url = download.appendingPathComponent(script)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: url)
+        }
         let machine = Machine(answers: ["y", "", "noodle.example.com", "y", "y", "Ada", "y", "y"], packages: [])
         try ServerSetup(conversation: machine, system: machine, paths: paths(), now: Date(timeIntervalSince1970: 0)).run()
         let installed = paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl")
+        for script in scripts {
+            let destination = root.appendingPathComponent("usr/local").appendingPathComponent(script)
+            XCTAssertTrue(machine.ran.contains(["install", "-D", "-m", "644", download.appendingPathComponent(script).path, destination.path]))
+        }
         XCTAssertTrue(machine.ran.contains(["install", "-m", "755", download.appendingPathComponent("noodlectl").path, installed.path]),
                       "\(machine.ran)")
     }

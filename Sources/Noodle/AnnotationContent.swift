@@ -48,7 +48,7 @@ import PDFKit
         return data as Data
     }
 
-    static func data(for annotation: AttachmentAnnotation, snapshot: NSImage?) throws -> Data {
+    static func data(for annotation: AttachmentAnnotation, snapshot: NSImage?, pointing: Bool = false) throws -> Data {
         guard annotation.isValid, annotation.version == 2,
               (annotation.region == nil) == (snapshot == nil) else { throw WorkspaceError.invalidAttachment }
         guard let region = annotation.region, let snapshot else {
@@ -62,12 +62,14 @@ import PDFKit
         context.draw(image, in: rect)
         let marked = CGRect(x: region.x * rect.width, y: region.y * rect.height,
                             width: region.width * rect.width, height: region.height * rect.height)
-        let lineWidth = max(2, CGFloat(image.width) / 450)
+        // Keep a three-point orange stroke visible in the point popover and in the exported PNG.
+        let lineWidth = pointing ? max(3, 3 * max(rect.width / 364, rect.height / 183)) : max(2, rect.width / 450)
         // A dark outer edge keeps the marker readable on light and busy images.
-        context.setStrokeColor(CGColor(gray: 0, alpha: 0.7))
-        context.setLineWidth(lineWidth + 2)
+        let outline = pointing ? lineWidth * 5 / 3 : lineWidth + 2
+        context.setStrokeColor(pointing ? CGColor(gray: 1, alpha: 0.9) : CGColor(gray: 0, alpha: 0.7))
+        context.setLineWidth(outline)
         context.stroke(marked)
-        context.setStrokeColor(CGColor(red: 1, green: 0.55, blue: 0, alpha: 1))
+        context.setStrokeColor(CGColor(red: 1, green: pointing ? 0.49 : 0.55, blue: 0, alpha: 1))
         context.setLineWidth(lineWidth)
         context.stroke(marked)
         let data = NSMutableData()

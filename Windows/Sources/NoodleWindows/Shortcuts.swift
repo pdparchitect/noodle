@@ -10,7 +10,7 @@ import WinSDK
 /// kept with NoodleCore's KeyboardShortcutPreferences under the Mac's name.
 @MainActor enum Shortcuts {
     /// The shortcuts this app acts on, in the order its menu and Settings list them.
-    static let offered: [NoodleShortcut] = [.newBot, .newGroup, .searchConversations, .commandPalette, .showTasks, .showUsage, .stopBot]
+    static let offered: [NoodleShortcut] = [.newBot, .newGroup, .searchConversations, .commandPalette, .showTasks, .showLibrary, .showUsage, .stopBot]
 
     static let defaultsKey = "Noodle.keyboardShortcuts.v1"
     static var preferences = KeyboardShortcutPreferences(data: UserDefaults.standard.data(forKey: defaultsKey),

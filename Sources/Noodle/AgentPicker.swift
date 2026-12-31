@@ -26,6 +26,10 @@ struct AgentPickerItem: Identifiable, Equatable {
     /// Whether a message can be sent there now.
     var takesMessages = true
 
+    var entry: CommandPaletteEntry<UUID> {
+        CommandPaletteEntry(id: id, kind: isGroup ? .group : .bot, title: title, takesMessages: takesMessages)
+    }
+
     var accessibilityValue: String {
         [hasUnread ? "Unread" : nil, isFloating ? "Floating" : nil].compactMap { $0 }.joined(separator: ", ")
     }
@@ -114,15 +118,38 @@ enum AgentPickerLayout {
     private(set) var items: [AgentPickerItem] = []
     private(set) var context: ContextSource?
     private var namesLeftOut: [CommandPaletteEntry<UUID>] = []
-    var filter = "" { didSet { selection = 0 } }
+    // The name alone may match several conversations. Keep the one chosen with Tab while writing.
+    private var accepted: (prefix: String, id: UUID)?
+    var filter = "" {
+        didSet {
+            if let accepted, filter.hasPrefix(accepted.prefix), let index = visible.firstIndex(where: { $0.id == accepted.id }) {
+                selection = index
+            } else {
+                accepted = nil
+                selection = 0
+            }
+        }
+    }
     var selection = 0
     var visible: [AgentPickerItem] { found.items }
     /// What Return sends to the selected conversation instead of opening it, as `@James have a look` in the command palette.
     var message: String? { found.message }
 
+    var completion: CommandPalette.Completion? {
+        let items = visible
+        guard items.indices.contains(selection) else { return nil }
+        return CommandPalette.completion(in: filter, for: items[selection].entry)
+    }
+
+    func acceptCompletion() -> String? {
+        guard let completion else { return nil }
+        accepted = (completion.replacement, visible[selection].id)
+        return completion.replacement
+    }
+
     /// @ and # narrow and send as they do in the command palette; the rest is searched as the sidebar's is.
     private var found: (items: [AgentPickerItem], message: String?) {
-        let entries = items.map { CommandPaletteEntry(id: $0.id, kind: $0.isGroup ? .group : .bot, title: $0.title, takesMessages: $0.takesMessages) } + namesLeftOut
+        let entries = items.map(\.entry) + namesLeftOut
         if let message = CommandPalette.message(in: filter, to: entries) {
             let recipients = Set(message.recipients.map(\.id))
             return (AgentPickerItem.visible(items.filter { recipients.contains($0.id) }, filter: ""), message.body)
@@ -146,7 +173,9 @@ enum AgentPickerLayout {
     }
 
     func move(_ direction: AgentPickerItem.Direction) {
-        selection = AgentPickerItem.move(selection, by: direction, count: visible.count, columns: Self.columns)
+        let items = visible
+        selection = AgentPickerItem.move(selection, by: direction, count: items.count, columns: Self.columns)
+        if accepted != nil, items.indices.contains(selection) { accepted?.id = items[selection].id }
     }
 }
 
@@ -468,6 +497,7 @@ enum AgentPickerLayout {
         panel.hidesOnDeactivate = false
         panel.isMovableByWindowBackground = true
         panel.delegate = self
+        panel.complete = { [weak self] in self?.model.acceptCompletion() }
         panel.writesMessage = { [weak self] in self.map { $0.model.message != nil && $0.model.visible.count == 1 } ?? false }
         panel.onKey = { [weak self] key in
             guard let self else { return }
@@ -488,6 +518,7 @@ enum AgentPickerLayout {
 final class AgentPickerPanel: NSPanel {
     enum Key { case move(AgentPickerItem.Direction), pick, call, record, cancel }
     var onKey: ((Key) -> Void)?
+    var complete: () -> String? = { nil }
     /// A message to one conversation is being written, so left and right move through its text.
     var writesMessage: () -> Bool = { false }
     var bindings = KeyboardBindings.shared
@@ -514,6 +545,13 @@ final class AgentPickerPanel: NSPanel {
         if event.type == .keyDown, event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
            (firstResponder as? NSTextView)?.hasMarkedText() != true {
             switch Int(event.keyCode) {
+            case kVK_Tab where !event.modifierFlags.contains(.shift):
+                if let field = firstResponder as? NSTextView,
+                   field.selectedRange() == NSRange(location: field.string.utf16.count, length: 0), let replacement = complete() {
+                    // Editing through the field moves the caret past the space and keeps Undo working.
+                    field.insertText(replacement, replacementRange: NSRange(location: 0, length: field.string.utf16.count))
+                    return
+                }
             case kVK_LeftArrow where writesMessage(), kVK_RightArrow where writesMessage(): break
             case kVK_LeftArrow: onKey?(.move(.left)); return
             case kVK_RightArrow: onKey?(.move(.right)); return
@@ -533,15 +571,39 @@ private struct AgentPickerView: View {
     @Bindable var model: AgentPickerModel
     let pick: (UUID) -> Void
     @FocusState private var filterFocused: Bool
+    @State private var caret: TextSelection?
+
+    private var offer: CommandPalette.Completion? {
+        guard filterFocused, let caret, case .selection(let range) = caret.indices,
+              range.isEmpty, range.lowerBound == model.filter.endIndex else { return nil }
+        return model.completion
+    }
 
     var body: some View {
         VStack(spacing: AgentPickerLayout.sectionSpacing) {
             HStack(spacing: 8) {
-                TextField("Search", text: $model.filter)
+                TextField("Search", text: $model.filter, selection: $caret)
                     .textFieldStyle(.plain)
                     .autocorrectionDisabled()
                     .font(.system(size: 18))
                     .focused($filterFocused)
+                    .overlay(alignment: .leading) {
+                        if let offer {
+                            HStack(spacing: 0) {
+                                Text(verbatim: model.filter).hidden()
+                                Text(verbatim: offer.suffix).foregroundStyle(.secondary)
+                            }
+                            .font(.system(size: 18))
+                            .fixedSize()
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                        }
+                    }
+                    .clipped()
+                    .accessibilityHint(offer.map { "Tab to complete as \($0.replacement)" } ?? "")
+                    .onChange(of: offer) { _, offer in
+                        if let offer { AccessibilityNotification.Announcement("Tab to complete as \(offer.replacement)").post() }
+                    }
                 if let context = model.context {
                     HStack(spacing: 5) {
                         if let icon = context.icon {

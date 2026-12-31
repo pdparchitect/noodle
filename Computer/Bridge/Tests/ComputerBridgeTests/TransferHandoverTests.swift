@@ -55,6 +55,61 @@ final class TransferHandoverTests: XCTestCase {
 
     private let authenticate: @Sendable (Int32) throws -> String = { try ComputerConnection.authenticatePeer($0, users: [getuid()]) }
 
+    func testCancellingTheCallerStopsTheProvidersCopy() async throws {
+        let url = folder.appendingPathComponent("cancel.sock")
+        let started = expectation(description: "copy started")
+        let cancelled = expectation(description: "provider cancelled")
+        let server = try ComputerConnectionServer(socket: url, transfers: provider, authenticate: authenticate) { _, _ in
+            started.fulfill()
+            do { try await Task.sleep(for: .seconds(4)) }
+            catch { cancelled.fulfill() }
+            return ComputerResponse(error: "Stopped")
+        }
+        defer { withExtendedLifetime(server) {} }
+        let id = UUID()
+        try Data("file".utf8).write(to: try ComputerTransferFiles.staging(root: client, id: id, create: true))
+        let call = Task { try await ComputerConnection.call(request(.fileUpload, id), socket: url, staging: client, authenticate: authenticate) }
+        await fulfillment(of: [started], timeout: 2)
+        call.cancel()
+        await fulfillment(of: [cancelled], timeout: 2)
+        _ = await call.result
+    }
+
+    func testProviderSharesTheUploadExtentsWhereCloningIsSupported() async throws {
+        let id = UUID()
+        let source = try ComputerTransferFiles.staging(root: client, id: id, create: true)
+        try Data(repeating: 7, count: 64 * 1024).write(to: source)
+        let input = try ComputerTransferFiles.openSource(source)
+        defer { close(input) }
+        let probe = provider.appendingPathComponent("probe")
+        let fd = open(probe.path, O_CREAT | O_EXCL | O_WRONLY, 0o600)
+        XCTAssertGreaterThanOrEqual(fd, 0)
+        defer { close(fd) }
+        guard ioctl(fd, 0x4004_9409, input) == 0 else { throw XCTSkip("This filesystem cannot clone files.") }
+        try FileManager.default.removeItem(at: probe)
+        let provider = provider
+        let url = folder.appendingPathComponent("clone.sock")
+        let server = try ComputerConnectionServer(socket: url, transfers: provider, authenticate: authenticate) { _, _ in
+            do {
+                let staged = try ComputerTransferFiles.staging(root: provider, id: id, create: false)
+                let file = try ComputerTransferFiles.openSource(staged)
+                defer { close(file) }
+                // FS_IOC_FIEMAP: one extent after the 32-byte header, with FIEMAP_FLAG_SYNC.
+                var map = [UInt32](repeating: 0, count: 22)
+                map[2] = 64 * 1024
+                map[4] = 1
+                map[6] = 1
+                let status = map.withUnsafeMutableBytes { ioctl(file, 0xc020_660b, $0.baseAddress!) }
+                XCTAssertEqual(status, 0)
+                XCTAssertEqual(map[5], 1)
+                XCTAssertNotEqual(map[18] & 0x2000, 0, "FIEMAP_EXTENT_SHARED")
+                return ComputerResponse()
+            } catch { return ComputerResponse(error: error.localizedDescription) }
+        }
+        defer { withExtendedLifetime(server) {} }
+        _ = try await ComputerConnection.call(request(.fileUpload, id), socket: url, staging: client, authenticate: authenticate)
+    }
+
     func testAnUploadReachesTheProvidersOwnFolder() async throws {
         let uploads = Mutex()
         let (url, server) = try serve(keeping: uploads)

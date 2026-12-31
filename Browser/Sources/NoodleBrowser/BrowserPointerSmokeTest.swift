@@ -28,6 +28,13 @@ import BrowserEngine
         try BrowserSmokeTest.require(moved.pointer?.visible == true && moved.pointer?.pressed == false, "Pointer state missing")
         try await check("native CSS hover", "return document.querySelector('#menu').matches(':hover') && getComputedStyle(document.querySelector('#menu-button')).display==='block';")
         try await check("native trusted pointer events", "return events.some(e=>e.type==='pointermove' && e.trusted) && events.some(e=>e.type==='pointerover' && e.target==='menu');")
+        // Deliver a move only to this app, as the page draws in its transparent panel.
+        // The human input monitor must leave the bot's pointer and the revealed menu alone.
+        guard let motion = NSEvent.mouseEvent(with: .mouseMoved, location: CGPoint(x: 10, y: 10), modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: tab.surface.windowNumber,
+            context: nil, eventNumber: 0, clickCount: 0, pressure: 0) else { throw BrowserError("Could not create a local mouse move") }
+        NSApp.sendEvent(motion)
+        try BrowserSmokeTest.require(tab.pointer.state.visible, "A mouse move over the transparent panel reset the pointer")
         try await command(.click, target: "#menu-button")
         try await check("revealed menu click", "return menuClicks===1;")
         try await command(.move, target: "#away")

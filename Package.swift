@@ -98,6 +98,7 @@ let package = Package(
         .package(url: "https://github.com/ml-explore/mlx-swift", .upToNextMinor(from: "0.33.0")),
         .package(url: "https://github.com/huggingface/swift-transformers", exact: "1.3.4"),
         .package(path: "Shared/Product"),
+        .package(path: "Shared/ProgressText"),
         // 0.12.1 with its HTTP transport building on Windows, until upstream releases that (#366).
         .package(url: "https://github.com/pdparchitect/swift-sdk", revision: "67ac013e326590b94afddaaf2b9bbac1dd25977b"),
         // CryptoKit's API where there is no CryptoKit.
@@ -194,7 +195,7 @@ let package = Package(
                                                .product(name: "AppletBridge", package: "Protocol"),
                                                .product(name: "HubLink", package: "HubLink")]),
         .target(name: "NoodleRuntimeSettings",
-                dependencies: ["NoodleCore", "NoodleRuntime", "HubCore", "HubMac", .product(name: "NoodleSettingsUI", package: "SettingsUI"),
+                dependencies: [.product(name: "ProgressText", package: "ProgressText"), "NoodleCore", "NoodleRuntime", "HubCore", "HubMac", .product(name: "NoodleSettingsUI", package: "SettingsUI"),
                                .product(name: "NoodleWallpaper", package: "Wallpaper"), "NoodleComputerTools", "NoodleToolConnections",
                                .product(name: "ComputerBridge", package: "Bridge"), .product(name: "AppletBridge", package: "Protocol"),
                                .product(name: "BrowserBridge", package: "BrowserProtocol"), .product(name: "Sparkle", package: "Sparkle"),
@@ -208,7 +209,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "Noodle",
-            dependencies: [.product(name: "BrowserBridge", package: "BrowserProtocol"), "NoodleCore", "NoodleAppletTools", "NoodleBrowserTools", "NoodleCalendarTools", "NoodleComputerTools", "NoodleContextFieldsTools", "NoodleImagesTools", "NoodleRemindersTools", "NoodleToolConnections", "NoodleSharing", "NoodleRuntime", "NoodleRuntimeSettings", "NoodleAgentBridge", "NoodleAudioCapture", "NoodleVoicePeer", "HubCore", "HubMac", .product(name: "NoodleLaunchChecks", package: "LaunchChecks"), .product(name: "NoodleSettingsUI", package: "SettingsUI"), .product(name: "NoodleWallpaper", package: "Wallpaper"), .product(name: "NoodleDocument", package: "Document"), .product(name: "NoodleBrand", package: "Brand"), .product(name: "Sparkle", package: "Sparkle"), .product(name: "SwiftTerm", package: "SwiftTerm"), .product(name: "ComputerBridge", package: "Bridge"), .product(name: "HubLink", package: "HubLink"), "NoodleHubClient", "NoodleEnterprise", .product(name: "NoodletRuntime", package: "Protocol"), .product(name: "ProductIdentity", package: "Product")],
+            dependencies: [.product(name: "ProgressText", package: "ProgressText"), .product(name: "BrowserBridge", package: "BrowserProtocol"), "NoodleCore", "NoodleAppletTools", "NoodleBrowserTools", "NoodleCalendarTools", "NoodleComputerTools", "NoodleContextFieldsTools", "NoodleImagesTools", "NoodleRemindersTools", "NoodleToolConnections", "NoodleSharing", "NoodleRuntime", "NoodleRuntimeSettings", "NoodleAgentBridge", "NoodleAudioCapture", "NoodleVoicePeer", "HubCore", "HubMac", .product(name: "NoodleLaunchChecks", package: "LaunchChecks"), .product(name: "NoodleSettingsUI", package: "SettingsUI"), .product(name: "NoodleWallpaper", package: "Wallpaper"), .product(name: "NoodleDocument", package: "Document"), .product(name: "NoodleBrand", package: "Brand"), .product(name: "Sparkle", package: "Sparkle"), .product(name: "SwiftTerm", package: "SwiftTerm"), .product(name: "ComputerBridge", package: "Bridge"), .product(name: "HubLink", package: "HubLink"), "NoodleHubClient", "NoodleEnterprise", .product(name: "NoodletRuntime", package: "Protocol"), .product(name: "ProductIdentity", package: "Product")],
             swiftSettings: [
                 .unsafeFlags([
                     "-emit-const-values",
@@ -232,7 +233,10 @@ let package = Package(
         ),
         /// NoodleCore's tests that also run on Linux.
         .testTarget(name: "NoodleCorePortableTests", dependencies: ["NoodleCore", .target(name: "CLinuxSandbox", condition: .when(platforms: [.linux])), .target(name: "CSQLite", condition: .when(platforms: [.linux, .windows])), .product(name: "ProductIdentity", package: "Product")]),
-        .testTarget(name: "HubCorePortableTests", dependencies: ["HubCore", "NoodleCore", "NoodleRuntime", "NoodleToolConnections", .product(name: "HubWire", package: "HubLink")]),
+        /// The shared engine runs on Linux over loopback QUIC. HubCoreTests keeps the cases that need
+        /// the Mac host, AppKit pictures, the desktop mirror or companion apps.
+        .testTarget(name: "HubCorePortableTests", dependencies: ["HubCore", "NoodleCore", "NoodleRuntime", "NoodleToolConnections",
+                                                                .product(name: "HubWire", package: "HubLink"), .product(name: "HubLink", package: "HubLink")]),
         /// What a Hub lends, tested on Linux too.
         .testTarget(name: "HubCompanionsTests", dependencies: ["HubCompanions", "HubCore", "NoodleCore", .product(name: "BrowserBridge", package: "BrowserProtocol")]),
         /// The tool connections' tests that also run on Linux.

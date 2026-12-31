@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
+import ProgressText
 import HubLink
 import NoodleCore
 import Observation
@@ -68,7 +69,7 @@ import WinUI
           <Grid Grid.Row="4" x:Name="Progress" ColumnSpacing="14" Visibility="Collapsed">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <StackPanel Spacing="6" VerticalAlignment="Center">
-              <TextBlock x:Name="Transfer" TextTrimming="CharacterEllipsis"/>
+              <TextBlock x:Name="Transfer" Typography.NumeralAlignment="Tabular" TextTrimming="CharacterEllipsis"/>
               <ProgressBar x:Name="Amount" Maximum="1" AutomationProperties.Name="Transfer progress"/>
             </StackPanel>
             <Button Grid.Column="1" x:Name="Cancel" Content="Cancel"/>
@@ -173,7 +174,7 @@ import WinUI
         (Xaml.find(root, "Empty") as TextBlock).text = !files.isLoaded || list.items.size > 0 ? "" :
             files.files.isEmpty ? "This folder is empty." : "This folder only contains hidden files."
         (Xaml.find(root, "Status") as TextBlock).text = operation != nil ? "Working…" :
-            files.problem ?? (chosen.isEmpty ? "\(list.items.size) items" : "\(chosen.count) selected")
+            files.problem ?? (chosen.isEmpty ? ProgressText.items(Int(list.items.size)) : "\(chosen.count) selected")
     }
 
     private func fillContextMenu() {
@@ -239,9 +240,14 @@ import WinUI
         }
         (Xaml.find(root, "Progress") as Grid).visibility = transfer == nil ? .collapsed : .visible
         guard let transfer else { return }
+        (Xaml.find(root, "Amount") as ProgressBar).isIndeterminate = transfer.copying
+        if transfer.copying {
+            (Xaml.find(root, "Transfer") as TextBlock).text = transfer.copyMessage
+            return
+        }
         (Xaml.find(root, "Amount") as ProgressBar).value = transfer.fraction
         (Xaml.find(root, "Transfer") as TextBlock).text =
-            "\(transfer.isUpload ? "Uploading" : "Downloading") \(transfer.name) · \(Self.bytes(transfer.done)) of \(Self.bytes(transfer.total))"
+            "\(transfer.isUpload ? "Uploading" : "Downloading") \(transfer.name) · \(ProgressText.transfer(transfer.done, of: transfer.total))"
     }
 
     private func perform(_ command: String, dropped: [URL]? = nil) {

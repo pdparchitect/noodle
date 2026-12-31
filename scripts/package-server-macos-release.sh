@@ -44,6 +44,7 @@ cp "$(dirname "$binary")/noodlectl" "$staging/noodled/noodlectl"
 codesign --force --options runtime --timestamp --identifier com.pdparchitect.noodle.server.ctl \
     --sign "$NOODLE_SIGNING_IDENTITY" "$staging/noodled/noodlectl"
 codesign --verify --strict "$staging/noodled/noodlectl"
+bash "$project_root/scripts/package-server-completions.sh" "$staging/noodled/noodlectl"
 [[ "$("$staging/noodled/noodlectl" help)" == *'USAGE: noodlectl'* ]] || { print -u2 'The signed noodlectl did not start.'; exit 1; }
 cp "$project_root/Server/noodled.yaml" "$project_root/Server/README.md" "$staging/noodled/"
 

@@ -75,6 +75,12 @@ struct ConversationWindowView: View {
                 if let conversation { VoiceCallToolbarControl(store: store, conversation: conversation) }
             }
 
+            if isFloatingPanel, conversation != nil {
+                ToolbarItem(placement: .primaryAction) {
+                    PointToolbarControl(store: store, conversationID: conversationID)
+                }
+            }
+
             ToolbarItem(placement: .primaryAction) {
                 if conversation != nil {
                     Button { store.returnConversationToMainWindow(conversationID) } label: {

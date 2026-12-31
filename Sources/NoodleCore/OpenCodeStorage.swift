@@ -34,16 +34,32 @@ public enum OpenCodeStorage {
         try config.symlink("skills", destination: workspace.appendingPathComponent(".agents/skills").path)
     }
 
+    /// The same layout under each login and each bot, including the state folder where OpenCode finds its service.
+    static func homeEnvironment(_ home: URL) -> [String: String] {
+        var folders = ["XDG_CONFIG_HOME": ".config", "XDG_DATA_HOME": ".local/share",
+                       "XDG_STATE_HOME": ".local/state", "XDG_CACHE_HOME": ".cache"]
+            .mapValues { path(home.appendingPathComponent($0)) }
+        #if os(Windows)
+        folders["HOME"] = path(home)
+        #endif
+        return folders
+    }
+
+    private static func path(_ url: URL) -> String {
+        #if os(Windows)
+        url.withUnsafeFileSystemRepresentation { String(cString: $0!) }
+        #else
+        url.path
+        #endif
+    }
+
     public static func environment(workspace: URL) -> [String: String] {
         let home = RestrictedHarnessStorage.home(workspace: workspace)
-        return ["HOME": home.path, "XDG_CONFIG_HOME": home.appendingPathComponent(".config").path,
-            "XDG_DATA_HOME": home.appendingPathComponent(".local/share").path,
-            "XDG_STATE_HOME": home.appendingPathComponent(".local/state").path,
-            "XDG_CACHE_HOME": home.appendingPathComponent(".cache").path,
-            "TMPDIR": workspace.appendingPathComponent(".noodle/tmp").path,
+        return homeEnvironment(home).merging([
+            "HOME": path(home), "TMPDIR": path(workspace.appendingPathComponent(".noodle/tmp")),
             "OPENCODE_DISABLE_AUTOUPDATE": "true", "OPENCODE_DISABLE_CHANNEL_DB": "true",
             "OPENCODE_DISABLE_FILEWATCHER": "true", "OPENCODE_DISABLE_PROJECT_CONFIG": "true",
-            "OPENCODE_CONFIG": workspace.appendingPathComponent("opencode.json").path]
+            "OPENCODE_CONFIG": path(workspace.appendingPathComponent("opencode.json"))]) { _, bot in bot }
     }
 
     public static func credentials(home: URL) throws -> [[String: Any]] {

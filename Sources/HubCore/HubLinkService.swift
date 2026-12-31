@@ -135,9 +135,7 @@ import ProductIdentity
                 networkPolicy: LinkNetwork? = nil,
                 interfaces: @escaping @Sendable () -> [LinkInterfaceAddress] = LinkInterfaceAddress.system,
                 makeRouter: @escaping @Sendable (LinkNetwork.Resolved) -> any RouterPortMapper = { SystemRouterPortMapper(localAddress: $0.host) },
-                localEndpoints: @escaping (UInt16) -> [LinkEndpoint] = { port in
-                    LinkInterfaceAddress.system().filter { !$0.isLoopback }.map { LinkEndpoint(host: $0.address, port: port) }
-                },
+                localEndpoints: @escaping (UInt16) -> [LinkEndpoint] = LinkEndpoint.local(port:),
                 now: @escaping () -> Date = Date.init, pushes: (any HubPushPublisher)? = nil, pushDelay: Duration = .seconds(2),
                 callPushes: (any CallPushTransport)? = nil, callPushLog: ((String) -> Void)? = nil) {
         macName = hubName
@@ -267,7 +265,7 @@ import ProductIdentity
         if let networkPolicy {
             guard case .listening = state, let server = server as? LinkListenerSet else { return [] }
             var seen = Set<LinkEndpoint>()
-            return (server.bindings.flatMap(\.advertised) + routerLeases.compactMap {
+            return (server.bindings.flatMap(\.endpoints) + routerLeases.compactMap {
                 if case .open(let mapping) = $0.state { return mapping.endpoint }; return nil
             } + networkPolicy.addresses).filter { seen.insert($0).inserted }
         }
@@ -797,7 +795,7 @@ import ProductIdentity
             case .browsers where !devicesManageTools: return .browsers([])
             case .saveConnection, .deleteConnection, .assignConnections, .signIn, .finishSignIn,
                  .createComputer, .updateComputer, .deleteComputer, .assignComputers,
-                 .computerFiles, .changeComputerFile, .downloadComputerFile, .uploadComputerFile,
+                 .computerFiles, .changeComputerFile, .downloadComputerFile, .uploadComputerFile, .computerFileCopy,
                  .createBrowser, .updateBrowser, .deleteBrowser, .assignBrowsers:
                 guard devicesManageTools else { throw LinkError("Manage tools, computers and browsers on the Mac.") }
                 try readNoodlesTools()
@@ -1079,11 +1077,11 @@ import ProductIdentity
             try await hubComputers().change(change, for: try user(key))
             return .done
         case .downloadComputerFile(let fetch):
-            let (data, total) = try await hubComputers().download(fetch, for: try user(key))
-            return .chunk(data: data, total: total)
+            return try await hubComputers().download(fetch, for: try user(key))
         case .uploadComputerFile(let piece):
-            try await hubComputers().upload(piece, for: try user(key))
-            return .done
+            return try await hubComputers().upload(piece, for: try user(key))
+        case .computerFileCopy(let id, let cancel):
+            return try hubComputers().computerFileCopy(id: id, cancel: cancel, for: try user(key))
         case .openSurface, .openOwn:
             throw LinkError("Surfaces open a stream.")
         case .openComputerTerminal:

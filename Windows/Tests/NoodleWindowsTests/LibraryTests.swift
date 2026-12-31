@@ -8,6 +8,135 @@ import Testing
 @testable import NoodleWindowsApp
 
 @MainActor struct LibraryTests {
+    @Test func computerScreensKeepTheLastPictureWhileOffAndForgetItWhenWithdrawn() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = LibraryScreens(directory: root)
+        let user = UUID(), id = UUID()
+        var status = LinkStatus(hubName: "Studio", userName: "Test", planName: "", harnesses: [], endpoints: [],
+                                userID: user, hasLibrary: true)
+        var pc = LinkComputer(id: id, name: "PC", kind: "Windows", state: "Running", symbol: "", hasDesktop: true)
+        let initial = Data([1]), update = Data([2])
+        var shown = [Data?]()
+        func show(_ data: Data?) { shown.append(data) }
+        cache.update(status: status, computers: [pc])
+        await cache.load(id, current: { true }, request: { request in
+            if case .picture(.computerScreen(let target)) = request { #expect(target == id) }
+            else { Issue.record("Only a screen request is expected") }
+            return .picture(initial)
+        }, show: show)
+        let first = try #require(cache.file(id))
+        #expect(try Data(contentsOf: first) == initial)
+        #expect(shown == [initial])
+        pc.state = "Stopped"
+        cache.update(status: status, computers: [pc])
+        shown.removeAll()
+        await cache.load(id, current: { true }, request: { _ in .picture(update) }, show: show)
+        #expect(shown == [initial, update])
+        #expect(try Data(contentsOf: first) == update)
+        shown.removeAll()
+        await cache.load(id, current: { true }, request: { _ in throw URLError(.notConnectedToInternet) }, show: show)
+        #expect(shown == [update])
+        shown.removeAll()
+        await cache.load(id, current: { true }, request: { _ in .picture(nil) }, show: show)
+        #expect(shown == [update, nil])
+        #expect(!FileManager.default.fileExists(atPath: first.path))
+        await cache.load(id, current: { true }, request: { _ in .picture(initial) }, show: show)
+        let reopened = LibraryScreens(directory: root)
+        reopened.update(status: status, computers: nil)
+        #expect(FileManager.default.fileExists(atPath: first.path))
+        await reopened.load(id, current: { true }, request: { _ in
+            Issue.record("Wait for the signed-in person's list")
+            return .picture(initial)
+        }, show: { _ in Issue.record("No current list") })
+        reopened.update(status: status, computers: [])
+        #expect(!FileManager.default.fileExists(atPath: first.path))
+        status.offersComputers = false
+        cache.update(status: status, computers: [pc])
+        await cache.load(id, current: { true }, request: { _ in
+            Issue.record("A disabled plan must not request screens")
+            return .picture(initial)
+        }, show: { _ in Issue.record("A disabled plan must not show screens") })
+    }
+
+    @Test func computerScreenDisplaysTheReplyEvenWhenFirstWriteOrReplacementFails() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let id = UUID()
+        let status = LinkStatus(hubName: "Studio", userName: "Test", planName: "", harnesses: [], endpoints: [],
+                                userID: UUID(), hasLibrary: true)
+        let pc = LinkComputer(id: id, name: "PC", kind: "Windows", state: "Stopped", symbol: "", hasDesktop: true)
+        var attempts = [Data]()
+        let cache = LibraryScreens(directory: root) { data, _ in
+            attempts.append(data)
+            throw CocoaError(.fileWriteOutOfSpace)
+        }
+        cache.update(status: status, computers: [pc])
+        let file = try #require(cache.file(id))
+        let initial = Data([1]), fresh = Data([2])
+        var shown = [Data?]()
+        await cache.load(id, current: { true }, request: { _ in .picture(initial) }) { shown.append($0) }
+        #expect(shown == [initial])
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        try initial.write(to: file)
+        shown.removeAll()
+        await cache.load(id, current: { true }, request: { _ in .picture(fresh) }) { shown.append($0) }
+        #expect(shown == [initial, fresh])
+        #expect(attempts == [initial, fresh])
+        #expect(try Data(contentsOf: file) == initial)
+    }
+
+    @Test func computerScreensRejectStaleRepliesAndSeparatePeopleAndHubs() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let a = LibraryScreens(directory: root.appendingPathComponent("A"))
+        let b = LibraryScreens(directory: root.appendingPathComponent("B"))
+        let id = UUID()
+        var status = LinkStatus(hubName: "Studio", userName: "Test", planName: "", harnesses: [], endpoints: [],
+                                userID: UUID(), hasLibrary: true)
+        var pc = LinkComputer(id: id, name: "PC", kind: "Linux", state: "Stopped", symbol: "", hasDesktop: true)
+        let data = Data([1])
+        var shown = [Data?]()
+        func show(_ data: Data?) { shown.append(data) }
+        for cache in [a, b] {
+            cache.update(status: status, computers: [pc])
+            await cache.load(id, current: { true }, request: { _ in .picture(data) }, show: show)
+        }
+        let first = try #require(a.file(id)), other = try #require(b.file(id))
+        #expect(try Data(contentsOf: first) == data)
+        #expect(try Data(contentsOf: other) == data)
+        #expect(shown.count == 2 && first != other)
+        status.userID = UUID()
+        a.update(status: status, computers: [pc])
+        #expect(!FileManager.default.fileExists(atPath: first.path))
+        #expect(FileManager.default.fileExists(atPath: other.path))
+        shown.removeAll()
+        await a.load(id, current: { true }, request: { _ in
+            a.update(status: status, computers: [])
+            a.update(status: status, computers: [pc])
+            return .picture(data)
+        }, show: show)
+        #expect(shown.isEmpty)
+        var authorized = true
+        await a.load(id, current: { authorized }, request: { _ in authorized = false; return .picture(data) }, show: show)
+        #expect(shown.isEmpty)
+        await a.load(id, current: { true }, request: { _ in .picture(data) }, show: show)
+        let second = try #require(a.file(id))
+        #expect(try Data(contentsOf: second) == data)
+        #expect(shown.count == 1 && first != second)
+        pc.hasDesktop = false
+        a.update(status: status, computers: [pc])
+        #expect(!FileManager.default.fileExists(atPath: second.path))
+        pc.hasDesktop = true
+        status.userID = nil
+        a.update(status: status, computers: [pc])
+        await a.load(id, current: { true }, request: { _ in
+            Issue.record("No identifiable owner")
+            return .picture(data)
+        }, show: show)
+        #expect(shown.count == 1)
+    }
+
     @Test func shelvesUseManifestOrderAndIncludeEachPrivateNoodletTwice() throws {
         let game = LibraryListing(id: UUID(), kind: .noodlet, title: "Dice", category: "games", isPrivate: true,
                                   hub: "a", openedAt: Date())
@@ -69,6 +198,32 @@ import Testing
         #expect(b.linkItem == .browser(id))
         let hub = ObjectIdentifier(HubChats.self)
         #expect(ComputerWindow.Key(hub: hub, item: a.linkItem) != ComputerWindow.Key(hub: hub, item: b.linkItem))
+    }
+
+    @Test func sidebarKeepsFullTitlesWithoutRepeatingTheKind() {
+        let title = String(repeating: "Research & writing ", count: 16)
+        let note = LibraryListing(id: UUID(), kind: .noodlet, title: title, hub: "a")
+        let web = LibraryListing(id: UUID(), kind: .browser, title: title, detail: "Studio", hub: "b")
+        #expect(note.sidebarLabel == title + ", noodlet")
+        #expect(web.sidebarLabel == title + ", browser, Studio")
+        #expect(note.row(pinned: true).tip == title + "\nNoodlet")
+        #expect(web.row(pinned: false).tip == title + "\nStudio")
+    }
+
+    @Test func hundredsOfPinsKeepTheirHubAndOrderWhenSomeAreOffline() {
+        let ids = (0..<160).map { _ in UUID() }
+        let notes = ids.map { LibraryListing(id: $0, kind: .noodlet, title: "Note", hub: "a") }
+        let browsers = ids.map { LibraryListing(id: $0, kind: .browser, title: "Web", hub: "b") }
+        let entries = zip(notes, browsers).flatMap { [$0.1, $0.0] }
+        let all = CustomSpace(id: CustomSpace.allID, name: "", pins: entries.map(\.pin))
+        let a = SpaceHub(key: "a", name: "Studio", rows: [:], library: notes)
+        let b = SpaceHub(key: "b", name: "Work", rows: [:], library: browsers)
+        let space = DesktopSpace(stored: nil, order: HubSpaceOrder(), custom: [], hubs: [a, b], local: [], all: all)
+        #expect(space.pins == entries.map(\.sidebarID))
+        #expect(space.pins?.compactMap(space.member) == all.pins)
+        let offline = DesktopSpace(stored: nil, order: HubSpaceOrder(), custom: [], hubs: [a], local: [], all: all)
+        #expect(offline.pins == notes.map(\.sidebarID))
+        #expect(offline.member(browsers[0].sidebarID) == nil)
     }
 
     @Test func largeShelvesLoadCompleteRowsAndKeepFocusWhenReflowed() {

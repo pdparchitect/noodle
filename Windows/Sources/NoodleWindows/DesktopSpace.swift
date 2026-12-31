@@ -15,12 +15,19 @@ struct SpaceHub {
 }
 
 extension LibraryListing {
-    var sidebarID: String { "library/\(hub ?? "")/\(id)" }
+    static func sidebarID(hub: String?, id: UUID) -> String { "library/\(hub ?? "")/\(id)" }
+    var sidebarID: String { Self.sidebarID(hub: hub, id: id) }
+
+    /// Keep the full name available when the sidebar truncates it. Announce the kind only once.
+    var sidebarLabel: String {
+        [title, kindName.lowercased(), detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+    }
 
     func row(pinned: Bool) -> ChatRow {
-        ChatRow(id: sidebarID, title: title, lastActivity: .distantPast, picture: .person(title),
+        let line = detail.flatMap { $0.isEmpty ? nil : $0 } ?? kindName
+        return ChatRow(id: sidebarID, title: title, lastActivity: .distantPast, picture: .person(title),
                 isUnread: false, isWorking: false, isPinned: pinned, isArchived: false, isOwned: true,
-                tip: detail ?? kindName, detail: detail ?? kindName, listing: self)
+                tip: title + "\n" + line, detail: line, listing: self)
     }
 }
 
@@ -32,6 +39,7 @@ struct DesktopSpace {
     let pins: [String]?
     let pinSpace: CustomSpace?
     let library: [LibraryListing]
+    private let libraryMembers: [String: CustomSpace.Member]
 
     init(stored: String?, order: HubSpaceOrder, custom: [CustomSpace], hubs: [SpaceHub], local: @autoclosure () -> [String],
          all: @autoclosure () -> CustomSpace? = nil) {
@@ -53,9 +61,14 @@ struct DesktopSpace {
             return spaces.library(hub.library, bots: bots)
         }
         self.library = library
+        // Resolve every pin against the current space in one pass, including when reordering a long list.
+        let membersByID = Dictionary(library.map { ($0.sidebarID, $0.pin) }, uniquingKeysWith: { first, _ in first })
+        libraryMembers = membersByID
         pins = pinSpace.map { space in
             spaces.pins(in: space) { key, id in
-                resolve(key, id) ?? library.first { $0.hub == key && $0.id == id }?.sidebarID
+                if let chat = resolve(key, id) { return chat }
+                let item = LibraryListing.sidebarID(hub: key, id: id)
+                return membersByID[item] == nil ? nil : item
             }
         }
     }
@@ -76,7 +89,7 @@ struct DesktopSpace {
     }
 
     func member(_ id: String) -> CustomSpace.Member? {
-        if id.hasPrefix("library/") { return library.first { $0.sidebarID == id }?.pin }
+        if id.hasPrefix("library/") { return libraryMembers[id] }
         if let uuid = UUID(uuidString: id) { return CustomSpace.Member(hub: nil, id: uuid) }
         for hub in hubs {
             if let row = hub.rows.first(where: { $0.value == id }) {

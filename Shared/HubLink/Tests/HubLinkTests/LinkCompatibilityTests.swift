@@ -11,6 +11,26 @@ final class LinkCompatibilityTests: XCTestCase {
         try LinkProtocol.decoder.decode(type, from: Data(json.utf8))
     }
 
+    func testScreenContextIsOptionalAndSeparateFromTheComment() throws {
+        struct OlderNote: Codable, Equatable {
+            let version: Int
+            let sourceAttachmentID: UUID
+            let sourceFilename: String
+            let quote: String?
+            let comment: String
+            let region: LinkAnnotation.Region?
+        }
+        let old = OlderNote(version: 2, sourceAttachmentID: UUID(), sourceFilename: "Print", quote: "Title",
+                            comment: "Here", region: .init(x: 0, y: 0.25, width: 0.5, height: 0.25))
+        let legacy = try LinkProtocol.encoder.encode(old)
+        var note = try LinkProtocol.decoder.decode(LinkAnnotation.self, from: legacy)
+        XCTAssertNil(note.pointContext)
+        note.pointContext = "Context from Print"
+        let current = try LinkProtocol.encoder.encode(note)
+        XCTAssertEqual(try LinkProtocol.decoder.decode(OlderNote.self, from: current), old)
+        XCTAssertEqual(try LinkProtocol.decoder.decode(LinkAnnotation.self, from: current), note)
+    }
+
     /// Phones work out which conversation a Hub's deleted push record was about from its name, so
     /// the name must not change between a Hub and a phone of different versions.
     func testPushRecordNamesStayTheSame() {

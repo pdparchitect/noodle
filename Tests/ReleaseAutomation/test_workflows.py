@@ -1098,6 +1098,16 @@ class PathScopeTests(unittest.TestCase):
                 self.assertIn(suite, self.suites(script), f'{suite}: {script}')
         self.assertIn('Mobile', self.scope.SUITES['mobile'][0])
 
+    def test_linux_runs_the_hub_engine_and_server_for_changes_to_either(self):
+        for path in ['Sources/HubCore/HubBots.swift', 'Sources/NoodleCore/Agent.swift',
+                     'Sources/HubCompanions/HubComputers.swift', 'Shared/HubLink/Sources/HubWire/LinkProtocol.swift',
+                     'Tests/HubCorePortableTests/HubHostedGroupsTests.swift', 'Server/Sources/ServerCore/ServerHub.swift',
+                     'Server/Tests/ServerCoreTests/ComputerFileBrowsingTests.swift']:
+            self.assertIn('server-linux', self.suites(path), path)
+        commands = [step.get('run') for step in self.jobs['test-server-linux']['steps'] if 'if' not in step]
+        self.assertIn('swift test --scratch-path .build/linux', commands)
+        self.assertIn('swift test --package-path Server --scratch-path .build/linux-server --force-resolved-versions', commands)
+
     def test_ignored_files_are_the_ones_the_trigger_leaves_out(self):
         triggers = self.flow.get('on', self.flow.get('true'))
         for event in ['push', 'pull_request']:
@@ -1374,6 +1384,8 @@ class QuickTestWorkflowTests(unittest.TestCase):
                     setup['metal'] = str('xcodebuild -downloadComponent MetalToolchain' in runs).lower()
                     setup['fixture'] = str('build-sandbox-cli-fixture.sh' in runs).lower()
                 setups[('linux' if container else 'macos', package[1] if package else '.')] = (name, setup)
+        setups[('windows', 'Windows')] = ('test-windows.ps1', {'runner': self.release['test-windows']['runs-on'],
+                                                              'scratch': 'Windows/.build'})
         runner = self.release['test-server-windows']['runs-on']
         for script in sorted((ROOT / 'scripts').glob('test-*-windows.ps1')):
             for package, scratch in re.findall(r"Path = '([^']+)'; Scratch = '([^']+)'", script.read_text()):
@@ -1396,6 +1408,21 @@ class QuickTestWorkflowTests(unittest.TestCase):
         for name in ['test-terminal-linux', 'test-server-linux']:
             container = self.release[name]['container']
             self.assertEqual(container if isinstance(container, str) else container['image'], image, name)
+
+    def test_windows_app_generates_bindings_before_building(self):
+        steps = self.jobs['windows']['steps']
+        assets = next(i for i, step in enumerate(steps) if 'git lfs pull' in step.get('run', ''))
+        bindings = next(i for i, step in enumerate(steps) if 'generate-bindings.ps1' in step.get('run', ''))
+        tests = next(i for i, step in enumerate(steps) if step.get('id') == 'tests')
+        self.assertLess(assets, bindings)
+        self.assertLess(bindings, tests)
+        for path in ['AppIcon.appiconset/*', 'NoodleBrand/Faces/*']:
+            self.assertIn(path, steps[assets]['run'])
+        self.assertIn('-Architecture (Get-SwiftTargetArchitecture)', steps[bindings]['run'])
+        for package, expected in [('./Windows/', True), ('Shared/WindowsPOSIX', False), ('Server', False)]:
+            plan = self.plan(package, platform='windows')
+            for index in [assets, bindings]:
+                self.assertEqual(condition(steps[index]['if'], {'needs.plan.outputs.dir': plan['dir']}), expected)
 
     def test_runs_only_by_hand_with_a_filter_and_reads_only(self):
         triggers = self.flow.get('on', self.flow.get('true'))

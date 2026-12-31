@@ -1,0 +1,5 @@
+module CXInput [system] {
+    header "shim.h"
+    link "xinput"
+    export *
+}

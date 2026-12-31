@@ -1,35 +1,41 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+import CommandOutput
 import Foundation
 import HubCore
 
 /// Tool administration is sent to the running Hub; this layer only reads terminal input and renders its answer.
 public enum ServerToolCommand {
-    public static let usage = """
-      tool [list] [--person <name>]        Lists tool connections, their owner, authentication and credential status.
-      tool catalog                         Lists the shared presets, sign-in requirements, runtime availability and fields.
-      tool create <name> --person <name>   Creates a connection, assigned to no bot.
-                                            --url <https-url> or --preset <name-or-id> [--field key=value ...]
-                                            --auth oauth|none|token|client  Defaults to oauth for a custom MCP.
-                                            Creates the user's instance without signing in or assigning it to bots.
-                                            --header <name> or --parameter <name>, --scheme <word>  Token options.
-                                            --token-url <https-url>, --scope <text>, --token-field key=value ...  Client options.
-      tool edit <tool> --person <name>     Changes only the given settings; options as for create, plus --name,
-                                            --description and --instructions. Name a connection by name or ID.
-      tool credentials <tool> --person <name>
-                                            Reads a token with terminal echo off; --client-id <id> reads its secret,
-                                            or --pair reads both values for a preset's credential pair.
-                                            --token-stdin  Raw token on stdin; --secret-stdin  With --client-id.
-                                            --input <file|->  JSON: token, clientID/clientSecret, or first/second.
-      tool inspect <tool> --person <name>  Shows public configuration and assigned bot IDs, never credentials.
-      tool check <tool> --person <name>    Connects and lists the tools the service offers.
-      tool logout <tool> --person <name>   Forgets the connection's saved credentials on this server.
-      tool assign <tool> --person <name> --bot <bot>
-      tool unassign <tool> --person <name> --bot <bot>
-      tool delete <tool> --person <name> [--yes]
-                                            Deletes the connection, saved credentials and bot assignments. Asks first.
-    """
+    private static let toolSettings = "[--url <https-url>] [--preset <preset>] [--field <key=value> ...] [--auth oauth|none|token|client]"
+        + " [--header <name>] [--parameter <name>] [--scheme <word>]"
+        + " [--token-url <https-url>] [--scope <text>] [--token-field <key=value> ...]"
+        + " [--description <text>] [--instructions <text>]"
+    static let syntax = [
+        CommandSyntax("tool [list] [--person <person>]",
+                      "Lists tool connections, their owner, authentication and credential status."),
+        CommandSyntax("tool catalog",
+                      "Lists the shared presets, sign-in requirements, runtime availability and fields."),
+        CommandSyntax("tool create <name> --person <person> \(toolSettings)",
+                      "Creates an unassigned connection using a preset or a URL. Custom MCP defaults to OAuth."),
+        CommandSyntax("tool edit <tool> --person <person> [--name <name>] \(toolSettings)",
+                      "Changes only the given settings. Name a connection by name or ID."),
+        CommandSyntax("tool credentials <tool> --person <person> [--token-stdin] [--client-id <id>] [--secret-stdin] [--pair] [--input <file>]",
+                      "Reads a token with echo off, a client secret with --client-id, or both values with --pair. Use --input for JSON from a file or - for standard input."),
+        CommandSyntax("tool inspect <tool> --person <person>",
+                      "Shows public configuration and assigned bot IDs, never credentials."),
+        CommandSyntax("tool check <tool> --person <person>",
+                      "Connects and lists the tools the service offers."),
+        CommandSyntax("tool logout <tool> --person <person>",
+                      "Forgets the connection's saved credentials on this server."),
+        CommandSyntax("tool assign <tool> --person <person> --bot <bot>",
+                      "Gives the bot access to the connection."),
+        CommandSyntax("tool unassign <tool> --person <person> --bot <bot>",
+                      "Removes the bot's access."),
+        CommandSyntax("tool delete <tool> --person <person> [--yes]",
+                      "Deletes the connection, saved credentials and bot assignments. Asks first."),
+    ]
+    public static let usage = CommandSyntax.help(syntax)
 
     public static func run(_ arguments: [String], socket: URL, confirm: (String) -> Bool = AdminCommandLine.ask,
                            say: (String) -> Void = { print($0) }, complain: (String) -> Void = AdminCommandLine.complain) -> Int32 {
@@ -40,14 +46,14 @@ public enum ServerToolCommand {
     static func parse(_ arguments: [String], confirm: (String) -> Bool = AdminCommandLine.ask,
                       input: () throws -> Data = { try ServerToolInput.read() },
                       prompt: (String) throws -> String = ServerToolInput.prompt) throws -> HubAdminCommand {
-        var words = AdminWords(arguments, command: "tool")
+        var words = AdminWords(arguments, command: "tool", syntax: syntax)
         let person = try words.option("--person")
         if words.verb == "list" {
-            _ = try words.exactly(0, "list [--person <name>]")
+            _ = try words.exactly()
             return .tools(.list(person: person))
         }
         if words.verb == "catalog" {
-            _ = try words.exactly(0, "catalog")
+            _ = try words.exactly()
             guard person == nil else { throw AdminWords.Usage("tool catalog lists the server's presets; leave out --person.") }
             return .tools(.catalog)
         }
@@ -60,7 +66,7 @@ public enum ServerToolCommand {
             settings.preset = try words.option("--preset")
             if let mode = try words.option("--auth") {
                 let choices: [String: HubToolAuthentication] = ["none": .none, "token": .token, "client": .client, "oauth": .oauth]
-                settings.authentication = try words.choice(mode, choices, "create|edit --auth oauth|none|token|client")
+                settings.authentication = try words.choice(mode, choices)
             }
             settings.tokenHeader = try words.option("--header")
             settings.tokenParameter = try words.option("--parameter")
@@ -71,7 +77,7 @@ public enum ServerToolCommand {
             settings.instructions = try words.option("--instructions")
             settings.fields = try pairs(words.options("--field"), option: "--field")
             settings.parameters = try pairs(words.options("--token-field"), option: "--token-field")
-            let name = try words.exactly(1, "create|edit <tool> --person <name> [settings]")[0]
+            let name = try words.exactly()[0]
             if words.verb == "create" {
                 guard settings.name == nil else { throw AdminWords.Usage("Give the new tool's name once, after create.") }
                 settings.name = name
@@ -82,7 +88,7 @@ public enum ServerToolCommand {
         case "credentials":
             let tokenStdin = words.flag("--token-stdin"), secretStdin = words.flag("--secret-stdin"), pair = words.flag("--pair")
             let clientID = try words.option("--client-id"), file = try words.option("--input")
-            let name = try words.exactly(1, "credentials <tool> --person <name> [--token-stdin|--client-id <id> [--secret-stdin]|--pair|--input <file|->]")[0]
+            let name = try words.exactly()[0]
             guard !AdminCommandLine.json || file != nil || tokenStdin || (clientID != nil && secretStdin) else {
                 throw AdminWords.Usage("With --json, supply credentials through --input, --token-stdin or --client-id with --secret-stdin.")
             }
@@ -102,7 +108,7 @@ public enum ServerToolCommand {
             }
             return .tools(.credentials(tool: name, person: person, secret: secret))
         case "inspect", "check", "logout":
-            let name = try words.exactly(1, "\(words.verb) <tool> --person <name>")[0]
+            let name = try words.exactly()[0]
             switch words.verb {
             case "inspect": return .tools(.show(tool: name, person: person))
             case "check": return .tools(.check(tool: name, person: person))
@@ -110,10 +116,10 @@ public enum ServerToolCommand {
             }
         case "assign", "unassign":
             guard let bot = try words.option("--bot") else { throw AdminWords.Usage("tool \(words.verb) needs --bot <bot>.") }
-            let name = try words.exactly(1, "\(words.verb) <tool> --person <name> --bot <bot>")[0]
+            let name = try words.exactly()[0]
             return .tools(.assign(tool: name, person: person, bot: bot, on: words.verb == "assign"))
         case "delete":
-            let yes = words.flag("--yes"), name = try words.exactly(1, "delete <tool> --person <name> [--yes]")[0]
+            let yes = words.flag("--yes"), name = try words.exactly()[0]
             if !yes {
                 guard !AdminCommandLine.json else { throw AdminWords.Usage("Use --yes to delete a tool with --json.") }
                 guard confirm("Delete \(name) for \(person), with its saved credentials and bot assignments?") else {

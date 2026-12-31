@@ -243,6 +243,7 @@ let project = Project(
         .local(path: "../Shared/Wallpaper"),
         .local(path: "../Shared/ExternalTools"),
         .local(path: "../Shared/Product"),
+        .local(path: "../Shared/ProgressText"),
         .remote(url: "https://github.com/sparkle-project/Sparkle", requirement: .exact("2.9.4")),
         .remote(url: "https://github.com/pdparchitect/containerization.git", requirement: .revision("a60687f2425d7c193b3a5e92561733a6f8d2bbca")),
         .remote(url: "https://github.com/migueldeicaza/SwiftTerm.git", requirement: .exact("1.20.0")),
@@ -313,6 +314,7 @@ let project = Project(
             dependencies: [
                 .package(product: "ComputerEngine"),
                 .package(product: "ComputerCore"),
+                .package(product: "ProgressText"),
                 .package(product: "NeptuneTransport"),
                 .package(product: "NoodleLaunchChecks"),
                 .package(product: "NoodleSettingsUI"),

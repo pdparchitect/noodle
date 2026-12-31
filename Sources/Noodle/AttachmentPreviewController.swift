@@ -54,6 +54,16 @@ private struct AttachmentPreviewMount: NSViewControllerRepresentable {
 
 @MainActor final class AttachmentPreviewController: NSViewController,
     @preconcurrency QLPreviewPanelDataSource, @preconcurrency QLPreviewPanelDelegate, NSPopoverDelegate, PreviewAnnotationTarget {
+    struct PointPreview {
+        let anchor: CGPoint
+        let region: AttachmentAnnotation.Region
+        let png: Data
+        let title: String
+        let detail: String?
+        let windowName: String
+        let attribution: String
+    }
+
     struct Pending {
         let source: ConversationAttachment
         var quote: String?
@@ -115,6 +125,7 @@ private struct AttachmentPreviewMount: NSViewControllerRepresentable {
     var commentInput: NSTextView?
     var pending: Pending?
     var pendingImage: NSImage?
+    var pointPreview: PointPreview?
     var textAnchorInPreview: NSPoint?
     private var lastPointerInPreview: NSPoint?
     var busy = false { didSet { updateCommands() } }
@@ -272,7 +283,7 @@ private struct AttachmentPreviewMount: NSViewControllerRepresentable {
     /// Use the shared editor with an in-memory conversation source. Nothing is
     /// persisted until Save, and this session never acquires Quick Look control.
     func annotateConversation(in window: NSWindow, source: ConversationAttachment, quote: String?,
-                              messageID: UUID? = nil, snapshot: NSImage? = nil,
+                              messageID: UUID? = nil, snapshot: NSImage? = nil, point: PointPreview? = nil,
                               save: @escaping (AttachmentAnnotation, Data, ConversationAttachment) throws -> Void) {
         close()
         conversationWindow = window
@@ -281,6 +292,8 @@ private struct AttachmentPreviewMount: NSViewControllerRepresentable {
         self.save = save
         pending = Pending(source: source, quote: quote, sourceMessageID: messageID)
         pendingImage = snapshot
+        pointPreview = point
+        pending?.region = point?.region
         textAnchorInPreview = AnnotationPopoverAnchor.point(in: window.frame,
             screenPointer: NSEvent.mouseLocation, lastPoint: nil)
         if monitor == nil {
@@ -433,7 +446,9 @@ private struct AttachmentPreviewMount: NSViewControllerRepresentable {
             return event
         }
         let bindings = KeyboardBindings.shared
-        if commentPopover != nil, bindings.matches(.saveAnnotation, event: event) {
+        let pointReturn = pointPreview != nil && flags.isEmpty && (event.keyCode == 36 || event.keyCode == 76) &&
+            commentInput?.hasMarkedText() != true
+        if commentPopover != nil, pointReturn || bindings.matches(.saveAnnotation, event: event) {
             if !event.isARepeat { saveComment() }; return nil
         }
         // The popover shares QL's responder owner with the chat. SwiftUI can
@@ -612,11 +627,13 @@ private struct AttachmentPreviewMount: NSViewControllerRepresentable {
     }
     @objc func saveComment() {
         guard let pending, let commentInput, let save else { return }
+        let text = commentInput.string.trimmingCharacters(in: .whitespacesAndNewlines)
         let note = AttachmentAnnotation(source: pending.source, quote: pending.quote,
-            comment: commentInput.string, region: pending.region, sourceMessageID: pending.sourceMessageID)
+            comment: text.isEmpty ? pointPreview?.windowName ?? "" : text, region: pending.region,
+            sourceMessageID: pending.sourceMessageID, pointContext: pointPreview?.attribution)
         guard note.isValid else { NSSound.beep(); return }
         do {
-            try save(note, AnnotationContent.data(for: note, snapshot: pendingImage), pending.source)
+            try save(note, pointPreview?.png ?? AnnotationContent.data(for: note, snapshot: pendingImage), pending.source)
             dismissAnnotation(returnFocus: true, saved: true)
         } catch { showAnnotationError(error) }
     }
@@ -670,7 +687,7 @@ private struct AttachmentPreviewMount: NSViewControllerRepresentable {
         let popover = commentPopover
         let children = [commentPanel, overlay].compactMap { $0 }
         commentPopover = nil
-        commentInput = nil; pending = nil; pendingImage = nil
+        commentInput = nil; pending = nil; pendingImage = nil; pointPreview = nil
         textAnchorInPreview = nil; previewResponder = nil; busy = false
         let finish = { [weak self] in
             guard let self, self.generation == token else { return }

@@ -415,6 +415,43 @@ import NoodleCore
         XCTAssertTrue(separate.contains("Show in Main Window"), "\(separate)")
     }
 
+    func testPointingIsOnlyInFloatingConversations() async throws {
+        let (store, bot, _) = try fixture()
+        store.selectedConversationID = bot.id
+        func hasButton(_ view: NSView) -> Bool {
+            view is PointButton || view.subviews.contains { hasButton($0) }
+        }
+        func count<V: View>(_ view: V, waitingFor label: String?) async throws -> Int {
+            let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 1050, height: 680),
+                                  styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(rootView: view.environment(store))
+            window.contentView = host
+            window.orderFront(nil)
+            defer { window.close() }
+            host.layoutSubtreeIfNeeded()
+            if let label {
+                for _ in 0..<100 where window.toolbar?.items.contains(where: { $0.label == label }) != true {
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                XCTAssertTrue(window.toolbar?.items.contains(where: { $0.label == label }) == true, "Missing \(label)")
+            }
+            let controls = (window.toolbar?.items ?? []).compactMap(\.view) + [host]
+            return controls.filter { hasButton($0) }.count
+        }
+        let floating = try await count(ConversationWindowView(conversationID: bot.id, isFloatingPanel: true),
+                                       waitingFor: "Show in Main Window")
+        let separate = try await count(ConversationWindowView(conversationID: bot.id), waitingFor: "Show in Main Window")
+        let column = try await count(ColumnHeader(conversation: bot, isFocused: true, kickRequest: .constant(nil),
+            select: {}, reorder: .init(targeted: { _ in }, drop: { _ in }), close: {}), waitingFor: nil)
+        let defaults = UserDefaults(suiteName: "point-toolbar-\(UUID())")!
+        let main = try await count(RootView().defaultAppStorage(defaults), waitingFor: "Edit Bot")
+        XCTAssertEqual(floating, 1)
+        XCTAssertEqual(separate, 0)
+        XCTAssertEqual(column, 0)
+        XCTAssertEqual(main, 0)
+    }
+
     func testOpenWindowsAndMovedFramesSurviveWithoutTerminationCallback() throws {
         let file = sessionURL(), first = UUID(), second = UUID(), mainOnly = UUID()
         let registry = ConversationWindowRegistry(fileURL: file)

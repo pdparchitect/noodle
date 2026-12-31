@@ -4,6 +4,7 @@
 import Foundation
 import HubWire
 import Observation
+import SurfaceWire
 
 /// The person's own noodlets on a Hub, as this device last heard of them, kept for when the Hub is out of reach.
 @MainActor @Observable public final class HubLibrary {
@@ -77,7 +78,7 @@ import Observation
             items += noodlets.map { noodlet in
                 let about = about[noodlet.id]
                 return LibraryListing(id: noodlet.id, kind: .noodlet, title: about?.title ?? "Noodlet", category: about?.category,
-                                      isGame: about.map { $0.category == "games" || $0.controls != nil } ?? false,
+                                      isGame: about.map { Gamepad.isGame(category: $0.category, hasControls: $0.controls != nil) } ?? false,
                                       isPrivate: about?.isPrivate == true, hub: key,
                                       bots: Set([noodlet.botID.flatMap(bots)].compactMap { $0 }), openedAt: noodlet.openedAt)
             }

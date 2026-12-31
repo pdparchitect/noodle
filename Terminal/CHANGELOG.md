@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-31
+
+### Changed
+
+- Share files and secrets with `/private` for one use, one hour or one day. You can still remove them early.
+
 ## [0.6.1] - 2026-12-31
 
 ### Fixed

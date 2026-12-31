@@ -77,6 +77,26 @@ public struct CommandPaletteEntry<ID: Hashable>: Identifiable {
 }
 
 public enum CommandPalette {
+    public struct Completion: Equatable, Sendable {
+        /// Only this part is drawn after the caret. Accepting uses the name's own case and accents.
+        public let suffix: String
+        public let replacement: String
+    }
+
+    /// A partial name at the start of the selected conversation, never a keyword or a message.
+    public static func completion<ID>(in text: String, for entry: CommandPaletteEntry<ID>) -> Completion? {
+        let query = CommandPaletteQuery(text)
+        guard entry.kind == .bot || entry.kind == .group, !query.term.isEmpty,
+              query.scope == nil || query.scope == entry.kind.scope else { return nil }
+        // Spaces inside a name, including the one just typed, count towards the offer.
+        let term = query.term + text.reversed().prefix(while: \.isWhitespace).reversed()
+        let name = entry.title
+        guard let match = name.range(of: term, options: [.caseInsensitive, .diacriticInsensitive, .anchored], locale: .current),
+              match.upperBound < name.endIndex else { return nil }
+        let replacement = query.scope.map { String($0.rawValue) + name + " " } ?? name
+        return Completion(suffix: String(name[match.upperBound...]), replacement: replacement)
+    }
+
     /// The entries `text` finds, best first. With nothing typed, everything but commands, as given; a prefix alone
     /// lists all of its kind. Otherwise a title that starts with the term beats one with a word that does, which
     /// beats one with the term anywhere, which beats a keyword. Case and accents never matter, as in the sidebar's

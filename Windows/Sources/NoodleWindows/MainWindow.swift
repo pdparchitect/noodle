@@ -46,6 +46,7 @@ import WinUI
     private var desktop: DesktopSource? { source as? DesktopSource }
     private var tasks: TasksPage?
     private var computers: ComputersPage?
+    private var libraryWindow: LibraryWindow?
     private var library: LibraryPage?
     private var showsLibrary: Bool { desktop?.defaults.bool(forKey: "sidebarShowsLibrary") == true }
     private var previousChat: String?
@@ -339,6 +340,7 @@ import WinUI
                 // Without the icon nothing could bring the window back or quit, so closing quits.
                 guard self.notifier.isShown else {
                     self.quitting = true
+                    self.libraryWindow?.close()
                     for opened in self.windows.values { opened.close() }
                     FileViewer.closeAll()
                     return
@@ -368,6 +370,7 @@ import WinUI
     /// and an update about to install.
     func quit() {
         quitting = true
+        libraryWindow?.close()
         for opened in windows.values { opened.close() }
         FileViewer.closeAll()
         try? window.close()
@@ -466,6 +469,7 @@ import WinUI
         }
         let shortcut = Shortcuts.shortcut(for: key)
         guard key == Shortcuts.settings || shortcut != nil else { return false }
+        if shortcut == .showLibrary { perform(.showLibrary); return true }
         if let opened, let shortcut {
             let target = Self.target(of: shortcut, from: opened.id)
             if target.inWindow { opened.pane.stopBot(); return true }
@@ -519,6 +523,7 @@ import WinUI
             let items = paletteItems(for: Self.paletteConversation(asked: ownWindow, selected: selection))
             Task { @MainActor in await CommandPaletteDialog.show(items, over: root) }
         case .showTasks: showTasks()
+        case .showLibrary: showLibraryWindow()
         case .showUsage: showUsage()
         case .stopBot: if page == nil { conversation.stopBot() }
         default: break
@@ -584,6 +589,9 @@ import WinUI
                     }
                 }
             }
+        }
+        if desktop != nil, hubs != nil {
+            items.append(.command("Library", glyph: "\u{E80A}", shortcut: .showLibrary) { [weak self] in self?.perform(.showLibrary) })
         }
         if tasks != nil {
             items.append(.command("Tasks", glyph: "\u{E9D5}", shortcut: .showTasks) { [weak self] in self?.showTasks() })
@@ -694,6 +702,8 @@ import WinUI
                 }
             }
             menu.items.append(toggle)
+            add("Open Library Window") { [weak self] in self?.showLibraryWindow() }
+            (menu.items.getAt(menu.items.size - 1) as? MenuFlyoutItem)?.keyboardAcceleratorTextOverride = Shortcuts.text(.showLibrary) ?? ""
             // Tasks, then which of them the sidebar lists, as the Mac's View › Sidebar offers them.
             menu.items.append(MenuFlyoutSeparator())
             add("Tasks") { [weak self] in self?.showTasks() }
@@ -956,7 +966,10 @@ import WinUI
         source.isOnScreen = isInFront
         source.pruneMatches(&foundMessages)
         let space = desktop?.shownSpace
-        if let space { spaceMenu?.refresh(space.spaces) }
+        if let space {
+            spaceMenu?.refresh(space.spaces)
+            libraryWindow?.refresh(in: space)
+        }
         let sections = shownSections(in: space)
         let archived = isSearching ? [] : source.archived.filter { space?.ids?.contains($0.id) != false }
         if let pending, source.chat(pending) != nil {
@@ -1049,6 +1062,16 @@ import WinUI
             foundMessages = (localResults + found).sorted { $0.row.lastActivity > $1.row.lastActivity }
             refresh()
         }
+    }
+
+    private func showLibraryWindow() {
+        guard let desktop, let hubs else { return }
+        if let libraryWindow { libraryWindow.activate(); return }
+        let opened = LibraryWindow(desktop: desktop, hubs: hubs)
+        libraryWindow = opened
+        opened.open = { [weak self] in self?.openListing($0) }
+        opened.closed = { [weak self] in self?.libraryWindow = nil }
+        opened.activate()
     }
 
     private func showLibrary(_ id: String) {
@@ -1208,8 +1231,7 @@ import WinUI
             let icon = FontIcon()
             icon.glyph = glyph
             picture.children.append(icon)
-            let detail = chat.listing.map { $0.kindName.lowercased() + ", " + chat.detail } ?? chat.tip
-            try? AutomationProperties.setName(item, "\(title), \(detail)")
+            try? AutomationProperties.setName(item, chat.listing?.sidebarLabel ?? "\(title), \(chat.tip)")
         } else {
             picture.children.append(BotAvatar.element(chat.picture, name: title, size: 24))
         }
@@ -1352,9 +1374,10 @@ import WinUI
     private func fill(_ menu: MenuFlyout, for chat: ChatRow) {
         menu.items.clear()
         let id = chat.id
-        func add(_ title: String, _ action: @escaping @MainActor () async throws -> Void) {
+        func add(_ title: String, enabled: Bool = true, _ action: @escaping @MainActor () async throws -> Void) {
             let item = MenuFlyoutItem()
             item.text = title
+            item.isEnabled = enabled
             item.click.addHandler { [weak self] _, _ in
                 Task { @MainActor in
                     guard let self, chat.listing != nil || self.source.chat(id) != nil else { return }
@@ -1384,6 +1407,7 @@ import WinUI
         if let spaceMenu { menu.items.append(spaceMenu.submenu(for: id)) }
         if !chat.isArchived {
             menu.items.append(MenuFlyoutSeparator())
+            add(Poke.title, enabled: target.canPoke) { [source] in try await source.poke(id) }
             pins()
             let profile = DesktopSource.isLocal(id) ? localCard : card
             profile?.addActions(for: id, to: menu)
@@ -1407,7 +1431,7 @@ import WinUI
       </Grid.ColumnDefinitions>
       <Grid x:Name="Picture" Width="24" Height="24" VerticalAlignment="Center"/>
       <StackPanel Grid.Column="1" VerticalAlignment="Center">
-        <TextBlock x:Name="Title" TextTrimming="CharacterEllipsis"/>
+        <TextBlock x:Name="Title" TextWrapping="NoWrap" MaxLines="1" TextTrimming="CharacterEllipsis"/>
         <TextBlock x:Name="Snippet" Visibility="Collapsed" TextTrimming="CharacterEllipsis" MaxLines="1"
                    Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
       </StackPanel>

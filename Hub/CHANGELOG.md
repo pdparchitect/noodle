@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.80.0] - 2026-12-31
+
+### Changed
+
+- Private shares now expire. Anything shared without an end expires one day after the updated Hub first starts.
+
+### Fixed
+
+- Large transfers to and from computers keep going past two minutes while an updated device checks on the copy.
+
 ## [0.79.0] - 2026-12-31
 
 ### Added

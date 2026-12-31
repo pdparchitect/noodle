@@ -71,10 +71,12 @@ struct LiveViewTests {
     }
 
     /// One solid red 64 x 48 H.264 frame, made with a colour source. The surface is twice that size in points.
+    static let redFrame = SurfacePacket(sequence: 1, keyFrame: true, width: 128, height: 96, parameterSets: [
+        Data([103,66,192,10,217,4,123,1,16,0,0,3,0,16,0,0,3,3,40,241,34,100,128]), Data([104,203,131,203,32])
+    ], sample: Data([0,0,0,29,101,136,132,4,188,70,40,0,10,139,199,0,1,40,216,224,0,47,173,39,39,39,93,117,215,93,117,215,128]))
+
     @Test func mediaFoundationDecodesARealKeyFrame() throws {
-        var packet = SurfacePacket(sequence: 1, keyFrame: true, width: 128, height: 96, parameterSets: [
-            Data([103,66,192,10,217,4,123,1,16,0,0,3,0,16,0,0,3,3,40,241,34,100,128]), Data([104,203,131,203,32])
-        ], sample: Data([0,0,0,29,101,136,132,4,188,70,40,0,10,139,199,0,1,40,216,224,0,47,173,39,39,39,93,117,215,93,117,215,128]))
+        var packet = Self.redFrame
         let decoder = try LiveDecoder()
         var output = try decoder.decode(packet)
         // Like the viewer, allow one more key frame if this decoder buffered the first.
@@ -93,6 +95,62 @@ struct LiveViewTests {
 
 @MainActor
 struct LiveSessionTests {
+    @Test func joiningMidStreamRequestsOneKeyFrameAndReturnsInput() async {
+        let (frames, sender) = AsyncThrowingStream<Data, Error>.makeStream()
+        let session = LiveSession()
+        var controls = [SurfaceControl]()
+        var input = DesktopInput()
+        var shown = [UInt64]()
+        var cancellations = 0
+        // Send two samples together to accommodate a decoder buffering its first picture.
+        func pictures(from sequence: UInt64) -> Data {
+            var first = LiveViewTests.redFrame
+            first.sequence = sequence
+            var second = first
+            second.sequence += 1
+            return SurfacePacket.encode([first, second])
+        }
+        session.changed = {
+            // The notice follows the first two dependent frames, before a key frame arrives.
+            if session.notice == .starting, session.picture == nil { #expect(controls == [.keyFrame]) }
+            if session.notice == nil { sender.finish() }
+            guard let picture = session.picture, shown.last != picture.sequence else { return }
+            shown.append(picture.sequence)
+            guard shown.count == 1 else { return }
+            let point = SurfaceGeometry.surfacePoint(CGPoint(x: 320, y: 300),
+                                                     in: CGSize(width: 640, height: 600), surface: picture.surface)
+            if let down = input.pointer(.down, at: point) { session.send(.input(down)) }
+            if let up = input.pointer(.up, at: nil) { session.send(.input(up)) }
+            if let text = input.character(233) { session.send(.input(text)) }
+        }
+        sender.yield(LinkProtocol.encode(LinkEvent.surfaceOpened(sessionID: UUID())))
+        var delta = SurfacePacket(sequence: 7, keyFrame: false, recovery: true, width: 128, height: 96,
+                                  parameterSets: [], sample: Data())
+        sender.yield(SurfacePacket.encode([delta]))
+        delta.sequence = 8
+        delta.recovery = false
+        sender.yield(SurfacePacket.encode([delta]))
+        sender.yield(SurfaceStatus(notice: .starting).encoded)
+        sender.yield(pictures(from: 9))
+        // Finish after the first pair, including any pictures queued by the click, even if input fails.
+        sender.yield(SurfaceStatus(notice: nil).encoded)
+        await session.follow(LiveStream(frames: frames, send: { data in
+            guard let control = SurfaceControl(data) else { return }
+            controls.append(control)
+            if control == .input(.pointer(.up, x: 64, y: 48)) {
+                sender.yield(pictures(from: 11))
+            }
+        }, cancel: { cancellations += 1 }))
+        session.close()
+        #expect(cancellations == 1)
+        #expect(shown.contains { $0 >= 11 })
+        // The decoder may request one further key frame while buffering its first picture.
+        #expect(controls.first == .keyFrame)
+        #expect(controls.suffix(3) == [.input(.pointer(.down, x: 64, y: 48)),
+                                       .input(.pointer(.up, x: 64, y: 48)), .input(.text("é"))])
+        #expect((4...5).contains(controls.count))
+    }
+
     @Test func aFailureAfterOpenedKeepsTheHubsReasonAndCancels() async {
         let (frames, sender) = AsyncThrowingStream<Data, Error>.makeStream()
         var cancelled = false
@@ -171,6 +229,21 @@ struct LiveSessionTests {
 }
 
 struct DesktopInputTests {
+    @Test func tripleClickUsesTheWindowsIntervalAndResets() {
+        var input = DesktopInput()
+        func click(_ time: TimeInterval, x: Double = 1, secondary: Bool = false) -> Int {
+            input.clickCount(at: CGPoint(x: x, y: 2), secondary: secondary, now: time, interval: 0.3)
+        }
+        #expect(click(0) == 1)
+        #expect(click(0.1) == 2)
+        #expect(click(0.2) == 3)
+        #expect(click(0.3) == 1)
+        #expect(click(0.7) == 1)
+        #expect(click(0.8, x: 20) == 1)
+        #expect(click(0.9, x: 20, secondary: true) == 1)
+        #expect(click(1, x: 20) == 1)
+    }
+
     @Test func releasesTheSecondaryButtonEvenOutsideThePicture() {
         var input = DesktopInput()
         #expect(input.pointer(.down, at: CGPoint(x: 1, y: 2), secondary: true) == .secondary(.down, x: 1, y: 2))

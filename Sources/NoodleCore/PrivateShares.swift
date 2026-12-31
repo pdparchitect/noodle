@@ -24,14 +24,13 @@ public struct PrivateShare: Codable, Hashable, Identifiable, Sendable {
 
     /// How long the person shares for.
     public enum Expiry: String, Codable, CaseIterable, Sendable {
-        case once, hour, day, untilRemoved
+        case once, hour, day
 
-        var seconds: TimeInterval? {
+        var seconds: TimeInterval {
             switch self {
             case .hour: 3_600
             // One the bot never uses still goes.
             case .once, .day: 86_400
-            case .untilRemoved: nil
             }
         }
     }
@@ -358,6 +357,11 @@ public final class PrivateShares: @unchecked Sendable {
             let original = try load(agentID)
             var shares = original.filter { !($0.state.isFinished && $0.openedUntil == nil && now.timeIntervalSince($0.updatedAt) > PrivateShareLimits.finishedKept) }
             for index in shares.indices {
+                // A live share without a deadline gets one day, saved before it can be used.
+                if shares[index].state == .shared, shares[index].expiresAt == nil {
+                    shares[index].expiresAt = Self.seconds(now).addingTimeInterval(PrivateShare.Expiry.day.seconds)
+                    shares[index].updatedAt = Self.seconds(now)
+                }
                 if !shares[index].state.isFinished, let end = shares[index].expiresAt, now >= end {
                     finish(&shares[index], as: .expired, of: agentID, now: now)
                 } else if shares[index].state.isFinished, let until = shares[index].openedUntil, now >= until {
@@ -413,7 +417,7 @@ public final class PrivateShares: @unchecked Sendable {
         }
         share.state = .shared
         share.once = expiry == .once
-        share.expiresAt = expiry.seconds.map { Self.seconds(now).addingTimeInterval($0) }
+        share.expiresAt = Self.seconds(now).addingTimeInterval(expiry.seconds)
         share.updatedAt = Self.seconds(now)
     }
 

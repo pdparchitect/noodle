@@ -250,6 +250,8 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     case downloadComputerFile(LinkComputerFileFetch)
     /// A piece of a file for one of this user's computers; the last one puts it there, replacing nothing. Answers done.
     case uploadComputerFile(LinkComputerFilePiece)
+    /// Sent only after a Hub answers copyingComputerFile. Ask for the original answer, or stop the copy.
+    case computerFileCopy(id: UUID, cancel: Bool)
     /// Opens the user's own shell in one of their computers, starting it if it is stopped, on a stream of its own:
     /// `surfaceOpened` first, then what the shell prints, a piece a frame, until it ends; or `surfaceFailed` and the end.
     /// The device sends what is typed and the terminal's size up it as `TerminalInput`. `opensComputerTerminals` knows it.
@@ -916,6 +918,8 @@ public enum LinkResponse: Codable, Equatable, Sendable {
     case computer(LinkComputer)
     case computerTemplates([LinkComputerTemplate])
     case computerFiles(LinkComputerFolder)
+    /// The computer is still copying. Only devices that sent a copyID understand this answer.
+    case copyingComputerFile
     case browsers([LinkBrowser])
     case browser(LinkBrowser)
     case noodlets([LinkKeptNoodlet])
@@ -1309,7 +1313,11 @@ public struct LinkComputerFileFetch: Codable, Equatable, Sendable {
     public var path: String
     public var offset: Int
 
-    public init(computerID: UUID, path: String, offset: Int) {
+    /// Older devices omit this and wait for the copy in the original request.
+    public var copyID: UUID?
+
+    public init(computerID: UUID, path: String, offset: Int, copyID: UUID? = nil) {
+        self.copyID = copyID
         self.computerID = computerID
         self.path = path
         self.offset = offset
@@ -1324,7 +1332,11 @@ public struct LinkComputerFilePiece: Codable, Equatable, Sendable {
     public var offset: Int64
     public var data: Data
 
-    public init(computerID: UUID, path: String, size: Int64, offset: Int64, data: Data) {
+    /// Older devices omit this and wait for the copy in the original request.
+    public var copyID: UUID?
+
+    public init(computerID: UUID, path: String, size: Int64, offset: Int64, data: Data, copyID: UUID? = nil) {
+        self.copyID = copyID
         self.computerID = computerID
         self.path = path
         self.size = size
@@ -1997,7 +2009,20 @@ extension LinkApproval {
 public struct LinkShare: Codable, Equatable, Identifiable, Sendable {
     public enum State: String, Codable, Sendable { case waiting, shared, used, expired, declined, removed, withdrawn }
     public enum Kind: String, Codable, Sendable { case file, secret }
-    public enum Expiry: String, Codable, CaseIterable, Sendable { case once, hour, day, untilRemoved }
+    public enum Expiry: String, Codable, CaseIterable, Sendable {
+        case once, hour, day
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            let value = try container.decode(String.self)
+            // Version 1 devices can still ask for a share without an end.
+            if value == "untilRemoved" { self = .day; return }
+            guard let expiry = Self(rawValue: value) else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown share expiry")
+            }
+            self = expiry
+        }
+    }
 
     public struct Item: Codable, Equatable, Sendable {
         public var name: String
@@ -2049,6 +2074,7 @@ extension LinkShare {
         if isOpen, let openedUntil { return "The bot’s copy goes at \(openedUntil.formatted(.dateTime.hour().minute()))" }
         guard state == .shared else { return nil }
         if once { return "Can be used once" }
+        // Only an older Hub can still hold one without a deadline. It decides when that share ends.
         guard let expiresAt else { return "Until you remove it" }
         return "Expires \(expiresAt.formatted(Calendar.current.isDateInToday(expiresAt) ? .dateTime.hour().minute() : .dateTime.weekday().hour().minute()))"
     }
@@ -2064,7 +2090,6 @@ extension LinkShare.Expiry {
         case .once: "After One Use"
         case .hour: "After 1 Hour"
         case .day: "After 1 Day"
-        case .untilRemoved: "When Removed"
         }
     }
 }
@@ -2802,10 +2827,13 @@ public struct LinkAnnotation: Codable, Equatable, Sendable {
     public var sourceMessageID: UUID?
     public var quote: String?
     public var comment: String
+    /// A screen note's origin, kept apart from the person's words until a bot reads the note.
+    public var pointContext: String?
     public var region: Region?
 
     public init(version: Int, sourceAttachmentID: UUID, sourceFilename: String, sourceMessageID: UUID? = nil,
-                quote: String? = nil, comment: String, region: Region? = nil) {
+                quote: String? = nil, comment: String, region: Region? = nil, pointContext: String? = nil) {
+        self.pointContext = pointContext
         self.version = version
         self.sourceAttachmentID = sourceAttachmentID
         self.sourceFilename = sourceFilename

@@ -2567,7 +2567,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             let response = try await noodletRunner().companion(info)
             guard let title = response.title else { return nil }
             return LinkCardInfo(title: title, image: response.mediaType == "image/png" ? response.data : nil,
-                                symbol: "square.grid.2x2", isGame: response.controls != nil || response.category == "games")
+                                symbol: "square.grid.2x2", isGame: Gamepad.isGame(category: response.category, hasControls: response.controls != nil))
         }
         guard let attachment = try attachments(in: conversationID)[attachmentID], let card = attachment.card else { return nil }
         return LinkCardInfo(title: card.title, detail: card.detail, image: repository.cardImage(of: attachment), symbol: card.symbol,
@@ -2869,7 +2869,8 @@ extension LinkAnnotation {
     init(_ annotation: AttachmentAnnotation) {
         self.init(version: annotation.version, sourceAttachmentID: annotation.sourceAttachmentID,
                   sourceFilename: annotation.sourceFilename, sourceMessageID: annotation.sourceMessageID, quote: annotation.quote,
-                  comment: annotation.comment, region: annotation.region.map { Region(x: $0.x, y: $0.y, width: $0.width, height: $0.height) })
+                  comment: annotation.comment, region: annotation.region.map { Region(x: $0.x, y: $0.y, width: $0.width, height: $0.height) },
+                  pointContext: annotation.pointContext)
     }
 }
 
@@ -2878,7 +2879,8 @@ extension AttachmentAnnotation {
     init(_ link: LinkAnnotation) {
         self.init(version: link.version, sourceAttachmentID: link.sourceAttachmentID, sourceFilename: link.sourceFilename,
                   sourceMessageID: link.sourceMessageID, quote: link.quote, comment: link.comment,
-                  region: link.region.map { Region(x: $0.x, y: $0.y, width: $0.width, height: $0.height) })
+                  region: link.region.map { Region(x: $0.x, y: $0.y, width: $0.width, height: $0.height) },
+                  pointContext: link.pointContext)
     }
 }
 
