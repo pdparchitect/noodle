@@ -19,6 +19,7 @@ import NoodleRuntime
 import NoodleRuntimeSettings
 import Observation
 import PionCore
+import SwiftUI
 import UniformTypeIdentifiers
 
 /// What Pion's windows show and do. Noodle's workspace and runtime run the agents; PionStore keeps
@@ -724,28 +725,8 @@ import UniformTypeIdentifiers
             agents: rest.filter { $0.kind == .direct })
     }
 
-    /// Pion's menu bar item, off until turned on in Settings › General.
     var showsMenuBar = UserDefaults.standard.bool(forKey: "PionShowsMenuBar") {
         didSet { UserDefaults.standard.set(showsMenuBar, forKey: "PionShowsMenuBar") }
-    }
-
-    /// Open Investigations, the one with the newest message first.
-    var recentOpenInvestigations: [Investigation] {
-        conversations.compactMap { conversation in
-            investigation(conversation.id).flatMap { $0.isClosed ? nil : (investigation: $0, at: lastActivity(of: conversation)) }
-        }.sorted { $0.at > $1.at }.map(\.investigation)
-    }
-
-    /// The severity of the most severe open Investigation; nil while none is assessed.
-    var worstOpenSeverity: Investigation.Severity? { investigations.filter { !$0.isClosed }.compactMap(\.severity).max() }
-
-    /// Open Investigations an agent is working on. An agent's harness does not say which conversation a turn is for, so
-    /// a working agent counts for the one, of all its conversations, with the newest message.
-    var workingInvestigations: Set<UUID> {
-        Set(agents.filter { phase(of: $0) == .working }.compactMap { agent in
-            let latest = conversations.filter { $0.participantIDs.contains(agent.id) }.max { lastActivity(of: $0) < lastActivity(of: $1) }
-            return latest.flatMap { investigation($0.id) }.flatMap { $0.isClosed ? nil : $0.id }
-        })
     }
 
     /// An Investigation's title, an agent's name or a group's, as Noodle shows a name: its first line, shortened when long.
@@ -1837,5 +1818,21 @@ private extension AttachmentTransferPayload {
         case .file(let url): url.lastPathComponent
         case .data(_, let name, _): name
         }
+    }
+}
+
+extension PionModel: MenuBarModel {
+    static var caseNoun: String { "Investigation" }
+
+    func openCase(_ id: UUID) -> MenuBarCase? {
+        guard let investigation = investigation(id), !investigation.isClosed else { return nil }
+        let glyph = SeverityGlyph(severity: investigation.severity)
+        // Red or orange, as its bars are.
+        let color: NSColor? = switch investigation.severity {
+        case .critical, .high: NSColor(glyph.barColor)
+        default: nil
+        }
+        return MenuBarCase(id: id, title: investigation.title, reference: investigation.reference, severity: investigation.severityRank,
+                           severityTitle: investigation.severityTitle, color: color, glyph: AnyView(glyph))
     }
 }

@@ -220,7 +220,7 @@ struct PionApp: App {
     }
 
     private var harnessUpdates: Task<Void, Never>?
-    private var menuBar: PionMenuBar?
+    private var menuBar: CaseMenuBar?
     /// Services › Send to Agent…, as in Noodle.
     private lazy var services = NoodleServices(publish: { [weak self] in self?.model.publishShareDestinations() },
                                                deliver: { [weak self] in await self?.model.deliverShared() })
@@ -270,9 +270,17 @@ struct PionApp: App {
         if !model.isScripted {
             connectNotifications()
             model.keepRunning.start()
-            menuBar = PionMenuBar(model: model, open: { [weak self] in self?.showConversation($0) },
-                                  openMain: { [weak self] in self?.window.openMain?() },
-                                  newInvestigation: { [weak self] in self?.window.sheet = .newInvestigation })
+            menuBar = CaseMenuBar(model: model, actions: .init(
+                open: { [weak self] in self?.showConversation($0) },
+                openMain: { [weak self] in self?.window.openMain?() },
+                newCase: { [weak self] in self?.window.sheet = .newInvestigation },
+                computers: { [weak self] in
+                    OrganisationStatus.shared.allows(.computers) ? self?.computerStore?.sessions.map(MenuBarComputer.init) ?? [] : []
+                },
+                openComputer: { [weak self] in
+                    guard let self else { return }
+                    self.window.selectSidebarItem(.computer($0), in: self.model, fromKeyboard: false)
+                }))
         }
         model.start()
         if !model.isScripted { calls.ringPendingCalls() }

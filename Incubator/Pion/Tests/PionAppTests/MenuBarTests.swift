@@ -46,32 +46,34 @@ import XCTest
     }
 
     func testOpenInvestigationsAreListedNewestFirstAndTheWorstGivesTheColour() throws {
-        XCTAssertNil(model.worstOpenSeverity)
+        XCTAssertNil(model.worstOpenCase?.severityTitle)
         let first = try open("Beaconing laptop")
         let second = try open("Phishing wave")
         try say("Any news?", in: first.id)
-        XCTAssertEqual(model.recentOpenInvestigations.map(\.id), [first.id, second.id])
-        XCTAssertNil(model.worstOpenSeverity, "neither is assessed")
+        XCTAssertEqual(model.recentOpenCases.map(\.id), [first.id, second.id])
+        XCTAssertNil(model.worstOpenCase?.severityTitle, "neither is assessed")
         try assess(first.id, .critical)
         try assess(second.id, .high)
-        XCTAssertEqual(model.worstOpenSeverity, .critical)
+        XCTAssertEqual(model.worstOpenCase?.severityTitle, "Critical")
+        XCTAssertNotNil(model.worstOpenCase?.color)
         model.setStatus(.closed, of: first, outcome: .resolved)
         model.reload()
-        XCTAssertEqual(model.recentOpenInvestigations.map(\.id), [second.id])
-        XCTAssertEqual(model.worstOpenSeverity, .high)
+        XCTAssertEqual(model.recentOpenCases.map(\.id), [second.id])
+        XCTAssertEqual(model.worstOpenCase?.severityTitle, "High")
+        XCTAssertNotNil(model.worstOpenCase?.color)
     }
 
     func testAWorkingAgentCountsForWhereItWasLastActive() throws {
         let first = try open("Beaconing laptop")
         let second = try open("Phishing wave", blake.id)
-        XCTAssertTrue(model.workingInvestigations.isEmpty)
+        XCTAssertTrue(model.workingCases.isEmpty)
         try say("Look again.", in: first.id)
         model.scriptedPhases[avery.id] = .working
-        XCTAssertEqual(model.workingInvestigations, [first.id])
+        XCTAssertEqual(model.workingCases, [first.id])
         model.scriptedPhases[blake.id] = .working
-        XCTAssertEqual(model.workingInvestigations, [first.id, second.id])
+        XCTAssertEqual(model.workingCases, [first.id, second.id])
         // Asked in its own conversation, it works on no Investigation.
         try say("What is the weather?", in: XCTUnwrap(model.directConversation(of: avery)).id)
-        XCTAssertEqual(model.workingInvestigations, [second.id])
+        XCTAssertEqual(model.workingCases, [second.id])
     }
 }

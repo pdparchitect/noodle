@@ -298,7 +298,7 @@ let project = Project(
             deploymentTargets: .macOS("26.0"),
             infoPlist: .default,
             // Test the model without launching the app or starting anyone's harnesses.
-            sources: ["Tests/RookAppTests/**", "Sources/RookApp/RookModel.swift",
+            sources: ["Tests/RookAppTests/**", "Sources/RookApp/RookModel.swift", "Sources/RookApp/Style.swift", "../Shared/MenuBar.swift",
                       "../../Sources/Noodle/MessageMarkdownCache.swift",
                       "Sources/RookApp/WindowState.swift", "../../Sources/Noodle/SheetControls.swift", "../Shared/BackdropGames.swift",
                       "Sources/RookApp/MissionGraphView.swift",
