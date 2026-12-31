@@ -22,28 +22,42 @@ import SwiftUI
     }
 
     private let index: Index
+    private let now: () -> ContinuousClock.Instant
+    private var retryAfter: ContinuousClock.Instant?
     private var published: [UUID: SpotlightEntry]?
-    /// Changes reach the index one at a time, in the order they were made.
+    private var requested: [UUID: SpotlightEntry] = [:]
     private(set) var updating: Task<Void, Never>?
 
-    init(index: Index = Index()) { self.index = index }
+    init(index: Index = Index(), now: @escaping () -> ContinuousClock.Instant = { .now }) {
+        self.index = index
+        self.now = now
+    }
 
     func publish(_ entries: [SpotlightEntry]) {
-        let entries = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        guard entries != published else { return }
-        let previous = published
-        published = entries
-        let changed = entries.values.filter { previous?[$0.id] != $0 }.map(\.entity)
-        let gone = (previous ?? [:]).keys.filter { entries[$0] == nil }.map(\.uuidString)
-        let index = index, earlier = updating
+        requested = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        guard updating == nil, requested != published else { return }
+        if let retryAfter, now() < retryAfter { return }
+        retryAfter = nil
         updating = Task {
-            await earlier?.value
-            do {
-                // Whatever was archived or deleted since the last launch goes too.
-                if previous == nil { try await index.removeAll() }
-                if !gone.isEmpty { try await index.remove(gone) }
-                if !changed.isEmpty { try await index.add(changed) }
-            } catch { NSLog("Noodle could not update Spotlight: %@", error.localizedDescription) }
+            defer { updating = nil }
+            // Keep only the latest snapshot if a change arrives while Spotlight is working.
+            while requested != published {
+                let entries = requested
+                let changed = entries.values.filter { published?[$0.id] != $0 }.map(\.entity)
+                let gone = (published ?? [:]).keys.filter { entries[$0] == nil }.map(\.uuidString)
+                do {
+                    if published == nil { try await index.removeAll() }
+                    if !gone.isEmpty { try await index.remove(gone) }
+                    if !changed.isEmpty { try await index.add(changed) }
+                    published = entries
+                } catch {
+                    // A partial write leaves the index unknown. The store calls publish every second.
+                    published = nil
+                    retryAfter = now() + .seconds(30)
+                    NSLog("Noodle could not update Spotlight: %@", error.localizedDescription)
+                    return
+                }
+            }
         }
     }
 }

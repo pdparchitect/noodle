@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Added
+
+- On Linux, bots can inspect and interact with embedded frames in Browser tabs.
+- On Linux, people watching a browser live can switch, open and close tabs, type an address or search, go back and forward, and reload the page.
+
+### Changed
+
+- On Linux, Browser and Applet check where a website name points before connecting, including after a redirect. Pages restricted to the public web need direct internet access, including on installations that previously used a company proxy.
+
+### Fixed
+
+- On Linux, browser popups can send sign-in results back to the tab that opened them.
+- On Linux servers, scrolling in live views of noodlets and browser pages now moves the content under the pointer.
+
 ## [0.23.0] - 2026-12-31
 
 ### Added

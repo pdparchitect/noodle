@@ -103,6 +103,15 @@ extension WPEEngine {
         return "null"
     }
 
+    func testSecureNoodletHasNoWebRTCTransportOutsideTheProxy() async throws {
+        let page = try await page("<p>Ready</p>")
+        defer { page.stop() }
+        let secure = try await page.evaluate("return window.isSecureContext")
+        XCTAssertEqual(secure, "true")
+        let unavailable = try await page.evaluate("return typeof RTCPeerConnection === 'undefined' && typeof webkitRTCPeerConnection === 'undefined'")
+        XCTAssertEqual(unavailable, "true")
+    }
+
     /// The page's own pixels, red as it is drawn, in the order the shared PNG writer reads.
     func testAPictureIsThePagesPixelsInBlueGreenRedOrder() async throws {
         let page = try await page("<html><body style='margin:0;background:#ff0000'></body></html>")
@@ -136,6 +145,21 @@ extension WPEEngine {
         try await page.deliver(.scroll(x: 100, y: 100, dx: 0, dy: 120))
         let scrolled = try await settled(page, "return scrollY > 0 ? scrollY : null")
         XCTAssertEqual(scrolled, "120")
+    }
+
+    func testViewerScrollMovesThePaneUnderThePointer() async throws {
+        let page = try await page("""
+            <!doctype html><body style="margin:0;height:2000px">
+            <div id="pane" style="overflow:auto;width:150px;height:150px"><div style="height:1000px"></div></div>
+            </body>
+            """)
+        defer { page.stop() }
+        try await page.deliver(.scroll(x: 50, y: 50, dx: 0, dy: 120))
+        let down = try await settled(page, "return pane.scrollTop === 120 ? scrollY : null")
+        XCTAssertEqual(down, "0")
+        try await page.deliver(.scroll(x: 50, y: 50, dx: 0, dy: -40))
+        let up = try await settled(page, "return pane.scrollTop === 80 ? scrollY : null")
+        XCTAssertEqual(up, "0")
     }
 
     /// Media plays from the package itself, which WebKit reads in byte ranges; never from a local web address.

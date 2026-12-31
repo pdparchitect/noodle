@@ -3,6 +3,8 @@
 
 @_exported import CNoodleWPE
 import Foundation
+import Glibc
+import NoodletWeb
 
 /// WPE WebKit as every Server host starts it, and the calls into its pages they all make.
 public enum WPEWebKit {
@@ -38,7 +40,49 @@ public enum WPEWebKit {
         setenv("GST_PLUGIN_FEATURE_RANK", "fakeaudiosink:MAX", 0)
         // Before WebKit starts, so its helper processes inherit them.
         if let webkit { for (name, value) in environment(webkit: webkit, data: data) { setenv(name, value, 1) } }
-        if let scheme { nw_start(scheme) } else { nw_start(nil) }
+        withOptionalCString(scheme) { scheme in
+            nw_start(scheme, UUID().uuidString) { address in
+                guard let address else { return false }
+                return WPEWebKit.permits(String(cString: address))
+            }
+        }
+    }
+
+    // Check the current interface list even for a public address. The server can gain or lose
+    // addresses while pages are open. A failed snapshot must not grant access to this machine.
+    static func permits(_ address: String, interfaces: () -> Set<Data>? = interfaceAddresses) -> Bool {
+        guard WebNetwork.isPublic(address: address), let target = numeric(address), let local = interfaces() else { return false }
+        return !local.contains(target)
+    }
+
+    // An IPv4 address and its IPv4-mapped IPv6 representation name the same endpoint.
+    static func numeric(_ address: String) -> Data? {
+        var v4 = in_addr(), v6 = in6_addr()
+        if inet_pton(AF_INET, address, &v4) == 1 { return withUnsafeBytes(of: v4) { Data($0) } }
+        guard inet_pton(AF_INET6, address, &v6) == 1 else { return nil }
+        return withUnsafeBytes(of: v6) { bytes in
+            let mapped = bytes.prefix(10).allSatisfy { $0 == 0 } && bytes[10] == 255 && bytes[11] == 255
+            return mapped ? Data(bytes.suffix(4)) : Data(bytes)
+        }
+    }
+
+    static func interfaceAddresses() -> Set<Data>? {
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0, let first = list else { return nil }
+        defer { freeifaddrs(first) }
+        var addresses = Set<Data>()
+        for item in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            guard let address = item.pointee.ifa_addr else { continue }
+            let family = Int32(address.pointee.sa_family)
+            guard family == AF_INET || family == AF_INET6 else { continue }
+            let size = family == AF_INET ? MemoryLayout<sockaddr_in>.size : MemoryLayout<sockaddr_in6>.size
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard getnameinfo(address, socklen_t(size), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0,
+                  let text = String(cString: host).split(separator: "%").first,
+                  let value = numeric(String(text)) else { return nil }
+            addresses.insert(value)
+        }
+        return addresses
     }
 
     /// What has a carried WebKit play media only through the GStreamer plugins it carries and fetch only through its TLS
@@ -56,11 +100,11 @@ public enum WPEWebKit {
     }
 
     /// Runs `body` as an async function's in `page`, in `world` or the page's own, answering with its value as JSON.
-    public static func evaluate(_ page: OpaquePointer, _ body: String, world: String? = nil) async throws -> String {
+    public static func evaluate(_ page: OpaquePointer, _ body: String, world: String? = nil, frame: String? = nil) async throws -> String {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
             let call = Unmanaged.passRetained(WPECall(continuation)).toOpaque()
             withOptionalCString(world) { world in
-                nw_page_evaluate(page, body, world, call) { call, json, error in
+                nw_page_evaluate_frame(page, frame, body, world, call) { call, json, error in
                     let box = Unmanaged<WPECall<CheckedContinuation<String, Error>>>.fromOpaque(call!).takeRetainedValue()
                     if let json { box.value.resume(returning: String(cString: json)) }
                     else { box.value.resume(throwing: WPEError(error.map { String(cString: $0) } ?? "The script failed.")) }

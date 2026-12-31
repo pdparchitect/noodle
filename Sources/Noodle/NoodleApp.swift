@@ -199,8 +199,9 @@ struct NoodleApp: App {
             }
 
             ConversationCommands(search: {
-                // In the Tasks window, its own search.
-                NotificationCenter.default.post(name: TasksWindowTracker.isKey ? .focusTaskSearch : .focusSearch, object: nil)
+                // In the Tasks and Library windows, their own search.
+                NotificationCenter.default.post(name: TasksWindowTracker.isKey ? .focusTaskSearch
+                    : LibraryWindowTracker.isKey ? .focusLibrarySearch : .focusSearch, object: nil)
             }, commandPalette: {
                 store.showsCommandPalette = true
                 store.conversationWindows.showMainWindow()
@@ -257,6 +258,8 @@ struct NoodleApp: App {
         .defaultSize(width: 460, height: 520)
         .windowResizability(.contentMinSize)
         .commandsRemoved()
+
+        LibraryWindowScene(store: store)
 
         TasksWindowScene(store: store) { store.openNotification(conversationID: $0, messageID: $1, highlights: true) }
 
@@ -517,6 +520,7 @@ struct RootView: View {
         })
         if let conversation = store.selectedConversation { items += commandPaletteItems(for: conversation) }
         items.append(.command("Tasks", symbol: "checklist", shortcut: .showTasks) { openWindow(id: TasksView.windowID) })
+        items.append(.command("Library", symbol: "square.grid.2x2", shortcut: .showLibrary) { openWindow(id: LibraryWindow.windowID) })
         items.append(.command("Usage", symbol: "chart.bar", shortcut: .showUsage) {
             store.usage.agentFilter = nil
             openWindow(id: UsageView.windowID)

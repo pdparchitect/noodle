@@ -48,6 +48,9 @@ public struct CustomSpace: Identifiable, Codable, Hashable, Sendable {
     public var spaces: [CustomSpace] { kept.filter { $0.id != CustomSpace.allID } }
     /// What this device had pinned in All before its pins were kept here, which it shows until they are.
     @ObservationIgnored public var firstPins: () -> [CustomSpace.Member] = { [] }
+    /// Hubs still missing their old pins when this device first saves All.
+    @ObservationIgnored public var unloadedPinHubs: () -> Set<String> = { [] }
+    @ObservationIgnored private var pendingPinHubs: Set<String> = []
     @ObservationIgnored private let file: URL
     @ObservationIgnored private let save: (Data, URL) throws -> Void
     /// Each edit made here: the spaces saved and those deleted, for iCloud to carry to the person's other devices.
@@ -56,6 +59,7 @@ public struct CustomSpace: Identifiable, Codable, Hashable, Sendable {
     private struct Stored: Codable {
         var version = 1
         var spaces: [CustomSpace]
+        var pendingPinHubs: Set<String>?
     }
 
     /// Windows supplies NoodleCore's AtomicFile writer so child processes cannot inherit the temporary file.
@@ -66,7 +70,23 @@ public struct CustomSpace: Identifiable, Codable, Hashable, Sendable {
     }
 
     public func reload() {
-        kept = Self.ordered((try? JSONDecoder().decode(Stored.self, from: Data(contentsOf: file)).spaces) ?? [])
+        let stored = try? JSONDecoder().decode(Stored.self, from: Data(contentsOf: file))
+        kept = Self.ordered(stored?.spaces ?? [])
+        pendingPinHubs = stored?.pendingPinHubs ?? []
+    }
+
+    /// Append once, saving the remaining Hubs with the pins so a later unpin survives a restart.
+    public func importFirstPins(from loaded: Set<String>) throws {
+        let ready = pendingPinHubs.intersection(loaded)
+        guard !ready.isEmpty, let index = kept.firstIndex(where: { $0.id == CustomSpace.allID }) else { return }
+        var updated = kept
+        var seen = Set(updated[index].pins)
+        for pin in firstPins() {
+            guard let hub = pin.hub, ready.contains(hub), seen.insert(pin).inserted else { continue }
+            updated[index].pins.append(pin)
+        }
+        try write(updated, pending: pendingPinHubs.subtracting(ready))
+        onChange?([CustomSpace.allID], [])
     }
 
     /// What the person's other devices changed, kept without being handed on again. The first pins of All to arrive are
@@ -172,9 +192,13 @@ public struct CustomSpace: Identifiable, Codable, Hashable, Sendable {
         onChange?([id], [])
     }
 
-    private func write(_ updated: [CustomSpace]) throws {
+    private func write(_ updated: [CustomSpace], pending: Set<String>? = nil) throws {
+        let firstAll = !kept.contains { $0.id == CustomSpace.allID } && updated.contains { $0.id == CustomSpace.allID }
+        let remaining = firstAll ? unloadedPinHubs() : (pending ?? pendingPinHubs)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try save(JSONEncoder().encode(Stored(spaces: updated)), file)
+        let stored = Stored(spaces: updated, pendingPinHubs: remaining.isEmpty ? nil : remaining)
+        try save(JSONEncoder().encode(stored), file)
+        pendingPinHubs = remaining
         kept = Self.ordered(updated)
     }
 

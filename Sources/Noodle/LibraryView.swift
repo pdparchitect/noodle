@@ -193,20 +193,25 @@ struct LibraryMenu: View {
     }
 }
 
-/// One row of the Library as cards, in the main window.
+/// One row of the Library as cards, in the main window or the Library's own.
 struct LibraryPage: View {
     @Environment(NoodleStore.self) private var store
     let section: LibrarySection
+    /// Leaves the page once the row is gone; the main window goes back to its conversation.
+    var leave: (() -> Void)?
     @State private var search = ""
 
     var body: some View {
         let items = LibrarySection.shelves(in: store).first { $0.section == section }?.items
         let found = items?.filter { search.isEmpty || SearchQuery.matches(search, [$0.title, $0.detail]) } ?? []
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 200, maximum: 340), spacing: 18)], spacing: 18) {
-                ForEach(found) { LibraryCard(item: $0) }
+        Group {
+            if leave != nil {
+                LibraryWindow.Cards(groups: [(.section(section), found)])
+            } else {
+                ScrollView {
+                    LibraryGrid(items: found) { LibraryCard(item: $0) }.padding(20)
+                }
             }
-            .padding(20)
         }
         .overlay { if found.isEmpty, !search.isEmpty { ContentUnavailableView.search(text: search) } }
         .searchable(text: $search, placement: .toolbar, prompt: "Search \(section.title)")
@@ -216,21 +221,45 @@ struct LibraryPage: View {
             DefaultToolbarItem(kind: .search, placement: .automatic)
         }
         // Its last one went, or another space holds none.
-        .onChange(of: items == nil, initial: true) { _, gone in if gone { store.closeLibrary() } }
+        .onChange(of: items == nil, initial: true) { _, gone in if gone { if let leave { leave() } else { store.closeLibrary() } } }
         .onChange(of: section) { search = "" }
     }
 }
 
-private struct LibraryCard: View {
+enum LibraryGridLayout {
+    static let minimum: CGFloat = 200
+    static let spacing: CGFloat = 18
+
+    static func columns(in width: CGFloat) -> Int {
+        max(1, Int((width + spacing) / (minimum + spacing)))
+    }
+}
+
+struct LibraryGrid<Card: View>: View {
+    let items: [LibraryListing]
+    let card: (LibraryListing) -> Card
+
+    var body: some View {
+        let column = GridItem(.adaptive(minimum: LibraryGridLayout.minimum, maximum: 340), spacing: LibraryGridLayout.spacing)
+        LazyVGrid(columns: [column], spacing: LibraryGridLayout.spacing) {
+            ForEach(items, id: \.pin) { item in card(item) }
+        }
+    }
+}
+
+struct LibraryCard: View {
     @Environment(NoodleStore.self) private var store
     let item: LibraryListing
+    /// Only the separate Library window drives focus. The profile buttons keep their own keyboard actions.
+    var keyboard: (focus: FocusState<LibraryWindow.Place?>.Binding, place: LibraryWindow.Place)?
+    private var focused: Bool { keyboard.map { $0.focus.wrappedValue == $0.place } ?? false }
     @State private var picture: NSImage?
     @State private var hovered = false
     /// Its preview video, played in place of its picture while the pointer rests on it.
     @State private var clip: URL?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    var body: some View {
+    private var button: some View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 0) {
                 Color.primary.opacity(0.05)
@@ -258,14 +287,43 @@ private struct LibraryCard: View {
             }
             .background(Color(nsColor: .controlBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(hovered ? 0.25 : 0.1)) }
+            .overlay {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(focused ? Color.accentColor : Color.primary.opacity(hovered ? 0.25 : 0.1), lineWidth: focused ? 2.5 : 1)
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([item.title, item.detail].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel(Self.label(for: item))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(.default, open)
+    }
+
+    static func label(for item: LibraryListing) -> String {
+        let kind = switch item.kind {
+        case .noodlet: "noodlet"
+        case .computer: "computer"
+        case .browser: "browser"
+        }
+        return [item.title, kind, item.detail].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    var body: some View {
+        Group {
+            if let keyboard {
+                button
+                    .focusable()
+                    .focusEffectDisabled()
+                    .focused(keyboard.focus, equals: keyboard.place)
+                    .onKeyPress(keys: [.return, .space]) { _ in
+                        open()
+                        return .handled
+                    }
+            } else {
+                button
+            }
+        }
         .overlay(alignment: .bottomTrailing) { bots.frame(height: 24).padding(.horizontal, 12).padding(.vertical, 9) }
         .onHover { hovered = $0 }
         .task(id: hovered) {

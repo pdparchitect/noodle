@@ -42,13 +42,18 @@ import Observation
 
     /// A noodlet's preview picture, fetched once for as long as it stays the same; nil without one.
     public func picture(of id: UUID) async -> Data? {
+        guard let file = await pictureFile(of: id) else { return nil }
+        return try? Data(contentsOf: file)
+    }
+
+    /// WinUI reads the cached preview directly from its file.
+    public func pictureFile(of id: UUID) async -> URL? {
         guard let noodlet = noodlets.first(where: { $0.id == id }), let revision = noodlet.pictureRevision else { return nil }
         let pairing = pairing
-        let file = try? await NoodletPreview.file(id, revision: revision, kind: "png", in: folder) { _ in
+        return try? await NoodletPreview.file(id, revision: revision, kind: "png", in: folder) { _ in
             guard case .picture(let data?) = try await pairing.request(.picture(.noodlet(id))) else { return nil }
             return (data, true)
         }
-        return file.flatMap { try? Data(contentsOf: $0) }
     }
 
     /// A copy of a noodlet's preview video, fetched once for as long as it stays the same; nil without one.
@@ -77,11 +82,7 @@ import Observation
                                       bots: Set([noodlet.botID.flatMap(bots)].compactMap { $0 }), openedAt: noodlet.openedAt)
             }
         }
-        if status?.offersComputers != false {
-            items += computers.map {
-                LibraryListing(id: $0.id, kind: .computer, title: $0.name, detail: hub.name, hub: key, bots: Set($0.botIDs.compactMap(bots)))
-            }
-        }
+        items += Self.computers(computers, on: pairing, bots: bots)
         // Opened with no card only by a Hub that knows how.
         if status?.offersBrowsers != false, status?.hasLibrary == true {
             items += browsers.map {
@@ -89,6 +90,15 @@ import Observation
             }
         }
         return items
+    }
+
+    /// For devices that can open a Hub's computers without keeping the rest of the Library.
+    public static func computers(_ computers: [LinkComputer], on pairing: HubPairing, bots: (UUID) -> UUID?) -> [LibraryListing] {
+        guard let hub = pairing.hub, pairing.status?.offersComputers != false else { return [] }
+        let key = hub.key.spaceKey
+        return computers.map {
+            LibraryListing(id: $0.id, kind: .computer, title: $0.name, detail: hub.name, hub: key, bots: Set($0.botIDs.compactMap(bots)))
+        }
     }
 
     /// What the Library says of a noodlet, from its manifest.

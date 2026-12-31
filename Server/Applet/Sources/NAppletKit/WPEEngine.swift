@@ -58,11 +58,11 @@ import NoodletWeb
         try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
         // As on the Mac: the bridge's script last, so the page's own scripts find it ready.
         let scripts = setup.scripts + [NoodletBridge.presentation(of: setup.package.manifest), bridge.script(root: root)].compactMap { $0 }
-        // A page that may not reach this machine's network is kept off it by rules, as on the Mac.
-        let rules = setup.package.manifest.permissions?.contains("local-network") == true ? nil : NoodletManifest.localNetworkRules
+        let localNetwork = setup.package.manifest.permissions?.contains("local-network") == true
+        let rules = localNetwork ? nil : NoodletManifest.localNetworkRules
         var callbacks = NWCallbacks(message: Self.message, scheme: Self.scheme, navigate: Self.navigate, respond: Self.respond,
                                     committed: Self.committed, loaded: Self.loaded, ended: Self.ended, started: nil, changed: nil,
-                                    dialog: nil, popup: nil, choose: nil, closed: nil)
+                                    dialog: nil, popup: nil, choose: nil, closed: nil, frame: nil)
         var error: UnsafeMutablePointer<CChar>?
         let made = withCStrings(scripts) { scriptPointers in
             withCStrings([NoodletPackageSite.sharedArrayBuffer]) { framePointers in
@@ -75,7 +75,8 @@ import NoodletWeb
                                     width: Int32(setup.size.width), height: Int32(setup.size.height),
                                     scripts: scriptPointers.baseAddress, script_count: scriptPointers.count,
                                     frame_scripts: framePointers.baseAddress, frame_script_count: framePointers.count,
-                                    content_rules: rulesPointer, filter_store: filterPath, muted: !setup.foreground, popups: false)
+                                    content_rules: rulesPointer, filter_store: filterPath, muted: !setup.foreground, popups: false,
+                                    local_network: localNetwork)
                                 return nw_page_new(&options, &callbacks, relay.toOpaque(), &error)
                             }
                         }

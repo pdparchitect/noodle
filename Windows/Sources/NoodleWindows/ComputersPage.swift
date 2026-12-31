@@ -11,6 +11,7 @@ import WinUI
     let root: ScrollViewer
     var back: (() -> Void)?
     private let hubs: HubSource
+    private let desktop: DesktopSource?
     private let rows: StackPanel
     private var loading = Set<ObjectIdentifier>()
     private var failures: [ObjectIdentifier: String] = [:]
@@ -22,10 +23,12 @@ import WinUI
         let computers: [LinkComputer]
         let status: String?
         let actions: [String?]
+        let pins: [LibraryListing: Bool]
     }
 
-    init(hubs: HubSource) {
+    init(hubs: HubSource, desktop: DesktopSource? = nil) {
         self.hubs = hubs
+        self.desktop = desktop
         root = Xaml.page("""
         <Grid ColumnSpacing="12">
           <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -42,8 +45,12 @@ import WinUI
         Xaml.onClick(root, "Refresh") { [weak self] _, _ in MainActor.assumeIsolated { self?.reload() } }
     }
 
-    func reload() {
-        for chats in hubs.hubs.chats where loading.insert(chats.id).inserted {
+    func reload() { refresh(reload: true) }
+
+    func refresh(reload: Bool = false) {
+        let available = hubs.computerHubs
+        for chats in available where reload || !displayed.contains(where: { $0.id == chats.id }) {
+            guard loading.insert(chats.id).inserted else { continue }
             failures[chats.id] = nil
             Task { [weak self] in
                 do { try await chats.loadComputers() } catch { self?.failures[chats.id] = error.localizedDescription }
@@ -51,20 +58,23 @@ import WinUI
                 self?.refresh()
             }
         }
-        refresh()
-    }
-
-    func refresh() {
-        let sections = hubs.hubs.chats.map { chats in
+        let space = desktop?.shownSpace
+        let sections = available.map { chats in
+            var pins: [LibraryListing: Bool] = [:]
+            if let space, let pinned = space.pins {
+                for item in space.library where item.kind == .computer && item.hub == chats.spaceKey {
+                    pins[item] = pinned.contains(item.sidebarID)
+                }
+            }
             let status = loading.contains(chats.id) ? "Loading…" : failures[chats.id] ?? chats.error
             return Section(id: chats.id, name: chats.hubName, computers: chats.computers, status: status,
-                           actions: chats.computers.map { ComputerWindow.action(for: $0, status: chats.pairing.status) })
+                           actions: chats.computers.map { ComputerWindow.action(for: $0, status: chats.pairing.status) }, pins: pins)
         }
         guard sections != displayed || rows.children.size == 0 else { return }
         displayed = sections
         rows.children.clear()
-        if sections.isEmpty { rows.children.append(MessageText.plain("No Hubs joined.")) }
-        for (chats, section) in zip(hubs.hubs.chats, sections) {
+        if sections.isEmpty { rows.children.append(MessageText.plain(hubs.hasHubs ? "No computers available." : "No Hubs joined.")) }
+        for (chats, section) in zip(available, sections) {
             let heading = TextBlock()
             heading.text = section.name
             heading.fontSize = 20
@@ -76,18 +86,33 @@ import WinUI
                 <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Padding="16,12" ColumnSpacing="14" CornerRadius="8"
                       Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
-                  <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                   <FontIcon Glyph="&#xE7F4;" FontSize="22"/>
                   <StackPanel Grid.Column="1" Spacing="3">
                     <TextBlock x:Name="Name" TextTrimming="CharacterEllipsis" Style="{StaticResource BodyStrongTextBlockStyle}"/>
                     <TextBlock x:Name="Detail" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                   </StackPanel>
-                  <Button x:Name="Open" Grid.Column="2" VerticalAlignment="Center" Visibility="Collapsed"/>
+                  <Button x:Name="Pin" Grid.Column="2" VerticalAlignment="Center" Visibility="Collapsed"/>
+                  <Button x:Name="Open" Grid.Column="3" VerticalAlignment="Center" Visibility="Collapsed"/>
                 </Grid>
                 """) as! Grid
                 (Xaml.find(card, "Name") as TextBlock).text = computer.name
                 (Xaml.find(card, "Detail") as TextBlock).text = [computer.kind, computer.state, computer.description]
                     .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                if let (item, pinned) = section.pins.first(where: { $0.key.id == computer.id }), let desktop {
+                    let pin: Button = Xaml.find(card, "Pin")
+                    let label = pinned ? "Unpin" : "Pin"
+                    pin.content = label
+                    pin.visibility = .visible
+                    try? AutomationProperties.setName(pin, label + " " + computer.name)
+                    pin.click.addHandler { [weak self] _, _ in
+                        Task { @MainActor in
+                            guard let self else { return }
+                            do { try await desktop.setPinned(!pinned, item.sidebarID) }
+                            catch { await Dialog.tell("Couldn’t change pin", error.localizedDescription, over: self.root) }
+                        }
+                    }
+                }
                 if let action {
                     let button: Button = Xaml.find(card, "Open")
                     button.content = action

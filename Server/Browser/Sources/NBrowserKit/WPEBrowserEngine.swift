@@ -48,6 +48,7 @@ import SurfaceEncoding
         self.localNetwork = localNetwork
         self.largest = largestDownload
         WPEWebKit.start(scheme: nil, webkit: webkit, data: data)
+        nw_frame_extension(Bundle.module.bundleURL.path)
     }
 
     public func makeTab(browserID: UUID, info: BrowserTabInfo) throws -> any BrowserEngineTab {
@@ -94,8 +95,9 @@ import SurfaceEncoding
         let relay = Unmanaged.passRetained(SessionRelay(browserID: browserID, engine: self))
         var callbacks = NWSessionCallbacks(download: Self.download, download_finished: Self.downloadFinished)
         guard let pointer = nw_session_new(data.path, cache.path, folder.appendingPathComponent("Incoming").path, largest,
-                                          &callbacks, relay.toOpaque()) else {
+                                          localNetwork, &callbacks, relay.toOpaque()) else {
             relay.release()
+            if !localNetwork, let reason = nw_proxy_error() { throw BrowserError(String(cString: reason)) }
             throw BrowserError("WebKit could not keep this browser's data.")
         }
         sessions[browserID] = (pointer, relay)
@@ -167,9 +169,17 @@ import SurfaceEncoding
     var info: BrowserTabInfo
     var page = BrowserPageState()
     private(set) var isStopped = false
-    /// WPE answers scripts in the main frame only, which stands for itself until its next document.
     private var document = NSObject()
-    var pageFrames: [String: BrowserFrame] { ["main": BrowserFrame(isMain: true, url: info.url, handle: document)] }
+    private final class Frame {
+        let name: String
+        init(_ name: String) { self.name = name }
+    }
+    private var children: [String: BrowserFrame] = [:]
+    var pageFrames: [String: BrowserFrame] {
+        var frames = children
+        frames["main"] = BrowserFrame(isMain: true, url: info.url, handle: document)
+        return frames
+    }
 
     private weak var engine: WPEBrowserEngine?
     private var pointer: OpaquePointer?
@@ -204,7 +214,7 @@ import SurfaceEncoding
         try FileManager.default.createDirectory(at: filters, withIntermediateDirectories: true)
         var callbacks = NWCallbacks(message: nil, scheme: nil, navigate: Self.navigate, respond: Self.respond, committed: Self.committed,
                                     loaded: Self.loaded, ended: Self.ended, started: Self.started, changed: Self.changed,
-                                    dialog: Self.dialog, popup: Self.popup, choose: Self.choose, closed: Self.closed)
+                                    dialog: Self.dialog, popup: Self.popup, choose: Self.choose, closed: Self.closed, frame: Self.frame)
         let muted = (try? engine.dispatcher?.library.profile(browserID).muted) ?? true
         var error: UnsafeMutablePointer<CChar>?
         let made = withCStrings([BrowserWebMCP.source]) { frameScripts in
@@ -214,7 +224,7 @@ import SurfaceEncoding
                                             width: Int32(WPEBrowserEngine.width), height: Int32(WPEBrowserEngine.height),
                                             scripts: nil, script_count: 0,
                                             frame_scripts: frameScripts.baseAddress, frame_script_count: frameScripts.count,
-                                            content_rules: rulesPointer, filter_store: filterPath, muted: muted, popups: true)
+                                            content_rules: rulesPointer, filter_store: filterPath, muted: muted, popups: true, local_network: false)
                     return nw_page_new(&setup, &callbacks, relay.toOpaque(), &error)
                 }
             }
@@ -266,9 +276,14 @@ import SurfaceEncoding
 
     func run(_ source: String, arguments: [String: Any], in frame: BrowserFrame?, world: BrowserScriptWorld, limit: Duration) async throws -> Any? {
         guard let pointer, !isStopped else { throw BrowserError("Tab is closed.") }
+        let name = (frame?.handle as? Frame)?.name
+        let current = name.flatMap { children[$0]?.handle }
+        if let frame, frame.handle !== (frame.isMain ? document : current) {
+            throw BrowserError("Frame is no longer available. Inspect the page again.")
+        }
         let body = try Self.body(source, arguments: arguments)
         let json = try await Self.within(limit) {
-            do { return try await WPEWebKit.evaluate(pointer, body, world: world == .control ? Self.controlWorld : nil) }
+            do { return try await WPEWebKit.evaluate(pointer, body, world: world == .control ? Self.controlWorld : nil, frame: name) }
             catch { throw Self.scriptError(error) }
         }
         let value = try JSONSerialization.jsonObject(with: Data(json.utf8), options: [.fragmentsAllowed])
@@ -491,9 +506,18 @@ import SurfaceEncoding
         return download ? 2 : 1
     }
 
+    private static let frame: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void = {
+        context, name, uri in
+        let key = String(cString: name!), address = uri.map { String(cString: $0) }
+        on(context) { tab in
+            tab.children[key] = address.map { BrowserFrame(isMain: false, url: $0, handle: Frame(key)) }
+        }
+    }
+
     private static let started: @convention(c) (UnsafeMutableRawPointer?) -> Void = { context in
         on(context) { tab in
             tab.document = NSObject()
+            tab.children.removeAll()
             if tab.dialog != nil { tab.answerDialog(accept: false, text: nil) }
             tab.pageStarted()
         }
@@ -532,6 +556,7 @@ import SurfaceEncoding
 
     private static let ended: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?) -> Void = { context, _ in
         on(context) { tab in
+            tab.children.removeAll()
             tab.resetPointer()
             tab.info.error = "Page process stopped. Reload this tab to continue."
             tab.info.loading = false
@@ -555,14 +580,36 @@ import SurfaceEncoding
         }
     }
 
-    private static let popup: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?) -> Void = { context, uri in
-        guard let url = uri.map({ String(cString: $0) }).flatMap(URL.init(string:)), WPETab.permitsNavigation(url) else { return }
-        on(context) { tab in
-            guard let dispatcher = tab.dispatcher, let engine = tab.engine else { return }
-            // WPE opens no window of its own, so the page opened has no opener to write back to.
-            let opened = dispatcher.popup(from: tab, seen: false) { info in try engine.makeTab(browserID: tab.browserID, info: info) }
-            opened?.navigate(url)
+    private init(opener: WPETab, info: BrowserTabInfo, pointer: OpaquePointer, relay: Unmanaged<Relay>) {
+        id = info.id
+        browserID = opener.browserID
+        self.info = info
+        engine = opener.engine
+        self.pointer = pointer
+        self.relay = relay
+        relay.takeUnretainedValue().tab = self
+    }
+
+    // WebKit needs the view synchronously. Hand the dispatcher its relay before any of the child's events,
+    // without waiting on the main actor (which can itself be waiting on WebKit).
+    private static let popup: @convention(c) (UnsafeMutableRawPointer?, OpaquePointer?) -> UnsafeMutableRawPointer? = { context, pointer in
+        let opener = Unmanaged<Relay>.fromOpaque(context!).takeUnretainedValue()
+        let child = Unmanaged.passRetained(Relay(keepsLocal: opener.keepsLocal))
+        let handle = UInt(bitPattern: pointer)
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                let page = OpaquePointer(bitPattern: handle)!
+                var adopted = false
+                if let tab = opener.tab, !tab.isStopped {
+                    _ = tab.dispatcher?.popup(from: tab, seen: false) { info in
+                        adopted = true
+                        return WPETab(opener: tab, info: info, pointer: page, relay: child)
+                    }
+                }
+                if !adopted { nw_page_stop(page); child.release() }
+            }
         }
+        return child.toOpaque()
     }
 
     private static let choose: @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, Bool) -> Void = { context, request, multiple in

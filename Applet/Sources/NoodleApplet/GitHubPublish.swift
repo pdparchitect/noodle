@@ -189,7 +189,7 @@ private struct IgnoredFiles {
     /// The page the repo shows; nil when it is all the person's own.
     let readme: NoodletReadme?
   }
-  enum State { case checking, ready(Review), publishing(Double), published(GitHubNoodlet), failed(String), refused }
+  enum State { case checking, ready(Review), publishing(Double), published(GitHubNoodlet), failed(String), refused(String) }
   private struct Head { let branch: String, commit: String, tree: String, files: [String: String], hidden: [String: String] }
   /// Where the install page looks for the video. Hidden, so no one installs it.
   private static let clipName = ".github/preview.mp4"
@@ -249,9 +249,16 @@ private struct IgnoredFiles {
   }
 
   /// As its manifest is now: its bot may have marked it since the library looked.
-  private static func isPrivate(_ package: NoodletPackage) -> Bool {
-    ((try? NoodletPackage(url: package.url)) ?? package).manifest.isPrivate == true
+  private static func refusal(_ package: NoodletPackage) -> String? {
+    do {
+      let current = try NoodletPackage(url: package.url)
+      return current.manifest.isPrivate == true ? "It’s marked as private." : nil
+    } catch {
+      let name = AppletFormat.manifestName(in: package.url)
+      return "Applet couldn’t check whether this noodlet is private in \(name). \(error.localizedDescription)"
+    }
   }
+
   /// Whether an earlier version of it is on GitHub.
   func wasPublished(_ entry: LibraryEntry) -> Bool { isPublished(entry.package) }
 
@@ -288,9 +295,9 @@ private struct IgnoredFiles {
 
   func ask(_ entry: LibraryEntry) {
     close()
-    if Self.isPrivate(entry.package) {
+    if let reason = Self.refusal(entry.package) {
       self.entry = entry
-      state = .refused
+      state = .refused(reason)
       return
     }
     if let reading = github.reading {
@@ -322,7 +329,7 @@ private struct IgnoredFiles {
     guard let entry else { return }
     work?.cancel()
     problem = nil
-    guard !Self.isPrivate(entry.package) else { state = .refused; return }
+    if let reason = Self.refusal(entry.package) { state = .refused(reason); return }
     state = .checking
     work = Task {
       do {
@@ -361,7 +368,7 @@ private struct IgnoredFiles {
         library.scan()
         await findChanges()
         guard !Task.isCancelled else { return }
-        guard !Self.isPrivate(entry.package) else { problem = nil; state = .refused; return }
+        if let reason = Self.refusal(entry.package) { problem = nil; state = .refused(reason); return }
         // A repo may have been made before it failed; the next try goes on with that one.
         if let made = try? await self.review(entry), !Task.isCancelled { state = .ready(made) } else if !Task.isCancelled { state = .ready(review) }
       }
@@ -593,7 +600,7 @@ private struct IgnoredFiles {
   }
 
   private static func refusePrivate(_ package: NoodletPackage) throws {
-    if isPrivate(package) { throw AppletError("It’s marked as private.") }
+    if let reason = refusal(package) { throw AppletError(reason) }
   }
 
   private func create(_ name: String, for manifest: NoodletManifest) async throws -> GitHubNoodlet {
@@ -683,9 +690,9 @@ struct NoodletPublishSheet: View {
   @State private var copied = false
 
   var body: some View {
-    if case .refused = publisher.state {
+    if case .refused(let reason) = publisher.state {
       VStack(alignment: .leading, spacing: 16) {
-        heading("“\(entry.title)” Can’t Be Published", "It’s marked as private."
+        heading("“\(entry.title)” Can’t Be Published", reason
                 + (publisher.wasPublished(entry) ? " What you published before is still on GitHub." : ""))
         HStack {
           Spacer()

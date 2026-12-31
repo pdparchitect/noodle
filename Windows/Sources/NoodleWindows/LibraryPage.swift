@@ -1,0 +1,361 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+import Foundation
+import HubClient
+import HubLink
+import NoodleCore
+import NoodletFormat
+import WinUI
+
+extension HubChats {
+    func offers(_ item: LinkItem) -> Bool {
+        let status = pairing.status
+        switch item {
+        case .computer: return offersComputers
+        case .browser: return status?.hasLibrary == true && status?.offersBrowsers == true
+        case .noodlet: return status?.hasLibrary == true && status?.offersNoodlets == true && status?.streamsNoodlets == true
+        }
+    }
+}
+
+/// Keep the last snapshot for offline browsing. Reload after reconnecting or a change event.
+/// Serialize requests so a slow old response cannot replace a newer list.
+@MainActor final class JoinedLibrary {
+    let chats: HubChats
+    let cache: HubLibrary
+    private var revision: Int?
+    private var loading = false
+    private var requested = false
+
+    init(_ chats: HubChats) {
+        self.chats = chats
+        cache = HubLibrary(pairing: chats.pairing)
+    }
+
+    func followChanges() {
+        let next = chats.noodletRevision
+        guard chats.isConnected, chats.pairing.status?.hasLibrary == true, chats.pairing.status?.offersNoodlets == true
+        else { revision = nil; requested = false; return }
+        guard revision != next else { return }
+        revision = next
+        requested = true
+        guard !loading else { return }
+        loading = true
+        Task {
+            defer { loading = false }
+            while requested {
+                requested = false
+                do { try await cache.refresh() } catch { revision = nil }
+            }
+        }
+    }
+
+    func listings(computers: [LinkComputer]) -> [LibraryListing] {
+        cache.listings(computers: computers, browsers: chats.browsers) { $0 }.filter { chats.offers($0.linkItem) }
+    }
+}
+
+extension LibraryListing {
+    var linkItem: LinkItem {
+        switch kind {
+        case .noodlet: .noodlet(id)
+        case .computer: .computer(id)
+        case .browser: .browser(id)
+        }
+    }
+
+    var kindName: String {
+        switch kind {
+        case .noodlet: "Noodlet"
+        case .computer: "Computer"
+        case .browser: "Browser"
+        }
+    }
+
+    var glyph: String {
+        switch kind {
+        case .computer: LibrarySection.computers.glyph
+        case .browser: LibrarySection.browsers.glyph
+        case .noodlet: LibrarySection.category(category ?? LibrarySection.other).glyph
+        }
+    }
+}
+
+extension LibrarySection {
+    var sidebarID: String { "shelf/" + title }
+
+    var glyph: String {
+        switch self {
+        case .recent: "\u{E823}"
+        case .computers: "\u{E7F4}"
+        case .browsers: "\u{E774}"
+        case .privates: "\u{E72E}"
+        case .category("games"): "\u{E7FC}"
+        case .category("developer"): "\u{E756}"
+        case .category("productivity"): "\u{E9D5}"
+        case .category("utilities"): "\u{E90F}"
+        case .category("data"): "\u{E9D2}"
+        case .category("creativity"): "\u{E790}"
+        case .category("media"): "\u{E768}"
+        case .category("writing"): "\u{E70F}"
+        case .category("learning"): "\u{E82D}"
+        case .category("lifestyle"): "\u{EB51}"
+        default: "\u{E74C}"
+        }
+    }
+
+    static func windowsShelves(_ items: [LibraryListing]) -> [(section: LibrarySection, items: [LibraryListing])] {
+        shelves(items, categories: NoodletManifest.knownCategories)
+    }
+
+    static func sidebar(_ items: [LibraryListing]) -> ChatSection? {
+        let rows = windowsShelves(items).map { section, items in
+            ChatRow(id: section.sidebarID, title: section.title, lastActivity: .distantPast, picture: .person(section.title),
+                    isUnread: false, isWorking: false, isPinned: false, isArchived: false, isOwned: true,
+                    tip: section.counted(items.count), detail: names(of: items), shelf: .init(section: section, count: items.count))
+        }
+        return rows.isEmpty ? nil : ChatSection(title: "Library", rows: rows)
+    }
+}
+
+/// One shelf in the main pane. A new space can keep the page open only if it still has this shelf.
+@MainActor final class LibraryPage {
+    let root: ScrollViewer
+    let section: LibrarySection
+    private let search: TextBox
+    private let rows: StackPanel
+    private let desktop: DesktopSource
+    private let hubs: HubSource
+    private var columns = 1
+    private var buttons: [(id: String, open: Button, pin: Button)] = []
+    private var items: [LibraryListing] = []
+    private var pins: [String]?
+    private var names: [String: String] = [:]
+    private var metadata: [CustomSpace.Member: String] = [:]
+    private var found: [LibraryListing] = []
+    private var appending = false
+    private var previews: [Task<Void, Never>] = []
+    var back: (() -> Void)?
+    var open: ((String) -> Void)?
+
+    init(section: LibrarySection, desktop: DesktopSource, hubs: HubSource) {
+        self.section = section
+        self.desktop = desktop
+        self.hubs = hubs
+        root = Xaml.page("""
+        <StackPanel Orientation="Horizontal" Spacing="12">
+          <Button x:Name="Back" AutomationProperties.Name="Back to conversations" ToolTipService.ToolTip="Back to conversations">
+            <FontIcon Glyph="&#xE72B;" FontSize="16"/>
+          </Button>
+          <TextBlock x:Name="Title" Style="{StaticResource TitleTextBlockStyle}"/>
+        </StackPanel>
+        <TextBox x:Name="Search"/>
+        <StackPanel x:Name="Rows" Spacing="12"/>
+        """, spacing: 16, maxWidth: 1440)
+        rows = Xaml.find(root, "Rows")
+        search = Xaml.find(root, "Search")
+        search.placeholderText = "Search " + section.title
+        try? AutomationProperties.setName(search, search.placeholderText)
+        (Xaml.find(root, "Title") as TextBlock).text = section.title
+        Xaml.onClick(root, "Back") { [weak self] _, _ in MainActor.assumeIsolated { self?.back?() } }
+        search.textChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.draw() } }
+        root.viewChanged.addHandler { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, self.root.scrollableHeight > 0,
+                      self.root.scrollableHeight - self.root.verticalOffset <= self.root.viewportHeight else { return }
+                self.appendRows()
+            }
+        }
+        rows.sizeChanged.addHandler { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let count = max(1, Int((self.rows.actualWidth + 12) / 232))
+                if count != self.columns { self.columns = count; self.draw() }
+            }
+        }
+    }
+
+    func focusSearch() { _ = try? search.focus(.keyboard) }
+    func hide() {
+        previews.forEach { $0.cancel() }
+        previews.removeAll()
+    }
+
+    func refresh(in space: DesktopSpace) {
+        guard let shelf = LibrarySection.windowsShelves(space.library).first(where: { $0.section == section })
+        else { back?(); return }
+        let names = Dictionary(space.hubs.map { ($0.key, $0.name) }, uniquingKeysWith: { first, _ in first })
+        var metadata: [CustomSpace.Member: String] = [:]
+        for chats in hubs.hubs.chats {
+            guard let key = chats.spaceKey else { continue }
+            switch section {
+            case .computers:
+                for pc in chats.computers { metadata[CustomSpace.Member(hub: key, id: pc.id)] = pc.state }
+            case .browsers:
+                for browser in chats.browsers where browser.paused { metadata[CustomSpace.Member(hub: key, id: browser.id)] = "Paused for bots" }
+            default:
+                for item in hubs.library(on: chats).cache.noodlets {
+                    metadata[CustomSpace.Member(hub: key, id: item.id)] = item.pictureRevision
+                }
+            }
+        }
+        guard items != shelf.items || pins != space.pins || names != self.names || metadata != self.metadata else { return }
+        self.metadata = metadata
+        items = shelf.items
+        pins = space.pins
+        self.names = names
+        draw()
+    }
+
+    /// Arrows stay in the row or column. Stepping into a shorter last row lands on its last card.
+    static func step(_ key: Int, from index: Int, count: Int, columns: Int) -> Int? {
+        guard columns > 0, (0..<count).contains(index) else { return nil }
+        switch key {
+        case 0x25 where index % columns > 0: return index - 1
+        case 0x27 where index % columns < columns - 1 && index + 1 < count: return index + 1
+        case 0x26 where index >= columns: return index - columns
+        case 0x28 where index / columns < (count - 1) / columns: return min(index + columns, count - 1)
+        default: return nil
+        }
+    }
+
+    private func reveal(_ button: Button) {
+        guard let transform = try? button.transformToVisual(root),
+              let point = try? transform.transformPoint(.init(x: 0, y: 0)) else { return }
+        let top = Double(point.y), bottom = top + button.actualHeight
+        let delta = top < 12 ? top - 12 : max(0, bottom + 12 - root.viewportHeight)
+        if delta != 0 { _ = try? root.changeView(nil, max(0, root.verticalOffset + delta), nil, true) }
+    }
+
+    private func draw() {
+        hide()
+        let focused = buttons.firstIndex { $0.open.focusState != .unfocused || $0.pin.focusState != .unfocused }
+        let previous = focused.map { buttons[$0] }
+        let onPin = previous.map { $0.pin.focusState != .unfocused } == true
+        buttons.removeAll()
+        rows.children.clear()
+        let query = search.text
+        found = query.isEmpty ? items : items.filter { SearchQuery.matches(query, [$0.title, $0.detail, names[$0.hub ?? ""]]) }
+        if found.isEmpty { rows.children.append(MessageText.plain("No matches.")); return }
+        if let previous, let focused {
+            let index = found.firstIndex { $0.sidebarID == previous.id } ?? min(focused, found.count - 1)
+            appendRows(through: index)
+            let next = buttons[index]
+            _ = try? (onPin && pins != nil ? next.pin : next.open).focus(.keyboard)
+        } else {
+            appendRows()
+        }
+    }
+
+    /// Create complete rows a viewport ahead. A search always uses the whole shelf, including cards not yet drawn.
+    static func batchEnd(start: Int, count: Int, columns: Int, height: Double, through index: Int) -> Int {
+        let rows = max(8, Int(height / 160) + 3)
+        return min(count, max(start + columns * rows, (index / columns + 1) * columns))
+    }
+
+    private func appendRows(through index: Int = 0) {
+        let first = buttons.count
+        guard !appending, first < found.count else { return }
+        appending = true
+        defer { appending = false }
+        let end = Self.batchEnd(start: first, count: found.count, columns: columns, height: root.viewportHeight, through: index)
+        var pictures: [(HubLibrary, UUID, Grid)] = []
+        let widths = String(repeating: #"<ColumnDefinition Width="*"/>"#, count: columns)
+        for start in stride(from: first, to: end, by: columns) {
+            let line = Xaml.load("""
+            <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" ColumnSpacing="12">
+              <Grid.ColumnDefinitions>\(widths)</Grid.ColumnDefinitions>
+            </Grid>
+            """) as! Grid
+            rows.children.append(line)
+            for (index, item) in found[start...].prefix(columns).enumerated() {
+                let card = tile(item)
+                try? Grid.setColumn(card, Int32(index))
+                line.children.append(card)
+                if item.kind == .noodlet, metadata[item.pin] != nil, let chats = hubs.hubs.chats.first(where: { $0.spaceKey == item.hub }) {
+                    pictures.append((hubs.library(on: chats).cache, item.id, Xaml.find(card, "Preview")))
+                }
+            }
+        }
+        guard !pictures.isEmpty else { return }
+        previews.append(Task {
+            for (cache, id, preview) in pictures {
+                guard !Task.isCancelled else { return }
+                guard let file = await cache.pictureFile(of: id), !Task.isCancelled, let image: Grid = Xaml.words("""
+                <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+                  <Image Stretch="UniformToFill"><Image.Source>
+                    <BitmapImage UriSource="\(MessageText.escaped(file.absoluteString))" DecodePixelWidth="480"/>
+                  </Image.Source></Image>
+                </Grid>
+                """) else { continue }
+                preview.children.append(image)
+            }
+        })
+    }
+
+    private func tile(_ item: LibraryListing) -> Grid {
+        let pinned = pins?.contains(item.sidebarID) == true
+        let pinAction = pinned ? "Unpin" : "Pin"
+        let tile = Xaml.load("""
+        <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+          <Button x:Name="Open" Padding="0" CornerRadius="8" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+            <StackPanel>
+              <Grid x:Name="Preview" Height="112" CornerRadius="8,8,0,0" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                <FontIcon Glyph="\(item.glyph)" FontSize="40" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+              </Grid>
+              <StackPanel Margin="12,10,48,12" Spacing="3">
+                <TextBlock x:Name="Name" TextWrapping="NoWrap" MaxLines="1" TextTrimming="CharacterEllipsis" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                <TextBlock x:Name="Detail" TextWrapping="NoWrap" MaxLines="1" TextTrimming="CharacterEllipsis" Style="{StaticResource CaptionTextBlockStyle}"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+              </StackPanel>
+            </StackPanel>
+          </Button>
+          <Button x:Name="Pin" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,10,14" Width="32" Height="32" ToolTipService.ToolTip="\(pinAction)"
+                  Visibility="Collapsed" Padding="0"><FontIcon x:Name="Icon" FontSize="15"/></Button>
+        </Grid>
+        """) as! Grid
+        let status = item.kind == .noodlet ? nil : metadata[item.pin]
+        let detail = [names[item.hub ?? ""], item.isPrivate ? "Private" : status].compactMap { $0 }.joined(separator: " · ")
+        (Xaml.find(tile, "Name") as TextBlock).text = item.title
+        (Xaml.find(tile, "Detail") as TextBlock).text = detail
+        let button: Button = Xaml.find(tile, "Open")
+        try? ToolTipService.setToolTip(button, item.title + "\n" + detail)
+        try? AutomationProperties.setName(button, "Open \(item.title), \(item.kindName.lowercased()), \(detail)")
+        let pin: Button = Xaml.find(tile, "Pin")
+        let index = buttons.count
+        buttons.append((item.sidebarID, button, pin))
+        for control in [button, pin] {
+            control.previewKeyDown.addHandler { [weak self] _, args in
+                MainActor.assumeIsolated {
+                    guard let self, let args,
+                          let next = Self.step(Int(args.key.rawValue), from: index, count: self.found.count, columns: self.columns) else { return }
+                    args.handled = true
+                    if next >= self.buttons.count { self.appendRows(through: next) }
+                    _ = try? self.buttons[next].open.focus(.keyboard)
+                }
+            }
+            control.gotFocus.addHandler { [weak self, weak button] _, _ in
+                Task { @MainActor in
+                    guard let self, let button, self.buttons.indices.contains(index), self.buttons[index].open === button else { return }
+                    self.reveal(button)
+                }
+            }
+        }
+        button.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.open?(item.sidebarID) } }
+        if pins != nil {
+            pin.visibility = .visible
+            (Xaml.find(tile, "Icon") as FontIcon).glyph = pinned ? "\u{E77A}" : "\u{E718}"
+            try? AutomationProperties.setName(pin, pinAction + " " + item.title)
+            pin.click.addHandler { [weak self] _, _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    do { try await self.desktop.setPinned(!pinned, item.sidebarID) }
+                    catch { await Dialog.tell("Couldn’t change pin", error.localizedDescription, over: self.root) }
+                }
+            }
+        }
+        return tile
+    }
+}

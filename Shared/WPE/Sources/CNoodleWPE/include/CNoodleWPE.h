@@ -10,7 +10,7 @@
 
 // Pages in WPE WebKit, which runs on a thread of its own with GLib's main loop: a noodlet's in nappletd, a browser's
 // tab in nbrowserd. Every function here may be called from any thread: each hands its work to WebKit's thread.
-// Callbacks come on WebKit's thread. A callback left NULL is something the page doesn't do.
+// Page and session callbacks come on WebKit's thread. A callback left NULL is something the page doesn't do.
 
 typedef struct NWPage NWPage;
 typedef struct NWSession NWSession;
@@ -40,12 +40,14 @@ typedef struct {
     // A dialog the page waits on: kind 0 alert, 1 confirm, 2 prompt, 3 leaving the page. Answer it once with
     // nw_dialog_answer. Without this callback every dialog is dismissed at once.
     void (*dialog)(void *context, void *dialog, int32_t kind, const char *message, const char *default_text);
-    // The page asked for a new window at `uri`. None opens: the host opens a tab if it will.
-    void (*popup)(void *context, const char *uri);
+    // Return the context for a related browser page. The host adopts the page or stops it.
+    void *(*popup)(void *context, NWPage *related);
     // The page wants files for a file input; answer it once with nw_choose_files.
     void (*choose)(void *context, void *request, bool multiple);
     // The page closed itself.
     void (*closed)(void *context);
+    // A subframe document appeared, or went away when uri is NULL.
+    void (*frame)(void *context, const char *name, const char *uri);
 } NWCallbacks;
 
 typedef struct {
@@ -67,6 +69,8 @@ typedef struct {
     bool muted;
     // Whether its scripts may open windows without a click, which `popup` then hears of.
     bool popups;
+    // Only for a page with its own session. Default to the public web.
+    bool local_network;
 } NWPageSetup;
 
 typedef struct {
@@ -81,13 +85,19 @@ typedef void (*NWPicture)(void *call, int32_t width, int32_t height, int32_t str
                           const char *error);
 typedef void (*NWDone)(void *call, const char *error);
 
-// Starts WebKit's thread, once, registering `scheme` as the pages' own when it isn't NULL.
-void nw_start(const char *scheme);
+// Runs on a proxy worker for each numeric address before connecting.
+typedef bool (*NWPublicAddress)(const char *address);
+// Starts WebKit once, registering the pages' scheme and the service's random proxy password.
+void nw_start(const char *scheme, const char *token, NWPublicAddress check);
+
+// Why the proxy could not start, or NULL when available. Owned by the service.
+const char *nw_proxy_error(void);
 
 // Cookies, storage and caches in `data_directory` and `cache_directory`, for pages that share them; downloads land in
 // `download_directory` until the host moves them, and stop once past `largest_download` bytes, unless it is 0.
+// Unless local_network is set, every connection must use the service's own proxy.
 NWSession *nw_session_new(const char *data_directory, const char *cache_directory, const char *download_directory,
-                          uint64_t largest_download, const NWSessionCallbacks *callbacks, void *context);
+                          uint64_t largest_download, bool local_network, const NWSessionCallbacks *callbacks, void *context);
 // Deletes everything the session keeps, once none of its pages is left.
 void nw_session_clear(NWSession *session, void *call, NWDone done);
 // Lets go of it; pages still using it keep it until they stop.
@@ -101,6 +111,9 @@ void nw_page_load(NWPage *page, const char *uri);
 void nw_page_go(NWPage *page, int32_t action);
 // Runs `body` as an async function's in the page, in the world named `world` or the page's own when NULL.
 void nw_page_evaluate(NWPage *page, const char *body, const char *world, void *call, NWResult done);
+// Browser's web process extension, installed once before making any views.
+void nw_frame_extension(const char *directory);
+void nw_page_evaluate_frame(NWPage *page, const char *frame, const char *body, const char *world, void *call, NWResult done);
 void nw_page_picture(NWPage *page, void *call, NWPicture done);
 void nw_page_set_muted(NWPage *page, bool muted);
 // kind: 0 move, 1 press, 2 release; button 1 the main one, 3 the secondary. `count` is a press's clicks so far.

@@ -72,7 +72,7 @@ public struct KeyBinding: Codable, Hashable, Sendable {
 
 public enum NoodleShortcut: String, CaseIterable, Codable, Sendable, Identifiable {
     case newBot, newGroup, searchConversations, commandPalette, recordVoice, call, capture, annotateSelection, annotateRegion, saveAnnotation
-    case chooseConversation, chooseConversationWithContext, showUsage, stopBot, showTasks
+    case chooseConversation, chooseConversationWithContext, showUsage, stopBot, showTasks, showLibrary
     public var id: String { rawValue }
     public var title: String {
         switch self {
@@ -91,6 +91,7 @@ public enum NoodleShortcut: String, CaseIterable, Codable, Sendable, Identifiabl
         case .showUsage: "Usage"
         case .stopBot: "Stop Bot"
         case .showTasks: "Tasks"
+        case .showLibrary: "Library"
         }
     }
     public var summary: String {
@@ -110,6 +111,7 @@ public enum NoodleShortcut: String, CaseIterable, Codable, Sendable, Identifiabl
         case .showUsage: "Show token usage, cost and disk space for every bot."
         case .stopBot: "End the turn the bot in the current chat is working on."
         case .showTasks: "Show every bot's tasks in one window."
+        case .showLibrary: "Show your noodlets, computers and browsers in one window."
         }
     }
     public var defaultBinding: KeyBinding {
@@ -129,6 +131,7 @@ public enum NoodleShortcut: String, CaseIterable, Codable, Sendable, Identifiabl
         case .showUsage: KeyBinding("u", modifiers: [.command, .shift])
         case .stopBot: KeyBinding(".")
         case .showTasks: KeyBinding("t", modifiers: [.command, .option])
+        case .showLibrary: KeyBinding("l", modifiers: [.command, .option])
         }
     }
 }
@@ -187,6 +190,7 @@ extension ShortcutDefinition {
     public static var showUsage: Self { NoodleShortcut.showUsage.definition }
     public static var stopBot: Self { NoodleShortcut.stopBot.definition }
     public static var showTasks: Self { NoodleShortcut.showTasks.definition }
+    public static var showLibrary: Self { NoodleShortcut.showLibrary.definition }
 }
 
 /// The person's changes to an app's shortcuts. A missing override uses the default; an explicit nil disables
@@ -206,6 +210,11 @@ public struct KeyboardShortcutPreferences: Codable, Equatable, Sendable {
         stored.catalog = catalog
         let known = Set(catalog.map(\.id))
         stored.overrides = stored.overrides.filter { known.contains($0.key) }
+        // A shortcut a new version adds gives way where the person already chose its key for another.
+        let chosen = Set(stored.overrides.values.compactMap(\.binding))
+        for action in catalog where stored.overrides[action.id] == nil && chosen.contains(action.defaultBinding) {
+            stored.overrides[action.id] = Override(binding: nil)
+        }
         var seen = Set<KeyBinding>()
         for action in catalog {
             if let binding = stored.binding(for: action) {

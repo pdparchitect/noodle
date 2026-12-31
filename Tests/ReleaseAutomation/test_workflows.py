@@ -184,6 +184,40 @@ class PionEntitlementTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_linux_webkit_tests_cover_the_services_and_their_local_packages(self):
+        flow = workflow('server-wpe-tests.yml')
+        triggers = flow.get('on', flow.get('true'))
+        self.assertNotIn('pull_request_target', triggers)
+        self.assertEqual(flow['permissions'], {'contents': 'read'})
+        job = flow['jobs']['test']
+        self.assertEqual(job['runs-on'], 'ubuntu-24.04')
+        self.assertNotIn('container', job, 'AppArmor must apply to the test executables on the runner')
+        commands = [step.get('run', '') for step in job['steps']]
+        for suite in ['Browser', 'Applet', 'WPE']:
+            self.assertIn(f'bash scripts/test-server-webkit.sh {suite}', commands)
+        paths = triggers['pull_request']['paths']
+        pending = [ROOT / 'Server/Browser', ROOT / 'Server/Applet']
+        seen = set()
+        while pending:
+            package = pending.pop()
+            if package in seen:
+                continue
+            seen.add(package)
+            manifest = package / 'Package.swift'
+            for target in ['Package.swift', 'Sources/Target/Source.swift', 'Tests/TargetTests/Tests.swift']:
+                file = str((package / target).relative_to(ROOT))
+                self.assertTrue(matches_paths([file], paths), file)
+            for path in re.findall(r'\.package\(path:\s*"([^"]+)"', manifest.read_text()):
+                pending.append((package / path).resolve())
+        self.assertIn(ROOT / 'Shared/WPE', seen)
+        self.assertFalse(matches_paths(['website/index.html'], paths))
+
+    def test_server_webkit_build_disables_webrtc(self):
+        # The Linux page proxy cannot carry WebRTC's separate transport.
+        script = (ROOT / 'Server/WebKit/build-webkit.sh').read_text()
+        configure = script.split('log cmake -S ', 1)[1].split('log ninja', 1)[0]
+        self.assertEqual(re.findall(r'-DENABLE_WEB_RTC=(\S+)', configure), ['OFF'])
+
     @classmethod
     def setUpClass(cls):
         cls.flow = workflow('release.yml')

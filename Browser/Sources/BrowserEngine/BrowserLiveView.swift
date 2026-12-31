@@ -125,7 +125,7 @@ struct BrowserLiveChrome: View {
         let scale = CGFloat(page.image.width) / max(1, page.size.width)
         let chrome = BrowserLiveChrome.height(note: note)
         let stripHeight = Int((chrome * scale).rounded())
-        let address = controls.draft?.text ?? profile.tabs.first { $0.id == profile.selectedTabID }.map { $0.url == "about:blank" ? "" : $0.url } ?? ""
+        let address = controls.address(in: profile)
         guard let tabs = strip.render(tabs: profile.tabs, icons: runtime?.favicons ?? [:], selected: profile.selectedTabID,
                                       address: address, editing: controls.draft != nil, note: note,
                                       width: page.size.width, scale: scale),

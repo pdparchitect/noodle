@@ -697,6 +697,9 @@ applets:
   socket: /run/nappletd/nappletd.sock
 ```
 
+Noodlets without the local network permission need direct internet access to load web pages.
+See [Browsers](#browsers) if your server uses a company proxy.
+
 People can open a noodlet on their own device, or choose Run on Hub to run it on the server and
 watch it live, which uses the server's processor and memory. To keep noodlets to people's own
 devices, turn that off for everyone, or for the people on a plan:
@@ -802,6 +805,11 @@ plans:
     browsers:
       enabled: false
 ```
+
+On Linux, pages restricted to the public web in Browser and Applet need direct internet access.
+These pages do not use a company proxy set with `http_proxy` or `https_proxy`. If your
+installation previously used a system proxy, these pages will no longer load on a network
+that requires it.
 
 Pages in its browsers reach the internet, but not the server itself or its local network. To let
 them, set this in `/etc/nbrowserd/nbrowserd.yaml` and restart nbrowserd:

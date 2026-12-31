@@ -10,6 +10,18 @@ struct SpaceHub {
     let key: String
     let name: String
     let rows: [UUID: String]
+    var bots: [UUID: Set<UUID>] = [:]
+    var library: [LibraryListing] = []
+}
+
+extension LibraryListing {
+    var sidebarID: String { "library/\(hub ?? "")/\(id)" }
+
+    func row(pinned: Bool) -> ChatRow {
+        ChatRow(id: sidebarID, title: title, lastActivity: .distantPast, picture: .person(title),
+                isUnread: false, isWorking: false, isPinned: pinned, isArchived: false, isOwned: true,
+                tip: detail ?? kindName, detail: detail ?? kindName, listing: self)
+    }
 }
 
 /// One sidebar refresh, with the same Hub identities for the list, search results, tasks and pins.
@@ -18,8 +30,11 @@ struct DesktopSpace {
     let hubs: [SpaceHub]
     let ids: Set<String>?
     let pins: [String]?
+    let pinSpace: CustomSpace?
+    let library: [LibraryListing]
 
-    init(stored: String?, order: HubSpaceOrder, custom: [CustomSpace], hubs: [SpaceHub], local: @autoclosure () -> [String]) {
+    init(stored: String?, order: HubSpaceOrder, custom: [CustomSpace], hubs: [SpaceHub], local: @autoclosure () -> [String],
+         all: @autoclosure () -> CustomSpace? = nil) {
         self.hubs = hubs
         let spaces = Spaces(stored: stored, here: ("this-pc", "This PC", nil),
                              hubs: hubs.map { ($0.key, $0.name) }, order: order, custom: custom)
@@ -30,7 +45,19 @@ struct DesktopSpace {
         }
         let remote = spaces.shown == .here ? hubs.flatMap { $0.rows.values } : []
         ids = spaces.conversationIDs(all: local() + remote, onHubs: remote, onHub: rows, resolve: resolve)
-        pins = spaces.customPins(resolve: resolve)
+        pinSpace = spaces.shown == .all ? all() : spaces.shownCustom
+        // A bot's UUID is only meaningful on its own Hub. Scope assignments before matching them.
+        let members = spaces.shownCustom?.members ?? []
+        let library = hubs.flatMap { hub in
+            let bots = Set(members.filter { $0.hub == hub.key }.flatMap { hub.bots[$0.id] ?? [] })
+            return spaces.library(hub.library, bots: bots)
+        }
+        self.library = library
+        pins = pinSpace.map { space in
+            spaces.pins(in: space) { key, id in
+                resolve(key, id) ?? library.first { $0.hub == key && $0.id == id }?.sidebarID
+            }
+        }
     }
 
     private static func resolve(_ key: String?, _ conversation: UUID, hubs: [SpaceHub]) -> String? {
@@ -49,6 +76,7 @@ struct DesktopSpace {
     }
 
     func member(_ id: String) -> CustomSpace.Member? {
+        if id.hasPrefix("library/") { return library.first { $0.sidebarID == id }?.pin }
         if let uuid = UUID(uuidString: id) { return CustomSpace.Member(hub: nil, id: uuid) }
         for hub in hubs {
             if let row = hub.rows.first(where: { $0.value == id }) {
@@ -60,7 +88,7 @@ struct DesktopSpace {
 
     func row(_ row: ChatRow) -> ChatRow {
         var result = row
-        if let pins, ids?.contains(row.id) == true { result.isPinned = pins.contains(row.id) }
+        if let pins, ids?.contains(row.id) != false { result.isPinned = pins.contains(row.id) }
         return result
     }
 }
@@ -72,7 +100,18 @@ extension DesktopSource {
         DesktopSpace(stored: spaceList == nil ? nil : defaults.string(forKey: Self.spaceKey),
                      order: HubSpaceOrder(stored: defaults.string(forKey: HubSpaceOrder.key) ?? ""),
                      custom: spaceList?.spaces ?? [], hubs: remote.spaceHubs,
-                     local: Array(local.listedChatIDs) + local.archived.map(\.id))
+                     local: Array(local.listedChatIDs) + local.archived.map(\.id), all: spaceList?.space(CustomSpace.allID))
+    }
+
+    /// Drag and keyboard moves affect only visible pins. SpaceList keeps unavailable ones in place.
+    func movePin(_ id: String, onto target: String, in choice: Spaces.Choice) throws {
+        let space = shownSpace
+        guard space.spaces.shown == choice, let pinSpace = space.pinSpace, id != target else { return }
+        var rows = sections(in: space).first { $0.title == "Pinned" }?.rows.map(\.id) ?? []
+        guard let from = rows.firstIndex(of: id), let to = rows.firstIndex(of: target) else { return }
+        rows.insert(rows.remove(at: from), at: to)
+        try spaceList?.arrangePins(rows.compactMap(space.member), in: pinSpace.id)
+        changed?()
     }
 
     func choose(_ choice: Spaces.Choice) {
