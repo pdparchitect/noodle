@@ -11,11 +11,14 @@ let package = Package(
     products: [
         .library(name: "ProductIdentity", targets: ["ProductIdentity"]),
         .library(name: "BuildInformation", targets: ["BuildInformation"]),
+        .library(name: "NoodleEmoji", targets: ["NoodleEmoji"]),
     ],
     targets: [
         .target(name: "ProductIdentity"),
         .target(name: "BuildInformation"),
         .testTarget(name: "BuildInformationTests", dependencies: ["BuildInformation"]),
         .testTarget(name: "ProductIdentityTests", dependencies: ["ProductIdentity"]),
+        .target(name: "NoodleEmoji"),
+        .testTarget(name: "NoodleEmojiTests", dependencies: ["NoodleEmoji"]),
     ]
 )

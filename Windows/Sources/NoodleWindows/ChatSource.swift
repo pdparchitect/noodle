@@ -142,13 +142,21 @@ extension ChatSource {
 
 /// Key actions owned by the composer. A nil action leaves the key with the Windows text editor.
 enum ComposerAction: Equatable {
-    case complete(String), dismiss, send(interrupt: Bool)
+    case complete(String), moveEmoji(Int), dismiss, send(interrupt: Bool)
+
+    /// A plain character, Backspace or Delete can narrow or widen a shortcode. A shortcut cannot.
+    static func editsShortcode(_ code: Int32, control: Bool, alt: Bool, composing: Bool) -> Bool {
+        !composing && !control && !alt && (code == 8 || code == 46 || (0x30...0x5A).contains(code) ||
+            (0x60...0x6F).contains(code) || (0xBA...0xE2).contains(code))
+    }
 
     static func key(_ code: Int32, control: Bool, shift: Bool, alt: Bool, composing: Bool,
-                    suggestion: String?) -> Self? {
+                    suggestion: String?, choosingEmoji: Bool = false) -> Self? {
         guard !composing, !shift, !alt else { return nil }
         if let suggestion, !control {
             switch code {
+            case 0x26, 0x28:
+                return choosingEmoji ? .moveEmoji(code == 0x26 ? -1 : 1) : nil
             case 9, 13: return .complete(suggestion)
             case 27: return .dismiss
             default: break

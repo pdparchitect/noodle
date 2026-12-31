@@ -134,6 +134,10 @@ import WinUI
     private let pendingFiles: StackPanel
     /// The bots an @ being typed could name, to choose one.
     private let mentions: StackPanel
+    private let emojiChoices: StackPanel
+    private var emoji: EmojiCompletion?
+    private var emojiIndex = 0
+    private var typing = false
     private var composing = false
     private var mention: AgentNameCompletion?
     private let attach: Button
@@ -192,6 +196,7 @@ import WinUI
         composer = Xaml.find(root, "Composer")
         pendingFiles = Xaml.find(root, "PendingFiles")
         mentions = Xaml.find(root, "Mentions")
+        emojiChoices = Xaml.find(root, "EmojiChoices")
         attach = Xaml.find(root, "Attach")
         sendNow = Xaml.find(root, "SendNow")
         send = Xaml.find(root, "Send")
@@ -280,26 +285,55 @@ import WinUI
         pauseActions.children.append(unsuspendButton)
         pauseActions.children.append(kickButton)
         composer.selectionChanged.addHandler { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.offerMentions() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if let emoji = self.emoji, emoji != self.emojiRequest() { self.dismissEmoji() }
+                self.offerMentions()
+            }
         }
         composer.textChanged.addHandler { [weak self] _, _ in
             MainActor.assumeIsolated {
                 guard let self, let id = self.shown?.id else { return }
+                let typed = self.typing
+                self.typing = false
+                let previous = self.drafts[id].draft.text
                 self.drafts[id].draft.text = self.composer.text
-                self.offerMentions()
+                self.dismissEmoji()
+                if typed, !self.composing, self.composer.focusState != .unfocused, let request = self.emojiRequest() {
+                    // Deleting text after an existing shortcode must not expand it.
+                    if request.isComplete, self.composer.text.utf16.count <= previous.utf16.count { return }
+                    self.dismissMentions()
+                    self.emoji = request
+                    if request.isComplete { self.insertEmoji(at: 0) } else { self.showEmoji() }
+                } else {
+                    self.offerMentions()
+                }
             }
         }
         // Respect the IME's composition step before interpreting Enter as a send.
         composer.textCompositionStarted.addHandler { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.composing = true }
+            MainActor.assumeIsolated {
+                self?.composing = true
+                self?.typing = false
+                self?.dismissEmoji()
+                self?.dismissMentions()
+            }
         }
         composer.textCompositionEnded.addHandler { [weak self] _, _ in
             MainActor.assumeIsolated { self?.composing = false }
+        }
+        composer.lostFocus.addHandler { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                self?.typing = false
+                self?.dismissEmoji()
+            }
         }
         composer.previewKeyDown.addHandler { [weak self] _, args in
             MainActor.assumeIsolated {
                 guard let self, let args else { return }
                 let key = Shortcuts.pressed(args.key.rawValue)
+                // Only a typed edit may open or expand a shortcode. Undo, paste, IME and restored drafts stay literal.
+                self.typing = ComposerAction.editsShortcode(key.code, control: key.control, alt: key.alt, composing: self.composing)
                 // Ctrl+Alt+V: Paste as Attachment, as the Mac's Option-Command-V.
                 if key.code == 0x56, key.control, key.alt, !key.shift {
                     args.handled = true
@@ -307,11 +341,21 @@ import WinUI
                     return
                 }
                 guard let action = ComposerAction.key(key.code, control: key.control, shift: key.shift, alt: key.alt,
-                                                      composing: self.composing, suggestion: self.offered.first) else { return }
+                                                      composing: self.composing,
+                                                      suggestion: self.emoji?.matches[self.emojiIndex].emoji ?? self.offered.first,
+                                                      choosingEmoji: self.emoji != nil) else { return }
                 args.handled = true
                 switch action {
-                case .complete(let name): self.complete(with: name)
-                case .dismiss: self.dismissMentions()
+                case .complete(let name):
+                    if self.emoji != nil { self.insertEmoji(at: self.emojiIndex) } else { self.complete(with: name) }
+                case .moveEmoji(let step):
+                    if let emoji = self.emoji {
+                        self.emojiIndex = min(max(self.emojiIndex + step, 0), emoji.matches.count - 1)
+                        self.showEmoji()
+                    }
+                case .dismiss:
+                    self.dismissEmoji()
+                    self.dismissMentions()
                 case .send(let interrupt):
                     if self.send.isEnabled { self.sendDraft(interrupt: interrupt) }
                 }
@@ -351,6 +395,8 @@ import WinUI
         // pastes as text.
         composer.paste.addHandler { [weak self] _, args in
             MainActor.assumeIsolated {
+                self?.typing = false
+                self?.dismissEmoji()
                 guard let self, self.pasteAttachments(textAsAttachment: false) else { return }
                 args?.handled = true
             }
@@ -393,6 +439,8 @@ import WinUI
             readingOnLoad = source.readingPosition(chat.id).map { $0.0.viewport(for: $0.1) }
             followOnLoad = false
             problem = nil
+            typing = false
+            dismissEmoji()
             dismissMentions()
         }
         shown = chat
@@ -475,6 +523,8 @@ import WinUI
         savePosition()
         cancelReveal()
         shown = nil
+        typing = false
+        dismissEmoji()
         dismissMentions()
         rows = []
         titleButton.isHitTestVisible = false
@@ -797,7 +847,11 @@ import WinUI
     func syncDraft(_ id: String, filesChanged: Bool) {
         guard shown?.id == id else { return }
         let text = drafts[id].draft.text
-        if composer.text != text { composer.text = text }
+        if composer.text != text {
+            typing = false
+            dismissEmoji()
+            composer.text = text
+        }
         if filesChanged { showFiles() }
         updateSendState()
     }
@@ -810,13 +864,80 @@ import WinUI
         sendNow.isEnabled = canSend
     }
 
+    // MARK: Emoji
+
+    private static let recentEmojiKey = "Noodle.composer.recentEmoji"
+
+    private func emojiRequest() -> EmojiCompletion? {
+        let selection = NSRange(location: Int(composer.selectionStart), length: Int(composer.selectionLength))
+        return EmojiCompletion.request(in: composer.text, selection: selection,
+                                       recent: UserDefaults.standard.stringArray(forKey: Self.recentEmojiKey) ?? [])
+    }
+
+    private func dismissEmoji() {
+        guard emoji != nil else { return }
+        emoji = nil
+        emojiIndex = 0
+        emojiChoices.children.clear()
+        emojiChoices.visibility = .collapsed
+    }
+
+    private func insertEmoji(at index: Int) {
+        guard let emoji, !composing, emoji.matches.indices.contains(index), emojiRequest() == emoji else { return dismissEmoji() }
+        let value = emoji.matches[index].emoji
+        dismissEmoji()
+        typing = false
+        // Replace only the selection so the TextBox owns the undo transaction.
+        composer.selectionStart = Int32(emoji.range.location)
+        composer.selectionLength = Int32(emoji.range.length)
+        composer.selectedText = value
+        composer.selectionStart = Int32(emoji.range.location + value.utf16.count)
+        composer.selectionLength = 0
+        var recent = UserDefaults.standard.stringArray(forKey: Self.recentEmojiKey) ?? []
+        recent.removeAll { $0 == value }
+        UserDefaults.standard.set([value] + Array(recent.prefix(19)), forKey: Self.recentEmojiKey)
+        UserDefaults.standard.synchronize()
+    }
+
+    private func showEmoji() {
+        guard let emoji else { return }
+        let matches = emoji.matches
+        let start = max(0, emojiIndex - 4)
+        emojiChoices.children.clear()
+        for index in start..<min(start + 5, matches.count) {
+            let match = matches[index]
+            let style = index == emojiIndex ? #" Style="{StaticResource AccentButtonStyle}""# : ""
+            let row = Xaml.load("""
+            <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Left" IsTabStop="False" AllowFocusOnInteraction="False"
+                    AutomationProperties.Name="\(match.name)"\(style)>
+              <TextBlock Text="\(match.emoji)  :\(match.name):" TextTrimming="CharacterEllipsis"/>
+            </Button>
+            """) as! Button
+            row.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.insertEmoji(at: index) } }
+            emojiChoices.children.append(row)
+        }
+        if let transform = try? composer.transformToVisual(root),
+           let rect = try? composer.getRectFromCharacterIndex(composer.selectionStart - 1, true),
+           let caret = try? transform.transformPoint(.init(x: rect.x, y: rect.y)) {
+            let x = max(0, min(Double(caret.x), root.actualWidth - 260))
+            let y = max(0, min(root.actualHeight - Double(caret.y) + 4, root.actualHeight - 200))
+            emojiChoices.margin = Thickness(left: x, top: 0, right: 0, bottom: y)
+        }
+        emojiChoices.visibility = .visible
+        if let peer = try? FrameworkElementAutomationPeer.createPeerForElement(composer) {
+            let label = "\(matches[emojiIndex].name), \(emojiIndex + 1) of \(matches.count)"
+            try? peer.raiseNotificationEvent(.other, .mostRecent, label, "Composer.Emoji")
+        }
+    }
+
     // MARK: Mentions
 
     /// The names offered for the @ being typed, as the Mac's composer offers them.
     private var offered: [String] = []
 
     private func offerMentions() {
-        guard let chat = shown else { return }
+        guard let chat = shown, !composing, emoji == nil else { return }
         let text = composer.text
         let selection = NSRange(location: Int(composer.selectionStart), length: Int(composer.selectionLength))
         mention = AgentNameCompletion.request(in: text, selection: selection)
@@ -1332,6 +1453,11 @@ import WinUI
           <FontIcon Glyph="&#xE724;" FontSize="16"/>
         </Button>
       </Grid>
+      <StackPanel x:Name="EmojiChoices" Grid.RowSpan="3" Visibility="Collapsed" HorizontalAlignment="Left"
+                  VerticalAlignment="Bottom" Width="256" Margin="72,0,0,64"
+                  Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                  AutomationProperties.Name="Emoji suggestions" Padding="4" Spacing="2" CornerRadius="6"
+                  BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"/>
     </Grid>
     """
 
