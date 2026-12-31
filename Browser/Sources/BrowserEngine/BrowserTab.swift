@@ -81,7 +81,9 @@ import WebKit
         web.navigationDelegate = self; web.uiDelegate = self
         mute((try? runtime.library.profile(browserID).muted) ?? true)
         inputMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .mouseMoved, .scrollWheel, .keyDown]) { [weak self] event in
-            guard let self, event.window === self.web.window, event.window?.isVisible == true else { return event }
+            // The transparent panel counts as visible while the page draws. A local mouse move
+            // there is not a person taking over the tab and must not cancel a bot's hover.
+            guard let self, self.isShown, event.window === self.web.window else { return event }
             var used = false
             if event.type != .keyDown {
                 if self.web.bounds.contains(self.web.convert(event.locationInWindow, from: nil)) {
