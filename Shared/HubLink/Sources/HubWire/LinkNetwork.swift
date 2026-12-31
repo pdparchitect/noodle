@@ -49,9 +49,10 @@ public struct LinkNetwork: Equatable, Sendable {
             if binding.openRouterPort, !hosts.contains(where: { !$0.address.contains(":") && !$0.isLoopback }) {
                 throw LinkError("Network binding \(binding.interface): router port mapping needs a non-loopback IPv4 address.")
             }
-            let endpoints = hosts.filter { !$0.isLoopback }.map { LinkEndpoint(host: $0.address, port: binding.port) }
-            if binding.interface == "all" { result.append(Resolved(binding: binding, host: nil, advertised: endpoints, index: index)) }
-            else {
+            if binding.interface == "all" {
+                let endpoints = LinkEndpoint.numeric(port: binding.port, interfaces: hosts)
+                result.append(Resolved(binding: binding, host: nil, advertised: endpoints, index: index))
+            } else {
                 for host in hosts {
                     result.append(Resolved(binding: binding, host: host.address,
                         advertised: [.init(host: host.address, port: binding.port)], index: index))

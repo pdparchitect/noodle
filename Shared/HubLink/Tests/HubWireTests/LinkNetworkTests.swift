@@ -14,6 +14,31 @@ final class LinkNetworkTests: XCTestCase {
         LinkInterfaceAddress(interface: "vpn", address: "100.64.0.20"),
     ]
 
+    func testLocalAddressesNeverIncludeLoopbackOrLinkLocal() {
+        let endpoints = LinkEndpoint.local(port: 5)
+        XCTAssertTrue(endpoints.allSatisfy { $0.port == 5 })
+        XCTAssertEqual(Set(endpoints).count, endpoints.count)
+        for endpoint in endpoints {
+            let address = LinkInterfaceAddress(interface: "", address: endpoint.host)
+            XCTAssertFalse(address.isLoopback)
+            XCTAssertFalse(address.address.hasPrefix("169.254."))
+            XCTAssertNil(address.address.range(of: "^fe[89ab][0-9a-f]:", options: .regularExpression))
+        }
+    }
+
+    func testWildcardPublishesOnlyItsSnapshotWithoutDuplicates() throws {
+        let network = LinkNetwork(bindings: [.init(interface: "all", port: 4321)])
+        let snapshot = [interfaces[3], interfaces[0], interfaces[2], interfaces[3], interfaces[1]]
+        let endpoints = try network.resolve(interfaces: snapshot).flatMap(\.endpoints)
+        XCTAssertEqual(endpoints.filter { LinkNetwork.canonicalIP($0.host) != nil }.map(\.host),
+                       ["192.168.1.20", "2001:db8::20"])
+        XCTAssertTrue(endpoints.allSatisfy { $0.port == 4321 })
+        XCTAssertTrue(try network.resolve(interfaces: [interfaces[0]]).flatMap(\.endpoints).isEmpty)
+        let restricted = LinkNetwork(bindings: [.init(interface: "lan", port: 4321)])
+        let bindings = try restricted.resolve(interfaces: interfaces)
+        XCTAssertEqual(bindings.flatMap(\.endpoints), bindings.flatMap(\.advertised))
+    }
+
     func testTheDefaultBindsOnlyLoopbackAndAdvertisesNothingRemote() throws {
         let resolved = try LinkNetwork.localOnly.resolve(interfaces: interfaces)
         XCTAssertEqual(resolved.compactMap(\.host), ["127.0.0.1", "::1"])

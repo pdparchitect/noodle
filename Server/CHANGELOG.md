@@ -11,6 +11,7 @@
 
 ### Changed
 
+- When listening on all interfaces, the server lists IPv4 addresses before IPv6 and includes Bonjour and available Tailscale names on a Mac.
 - Private shares now expire. Anything shared without an end expires one day after the updated Hub first starts.
 - On Linux, transfers between service accounts use a filesystem clone where available and otherwise try an in-kernel copy. Filesystems without cloning still need room for both files.
 - On Linux, Browser and Applet check where a website name points before connecting, including after a redirect. Pages restricted to the public web need direct internet access, including on installations that previously used a company proxy.
