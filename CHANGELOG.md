@@ -8,6 +8,8 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
+- On Windows, right-click a bot or group and choose **Poke** to ask how it’s going. A private file the bot still has open after one use now has **Remove** on its card.
+- In the Windows command palette (Ctrl+K), press Tab to finish the selected name. Start with `@` or `#` to write a message after it.
 - On Mac, drag the pointer from a conversation to outline a place on the screen. You can also click the pointer, then click the place. Review the marked picture, add a comment and press Return to attach it. The preview tells you when the field’s text goes with it and when bots can fill the field for 15 minutes after sending.
 - In Choose Conversation on Mac, press Tab to finish the selected name. With `@` or `#`, type your message after it. Return still opens the conversation straight away when there’s no message.
 - Choose **Window → Library** (**⌥⌘L**) to see your noodlets, computers and browsers in a window of their own: each category a row of cards, with a search over all of them and your spaces to switch between. Use the arrow keys and Return to choose and open cards, including on category pages and in search results. As you move, the window scrolls to keep the focused card clear of the edges. If a card disappears, focus moves to a nearby card. VoiceOver names the kind of card.

@@ -278,6 +278,54 @@ struct DesktopSourceTests {
         }
     }
 
+    @Test func pokeGoesToTheMenuTargetWithoutSwitchingOrInterrupting() async throws {
+        let pc = Source(), hub = Source()
+        let desktop = DesktopSource(local: pc, remote: hub)
+        for (source, target, other) in [(pc, id, remoteID), (hub, remoteID, id)] {
+            source.sections = [ChatSection(title: "Chats", rows: [row(target, 1)])]
+            desktop.show(other)
+            #expect(desktop.chat(target)?.canPoke == true)
+            try await desktop.poke(target)
+            #expect(source.sent == [target])
+            #expect(source.lastSend?.text == Poke.message)
+            #expect(source.lastSend?.files.isEmpty == true)
+            #expect(source.lastSend?.interrupt == false)
+            #expect(source.selected == nil)
+            source.history = [UUID()]
+            source.body = Poke.message
+            #expect(desktop.chat(target)?.canPoke == false)
+            try await desktop.poke(target)
+            source.body = "Working on it"
+            #expect(desktop.chat(target)?.canPoke == true)
+            source.unavailable = "Archived"
+            try await desktop.poke(target)
+            source.sections = []
+            try await desktop.poke(target)
+            #expect(source.sent == [target])
+        }
+    }
+
+    @Test func usedPrivateFileCanBeRemovedOnlyWhileOpen() {
+        var removed: UUID?
+        var share = LinkShare(id: UUID(), requested: false, items: [.init(name: "Map", kind: .file)],
+                              state: .used, once: true, createdAt: Date(), openedUntil: .distantFuture)
+        let actions = PrivateShareCard.actions(for: share, answer: { _ in }, end: { removed = $0.id })
+        #expect(actions.map { $0.0 } == ["Remove"])
+        actions.first?.1()
+        #expect(removed == share.id)
+        func labels() -> [String] {
+            PrivateShareCard.actions(for: share, answer: { _ in }, end: { _ in }).map { $0.0 }
+        }
+        share.openedUntil = .distantPast
+        #expect(labels().isEmpty)
+        share.openedUntil = nil
+        #expect(labels().isEmpty)
+        share.state = .shared
+        #expect(labels() == ["Remove"])
+        share.state = .removed
+        #expect(labels().isEmpty)
+    }
+
     @Test func routesByIDWhenSelectionChanges() async throws {
         let pc = Source(), hub = Source()
         let desktop = DesktopSource(local: pc, remote: hub)
@@ -790,7 +838,13 @@ struct DesktopSourceTests {
     let reactions: [String] = []
     let unreadCount = 1
     func show(_ id: String?) { selected = id }
-    func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws { sent.append(id) }
+    var lastSend: (text: String, files: [URL], interrupt: Bool)?
+    var unavailable: String?
+    var body = "Duplicate text"
+    func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws {
+        sent.append(id)
+        lastSend = (text, files, interrupt)
+    }
     var shared: [String] = []
     func share(_ items: [(name: String, content: ShareContent)], in id: String, answering request: UUID?, note: String?,
                for expiry: LinkShare.Expiry) async throws { shared.append(id) }
@@ -804,11 +858,11 @@ struct DesktopSourceTests {
     func chat(_ id: String) -> ShownChat? {
         guard listedChatIDs.contains(id) else { return nil }
         let messages = history.map { messageID in
-            ShownMessage(id: messageID, author: "Bot", picture: .person("B"), createdAt: Date(), body: "Duplicate text",
+            ShownMessage(id: messageID, author: "Bot", picture: .person("B"), createdAt: Date(), body: body,
                          isNotice: false, isMine: false, attachments: [], reactions: [], delivery: nil,
                          canReact: false, canTryAgain: false, canDiscard: false)
         }
-        return ShownChat(id: id, title: "Bot", detail: "", status: nil, unavailable: nil, messages: messages,
+        return ShownChat(id: id, title: "Bot", detail: "", status: nil, unavailable: unavailable, messages: messages,
                          hasEarlier: !pages.isEmpty, isWorking: false, canStop: false, loadingHistory: loadingHistory)
     }
     func loadEarlier(_ id: String) async throws {

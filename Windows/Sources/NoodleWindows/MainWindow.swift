@@ -1351,9 +1351,10 @@ import WinUI
     private func fill(_ menu: MenuFlyout, for chat: ChatRow) {
         menu.items.clear()
         let id = chat.id
-        func add(_ title: String, _ action: @escaping @MainActor () async throws -> Void) {
+        func add(_ title: String, enabled: Bool = true, _ action: @escaping @MainActor () async throws -> Void) {
             let item = MenuFlyoutItem()
             item.text = title
+            item.isEnabled = enabled
             item.click.addHandler { [weak self] _, _ in
                 Task { @MainActor in
                     guard let self, chat.listing != nil || self.source.chat(id) != nil else { return }
@@ -1383,6 +1384,7 @@ import WinUI
         if let spaceMenu { menu.items.append(spaceMenu.submenu(for: id)) }
         if !chat.isArchived {
             menu.items.append(MenuFlyoutSeparator())
+            add(Poke.title, enabled: target.canPoke) { [source] in try await source.poke(id) }
             pins()
             let profile = DesktopSource.isLocal(id) ? localCard : card
             profile?.addActions(for: id, to: menu)
