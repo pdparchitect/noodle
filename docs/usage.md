@@ -273,8 +273,13 @@ use this Mac as a Hub show them in its space.
 On the iPhone, touch and hold a pin and choose **Arrange Pins…**.
 
 The **Library** holds your noodlets, computers and browsers, from this Mac and your Hubs,
-for the space you're in. On the Mac, choose **View → Sidebar → Show Library**; on the
-iPhone, choose **Library** from the **…** menu.
+for the space you're in. On the Mac, choose **Window → Library** (⌥⌘L). Select a
+category name to see all its cards, or press ⌘F to search the whole Library. Use the
+arrow keys to move between cards and Return to open one. If the card you're on
+disappears, focus moves to a nearby card. VoiceOver tells you what kind of card it is.
+
+You can also choose **View → Sidebar → Show Library** on the Mac. On iPhone, choose
+**Library** from the **…** menu.
 
 ## Share a bot on this Mac through a Hub
 
