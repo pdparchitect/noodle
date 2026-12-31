@@ -27,7 +27,10 @@ if [[ "${CI:-}" == true && "$(id -u)" == 0 ]]; then
     DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends
     # WebKit's headers include xkbcommon's, which its pkg-config files don't name; libpng, which Shared/WPE writes
     # pictures with; and the graphics libraries the program loads, which a server has of its own and the check below needs to start it.
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libxkbcommon-dev libpng-dev libgbm1 libegl1 libgl1
+    packages=(libxkbcommon-dev libpng-dev libgbm1 libegl1 libgl1)
+    # Browser draws its live toolbar with Pango and Cairo, bundled below with the rest of its libraries.
+    if [[ "$product" == Browser ]]; then packages+=(libpango1.0-dev); fi
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
 fi
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT

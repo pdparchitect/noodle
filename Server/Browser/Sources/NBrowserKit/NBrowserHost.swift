@@ -18,8 +18,6 @@ import SurfaceEncoding
     private let engine: any BrowserEngine
     /// What live views are encoded with; nil shows none.
     private let openH264: OpenH264?
-    /// What each browser's live view does with what its viewers do, while it is watched.
-    private var controls: [UUID: BrowserLiveControls] = [:]
 
     /// `transfers` is nbrowserd's own folder, where files its clients hand over with transfers wait; `webkit` is the WebKit beside
     /// nbrowserd, if it carries one.
@@ -55,28 +53,9 @@ import SurfaceEncoding
         (engine as? WPEBrowserEngine)?.shutdown()
     }
 
-    /// A browser's live view: its selected tab's pictures, encoded once for every viewer, and what viewers do sent on as
-    /// the shared live controls send it. A server draws no tabs or address bar above the page.
     private func liveView(of browserID: UUID) -> any BrowserLiveViewing {
-        let controls = BrowserLiveControls(browserID: browserID, dispatcher: dispatcher, top: 0, searchEngine: { "duckduckgo" })
-        var last: [UInt8] = []
-        let streamer = SurfaceStreamer(capture: { [weak controls] in
-            guard let controls, let tab = try controls.selectedTab(controls.profile()) as? WPETab else { return nil }
-            let picture = try await tab.picture()
-            let row = picture.width * 4
-            var pixels = [UInt8](repeating: 0, count: row * picture.height)
-            picture.pixels.withUnsafeBytes { from in
-                pixels.withUnsafeMutableBytes { to in
-                    for y in 0..<picture.height {
-                        to.baseAddress!.advanced(by: y * row).copyMemory(from: from.baseAddress!.advanced(by: y * picture.stride), byteCount: row)
-                    }
-                }
-            }
-            defer { last = pixels }
-            return SurfaceFrame(width: picture.width, height: picture.height, pixels: pixels, changed: pixels != last)
-        }, apply: { [weak controls] input in try controls?.apply(input, target: { _ in nil }) })
-        self.controls[browserID] = controls
-        return streamer
+        let view = BrowserLiveView(browserID: browserID, dispatcher: dispatcher)
+        return SurfaceStreamer(capture: view.picture, apply: view.apply)
     }
 }
 
