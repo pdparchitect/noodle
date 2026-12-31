@@ -6,7 +6,10 @@ import SwiftUI
 
 extension Color {
     static func awaitingAnswer(in scheme: ColorScheme, contrast: ColorSchemeContrast) -> Color {
-        .purple.mix(with: scheme == .dark ? .white : .black, by: contrast == .increased ? 0.42 : 0.25)
+        if scheme == .dark {
+            return .purple.mix(with: .indigo, by: 0.55).mix(with: .white, by: contrast == .increased ? 0.54 : 0.36)
+        }
+        return .purple.mix(with: .black, by: contrast == .increased ? 0.42 : 0.25)
     }
 }
 
@@ -54,24 +57,26 @@ public struct PrivateShareMessage: View {
                 }
                 if let expiry = share.expiryText { Text(expiry).font(.caption).foregroundStyle(detail) }
                 if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
-                HStack(spacing: 12) {
-                    if waiting {
+                if waiting {
+                    HStack(spacing: 12) {
                         Button { answer(share) } label: {
-                            Text("Share…").foregroundStyle(scheme == .dark ? Color.black : Color.white)
+                            Text("Share…").font(.body.weight(.medium))
+                                .foregroundStyle(scheme == .dark ? Color.black : Color.white)
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(ink)
-                        Button("Decline") { end(share) }.buttonStyle(.plain)
-                    } else if share.state == .shared || share.isOpen {
-                        Button("Remove") { end(share) }.buttonStyle(.bordered)
+                        Button { end(share) } label: {
+                            Text("Decline").font(.body)
+                                #if os(iOS)
+                                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                                #endif
+                        }
+                        .buttonStyle(.plain)
                     }
+                    .disabled(ending)
+                } else if share.state == .shared || share.isOpen {
+                    Button("Remove") { end(share) }.buttonStyle(.bordered).disabled(ending)
                 }
-                #if os(macOS)
-                .controlSize(.regular)
-                #else
-                .controlSize(.small)
-                #endif
-                .disabled(ending)
             }
         }
         .padding(12)
