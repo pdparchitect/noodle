@@ -591,6 +591,7 @@ enum LinkWireSamples {
             S.caller("full", LinkCallPushCaller(botID: id(0x01), botName: "Ada", conversationID: id(0x11), expiresAt: 1_700_000_045)),
             S.caller("noExpiry", LinkCallPushCaller(botID: id(0x01), botName: "Ada", conversationID: id(0x11))),
             S.value("publicKey", hubKey),
+            S.value("share.expiries", LinkShare.Expiry.allCases),
             S.value("endpoint", LinkEndpoint(host: "100.64.0.1", port: 38_415)),
             S.value("task.ranked", rankedTask),
             S.value("task.anchored", anchoredTask),

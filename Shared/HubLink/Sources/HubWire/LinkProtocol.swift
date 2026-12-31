@@ -2009,7 +2009,20 @@ extension LinkApproval {
 public struct LinkShare: Codable, Equatable, Identifiable, Sendable {
     public enum State: String, Codable, Sendable { case waiting, shared, used, expired, declined, removed, withdrawn }
     public enum Kind: String, Codable, Sendable { case file, secret }
-    public enum Expiry: String, Codable, CaseIterable, Sendable { case once, hour, day, untilRemoved }
+    public enum Expiry: String, Codable, CaseIterable, Sendable {
+        case once, hour, day
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            let value = try container.decode(String.self)
+            // Version 1 devices can still ask for a share without an end.
+            if value == "untilRemoved" { self = .day; return }
+            guard let expiry = Self(rawValue: value) else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown share expiry")
+            }
+            self = expiry
+        }
+    }
 
     public struct Item: Codable, Equatable, Sendable {
         public var name: String
@@ -2061,6 +2074,7 @@ extension LinkShare {
         if isOpen, let openedUntil { return "The bot’s copy goes at \(openedUntil.formatted(.dateTime.hour().minute()))" }
         guard state == .shared else { return nil }
         if once { return "Can be used once" }
+        // Only an older Hub can still hold one without a deadline. It decides when that share ends.
         guard let expiresAt else { return "Until you remove it" }
         return "Expires \(expiresAt.formatted(Calendar.current.isDateInToday(expiresAt) ? .dateTime.hour().minute() : .dateTime.weekday().hour().minute()))"
     }
@@ -2076,7 +2090,6 @@ extension LinkShare.Expiry {
         case .once: "After One Use"
         case .hour: "After 1 Hour"
         case .day: "After 1 Day"
-        case .untilRemoved: "When Removed"
         }
     }
 }

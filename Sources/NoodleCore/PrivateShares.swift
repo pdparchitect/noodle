@@ -24,14 +24,13 @@ public struct PrivateShare: Codable, Hashable, Identifiable, Sendable {
 
     /// How long the person shares for.
     public enum Expiry: String, Codable, CaseIterable, Sendable {
-        case once, hour, day, untilRemoved
+        case once, hour, day
 
-        var seconds: TimeInterval? {
+        var seconds: TimeInterval {
             switch self {
             case .hour: 3_600
             // One the bot never uses still goes.
             case .once, .day: 86_400
-            case .untilRemoved: nil
             }
         }
     }
@@ -136,6 +135,10 @@ public final class PrivateShares: @unchecked Sendable {
     public init(repository: WorkspaceRepository, key: @escaping @Sendable () throws -> Data) {
         self.repository = repository
         loadKey = key
+        // TODO(Noodle 0.120.0, Hub 0.81.0): remove this first sweep with the fallback in change and
+        // PrivateSharesTests.testExistingIndefiniteSharesGetOneDayFromTheUpdateOnlyOnce. Milestones: Noodle 0.119.0, Hub 0.80.0.
+        let now = Date()
+        for id in storedAgents { try? change(id, now: now) { _ in } }
     }
 
     /// A key only this run has, for a host with nowhere safe to keep one: its shares end when it quits.
@@ -305,10 +308,8 @@ public final class PrivateShares: @unchecked Sendable {
         guard let bots = try? repository.loadAgentsSettingAside() else { return }
         // A bot that cannot be loaded for now keeps what was shared with it, as it keeps everything else.
         let known = Set(bots.agents.map(\.id) + bots.setAside.compactMap(\.id))
-        let kept = ((try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [])
-            .compactMap { url in UUID(uuidString: url.lastPathComponent) }
         lock.withLock { nextSweep = now.addingTimeInterval(60) }
-        for id in kept {
+        for id in storedAgents {
             guard known.contains(id) else { try? FileManager.default.removeItem(at: directory(id)); continue }
             let changed: Bool? = try? lock.withLock {
                 let before = try load(id)
@@ -342,6 +343,11 @@ public final class PrivateShares: @unchecked Sendable {
     // MARK: Storage
 
     private var root: URL { repository.rootURL.appendingPathComponent("PrivateShares", isDirectory: true) }
+    private var storedAgents: [UUID] {
+        ((try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [])
+            .compactMap { UUID(uuidString: $0.lastPathComponent) }
+    }
+
     private func directory(_ agentID: UUID) -> URL { root.appendingPathComponent(agentID.uuidString, isDirectory: true) }
     private func folder(_ share: UUID, of agentID: UUID) -> URL { directory(agentID).appendingPathComponent(share.uuidString, isDirectory: true) }
     private func records(_ agentID: UUID) -> URL { directory(agentID).appendingPathComponent("shares.json") }
@@ -358,6 +364,12 @@ public final class PrivateShares: @unchecked Sendable {
             let original = try load(agentID)
             var shares = original.filter { !($0.state.isFinished && $0.openedUntil == nil && now.timeIntervalSince($0.updatedAt) > PrivateShareLimits.finishedKept) }
             for index in shares.indices {
+                // TODO(Noodle 0.120.0, Hub 0.81.0): remove with the first sweep in init. Milestones: Noodle 0.119.0, Hub 0.80.0.
+                // When Removed was saved as a live share without a date. Save its new end before handing it out.
+                if shares[index].state == .shared, shares[index].expiresAt == nil {
+                    shares[index].expiresAt = Self.seconds(now).addingTimeInterval(PrivateShare.Expiry.day.seconds)
+                    shares[index].updatedAt = Self.seconds(now)
+                }
                 if !shares[index].state.isFinished, let end = shares[index].expiresAt, now >= end {
                     finish(&shares[index], as: .expired, of: agentID, now: now)
                 } else if shares[index].state.isFinished, let until = shares[index].openedUntil, now >= until {
@@ -413,7 +425,7 @@ public final class PrivateShares: @unchecked Sendable {
         }
         share.state = .shared
         share.once = expiry == .once
-        share.expiresAt = expiry.seconds.map { Self.seconds(now).addingTimeInterval($0) }
+        share.expiresAt = Self.seconds(now).addingTimeInterval(expiry.seconds)
         share.updatedAt = Self.seconds(now)
     }
 
