@@ -17,7 +17,8 @@ let package = Package(name: "NoodleTerminal", platforms: [.macOS("26.0")],
         .package(path: "../Shared/Product"),
         .package(path: "../Shared/HubLink")],
     targets: [
-        .target(name: "TerminalCore", dependencies: [.product(name: "HubClient", package: "HubLink"), .product(name: "HubLink", package: "HubLink")]),
+        .target(name: "TerminalCore", dependencies: [.product(name: "NoodleEmoji", package: "Product"),
+                                                    .product(name: "HubClient", package: "HubLink"), .product(name: "HubLink", package: "HubLink")]),
         // What the screen is drawn from that needs no terminal: keys, widths and wrapping, markdown, lists and
         // commands, apart from the app so tests reach them on every system.
         .target(name: "TerminalScreen", dependencies: [.product(name: "HubLink", package: "HubLink")]),
