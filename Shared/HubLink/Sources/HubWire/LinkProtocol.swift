@@ -727,6 +727,8 @@ public enum LinkSource: Hashable, Sendable {
 /// A noodlet one of a person's bots made, or a bot shared with them posted to them, as their Hub lists it.
 public struct LinkKeptNoodlet: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
+    /// Controller support, distinct from a games category. Older Hubs omit it.
+    public var hasControls: Bool?
     /// Its noodlet.json, which says its title, category and icon.
     public var manifest: Data
     /// The bot that made it; nil on a person's own Mac for one no bot did.
@@ -741,8 +743,9 @@ public struct LinkKeptNoodlet: Codable, Equatable, Identifiable, Sendable {
     public var pinnedAt: Date?
 
     public init(id: UUID, manifest: Data, botID: UUID? = nil, openedAt: Date? = nil, pictureRevision: String? = nil, clipRevision: String? = nil,
-                pinnedAt: Date? = nil) {
+                pinnedAt: Date? = nil, hasControls: Bool? = nil) {
         self.id = id
+        self.hasControls = hasControls
         self.manifest = manifest
         self.botID = botID
         self.openedAt = openedAt
@@ -2771,11 +2774,14 @@ public struct LinkCardInfo: Codable, Equatable, Sendable {
     public var capturedAt: Date?
     /// Whether a noodlet is a game, as its manifest says; absent from Hubs that do not tell.
     public var isGame: Bool?
+    /// Whether this noodlet declares controller support. Older Hubs and other kinds of cards omit it.
+    public var hasControls: Bool?
 
     public init(title: String, detail: String? = nil, image: Data? = nil, symbol: String? = nil, colour: Int? = nil,
-                icon: Data? = nil, capturedAt: Date? = nil, isGame: Bool? = nil) {
+                icon: Data? = nil, capturedAt: Date? = nil, isGame: Bool? = nil, hasControls: Bool? = nil) {
         self.title = title
         self.isGame = isGame
+        self.hasControls = hasControls
         self.detail = detail
         self.image = image
         self.symbol = symbol

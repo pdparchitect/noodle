@@ -157,7 +157,7 @@ import XCTest
         XCTAssertTrue(status.hasLibrary)
         guard case .noodlets(let listed) = try await f.device.request(.noodlets) else { return XCTFail("no noodlets") }
         XCTAssertEqual(listed, [LinkKeptNoodlet(id: mine.noodletID!, manifest: listed[0].manifest, botID: alfred.id,
-                                                openedAt: mine.openedAt, pictureRevision: "1", clipRevision: "2")])
+                                                openedAt: mine.openedAt, pictureRevision: "1", clipRevision: "2", hasControls: false)])
 
         let (channel, _) = try await f.device.firstSurfacePackets(.openOwn(.noodlet(mine.noodletID!)))
         channel.cancel()
@@ -270,7 +270,10 @@ import XCTest
         keys.manifest?.controls = Gamepad(buttons: [Gamepad.Button(key: "space")])
         f.applet.items += [chess, keys]
         try await library.refresh()
-        XCTAssertEqual(library.listings(computers: [], browsers: []) { $0 }.filter(\.isGame).map(\.title), ["Chess", "Keys"])
+        let listings = library.listings(computers: [], browsers: []) { $0 }
+        XCTAssertEqual(listings.filter(\.isGame).map(\.title), ["Chess", "Keys"])
+        XCTAssertEqual(listings.map(\.hasControls), [false, false, true])
+        XCTAssertEqual(listings.map(\.playCategory), [nil, nil, "games"])
         XCTAssertEqual(HubLibrary(pairing: f.device).noodlets, library.noodlets, "Kept for when the Hub is away")
         f.hub.access.setOffers(.noodlets, false)
         try await library.refresh()
@@ -536,13 +539,16 @@ import XCTest
         XCTAssertEqual(card?.image, Data("picture".utf8))
         XCTAssertTrue(applet.opened.isEmpty)
         XCTAssertEqual(card?.isGame, false)
+        XCTAssertEqual(card?.hasControls, false)
         applet.categories[noodlet] = "games"
         let categorised = try await hub.bots.card(of: attachment, in: bot.conversationID, for: user)
         XCTAssertEqual(categorised?.isGame, true)
+        XCTAssertEqual(categorised?.hasControls, false)
         applet.categories[noodlet] = nil
         applet.controls = Gamepad(buttons: [Gamepad.Button(key: "space")])
         let controlled = try await hub.bots.card(of: attachment, in: bot.conversationID, for: user)
         XCTAssertEqual(controlled?.isGame, true)
+        XCTAssertEqual(controlled?.hasControls, true)
         applet.sources[noodlet] = root.appendingPathComponent("SomeoneElse/Counter.noodlet").path
         do {
             _ = try await hub.bots.card(of: attachment, in: bot.conversationID, for: user)

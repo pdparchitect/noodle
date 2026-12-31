@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Devices can now tell which noodlets support a game controller, even when their category is Games.
+
 ## [0.81.0] - 2026-12-31
 
 ### Added

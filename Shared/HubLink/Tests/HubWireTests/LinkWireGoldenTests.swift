@@ -13,6 +13,33 @@ final class LinkWireGoldenTests: XCTestCase {
     private static let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .appendingPathComponent("Fixtures/wire-golden.json")
 
+    func testControllerSupportIsOptionalInBothDirections() throws {
+        struct OlderCard: Codable, Equatable {
+            let title: String
+            let isGame: Bool?
+        }
+        struct OlderListing: Codable, Equatable {
+            let id: UUID
+            let manifest: Data
+        }
+        let oldCard = OlderCard(title: "Chess", isGame: true)
+        let oldListing = OlderListing(id: UUID(), manifest: Data(#"{"title":"Chess","category":"games"}"#.utf8))
+        let encoder = LinkProtocol.encoder, decoder = LinkProtocol.decoder
+        var card = try decoder.decode(LinkCardInfo.self, from: encoder.encode(oldCard))
+        var listing = try decoder.decode(LinkKeptNoodlet.self, from: encoder.encode(oldListing))
+        XCTAssertNil(card.hasControls)
+        XCTAssertNil(listing.hasControls)
+        for supported in [false, true] {
+            card.hasControls = supported
+            listing.hasControls = supported
+            let cardData = try encoder.encode(card), listingData = try encoder.encode(listing)
+            XCTAssertEqual(try decoder.decode(OlderCard.self, from: cardData), oldCard)
+            XCTAssertEqual(try decoder.decode(OlderListing.self, from: listingData), oldListing)
+            XCTAssertEqual(try decoder.decode(LinkCardInfo.self, from: cardData), card)
+            XCTAssertEqual(try decoder.decode(LinkKeptNoodlet.self, from: listingData), listing)
+        }
+    }
+
     func testEveryMessageMatchesTheGolden() throws {
         let samples = LinkWireSamples.all
         XCTAssertEqual(Set(samples.map(\.label)).count, samples.count, "Sample labels must be unique")

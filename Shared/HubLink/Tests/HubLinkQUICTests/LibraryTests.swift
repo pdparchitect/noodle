@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
-import HubLink
+@testable import HubLink
 import XCTest
 
 final class LibraryTests: XCTestCase {
@@ -10,6 +10,31 @@ final class LibraryTests: XCTestCase {
 
     private func noodlet(_ title: String, _ category: String? = nil, hub: String? = nil, bots: Set<UUID> = [], opened: TimeInterval? = nil) -> LibraryListing {
         LibraryListing(id: UUID(), kind: .noodlet, title: title, category: category, hub: hub, bots: bots, openedAt: opened.map(Date.init(timeIntervalSince1970:)))
+    }
+
+    @MainActor func testPlayReadsCurrentAndOlderHubListings() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let hub = HubPairing.Hub(name: "Studio", key: LinkIdentity().publicKey, endpoints: [], userName: "Ada")
+        try JSONEncoder().encode(hub).write(to: folder.appendingPathComponent("hub.json"))
+        let chess = Data(#"{"title":"Chess","category":"games"}"#.utf8)
+        let media = Data(#"{"title":"Player","category":"media","controls":{}}"#.utf8)
+        let items = [
+            LinkKeptNoodlet(id: UUID(), manifest: chess),
+            LinkKeptNoodlet(id: UUID(), manifest: chess, hasControls: false),
+            LinkKeptNoodlet(id: UUID(), manifest: media, hasControls: true),
+            LinkKeptNoodlet(id: UUID(), manifest: Data(#"{"title":"Notes","category":"writing"}"#.utf8))
+        ]
+        try JSONEncoder().encode(items).write(to: folder.appendingPathComponent("noodlets.json"))
+        let library = HubLibrary(pairing: HubPairing(directory: folder, deviceName: "Laptop"))
+        let listings = library.listings(computers: [], browsers: []) { $0 }
+        XCTAssertEqual(listings.map(\.isGame), [true, true, true, false])
+        XCTAssertEqual(listings.map(\.hasControls), [nil, false, true, nil])
+        XCTAssertEqual(listings.map(\.playCategory), ["games", nil, "media", nil])
+        let tabs = PlayCategories(listings.map(\.playCategory)).tabs
+        XCTAssertEqual(tabs, ["games", "media"])
+        XCTAssertEqual(tabs.map(PlayCategories.title), tabs.map { LibrarySection.category($0).title })
     }
 
     func testRowsHoldWhatThereIsInOrder() {

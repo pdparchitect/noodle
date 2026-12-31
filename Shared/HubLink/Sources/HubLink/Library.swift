@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
+import SurfaceWire
 
 /// A noodlet, computer or browser the person can find in the Library, wherever it is kept.
 public struct LibraryListing: Identifiable, Hashable, Sendable {
@@ -15,6 +16,12 @@ public struct LibraryListing: Identifiable, Hashable, Sendable {
     public var category: String?
     /// A noodlet played as a game: in that category, or with keys of its own.
     public var isGame: Bool
+    /// Older Hubs only offered the broader game classification.
+    public var hasControls: Bool?
+    public var playCategory: String? {
+        guard kind == .noodlet else { return nil }
+        return Gamepad.playCategory(category: category, hasControls: hasControls ?? isGame)
+    }
     /// A noodlet marked private, which can't be published.
     public var isPrivate: Bool
     /// The key of the Hub that keeps it; nil for this device's own.
@@ -26,7 +33,7 @@ public struct LibraryListing: Identifiable, Hashable, Sendable {
     /// How the spaces it is pinned in name it.
     public var pin: CustomSpace.Member { CustomSpace.Member(hub: hub, id: id) }
 
-    public init(id: UUID, kind: Kind, title: String, detail: String? = nil, category: String? = nil, isGame: Bool = false, isPrivate: Bool = false, hub: String? = nil,
+    public init(id: UUID, kind: Kind, title: String, detail: String? = nil, category: String? = nil, isGame: Bool = false, hasControls: Bool? = nil, isPrivate: Bool = false, hub: String? = nil,
                 bots: Set<UUID> = [], openedAt: Date? = nil) {
         self.id = id
         self.kind = kind
@@ -34,6 +41,7 @@ public struct LibraryListing: Identifiable, Hashable, Sendable {
         self.detail = detail
         self.category = category
         self.isGame = isGame
+        self.hasControls = hasControls
         self.isPrivate = isPrivate
         self.hub = hub
         self.bots = bots
@@ -53,7 +61,7 @@ public enum LibrarySection: Hashable, Sendable {
     public var title: String {
         switch self {
         case .recent: "Recent"
-        case .category(let name): name.capitalized
+        case .category(let name): PlayCategories.title(for: name)
         case .computers: "Computers"
         case .browsers: "Browsers"
         case .privates: "Private"
