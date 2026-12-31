@@ -15,7 +15,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "ProductIdentity"),
-        .target(name: "BuildInformation"),
+        .target(name: "BuildInformation", dependencies: ["ProductIdentity"]),
         .testTarget(name: "BuildInformationTests", dependencies: ["BuildInformation"]),
         .testTarget(name: "ProductIdentityTests", dependencies: ["ProductIdentity"]),
         .target(name: "NoodleEmoji"),

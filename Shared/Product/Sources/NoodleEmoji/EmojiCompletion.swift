@@ -59,7 +59,9 @@ public struct EmojiCompletion: Equatable, Sendable {
         if let previous = text[..<colon].last, !previous.isWhitespace && !"([{".contains(previous) { return nil }
         guard !insideCode(text[..<colon]) else { return nil }
         let typed = text[start..<end]
-        guard typed != "D", closed || typed.first?.isLetter == true else { return nil }
+        // :D, :p and :o are smileys people type themselves. One more letter opens the list.
+        let smiley = ["D", "P", "p", "O", "o", "X", "x"].contains(String(typed))
+        guard closed || (!smiley && typed.first?.isLetter == true) else { return nil }
         let query = typed.lowercased()
         let matches = search(query, exact: closed, recent: recent)
         guard !matches.isEmpty else { return nil }

@@ -10,10 +10,10 @@ final class EmojiCompletionTests: XCTestCase {
     }
 
     func testOpensAtWordBoundariesOnly() {
-        for text in [":s", "OK :sm", "(:sm", "[:sm", "{:sm", "\n:sm", "😋 :Sm"] {
+        for text in [":s", ":pi", ":ok", "OK :sm", "(:sm", "[:sm", "{:sm", "\n:sm", "😋 :Sm"] {
             XCTAssertNotNil(request(text), text)
         }
-        for text in [":", ":)", ":D", ":1", "10:30", "https://", "note:this", "a:smile:", "😋:sm", ":znotanemoji"] {
+        for text in [":", ":)", ":D", ":p", "OK :P", ":o", ":x", ":1", "10:30", "https://", "note:this", "a:smile:", "😋:sm", ":znotanemoji"] {
             XCTAssertNil(request(text), text)
         }
         XCTAssertNil(EmojiCompletion.request(in: ":sm", selection: NSRange(location: 1, length: 1)))

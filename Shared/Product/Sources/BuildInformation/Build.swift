@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
+import ProductIdentity
 #if os(Linux)
 import Glibc
 #elseif canImport(Darwin)
@@ -48,10 +49,10 @@ public struct NoodleBuild: Sendable, CustomStringConvertible {
               let version = info["CFBundleShortVersionString"] as? String, !version.isEmpty else { return nil }
         switch tool {
         case "noodle-computer":
-            let base = "com.pdparchitect.noodle.computer"
+            let base = ProductIdentity.noodle.identifier + ".computer"
             guard [base, base + ".local", base + ".tests"].contains(id) else { return nil }
         case "noodle-browser":
-            let base = "com.pdparchitect.noodle.browser"
+            let base = ProductIdentity.noodle.identifier + ".browser"
             guard [base, base + ".local"].contains(id) else { return nil }
         case "messenger":
             // Every host, including a local instance with a custom bundle ID, declares this key.
