@@ -21,6 +21,31 @@ for your approval.
    team. Or just tell an agent what you have seen: when it finds something worth
    a record, it opens the Investigation itself and leads it.
 
+## Never miss an Investigation
+
+Pion notifies you when an agent opens an Investigation, even while you are using
+Pion and whatever a group’s notifications are set to. To make sure it reaches you:
+
+1. In **System Settings → Notifications → Pion**, allow notifications and choose
+   **Persistent** so each one stays until you dismiss it.
+2. In **System Settings → Focus**, choose each Focus you use, Do Not Disturb
+   included, and add Pion to the apps allowed to notify you.
+
+## Keep Pion running
+
+Agents and alerts stop while Pion is closed. In **Settings → General**, turn on
+**Keep Pion running**. Pion then opens when you log in, and opens again if it
+crashes or is force quit.
+
+If you quit Pion, it stays closed. A notification reminds you after five minutes
+and then every hour, until you open it.
+
+If the switch says it needs approval, choose **Open System Settings** and turn
+Pion on in **Login Items**.
+
+Nothing runs while your Mac is asleep, off or offline, and no notification can
+tell you so.
+
 ## Dashboards and presentations
 
 Ask an agent to make an applet from the findings in an Investigation. For example,

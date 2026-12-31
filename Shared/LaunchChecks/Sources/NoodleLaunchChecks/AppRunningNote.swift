@@ -16,7 +16,7 @@ public struct AppRunningNote: Sendable {
 
     /// In the app group that the app and its helper both name in their Info.plist; nil in a build signed without it.
     public init?(bundle: Bundle = .main) {
-        guard let group = bundle.object(forInfoDictionaryKey: "NoodleHubGroup") as? String,
+        guard let group = bundle.object(forInfoDictionaryKey: "NoodleKeeperGroup") as? String,
               let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else { return nil }
         self.init(folder: folder)
     }

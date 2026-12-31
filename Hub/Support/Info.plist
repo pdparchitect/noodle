@@ -66,7 +66,7 @@
 	<string>$(DEVELOPMENT_TEAM).com.pdparchitect.noodle.browsers$(HUB_COMPANION_SUFFIX)</string>
 	<key>NoodleComputerGroup</key>
 	<string>$(DEVELOPMENT_TEAM).com.pdparchitect.noodle.computers$(HUB_COMPANION_SUFFIX)</string>
-	<key>NoodleHubGroup</key>
+	<key>NoodleKeeperGroup</key>
 	<string>$(DEVELOPMENT_TEAM).$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>NoodleApplicationIdentifier</key>
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>

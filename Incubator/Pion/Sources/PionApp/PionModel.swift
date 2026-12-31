@@ -30,6 +30,8 @@ import UniformTypeIdentifiers
     let harnessProfiles: HarnessProfilesController
     /// What the agents used, as Noodle keeps it, for the Usage window.
     let usage: UsageHistory
+    /// Whether Pion is opened again by itself, and what says it is not running.
+    let keepRunning = KeepRunning()
     /// Each agent's spending budget, counted from `usage`, as in Noodle.
     let budgets: BotBudgets
     let computers: ComputerController
