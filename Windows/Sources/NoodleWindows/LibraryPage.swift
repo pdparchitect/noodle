@@ -19,11 +19,68 @@ extension HubChats {
     }
 }
 
+/// Only the computers the Hub lists for the signed-in person can supply a screen, including when off.
+/// A Hub can be joined again as another person in the same pairing directory.
+@MainActor final class LibraryScreens {
+    private let root: URL
+    private let write: (Data, URL) throws -> Void
+    private var folder: URL?
+    private(set) var user: UUID?
+    private var computers: Set<UUID>?
+    private(set) var revision = 0
+
+    init(directory: URL, write: @escaping (Data, URL) throws -> Void = AtomicFile.write) {
+        self.write = write
+        root = directory.appendingPathComponent("Computer Screens", isDirectory: true)
+    }
+
+    func update(status: LinkStatus?, computers listed: [LinkComputer]?) {
+        let user = status.flatMap { $0.offersComputers && $0.hasLibrary ? $0.userID : nil }
+        let next = user.map { root.appendingPathComponent($0.uuidString, isDirectory: true) }
+        let ids = listed.map { Set($0.filter { $0.hasDesktop != false }.map(\.id)) }
+        guard next != folder || ids != computers else { return }
+        revision += 1
+        let files = FileManager.default
+        // On reopening, wait for the person's first listing (which can itself be empty)
+        // before pruning their folder. There can also be a previous person's folder.
+        if next != folder || revision == 1 {
+            for name in (try? files.contentsOfDirectory(atPath: root.path)) ?? [] where name != user?.uuidString {
+                try? files.removeItem(at: root.appendingPathComponent(name))
+            }
+        }
+        if let next, let ids {
+            for name in (try? files.contentsOfDirectory(atPath: next.path)) ?? [] {
+                let file = next.appendingPathComponent(name)
+                if let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent), !ids.contains(id) {
+                    try? files.removeItem(at: file)
+                }
+            }
+        }
+        self.user = user
+        folder = next
+        computers = ids
+    }
+
+    func file(_ id: UUID) -> URL? { folder.map { ComputerScreens.file(id, in: $0) } }
+
+    func load(_ id: UUID, current: () -> Bool, request: (LinkRequest) async throws -> LinkResponse,
+              show: (Data?) -> Void) async {
+        guard let file = file(id), let folder, computers?.contains(id) == true else { return }
+        let revision = revision
+        await ComputerScreens.load(id, in: folder, allowed: { self.revision == revision && current() },
+                                   request: request, write: write) { data in
+            if data == nil { try? FileManager.default.removeItem(at: file) }
+            show(data)
+        }
+    }
+}
+
 /// Keep the last snapshot for offline browsing. Reload after reconnecting or a change event.
 /// Serialize requests so a slow old response cannot replace a newer list.
 @MainActor final class JoinedLibrary {
     let chats: HubChats
     let cache: HubLibrary
+    let screens: LibraryScreens
     private var revision: Int?
     private var loading = false
     private var requested = false
@@ -31,9 +88,12 @@ extension HubChats {
     init(_ chats: HubChats) {
         self.chats = chats
         cache = HubLibrary(pairing: chats.pairing)
+        screens = LibraryScreens(directory: chats.pairing.directory)
     }
 
     func followChanges() {
+        let status = chats.pairing.status
+        screens.update(status: status, computers: chats.computerListUserID == status?.userID ? chats.computers : nil)
         let next = chats.noodletRevision
         guard chats.isConnected, chats.pairing.status?.hasLibrary == true, chats.pairing.status?.offersNoodlets == true
         else { revision = nil; requested = false; return }
@@ -49,6 +109,16 @@ extension HubChats {
                 do { try await cache.refresh() } catch { revision = nil }
             }
         }
+    }
+
+    func screen(_ id: UUID, show: (Data?) -> Void) async {
+        let pairing = chats.pairing
+        guard let user = screens.user, let hub = chats.spaceKey else { return }
+        await screens.load(id, current: {
+            self.chats.spaceKey == hub && pairing.status?.userID == user && pairing.status?.hasLibrary == true
+                && self.chats.computerListUserID == user && self.chats.offersComputers
+                && self.chats.computers.contains { $0.id == id && $0.hasDesktop != false }
+        }, request: pairing.request, show: show)
     }
 
     func listings(computers: [LinkComputer]) -> [LibraryListing] {
@@ -133,6 +203,7 @@ extension LibrarySection {
     private var pins: [String]?
     private var names: [String: String] = [:]
     private var metadata: [CustomSpace.Member: String] = [:]
+    private var screenRevisions: [ObjectIdentifier: Int] = [:]
     private var found: [LibraryListing] = []
     private var appending = false
     private var previews: [Task<Void, Never>] = []
@@ -187,10 +258,12 @@ extension LibrarySection {
         else { back?(); return }
         let names = Dictionary(space.hubs.map { ($0.key, $0.name) }, uniquingKeysWith: { first, _ in first })
         var metadata: [CustomSpace.Member: String] = [:]
+        var revisions: [ObjectIdentifier: Int] = [:]
         for chats in hubs.hubs.chats {
             guard let key = chats.spaceKey else { continue }
             switch section {
             case .computers:
+                revisions[chats.id] = hubs.library(on: chats).screens.revision
                 for pc in chats.computers { metadata[CustomSpace.Member(hub: key, id: pc.id)] = pc.state }
             case .browsers:
                 for browser in chats.browsers where browser.paused { metadata[CustomSpace.Member(hub: key, id: browser.id)] = "Paused for bots" }
@@ -200,7 +273,9 @@ extension LibrarySection {
                 }
             }
         }
-        guard items != shelf.items || pins != space.pins || names != self.names || metadata != self.metadata else { return }
+        guard items != shelf.items || pins != space.pins || names != self.names || metadata != self.metadata
+            || revisions != screenRevisions else { return }
+        screenRevisions = revisions
         self.metadata = metadata
         items = shelf.items
         pins = space.pins
@@ -260,7 +335,7 @@ extension LibrarySection {
         appending = true
         defer { appending = false }
         let end = Self.batchEnd(start: first, count: found.count, columns: columns, height: root.viewportHeight, through: index)
-        var pictures: [(HubLibrary, UUID, Grid)] = []
+        var pictures: [(JoinedLibrary, LibraryListing, Grid)] = []
         let widths = String(repeating: #"<ColumnDefinition Width="*"/>"#, count: columns)
         for start in stride(from: first, to: end, by: columns) {
             let line = Xaml.load("""
@@ -273,23 +348,31 @@ extension LibrarySection {
                 let card = tile(item)
                 try? Grid.setColumn(card, Int32(index))
                 line.children.append(card)
-                if item.kind == .noodlet, metadata[item.pin] != nil, let chats = hubs.hubs.chats.first(where: { $0.spaceKey == item.hub }) {
-                    pictures.append((hubs.library(on: chats).cache, item.id, Xaml.find(card, "Preview")))
+                if item.kind == .computer || (item.kind == .noodlet && metadata[item.pin] != nil),
+                   let chats = hubs.hubs.chats.first(where: { $0.spaceKey == item.hub }) {
+                    pictures.append((hubs.library(on: chats), item, Xaml.find(card, "Preview")))
                 }
             }
         }
         guard !pictures.isEmpty else { return }
         previews.append(Task {
-            for (cache, id, preview) in pictures {
+            for (library, item, preview) in pictures {
                 guard !Task.isCancelled else { return }
-                guard let file = await cache.pictureFile(of: id), !Task.isCancelled, let image: Grid = Xaml.words("""
-                <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
-                  <Image Stretch="UniformToFill"><Image.Source>
-                    <BitmapImage UriSource="\(MessageText.escaped(file.absoluteString))" DecodePixelWidth="480"/>
-                  </Image.Source></Image>
-                </Grid>
-                """) else { continue }
-                preview.children.append(image)
+                if item.kind == .computer {
+                    await library.screen(item.id) { data in
+                        if preview.children.size > 1 { preview.children.removeAt(1) }
+                        if let data, let image = ScreenPicture.image(data) { preview.children.append(image) }
+                    }
+                } else if let file = await library.cache.pictureFile(of: item.id), !Task.isCancelled,
+                          let image: Grid = Xaml.words("""
+                    <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+                      <Image Stretch="UniformToFill"><Image.Source>
+                        <BitmapImage UriSource="\(MessageText.escaped(file.absoluteString))" DecodePixelWidth="480"/>
+                      </Image.Source></Image>
+                    </Grid>
+                    """) {
+                    preview.children.append(image)
+                }
             }
         })
     }
