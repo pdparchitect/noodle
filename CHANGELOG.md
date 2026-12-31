@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
+- In Windows Hub chats, rest the pointer on a noodlet card to see a silent preview. Turning off Windows animations keeps the picture still.
 - On Windows, click a noodlet card in a Hub conversation to open it live.
 
 ### Fixed

@@ -518,6 +518,29 @@ import ProductIdentity
         ComputerWindow.show(on: row.chats, item: item, title: file.card?.title ?? file.filename, card: card.surface)
     }
 
+    /// The posted picture can be old. Fetch the current still and revision together, then let the Hub
+    /// authorize the clip for this conversation and attachment, including on a cache hit.
+    func noodletPreview(of attachment: ShownAttachment, in id: String) async -> NoodletCardPreview? {
+        guard let (row, message, file) = message(of: attachment, in: id),
+              case .noodlet? = LiveCard.item(in: file.url), file.url == attachment.url,
+              message.conversationID == row.thread.conversationID else { return nil }
+        let chats = row.chats, pairing = chats.pairing, conversation = message.conversationID
+        guard let user = pairing.status?.userID, let hub = pairing.hub?.key else { return nil }
+        let generation = chats.noodletRevision
+        let current = { [weak self] in
+            chats.isConnected && chats.noodletRevision == generation && pairing.hub?.key == hub &&
+            pairing.status?.userID == user && pairing.status?.offersNoodlets == true &&
+            self?.hubs.chats.contains(where: { $0 === chats }) == true
+        }
+        guard current(), case .linkCard(let card?) = try? await pairing.request(.linkCard(
+            conversationID: conversation, attachmentID: file.id)), let image = card.image,
+              !Task.isCancelled, current(), self.message(of: attachment, in: id)?.2.url == file.url else { return nil }
+        let cache = library(on: chats).cache
+        return NoodletCardPreview(title: card.title, image: image, revision: card.previewRevision, current: current) { revision in
+            try await cache.cardClip(conversationID: conversation, attachmentID: file.id, revision: revision)
+        }
+    }
+
     /// Where a file can be forwarded: every bot and group that takes messages now, but its own conversation.
     func forwardTargets(leaving id: String) -> [ChatRow] {
         sections.filter { $0.title != "Approvals" }.flatMap(\.rows).filter { row in

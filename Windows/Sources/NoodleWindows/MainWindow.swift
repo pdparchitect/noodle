@@ -122,6 +122,9 @@ import WinUI
                 Task { @MainActor in await Dialog.tell("Can’t open live view", error.localizedDescription, over: self.root) }
             }
         }
+        conversation.noodletPreview = { [weak self] attachment, id in
+            await self?.hubs?.noodletPreview(of: attachment, in: id)
+        }
         conversation.attachmentAction = { [weak self] action, attachment, id in self?.act(action, attachment, in: id) }
         source.onReply = { [weak self] reply in
             guard let self else { return }
@@ -1276,6 +1279,7 @@ import WinUI
         opened.pane.pickFiles = { [window = opened.window] in await Self.pickFiles(for: window) }
         opened.pane.saveTable = conversation.saveTable
         opened.pane.openLiveCard = conversation.openLiveCard
+        opened.pane.noodletPreview = conversation.noodletPreview
         opened.pane.attachmentAction = conversation.attachmentAction
         opened.pane.signIn = conversation.signIn
         opened.pane.retryAfterSignIn = conversation.retryAfterSignIn
