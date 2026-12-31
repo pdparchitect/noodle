@@ -94,6 +94,17 @@ import XCTest
 
 /// The View button opens the menu over any noodlet, on the TV or on the phone.
 @MainActor final class GameMenuTests: XCTestCase {
+    func testMenuHoldWithoutViewGoesStraightBackToPlay() {
+        let hardware = HardwareGamepad(), gameMenu = GameMenu()
+        var closed = 0
+        gameMenu.follow(hardware: hardware, menu: { NoodletMenu(fromPlay: true) }, close: { closed += 1 })
+        XCTAssertFalse(hardware.hasView)
+        hardware.onView?()
+        XCTAssertEqual(closed, 1)
+        XCTAssertNil(gameMenu.selected)
+        XCTAssertNil(hardware.menu)
+    }
+
     func testTheViewButtonOpensTheMenuWithoutATV() {
         let first = LiveItem(source: .own(.noodlet(UUID())), kind: .noodlet, title: "Racer", symbol: "square.grid.2x2")
         let second = LiveItem(source: .own(.noodlet(UUID())), kind: .noodlet, title: "Tetris", symbol: "square.grid.2x2")

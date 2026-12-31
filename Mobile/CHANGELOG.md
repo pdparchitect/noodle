@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- In Play, pause on a game to see a silent video preview when one is available.
+- Play shows a grid of games and noodlets on iPad and connected screens. The iPhone keeps its carousel.
+- Press B to leave Play from the carousel. On controllers without View, hold Menu for one second to return from a game to Play.
+
+### What to Test
+
+- Check B on iPhone and in a narrow iPad window. With a controller without View, tap Menu for the game’s own menu, then hold it to return to Play.
+- Tap a game on iPad to select it and tap it again to play. Rotate or resize the window and check that the same game stays selected. On a connected screen, use the phone controls or a controller to switch tabs, launch a game, return and exit Play.
+- On iPhone, swipe quickly through Play, then rest on a game with a video. Only the centre card should fade into a silent preview. Start the game or switch apps to stop it. Check that Reduce Motion and Low Power Mode keep pictures still. With Low Data Mode on Wi-Fi or mobile data, only cached previews should play.
+
 ## [0.72.0] - 2026-12-31
 
 ### Changed
