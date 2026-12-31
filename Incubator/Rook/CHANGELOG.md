@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-31
+
 ### Added
 
 - Show Rook in the menu bar, in Settings > General. Its icon turns red while an open Mission is critical, and pulses while agents work on one. Its menu lists your recent open Missions with their severity, and your computers with their status: click one to open it.

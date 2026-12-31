@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.80.0] - 2026-12-31
+
 ### Changed
 
 - Private shares now expire. Anything shared without an end expires one day after the updated Hub first starts.

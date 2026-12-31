@@ -6,6 +6,8 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.119.0] - 2026-12-31
+
 ### Added
 
 - In a floating conversation on Mac, drag the pointer to outline a place on the screen. A curved arrow stops at the outline so you can still read the text inside. You can also click the crosshair, then click the place. Use it to add another place after opening the conversation with ⌘⌘. Review the marked picture, add a comment and press Return to attach it. The preview tells you when the field’s text goes with it and when bots can fill the field for 15 minutes after sending.
