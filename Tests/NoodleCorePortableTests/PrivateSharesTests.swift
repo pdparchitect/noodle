@@ -185,11 +185,13 @@ final class PrivateSharesTests: XCTestCase {
         XCTAssertThrowsError(try shares.request([("C", .secret)], reason: "Why", by: bot.id))
     }
 
-    /// A bot whose person wants it to keep what they shared asks for it again until removed, which every share card
-    /// offers as When Removed, rather than refusing without saying how or keeping a copy of its own.
-    func testABotAskedToKeepAShareSaysHow() {
+    /// A bot keeps a copy of what was shared when its person tells it to, and only its person: a guest or another bot
+    /// cannot.
+    func testABotKeepsAShareWhenItsPersonSaysSo() {
         for kind in [MessengerCommandKind.useShare, .openShare] {
-            XCTAssertTrue(kind.guidance.contains("share it again, expiring When Removed"), kind.rawValue)
+            XCTAssertTrue(kind.guidance.contains("unless your person tells you to keep"), kind.rawValue)
+            XCTAssertTrue(kind.guidance.contains("never a guest or another bot"), kind.rawValue)
+            XCTAssertFalse(kind.guidance.contains("even when they ask"), kind.rawValue)
         }
     }
 
