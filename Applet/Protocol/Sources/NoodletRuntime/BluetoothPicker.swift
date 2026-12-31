@@ -84,10 +84,19 @@ import WebKit
     }
     let title: String
     private(set) var devices: [Device] = []
+    private(set) var searchMessage: String? = "Looking for devices"
     init(title: String) { self.title = title }
+
+    func waitForDevices(sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) async {
+        guard devices.isEmpty else { return }
+        do { try await sleep(.seconds(10)) } catch { return }
+        guard !Task.isCancelled, devices.isEmpty else { return }
+        searchMessage = "No devices found yet. Make sure your device is on, nearby and not connected elsewhere. Still looking."
+    }
 
     /// Named devices first, each group in the order it was found, so rows stay under the pointer.
     func add(_ id: UUID, named name: String?) {
+        searchMessage = nil
         let name = name?.isEmpty == false ? name : nil
         if let index = devices.firstIndex(where: { $0.id == id }) {
             guard devices[index].name != name, name != nil else { return }
@@ -112,6 +121,10 @@ struct NoodletBluetoothPickerView: View {
             Divider()
             ScrollView {
                 LazyVStack(spacing: 0) {
+                    if let message = choices.searchMessage {
+                        Text(message).multilineTextAlignment(.center).foregroundStyle(.secondary).padding()
+                            .task { await choices.waitForDevices() }
+                    }
                     ForEach(choices.devices) { device in
                         Button { choose(device.id) } label: {
                             HStack {
@@ -126,7 +139,7 @@ struct NoodletBluetoothPickerView: View {
                     }
                 }
             }
-            .overlay { if choices.devices.isEmpty { Text("Looking for devices").foregroundStyle(.secondary) } }
+            .defaultScrollAnchor(choices.devices.isEmpty ? .center : .top, for: .alignment)
             Divider()
             HStack {
                 ProgressView().controlSize(.small)

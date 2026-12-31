@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- If a noodlet finds no Bluetooth devices after ten seconds, the picker suggests what to check and keeps looking.
+
 ### Added
 
 - Noodle can play a noodlet’s preview video on its conversation card while the same preview is available.

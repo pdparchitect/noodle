@@ -9,6 +9,7 @@
 
 ### Changed
 
+- If a noodlet finds no Bluetooth devices after ten seconds, the picker suggests what to check and keeps looking.
 - Private requests for files or secrets have a purple lock and outline until you answer or the request ends.
 - In Edit Bot, one Sharing row shows the total across Hubs. Choose a Hub to see its people.
 
@@ -18,6 +19,7 @@
 
 ### What to Test
 
+- Check that a Bluetooth picker with no results offers help after ten seconds and lists devices that appear later.
 - Check that only unanswered private requests are purple. Try Share and Decline in light and dark mode with Increase Contrast on.
 - Check that Activity starts with the harness name, follows a model switch without reopening the screen and clears the subtitle when the bot stops.
 - Open Activity while a bot is using another login. Check that its name is marked temporary and disappears when the bot returns to its own login.
