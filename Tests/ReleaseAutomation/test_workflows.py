@@ -1393,6 +1393,8 @@ class QuickTestWorkflowTests(unittest.TestCase):
                     setup['metal'] = str('xcodebuild -downloadComponent MetalToolchain' in runs).lower()
                     setup['fixture'] = str('build-sandbox-cli-fixture.sh' in runs).lower()
                 setups[('linux' if container else 'macos', package[1] if package else '.')] = (name, setup)
+        setups[('windows', 'Windows')] = ('test-windows.ps1', {'runner': self.release['test-windows']['runs-on'],
+                                                              'scratch': 'Windows/.build'})
         runner = self.release['test-server-windows']['runs-on']
         for script in sorted((ROOT / 'scripts').glob('test-*-windows.ps1')):
             for package, scratch in re.findall(r"Path = '([^']+)'; Scratch = '([^']+)'", script.read_text()):
@@ -1415,6 +1417,21 @@ class QuickTestWorkflowTests(unittest.TestCase):
         for name in ['test-terminal-linux', 'test-server-linux']:
             container = self.release[name]['container']
             self.assertEqual(container if isinstance(container, str) else container['image'], image, name)
+
+    def test_windows_app_generates_bindings_before_building(self):
+        steps = self.jobs['windows']['steps']
+        assets = next(i for i, step in enumerate(steps) if 'git lfs pull' in step.get('run', ''))
+        bindings = next(i for i, step in enumerate(steps) if 'generate-bindings.ps1' in step.get('run', ''))
+        tests = next(i for i, step in enumerate(steps) if step.get('id') == 'tests')
+        self.assertLess(assets, bindings)
+        self.assertLess(bindings, tests)
+        for path in ['AppIcon.appiconset/*', 'NoodleBrand/Faces/*']:
+            self.assertIn(path, steps[assets]['run'])
+        self.assertIn('-Architecture (Get-SwiftTargetArchitecture)', steps[bindings]['run'])
+        for package, expected in [('./Windows/', True), ('Shared/WindowsPOSIX', False), ('Server', False)]:
+            plan = self.plan(package, platform='windows')
+            for index in [assets, bindings]:
+                self.assertEqual(condition(steps[index]['if'], {'needs.plan.outputs.dir': plan['dir']}), expected)
 
     def test_runs_only_by_hand_with_a_filter_and_reads_only(self):
         triggers = self.flow.get('on', self.flow.get('true'))

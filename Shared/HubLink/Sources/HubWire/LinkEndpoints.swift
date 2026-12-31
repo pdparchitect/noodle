@@ -1,35 +1,57 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+import Foundation
 #if canImport(SystemConfiguration)
 import Darwin
-import Foundation
 import Synchronization
 #if os(macOS)
 import SystemConfiguration
 #endif
+#endif
 
 extension LinkEndpoint {
-    #if os(macOS)
-    /// This Mac's own addresses: its Bonjour name, its Tailscale MagicDNS name, then every IPv4
-    /// and routable IPv6 address on an active interface. Loopback and link-local addresses are left out: a device on
-    /// the same Mac reaches the Hub the same way a device across the room does.
+    /// This machine's reachable addresses, with local names first where available.
     public static func local(port: UInt16) -> [LinkEndpoint] {
-        var hosts: [String] = []
-        if let name = SCDynamicStoreCopyLocalHostName(nil) as String?, !name.isEmpty {
-            hosts.append("\(name).local")
-        }
-        let addresses = LinkInterfaceAddress.system().filter { !$0.isLoopback }
-        let ipv4 = addresses.filter { !$0.address.contains(":") }.map(\.address)
-        let ipv6 = addresses.filter { $0.address.contains(":") }.map(\.address)
-        for address in ipv4 {
-            if let name = tailnetName(of: address, resolve: cachedReverseLookup) { hosts.append(name) }
-        }
-        var seen = Set<String>()
-        return (hosts + ipv4 + ipv6).filter { seen.insert($0).inserted }.map { LinkEndpoint(host: $0, port: port) }
+        local(port: port, addresses: numeric(port: port, interfaces: LinkInterfaceAddress.system()))
     }
-    #endif
 
+    /// Use the same snapshot for the wildcard listener and the addresses it advertises.
+    static func numeric(port: UInt16, interfaces: [LinkInterfaceAddress]) -> [LinkEndpoint] {
+        var seen = Set<String>()
+        return interfaces.filter { !$0.isLoopback && seen.insert($0.address).inserted }
+            .map { LinkEndpoint(host: $0.address, port: port) }
+    }
+
+    fileprivate static func local(port: UInt16, addresses: [LinkEndpoint]) -> [LinkEndpoint] {
+        guard !addresses.isEmpty else { return [] }
+        let ipv4 = addresses.filter { !$0.host.contains(":") }
+        let ipv6 = addresses.filter { $0.host.contains(":") }
+        var names: [LinkEndpoint] = []
+        #if os(macOS)
+        if let name = SCDynamicStoreCopyLocalHostName(nil) as String?, !name.isEmpty {
+            names.append(LinkEndpoint(host: "\(name).local", port: port))
+        }
+        for address in ipv4 {
+            if let name = tailnetName(of: address.host, resolve: cachedReverseLookup) {
+                names.append(LinkEndpoint(host: name, port: port))
+            }
+        }
+        #endif
+        var seen = Set<LinkEndpoint>()
+        return (names + ipv4 + ipv6).filter { seen.insert($0).inserted }
+    }
+}
+
+extension LinkNetwork.Resolved {
+    /// Never add the machine's other addresses or names to an interface or IP binding.
+    public var endpoints: [LinkEndpoint] {
+        host == nil ? LinkEndpoint.local(port: binding.port, addresses: advertised) : advertised
+    }
+}
+
+#if canImport(SystemConfiguration)
+extension LinkEndpoint {
     /// The name Tailscale gives an address in its 100.64.0.0/10 range, which stays reachable
     /// wherever the device is on the tailnet. Nil for any other address.
     static func tailnetName(of address: String, resolve: (String) -> String?) -> String? {

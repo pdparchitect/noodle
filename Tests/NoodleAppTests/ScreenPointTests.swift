@@ -9,6 +9,31 @@ import NoodleCore
 final class ScreenPointTests: XCTestCase {
     private let display = CGRect(x: -6000, y: -500, width: 6000, height: 4000)
 
+    func testArrowStopsAtOutlineAndFollowsCurve() throws {
+        for end in [CGPoint(x: 0, y: 140), CGPoint(x: 0, y: -140), CGPoint(x: 29, y: 0),
+                    CGPoint(x: -320, y: 120), CGPoint(x: 2800, y: -700)] {
+            let mark = CGRect(x: end.x - 8, y: end.y - 8, width: 16, height: 16)
+            let arc = try XCTUnwrap(PointArc(from: .zero, to: end, mark: mark))
+            let outer = mark.insetBy(dx: -1.25, dy: -1.25)
+            XCTAssertFalse(NSBezierPath(roundedRect: outer, xRadius: 7.25, yRadius: 7.25).contains(arc.tip))
+            let inside = outer.insetBy(dx: -0.1, dy: -0.1)
+            XCTAssertTrue(NSBezierPath(roundedRect: inside, xRadius: 7.35, yRadius: 7.35).contains(arc.tip))
+
+            // Extend the drawn shaft to its tip. Projection along the drag is linear.
+            func projection(_ p: CGPoint) -> CGFloat { p.x * end.x + p.y * end.y }
+            let t = (projection(arc.tip) - projection(arc.start)) / (projection(arc.shaftEnd) - projection(arc.start))
+            let dx = (1 - t) * (arc.control.x - arc.start.x) + t * (arc.shaftEnd.x - arc.control.x)
+            let dy = (1 - t) * (arc.control.y - arc.start.y) + t * (arc.shaftEnd.y - arc.control.y)
+            let ax = arc.tip.x - (arc.left.x + arc.right.x) / 2
+            let ay = arc.tip.y - (arc.left.y + arc.right.y) / 2
+            XCTAssertEqual(ax / hypot(ax, ay), dx / hypot(dx, dy), accuracy: 1e-6)
+            XCTAssertEqual(ay / hypot(ax, ay), dy / hypot(dx, dy), accuracy: 1e-6)
+            XCTAssertGreaterThan(projection(arc.start), 0)
+            XCTAssertGreaterThan(projection(arc.shaftEnd), projection(arc.start))
+        }
+        XCTAssertNil(PointArc(from: .zero, to: CGPoint(x: 0, y: 15), mark: nil))
+    }
+
     func testFrontWindowWinsWithoutReadingContent() {
         let point = CGPoint(x: -900, y: 50)
         func window(_ id: Int, _ rect: CGRect) -> [String: Any] {
@@ -70,6 +95,45 @@ final class ScreenPointTests: XCTestCase {
         XCTAssertEqual(recording, "To point at the screen, allow Noodle in System Settings → Privacy & Security → Screen Recording.")
         XCTAssertTrue(PointToolbarControl.permissionMessage(accessibility: false, recording: true)?.hasSuffix("Accessibility.") == true)
         XCTAssertNil(PointToolbarControl.permissionMessage(accessibility: true, recording: true))
+    }
+
+    func testEscapeDuringToolbarDragReturnsReleaseToWindowWithoutOpeningComment() throws {
+        // Stand in for the toolbar's tracking loop. If the window gets the initial
+        // press, the toolbar can hold Escape until after the drop.
+        final class TrackingWindow: NSWindow {
+            var received: [NSEvent.EventType] = []
+            override func sendEvent(_ event: NSEvent) { received.append(event.type) }
+        }
+        let app = NSApplication.shared
+        let window = TrackingWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200),
+                                    styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let pointer = ScreenPointer()
+        defer { pointer.cancel(); window.close() }
+        let button = PointButton(frame: NSRect(x: 0, y: 0, width: 36, height: 28))
+        window.contentView?.addSubview(button)
+        var starts = 0
+        button.start = { [weak button] pressed in
+            guard let button else { return }
+            starts += 1
+            pointer.begin(from: button, mouseDown: pressed) { _, _ in XCTFail("Opened a comment after Escape") }
+        }
+        func send(_ type: NSEvent.EventType, at point: NSPoint) throws {
+            app.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)))
+        }
+        try send(.leftMouseDown, at: NSPoint(x: 16, y: 12))
+        XCTAssertEqual(starts, 1)
+        XCTAssertFalse(window.received.contains(.leftMouseDown))
+        let destination = NSPoint(x: 165, y: 120)
+        try send(.leftMouseDragged, at: destination)
+        app.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: destination, modifierFlags: [],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+            charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)))
+        try send(.leftMouseUp, at: destination)
+        XCTAssertFalse(window.received.contains(.keyDown))
+        XCTAssertTrue(window.received.contains(.leftMouseUp), "Cancelled pointing must no longer consume the drop")
+        XCTAssertEqual(starts, 1)
     }
 
     func testCancellingWhileAimingNeverStartsACapture() async {

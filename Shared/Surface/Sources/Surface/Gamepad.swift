@@ -5,13 +5,6 @@ import SwiftUI
 // Everything that imports Surface sees the controls' data model as before.
 @_exported import SurfaceWire
 
-extension Gamepad.Pad {
-    /// The keys a stick or d-pad at `x`, `y` holds, each -1...1 with up positive.
-    public func held(x: Float, y: Float) -> Set<String> {
-        GamepadLayout.directions(at: CGPoint(x: 1 + CGFloat(x), y: 1 - CGFloat(y)), in: CGRect(x: 0, y: 0, width: 2, height: 2), pad: self)
-    }
-}
-
 extension Gamepad {
     /// Where `control` goes on `controller`: pads to its sticks, buttons by position from the one
     /// under the thumb, and whatever it has no room for onto the screen.
@@ -62,29 +55,6 @@ public struct GamepadController: Equatable, Sendable {
 
 public enum GamepadSlot: Equatable, Sendable {
     case pad(Int), button(String), menu, screen
-}
-
-/// A key going down or coming up.
-public struct GamepadKeyChange: Equatable, Sendable {
-    public var key: String
-    public var pressed: Bool
-    public init(key: String, pressed: Bool) {
-        self.key = key
-        self.pressed = pressed
-    }
-
-    /// Releases come first, so sliding a thumb across never holds opposite directions at once.
-    public static func changes(from old: Set<String>, to new: Set<String>) -> [Self] {
-        old.subtracting(new).sorted().map { Self(key: $0, pressed: false) } + new.subtracting(old).sorted().map { Self(key: $0, pressed: true) }
-    }
-
-    /// What changes as `source` goes to holding `keys` among everything `held`: a key two
-    /// controls hold stays down until both let go.
-    public static func changes<Source: Hashable>(in held: inout [Source: Set<String>], setting source: Source, to keys: Set<String>) -> [Self] {
-        let before = held.values.reduce(into: Set<String>()) { $0.formUnion($1) }
-        held[source] = keys
-        return changes(from: before, to: held.values.reduce(into: Set<String>()) { $0.formUnion($1) })
-    }
 }
 
 /// Where the controls go on a touch screen: the first pad under the left thumb with the menu
@@ -156,21 +126,7 @@ public struct GamepadLayout: Equatable {
     /// The keys a thumb at `point` holds on a pad drawn in `frame`: eight ways, with a still middle.
     /// A pad with only left and right, or only up and down, ignores the other axis.
     public static func directions(at point: CGPoint, in frame: CGRect, pad: Gamepad.Pad) -> Set<String> {
-        let dx = point.x - frame.midX, dy = point.y - frame.midY
-        let rest = frame.width / 2 * 0.25
-        let horizontal = pad.left != nil || pad.right != nil, vertical = pad.up != nil || pad.down != nil
-        var held: [String?] = []
-        if horizontal && !vertical {
-            if abs(dx) > rest { held = [dx < 0 ? pad.left : pad.right] }
-        } else if vertical && !horizontal {
-            if abs(dy) > rest { held = [dy < 0 ? pad.up : pad.down] }
-        } else if hypot(dx, dy) > rest {
-            let sector = (Int((atan2(-dy, dx) / (.pi / 4)).rounded()) + 8) % 8
-            let ways: [[String?]] = [[pad.right], [pad.right, pad.up], [pad.up], [pad.up, pad.left],
-                                     [pad.left], [pad.left, pad.down], [pad.down], [pad.down, pad.right]]
-            held = ways[sector]
-        }
-        return Set(held.compactMap { $0 })
+        pad.held(at: point, in: frame)
     }
 
     /// How far a stick's knob travels from the middle, as a share of the stick's radius.

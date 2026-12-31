@@ -9,28 +9,20 @@ import ServerCore
 /// noodlectl: the administrator's tool for a running Noodle Server, noodled, as ncomputerctl is for ncomputerd. It asks
 /// noodled through its control socket, which only noodled's own account may open, so it runs as that account.
 
+#if os(Windows)
+let commands = AdminCommandLine.commands
+#else
+let commands = AdminCommandLine.completion.commands
+AdminCommandLine.completion.handle(Array(CommandLine.arguments.dropFirst())) { try AdminCommandLine.names($0, $1) }
+#endif
+
 let usage = """
 USAGE: noodlectl <command> [--config <path>]
 
 Manages a Noodle Server. Run it as the account noodled runs as.
 
 COMMANDS:
-  check                                 Reads the configuration, reports every problem in it, and lists the
-                                        logins nobody has signed in to yet.
-  harness [list]                        Lists each harness and profile: signed in or not, the plans lending it, and
-                                        while noodled runs, how much of each usage window it has used.
-  harness login <login>                 Signs the server in to a login, as the list names it: claude-code, codex,
-                                        or a profile such as claude-code/Work, with the harness's own sign-in.
-\(ServerPeopleCommand.usage)
-\(ServerBotCommand.usage)
-\(ServerTransferCommand.usage)
-\(ServerToolCommand.usage)
-\(ServerNoticeCommand.usage)
-\(ServerUsageCommand.usage)
-  computer [list]                       Lists the computers Noodle Computer lends the server, and whose each is.
-  computer lend <computer> --to <user>  Makes a computer someone's, as one they made is: listed for them, for their
-                                        bots. Name it by its name or ID; one added with ncomputerctl is nobody's.
-  computer return <computer>            Takes a computer back from whoever has it, and from their bots.
+\(CommandSyntax.help(commands))
 
 OPTIONS:
   --version        Show the version and build (also available as the version command).

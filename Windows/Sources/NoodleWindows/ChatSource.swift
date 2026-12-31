@@ -78,6 +78,12 @@ struct MessageResult {
 }
 
 extension ChatSource {
+    /// Check again when the person clicks. The bot can answer, or be archived, while the menu is open.
+    func poke(_ id: String) async throws {
+        guard chat(id)?.canPoke == true else { return }
+        try await send(Poke.message, files: [], to: id, interrupt: false)
+    }
+
     var spaceHubs: [SpaceHub] { [] }
     var pinHubs: [String: Bool] { [:] }
     var firstPins: [CustomSpace.Member] { [] }
@@ -282,6 +288,7 @@ struct ShownChat: Equatable {
     /// Why nothing can be sent here, shown in place of the composer's prompt.
     let unavailable: String?
     let messages: [ShownMessage]
+    var canPoke: Bool { Poke.isOffered(lastMessage: messages.last?.body, unavailable: unavailable != nil) }
     /// Whether earlier messages wait to be loaded.
     let hasEarlier: Bool
     /// The bot is working on a turn; `canStop` when the Hub can end it.

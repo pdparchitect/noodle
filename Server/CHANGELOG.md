@@ -4,12 +4,19 @@
 
 ### Added
 
+- Run any server command or service with `--version` or `version` to see its build, even when it is offline. Services also log their build, machine, paths and available features when they start.
+
+## [0.24.0] - 2026-12-31
+
+### Added
+
+- Bash, Zsh and Fish can complete commands, options, paths and names for `noodlectl` and `ncomputerctl` with Tab.
 - On Linux, bots can inspect and interact with embedded frames in Browser tabs.
 - On Linux, people watching a browser live can switch, open and close tabs, type an address or search, go back and forward, and reload the page.
-- Run any server command or service with `--version` or `version` to see its build, even when it is offline. Services also log their build, machine, paths and available features when they start.
 
 ### Changed
 
+- When listening on all interfaces, the server lists IPv4 addresses before IPv6 and includes Bonjour and available Tailscale names on a Mac.
 - Private shares now expire. Anything shared without an end expires one day after the updated Hub first starts.
 - On Linux, transfers between service accounts use a filesystem clone where available and otherwise try an in-kernel copy. Filesystems without cloning still need room for both files.
 - On Linux, Browser and Applet check where a website name points before connecting, including after a redirect. Pages restricted to the public web need direct internet access, including on installations that previously used a company proxy.

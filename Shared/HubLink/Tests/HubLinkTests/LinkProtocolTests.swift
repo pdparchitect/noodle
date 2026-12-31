@@ -4,6 +4,7 @@
 import Foundation
 import ImageIO
 @testable import HubLink
+@testable import HubWire
 import XCTest
 
 final class LinkProtocolTests: XCTestCase {
@@ -129,12 +130,6 @@ final class LinkProtocolTests: XCTestCase {
         XCTAssertEqual(LinkEndpoint(text: "2001:db8::1", defaultPort: 1), LinkEndpoint(host: "2001:db8::1", port: 1))
         XCTAssertNil(LinkEndpoint(text: "host:notaport", defaultPort: 1))
         XCTAssertNil(LinkEndpoint(text: " ", defaultPort: 1))
-    }
-
-    func testLocalAddressesNeverIncludeLoopbackOrLinkLocal() {
-        let hosts = LinkEndpoint.local(port: 5).map(\.host)
-        XCTAssertFalse(hosts.contains { $0 == "127.0.0.1" || $0 == "::1" || $0.lowercased().hasPrefix("fe80") })
-        XCTAssertTrue(LinkEndpoint.local(port: 5).allSatisfy { $0.port == 5 })
     }
 
     func testTailscaleAddressesAreNamedByTheirMagicDNSName() {

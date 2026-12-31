@@ -37,10 +37,11 @@ let package = Package(
         .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", exact: "1.20.0"),
     ],
     targets: [
-        .testTarget(name: "NoodleWindowsTests", dependencies: ["NoodleWindowsApp", "StrictHandles", "UWP", "WindowsFoundation", .product(name: "NoodlePatch", package: "Patch")]),
+        .testTarget(name: "NoodleWindowsTests", dependencies: ["NoodleWindowsApp", "CXInput", "StrictHandles", "UWP", "WindowsFoundation", .product(name: "NoodlePatch", package: "Patch")]),
         // Strict handle checks for the test process: a handle closed twice raises where it happens.
         .target(name: "StrictHandles", path: "Tests/StrictHandles", linkerSettings: [.linkedLibrary("dbghelp")]),
         .executableTarget(name: "NoodleWindowsMessenger", dependencies: [.product(name: "BuildInformation", package: "Product"), .product(name: "NoodleCore", package: "Noodle")]),
+        .systemLibrary(name: "CXInput"),
         // Only the codec identifiers are linked. Media Foundation itself is optional on Windows N.
         .target(name: "CLiveVideo", linkerSettings: [.linkedLibrary("mfuuid"), .linkedLibrary("wmcodecdspuuid"), .linkedLibrary("ole32")]),
         .target(name: "CTerminalCanvas", linkerSettings: [.linkedLibrary("gdi32")]),
@@ -55,7 +56,7 @@ let package = Package(
         .target(
             name: "NoodleWindowsApp",
             dependencies: [
-                "WinUI", "WinAppSDK", "UWP", "WindowsFoundation", "CLiveVideo", "CTerminalCanvas",
+                "WinUI", "WinAppSDK", "UWP", "WindowsFoundation", "CLiveVideo", "CTerminalCanvas", "CXInput",
                 .product(name: "SwiftTerm", package: "SwiftTerm"),
                 .product(name: "NoodleCore", package: "Noodle"),
                 .product(name: "NoodleRuntime", package: "Noodle"),

@@ -135,9 +135,7 @@ import ProductIdentity
                 networkPolicy: LinkNetwork? = nil,
                 interfaces: @escaping @Sendable () -> [LinkInterfaceAddress] = LinkInterfaceAddress.system,
                 makeRouter: @escaping @Sendable (LinkNetwork.Resolved) -> any RouterPortMapper = { SystemRouterPortMapper(localAddress: $0.host) },
-                localEndpoints: @escaping (UInt16) -> [LinkEndpoint] = { port in
-                    LinkInterfaceAddress.system().filter { !$0.isLoopback }.map { LinkEndpoint(host: $0.address, port: port) }
-                },
+                localEndpoints: @escaping (UInt16) -> [LinkEndpoint] = LinkEndpoint.local(port:),
                 now: @escaping () -> Date = Date.init, pushes: (any HubPushPublisher)? = nil, pushDelay: Duration = .seconds(2),
                 callPushes: (any CallPushTransport)? = nil, callPushLog: ((String) -> Void)? = nil) {
         macName = hubName
@@ -267,7 +265,7 @@ import ProductIdentity
         if let networkPolicy {
             guard case .listening = state, let server = server as? LinkListenerSet else { return [] }
             var seen = Set<LinkEndpoint>()
-            return (server.bindings.flatMap(\.advertised) + routerLeases.compactMap {
+            return (server.bindings.flatMap(\.endpoints) + routerLeases.compactMap {
                 if case .open(let mapping) = $0.state { return mapping.endpoint }; return nil
             } + networkPolicy.addresses).filter { seen.insert($0).inserted }
         }

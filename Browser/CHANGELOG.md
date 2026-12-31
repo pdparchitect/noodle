@@ -6,6 +6,8 @@
 
 - Run `noodle-browser --version` to see the app version, build date and commit.
 
+## [0.24.4] - 2026-12-31
+
 ### Fixed
 
 - A menu a bot had opened by hovering could close before the bot clicked it.

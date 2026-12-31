@@ -229,8 +229,11 @@ extension HubChats {
     }
 
     public func loadComputers() async throws {
+        let user = pairing.status?.userID
         guard case .computers(let listed) = try await pairing.request(.computers) else { throw LinkError("The Hub sent an unexpected answer.") }
+        guard pairing.status?.userID == user else { return }
         if computers != listed { computers = listed }
+        if computerListUserID != user { computerListUserID = user }
     }
 
     public func loadBrowsers() async throws {

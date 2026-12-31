@@ -187,10 +187,3 @@ import NoodleRuntime
         link.stop()
     }
 }
-
-/// Local addresses, selected by the shared policy used by every Hub host.
-public enum ServerAddresses {
-    public static func local(port: UInt16) -> [LinkEndpoint] {
-        LinkInterfaceAddress.system().filter { !$0.isLoopback }.map { LinkEndpoint(host: $0.address, port: port) }
-    }
-}

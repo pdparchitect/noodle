@@ -42,6 +42,18 @@ import SwiftUI
         window.toggleFullScreen(nil)
     }
 
+    /// Play stays behind the game in the same Space. Switching Spaces with
+    /// toggleFullScreen would briefly reveal the desktop at both ends.
+    public func presentOverPlay(on screen: NSScreen) {
+        if !isCasting { lift(onto: screen) }
+        window.styleMask = [.closable, .resizable]
+        window.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
+        window.level = .init(rawValue: NSWindow.Level.mainMenu.rawValue + 2)
+        window.setFrame(screen.frame, display: true)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     func lift(onto screen: NSScreen) {
         mini?.expand()
         saved = NoodletWindowState(window)

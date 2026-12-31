@@ -179,6 +179,45 @@ final class ServerToolCommandTests: XCTestCase {
         }.value
     }
 
+    #if !os(Windows)
+    func testCompletionOnlyAsksForPublicNamesOnThisServerAndForThisPerson() async throws {
+        let file = root.appendingPathComponent("Hub one.yaml")
+        try Data("name: Test\nsocket: \(socket.path)\n".utf8).write(to: file)
+        let name = "Ada's notes $HOME;*"
+        _ = try await request(["create", name, "--person", "Ada", "--url", "https://fixture.invalid/mcp", "--auth", "token"])
+        _ = try await request(["credentials", name, "--person", "Ada", "--token-stdin"], input: Data("private\n".utf8))
+        let owner = try XCTUnwrap(hub.access.users.first { $0.name == "Ada" })
+        let bot = try hub.repository.createAgent(named: "Ada's bot").agent
+        hub.access.setOwner(owner, ofBot: bot.id)
+
+        func complete(_ arguments: [String], _ cursor: Int? = nil) async -> [String] {
+            let words = ["--config", file.path] + arguments
+            let answer = await AdminCommandLine.completion.candidates(words, at: (cursor ?? arguments.count) + 2) {
+                try AdminCommandLine.names($0, $1)
+            }
+            guard case .words(let items) = answer else { XCTFail("Expected words"); return [] }
+            return items
+        }
+        let people = await complete(["tool", "list", "--person"])
+        XCTAssertEqual(people, ["Ada", "Bob"])
+        let tools = await complete(["tool", "delete", "", "--person", "Ada"], 2)
+        XCTAssertEqual(tools, [name])
+        let other = await complete(["tool", "edit", "--person", "Bob"])
+        XCTAssertEqual(other, [])
+        let bots = await complete(["tool", "assign", name, "--person", "Ada", "--bot"])
+        XCTAssertEqual(bots, ["Ada's bot"])
+        let otherBots = await complete(["bot", "edit", "--person", "Bob"])
+        XCTAssertEqual(otherBots, [])
+        let catalog = await complete(["tool", "create", "Notes", "--preset"])
+        XCTAssertTrue(catalog.contains("Notion"))
+        let secret = await complete(["tool", "credentials", name, "--person", "Ada", "--client-id"])
+        XCTAssertEqual(secret, [])
+        let after = try await request(["list", "--person", "Ada"])
+        XCTAssertEqual(after.tools?.map(\.name), [name])
+        XCTAssertEqual(after.tools?.first?.credentialsStored, true)
+    }
+    #endif
+
     func testPerUserToolLifecycleAndAssignmentsThroughTheControlSocket() async throws {
         let created = try await request(["create", "Work", "--person", "Ada", "--url", "https://fixture.invalid/mcp", "--auth", "token"])
         let tool = try XCTUnwrap(created.tools?.first)

@@ -1,6 +1,7 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+import CommandOutput
 import Foundation
 import HubCore
 import HubWire
@@ -9,13 +10,11 @@ import NoodleRuntime
 /// `noodlectl usage …`: what the server's bots used over a period, and who used it, summed by the same report Noodle
 /// Hub's Usage window shows, with each person's standing against their plan's token limit.
 public enum ServerUsageCommand {
-    public static let usage = """
-      usage                                 What the server's bots used, largest first, and each plan's token limit.
-                                            --period day|week|month  Today, the last 7 days (the default) or 30.
-                                            --from <date> --to <date>  Days such as 2026-11-01, both included.
-                                            --by person|bot|harness|profile|model  Grouped this way (person by default).
-                                            --person <name>  Only their bots.
-    """
+    static let syntax = [
+        CommandSyntax("usage [--period day|week|month] [--from <date> --to <date>] [--by person|bot|harness|profile|model] [--person <person>]",
+                      "Shows usage and token limits by person by default. Choose today, the last 7 days (default), 30 days or inclusive dates such as 2026-11-01."),
+    ]
+    public static let usage = CommandSyntax.help(syntax)
 
     public static func run(_ arguments: [String], socket: URL, now: Date = Date(), calendar: Calendar = .current,
                            say: (String) -> Void = { print($0) }, complain: (String) -> Void = AdminCommandLine.complain) -> Int32 {
@@ -25,10 +24,10 @@ public enum ServerUsageCommand {
     }
 
     static func parse(_ arguments: [String], now: Date, calendar: Calendar) throws -> HubAdminCommand {
-        var words = AdminWords(["show"] + arguments, command: "usage")
+        var words = AdminWords(["show"] + arguments, command: "usage", syntax: syntax)
         let period = try words.option("--period"), from = try words.option("--from"), to = try words.option("--to")
         let by = try words.option("--by"), person = try words.option("--person")
-        _ = try words.exactly(0, "[--period day|week|month] [--from <date> --to <date>] [--by person|bot|harness|profile|model] [--person <name>]")
+        _ = try words.exactly()
         let range: Range<Date>
         if from != nil || to != nil {
             guard period == nil else { throw AdminWords.Usage("Give --period, or --from and --to, not both.") }
@@ -45,8 +44,7 @@ public enum ServerUsageCommand {
             default: throw AdminWords.Usage("--period is day, week or month.")
             }
         }
-        let grouping = try words.choice(by ?? "person", Dictionary(uniqueKeysWithValues: LinkUsageQuery.Grouping.allCases.map { ($0.rawValue, $0) }),
-                                        "--by person|bot|harness|profile|model")
+        let grouping = try words.choice(by ?? "person", Dictionary(uniqueKeysWithValues: LinkUsageQuery.Grouping.allCases.map { ($0.rawValue, $0) }))
         return .usage(LinkUsageQuery(from: range.lowerBound, to: range.upperBound, by: grouping, person: person))
     }
 

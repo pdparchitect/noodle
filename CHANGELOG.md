@@ -9,9 +9,20 @@ All notable changes to Noodle are documented here, following
 ### Added
 
 - Run `messenger --version` to see the version and build that came with the app.
-- On Mac, drag the pointer from a conversation to outline a place on the screen. You can also click the pointer, then click the place. Review the marked picture, add a comment and press Return to attach it. The preview tells you when the field’s text goes with it and when bots can fill the field for 15 minutes after sending.
+
+## [0.119.0] - 2026-12-31
+
+### Added
+
+- In a floating conversation on Mac, drag the pointer to outline a place on the screen. A curved arrow stops at the outline so you can still read the text inside. You can also click the crosshair, then click the place. Use it to add another place after opening the conversation with ⌘⌘. Review the marked picture, add a comment and press Return to attach it. The preview tells you when the field’s text goes with it and when bots can fill the field for 15 minutes after sending.
+- On Windows, computer cards in the Library show the last screen the Hub has, even when the computer is off.
+- On Windows, right-click a bot or group and choose **Poke** to ask how it’s going. A private file the bot still has open after one use now has **Remove** on its card.
+- In the Windows command palette (Ctrl+K), press Tab to finish the selected name. Start with `@` or `#` to write a message after it.
+- On Windows, use an Xbox or compatible controller to play a game streamed from a Hub. Only the active game window receives input.
 - In Choose Conversation on Mac, press Tab to finish the selected name. With `@` or `#`, type your message after it. Return still opens the conversation straight away when there’s no message.
+- On Windows, press **Ctrl+Alt+L** or choose **Open Library Window** in the sidebar menu to browse the current space without leaving your conversation. Press **Ctrl+F** there to search all its noodlets, computers and browsers.
 - Choose **Window → Library** (**⌥⌘L**) to see your noodlets, computers and browsers in a window of their own: each category a row of cards, with a search over all of them and your spaces to switch between. Use the arrow keys and Return to choose and open cards, including on category pages and in search results. As you move, the window scrolls to keep the focused card clear of the edges. If a card disappears, focus moves to a nearby card. VoiceOver names the kind of card.
+- On Mac, choose **Window → Play** to browse games and other noodlets from this Mac and your Hubs full screen. Saved titles appear immediately while each library updates. Rest on a tile to watch its preview when available. Use a controller, the keyboard or the mouse. Press View on Xbox or Create on DualSense to return to the same tile. Press Esc on the keyboard. If the game uses Esc for its own menu, hold Esc for one second. While a game loads, Esc, B or Menu cancels the launch.
 - On Windows, choose Show Library from the sidebar menu to browse your joined Hubs’ noodlets, computers and browsers by category. Find them in sidebar search or Ctrl+K and open them live, even with the Library hidden.
 - On Windows, find Hub computers in sidebar search or with Ctrl+K and `!`. Pin them beside chats from search or Computers. In All and your own spaces, drag pins to reorder them or choose Move Up or Move Down from their menu. If a Hub is offline when you first edit pins in All, its old pins appear when it loads.
 

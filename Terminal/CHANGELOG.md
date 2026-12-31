@@ -7,6 +7,8 @@
 - Terminal can tell you about a newer version when you quit. Use `--no-update-check` to skip it.
 - Run `noodle --version` to see the Terminal version, build date and commit.
 
+## [0.7.0] - 2026-12-31
+
 ### Changed
 
 - Share files and secrets with `/private` for one use, one hour or one day. You can still remove them early.

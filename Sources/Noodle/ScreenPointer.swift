@@ -21,7 +21,9 @@ struct PointToolbarControl: NSViewRepresentable {
         let button = PointButton(image: NSImage(systemSymbolName: "scope", accessibilityDescription: "Point at the screen")!,
                                  target: nil, action: #selector(PointButton.beginPointing))
         button.target = button
-        button.isBordered = false
+        button.bezelStyle = .accessoryBarAction
+        button.showsBorderOnlyWhileMouseInside = true
+        button.symbolConfiguration = .init(pointSize: 17, weight: .bold)
         button.setAccessibilityLabel("Point at the screen")
         button.toolTip = "Point at the screen. Drag to a place or click, then click the place. Escape cancels."
         return button
@@ -49,9 +51,24 @@ struct PointToolbarControl: NSViewRepresentable {
 
 @MainActor final class PointButton: NSButton {
     var start: ((Bool) -> Void)?
+    // NSToolbar starts a tracking loop before forwarding mouseDown to its
+    // controls. Take the press first so Escape can cancel a drag.
+    private var monitor: Any?
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+        guard window != nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            guard let self, let window = self.window, event.window === window, self.isEnabled,
+                  !self.isHiddenOrHasHiddenAncestor,
+                  self.visibleRect.contains(self.convert(event.locationInWindow, from: nil)) else { return event }
+            self.start?(true)
+            return nil
+        }
+    }
     override func mouseDown(with event: NSEvent) { start?(true) }
     @objc func beginPointing() { start?(false) }
-    override var intrinsicContentSize: NSSize { NSSize(width: 28, height: 26) }
+    override var intrinsicContentSize: NSSize { NSSize(width: 36, height: 28) }
 }
 
 @MainActor final class ScreenPointer {
@@ -72,7 +89,6 @@ struct PointToolbarControl: NSViewRepresentable {
         cancel()
         guard let window = button.window else { return }
         self.button = button
-        button.contentTintColor = .systemOrange
         self.drop = drop
         let rect = window.convertToScreen(button.convert(button.bounds, to: nil))
         origin = CGPoint(x: rect.midX, y: rect.midY)
@@ -105,6 +121,7 @@ struct PointToolbarControl: NSViewRepresentable {
             case .leftMouseUp:
                 guard let start = self.pressedAt else { return event }
                 self.pressedAt = nil
+                self.button?.highlight(false)
                 let now = NSEvent.mouseLocation
                 if hypot(now.x - start.x, now.y - start.y) > 4 { self.finish() }
             default: return event
@@ -128,7 +145,7 @@ struct PointToolbarControl: NSViewRepresentable {
         timer?.invalidate(); timer = nil
         monitors.forEach(NSEvent.removeMonitor); monitors.removeAll()
         panels.forEach { $0.orderOut(nil) }; panels.removeAll()
-        button?.contentTintColor = nil
+        button?.highlight(false)
         hover?.cancel(); hover = nil
         previous = nil; pressedAt = nil; drop = nil
     }
@@ -144,11 +161,19 @@ struct PointToolbarControl: NSViewRepresentable {
 
     private func move() {
         let location = NSEvent.mouseLocation
+        let overButton = hypot(location.x - origin.x, location.y - origin.y) < 15
+        guard location != previous || hover != nil else { return }
+        button?.highlight(pressedAt != nil && overButton)
+        if overButton {
+            previous = location
+            draw(to: location, mark: nil)
+            return
+        }
         guard let (_, height, point, display) = destination(location) else { return }
         if location != previous {
             previous = location
             draw(to: location, mark: nil)
-        } else if hover == nil { return }
+        }
         guard hover == nil else { return }
         let overlays = Set(panels.map { CGWindowID($0.windowNumber) })
         hover = Task {
@@ -168,7 +193,9 @@ struct PointToolbarControl: NSViewRepresentable {
             guard let canvas = panel.contentView as? PointCanvas else { continue }
             canvas.start = panel.convertPoint(fromScreen: origin)
             canvas.end = panel.convertPoint(fromScreen: location)
-            canvas.mark = mark.map { panel.convertFromScreen($0) }
+            // Keep clipping to the current field while the next hit test is in flight.
+            if let mark { canvas.mark = panel.convertFromScreen(mark) }
+            else if canvas.mark?.contains(canvas.end) != true { canvas.mark = nil }
             canvas.needsDisplay = true
         }
     }
@@ -212,31 +239,92 @@ struct PointToolbarControl: NSViewRepresentable {
     }
 }
 
+/// A quadratic with its handle on the perpendicular bisector. The bend rotates
+/// with the drag, including when passing the vertical.
+struct PointArc {
+    let start, control, shaftEnd, tip, left, right: CGPoint
+    let scale: CGFloat
+
+    init?(from origin: CGPoint, to end: CGPoint, mark: CGRect?) {
+        let dx = end.x - origin.x, dy = end.y - origin.y
+        let length = hypot(dx, dy)
+        guard length > 16 else { return nil }
+        let bend = -0.37 / hypot(1, length / 1000)
+        func point(_ t: CGFloat) -> CGPoint {
+            let offset = bend * t * (1 - t)
+            return CGPoint(x: origin.x + dx * t - dy * offset, y: origin.y + dy * t + dx * offset)
+        }
+        func derivative(_ t: CGFloat) -> CGVector {
+            let slope = bend * (1 - 2 * t)
+            return CGVector(dx: dx - dy * slope, dy: dy + dx * slope)
+        }
+
+        // Find the outer edge of the rounded stroke along the curve.
+        var stop: CGFloat = 1
+        if let mark, mark.contains(end) {
+            let outline = NSBezierPath(roundedRect: mark.insetBy(dx: -1.25, dy: -1.25), xRadius: 7.25, yRadius: 7.25)
+            var low: CGFloat = 0, high: CGFloat = 1
+            for _ in 0..<18 {
+                let mid = (low + high) / 2
+                if outline.contains(point(mid)) { high = mid } else { low = mid }
+            }
+            stop = low
+        }
+        // Leave the crosshair clear and shrink both ends on short drags.
+        let from = 16 / length
+        guard stop > from else { return nil }
+        scale = min(1, (stop - from) * length / 30)
+        start = point(from)
+        tip = point(stop)
+        let v = derivative(stop)
+        let unit = scale / hypot(v.dx, v.dy)
+        let base = CGPoint(x: tip.x - 13 * unit * v.dx, y: tip.y - 13 * unit * v.dy)
+        left = CGPoint(x: base.x - 6.4 * unit * v.dy, y: base.y + 6.4 * unit * v.dx)
+        right = CGPoint(x: base.x + 6.4 * unit * v.dy, y: base.y - 6.4 * unit * v.dx)
+
+        // Trim the same quadratic, overlapping the head slightly to avoid a seam.
+        let to = stop - 11 * unit
+        shaftEnd = point(to)
+        let initial = derivative(from)
+        control = CGPoint(x: start.x + initial.dx * (to - from) / 2, y: start.y + initial.dy * (to - from) / 2)
+    }
+}
+
 private final class PointCanvas: NSView {
     var start = CGPoint.zero, end = CGPoint.zero
     var mark: CGRect?
     override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
+
     override func draw(_ dirtyRect: NSRect) {
         let orange = NSColor(srgbRed: 1, green: 0.49, blue: 0, alpha: 1)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.36)
+        shadow.shadowOffset = .init(width: 0, height: -1)
+        shadow.shadowBlurRadius = 3
+        shadow.set()
         if let mark {
             let path = NSBezierPath(roundedRect: mark, xRadius: 6, yRadius: 6)
-            orange.withAlphaComponent(0.09).setFill(); path.fill()
-            NSColor.white.withAlphaComponent(0.9).setStroke(); path.lineWidth = 5; path.stroke()
-            orange.setStroke(); path.lineWidth = 3; path.stroke()
+            orange.withAlphaComponent(0.07).setFill(); path.fill()
+            orange.setStroke(); path.lineWidth = 2.5; path.stroke()
         }
-        let distance = hypot(end.x - start.x, end.y - start.y)
-        guard distance > 14 else { return }
-        let control = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 + min(80, distance / 6))
-        let angle = atan2(end.y - control.y, end.x - control.x)
-        let arrow = NSBezierPath()
-        arrow.move(to: start)
-        arrow.curve(to: end, controlPoint1: control, controlPoint2: control)
-        for offset in [-0.45, 0.45] {
-            arrow.move(to: end)
-            arrow.line(to: CGPoint(x: end.x - 15 * cos(angle + offset), y: end.y - 15 * sin(angle + offset)))
-        }
-        arrow.lineCapStyle = .round
-        NSColor.white.withAlphaComponent(0.9).setStroke(); arrow.lineWidth = 5; arrow.stroke()
-        orange.setStroke(); arrow.lineWidth = 3; arrow.stroke()
+        guard let arc = PointArc(from: start, to: end, mark: mark),
+              let context = NSGraphicsContext.current?.cgContext else { return }
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        context.setStrokeColor(orange.cgColor)
+        context.setFillColor(orange.cgColor)
+        context.setLineWidth(2.8 * arc.scale)
+        context.move(to: arc.start)
+        context.addQuadCurve(to: arc.shaftEnd, control: arc.control)
+        context.strokePath()
+        let r = 3.3 * arc.scale
+        context.fillEllipse(in: CGRect(x: arc.start.x - r, y: arc.start.y - r, width: 2 * r, height: 2 * r))
+        context.move(to: arc.tip)
+        context.addLine(to: arc.left)
+        context.addLine(to: arc.right)
+        context.closePath()
+        context.fillPath()
+        context.endTransparencyLayer()
     }
 }
