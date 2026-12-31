@@ -34,6 +34,7 @@ struct BotActivityScreen: View {
                 if activity.lines.isEmpty { ContentUnavailableView("No Activity", systemImage: "list.bullet.rectangle") }
             }
             .navigationTitle(bot.draft.name)
+            .navigationSubtitle(activity.activityTitle ?? "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

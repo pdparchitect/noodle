@@ -2,8 +2,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- If a noodlet finds no Bluetooth devices after ten seconds, the picker suggests what to check and keeps looking.
+
 ### Added
 
+- Noodle can play a noodlet’s preview video on its conversation card while the same preview is available.
 - Settings → Permissions shows what macOS allows Noodle Applet to use, separately from what you allow each noodlet. Ask for access one permission at a time or choose Allow All. When macOS blocks a noodlet, open System Settings from the message.
 
 ## [0.42.0] - 2026-12-31

@@ -29,13 +29,14 @@ struct LiveLinkTests {
         let link = LinkAttachment(id: UUID(), filename: "Noodlet.webloc", mediaType: "application/x-webloc",
                                   byteCount: 1, url: URL(string: "noodlet://\(UUID())"))
         let conversation = UUID()
-        let card = LinkCardInfo(title: "Counter", image: Data([1, 2, 3]))
+        let card = LinkCardInfo(title: "Counter", image: Data([1, 2, 3]), previewRevision: "current")
         let resolved = await link.resolvingCard(in: conversation) { request in
             #expect(request == .linkCard(conversationID: conversation, attachmentID: link.id))
             return .linkCard(card)
         }
         #expect(resolved.liveTitle == "Counter")
         #expect(resolved.card?.image == card.image)
+        #expect(resolved.card?.previewRevision == "current")
         #expect(resolved.id == link.id)
         let unavailable = await link.resolvingCard(in: conversation) { _ in throw LinkError("Unsupported request.") }
         #expect(unavailable == link)

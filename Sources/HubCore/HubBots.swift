@@ -2575,13 +2575,33 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             info.includePreview = true
             let response = try await noodletRunner().companion(info)
             guard let title = response.title else { return nil }
-            return LinkCardInfo(title: title, image: response.mediaType == "image/png" ? response.data : nil,
-                                symbol: "square.grid.2x2", isGame: Gamepad.isGame(category: response.category, hasControls: response.controls != nil),
-                                hasControls: response.controls != nil)
+            return LinkCardInfo(title: title, image: response.preview, symbol: "square.grid.2x2",
+                                isGame: Gamepad.isGame(category: response.category, hasControls: response.controls != nil),
+                                hasControls: response.controls != nil, previewRevision: response.preview == nil ? nil : response.previewRevision)
         }
         guard let attachment = try attachments(in: conversationID)[attachmentID], let card = attachment.card else { return nil }
         return LinkCardInfo(title: card.title, detail: card.detail, image: repository.cardImage(of: attachment), symbol: card.symbol,
                             colour: card.colour, icon: card.icon, capturedAt: card.capturedAt)
+    }
+
+    func cardClip(_ attachmentID: UUID, in conversationID: UUID, revision: String, offset: Int,
+                  for user: HubUser) async throws -> (Data, Int) {
+        guard offset >= 0, !revision.isEmpty, revision.utf8.count <= 160,
+              case (.noodlet(let id), _) = try await companionLink(attachmentID, in: conversationID, for: user) else {
+            throw LinkError("That preview is unavailable.")
+        }
+        var info = AppletRequest(.info)
+        info.noodletID = id
+        info.includePreview = true
+        info.previewRevision = revision
+        info.offset = offset
+        let response = try await noodletRunner().companion(info)
+        guard response.mediaType == "video/mp4", response.previewRevision == revision,
+              let data = response.data, !data.isEmpty, let total = response.byteCount,
+              total > offset, data.count <= total - offset, canOpen(conversationID, for: user.id) else {
+            throw LinkError("That preview is unavailable.")
+        }
+        return (data, total)
     }
 
     private func noodletRunner() throws -> any HubNoodletRunning {

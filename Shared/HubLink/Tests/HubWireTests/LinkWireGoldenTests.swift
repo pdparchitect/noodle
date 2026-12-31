@@ -27,6 +27,8 @@ final class LinkWireGoldenTests: XCTestCase {
         let encoder = LinkProtocol.encoder, decoder = LinkProtocol.decoder
         var card = try decoder.decode(LinkCardInfo.self, from: encoder.encode(oldCard))
         var listing = try decoder.decode(LinkKeptNoodlet.self, from: encoder.encode(oldListing))
+        XCTAssertNil(card.previewRevision)
+        card.previewRevision = "r1"
         XCTAssertNil(card.hasControls)
         XCTAssertTrue(card.supportsController)
         XCTAssertFalse(LinkCardInfo(title: "Notes", isGame: false).supportsController)

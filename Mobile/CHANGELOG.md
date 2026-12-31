@@ -2,6 +2,30 @@
 
 ## [Unreleased]
 
+### Added
+
+- Activity shows the model the bot is running as soon as its harness reports it.
+- Touch and hold a noodlet card to play its video preview. On iPad, you can also point to it.
+
+### Changed
+
+- If a noodlet finds no Bluetooth devices after ten seconds, the picker suggests what to check and keeps looking.
+- Private requests for files or secrets have a purple lock and outline until you answer or the request ends.
+- In Edit Bot, one Sharing row shows the total across Hubs. Choose a Hub to see its people.
+
+### Fixed
+
+- Activity now shows when a bot is using a temporary login and clears the label when it returns.
+
+### What to Test
+
+- Check that a Bluetooth picker with no results offers help after ten seconds and lists devices that appear later.
+- Check that only unanswered private requests are purple. Try Share and Decline in light and dark mode with Increase Contrast on.
+- Check that Activity starts with the harness name, follows a model switch without reopening the screen and clears the subtitle when the bot stops.
+- Open Activity while a bot is using another login. Check that its name is marked temporary and disappears when the bot returns to its own login.
+- Hold a noodlet card with a video in a group, then tap to open it. Check that Reduce Motion keeps the picture still.
+- Open Sharing with one Hub and then several. Check that the counts follow changes when you go back and that an offline Hub leaves the others available.
+
 ## [0.74.0] - 2026-12-31
 
 ### Changed

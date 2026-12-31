@@ -5,6 +5,7 @@
 ### Added
 
 - Activity shows the model the running harness reports and logs changes, including mid-turn switches.
+- People who can see a noodlet card in a conversation can now play its preview video there.
 
 ### Fixed
 

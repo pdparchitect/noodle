@@ -316,21 +316,62 @@ import XCTest
         XCTAssertEqual((storage.attribute(.paragraphStyle, at: title, effectiveRange: nil) as? NSParagraphStyle)?.paragraphSpacingBefore ?? 0, 0)
     }
 
-    func testTitleShowsTheFallbackLoginOnTheRightOnlyWhileAway() throws {
+    func testActivityTitleFollowsHubHeaderEvenWithoutLines() throws {
         _ = NSApplication.shared
         let log = ActivityLog()
-        let controller = ActivityWindows().show(agent: AgentRecord(displayName: "Alfred"), log: log)
+        log.show(activityTitle: "Claude Code · Spare (temporary)", modelID: nil, fallbackLogin: "Claude Code · Spare")
+        let controller = ActivityWindowController(log: log)
         defer { controller.close() }
+        controller.updateTitle("Alfred")
+        controller.refresh()
         let frame = try XCTUnwrap(controller.window?.contentView as? AnnotationPreviewFrame)
         XCTAssertEqual(frame.filename, "Alfred - Activity")
-        XCTAssertEqual(frame.kindLabel, "")
-        log.fallbackLogin = "Claude Code · Spare"
+        XCTAssertEqual(frame.kindLabel, "Claude Code · Spare (temporary)")
+        log.show(activityTitle: "Claude Code", modelID: nil, fallbackLogin: nil)
         controller.refresh()
-        XCTAssertEqual(frame.kindLabel, "Claude Code · Spare")
-        XCTAssertEqual(frame.filename, "Alfred - Activity")
+        XCTAssertEqual(frame.kindLabel, "Claude Code")
+        log.show(activityTitle: nil, modelID: nil, fallbackLogin: nil)
+        controller.refresh()
+        XCTAssertEqual(frame.kindLabel, "")
+        XCTAssertTrue(log.entries.isEmpty)
+    }
+
+    func testActivityTitleFitsTheNarrowestWindowAsTheModelChanges() throws {
+        _ = NSApplication.shared
+        let log = ActivityLog()
+        let controller = ActivityWindowController(log: log)
+        defer { controller.close() }
+        let window = try XCTUnwrap(controller.window)
+        let frame = try XCTUnwrap(window.contentView as? AnnotationPreviewFrame)
+        window.setContentSize(window.minSize)
+        controller.updateTitle("Alfred")
+        log.start(.codex)
+        controller.refresh()
+        XCTAssertEqual(frame.kindLabel, "Codex")
+
+        let model = String(repeating: "Extended model ", count: 10)
+        log.report(model: "first", displayName: model, reason: nil)
+        log.fallbackLogin = "Codex · Work"
+        controller.refresh()
+        frame.layoutSubtreeIfNeeded()
+        let labels = frame.subviews.flatMap(\.subviews).compactMap { $0 as? NSTextField }
+        let name = try XCTUnwrap(labels.first { $0.stringValue == "Alfred - Activity" })
+        let runtime = try XCTUnwrap(labels.first { $0.stringValue == log.activityTitle })
+        XCTAssertTrue(runtime.stringValue.contains(model))
+        XCTAssertTrue(runtime.stringValue.hasSuffix("(temporary)"))
+        XCTAssertGreaterThan(name.frame.width, 50)
+        XCTAssertLessThan(name.frame.maxX, runtime.frame.minX)
+        XCTAssertLessThanOrEqual(runtime.frame.maxX, frame.bounds.maxX)
+        XCTAssertEqual(runtime.toolTip, log.activityTitle)
+
         log.fallbackLogin = nil
+        log.report(model: "second", displayName: "Small", reason: nil)
+        controller.refresh()
+        XCTAssertEqual(frame.kindLabel, "Codex · Small")
+        log.end()
         controller.refresh()
         XCTAssertEqual(frame.kindLabel, "")
+        XCTAssertNil(runtime.toolTip)
     }
 
     func testFollowLatestButtonShowsOnlyAwayFromBottom() throws {

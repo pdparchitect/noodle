@@ -139,30 +139,9 @@ struct PrivateShareCard: View {
     @State private var problem: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(share?.title ?? LinkShare.endedTitle, systemImage: share?.state == .shared || share?.state == .waiting ? "lock.fill" : "lock.slash")
-                .font(.subheadline.weight(.medium))
-            if let share {
-                ForEach(share.items.indices, id: \.self) { index in
-                    Label(share.items[index].name, systemImage: share.items[index].kind == .file ? "doc" : "key")
-                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                }
-                if let expiry = share.expiryText { Text(expiry).font(.caption).foregroundStyle(.secondary) }
-                if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
-                HStack {
-                    if share.state == .waiting {
-                        Button("Share…") { sharePrivately(PrivateShareRequest(bot: bot, share: share)) }.buttonStyle(.borderedProminent)
-                        Button("Decline") { end(share) }.buttonStyle(.bordered)
-                    } else if share.state == .shared || share.isOpen {
-                        Button("Remove") { end(share) }.buttonStyle(.bordered)
-                    }
-                }
-                .controlSize(.small)
-                .disabled(ending)
-            }
-        }
-        .padding(12)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        PrivateShareMessage(share: share, ending: ending, problem: problem, answer: { share in
+            sharePrivately(PrivateShareRequest(bot: bot, share: share))
+        }, end: end)
     }
 
     private func end(_ share: LinkShare) {

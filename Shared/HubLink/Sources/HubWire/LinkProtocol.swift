@@ -297,6 +297,7 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     case attachmentPreview(conversationID: UUID, attachmentID: UUID, pixels: Int)
     /// A live attachment’s title and preview, without opening it.
     case linkCard(conversationID: UUID, attachmentID: UUID)
+    case linkCardClip(conversationID: UUID, attachmentID: UUID, previewRevision: String, offset: Int)
     /// A picture a list left out, answered with `picture`.
     case picture(LinkPictureOwner)
     /// A one-time invitation for another device of this user, when the Hub lets them pair
@@ -438,6 +439,7 @@ public struct LinkHubSharing: Codable, Equatable, Identifiable, Sendable {
     /// Everyone else on that Hub.
     public var people: [LinkPerson]
     public var sharedWith: [UUID]
+    public var unavailable: Bool?
 
     public init(id: String, name: String, people: [LinkPerson], sharedWith: [UUID]) {
         self.id = id
@@ -2063,6 +2065,8 @@ public struct LinkShare: Codable, Equatable, Identifiable, Sendable {
 
 /// How every app words a share.
 extension LinkShare {
+    public var needsAnswer: Bool { state == .waiting }
+
     public var title: String {
         switch state {
         case .waiting: "Wants You to Share Privately"
@@ -2774,6 +2778,7 @@ public struct LinkPixelSize: Codable, Equatable, Sendable {
 
 /// The label and last picture of a link to something live, as shared in the conversation.
 public struct LinkCardInfo: Codable, Equatable, Sendable {
+    public var previewRevision: String?
     public var title: String
     public var detail: String?
     public var image: Data?
@@ -2789,7 +2794,9 @@ public struct LinkCardInfo: Codable, Equatable, Sendable {
     public var supportsController: Bool { hasControls ?? (isGame == true) }
 
     public init(title: String, detail: String? = nil, image: Data? = nil, symbol: String? = nil, colour: Int? = nil,
-                icon: Data? = nil, capturedAt: Date? = nil, isGame: Bool? = nil, hasControls: Bool? = nil) {
+                icon: Data? = nil, capturedAt: Date? = nil, isGame: Bool? = nil, hasControls: Bool? = nil,
+                previewRevision: String? = nil) {
+        self.previewRevision = previewRevision
         self.title = title
         self.isGame = isGame
         self.hasControls = hasControls

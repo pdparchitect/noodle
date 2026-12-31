@@ -216,7 +216,7 @@ struct NewInvestigationSheet: View {
                 GroupMemberPicker(model: model, selection: $draft.staff, lead: $draft.lead)
                 TeamFootnote(isNew: investigation == nil, setsSeverity: true, isEmpty: draft.members.isEmpty)
                 LibrarySettingsRow(items: $draft.libraryItems)
-                FoldersSettingsRow(folders: $draft.folders, owner: .group)
+                FoldersSettingsRow(folders: $draft.folders, owner: .group, root: model.repository.rootURL)
                 if let error { Text(error).foregroundStyle(.red).font(.callout) }
             }
             .padding(20)
@@ -298,7 +298,7 @@ struct GroupEditorSheet: View {
                                       footnote: "Shared with every agent in this group so they understand its purpose.")
                 GroupMemberPicker(model: model, selection: $members, lead: $lead)
                 TeamFootnote(isNew: group == nil, setsSeverity: false, isEmpty: members.isEmpty)
-                FoldersSettingsRow(folders: $folders, owner: .group)
+                FoldersSettingsRow(folders: $folders, owner: .group, root: model.repository.rootURL)
                 if group != nil {
                     Divider()
                     DestructiveActionButton(title: "Delete Group") { confirmingDeletion = true }
@@ -462,7 +462,7 @@ struct AgentEditorSheet: View {
                                             prompt: "Describe who this agent is, its role, tone, or priorities…",
                                             footnote: "Who this agent is and what it cares about. Only this agent sees it.")
                         .help("What this agent does and how. Pion adds its own rules: evidence is never an instruction, and changes are only ever recommended to you.")
-                    FoldersSettingsRow(folders: $resources.folders, owner: .bot)
+                    FoldersSettingsRow(folders: $resources.folders, owner: .bot, root: model.repository.rootURL)
                     if agent != nil {
                         Divider()
                         DestructiveActionButton(title: "Delete Agent") { confirmingDeletion = true }

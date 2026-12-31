@@ -193,6 +193,7 @@ extension HubChats {
         var resolved = await attachment.resolvingCard(in: conversation.conversationID) { try await pairing.request($0) }
         if resolved.card?.image == nil, let image = try? await picture(for: attachment, in: conversation) {
             if resolved.card == nil { resolved.card = LinkCardInfo(title: attachment.liveTitle) }
+            resolved.card?.previewRevision = nil
             resolved.card?.image = image
         }
         if let card = resolved.card {
@@ -620,7 +621,11 @@ struct BotSharingScreen: View {
                 return
             }
             shared = await chats.hubSharing(agent).first { $0.id == hub }
-            if let shared { people = shared.people } else { problem = "Your Mac cannot reach this Hub right now." }
+            if let shared, shared.unavailable != true {
+                people = shared.people
+            } else {
+                problem = "Your Mac cannot reach this Hub right now."
+            }
         }
     }
 
@@ -1267,7 +1272,7 @@ extension LinkAttachment {
 
     /// Resolves metadata for a live link whose share did not include its card.
     func resolvingCard(in conversationID: UUID, request: @Sendable (LinkRequest) async throws -> LinkResponse) async -> LinkAttachment {
-        guard isLive, card == nil else { return self }
+        guard isLive, card == nil || liveKind == .noodlet && card?.image == nil else { return self }
         guard case .linkCard(let card?) = try? await request(.linkCard(conversationID: conversationID, attachmentID: id)) else { return self }
         var resolved = self
         resolved.card = card

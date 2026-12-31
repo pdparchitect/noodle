@@ -3,11 +3,27 @@
 
 import AppKit
 import AppletBridge
+import HubLink
+import NoodletRuntime
 import NoodleRuntime
 import QuickLookThumbnailing
 import SwiftUI
 
+struct HubNoodletCard {
+    let pairing: HubPairing
+    let library: HubLibrary
+    let conversation: UUID?
+    let attachment: UUID
+}
+
+extension EnvironmentValues {
+    @Entry var hubNoodletCard: HubNoodletCard?
+}
+
 struct NoodletAttachmentCard: View {
+    @Environment(\.hubNoodletCard) private var hub
+    @State private var revision: String?
+    @State private var hovering = false
     @Environment(CompanionStore.self) private var store
     @Environment(\.embeddedCompanions) private var embedded
     let url: URL
@@ -19,8 +35,14 @@ struct NoodletAttachmentCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Group {
-                if let thumbnail { Image(nsImage: thumbnail).resizable().scaledToFit() }
-                else { Image(systemName: unavailable ? "questionmark.square.dashed" : "square.grid.2x2")
+                if let thumbnail {
+                    Image(nsImage: thumbnail).resizable().scaledToFit()
+                        .overlay {
+                            if let revision {
+                                CardClip(revision: revision, active: shouldLoad && hovering, fetch: clip).id(revision)
+                            }
+                        }
+                } else { Image(systemName: unavailable ? "questionmark.square.dashed" : "square.grid.2x2")
                     .font(.system(size: 42)).foregroundStyle(.secondary) }
             }
             .frame(maxWidth: .infinity).frame(height: 150)
@@ -31,17 +53,38 @@ struct NoodletAttachmentCard: View {
         .padding(12)
         .frame(idealWidth: 304, maxWidth: 304)
         .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 13))
+        .onHover { hovering = $0 }
         .task(id: shouldLoad) {
             guard shouldLoad else { return }
             do {
-                let preview = try await Self.load(url, from: store.applets, policy: embedded ? .embedded : .conversation)
+                let preview: (title: String, image: NSImage?, revision: String?)
+                if let hub {
+                    guard let conversation = hub.conversation,
+                          case .linkCard(let card?) = try await hub.pairing.request(.linkCard(
+                            conversationID: conversation, attachmentID: hub.attachment)) else { throw LinkError("No preview.") }
+                    preview = (card.title, card.image.flatMap { NSImage(data: $0) }, card.previewRevision)
+                } else {
+                    preview = try await Self.load(url, from: store.applets, policy: embedded ? .embedded : .conversation)
+                }
                 guard !Task.isCancelled else { return }
                 title = preview.title
                 thumbnail = preview.image
+                revision = preview.revision
                 unavailable = false
             } catch {
-                if !Task.isCancelled { unavailable = true }
+                if !Task.isCancelled { unavailable = true; revision = nil }
             }
+        }
+    }
+
+    private func clip(_ revision: String) async throws -> URL? {
+        if let hub {
+            guard let conversation = hub.conversation else { return nil }
+            return try await hub.library.cardClip(conversationID: conversation, attachmentID: hub.attachment, revision: revision)
+        }
+        guard let id = NoodletLink.id(in: url) else { return nil }
+        return try await NoodletPreview.cardFile(id, revision: revision) { [applets = store.applets] offset in
+            await applets.cardClip(of: id, revision: revision, offset: offset)
         }
     }
 
@@ -54,7 +97,7 @@ struct NoodletAttachmentCard: View {
 
     /// Only conversation cards may ask another app's renderer. Keep the bookmark active until it answers.
     @MainActor static func load(_ url: URL, from applets: AppletController, policy: PreviewPolicy,
-                                quickLook: @MainActor (URL) async -> NSImage? = thumbnail) async throws -> (title: String, image: NSImage?) {
+                                quickLook: @MainActor (URL) async -> NSImage? = thumbnail) async throws -> (title: String, image: NSImage?, revision: String?) {
         let access: NoodletPreviewAccess
         do { access = try await oneOfFew { try await applets.resolvePreview(url) } }
         catch {
@@ -70,11 +113,12 @@ struct NoodletAttachmentCard: View {
             return image
         }
         var image = access.imageData.flatMap(decode)
+        let revision = image == nil ? nil : access.previewRevision
         if image == nil, policy != .embedded { image = access.packagePicture().flatMap(decode) }
         if image == nil, policy == .conversation { image = await quickLook(access.url) }
         // Browsing Play or Library must not replace the card remembered for Shared.
         if policy != .library { loaded[url] = (access.title, image) }
-        return (access.title, image)
+        return (access.title, image, revision)
     }
 
     @MainActor private static func thumbnail(_ package: URL) async -> NSImage? {

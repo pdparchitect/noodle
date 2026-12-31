@@ -1467,6 +1467,19 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.linkCardClip" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "linkCardClip" : {
+        "attachmentID" : "00000000-0000-0000-0000-000000000070",
+        "conversationID" : "00000000-0000-0000-0000-000000000011",
+        "offset" : 4,
+        "previewRevision" : "r1"
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.linkPreview" : {
     "fetchesPictures" : true,
     "request" : {

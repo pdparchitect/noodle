@@ -1903,15 +1903,24 @@ import Observation
 }
 
 @MainActor extension Array where Element == HubMirror {
-    /// A bot on this Mac's sharing on each of these Hubs, asked of all at once, in their order. A Hub that does
-    /// not answer in time, and whose people are not kept here, is left out.
+    /// Keep the Mac’s order and counts, even when a Hub is offline. If its people are unknown, its own row reports that.
     public func sharing(of agent: UUID) async -> [LinkHubSharing] {
         await withTaskGroup(of: (Int, LinkHubSharing?).self) { group in
             for (index, hub) in enumerated() {
                 group.addTask { (index, try? await hub.sharing(of: agent)) }
             }
             var found: [(Int, LinkHubSharing)] = []
-            for await (index, sharing) in group { if let sharing { found.append((index, sharing)) } }
+            for await (index, sharing) in group {
+                if let sharing {
+                    found.append((index, sharing))
+                } else {
+                    let hub = self[index]
+                    var offline = LinkHubSharing(id: hub.sharingID, name: hub.pairing.hub?.name ?? "Noodle Hub",
+                                                 people: [], sharedWith: hub.hosting.sharedWith(agent: agent))
+                    offline.unavailable = true
+                    found.append((index, offline))
+                }
+            }
             return found.sorted { $0.0 < $1.0 }.map(\.1)
         }
     }
