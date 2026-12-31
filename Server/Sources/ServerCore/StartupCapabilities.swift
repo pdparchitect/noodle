@@ -7,9 +7,10 @@ import TrustedFiles
 extension ServerConfiguration {
     /// Only the configured programs and resource limits belong here, never logins or profiles.
     public func startupCapabilities(sandboxProblem: String?, groups: BotGroups?) -> String {
-        let programs = harnesses.sorted { $0.key.rawValue < $1.key.rawValue }.map { provider, path in
-            let version = ProgramVersion.read(URL(fileURLWithPath: path), service: "noodled") ?? "unknown"
-            return "\(provider.rawValue) \(version)"
+        let configured = harnesses.sorted { $0.key.rawValue < $1.key.rawValue }
+        let versions = ProgramVersion.readAll(configured.map { URL(fileURLWithPath: $0.value) }, service: "noodled")
+        let programs = zip(configured, versions).map { harness, version in
+            "\(harness.key.rawValue) \(version ?? "unknown")"
         }
         #if os(Linux)
         let isolation = "bubblewrap"

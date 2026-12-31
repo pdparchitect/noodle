@@ -9,6 +9,30 @@ import TrustedFiles
 import XCTest
 
 final class ServerConfigurationTests: XCTestCase {
+    #if !os(Windows)
+    func testHarnessVersionsShareOneTimeoutAndKeepProviderOrder() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("versions-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func tool(_ name: String, _ command: String) throws -> String {
+            let file = directory.appendingPathComponent(name)
+            try Data("#!/bin/sh\n[ \"$1\" = --version ] || exit 1\n\(command)\n".utf8).write(to: file)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+            return file.path
+        }
+        var configuration = try ServerConfiguration(yaml: "")
+        configuration.harnesses = [
+            .codex: try tool("codex", "sleep 1; echo version 1.2.3"),
+            .claudeCode: try tool("claude", "exec sleep 10"),
+            .openCode: try tool("opencode", "exec sleep 10"),
+        ]
+        let start = Date()
+        let line = configuration.startupCapabilities(sandboxProblem: nil, groups: nil)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 3.5)
+        XCTAssertTrue(line.contains("claude-code unknown, codex 1.2.3, \(HarnessProvider.openCode.rawValue) unknown"), line)
+    }
+    #endif
+
     func testIncompletePlanLoginCannotSelectTheDefaultAccount() throws {
         for key in ["harnesses", "fallback"] {
             for entry in ["codex/", "/codex", "/"] {
