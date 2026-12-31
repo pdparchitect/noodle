@@ -13,6 +13,7 @@
 
 ### Fixed
 
+- On Linux, very long web addresses no longer slow down other live browser views while the address bar is drawn.
 - On Linux, browser popups can send sign-in results back to the tab that opened them.
 - On Linux servers, scrolling in live views of noodlets and browser pages now moves the content under the pointer.
 

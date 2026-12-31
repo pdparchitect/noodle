@@ -69,6 +69,16 @@ struct BrowserToolbar: Equatable {
     let note: String?
     var rows: Int { Int(Self.height) + (note == nil ? 0 : 30) }
 
+    // Keep the origin and the end being typed, as Pango does with middle ellipsis. Bound the
+    // shaping work even for a single character with many combining marks. Navigation uses the full address.
+    var addressLabel: String {
+        if address.isEmpty && !editing { return "Search or enter address" }
+        let scalars = address.unicodeScalars
+        guard address.utf8.count > 2_000,
+              scalars.index(scalars.startIndex, offsetBy: 2_001, limitedBy: scalars.endIndex) != nil else { return address }
+        return String(scalars.prefix(1_000)) + "…" + String(scalars.suffix(999))
+    }
+
     private var items: [(BrowserTabStripTarget, CGRect)] {
         let end = CGFloat(width) - 8
         var items: [(BrowserTabStripTarget, CGRect)] = [
@@ -177,8 +187,7 @@ struct BrowserToolbar: Equatable {
                 if editing { box(rect, accent) }
                 box(rect.insetBy(dx: 2, dy: 2), 0x303640)
                 colour(address.isEmpty ? secondary : text)
-                let label = address.isEmpty && !editing ? "Search or enter address" : address
-                let end = browser_label(pen, label, rect.minX + 14, y, rect.width - 30, true)
+                let end = browser_label(pen, addressLabel, rect.minX + 14, y, rect.width - 30, true)
                 if editing {
                     colour(accent)
                     cairo_rectangle(pen, end + 1, y - 9, 2, 18)

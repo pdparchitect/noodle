@@ -263,6 +263,22 @@ import XCTest
         XCTAssertNil(bar.target(at: CGPoint(x: 400, y: bar.rows)))
     }
 
+    func testLiveAddressLimitsLayoutWithoutChangingTheAddressOrDraft() {
+        func toolbar(_ address: String, editing: Bool) -> BrowserToolbar {
+            BrowserToolbar(width: 1280, tabs: [], selected: nil, address: address, editing: editing, note: nil)
+        }
+        let limit = String(repeating: "λ", count: 2_000)
+        XCTAssertEqual(toolbar(limit, editing: false).addressLabel, limit)
+        let long = "https://example.org/" + String(repeating: "x", count: 1_000_000) + "/τέλος"
+        for editing in [false, true] {
+            let bar = toolbar(long, editing: editing)
+            XCTAssertEqual(bar.address, long)
+            XCTAssertEqual(bar.addressLabel.unicodeScalars.count, 2_000)
+            XCTAssertTrue(bar.addressLabel.hasPrefix("https://example.org/"))
+            XCTAssertTrue(bar.addressLabel.hasSuffix("/τέλος"))
+        }
+    }
+
     func testLiveToolbarRoutesInputAndLeavesThePageAtItsOwnCoordinates() async throws {
         let host = try host()
         defer { host.shutdown() }
@@ -281,6 +297,17 @@ import XCTest
         try click(300, BrowserToolbar.height + 60)
         try await until("the page click below the toolbar") {
             try view.controls.profile().tabs.first?.title == "Page 60"
+        }
+        try click(400, 62)
+        try view.apply(.text("http://127.0.0.1/"))
+        try view.apply(.key(.enter))
+        XCTAssertNil(view.controls.draft)
+        XCTAssertEqual(try view.controls.profile().tabs.first?.error, WPETab.localAddress)
+        let refusal = try await view.picture()
+        XCTAssertEqual(refusal?.height, 800 + Int(BrowserToolbar.height) + 30)
+        try click(300, BrowserToolbar.height + 30 + 80)
+        try await until("the page click below the taller toolbar") {
+            try view.controls.profile().tabs.first?.title == "Page 80"
         }
         try click(1260, 22)
         let second = try XCTUnwrap(view.controls.profile().selectedTabID)
@@ -304,13 +331,6 @@ import XCTest
         XCTAssertEqual(empty?.changed, true, "The last page should disappear when its tab closes")
         try click(1260, 22)
         XCTAssertEqual(try view.controls.profile().tabs.count, 1)
-        try click(400, 62)
-        try view.apply(.text("http://127.0.0.1/"))
-        try view.apply(.key(.enter))
-        XCTAssertNil(view.controls.draft)
-        XCTAssertEqual(try view.controls.profile().tabs.first?.error, WPETab.localAddress)
-        let refusal = try await view.picture()
-        XCTAssertEqual(refusal?.height, 800 + Int(BrowserToolbar.height) + 30)
     }
 
     func testLiveToolbarNavigatesHistoryAndReloads() async throws {
