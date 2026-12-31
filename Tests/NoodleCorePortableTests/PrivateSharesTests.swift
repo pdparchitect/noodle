@@ -136,28 +136,31 @@ final class PrivateSharesTests: XCTestCase {
         }
     }
 
-    // TODO(Noodle 0.120.0, Hub 0.81.0): remove with PrivateShares.change's fallback. Milestones: Noodle 0.119.0, Hub 0.80.0.
-    func testExistingIndefiniteSharesGetOneDayFromTheUpdateOnlyOnce() throws {
+    func testFirstSweepSavesOneDayForAShareWithoutAnEndEvenAfterRestart() throws {
         broker.stop()
-        let issued = Date().addingTimeInterval(-300_000)
-        let old = try shares.share([.init(name: "KEY", secret: "v")], with: bot.id, for: .day, now: issued).share
+        let sweep = Date(timeIntervalSince1970: 1_800_000_000)
+        let old = try shares.share([.init(name: "KEY", secret: "v")], with: bot.id, for: .day, now: sweep.addingTimeInterval(-300_000)).share
         let records = root.appendingPathComponent("PrivateShares/\(bot.id.uuidString)/shares.json")
-        var rows = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: records)) as? [[String: Any]])
-        rows[0].removeValue(forKey: "expiresAt")
-        try JSONSerialization.data(withJSONObject: rows).write(to: records)
-        let started = Date()
+        func rows() throws -> [[String: Any]] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: records)) as? [[String: Any]])
+        }
+        var original = try rows()
+        original[0].removeValue(forKey: "expiresAt")
+        try JSONSerialization.data(withJSONObject: original).write(to: records)
+
         let updated = PrivateShares(repository: repository, key: key)
+        updated.endExpired(now: sweep)
+        let end = sweep.addingTimeInterval(86_400)
+        XCTAssertEqual(try rows().first?["expiresAt"] as? TimeInterval, end.timeIntervalSince1970)
         let converted = try XCTUnwrap(updated.shares(of: bot.id).first)
         XCTAssertEqual(converted.id, old.id)
         XCTAssertEqual(converted.state, .shared)
-        let end = try XCTUnwrap(converted.expiresAt)
-        XCTAssertGreaterThanOrEqual(end, started.addingTimeInterval(86_399))
-        XCTAssertLessThanOrEqual(end, Date().addingTimeInterval(86_400))
-        let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: records)) as? [[String: Any]])
-        XCTAssertEqual(saved.first?["expiresAt"] as? TimeInterval, end.timeIntervalSince1970)
+        XCTAssertEqual(converted.expiresAt, end)
+
         let restarted = PrivateShares(repository: repository, key: key)
         restarted.endExpired(now: end.addingTimeInterval(-60))
-        XCTAssertEqual(restarted.shares(of: bot.id).first?.expiresAt, end)
+        XCTAssertEqual(try rows().first?["expiresAt"] as? TimeInterval, end.timeIntervalSince1970)
+        XCTAssertEqual(restarted.shares(of: bot.id).first?.state, .shared)
         restarted.endExpired(now: end)
         XCTAssertEqual(restarted.shares(of: bot.id).first?.state, .expired)
     }
