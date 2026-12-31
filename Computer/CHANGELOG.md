@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Importing or exporting a single item now shows “1 item” in the transfer progress.
+
 - File transfers and installer downloads keep item counts, sizes and speeds aligned as they change.
 - Cancelling a file transfer on an updated Hub also stops the copy in Noodle Computer.
 

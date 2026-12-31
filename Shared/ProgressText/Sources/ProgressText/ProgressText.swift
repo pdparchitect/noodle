@@ -10,8 +10,10 @@ public enum ProgressText {
         String(repeating: "\u{2007}", count: max(0, width - text.count)) + text
     }
 
-    public static func count(_ value: Int, of total: Int) -> String {
-        padded(String(value), to: String(total).count)
+    public static func items(_ total: Int, completed: Int? = nil) -> String {
+        let label = total == 1 ? "1 item" : "\(total) items"
+        guard let completed else { return label }
+        return padded(String(completed), to: String(total).count) + " of " + label
     }
 
     public static func amount(_ bytes: Int64, locale: Locale = .current) -> String {

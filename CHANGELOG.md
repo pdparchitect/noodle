@@ -19,6 +19,8 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- On Windows, Files now shows “1 item” when only one entry is visible.
+
 - On Windows, hover over a pinned Library item to read its full name. Screen readers now announce the item type once.
 - Transfer and model download amounts keep their decimal places and stay aligned as they grow, including when switching from MB to GB.
 - Files shows when a Hub is still copying to or from a computer. With an updated Hub, copies that take over two minutes can finish or be cancelled.

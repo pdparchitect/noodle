@@ -174,7 +174,7 @@ import WinUI
         (Xaml.find(root, "Empty") as TextBlock).text = !files.isLoaded || list.items.size > 0 ? "" :
             files.files.isEmpty ? "This folder is empty." : "This folder only contains hidden files."
         (Xaml.find(root, "Status") as TextBlock).text = operation != nil ? "Working…" :
-            files.problem ?? (chosen.isEmpty ? "\(list.items.size) items" : "\(chosen.count) selected")
+            files.problem ?? (chosen.isEmpty ? ProgressText.items(Int(list.items.size)) : "\(chosen.count) selected")
     }
 
     private func fillContextMenu() {
