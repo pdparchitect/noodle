@@ -19,6 +19,7 @@ final class KeyboardShortcutsTests: XCTestCase {
         XCTAssertEqual(preferences.binding(for: .saveAnnotation)?.displayName, "⌘↩")
         XCTAssertEqual(preferences.binding(for: .call)?.displayName, "⇧⌘C")
         XCTAssertEqual(preferences.binding(for: .showTasks)?.displayName, "⌥⌘T")
+        XCTAssertEqual(preferences.binding(for: .showLibrary)?.displayName, "⌥⌘L")
     }
 
     func testAnyShortcutMayUseOptionAloneButNeverShiftOrNoModifier() throws {
@@ -84,8 +85,21 @@ final class KeyboardShortcutsTests: XCTestCase {
         // Construct corrupted persisted data through JSON, outside validated setters.
         let defaultData = try JSONEncoder().encode(NoodleShortcut.annotateRegion.defaultBinding)
         let object = try JSONSerialization.jsonObject(with: defaultData)
-        let bad = try JSONSerialization.data(withJSONObject: ["overrides": ["annotateSelection": ["binding": object]]])
+        let bad = try JSONSerialization.data(withJSONObject: ["overrides": ["annotateSelection": ["binding": object], "capture": ["binding": object]]])
         XCTAssertTrue(KeyboardShortcutPreferences(data: bad).isDefault)
+    }
+
+    /// A key the person chose stays theirs, with all their other changes, when a new version gives it to a shortcut it adds.
+    func testAShortcutANewVersionAddsGivesWayToTheKeyThePersonChose() throws {
+        let tasks = NoodleShortcut.showTasks.definition, library = NoodleShortcut.showLibrary.definition
+        var before = KeyboardShortcutPreferences(catalog: NoodleShortcut.catalog.filter { $0 != library })
+        try before.set(library.defaultBinding, for: tasks)
+        try before.set(nil, for: .recordVoice)
+        let after = KeyboardShortcutPreferences(data: try JSONEncoder().encode(before))
+        XCTAssertEqual(after.binding(for: tasks), library.defaultBinding)
+        XCTAssertNil(after.binding(for: library))
+        XCTAssertNil(after.binding(for: .recordVoice))
+        XCTAssertEqual(after.binding(for: .newBot), NoodleShortcut.newBot.defaultBinding)
     }
 
     func testCaptureCanBeReboundAndCleared() throws {

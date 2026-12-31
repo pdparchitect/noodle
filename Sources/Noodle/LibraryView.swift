@@ -193,20 +193,19 @@ struct LibraryMenu: View {
     }
 }
 
-/// One row of the Library as cards, in the main window.
+/// One row of the Library as cards, in the main window or the Library's own.
 struct LibraryPage: View {
     @Environment(NoodleStore.self) private var store
     let section: LibrarySection
+    /// Leaves the page once the row is gone; the main window goes back to its conversation.
+    var leave: (() -> Void)?
     @State private var search = ""
 
     var body: some View {
         let items = LibrarySection.shelves(in: store).first { $0.section == section }?.items
         let found = items?.filter { search.isEmpty || SearchQuery.matches(search, [$0.title, $0.detail]) } ?? []
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 200, maximum: 340), spacing: 18)], spacing: 18) {
-                ForEach(found) { LibraryCard(item: $0) }
-            }
-            .padding(20)
+            LibraryGrid(items: found).padding(20)
         }
         .overlay { if found.isEmpty, !search.isEmpty { ContentUnavailableView.search(text: search) } }
         .searchable(text: $search, placement: .toolbar, prompt: "Search \(section.title)")
@@ -216,14 +215,26 @@ struct LibraryPage: View {
             DefaultToolbarItem(kind: .search, placement: .automatic)
         }
         // Its last one went, or another space holds none.
-        .onChange(of: items == nil, initial: true) { _, gone in if gone { store.closeLibrary() } }
+        .onChange(of: items == nil, initial: true) { _, gone in if gone { if let leave { leave() } else { store.closeLibrary() } } }
         .onChange(of: section) { search = "" }
     }
 }
 
-private struct LibraryCard: View {
+struct LibraryGrid: View {
+    let items: [LibraryListing]
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 200, maximum: 340), spacing: 18)], spacing: 18) {
+            ForEach(items) { LibraryCard(item: $0) }
+        }
+    }
+}
+
+struct LibraryCard: View {
     @Environment(NoodleStore.self) private var store
     let item: LibraryListing
+    /// Has the keyboard.
+    var focused = false
     @State private var picture: NSImage?
     @State private var hovered = false
     /// Its preview video, played in place of its picture while the pointer rests on it.
@@ -258,7 +269,10 @@ private struct LibraryCard: View {
             }
             .background(Color(nsColor: .controlBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(hovered ? 0.25 : 0.1)) }
+            .overlay {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(focused ? Color.accentColor : Color.primary.opacity(hovered ? 0.25 : 0.1), lineWidth: focused ? 2.5 : 1)
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
