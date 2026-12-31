@@ -102,4 +102,88 @@ final class ApprovalPanelTests: XCTestCase {
         for _ in 0..<20 { _ = panel.handle(.pageDown, rows: rows) }
         XCTAssertTrue(draw(rows, height: 9).contains("last value"))
     }
+
+    func testApprovalRequiresDrawingEndEvenIfScrollKeysArrived() {
+        let rows = [row("Long", input: String(repeating: "x", count: 1200) + "final")]
+        panel.open(rows)
+        XCTAssertTrue(draw(rows, height: 9).contains("PgDn to end"))
+        XCTAssertNil(panel.handle(.text("a"), rows: rows))
+        XCTAssertFalse(draw(rows, height: 9).contains("Approve?"))
+        for _ in 0..<40 { _ = panel.handle(.pageDown, rows: rows) }
+        XCTAssertNil(panel.handle(.text("a"), rows: rows))
+        let bottom = draw(rows, height: 9)
+        XCTAssertTrue(bottom.contains("final"))
+        XCTAssertTrue(bottom.contains("a Approve"))
+        XCTAssertFalse(bottom.contains("Approve?"))
+        for _ in 0..<40 { _ = panel.handle(.pageUp, rows: rows) }
+        _ = draw(rows, height: 9)
+        XCTAssertNil(panel.handle(.text("a"), rows: rows))
+        XCTAssertTrue(draw(rows, height: 9).contains("Approve?"))
+        XCTAssertEqual(panel.handle(.text("y"), rows: rows)?.approve, true)
+    }
+
+    func testReviewDoesNotCarryOverToAnotherCallOrChangedInput() {
+        let first = row("First"), next = row("Next")
+        let rows = [first, next]
+        panel.open(rows)
+        XCTAssertTrue(draw(rows).contains("a Approve"))
+        _ = panel.handle(.down, rows: rows)
+        XCTAssertFalse(draw(rows, height: 8).contains("a Approve"))
+        _ = draw(rows)
+        _ = panel.handle(.text("a"), rows: rows)
+        XCTAssertTrue(draw(rows).contains("Approve?"))
+        var call = next.approval
+        call.input = #"{"changed":true}"#
+        let replacement = Row(hub: next.id.hub, hubName: next.hubName, bot: next.id.bot, botName: next.botName,
+                              conversation: next.conversation, approval: call)
+        _ = panel.refresh([replacement])
+        XCTAssertNil(panel.handle(.text("y"), rows: [replacement]))
+        panel.open([replacement])
+        XCTAssertFalse(draw([replacement], height: 8).contains("a Approve"))
+    }
+
+    func testDeclineAndCancelBeforeTheEnd() {
+        let rows = [row("Test")]
+        panel.open(rows)
+        XCTAssertTrue(draw(rows, height: 8).contains("d Decline"))
+        XCTAssertNil(panel.handle(.escape, rows: rows))
+        XCTAssertFalse(panel.reviewing)
+        panel.open(rows)
+        _ = draw(rows, height: 8)
+        XCTAssertNil(panel.handle(.text("d"), rows: rows))
+        XCTAssertTrue(draw(rows, height: 8).contains("Decline?"))
+        XCTAssertEqual(panel.handle(.text("y"), rows: rows)?.approve, false)
+    }
+
+    func testEveryFieldMakesInvisibleScalarsVisible() {
+        var call = row("test").approval
+        call.providerTitle = "Service\u{202E}"
+        call.tool = "Tool\u{2067}"
+        call.toolDescription = "Desc\u{FEFF}"
+        call.reason = "Reason\u{0007}\n\u{1B}\u{2069}"
+        call.input = "{\"name\":\"test\u{200B}\"}"
+        let item = Row(hub: ObjectIdentifier(self), hubName: "Hub\u{2066}", bot: UUID(), botName: "Bot\u{200F}",
+                       conversation: "Team\u{202C}", approval: call)
+        let list = draw([item])
+        for part in ["Tool<U+2067>", "test<U+200B>", "Bot<U+200F>", "Team<U+202C>"] {
+            XCTAssertTrue(list.contains(part), part)
+        }
+        panel.open([item])
+        let detail = draw([item])
+        for part in ["Hub<U+2066>", "Service<U+202E>", "Desc<U+FEFF>", "Reason<U+0007><U+000A><U+001B><U+2069>",
+                     #"{"name":"test<U+200B>"}"#, #""name": "test<U+200B>""#] {
+            XCTAssertTrue(detail.contains(part), part)
+        }
+    }
+
+    func testDecodedKeysAndNestedStringsExposeControlsInsideGraphemes() {
+        let input = #"{"\u0061\u202E":[{"k\u2068":"x\u0000\u200C\u034F\uFE0F"},true,null,3]}"#
+        let item = row("👩‍💻", input: input)
+        panel.open([item])
+        let text = draw([item])
+        XCTAssertTrue(text.contains("👩<U+200D>💻"))
+        XCTAssertTrue(text.contains(#""a<U+202E>": [{"k<U+2068>": "x<U+0000><U+200C><U+034F><U+FE0F>"}"#))
+        XCTAssertTrue(text.contains(input))
+        XCTAssertFalse(text.unicodeScalars.contains { $0.properties.isDefaultIgnorableCodePoint })
+    }
 }

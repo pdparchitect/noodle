@@ -142,8 +142,10 @@ even in another space. Noodle Terminal sends a desktop notification on Mac and L
 and rings the terminal bell if it can’t send one.
 
 Press Control-R while writing a message, or type `/approvals`. Use the arrow keys to
-choose a call. Check the conversation, tool and full input. The bot’s reason appears
-separately. Page Up and Page Down scroll the details.
+choose a call. Check the conversation, tool, decoded values and original input.
+Invisible characters appear as codes such as `<U+202E>`. The bot’s reason appears
+separately. Use Page Down to reach the end before approving. You can decline or
+close the review at any time.
 
 Press `a` to approve or `d` to decline, then `y` to confirm. Escape cancels the choice or
 closes the review. Once you decide on any device, the call disappears.

@@ -4,7 +4,7 @@
 
 ### Added
 
-- Review a bot’s pending tool calls with Control-R and approve or decline each one.
+- Press Control-R to review a bot’s pending calls. Check the decoded values and original input, then scroll to the end to approve. You can decline at any time.
 
 ### Changed
 
