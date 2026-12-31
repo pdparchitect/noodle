@@ -13,6 +13,17 @@ import WinUI
 struct DesktopInput {
     private var drag: (secondary: Bool, point: CGPoint, count: Int)?
     private var highSurrogate: UInt16?
+    private var click: (time: TimeInterval, point: CGPoint, count: Int)?
+
+    mutating func clickCount(at point: CGPoint, secondary: Bool, now: TimeInterval, interval: TimeInterval) -> Int {
+        var count = 1
+        if !secondary, let click, now - click.time <= interval,
+           abs(point.x - click.point.x) <= 4, abs(point.y - click.point.y) <= 4 {
+            count = click.count + 1
+        }
+        click = secondary || count == 3 ? nil : (now, point, count)
+        return count
+    }
 
     mutating func pointer(_ phase: SurfaceInput.Phase, at point: CGPoint?, secondary: Bool = false, count: Int = 1) -> SurfaceInput? {
         if phase == .down, let point { drag = (secondary, point, count) }
@@ -53,7 +64,6 @@ struct DesktopInput {
     private var bitmap: WriteableBitmap?
     private var input = DesktopInput()
     private var shown: UInt64?
-    private var click: (time: TimeInterval, point: CGPoint)?
 
     init(session: LiveSession) {
         self.session = session
@@ -71,7 +81,7 @@ struct DesktopInput {
         area.pointerReleased.addHandler { [weak self] _, args in MainActor.assumeIsolated { self?.pointer(.up, args) } }
         area.pointerCaptureLost.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.release() } }
         area.pointerCanceled.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.release() } }
-        area.lostFocus.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.release() } }
+        area.lostFocus.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.release(); self?.input = DesktopInput() } }
         area.pointerWheelChanged.addHandler { [weak self] _, args in
             MainActor.assumeIsolated {
                 guard let self, let args, let point = try? args.getCurrentPoint(self.area),
@@ -143,9 +153,7 @@ struct DesktopInput {
             _ = try? area.capturePointer(args.pointer)
             let now = ProcessInfo.processInfo.systemUptime
             let p = CGPoint(x: Double(point.position.x), y: Double(point.position.y))
-            if !secondary, let click, now - click.time <= Double(GetDoubleClickTime()) / 1000,
-               abs(p.x - click.point.x) <= 4, abs(p.y - click.point.y) <= 4 { count = 2 }
-            click = secondary || count == 2 ? nil : (now, p)
+            count = input.clickCount(at: p, secondary: secondary, now: now, interval: Double(GetDoubleClickTime()) / 1000)
         }
         if let event = input.pointer(phase, at: target, secondary: secondary, count: count) { session.send(.input(event)) }
         if phase == .up { try? area.releasePointerCapture(args.pointer) }
@@ -154,6 +162,5 @@ struct DesktopInput {
 
     private func release() {
         if let event = input.pointer(.up, at: nil) { session.send(.input(event)) }
-        input = DesktopInput()
     }
 }
