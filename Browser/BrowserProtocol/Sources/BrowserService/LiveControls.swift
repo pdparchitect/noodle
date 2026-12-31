@@ -58,6 +58,13 @@ public struct BrowserAddressDraft: Equatable {
         self.browserID = browserID; self.dispatcher = dispatcher; self.top = top; self.searchEngine = searchEngine
     }
 
+    /// The address to draw, including any edits that have yet to be submitted.
+    public func address(in profile: BrowserProfile) -> String {
+        if let draft { return draft.text }
+        let url = profile.tabs.first { $0.id == profile.selectedTabID }?.url ?? ""
+        return BrowserAddressDraft(address: url).text
+    }
+
     /// `target` says what of the host's own drawing is under a point.
     public func apply(_ input: SurfaceInput, target: (CGPoint) -> BrowserTabStripTarget?) throws {
         if let id = try profile().selectedTabID { dispatcher?.touch(browserID: browserID, tabID: id) }

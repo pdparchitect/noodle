@@ -5,6 +5,7 @@
 ### Added
 
 - On Linux, bots can inspect and interact with embedded frames in Browser tabs.
+- On Linux, people watching a browser live can switch, open and close tabs, type an address or search, go back and forward, and reload the page.
 
 ### Changed
 

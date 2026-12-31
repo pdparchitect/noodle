@@ -23,7 +23,9 @@ let package = Package(
     ],
     targets: [
         .plugin(name: "BuildFrames", capability: .buildTool()),
+        .systemLibrary(name: "CPangoCairo", pkgConfig: "pangocairo", providers: [.apt(["libpango1.0-dev"])]),
         .target(name: "NBrowserKit", dependencies: [
+            "CPangoCairo",
             .product(name: "BrowserService", package: "BrowserProtocol"),
             .product(name: "BrowserBridge", package: "BrowserProtocol"),
             .product(name: "NoodletFormat", package: "Protocol"),
