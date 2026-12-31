@@ -1,12 +1,15 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+import BuildInformation
 import ComputerBridge
 import ComputerTool
 import Foundation
 import Glibc
 import NComputerKit
 import NoodleExternalTools
+
+NoodleBuild.server.reportVersionIfRequested()
 
 /// ncomputer: Noodle Computer's computers for people and agents on this machine, as commands and as an MCP server. It
 /// is the Mac's noodle-computer, the same client (ComputerTool's ComputerClient), reaching ncomputerd's socket as the
@@ -49,6 +52,6 @@ func client() throws -> ComputerClient {
     }
 }
 
-exit(await ComputerCommandLine.run(arguments, name: "ncomputer", version: "0",
+exit(await ComputerCommandLine.run(arguments, name: "ncomputer", version: NoodleBuild.server.version,
                                    help: "Options for every command: --config FILE (ncomputerd's file, which says where it answers).",
                                    client: client))

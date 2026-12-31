@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Run `noodle-computer --version` to see the app version, build date and commit.
+
 ### Fixed
 
 - Importing or exporting a single item now shows “1 item” in the transfer progress.

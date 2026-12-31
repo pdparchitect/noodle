@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Run `noodle --version` to see the Terminal version, build date and commit.
+
 ### Changed
 
 - Share files and secrets with `/private` for one use, one hour or one day. You can still remove them early.

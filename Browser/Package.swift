@@ -24,7 +24,7 @@ let package = Package(name: "NoodleBrowser", platforms: [.macOS("26.0")],
         // What the app and its command-line tool share to serve apps outside Noodle.
         .target(name: "BrowserExternal", dependencies: [.product(name: "BrowserBridge", package: "BrowserProtocol"),
             .product(name: "NoodleExternalTools", package: "ExternalTools")]),
-        .executableTarget(name: "NoodleBrowserCLI", dependencies: ["BrowserExternal"]),
+        .executableTarget(name: "NoodleBrowserCLI", dependencies: [.product(name: "BuildInformation", package: "Product"), "BrowserExternal"]),
         .executableTarget(name: "NoodleBrowser", dependencies: ["BrowserEngine", "BrowserExternal", .product(name: "BrowserService", package: "BrowserProtocol"), .product(name: "BrowserBridge", package: "BrowserProtocol"),
             .product(name: "NoodleExternalToolsUI", package: "ExternalTools"),
             .product(name: "NoodleSettingsUI", package: "SettingsUI"), .product(name: "NoodleWallpaper", package: "Wallpaper"),

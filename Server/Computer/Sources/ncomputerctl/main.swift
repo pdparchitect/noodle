@@ -1,6 +1,7 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+import BuildInformation
 import CommandOutput
 import ComputerBridge
 import ComputerCore
@@ -31,12 +32,14 @@ COMMANDS:
   remove <name>                  Removes a computer and its sign-in.
 
 OPTIONS:
+  --version        Show the version and build (also available as the version command).
   --config <file>  ncomputerd's file, which says where it keeps its computers and answers (default:
                    \(NComputerPlaces.current.configuration.path), if there is one).
   --json           Prints one JSON document for scripts, with "version": 1; a failure is {"error", "code"} on
                    standard error. Exit status: 0 done, 1 refused or failed, 64 used wrongly, 69 ncomputerd not running.
 """
 
+NoodleBuild.server.reportVersionIfRequested()
 var arguments = Array(CommandLine.arguments.dropFirst())
 let json = CommandOutput.json(&arguments)
 

@@ -109,6 +109,10 @@ final class ServerConfigurationTests: XCTestCase {
         XCTAssertEqual(configuration.plans.map(\.limits), [
             ResourceLimits(memory: .bytes(8 << 30), processes: 512), ResourceLimits(memory: .bytes(512 << 20)), nil,
         ])
+        let capabilities = configuration.startupCapabilities(sandboxProblem: "not available", groups: nil)
+        XCTAssertTrue(capabilities.contains("unavailable"))
+        XCTAssertTrue(capabilities.contains("4096 processes"))
+        XCTAssertTrue(capabilities.contains("Family 8589934592 bytes, 512 processes"))
         XCTAssertTrue(configuration.limitsBots)
         let unlimited = try ServerConfiguration(yaml: "plans:\n  Family: {}\n")
         XCTAssertNil(unlimited.limits)

@@ -6,6 +6,7 @@
 
 - On Linux, bots can inspect and interact with embedded frames in Browser tabs.
 - On Linux, people watching a browser live can switch, open and close tabs, type an address or search, go back and forward, and reload the page.
+- Run any server command or service with `--version` or `version` to see its build, even when it is offline. Services also log their build, machine, paths and available features when they start.
 
 ### Changed
 

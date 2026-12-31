@@ -14,6 +14,7 @@ let package = Package(
         .executable(name: "ncomputer", targets: ["ncomputer"]),
     ],
     dependencies: [
+        .package(path: "../../Shared/Product"),
         .package(path: "../../Computer/Core"),
         // Containers' images, disks and shells, as the Mac makes them.
         .package(path: "../../Computer/Containers"),
@@ -50,13 +51,16 @@ let package = Package(
             .product(name: "NIOCore", package: "swift-nio"),
         ]),
         .executableTarget(name: "ncomputerd", dependencies: [
+            .product(name: "BuildInformation", package: "Product"),
             "NComputerKit", .product(name: "ComputerBridge", package: "Bridge"), .product(name: "SurfaceEncoding", package: "SurfaceEncoding"),
         ]),
         .executableTarget(name: "ncomputer", dependencies: [
+            .product(name: "BuildInformation", package: "Product"),
             "NComputerKit", .product(name: "ComputerBridge", package: "Bridge"), .product(name: "ComputerTool", package: "Bridge"),
             .product(name: "NoodleExternalTools", package: "ExternalTools"),
         ]),
         .executableTarget(name: "ncomputerctl", dependencies: [
+            .product(name: "BuildInformation", package: "Product"),
             "NComputerKit", .product(name: "ComputerService", package: "Core"), .product(name: "ComputerCore", package: "Core"),
             .product(name: "ComputerBridge", package: "Bridge"), .product(name: "CommandOutput", package: "CommandOutput"),
         ]),

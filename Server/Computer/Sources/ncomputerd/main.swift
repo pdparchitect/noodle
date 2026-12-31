@@ -1,11 +1,14 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+import BuildInformation
 import ComputerBridge
 import Foundation
 import Glibc
 import NComputerKit
 import SurfaceEncoding
+
+NoodleBuild.server.reportVersionIfRequested()
 
 let usage = """
 USAGE: ncomputerd [--config <file>] [--client <account> ...]
@@ -18,12 +21,14 @@ data, socket and clients; ncomputerctl, ncomputer and noodled read the same file
 answers is said there alone.
 
 OPTIONS:
+  --version           Show the version and build.
   --config <file>     Its file (default: \(NComputerPlaces.current.configuration.path), if there is one).
   --client <account>  An account that may use the computers, such as noodled (default: noodled). Repeat for more.
 """
 
 /// Its settings: its file's, with the clients the command line names over them.
 struct Options {
+    var configurationFile: URL
     var socket: URL
     var data: URL
     var clients: [String]
@@ -45,6 +50,7 @@ struct Options {
             }
         }
         let configuration = try NComputerConfiguration.load(file, places: .current, trusting: "ncomputerd")
+        configurationFile = file ?? NComputerPlaces.current.configuration
         socket = configuration.socket
         data = configuration.data
         self.clients = clients.isEmpty ? configuration.clients : clients
@@ -66,8 +72,10 @@ let options: Options
 do { options = try Options(Array(CommandLine.arguments.dropFirst())) } catch { fail("\(error.localizedDescription)\n\n\(usage)") }
 
 // Containers' networks need capabilities a service is given by its unit, or a program by setcap.
+let runtimeDescription = MainActor.assumeIsolated { ComputerRuntime.describe(data: options.data) }
 let networking = NetworkCapabilities.prepare()
-print(networking ? "ncomputerd: containers get a network" : "ncomputerd: without CAP_NET_ADMIN and CAP_NET_RAW, containers get no network")
+print(NoodleBuild.server.startup("ncomputerd", configuration: options.configurationFile, data: options.data,
+                                 socket: options.socket, capabilities: "\(runtimeDescription), container networking \(networking)"))
 
 // Its own account, for ncomputerctl on this machine, and each client that exists here.
 var users: Set<uid_t> = [getuid()]

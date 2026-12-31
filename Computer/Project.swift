@@ -389,7 +389,7 @@ let project = Project(
             bundleId: "com.pdparchitect.noodle.computer.cli",
             deploymentTargets: .macOS("26.0"),
             sources: ["Sources/NoodleComputerCLI/**"],
-            dependencies: [.package(product: "ComputerExternal"), .package(product: "ComputerTool")],
+            dependencies: [.package(product: "BuildInformation"), .package(product: "ComputerExternal"), .package(product: "ComputerTool")],
             settings: .settings(base: [
                 "PRODUCT_NAME": "noodle-computer",
                 "CODE_SIGNING_ALLOWED": "NO",

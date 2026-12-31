@@ -1,11 +1,14 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+import BuildInformation
 import AppKit
 import ComputerBridge
 import ComputerExternal
 import ComputerTool
 import Foundation
+
+NoodleBuild.computer.reportVersionIfRequested()
 
 /// noodle-computer: Noodle Computer for apps outside Noodle, as commands and as an MCP server.
 /// It never touches the companion socket Noodle uses; it talks to the app's external socket,
@@ -55,5 +58,5 @@ func client() throws -> ComputerClient {
 }
 
 // The same command line as Linux's ncomputer; only how it reaches the app is the Mac's.
-let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+let version = NoodleBuild.computer.version
 exit(await ComputerCommandLine.run(Array(CommandLine.arguments.dropFirst()), name: "noodle-computer", version: version, client: client))

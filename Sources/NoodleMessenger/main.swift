@@ -1,10 +1,13 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+import BuildInformation
 import Darwin
 import Foundation
 import NoodleCore
 import NoodleToolScripting
+
+NoodleBuild.messenger.reportVersionIfRequested()
 
 // `messenger tool PROVIDER --run FILE|-` and `--eval CODE` stream output and need a watchdog
 // that works even while JavaScript loops forever, so the executable runs them itself.

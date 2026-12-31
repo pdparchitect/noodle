@@ -55,11 +55,12 @@ let package = Package(
             .product(name: "WindowsPOSIX", package: "WindowsPOSIX", condition: .when(platforms: [.windows])),
         ], linkerSettings: [.linkedLibrary("iphlpapi", .when(platforms: [.windows])), .linkedLibrary("ws2_32", .when(platforms: [.windows]))]),
         .executableTarget(name: "noodled", dependencies: [
+            .product(name: "BuildInformation", package: "Product"),
             "ServerCore", .product(name: "NoodleHarnessExecution", package: "Noodle"), .product(name: "HubWire", package: "HubLink"), .product(name: "NoodleCore", package: "Noodle"),
             .product(name: "WindowsPOSIX", package: "WindowsPOSIX", condition: .when(platforms: [.windows])),
         ]),
         // The administrator's tool, asking a running noodled through its control socket.
-        .executableTarget(name: "noodlectl", dependencies: ["ServerCore", .product(name: "CommandOutput", package: "CommandOutput")]),
+        .executableTarget(name: "noodlectl", dependencies: [.product(name: "BuildInformation", package: "Product"), "ServerCore", .product(name: "CommandOutput", package: "CommandOutput")]),
         .testTarget(name: "ServerCoreTests", dependencies: [
             "ServerCore",
             .product(name: "NoodleToolConnections", package: "Noodle"),

@@ -1,6 +1,7 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+import BuildInformation
 import Foundation
 import HubClient
 import HubLink
@@ -23,6 +24,7 @@ struct NoodleTerminalApp {
         USAGE: noodle
 
         OPTIONS:
+          --version               Show the version and build.
           -h, --help              Show help information.
 
         Type / in the app to see what it can do.
@@ -30,6 +32,7 @@ struct NoodleTerminalApp {
         """
 
     @MainActor static func main() async {
+        NoodleBuild.terminal.reportVersionIfRequested()
         let arguments = Array(CommandLine.arguments.dropFirst())
         if arguments.contains(where: { $0 == "-h" || $0 == "--help" }) {
             print(usage, terminator: "")
