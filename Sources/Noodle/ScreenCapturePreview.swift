@@ -313,7 +313,8 @@ struct ScreenCapturePreview: View {
             TextEditor(text: $model.comment).font(.body).frame(height: 65)
                 .scrollContentBackground(.hidden).padding(6)
                 .background(.background.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
-                .focused($commentFocused).accessibilityLabel("Annotation comment")
+                .focused($commentFocused)
+                .modifier(CommentCompletion(focused: commentFocused)).accessibilityLabel("Annotation comment")
                 .onExitCommand { model.retake() }
         }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 12)
     }

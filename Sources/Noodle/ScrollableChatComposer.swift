@@ -125,7 +125,7 @@ struct ScrollableChatComposer: NSViewRepresentable {
 
         func attachCompletion() {
             guard let view, view.window?.firstResponder === view.editor else { return }
-            parent.completion.attach(to: view.editor, anchor: view, agents: parent.agents,
+            parent.completion.attach(to: view.editor, agents: parent.agents,
                 preferredIDs: parent.preferredIDs, separatesPreferredAgents: parent.separatesPreferredAgents,
                 people: parent.people, showDescriptions: parent.showDescriptions)
         }

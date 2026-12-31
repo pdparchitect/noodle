@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Type `:` and a name in a message or comment to find an emoji. Press Return or Tab to choose it. The `@` list also narrows as you type.
+
 ## [0.20.0] - 2026-12-31
 
 ### Added

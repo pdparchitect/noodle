@@ -127,7 +127,7 @@ extension AttachmentPreviewController {
         scroll.layer?.borderWidth = 1; scroll.layer?.borderColor = NSColor.separatorColor.cgColor
         scroll.layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
         let input = AnnotationCommentTextView(frame: NSRect(x: 0, y: 0, width: 316, height: 88))
-        input.drawsBackground = false; input.isRichText = false
+        input.drawsBackground = false; input.isRichText = false; input.allowsUndo = true
         input.font = .systemFont(ofSize: 14); input.textContainerInset = NSSize(width: 9, height: 10)
         input.autoresizingMask = [.width]; input.isVerticallyResizable = true
         input.textContainer?.widthTracksTextView = true; input.setAccessibilityLabel("Annotation comment")
@@ -155,6 +155,7 @@ extension AttachmentPreviewController {
         positionComment()
         content.window?.title = "Add annotation"
         content.window?.makeKey(); content.window?.makeFirstResponder(input)
+        commentCompletion.attach(to: input)
         updateCommands()
     }
 

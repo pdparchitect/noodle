@@ -185,6 +185,7 @@ let project = Project(
             sources: ["Sources/Noodle/**"],
             resources: [
                 "Support/Assets.xcassets",
+                "Shared/Product/NOTICE",
                 .folderReference(path: "Support/ToolIcons"),
                 .folderReference(path: "Support/VoicePreviews"),
                 .folderReference(path: "Support/ThirdParty"),

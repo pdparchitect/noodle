@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
+- On Mac, type `:` and a name in a message or comment to find an emoji. Press Return or Tab to choose it, or type the whole name, like `:smile:`. The `@` list also narrows as you type.
 - On Windows, type `:` and a name in a message to find an emoji. Press Enter or Tab to choose it, or type the full name with both colons, like `:smile:`.
 
 ## [0.119.0] - 2026-12-31
