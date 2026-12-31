@@ -8,6 +8,9 @@ import PackageDescription
 let hooks: [SwiftSetting] = [.define("NOODLE_DEV_HOOKS", .when(configuration: .debug))]
     + (Context.environment["NOODLE_DEV_HOOKS"] == "1" ? [.define("NOODLE_DEV_HOOKS")] : [])
 
+// A package manager can permanently opt its build out of release checks.
+let updateSettings: [SwiftSetting] = Context.environment["NOODLE_NO_UPDATE_CHECK"] == "1" ? [.define("NOODLE_NO_UPDATE_CHECK")] : []
+
 let package = Package(name: "NoodleTerminal", platforms: [.macOS("26.0")],
     products: [.executable(name: "noodle", targets: ["NoodleTerminal"])],
     dependencies: [
@@ -20,7 +23,7 @@ let package = Package(name: "NoodleTerminal", platforms: [.macOS("26.0")],
         .target(name: "TerminalScreen", dependencies: [.product(name: "HubLink", package: "HubLink")]),
         .executableTarget(name: "NoodleTerminal", dependencies: [.product(name: "BuildInformation", package: "Product"), "TerminalCore", "TerminalScreen", .product(name: "HubClient", package: "HubLink"),
                                                                 .product(name: "HubLink", package: "HubLink")],
-            swiftSettings: hooks),
+            swiftSettings: hooks + updateSettings),
         .testTarget(name: "TerminalCoreTests", dependencies: ["TerminalCore", .product(name: "HubClient", package: "HubLink"),
                                                              .product(name: "HubLink", package: "HubLink")]),
         .testTarget(name: "TerminalScreenTests", dependencies: ["TerminalScreen", .product(name: "HubLink", package: "HubLink")])

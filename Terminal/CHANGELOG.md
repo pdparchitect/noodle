@@ -4,6 +4,7 @@
 
 ### Added
 
+- Terminal can tell you about a newer version when you quit. Use `--no-update-check` to skip it.
 - Run `noodle --version` to see the Terminal version, build date and commit.
 
 ### Changed
