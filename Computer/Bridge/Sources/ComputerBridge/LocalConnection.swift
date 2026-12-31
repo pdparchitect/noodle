@@ -192,8 +192,8 @@ public enum ComputerConnection {
         }
     }
     /// Runs `exchange`, which waits on a socket, on a thread of its own. Swift's own threads, about one a core, serve
-    /// everything asynchronous in the app: a few slow calls waiting on those would hold up all of it. A caller's
-    /// cancellation does not cut the wait short; the socket's timeouts end it.
+    /// everything asynchronous in the app: a few slow calls waiting on those would hold up all of it. A file transfer can also
+    /// interrupt the wait by shutting down its socket.
     private static func onOwnThread<T: Sendable>(_ exchange: @escaping @Sendable () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             let thread = Thread { continuation.resume(with: Result { try exchange() }) }
@@ -207,30 +207,35 @@ public enum ComputerConnection {
     public static func call(_ request: ComputerRequest, socket url: URL, staging: URL? = nil,
                             authenticate: @escaping @Sendable (Int32) throws -> String) async throws -> ComputerResponse {
         try request.validate()
-        return try await onOwnThread {
-            let fd = streamSocket()
-            guard fd >= 0 else { throw ComputerBridgeError("Cannot open computer connection.") }
-            defer { closeSocket(fd) }
-            configure(fd, seconds: patience(for: request.operation))
-            guard try withAddress(url, { connectSocket(fd, $0, $1) }) == 0 else {
-                throw ComputerBridgeError("Computer is unavailable.", unavailable: true)
-            }
-            _ = try authenticate(fd)
-            #if os(Linux)
-            let file = try handover(for: request, staging: staging)
-            #else
-            let file: Int32? = nil
-            #endif
-            defer { if let file { _ = close(file) } }
-            do { try send(JSONEncoder().encode(request), fd, attaching: file) }
-            catch {
-                if let reply = try? JSONDecoder().decode(ComputerResponse.self, from: receive(fd)), let message = reply.error {
-                    throw ComputerBridgeError(message)
+        let transfer = request.operation.isFileTransfer ? TransferSocket() : nil
+        return try await withTaskCancellationHandler {
+            try await onOwnThread {
+                let fd = streamSocket()
+                guard fd >= 0 else { throw ComputerBridgeError("Cannot open computer connection.") }
+                defer { closeSocket(fd) }
+                configure(fd, seconds: patience(for: request.operation))
+                guard try withAddress(url, { connectSocket(fd, $0, $1) }) == 0 else {
+                    throw ComputerBridgeError("Computer is unavailable.", unavailable: true)
                 }
-                throw error
+                _ = try authenticate(fd)
+                try transfer?.attach(fd)
+                defer { transfer?.detach() }
+                #if os(Linux)
+                let file = try handover(for: request, staging: staging)
+                #else
+                let file: Int32? = nil
+                #endif
+                defer { if let file { _ = close(file) } }
+                do { try send(JSONEncoder().encode(request), fd, attaching: file) }
+                catch {
+                    if let reply = try? JSONDecoder().decode(ComputerResponse.self, from: receive(fd)), let message = reply.error {
+                        throw ComputerBridgeError(message)
+                    }
+                    throw error
+                }
+                return try JSONDecoder().decode(ComputerResponse.self, from: receive(fd)).checked()
             }
-            return try JSONDecoder().decode(ComputerResponse.self, from: receive(fd)).checked()
-        }
+        } onCancel: { transfer?.cancel() }
     }
 
     /// Opens a live view of a computer: once it agrees, the connection carries its video down and
@@ -343,7 +348,7 @@ public final class ComputerConnectionServer: @unchecked Sendable {
                     return
                 }
                 let reply = PendingReply(peer)
-                Task {
+                let work = Task {
                     #if os(Linux)
                     let response = await ComputerConnection.answer(request, file: file, transfers: transfers) { await handler(request, identity) }
                     #else
@@ -351,6 +356,7 @@ public final class ComputerConnectionServer: @unchecked Sendable {
                     #endif
                     reply.finish((try? JSONEncoder().encode(response)) ?? Data())
                 }
+                if request.operation.isFileTransfer { reply.cancelOnDisconnect(work) }
             }
         }
         source.setCancelHandler { closeSocket(fd); unlink(url.path) }
@@ -360,11 +366,35 @@ public final class ComputerConnectionServer: @unchecked Sendable {
     deinit { source?.cancel() }
 }
 
+/// The worker owns the descriptor. Interrupt its read without ever closing a reused descriptor.
+private final class TransferSocket: @unchecked Sendable {
+    private let lock = NSLock()
+    private var socket: Int32?
+    private var cancelled = false
+
+    func attach(_ fd: Int32) throws {
+        try lock.withLock {
+            if cancelled { throw CancellationError() }
+            socket = fd
+        }
+    }
+
+    func detach() { lock.withLock { socket = nil } }
+
+    func cancel() {
+        lock.withLock {
+            cancelled = true
+            if let socket { _ = shutdown(socket, Int32(SHUT_RDWR)) }
+        }
+    }
+}
+
 /// A request being answered. Its caller sends nothing more while it waits, so anything on the socket
 /// means it gave up; the connection is then closed even if a stuck computer never answers.
 private final class PendingReply: @unchecked Sendable {
     private let lock = NSLock()
     private var done = false
+    private var transfer: Task<Void, Never>?
     private let peer: Int32
     private let watch: DispatchSourceRead
     init(_ peer: Int32) {
@@ -375,10 +405,21 @@ private final class PendingReply: @unchecked Sendable {
         watch.setEventHandler { self.finish(nil) }
         watch.resume()
     }
+    func cancelOnDisconnect(_ work: Task<Void, Never>) {
+        lock.lock()
+        if done { lock.unlock(); work.cancel(); return }
+        transfer = work
+        lock.unlock()
+    }
+
     func finish(_ answer: Data?) {
-        lock.lock(); defer { lock.unlock() }
-        guard !done else { return }
+        lock.lock()
+        guard !done else { lock.unlock(); return }
+        let work = transfer
+        transfer = nil
         done = true
+        lock.unlock()
+        if answer == nil { work?.cancel() }
         if let answer { try? ComputerConnection.send(answer, peer) }
         watch.cancel()
     }

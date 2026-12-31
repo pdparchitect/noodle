@@ -2,10 +2,31 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
-import SurfaceWire
+@testable import SurfaceWire
 import XCTest
 
 final class SurfaceWireTests: XCTestCase {
+    #if os(Linux)
+    func testKernelTransferChecksTheLimitAndCopiesWholeFiles() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("source"), destination = root.appendingPathComponent("destination")
+        let bytes = Data(repeating: 9, count: (8 << 20) + 17)
+        try bytes.write(to: source)
+        let input = try XCTUnwrap(TransferHandover.open(source, toProvider: true))
+        defer { close(input) }
+        let output = try XCTUnwrap(TransferHandover.open(destination, toProvider: false))
+        defer { close(output) }
+        XCTAssertThrowsError(try TransferHandover.clone(input, to: output, limit: 1) { _, _ in XCTFail(); return 0 })
+        let count = try TransferHandover.clone(input, to: output, limit: Int64(bytes.count)) { _, _ in
+            throw XCTSkip("Neither a clone nor a kernel copy is available here.")
+        }
+        XCTAssertEqual(count, Int64(bytes.count))
+        XCTAssertEqual(try Data(contentsOf: destination), bytes)
+    }
+    #endif
+
     private func pair() throws -> (SurfaceSocket, SurfaceSocket) {
         var fds: [Int32] = [0, 0]
         #if canImport(Darwin)

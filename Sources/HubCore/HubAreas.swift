@@ -48,8 +48,9 @@ public struct HubIdleNotice: Equatable, Sendable {
     func liveView(computer: UUID, terminal: UUID?, bot: UUID?, for user: HubUser) async throws -> any HubLiveView
     func files(_ folder: LinkComputerFiles, for user: HubUser) async throws -> LinkComputerFolder
     func change(_ change: LinkComputerFileChange, for user: HubUser) async throws
-    func download(_ fetch: LinkComputerFileFetch, for user: HubUser) async throws -> (data: Data, total: Int)
-    func upload(_ piece: LinkComputerFilePiece, for user: HubUser) async throws
+    func download(_ fetch: LinkComputerFileFetch, for user: HubUser) async throws -> LinkResponse
+    func upload(_ piece: LinkComputerFilePiece, for user: HubUser) async throws -> LinkResponse
+    func computerFileCopy(id: UUID, cancel: Bool, for user: HubUser) throws -> LinkResponse
     /// The user's own shell in one of their computers, relayed as `openComputerTerminal` describes.
     func terminal(_ open: LinkComputerTerminal, for user: HubUser) async throws -> any HubLiveView
     func idleNotices() async -> [HubIdleNotice]

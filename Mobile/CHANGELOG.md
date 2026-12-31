@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### What to Test
+
+- Move a large file to and from a computer on an updated Hub. Files shows when the Hub is copying, and you can cancel that step.
+
 ## [0.71.0] - 2026-12-31
 
 ### Added

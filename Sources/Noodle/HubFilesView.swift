@@ -115,9 +115,13 @@ struct HubFilesView: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("\(transfer.isUpload ? "Uploading" : "Downloading") \(transfer.name)").font(.callout).lineLimit(1).truncationMode(.middle)
-                    ProgressView(value: transfer.fraction).progressViewStyle(.linear).accessibilityLabel("Transfer progress")
-                    Text(ProgressText.transfer(transfer.done, of: transfer.total))
-                        .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                    if transfer.copying {
+                        ProgressView(transfer.copyMessage)
+                    } else {
+                        ProgressView(value: transfer.fraction).progressViewStyle(.linear).accessibilityLabel("Transfer progress")
+                        Text(ProgressText.transfer(transfer.done, of: transfer.total))
+                            .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Button("Cancel") { files.cancelTransfer() }

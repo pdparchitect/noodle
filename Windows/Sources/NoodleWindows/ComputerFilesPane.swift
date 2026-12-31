@@ -240,6 +240,11 @@ import WinUI
         }
         (Xaml.find(root, "Progress") as Grid).visibility = transfer == nil ? .collapsed : .visible
         guard let transfer else { return }
+        (Xaml.find(root, "Amount") as ProgressBar).isIndeterminate = transfer.copying
+        if transfer.copying {
+            (Xaml.find(root, "Transfer") as TextBlock).text = transfer.copyMessage
+            return
+        }
         (Xaml.find(root, "Amount") as ProgressBar).value = transfer.fraction
         (Xaml.find(root, "Transfer") as TextBlock).text =
             "\(transfer.isUpload ? "Uploading" : "Downloading") \(transfer.name) · \(ProgressText.transfer(transfer.done, of: transfer.total))"

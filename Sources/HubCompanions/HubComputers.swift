@@ -222,60 +222,130 @@ import Observation
         _ = try await browse(request)
     }
 
-    /// A piece of a file in one of the user's computers. The first piece fetches the whole file from the computer, as
-    /// bots' downloads are fetched, and it is kept here until its last piece is sent.
-    public func download(_ fetch: LinkComputerFileFetch, for user: HubUser) async throws -> (data: Data, total: Int) {
+    /// The first request stages the whole file on the Hub. Later requests read pieces of that snapshot.
+    public func download(_ fetch: LinkComputerFileFetch, for user: HubUser) async throws -> LinkResponse {
         try owned(fetch.computerID, by: user)
         let key = FileTransfer.Key(user: user.id, computer: fetch.computerID, path: fetch.path, upload: false)
-        sweepTransfers()
         if fetch.offset == 0 {
-            transfers.removeValue(forKey: key)?.discard()
-            let transfer = try FileTransfer(root: try stagingRoot())
-            var request = ComputerRequest(.fileDownload, computerID: fetch.computerID)
-            request.path = fetch.path
-            request.transferID = transfer.id
-            do {
-                guard let size = try await browse(request).byteCount, size >= 0 else {
-                    throw LinkError("The computer did not say how large the file is.")
-                }
-                transfer.size = size
-            } catch { transfer.discard(); throw error }
-            transfers[key] = transfer
+            let transfer = try begin(key, copyID: fetch.copyID)
+            return try await copy(transfer, key: key)
         }
-        guard let transfer = transfers[key], fetch.offset >= 0, Int64(fetch.offset) <= transfer.size else {
+        guard let transfer = transfers[key], transfer.copyID == fetch.copyID, case .success? = transfer.result else {
             throw LinkError("Download the file again.")
         }
-        let data = try transfer.read(at: Int64(fetch.offset), count: LinkProtocol.chunkSize)
-        if Int64(fetch.offset + data.count) >= transfer.size { transfers.removeValue(forKey: key)?.discard() }
-        return (data, Int(transfer.size))
+        return try chunk(transfer, key: key, offset: fetch.offset)
     }
 
-    /// A piece of a file for one of the user's computers, kept here until the last arrives, which puts it there.
-    public func upload(_ piece: LinkComputerFilePiece, for user: HubUser) async throws {
+    private func chunk(_ transfer: FileTransfer, key: FileTransfer.Key, offset: Int) throws -> LinkResponse {
+        guard offset >= 0, Int64(offset) <= transfer.size else { throw LinkError("Download the file again.") }
+        let data = try transfer.read(at: Int64(offset), count: LinkProtocol.chunkSize)
+        if Int64(offset + data.count) >= transfer.size { transfers.removeValue(forKey: key)?.discard() }
+        return .chunk(data: data, total: Int(transfer.size))
+    }
+
+    /// The last piece starts the copy into the computer.
+    public func upload(_ piece: LinkComputerFilePiece, for user: HubUser) async throws -> LinkResponse {
         try owned(piece.computerID, by: user)
         guard piece.size >= 0, piece.size <= ComputerTransferFiles.limit else { throw LinkError("Files up to 8 GB move this way.") }
         let key = FileTransfer.Key(user: user.id, computer: piece.computerID, path: piece.path, upload: true)
-        sweepTransfers()
         if piece.offset == 0 {
-            transfers.removeValue(forKey: key)?.discard()
-            let transfer = try FileTransfer(root: try stagingRoot())
-            transfer.size = piece.size
-            transfers[key] = transfer
+            try begin(key, copyID: piece.copyID).size = piece.size
         }
-        guard let transfer = transfers[key], transfer.size == piece.size, transfer.written == piece.offset,
-              piece.offset + Int64(piece.data.count) <= piece.size else {
+        guard let transfer = transfers[key], transfer.copyID == piece.copyID, transfer.copy == nil, transfer.result == nil else {
+            throw LinkError("Upload the file again.")
+        }
+        guard transfer.size == piece.size, transfer.written == piece.offset, Int64(piece.data.count) <= piece.size - piece.offset else {
             transfers.removeValue(forKey: key)?.discard()
             throw LinkError("Upload the file again.")
         }
         do { try transfer.append(piece.data) } catch { transfers.removeValue(forKey: key)?.discard(); throw error }
-        guard transfer.written == transfer.size else { return }
-        transfers.removeValue(forKey: key)
-        defer { transfer.discard() }
-        var request = ComputerRequest(.fileUpload, computerID: piece.computerID)
-        request.path = piece.path
+        guard transfer.written == transfer.size else { return .done }
+        return try await copy(transfer, key: key)
+    }
+
+    private func begin(_ key: FileTransfer.Key, copyID: UUID?) throws -> FileTransfer {
+        sweepTransfers()
+        guard transfers[key]?.copy == nil else { throw LinkError("Wait for the current copy to finish.") }
+        if let copyID, transfers.contains(where: { $0.key.user == key.user && $0.value.copyID == copyID }) {
+            throw LinkError("That transfer has already started.")
+        }
+        transfers.removeValue(forKey: key)?.discard()
+        let transfer = try FileTransfer(root: stagingRoot(), copyID: copyID)
+        transfers[key] = transfer
+        return transfer
+    }
+
+    /// A new device asks again while the provider works. Older devices only understand the final answer.
+    private func copy(_ transfer: FileTransfer, key: FileTransfer.Key) async throws -> LinkResponse {
+        var request = ComputerRequest(key.upload ? .fileUpload : .fileDownload, computerID: key.computer)
+        request.path = key.path
         request.transferID = transfer.id
-        guard try await browse(request).byteCount == transfer.size else {
-            throw LinkError("The computer did not confirm the complete upload. Check the file before retrying.")
+        transfer.lastPoll = .now
+        transfer.copy = Task {
+            do {
+                try Task.checkCancellation()
+                let count = try await browse(request).byteCount
+                if key.upload {
+                    guard count == transfer.size else {
+                        throw LinkError("The computer did not confirm the complete upload. Check the file before retrying.")
+                    }
+                } else {
+                    guard let count, count >= 0, count <= ComputerTransferFiles.limit else {
+                        throw LinkError("The computer did not say how large the file is.")
+                    }
+                    transfer.size = count
+                }
+                transfer.result = .success(())
+            } catch { transfer.result = .failure(error) }
+            transfer.copy = nil
+            if key.upload { transfer.removePayload() }
+        }
+        if transfer.copyID != nil {
+            // A lost device cannot leave a copy running indefinitely. Keep it through a short interruption.
+            transfer.expiry = Task { [weak self, weak transfer] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: LinkClient.answerWait)
+                    guard !Task.isCancelled, let self, let transfer, transfers[key] === transfer else { return }
+                    if transfer.lastPoll.duration(to: .now) >= LinkClient.answerWait {
+                        transfers.removeValue(forKey: key)?.discard()
+                        return
+                    }
+                }
+            }
+            return .copyingComputerFile
+        }
+        await transfer.copy?.value
+        guard transfers[key] === transfer else { throw LinkError("The file transfer has ended.") }
+        return try answer(transfer, key: key)
+    }
+
+    public func computerFileCopy(id: UUID, cancel: Bool, for user: HubUser) throws -> LinkResponse {
+        guard let (key, transfer) = transfers.first(where: { $0.key.user == user.id && $0.value.copyID == id }) else {
+            throw LinkError("The file transfer has ended.")
+        }
+        if cancel {
+            transfers.removeValue(forKey: key)?.discard()
+            return .done
+        }
+        try owned(key.computer, by: user)
+        transfer.lastPoll = .now
+        transfer.touch()
+        return try answer(transfer, key: key)
+    }
+
+    /// Keep the small upload receipt until expiry in case the answer to a poll is lost.
+    private func answer(_ transfer: FileTransfer, key: FileTransfer.Key) throws -> LinkResponse {
+        guard let result = transfer.result else { return .copyingComputerFile }
+        do {
+            try result.get()
+            if key.upload {
+                if transfer.copyID == nil { transfers.removeValue(forKey: key)?.discard() }
+                return .done
+            }
+            return try chunk(transfer, key: key, offset: 0)
+        } catch {
+            transfers.removeValue(forKey: key)?.discard()
+            throw error
         }
     }
 
@@ -300,6 +370,7 @@ import Observation
     private func browse(_ request: ComputerRequest) async throws -> ComputerResponse {
         do { return try await call(request).checked() }
         catch {
+            try Task.checkCancellation()
             var capabilities = ComputerRequest(.list)
             capabilities.capabilitiesOnly = true
             if let listed = try? await call(capabilities), !(listed.capabilities?.features ?? []).contains(ComputerCapabilities.fileBrowser) {
@@ -550,7 +621,7 @@ private struct TerminalLiveView: HubLiveView {
 }
 
 /// A file on its way between a person's device and one of their computers, staged where bots' transfers are.
-private final class FileTransfer {
+@MainActor private final class FileTransfer {
     struct Key: Hashable {
         let user: UUID, computer: UUID, path: String, upload: Bool
     }
@@ -560,11 +631,19 @@ private final class FileTransfer {
     private(set) var written: Int64 = 0
     private(set) var touched = Date()
 
-    init(root: URL) throws {
+    let copyID: UUID?
+    var copy: Task<Void, Never>?
+    var expiry: Task<Void, Never>?
+    var result: Result<Void, Error>?
+    var lastPoll = ContinuousClock.now
+
+    init(root: URL, copyID: UUID?) throws {
+        self.copyID = copyID
         payload = try ComputerTransferFiles.staging(root: root, id: id, create: true)
     }
 
     func read(at offset: Int64, count: Int) throws -> Data {
+        lastPoll = .now
         touch()
         let handle = try FileHandle(forReadingFrom: payload)
         defer { try? handle.close() }
@@ -585,12 +664,18 @@ private final class FileTransfer {
     }
 
     /// Keeps the staging folder's sweep, which goes by its folder's age, off a transfer still under way.
-    private func touch() {
+    func touch() {
         touched = Date()
         try? FileManager.default.setAttributes([.modificationDate: touched], ofItemAtPath: payload.deletingLastPathComponent().path)
     }
 
-    func discard() { try? FileManager.default.removeItem(at: payload.deletingLastPathComponent()) }
+    func discard() {
+        expiry?.cancel()
+        copy?.cancel()
+        removePayload()
+    }
+
+    func removePayload() { try? FileManager.default.removeItem(at: payload.deletingLastPathComponent()) }
 }
 
 extension ComputerDraft {

@@ -250,6 +250,8 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     case downloadComputerFile(LinkComputerFileFetch)
     /// A piece of a file for one of this user's computers; the last one puts it there, replacing nothing. Answers done.
     case uploadComputerFile(LinkComputerFilePiece)
+    /// Sent only after a Hub answers copyingComputerFile. Ask for the original answer, or stop the copy.
+    case computerFileCopy(id: UUID, cancel: Bool)
     /// Opens the user's own shell in one of their computers, starting it if it is stopped, on a stream of its own:
     /// `surfaceOpened` first, then what the shell prints, a piece a frame, until it ends; or `surfaceFailed` and the end.
     /// The device sends what is typed and the terminal's size up it as `TerminalInput`. `opensComputerTerminals` knows it.
@@ -916,6 +918,8 @@ public enum LinkResponse: Codable, Equatable, Sendable {
     case computer(LinkComputer)
     case computerTemplates([LinkComputerTemplate])
     case computerFiles(LinkComputerFolder)
+    /// The computer is still copying. Only devices that sent a copyID understand this answer.
+    case copyingComputerFile
     case browsers([LinkBrowser])
     case browser(LinkBrowser)
     case noodlets([LinkKeptNoodlet])
@@ -1309,7 +1313,11 @@ public struct LinkComputerFileFetch: Codable, Equatable, Sendable {
     public var path: String
     public var offset: Int
 
-    public init(computerID: UUID, path: String, offset: Int) {
+    /// Older devices omit this and wait for the copy in the original request.
+    public var copyID: UUID?
+
+    public init(computerID: UUID, path: String, offset: Int, copyID: UUID? = nil) {
+        self.copyID = copyID
         self.computerID = computerID
         self.path = path
         self.offset = offset
@@ -1324,7 +1332,11 @@ public struct LinkComputerFilePiece: Codable, Equatable, Sendable {
     public var offset: Int64
     public var data: Data
 
-    public init(computerID: UUID, path: String, size: Int64, offset: Int64, data: Data) {
+    /// Older devices omit this and wait for the copy in the original request.
+    public var copyID: UUID?
+
+    public init(computerID: UUID, path: String, size: Int64, offset: Int64, data: Data, copyID: UUID? = nil) {
+        self.copyID = copyID
         self.computerID = computerID
         self.path = path
         self.size = size

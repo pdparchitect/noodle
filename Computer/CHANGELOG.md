@@ -5,6 +5,7 @@
 ### Fixed
 
 - File transfers and installer downloads keep item counts, sizes and speeds aligned as they change.
+- Cancelling a file transfer on an updated Hub also stops the copy in Noodle Computer.
 
 ## [0.42.2] - 2026-12-31
 
@@ -593,7 +594,6 @@
 ### Added
 
 - Ship a signed, notarized DMG alongside the ZIP, with large app and Applications icons and a drag-to-install layout.
-
 - Add independent Show in Dock and Show in Menu Bar settings, with a menu for opening the library and saved computers using the app’s symbol. Dock visibility defaults to on and menu bar visibility to off.
 - Add a standalone symbol SVG and automatically compose the full icon SVG, PNG sizes and packaged macOS icon on every build.
 
@@ -722,19 +722,14 @@
 ### Fixed
 
 - Repair terminal prompt release checks after moving shell configuration, covering both root and non-root prompts.
-
 - Explain blocked Local Network access with Open Settings and Try Again actions, include a reason in macOS's permission prompt, and return the actual startup failure to the CLI. Failed computers can be started again after recovery.
-
 - Preserve the Quick Look extension's root view while loading saved computer previews and redraw after native resizing, keeping its view connection and displayed content intact.
 
 ### Changed
 
 - Remove unused command and preview-cache helpers, and exercise normal cache expiration in the file-browser regression fixture.
-
 - Own `.noodlecomputer` reference files and sandboxed Quick Look previews and thumbnails. Opening a file selects and starts its computer in the main window, without an extra preview window or agent assignment checks. Saved previews work offline and show only their desktop or terminal content, without extra titles or footers.
-
 - Honor the image's configured user and environment in native terminals, agent terminals, commands, and file transfers, allowing the Shell and Desktop images to use a non-root account with sudo.
-
 - Support Command-K to clear terminal output while preserving current input, and start the guest’s configured interactive shell so history and line editing work on images that provide Bash or Zsh.
 - Explain invalid container image names with copyable corrections before downloading, and give recovery steps for missing images, denied access, download limits, and registry failures.
 - Publish `Noodle-Computer-arm64.zip` and its checksum under stable filenames so download links follow the current release.
@@ -763,58 +758,36 @@
 ## [0.3.0] - 2026-09-11
 
 - Install the Go compiler in release preparation so the guest file helper is included in published builds.
-
 - Add a screenshot gallery to the Computer README.
-
 - Use consistent native toolbar styling and sizing for file navigation, the view selector, actions and search, keep the collapsed search button round, and vertically center the search text and caret.
-
 - Show file navigation, layout, actions and search in the main window toolbar only while Files is selected, with Back/Forward on the left, the remaining file controls on the right, and no folder-name label.
-
 - Remove the transient folder-loading spinner so the Files toolbar stays still when navigating or refreshing.
-
 - Place Start/Stop before one segmented toolbar control for Desktop, Terminal or Files, showing only available views and keeping the desktop connection and shell session alive. Use standard spacing between Edit and Start/Stop.
-
 - Align file sizes with their rows and keep filenames on one line with ellipsis truncation.
 - Keep Files uncluttered with a single compact navigation bar, an animated expanding search field, and file actions in menus. Match the terminal's background colour and opacity, add a gallery layout, and support Finder-style arrow keys, type-to-select, Command-Up/Down, history and rename shortcuts.
-
 - Match Noodle's full background support through a shared importer and renderer: still images, multi-frame HEIC/HEIF, and muted looping MP4/M4V/MOV video, with the same limits, Photos and Image Playground choices, hidden-window pausing, and Reduce Motion behavior. Keep media in each computer's private library and preserve existing image backgrounds.
-
 - Add a Finder-style Files view for running containers, with native folder/file icons, icon and list layouts, folder navigation, file imports/exports and Finder drag-and-drop, rename, duplicate, move, and empty-folder/file deletion. Preview supported images, PDFs and text with Quick Look, capped at 20 MB per file and a 100 MB expiring private cache.
-
 - Crossfade window backgrounds when switching computers or applying a background, matching Noodle's timing and respecting Reduce Motion. Prepare images before fading and keep the empty library's default background opaque.
 
 ## [0.2.1] - 2026-09-11
 
 - Run Computer, Noodle integration and shared-protocol release tests concurrently; image preparation starts without waiting for app compilation.
-
 - Recover publication from already verified release artifacts when a workflow stops after tagging.
 
 ## [0.2.0] - 2026-09-10
 
 - Publish Computer automatically from its VERSION file after all selected release checks and packaging succeed, with derived tags and verified images published first.
-
 - Keep the networking requirement beside its toggle so switching computer types does not resize Advanced Options.
-
 - Smoothly animate the create-computer dialog's size, Advanced Options expansion and collapse, and disclosure chevron, respecting Reduce Motion.
-
 - Add Settings → Storage with Studio’s usage summary, cache preview, refresh and confirmed cleanup/restart flow. Remove unused image and installer caches while preserving computer disks, writable layers, recovery copies and startup files.
-
 - Choose what to create with selectable computer cards showing each option's icon, name and description, replacing the Template dropdown.
-
 - Simplify template and networking descriptions, remove redundant settings help, and load template names, types, images and resource settings from an extensible container registry instead of fixed presets.
-
 - Explain image registry failures with the requested image and HTTP status, including missing image tags, instead of an opaque “RegistryClient error 0”.
-
 - Store container images as read-only bases with persistent writable overlays. Update from the computer context menu or Edit Computer pulls the current image, preserves local changes, verifies startup and switches disks atomically. The new layout does not migrate older flat disks.
-
 - Place Update above Start/Stop with a separator in the computer context menu, place Update beside Stop at the bottom of Edit Computer, and remove the ellipsis from Stop.
-
 - Start newly created computers automatically, with an enabled-by-default toggle in Settings → General.
-
 - Align the visible bottom edge of the WebKit and terminal panels with the sidebar by correcting the extra one-point bottom inset.
-
 - Include the current application ZIP and checksum in the `computer-latest` release Assets, alongside the update feed, so manual downloads are easy to find.
-
 - New Desktop and Shell computers fetch the current `:latest` image from GHCR, including refreshed network setup files, so image fixes no longer require an app release. Image selection is refreshed for each new computer.
 
 ## [0.1.2] - 2026-09-10
@@ -824,44 +797,27 @@
 ## [0.1.1] - 2026-09-10
 
 - New computers use the digest-pinned 0.1.2 images, with the Noodle terminal welcome, black desktop terminal and window borders, and rounded desktop panel. Existing computer disks and customisations are not replaced.
-
 - Preserve Desktop and Shell recognition for computers created with previously released images when the default image digests advance; existing disks remain unchanged.
-
 - Native and agent terminal sessions use the image's interactive shell startup hook, so new images can show the Noodle welcome without changing non-interactive command output.
-
 - Remove automatic centering of the embedded desktop canvas to prevent a dark top strip at odd viewport sizes. Custom web applications are unaffected.
-
 - Inset terminal and desktop clipping by one point to match the native sidebar's inner glass edge, keeping their shared layout bounds unchanged.
-
 - An empty library or cleared computer selection now has an opaque default background instead of showing other windows through the content area.
 
 ## [0.1.0] - 2026-09-10
 
 - New Shell and Desktop computers use the public, digest-pinned `noodle-computer-shell-image` and `noodle-computer-desktop-image` packages. Desktop includes a lighter wallpaper and terminal palette. No compatibility aliases for pre-release image names are retained.
-
 - Real-desktop snapshot verification requires an actual rendered preview and exercises forced browser letterboxing and stretching against the captured native pixels, including light wallpapers; an icon fallback no longer counts as success in this integration test.
-
 - Desktop snapshots capture the native remote framebuffer rather than the browser viewport, removing baked-in grey letterboxing and avoiding browser-scale distortion.
-
 - Desktop thumbnails fill a consistent card area, anchored at the top-left and cropping overflow instead of fitting the entire desktop. Full live previews are unchanged.
-
 - Sharper display attachment previews preserve up to 1440 pixels with lossless PNG when possible, use larger proportionate cards, and explain when a snapshot is unavailable. Detailed images remain within the existing attachment size limit.
-
 - The personal terminal uses a portable working-directory prompt instead of displaying a literal `\w` in desktop images.
-
 - Terminal and display previews offer Get Noodle Computer when the app is missing, using the same download flow as setup.
-
 - Display cards wait briefly for a rendered page and use the computer-icon fallback instead of saving blank or loading previews.
-
 - Runtime compatibility checks identify which app needs updating before using unsupported Computer capabilities.
 - Noodle-inspired Computer icon with the shared cobalt and cream palette.
-
 - Simplified presentation commands infer the computer from a terminal ID, and web previews no longer require a terminal. Ambiguous shell sessions require an explicit choice.
-
 - Computer previews remember their last window size and position and stay within connected screens.
-
 - Quick Look-style frosted preview frames with compact headers and rounded live terminal/web content.
-
 - Standalone computers with Desktop, Shell and custom container images.
 - Shared agent assignments, quiet discovery and interactive computer previews in Noodle.
 - Independent signed releases and a download entry point from Noodle.
