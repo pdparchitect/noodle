@@ -910,11 +910,11 @@ import WinUI
         emojiChoices.children.clear()
         for index in start..<min(start + 5, matches.count) {
             let match = matches[index]
-            let style = index == emojiIndex ? #" Style="{StaticResource AccentButtonStyle}""# : ""
+            let style = index == emojiIndex ? "AccentButtonStyle" : "SubtleButtonStyle"
             let row = Xaml.load("""
             <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" HorizontalAlignment="Stretch"
                     HorizontalContentAlignment="Left" IsTabStop="False" AllowFocusOnInteraction="False"
-                    AutomationProperties.Name="\(match.name)"\(style)>
+                    AutomationProperties.Name="\(match.name)" Style="{StaticResource \(style)}" BorderThickness="0" Padding="8,4">
               <TextBlock Text="\(match.emoji)  :\(match.name):" TextTrimming="CharacterEllipsis"/>
             </Button>
             """) as! Button
@@ -924,7 +924,7 @@ import WinUI
         if let transform = try? composer.transformToVisual(root),
            let rect = try? composer.getRectFromCharacterIndex(composer.selectionStart - 1, true),
            let caret = try? transform.transformPoint(.init(x: rect.x, y: rect.y)) {
-            let x = max(0, min(Double(caret.x), root.actualWidth - 260))
+            let x = max(0, min(Double(caret.x), root.actualWidth - emojiChoices.width - 4))
             let y = max(0, min(root.actualHeight - Double(caret.y) + 4, root.actualHeight - 200))
             emojiChoices.margin = Thickness(left: x, top: 0, right: 0, bottom: y)
         }
@@ -1458,7 +1458,7 @@ import WinUI
         </Button>
       </Grid>
       <StackPanel x:Name="EmojiChoices" Grid.RowSpan="3" Visibility="Collapsed" HorizontalAlignment="Left"
-                  VerticalAlignment="Bottom" Width="256" Margin="72,0,0,64"
+                  VerticalAlignment="Bottom" Width="272" Margin="72,0,0,64"
                   Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
                   AutomationProperties.Name="Emoji suggestions" Padding="4" Spacing="2" CornerRadius="6"
                   BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"/>
