@@ -17,6 +17,34 @@ struct LiveViewTests {
         #expect(LiveComputer.id(in: nil) == nil)
     }
 
+    @Test func hubCardsFollowTheCurrentPlanWithoutRemovingOtherAttachments() throws {
+        let id = UUID()
+        let links: [URL?] = [CompanionLink.computer(id, terminal: UUID(), view: nil).url,
+                             CompanionLink.noodlet(id).url, CompanionLink.browser(id, tab: nil).url,
+                             URL(string: "https://example.com"), nil]
+        let files = links.map { LinkAttachment(id: UUID(), filename: "item", mediaType: "text/plain", byteCount: 1, url: $0) }
+        func shown(_ status: LinkStatus?) -> [Bool] { files.map { $0.isShown(on: status) } }
+        var status = LinkStatus(hubName: "Hub", userName: "Ada", planName: "", harnesses: [], endpoints: [])
+        let all = [true, true, true, true, true]
+        #expect(shown(nil) == all)
+        status.offersComputers = false
+        #expect(shown(status) == [false, true, true, true, true])
+        status.offersNoodlets = false
+        #expect(shown(status) == [false, false, true, true, true])
+        status.offersComputers = true
+        #expect(shown(status) == [true, false, true, true, true])
+        status.offersNoodlets = true
+        status.streamsNoodlets = false
+        #expect(shown(status) == all)
+
+        let data = try JSONEncoder().encode(status)
+        var legacy = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        legacy["offersComputers"] = nil
+        legacy["offersNoodlets"] = nil
+        let decoded = try JSONDecoder().decode(LinkStatus.self, from: JSONSerialization.data(withJSONObject: legacy))
+        #expect(shown(decoded) == all)
+    }
+
     @Test func pointerUsesSurfacePointsAndIgnoresLetterbox() {
         let view = CGSize(width: 640, height: 600), size = CGSize(width: 1280, height: 800)
         #expect(SurfaceGeometry.surfacePoint(CGPoint(x: 320, y: 300), in: view, surface: size) == CGPoint(x: 640, y: 400))
@@ -123,12 +151,13 @@ struct LiveSessionTests {
     }
 
     @Test func theComputerButtonNamesASingleViewAndOpensAChoice() {
-        func action(_ desktop: Bool?, files: Bool = true, live: Bool = true, terminal: Bool = false) -> String? {
+        func action(_ desktop: Bool?, files: Bool = true, live: Bool = true, terminal: Bool = false, offered: Bool = true) -> String? {
             let computer = LinkComputer(id: UUID(), name: "Box", kind: "linux", state: "Running", symbol: "pc", hasDesktop: desktop)
             let status = LinkStatus(hubName: "Hub", userName: "Ada", planName: "", harnesses: [], endpoints: [],
-                                    browsesComputerFiles: files, opensComputerTerminals: terminal, hasLibrary: live)
+                                    browsesComputerFiles: files, opensComputerTerminals: terminal, hasLibrary: live, offersComputers: offered)
             return ComputerWindow.action(for: computer, status: status)
         }
+        #expect(action(true, terminal: true, offered: false) == nil)
         #expect(action(true) == "Open")
         #expect(action(false, terminal: true) == "Open")
         #expect(action(true, files: false, terminal: true) == "Open")

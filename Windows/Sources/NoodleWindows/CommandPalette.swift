@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
+import HubLink
 import NoodleCore
 import WinUI
 
@@ -34,7 +35,7 @@ struct PaletteItem {
                               send: (@MainActor (String, String) -> Void)? = nil) -> [Self] {
         var seen = Set<String>()
         let rows = sections.flatMap(\.rows).filter {
-            !$0.id.hasPrefix("approval/") && !$0.id.hasPrefix("task/") && !$0.id.hasPrefix("match/") && seen.insert($0.id).inserted
+            $0.listing == nil && !$0.id.hasPrefix("approval/") && !$0.id.hasPrefix("task/") && !$0.id.hasPrefix("match/") && seen.insert($0.id).inserted
         }
         return rows.sorted { $0.lastActivity > $1.lastActivity }.map { row in
             let about = row.tip.components(separatedBy: "\n").first ?? ""
@@ -44,6 +45,11 @@ struct PaletteItem {
             if let send { item.send = { send($0, row.id) } }
             return item
         }
+    }
+
+    static func computer(_ item: LibraryListing, bots: [String], open: @escaping @MainActor (String) -> Void) -> Self {
+        Self(id: item.sidebarID, kind: .machine, title: item.title, detail: item.detail ?? "",
+             keywords: bots + [item.detail].compactMap { $0 }, glyph: "\u{E7F4}", run: { open(item.sidebarID) })
     }
 
     /// What a conversation's command does, given with the conversation it names.

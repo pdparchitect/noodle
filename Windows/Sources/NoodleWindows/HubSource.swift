@@ -53,6 +53,7 @@ import ProductIdentity
     }
 
     var hasHubs: Bool { !hubs.chats.isEmpty }
+    var computerHubs: [HubChats] { hubs.chats.filter(\.offersComputers) }
 
     /// Checks in with every Hub and follows each one's changes for as long as the app runs.
     func start() {
@@ -118,11 +119,27 @@ import ProductIdentity
 
     static func id(_ key: HubList.Row.Key) -> String { "\(UInt(bitPattern: key.hub.hashValue))/\(key.thread)" }
 
+    var firstPins: [CustomSpace.Member] {
+        let archived = hubs.chats.flatMap { chats in chats.archivedThreads.map { HubList.Row(chats: chats, thread: $0) } }
+        return (hubs.rows + archived).compactMap { row in
+            guard row.thread.pinnedAt != nil, let key = row.chats.spaceKey else { return nil }
+            return CustomSpace.Member(hub: key, id: row.thread.conversationID)
+        }
+    }
+
     var spaceHubs: [SpaceHub] {
         hubs.chats.compactMap { chats in
             guard let key = chats.spaceKey else { return nil }
             let rows = chats.threads.map { ($0.conversationID, Self.id(HubList.Row(chats: chats, thread: $0).id)) }
-            return SpaceHub(key: key, name: chats.hubName, rows: Dictionary(rows, uniquingKeysWith: { first, _ in first }))
+            let computers = chats.computers.filter { ComputerWindow.action(for: $0, status: chats.pairing.status) != nil }
+            let library = HubLibrary.computers(computers, on: chats.pairing) { $0 }
+            var bots: [UUID: Set<UUID>] = [:]
+            if !library.isEmpty {
+                for bot in chats.bots { bots[bot.conversationID] = [bot.id] }
+                for group in chats.groups { bots[group.id] = Set(group.draft.botIDs) }
+            }
+            return SpaceHub(key: key, name: chats.hubName, rows: Dictionary(rows, uniquingKeysWith: { first, _ in first }),
+                            bots: bots, library: library)
         }
     }
 
@@ -346,7 +363,8 @@ import ProductIdentity
             return ShownReaction(emoji: emoji, count: chosen.count, isMine: chosen.contains { $0.author == .you },
                                  names: chosen.map { name(of: $0.author, in: chats) }.joined(separator: ", "))
         }
-        let attachments = message.attachments.map {
+        let status = chats.pairing.status
+        let attachments = message.attachments.filter { $0.isShown(on: status) }.map {
             ShownAttachment(id: $0.id, message: message.id, filename: $0.filename, mediaType: $0.mediaType, byteCount: $0.byteCount,
                             url: $0.url, title: $0.card?.title, detail: $0.card?.detail, image: $0.card?.image,
                             annotation: $0.annotation.map { .init(source: $0.sourceFilename, quote: $0.quote, comment: $0.comment, message: $0.sourceMessageID) },
@@ -458,7 +476,7 @@ import ProductIdentity
 
     private func message(of attachment: ShownAttachment, in id: String) -> (HubList.Row, LinkMessage, LinkAttachment)? {
         guard let row = row(id), let message = row.chats.messages(of: row.thread).first(where: { $0.id == attachment.message }),
-              let file = message.attachments.first(where: { $0.id == attachment.id }) else { return nil }
+              let file = message.attachments.first(where: { $0.id == attachment.id }), file.isShown(on: row.chats.pairing.status) else { return nil }
         return (row, message, file)
     }
 
@@ -591,6 +609,19 @@ import ProductIdentity
     }
 }
 
+extension LinkAttachment {
+    /// Only hide live cards the Hub excludes. A pending status or an older Hub leaves them in place.
+    func isShown(on status: LinkStatus?) -> Bool {
+        guard let status, !status.offersComputers || !status.offersNoodlets, let url else { return true }
+        switch CompanionLink(url) {
+        case .computer: return status.offersComputers
+        case .noodlet: return status.offersNoodlets
+        case .browser, nil: return true
+        }
+    }
+}
+
 extension HubChats {
+    var offersComputers: Bool { pairing.status?.offersComputers != false }
     var spaceKey: String? { pairing.hub?.key.spaceKey }
 }
