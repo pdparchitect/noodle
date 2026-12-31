@@ -95,8 +95,10 @@ import SwiftUI
         let id = UUID()
         playing = id
         refresh?.cancel()
-        board.pad.menu = nil
-        board.pad.detach()
+        // Until the player takes the keys, B and Menu both cancel the open.
+        board.pad.menu = { [weak self] input in
+            if input == .back { self?.finish(id) }
+        }
         // Keep a full-screen loading view under the player, including across processes.
         hidesOnDeactivate = false
         host(Color.black.overlay {
@@ -107,6 +109,8 @@ import SwiftUI
             VStack(spacing: 20) {
                 Text(title.name).font(.largeTitle.bold())
                 ProgressView()
+                Button("Cancel") { [weak self] in self?.finish(id) }
+                    .buttonStyle(.bordered)
             }
         }.preferredColorScheme(.dark))
         launchTask = Task { [weak self] in
@@ -119,6 +123,7 @@ import SwiftUI
     /// A Hub game replaces the shelves in the very same window.
     public func showGame(_ view: some View, for id: UUID) {
         guard playing == id else { return }
+        releaseController()
         host(view.preferredColorScheme(.dark))
     }
 
@@ -137,10 +142,16 @@ import SwiftUI
     public func watch(_ app: NSRunningApplication?, for id: UUID) {
         guard playing == id else { return }
         guard let app else { return finish(id) }
+        releaseController()
         player = app
         termination = app.observe(\.isTerminated, options: [.initial, .new]) { [weak self] app, _ in
             if app.isTerminated { Task { @MainActor in self?.finish(id) } }
         }
+    }
+
+    private func releaseController() {
+        board.pad.menu = nil
+        board.pad.detach()
     }
 
     private func stopWatching() {
@@ -168,8 +179,7 @@ import SwiftUI
     public override func close() {
         stopWatching()
         refresh?.cancel()
-        board.pad.detach()
-        board.pad.menu = nil
+        releaseController()
         contentView = nil
         if Self.current === self { Self.current = nil }
         super.close()
@@ -189,7 +199,12 @@ import SwiftUI
 
     public override func sendEvent(_ event: NSEvent) {
         if playing != nil, event.type == .keyDown || event.type == .keyUp, event.keyCode == 53 {
-            if !event.isARepeat { gamePad?.playEscape(event.type == .keyDown) }
+            guard !event.isARepeat else { return }
+            if let pad = gamePad, pad.menu == nil {
+                pad.playEscape(event.type == .keyDown)
+            } else if event.type == .keyDown, let playing {
+                finish(playing)
+            }
             return
         }
         if event.type == .keyDown, !event.modifierFlags.contains(.command), let input = Self.input(event.keyCode) {

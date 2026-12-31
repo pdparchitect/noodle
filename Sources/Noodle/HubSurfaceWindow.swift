@@ -288,7 +288,7 @@ struct HubSurfaceWindow: View {
         }
         .overlay(alignment: .topTrailing) { SurfaceNoticeView(showing ? notice : nil) }
         .background(.black)
-        .background(ControllerInput(controls: controls) { change in
+        .background(ControllerInput(controls: controls, loading: !showing) { change in
             channel?.send(LinkSurface.control(.input(.hold(key: change.key, pressed: change.pressed))))
         })
         .sheet(isPresented: Binding(get: { signIn?.form != nil }, set: { if !$0 { signIn?.form = nil } })) {
@@ -425,7 +425,7 @@ struct HubNoodletView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(.black)
-            .background { if playGame != nil { ControllerInput(controls: nil) { _ in } } }
+            .background { if playGame != nil { ControllerInput(controls: nil, loading: true) { _ in } } }
             .task {
                 await run.ready(in: store)
                 if !Task.isCancelled, let failure = run.failure { playGame?.finish(failure) }
@@ -476,7 +476,7 @@ struct HubNoodletPage: View {
         .overlay(alignment: .topTrailing) { SurfaceNoticeView(revealed ? page?.activity.notice : nil) }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(manifestBackground ?? .black)
-        .background(ControllerInput(controls: controls, onKey: press))
+        .background(ControllerInput(controls: controls, loading: !revealed, onKey: press))
         .onChange(of: failure) { if let failure { playGame?.finish(failure) } }
         .task { await start() }
         .onDisappear { page?.stop() }
@@ -519,6 +519,7 @@ struct HubNoodletPage: View {
 private struct ControllerInput: NSViewRepresentable {
     @Environment(\.playGame) private var playGame
     let controls: Gamepad?
+    let loading: Bool
     let onKey: (GamepadKeyChange) -> Void
 
     func makeNSView(context: Context) -> Probe {
@@ -533,6 +534,13 @@ private struct ControllerInput: NSViewRepresentable {
     func updateNSView(_ probe: Probe, context: Context) {
         probe.onKey = onKey
         probe.controls = controls ?? (playGame == nil ? nil : Gamepad())
+        if let playGame, loading {
+            probe.gamepad.menu = { [weak playGame] input in
+                if input == .back { playGame?.finish(nil) }
+            }
+        } else if probe.gamepad.menu != nil {
+            probe.gamepad.menu = nil
+        }
     }
 
     static func dismantleNSView(_ probe: Probe, coordinator: ()) { probe.gamepad.detach() }

@@ -130,6 +130,24 @@ import Testing
         #expect(keys.count == 2)
     }
 
+    @Test func bAndMenuBothCancelLoadingWithoutPressingGameKeys() async throws {
+        let controller = GCController.withExtendedGamepad()
+        let pad = try #require(controller.extendedGamepad)
+        let hardware = HardwareGamepad()
+        var moves: [HardwareGamepad.MenuInput] = [], keys: [GamepadKeyChange] = []
+        hardware.available = { controller }
+        hardware.attach(Gamepad(buttons: [.init(key: "a"), .init(key: "b")], menu: "escape")) { keys.append($0) }
+        defer { hardware.detach() }
+        hardware.menu = { moves.append($0) }
+        pad.buttonB.setValue(1)
+        pad.buttonB.setValue(0)
+        pad.buttonMenu.setValue(1)
+        pad.buttonMenu.setValue(0)
+        await Self.settle { moves.count == 2 }
+        #expect(moves == [.back, .back])
+        #expect(keys.isEmpty)
+    }
+
     @Test func escapeGoesToTheGameOnTapAndToPlayOnHold() async throws {
         let hardware = HardwareGamepad()
         var keys: [GamepadKeyChange] = [], exits = 0

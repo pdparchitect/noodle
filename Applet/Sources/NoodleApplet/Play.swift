@@ -27,10 +27,25 @@ extension AppletRuntime {
         throw AppletError("This noodlet is no longer in the Library.")
       }
       let display = window.display
-      let response = await self.openAsking(entry.package)
+      let existing = Set(self.sessions.keys)
+      let response = await PlayAlert.$display.withValue(display) {
+        await self.openAsking(entry.package)
+      }
+      guard !Task.isCancelled, window.playing == id else {
+        self.discardPlay(response, existing: existing)
+        return
+      }
       if response.errorCode == "test-session-open" { return window.finish(id) }
       try self.beginPlay(response.checked(), display: display) { [weak window] in window?.finish(id) }
     }
+  }
+
+  /// A slow launch must not take focus after cancellation. Never stop an older
+  /// session or a game another launch has since taken over.
+  func discardPlay(_ response: AppletResponse, existing: Set<UUID>) {
+    guard let id = response.sessionID, !existing.contains(id), let session = sessions[id],
+          session.web?.isPlaying != true else { return }
+    session.web?.window.close()
   }
 
   /// A local launch and a request from Noodle use the very same game window.

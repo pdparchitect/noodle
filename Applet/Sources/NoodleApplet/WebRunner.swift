@@ -180,6 +180,13 @@ final class WebRunner: NSObject, NoodletEnginePage, NoodletPageHost, NSWindowDel
   }
   func show() {
     restoreSeen()
+    if PlayAlert.display != nil, !isPlaying {
+      // WebKit needs a window to draw. Keep the keyboard and controller on the
+      // loading screen until the launch is accepted, even for a slow first draw.
+      setMuted(true)
+      window.orderFront(nil)
+      return
+    }
     setMuted(false)
     window.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
@@ -291,6 +298,7 @@ final class WebRunner: NSObject, NoodletEnginePage, NoodletPageHost, NSWindowDel
       log.append("audio", "This WebKit build cannot mute a page, so media playback is suspended instead.")
     }
   }
+  var isPlaying: Bool { returnToPlay != nil }
   func leavePlay() {
     guard returnToPlay != nil else { return }
     window.performClose(nil)

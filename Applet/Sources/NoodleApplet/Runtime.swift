@@ -46,6 +46,8 @@ extension SurfaceStreamer: @retroactive NoodletLiveView {}
   @Published private(set) var frontPackage: NoodletPackage?
   private var server: AppletConnectionServer?
   private let embedded: Bool
+  private enum PlayRequest { case opening, cancelled, running(UUID) }
+  private var playRequests: [UUID: PlayRequest] = [:]
   init(library: AppletLibrary, defaults: UserDefaults = .standard, embedded: Bool = false) {
     self.embedded = embedded
     self.library = library
@@ -231,19 +233,46 @@ extension SurfaceStreamer: @retroactive NoodletLiveView {}
       response.errorCode = "environment-mismatch"
       return response
     }
+    if let id = input.cancelPlay {
+      guard identity == AppletBuildIdentity.current.noodleID, input.operation == .close, input.owner == nil else {
+        return AppletResponse(error: "Only Noodle can cancel its Play launch.")
+      }
+      switch playRequests[id] {
+      case .opening: playRequests[id] = .cancelled
+      case .running(let session): sessions[session]?.web?.leavePlay()
+      case .cancelled, nil: break
+      }
+      return AppletResponse()
+    }
     guard let display = input.playDisplay else { return await perform(input, caller: identity, surface: socket) }
     guard identity == AppletBuildIdentity.current.noodleID, input.operation == .open, input.mode == "foreground", input.owner == nil else {
       return AppletResponse(error: "Only Noodle can open Play on this display.")
     }
-    var response = await perform(input, caller: identity, surface: socket)
-    guard response.error == nil else { return response }
     let launch = input.id
+    guard playRequests[launch] == nil else { return AppletResponse(error: "Play is already opening this game.") }
+    playRequests[launch] = .opening
+    let existing = Set(sessions.keys)
+    var response = await PlayAlert.$display.withValue(display) {
+      await perform(input, caller: identity, surface: socket)
+    }
+    let state = playRequests.removeValue(forKey: launch)
+    if case .cancelled = state {
+      discardPlay(response, existing: existing)
+      NSApp.yieldActivation(toApplicationWithBundleIdentifier: identity)
+      return AppletResponse(error: "Play cancelled.")
+    }
+    guard response.error == nil, let session = response.sessionID else {
+      NSApp.yieldActivation(toApplicationWithBundleIdentifier: identity)
+      return response
+    }
     do {
-      try beginPlay(response, display: display) {
+      try beginPlay(response, display: display) { [weak self] in
+        self?.playRequests[launch] = nil
         NSApp.yieldActivation(toApplicationWithBundleIdentifier: identity)
         DistributedNotificationCenter.default().postNotificationName(
           PlayWindow.gameEnded, object: launch.uuidString, userInfo: nil, deliverImmediately: true)
       }
+      playRequests[launch] = .running(session)
       response.playProcessID = ProcessInfo.processInfo.processIdentifier
       return response
     } catch { return AppletResponse(error: error.localizedDescription) }

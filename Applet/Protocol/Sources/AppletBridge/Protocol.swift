@@ -121,6 +121,8 @@ public struct AppletRequest: Codable, Sendable {
     public var annotation: AppletAnnotation?
     /// The display that opened Play. The request ID identifies the return to that window.
     public var playDisplay: UInt32?
+    /// A close for this one Play launch, even if it has not returned a session yet.
+    public var cancelPlay: UUID?
     /// Given when the person agreed to close a bot's test session of the noodlet to open it.
     public var closeTestSession: Bool?
     /// Given by a Hub when a person opens a noodlet from one of their devices, so it counts as opened.
@@ -177,6 +179,9 @@ public struct AppletRequest: Codable, Sendable {
         }
         if includePreview == true, operation != .info {
             throw AppletError("Preview access is only valid with info.")
+        }
+        if cancelPlay != nil, operation != .close || sessionID != nil || owner != nil {
+            throw AppletError("Cancel only the requested Play launch.")
         }
         if playDisplay != nil, operation != .open || mode != "foreground" {
             throw AppletError("Play requires a foreground open.")

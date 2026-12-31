@@ -139,7 +139,24 @@ import ProductIdentity
         }
         if closingTestSession { request.closeTestSession = true }
         try Task.checkCancellation()
-        return try await call(request).checked()
+        guard let play else { return try await call(request).checked() }
+        return try await withTaskCancellationHandler {
+            let response = try await call(request)
+            // Cancellation can overtake the initial request on a second connection.
+            if Task.isCancelled {
+                await cancelPlay(play.id)
+                throw CancellationError()
+            }
+            return try response.checked()
+        } onCancel: {
+            Task { @MainActor in await self.cancelPlay(play.id) }
+        }
+    }
+
+    private func cancelPlay(_ id: UUID) async {
+        var request = AppletRequest(.close)
+        request.cancelPlay = id
+        _ = await answer(request)
     }
     /// A request of the app itself, trusted by Applet as a local caller. Never on a bot's behalf.
     public func companion(_ request: AppletRequest) async throws -> AppletResponse {
