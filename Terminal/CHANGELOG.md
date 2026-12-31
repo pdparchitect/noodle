@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Press Control-R to review a bot’s pending calls. Check the decoded values and original input, then scroll to the end to approve. You can decline at any time.
+
 ## [0.7.0] - 2026-12-31
 
 ### Changed
