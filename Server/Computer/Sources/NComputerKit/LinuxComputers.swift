@@ -308,6 +308,7 @@ import SurfaceWire
             throw ComputerBridgeError("This computer no longer exists or is not supported by this provider version.")
         }
         let id = computer.id
+        try request.checkLiveView(watched: isWatched(id))
         // Bots name themselves. A person's start is not watched.
         let agentStarts = request.operation == .start && runs[id] == nil && request.agentID != nil
         if ![.start, .stop, .setOwner, .update, .revoke].contains(request.operation) { idle.used(id, at: now()) }
@@ -351,8 +352,6 @@ import SurfaceWire
             await cleanBases(for: computer.kind)
             return .init()
         case .stop:
-            // A person using the computer live keeps it running until they close the view.
-            if isWatched(id) { throw ComputerBridgeError("A person is using this computer right now. Try again when they're done.") }
             await stop(id)
             await agentHost(for: computer.kind)?.stop(in: library.directory(for: id))
             idle.stopped(id)
@@ -398,11 +397,6 @@ import SurfaceWire
         }
         guard let run = runs[id] else {
             throw ComputerBridgeError("Computer is stopped. Start it first, as with computer start --computer \(id.uuidString).")
-        }
-        // A person using the computer live has it to themselves until they close the view: bots wait, while the person
-        // may still move and browse their files.
-        if request.agentID != nil, isWatched(id), [.terminalOpen, .terminalWrite, .terminalResize, .fileUpload, .fileDownload].contains(request.operation) {
-            throw ComputerBridgeError("A person is using this computer right now. Try again when they're done.")
         }
         if request.operation.isFileTransfer {
             guard let transfer = request.transferID, let asked = request.path else {
@@ -795,7 +789,7 @@ import SurfaceWire
         return true
     }
 
-    /// Whether a person is watching computer `id` live, which keeps bots off it.
+    /// Whether a person is watching computer `id` live, which keeps it running.
     private func isWatched(_ id: UUID) -> Bool { streamers.values.contains { $0.computer == id && $0.streamer.isWatched } }
 
     private func streamer(_ key: String, computer: UUID, make: () -> SurfaceStreamer) -> SurfaceStreamer {

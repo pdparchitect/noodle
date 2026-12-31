@@ -144,8 +144,7 @@ import XCTest
         XCTAssertEqual(host.started, 1)
     }
 
-    /// A person sees Windows' screen live, from the machine's own display, and what they do reaches it; bots wait
-    /// meanwhile, as for a Desktop.
+    /// A person sees Windows' screen live, from the machine's own display, and can work alongside a bot.
     func testWindowsIsShownLiveFromItsScreen() async throws {
         let host = StandInAgentHost()
         let computers = try LinuxComputers(data: data, windows: host, openH264: try ciscosOpenH264())
@@ -173,10 +172,8 @@ import XCTest
 
         var open = ComputerRequest(.terminalOpen, computerID: made.id)
         open.agentID = UUID()
-        do {
-            _ = try await computers.handle(open, peer: peer)
-            XCTFail("A bot used Windows while a person watched")
-        } catch { XCTAssertEqual(error.localizedDescription, "A person is using this computer right now. Try again when they're done.") }
+        let shell = try await computers.handle(open, peer: peer).terminalID
+        XCTAssertNotNil(shell)
         viewer.close()
     }
 
