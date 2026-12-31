@@ -68,8 +68,8 @@ public struct ApprovalPanel {
 
         func details(width: Int) -> [String] {
             func exactLines(_ text: String) -> [String] {
-                let chars = Array(text)
-                return fieldLines(chars, width: width).map { String(chars[$0]) }
+                let chars = text.map(String.init)
+                return fieldLines(chars, width: width).map { chars[$0].joined() }
             }
             var lines = exactLines(visible("\(hubName) · \(botName) · Conversation: \(conversation)"))
             lines += exactLines(visible("\(approval.providerTitle) · \(approval.tool)")).map { $0.styled(.bold) }
