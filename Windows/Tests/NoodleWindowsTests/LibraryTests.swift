@@ -71,6 +71,15 @@ import Testing
         #expect(ComputerWindow.Key(hub: hub, item: a.linkItem) != ComputerWindow.Key(hub: hub, item: b.linkItem))
     }
 
+    @Test func largeShelvesLoadCompleteRowsAndKeepFocusWhenReflowed() {
+        let first = LibraryPage.batchEnd(start: 0, count: 324, columns: 4, height: 720, through: 0)
+        #expect(first == 32)
+        #expect(LibraryPage.step(0x28, from: first - 1, count: 324, columns: 4) == 35)
+        #expect(LibraryPage.batchEnd(start: first, count: 324, columns: 4, height: 720, through: 35) == 64)
+        #expect(LibraryPage.batchEnd(start: 0, count: 324, columns: 3, height: 720, through: 300) == 303)
+        #expect(LibraryPage.batchEnd(start: 320, count: 323, columns: 4, height: 720, through: 322) == 323)
+    }
+
     @Test func keyboardStopsAtEdgesAndFindsTheShortLastRow() {
         func step(_ key: Int, _ index: Int) -> Int? { LibraryPage.step(key, from: index, count: 5, columns: 3) }
         #expect(step(0x25, 3) == nil)
