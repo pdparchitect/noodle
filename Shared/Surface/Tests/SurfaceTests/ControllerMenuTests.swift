@@ -89,6 +89,66 @@ import Testing
         #expect(!hardware.hasController)
     }
 
+    @Test func playRepeatsAndStopsWhenTheControllerDisconnects() async throws {
+        var current: GCController? = GCController.withExtendedGamepad()
+        let pad = try #require(current?.extendedGamepad)
+        let hardware = HardwareGamepad()
+        hardware.available = { current }
+        hardware.repeatsDirections = true
+        var moves: [HardwareGamepad.MenuInput] = []
+        hardware.menu = { moves.append($0) }
+        hardware.attach(Gamepad()) { _ in }
+        defer { hardware.detach() }
+        pad.leftThumbstick.setValueForXAxis(1, yAxis: 0)
+        try await Task.sleep(for: .milliseconds(630))
+        #expect(moves.count >= 2 && moves.allSatisfy { $0 == .right })
+        current = nil
+        NotificationCenter.default.post(name: .GCControllerDidDisconnect, object: nil)
+        let count = moves.count
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(moves.count == count)
+        #expect(!hardware.hasController)
+        current = GCController.withExtendedGamepad()
+        NotificationCenter.default.post(name: .GCControllerDidConnect, object: current)
+        current?.extendedGamepad?.dpad.setValueForXAxis(0, yAxis: 1)
+        await Self.settle { moves.last == .up }
+        #expect(moves.last == .up)
+    }
+
+    @Test func onlyAHoldTakesMenuFromAGameWithoutView() async throws {
+        let hardware = HardwareGamepad()
+        var keys: [GamepadKeyChange] = [], exits = 0
+        hardware.prepare(game) { keys.append($0) }
+        hardware.onView = { exits += 1 }
+        hardware.menuButton(true, key: "escape")
+        hardware.menuButton(false, key: "escape")
+        #expect(keys.map(\.pressed) == [true, false])
+        hardware.menuButton(true, key: "escape")
+        try await Task.sleep(for: .milliseconds(1200))
+        hardware.menuButton(false, key: "escape")
+        #expect(exits == 1)
+        #expect(keys.count == 2)
+    }
+
+    @Test func escapeGoesToTheGameOnTapAndToPlayOnHold() async throws {
+        let hardware = HardwareGamepad()
+        var keys: [GamepadKeyChange] = [], exits = 0
+        hardware.onView = { exits += 1 }
+        hardware.prepare(Gamepad(menu: "escape")) { keys.append($0) }
+        hardware.playEscape(true)
+        #expect(keys.isEmpty)
+        hardware.playEscape(false)
+        #expect(keys.map(\.key) == ["escape", "escape"])
+        #expect(keys.map(\.pressed) == [true, false])
+        hardware.playEscape(true)
+        try await Task.sleep(for: .milliseconds(1200))
+        hardware.playEscape(false)
+        #expect(keys.count == 2 && exits == 1)
+        hardware.prepare(Gamepad()) { keys.append($0) }
+        hardware.playEscape(true)
+        #expect(keys.count == 2 && exits == 2)
+    }
+
     /// Controller handlers arrive on the main queue: waits for `done`, or a moment for nothing to arrive.
     private static func settle(until done: () -> Bool = { false }) async {
         for _ in 0..<40 where !done() { try? await Task.sleep(for: .milliseconds(10)) }

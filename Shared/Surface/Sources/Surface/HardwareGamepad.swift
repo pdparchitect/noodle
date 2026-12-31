@@ -34,11 +34,19 @@ import Observation
     /// What the View button does (Create on PlayStation, − on Switch), which games played with
     /// keys leave free. The home button is no use: the system always takes it.
     @ObservationIgnored public var onView: (() -> Void)?
+    /// Only Play repeats directions. Other menus still move once per tilt.
+    @ObservationIgnored public var repeatsDirections = false
+    @ObservationIgnored private var repeating: Task<Void, Never>?
+    @ObservationIgnored private var menuHolds: [String: Task<Void, Never>] = [:]
+    public private(set) var usesEscape = false
+    public private(set) var category: String?
+    public private(set) var hasView = false
+
     /// While set, the controller steers this menu instead of the game, whose keys are let go.
     @ObservationIgnored public var menu: ((MenuInput) -> Void)? {
         didSet {
             if menu != nil { set([:]) }
-            pointing = [:]
+            resetDirections()
         }
     }
     /// Where each stick and d-pad points in the menu, so holding one moves once.
@@ -96,6 +104,7 @@ import Observation
     }
 
     func prepare(_ gamepad: Gamepad, onKey: @escaping (GamepadKeyChange) -> Void) {
+        usesEscape = gamepad.menu == "escape"
         self.gamepad = gamepad
         self.onKey = onKey
     }
@@ -103,6 +112,11 @@ import Observation
     /// What the connected controller has, taking over once it is used; nil gives the screen back.
     func offer(_ next: GamepadController?) {
         set([:])
+        resetDirections()
+        menuHolds.values.forEach { $0.cancel() }
+        menuHolds.removeAll()
+        category = connected?.productCategory
+        hasView = connected?.extendedGamepad?.buttonOptions != nil
         connectedController = next
         controller = nil
         hasController = next != nil
@@ -135,6 +149,8 @@ import Observation
                     guard let self else { return }
                     if let menu = self.menu {
                         if pressed, let input { menu(input) }
+                    } else if source == "menu", !self.hasView, self.onView != nil {
+                        self.menuButton(pressed, key: key)
                     } else if let key {
                         self.set(source, pressed ? [key] : [])
                     }
@@ -169,12 +185,57 @@ import Observation
         }
     }
 
-    /// Moves the menu once each time a stick or d-pad turns to a new way.
+    /// A controller without View can hold Menu to return. A tap still belongs to the game.
+    func menuButton(_ pressed: Bool, key: String?) {
+        menuPress("menu", pressed, key: key)
+    }
+
+    /// Keep the keyboard separate from a held controller button. The game receives
+    /// its Escape key only on release, once we know the person did not hold it.
+    public func playEscape(_ pressed: Bool) {
+        if usesEscape { menuPress("keyboard", pressed, key: "escape") }
+        else if pressed { onView?() }
+    }
+
+    private func menuPress(_ source: String, _ pressed: Bool, key: String?) {
+        if pressed {
+            guard menuHolds[source] == nil else { return }
+            menuHolds[source] = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+                self?.menuHolds[source] = nil
+                self?.onView?()
+            }
+        } else if let hold = menuHolds.removeValue(forKey: source) {
+            hold.cancel()
+            if let key {
+                set(source, [key])
+                set(source, [])
+            }
+        }
+    }
+
+    private func resetDirections() {
+        pointing = [:]
+        repeating?.cancel()
+        repeating = nil
+    }
+
+    /// A new direction moves immediately. Holding it repeats until release, disconnect or loss of focus.
     private func point(_ source: String, x: Float, y: Float) {
         let way: MenuInput? = max(abs(x), abs(y)) < 0.5 ? nil : abs(x) > abs(y) ? (x < 0 ? .left : .right) : (y > 0 ? .up : .down)
         guard pointing[source] != way else { return }
         pointing[source] = way
+        repeating?.cancel()
         if let way { menu?(way) }
+        guard repeatsDirections, let direction = way ?? pointing.values.first, menu != nil else { return }
+        repeating = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(380))
+            while !Task.isCancelled, let move = self?.menu {
+                move(direction)
+                try? await Task.sleep(for: .milliseconds(115))
+            }
+        }
     }
 
     /// Another game took the controller: lets go of what this one held, leaving the handlers to it.

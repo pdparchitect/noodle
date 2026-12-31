@@ -2567,7 +2567,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             let response = try await noodletRunner().companion(info)
             guard let title = response.title else { return nil }
             return LinkCardInfo(title: title, image: response.mediaType == "image/png" ? response.data : nil,
-                                symbol: "square.grid.2x2", isGame: response.controls != nil || response.category == "games")
+                                symbol: "square.grid.2x2", isGame: Gamepad.isGame(category: response.category, hasControls: response.controls != nil))
         }
         guard let attachment = try attachments(in: conversationID)[attachmentID], let card = attachment.card else { return nil }
         return LinkCardInfo(title: card.title, detail: card.detail, image: repository.cardImage(of: attachment), symbol: card.symbol,

@@ -1,0 +1,202 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+import GameController
+import SwiftUI
+#if os(macOS)
+import AppKit
+import Surface
+#endif
+@testable import NoodletRuntime
+import Testing
+
+@MainActor struct PlayTests {
+    private func title(_ id: String, _ name: String, game: Bool = true, day: Int? = nil) -> PlayTitle {
+        PlayTitle(id: id, name: name, game: game, opened: day.map { Date(timeIntervalSince1970: Double($0)) },
+                  picture: { nil }, clip: { nil })
+    }
+
+    @Test func controllerReachesBothTabsAndRestoresTheExactTitleAfterItMoves() {
+        let board = PlayBoard()
+        let entries = [title("mac", "Orbit"), title("hub", "Orbit", day: 2),
+                       title("tool", "Clock", game: false, day: 4), title("new", "Coast", day: 2)]
+        board.update(entries)
+        #expect(board.items.map(\.id) == ["new", "hub", "mac"])
+        var opened: String?
+        board.activate = { opened = $0.id }
+        board.move(.right)
+        board.move(.up)
+        #expect(board.onTabs)
+        board.move(.right)
+        board.move(.down)
+        board.move(.choose)
+        #expect(opened == "tool")
+        board.move(.up)
+        board.move(.left)
+        board.move(.choose)
+        board.move(.choose)
+        #expect(opened == "hub")
+        board.current?.still = Image(systemName: "moon")
+        board.update([title("hub", "Orbit", day: 5)] + entries.filter { $0.id != "hub" })
+        #expect(board.current?.id == "hub" && board.index == 0)
+        #expect(board.current?.still != nil)
+    }
+
+    @Test func fortyTitlesEndWithOneBoxAndNoWrap() {
+        let board = PlayBoard()
+        board.update((1...40).map { title("\($0)", "Game \($0)") })
+        board.move(.right)
+        board.move(.right)
+        board.move(.right)
+        #expect(board.index == 2)
+        for _ in 0..<14 { board.move(.down) }
+        #expect(board.index == 39)
+        board.move(.right)
+        board.move(.left)
+        #expect(board.index == 39)
+        board.move(.up)
+        #expect(board.index == 36)
+    }
+
+    @Test func noGamesAndAnEmptyLibraryNeedNoPointer() {
+        let board = PlayBoard()
+        var exits = 0
+        board.exit = { exits += 1 }
+        board.update([title("map", "Map", game: false)])
+        board.move(.up)
+        #expect(!board.onTabs && board.current?.id == "map")
+        board.update([])
+        board.move(.down)
+        board.move(.choose)
+        board.move(.back)
+        #expect(exits == 2)
+    }
+
+    #if os(macOS)
+    @Test func keysAndGamepadUseTheSameMoves() {
+        #expect(PlayWindow.input(123) == .left)
+        #expect(PlayWindow.input(124) == .right)
+        #expect(PlayWindow.input(125) == .down)
+        #expect(PlayWindow.input(126) == .up)
+        #expect(PlayWindow.input(36) == .choose)
+        #expect(PlayWindow.input(76) == .choose)
+        #expect(PlayWindow.input(53) == .back)
+        #expect(PlayWindow.input(0) == nil)
+    }
+
+    @Test func hubGameReceivesOnlyShortEscapeWhenItUsesTheMenu() async throws {
+        _ = NSApplication.shared
+        guard let screen = NSScreen.main else { return }
+        let game = title("1", "Game")
+        let window = PlayWindow(screen: screen, local: false, load: { [game] }, launch: { _, _, _ in })
+        defer { window.close() }
+        window.board.update([game])
+        window.start(game)
+        let id = try #require(window.playing)
+        let pad = HardwareGamepad()
+        var keys: [GamepadKeyChange] = []
+        pad.attach(Gamepad(menu: "escape")) { keys.append($0) }
+        defer { pad.detach() }
+        pad.onView = { [weak window] in window?.finish(id) }
+        window.gamePad = pad
+        func escape(_ type: NSEvent.EventType) throws {
+            window.sendEvent(try #require(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+                charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)))
+        }
+        try escape(.keyDown)
+        try escape(.keyUp)
+        #expect(keys.map(\.pressed) == [true, false] && window.playing == id)
+        try escape(.keyDown)
+        try await Task.sleep(for: .milliseconds(1200))
+        try escape(.keyUp)
+        #expect(keys.count == 2 && window.playing == nil)
+    }
+
+    @Test func appletExitAndFailedGameRestoreTheGridButAnOldCloseDoesNot() async throws {
+        _ = NSApplication.shared
+        guard let screen = NSScreen.main else { return }
+        let game = title("1", "Game")
+        let window = PlayWindow(screen: screen, local: true, load: { [game] }, launch: { _, _, _ in })
+        defer { window.close() }
+        window.board.update([game])
+        window.start(game)
+        let id = try #require(window.playing)
+        window.finish(UUID())
+        #expect(window.playing == id)
+        window.watch(nil, for: id)
+        #expect(window.playing == nil)
+        window.start(game)
+        let next = try #require(window.playing)
+        window.finish(id)
+        #expect(window.playing == next)
+        window.finish(next, problem: "Ended")
+        #expect(window.board.problem == "Ended")
+        window.board.move(.choose)
+        #expect(window.board.problem == nil && window.board.current?.id == game.id)
+    }
+    #endif
+
+    @Test func hintsMatchTheController() {
+        let xbox = PlayButtons(category: GCProductCategoryXboxOne, hasView: true)
+        #expect(xbox.choose == "A" && xbox.leave == "View" && xbox.exit == "Menu")
+        let ps = PlayButtons(category: GCProductCategoryDualSense, hasView: true)
+        #expect(ps.choose == "✕" && ps.leave == "Create" && ps.exit == "Options")
+        #expect(PlayButtons(category: GCProductCategoryDualShock4, hasView: true).leave == "Share")
+        #expect(PlayButtons(category: nil, hasView: false).leave == "Hold Menu")
+    }
+}
+
+#if os(macOS)
+import XCTest
+
+@MainActor final class ForegroundPlayTests: XCTestCase {
+    func testCloseReturnsTheSameTileToTheForegroundWithKeyboardFocus() async throws {
+        let app = NSApplication.shared
+        guard let screen = NSScreen.main else { return }
+        let policy = app.activationPolicy()
+        defer { app.setActivationPolicy(policy) }
+        app.setActivationPolicy(.regular)
+        func title(_ id: String, _ name: String) -> PlayTitle {
+            PlayTitle(id: id, name: name, game: true, opened: nil, picture: { nil }, clip: { nil })
+        }
+        let first = title("1", "Dunes"), game = title("2", "Orbit Hop")
+        let window = PlayWindow(screen: screen, local: false, load: { [first, game] }, launch: { _, _, _ in })
+        defer { window.close() }
+        window.board.update([first, game])
+        window.makeKeyAndOrderFront(nil)
+        window.board.move(.right)
+        window.board.move(.choose)
+        let id = try XCTUnwrap(window.playing)
+        window.waitForApplet(id)
+        XCTAssertTrue(window.isVisible && !window.hidesOnDeactivate)
+        XCTAssertEqual(window.frame, screen.frame)
+        let other = NSWindow(contentRect: .init(x: 50, y: 50, width: 200, height: 100),
+                             styleMask: .titled, backing: .buffered, defer: false)
+        other.isReleasedWhenClosed = false
+        other.makeKeyAndOrderFront(nil)
+        other.close()
+        DistributedNotificationCenter.default().postNotificationName(
+            PlayWindow.gameEnded, object: id.uuidString, userInfo: nil, deliverImmediately: true)
+        // XCTest drives the run loop without dispatching AppKit’s activation events.
+        let end = ContinuousClock.now.advanced(by: .seconds(3))
+        while (window.playing != nil || !app.isActive || !window.isKeyWindow), ContinuousClock.now < end {
+            while let event = app.nextEvent(matching: [.appKitDefined, .applicationDefined], until: .distantPast, inMode: .default, dequeue: true) {
+                app.sendEvent(event)
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(window.playing == nil)
+        XCTAssertTrue(app.isActive)
+        XCTAssertTrue(NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier)
+        XCTAssertTrue(app.keyWindow === window && window.isVisible)
+        XCTAssertTrue(window.board.current?.id == game.id)
+        XCTAssertEqual(window.frame, screen.frame)
+        let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: app.keyWindow?.windowNumber ?? 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+            isARepeat: false, keyCode: 123))
+        app.sendEvent(key)
+        XCTAssertTrue(window.board.current?.id == first.id)
+    }
+}
+#endif

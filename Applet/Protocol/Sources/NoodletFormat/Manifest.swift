@@ -59,6 +59,7 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
   public var category: String?
   /// The keys a game listens for, shown as a controller to people watching on a phone.
   public var controls: Gamepad?
+  public var isGame: Bool { Gamepad.isGame(category: category, hasControls: controls != nil) }
   /// What the page is laid out for; none means a desktop window.
   public var layout: Layout?
   /// Where it works best when opened from another device; none means either.
