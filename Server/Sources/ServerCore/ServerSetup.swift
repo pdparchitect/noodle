@@ -269,6 +269,14 @@ public struct ServerSetup {
             let tool = paths.running.deletingLastPathComponent().appendingPathComponent("noodlectl")
             if FileManager.default.fileExists(atPath: tool.path) {
                 try runOrFail(["install", "-m", "755", tool.path, paths.installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path])
+                let prefix = paths.installed.deletingLastPathComponent().deletingLastPathComponent()
+                for path in ["share/bash-completion/completions/noodlectl", "share/zsh/site-functions/_noodlectl",
+                             "share/fish/vendor_completions.d/noodlectl.fish"] {
+                    let source = tool.deletingLastPathComponent().appendingPathComponent(path)
+                    if FileManager.default.fileExists(atPath: source.path) {
+                        try runOrFail(["install", "-D", "-m", "644", source.path, prefix.appendingPathComponent(path).path])
+                    }
+                }
             }
         }
         if !system.hasUser("noodled") {

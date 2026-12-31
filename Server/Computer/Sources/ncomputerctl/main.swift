@@ -9,6 +9,17 @@ import Foundation
 import Glibc
 import NComputerKit
 
+let commands = [
+    CommandSyntax("add <name> <user@host[:port]> [--key <file>] [--password]",
+                  "Adds an SSH computer, trusting its host key. Choose a private key, ask for a password or use neither."),
+    CommandSyntax("list", "Lists computers, their owners and available image updates."),
+    CommandSyntax("set <computer> [--cpus <number>] [--memory <GB>] [--disk <GB>] [--network on|off]",
+                  "Changes a stopped computer for its next start. Windows and Linux disks can grow. Mac disk sizes are fixed."),
+    CommandSyntax("update <computer>", "Updates a container's image, keeping people's files. Restarts it if running."),
+    CommandSyntax("remove <computer>", "Removes a computer and its sign-in."),
+]
+let completion = ShellCompletion("ncomputerctl", commands: commands, conflicts: [["--key", "--password"]])
+
 let usage = """
 USAGE: ncomputerctl <command> [--config <file>]
 
@@ -16,19 +27,7 @@ Adds, lists, changes, updates and removes the computers ncomputerd serves; ncomp
 account ncomputerd runs as: yourself for your own user service, or as with sudo -u ncomputerd ncomputerctl list.
 
 COMMANDS:
-  add <name> <user@host[:port]>  Adds a computer reached over SSH, once it signs in, trusting the key it answers with.
-                                 --key <file>  Signs in with this private key, as ssh-keygen writes it.
-                                 --password    Signs in with a password, asked for here.
-                                 Neither, for a server that lets the account in as it is.
-  list                           Lists the computers, with who each is kept for and whether a newer image is out.
-  set <name>                     Changes what a stopped container, Linux, Windows or macOS computer runs with, from its next start:
-                                 --cpus N      Processors.
-                                 --memory N    Memory, in GB.
-                                 --disk N      Disk, in GB: a Windows or Linux disk grows, never shrinks; a macOS disk stays as it was made.
-                                 --network on|off
-  update <name>                  Moves a container to its image's newest version, keeping people's files. It
-                                 stops meanwhile and runs again after, if it ran.
-  remove <name>                  Removes a computer and its sign-in.
+\(CommandSyntax.help(completion.commands))
 
 OPTIONS:
   --config <file>  ncomputerd's file, which says where it keeps its computers and answers (default:
@@ -38,6 +37,16 @@ OPTIONS:
 """
 
 var arguments = Array(CommandLine.arguments.dropFirst())
+completion.handle(arguments) { value, context in
+    // LinuxComputers creates directories when opened. Ask only for the running service's list.
+    guard value == "<computer>" else { return [] }
+    let configuration = try NComputerConfiguration.load(context.configuration, places: .current, trusting: "ncomputerd")
+    guard access(configuration.data.path, W_OK) == 0 else { return [] }
+    let reply = try await ComputerConnection.call(ComputerRequest(.list), socket: configuration.socket) {
+        try ComputerConnection.authenticatePeer($0, users: [getuid()])
+    }
+    return reply.computers?.map(\.name) ?? []
+}
 let json = CommandOutput.json(&arguments)
 
 /// Says what went wrong, as the error object with --json, and ends with its status.
@@ -113,9 +122,10 @@ func secret() throws -> SSHSecret? {
 
 @MainActor func run() async throws {
     let computers = try LinuxComputers(data: data)
+    let syntax = commands.first { $0.path == [command] }
     switch command {
     case "add":
-        guard words.count == 3 else { throw ComputerError("Use ncomputerctl add <name> <user@host[:port]>.") }
+        guard words.count - 1 == syntax?.arguments.count else { throw ComputerError("Use ncomputerctl add <name> <user@host[:port]>.") }
         let added = try await computers.addSSH(name: words[1], address: words[2], secret: try secret())
         answer("Added \(added.name), \(added.ssh?.address ?? "").",
                document: ["computer": ["id": added.id, "name": added.name, "address": added.ssh?.address ?? ""]])
@@ -138,7 +148,7 @@ func secret() throws -> SSHSecret? {
             return fields
         }])
     case "set":
-        guard words.count == 2 else { throw ComputerError("Use ncomputerctl set <name> --cpus N --memory GB --disk GB --network on|off.") }
+        guard words.count - 1 == syntax?.arguments.count else { throw ComputerError("Use ncomputerctl set <name> --cpus N --memory GB --disk GB --network on|off.") }
         let computer = try computers.named(words[1])
         var request = ComputerRequest(.update, computerID: computer.id)
         request.computer = ComputerDraft(name: computer.name, cpus: cpus, memoryGiB: memory, diskGiB: disk, networkEnabled: network)
@@ -150,7 +160,7 @@ func secret() throws -> SSHSecret? {
                document: ["computer": ["id": changed.id, "name": changed.name, "cpus": changed.cpuCount, "memoryGiB": changed.memoryGiB,
                                        "diskGiB": changed.diskGiB, "network": changed.networkEnabled]])
     case "update":
-        guard words.count == 2 else { throw ComputerError("Use ncomputerctl update <name>.") }
+        guard words.count - 1 == syntax?.arguments.count else { throw ComputerError("Use ncomputerctl update <name>.") }
         let computer = try computers.named(words[1])
         // ncomputerd does it, as it knows whether the computer runs; this says how it goes meanwhile.
         let authenticate: @Sendable (Int32) throws -> String = { try ComputerConnection.authenticatePeer($0, users: [getuid()]) }
@@ -174,7 +184,7 @@ func secret() throws -> SSHSecret? {
                                                      authenticate: authenticate)
         answer(reply.message ?? "Done.", document: ["message": reply.message ?? "Done."])
     case "remove":
-        guard words.count == 2 else { throw ComputerError("Use ncomputerctl remove <name>.") }
+        guard words.count - 1 == syntax?.arguments.count else { throw ComputerError("Use ncomputerctl remove <name>.") }
         try await computers.remove(named: words[1])
         answer("Removed \(words[1]).", document: ["message": "Removed \(words[1])."])
     default:

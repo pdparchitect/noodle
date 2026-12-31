@@ -88,13 +88,14 @@ struct AdminWords {
 
     let verb: String
     private var words: [String]
-    private let command: String
+    private let syntax: CommandSyntax?
+    var shape: String { syntax?.shape ?? verb }
 
-    init(_ arguments: [String], command: String) {
+    init(_ arguments: [String], command: String, syntax: [CommandSyntax]) {
         var words = arguments
         verb = words.isEmpty || words[0].hasPrefix("--") ? "list" : words.removeFirst()
         self.words = words
-        self.command = command
+        self.syntax = syntax.first { [verb] in $0.path == [command, verb] || $0.path == [command] }
     }
 
     mutating func flag(_ name: String) -> Bool {
@@ -117,14 +118,14 @@ struct AdminWords {
         return values
     }
 
-    /// What is left, when it is exactly `count` words and no options.
-    func exactly(_ count: Int, _ shape: String) throws -> [String] {
-        guard words.count == count, !words.contains(where: { $0.hasPrefix("--") }) else { throw Usage("Use noodlectl \(command) \(shape).") }
+    /// What is left, when it matches the command and no options.
+    func exactly() throws -> [String] {
+        guard words.count == syntax?.arguments.count, !words.contains(where: { $0.hasPrefix("--") }) else { throw Usage("Use noodlectl \(shape).") }
         return words
     }
 
-    func choice<Value>(_ word: String, _ choices: [String: Value], _ shape: String) throws -> Value {
-        guard let value = choices[word] else { throw Usage("Use noodlectl \(command) \(shape).") }
+    func choice<Value>(_ word: String, _ choices: [String: Value]) throws -> Value {
+        guard let value = choices[word] else { throw Usage("Use noodlectl \(shape).") }
         return value
     }
 }

@@ -99,6 +99,7 @@ if [[ "$arch" == arm64 ]]; then
     install -m 644 "$kernel" "$computer/"
 fi
 for program in "${programs[@]}"; do "$computer/$program" --help > /dev/null; done
+bash "$root/scripts/package-server-completions.sh" "$computer/ncomputerctl"
 
 computer_archive="Noodle-Server-Computer-linux-$arch.tar.gz"
 tar -C "$stage" --owner=0 --group=0 --numeric-owner -czf "$out/$computer_archive" ncomputerd
