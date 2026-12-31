@@ -35,8 +35,7 @@ import Testing
         capture.stop()
         #expect(!capture.append(nil, count: 100))
         #expect(!capture.meter.ready)
-        for (status, reason): (UInt32, MicrophoneFailure) in [(0x80070005, .denied), (0x8889000A, .busy),
-                                                             (0x80070490, .missing), (0x88890004, .missing)] {
+        for (status, reason): (UInt32, MicrophoneFailure) in [(0x80070005, .denied), (0x8889000A, .busy)] {
             let input = VoiceCapture()
             #expect(input.append(nil, count: 48_000))
             #expect(input.meter.silent)
@@ -44,6 +43,35 @@ import Testing
             #expect(!input.meter.ready)
             #expect(!input.append(nil, count: 100))
         }
+    }
+
+    @Test func disconnectOnlyPreservesAudioAlreadyCaptured() throws {
+        for status: UInt32 in [0x80070490, 0x88890004] {
+            let code = Int32(bitPattern: status)
+            #expect(throws: MicrophoneFailure.missing) { try VoiceCapture().finish(code) }
+            let input = VoiceCapture()
+            #expect(input.append(nil, count: VoiceCapture.rate))
+            let recording = try input.finish(code)
+            #expect(recording.disconnected)
+            #expect(recording.voice.duration == 1)
+            #expect(recording.wave.count == 32_044)
+            let cancelled = VoiceCapture()
+            #expect(cancelled.append(nil, count: 100))
+            cancelled.cancel()
+            #expect(throws: CancellationError.self) { try cancelled.finish(code) }
+        }
+    }
+
+    @Test func discardGuardSurvivesTheTransitionToPreview() throws {
+        let input = VoiceCapture()
+        #expect(input.append(nil, count: 3 * VoiceCapture.rate))
+        #expect(!input.needsConfirmation)
+        #expect(input.append(nil, count: 1))
+        #expect(input.needsConfirmation)
+        let preview = try input.finish(0)
+        #expect(!preview.disconnected)
+        #expect(input.needsConfirmation)
+        #expect(preview.needsConfirmation)
     }
 
     @Test func cancellationAfterStopDiscardsThePreviewAndRejectsLatePackets() throws {

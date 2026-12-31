@@ -11,6 +11,9 @@ import NoodleCore
 struct VoiceRecording: Sendable {
     let wave: Data
     let voice: LinkVoice
+    let disconnected: Bool
+    var needsConfirmation: Bool { voice.duration > Self.discardThreshold }
+    static let discardThreshold: TimeInterval = 3
 
     func upload() throws -> VoiceUpload { try VoiceUpload(wave: wave, voice: voice) }
 }
@@ -42,6 +45,11 @@ final class VoiceCapture: @unchecked Sendable {
     static let rate = 16_000
     private let lock = NSLock()
     private var stopped = false
+    // Keep this flag through finish, until the UI receives the preview.
+    private var confirmDiscard = false
+
+    var needsConfirmation: Bool { lock.withLock { confirmDiscard } }
+
     private var cancelled = false
     private var pcm = Data()
     private var peaks = [Float]()
@@ -79,6 +87,7 @@ final class VoiceCapture: @unchecked Sendable {
             } else {
                 pcm.append(Data(count: frames * 2))
             }
+            confirmDiscard = pcm.count > Int(VoiceRecording.discardThreshold) * 2 * Self.rate
             peaks.append(peak)
             if peak > 0.0001 { lastSound = pcm.count }
             return pcm.count < limit
@@ -99,11 +108,13 @@ final class VoiceCapture: @unchecked Sendable {
         try lock.withLock {
             defer { pcm = Data(); peaks = []; stopped = true }
             guard !cancelled else { throw CancellationError() }
-            guard status >= 0 else { throw MicrophoneFailure(status: status) }
+            let disconnected = status < 0 && MicrophoneFailure(status: status) == .missing && !pcm.isEmpty
+            guard status >= 0 || disconnected else { throw MicrophoneFailure(status: status) }
             guard !pcm.isEmpty else { throw MicrophoneFailure.unavailable }
             let voice = LinkVoice(transcript: nil, duration: Double(pcm.count) / Double(2 * Self.rate),
                                   waveform: VoiceMessage.waveform(from: peaks), localeIdentifier: nil)
-            return VoiceRecording(wave: VoicePlayback.wave(pcm: pcm, rate: Self.rate, channels: 1), voice: voice)
+            return VoiceRecording(wave: VoicePlayback.wave(pcm: pcm, rate: Self.rate, channels: 1),
+                                  voice: voice, disconnected: disconnected)
         }
     }
 }

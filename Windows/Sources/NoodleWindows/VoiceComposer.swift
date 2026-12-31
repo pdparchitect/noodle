@@ -19,6 +19,8 @@ import WinUI
     private var failed: MicrophoneFailure?
     private let player = Foundation.UUID()
     private var dismissed = false
+    private var confirming = false
+    private var sending = false
 
     init(over root: Grid, title: String, fileCount: Int, send: @escaping (VoiceRecording) async throws -> Void) {
         self.send = send
@@ -47,7 +49,50 @@ import WinUI
         play = Xaml.find(dialog, "Play")
         action.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.advance() } }
         play.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.listen() } }
+        dialog.closing.addHandler { [weak self] _, args in
+            MainActor.assumeIsolated {
+                guard let self, !self.dismissed, !self.sending else { return }
+                if self.confirming {
+                    args?.cancel = true
+                    self.keep()
+                } else if self.capture?.needsConfirmation == true || self.preview?.needsConfirmation == true {
+                    args?.cancel = true
+                    self.confirming = true
+                    self.stopPlaying()
+                    if let capture = self.capture {
+                        self.action.isEnabled = false
+                        capture.stop()
+                    } else {
+                        self.showPreview()
+                    }
+                }
+            }
+        }
         prepare()
+    }
+
+    private func keep() {
+        confirming = false
+        if preview != nil { showPreview() }
+    }
+
+    private func showPreview() {
+        guard let preview else { return }
+        dialog.closeButtonText = confirming ? "" : "Cancel"
+        play.visibility = .visible
+        if confirming {
+            detail.text = "Delete this recording?"
+            play.content = "Delete"
+            action.content = "Keep"
+            _ = try? action.focus(.keyboard)
+        } else {
+            detail.text = preview.disconnected
+                ? "The microphone disconnected. You can listen to what was recorded and send it, or cancel to delete it."
+                : "Listen before sending or cancel to delete this recording."
+            play.content = "Play"
+            action.content = "Send"
+            _ = try? play.focus(.keyboard)
+        }
     }
 
     private func prepare() {
@@ -75,6 +120,7 @@ import WinUI
     }
 
     private func listen() {
+        if confirming { return cancel() }
         guard let preview else { return }
         if VoicePlayback.isPlaying(player) { return stopPlaying() }
         if VoicePlayback.play(player, wave: preview.wave, seconds: preview.voice.duration, stopped: { [weak self] in
@@ -85,6 +131,7 @@ import WinUI
 
     private func advance() {
         guard !dismissed else { return }
+        if confirming { return keep() }
         if let capture {
             action.isEnabled = false
             detail.text = "Finishing recording…"
@@ -98,6 +145,7 @@ import WinUI
             stopPlaying()
             action.isEnabled = false
             play.isEnabled = false
+            sending = true
             dialog.closeButtonText = "Close"
             detail.text = "Sending…"
             Task {
@@ -106,6 +154,7 @@ import WinUI
                     cancel()
                 } catch {
                     guard !dismissed else { return }
+                    sending = false
                     dialog.closeButtonText = "Cancel"
                     detail.text = error.localizedDescription
                     action.isEnabled = true
@@ -153,10 +202,9 @@ import WinUI
         case .success(let recording):
             preview = recording
             clock.text = Self.time(max(1, Int(recording.voice.duration.rounded())))
-            detail.text = "Listen before sending or cancel to delete this recording."
-            play.visibility = .visible
-            action.content = "Send"
+            showPreview()
         case .failure(let error):
+            confirming = false
             let failure = error as? MicrophoneFailure ?? .unavailable
             failed = failure
             detail.text = failure.message
