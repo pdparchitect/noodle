@@ -100,11 +100,11 @@ public enum WPEWebKit {
     }
 
     /// Runs `body` as an async function's in `page`, in `world` or the page's own, answering with its value as JSON.
-    public static func evaluate(_ page: OpaquePointer, _ body: String, world: String? = nil) async throws -> String {
+    public static func evaluate(_ page: OpaquePointer, _ body: String, world: String? = nil, frame: String? = nil) async throws -> String {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
             let call = Unmanaged.passRetained(WPECall(continuation)).toOpaque()
             withOptionalCString(world) { world in
-                nw_page_evaluate(page, body, world, call) { call, json, error in
+                nw_page_evaluate_frame(page, frame, body, world, call) { call, json, error in
                     let box = Unmanaged<WPECall<CheckedContinuation<String, Error>>>.fromOpaque(call!).takeRetainedValue()
                     if let json { box.value.resume(returning: String(cString: json)) }
                     else { box.value.resume(throwing: WPEError(error.map { String(cString: $0) } ?? "The script failed.")) }

@@ -62,7 +62,7 @@ import NoodletWeb
         let rules = localNetwork ? nil : NoodletManifest.localNetworkRules
         var callbacks = NWCallbacks(message: Self.message, scheme: Self.scheme, navigate: Self.navigate, respond: Self.respond,
                                     committed: Self.committed, loaded: Self.loaded, ended: Self.ended, started: nil, changed: nil,
-                                    dialog: nil, popup: nil, choose: nil, closed: nil)
+                                    dialog: nil, popup: nil, choose: nil, closed: nil, frame: nil)
         var error: UnsafeMutablePointer<CChar>?
         let made = withCStrings(scripts) { scriptPointers in
             withCStrings([NoodletPackageSite.sharedArrayBuffer]) { framePointers in
