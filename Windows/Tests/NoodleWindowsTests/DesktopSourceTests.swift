@@ -471,6 +471,36 @@ struct DesktopSourceTests {
         #expect(desktop.sections(in: desktop.shownSpace).first?.rows.map(\.id) == [bob.conversation.id.uuidString])
     }
 
+    @Test func allImportsOfflineHubPinsOnceAcrossRestarts() throws {
+        let pc = Source(), remote = Source()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(id, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("spaces.json")
+        let local = CustomSpace.Member(hub: nil, id: UUID())
+        let home = CustomSpace.Member(hub: "home", id: UUID())
+        let away = CustomSpace.Member(hub: "away", id: UUID())
+        let work = CustomSpace.Member(hub: "work", id: UUID())
+        remote.pinHubs = ["home": true, "away": false, "work": false]
+        remote.firstPins = [home]
+        let list = SpaceList(file: file, save: AtomicFile.write)
+        let desktop = DesktopSource(local: pc, remote: remote, spaceList: list)
+        try desktop.spaceList?.setPinned(false, home, in: CustomSpace.allID)
+        try list.setPinned(true, local, in: CustomSpace.allID)
+        remote.firstPins = [home, away]
+        remote.pinHubs["away"] = true
+        let saved = SpaceList(file: file, save: AtomicFile.write)
+        let reopened = DesktopSource(local: pc, remote: remote, spaceList: saved)
+        #expect(saved.space(CustomSpace.allID)?.pins == [local, away])
+        try saved.setPinned(false, away, in: CustomSpace.allID)
+        remote.firstPins.append(work)
+        remote.pinHubs["work"] = true
+        remote.changed?()
+        #expect(reopened.spaceList?.space(CustomSpace.allID)?.pins == [local, work])
+        try saved.setPinned(false, work, in: CustomSpace.allID)
+        let again = DesktopSource(local: pc, remote: remote, spaceList: SpaceList(file: file))
+        #expect(again.spaceList?.space(CustomSpace.allID)?.pins == [local])
+    }
+
     @Test func allKeepsOldPinsAndReordersComputersAmongChatsAcrossRestarts() async throws {
         let pc = Source(), remote = Source(), conversation = UUID()
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(id, isDirectory: true)
@@ -752,6 +782,7 @@ struct DesktopSourceTests {
     var sent: [String] = []
     var hasHubs = false
     var spaceHubs: [SpaceHub] = []
+    var pinHubs: [String: Bool] = [:]
     var firstPins: [CustomSpace.Member] = []
     var listedChatIDs: Set<String> { Set(sections.flatMap(\.rows).map(\.id)) }
     var emptyState = (title: "", detail: "")

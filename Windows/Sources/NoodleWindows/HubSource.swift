@@ -119,6 +119,14 @@ import ProductIdentity
 
     static func id(_ key: HubList.Row.Key) -> String { "\(UInt(bitPattern: key.hub.hashValue))/\(key.thread)" }
 
+    var pinHubs: [String: Bool] {
+        var loaded: [String: Bool] = [:]
+        for chats in hubs.chats {
+            if let key = chats.spaceKey { loaded[key] = chats.isLoaded }
+        }
+        return loaded
+    }
+
     var firstPins: [CustomSpace.Member] {
         let archived = hubs.chats.flatMap { chats in chats.archivedThreads.map { HubList.Row(chats: chats, thread: $0) } }
         return (hubs.rows + archived).compactMap { row in

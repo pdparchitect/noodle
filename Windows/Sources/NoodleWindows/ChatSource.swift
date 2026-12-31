@@ -21,6 +21,7 @@ import NoodleRuntime
     var listedChatIDs: Set<String> { get }
     var hasHubs: Bool { get }
     var spaceHubs: [SpaceHub] { get }
+    var pinHubs: [String: Bool] { get }
     var firstPins: [CustomSpace.Member] { get }
     func chat(_ id: String) -> ShownChat?
     func readingPosition(_ id: String) -> (TranscriptPositionStore, UUID)?
@@ -78,6 +79,7 @@ struct MessageResult {
 
 extension ChatSource {
     var spaceHubs: [SpaceHub] { [] }
+    var pinHubs: [String: Bool] { [:] }
     var firstPins: [CustomSpace.Member] { [] }
     func readingPosition(_ id: String) -> (TranscriptPositionStore, UUID)? { nil }
     func thumbnail(of attachment: ShownAttachment, in id: String) async -> URL? {
@@ -418,10 +420,24 @@ struct ShownReaction: Equatable {
             guard let self else { return [] }
             return self.local.firstPins + self.remote.firstPins
         }
+        spaceList?.unloadedPinHubs = { [weak self] in
+            guard let self else { return [] }
+            return Set(self.remote.pinHubs.filter { !$0.value }.keys)
+        }
+        importHubPins()
+        remote.changed = { [weak self] in
+            self?.importHubPins()
+            self?.changed?()
+        }
+        local.changed = { [weak self] in self?.changed?() }
         for source in [local, remote] {
-            source.changed = { [weak self] in self?.changed?() }
             source.onReply = { [weak self] in self?.onReply?($0) }
         }
+    }
+
+    private func importHubPins() {
+        // A failed save leaves the Hub pending for the next refresh.
+        try? spaceList?.importFirstPins(from: Set(remote.pinHubs.filter { $0.value }.keys))
     }
 
     static func isLocal(_ id: String) -> Bool { UUID(uuidString: id) != nil }
