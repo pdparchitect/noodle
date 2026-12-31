@@ -13,7 +13,10 @@ extension NoodleStore {
         }
         // A bot kept on a Noodle Hub runs there; the window follows the Hub's log.
         activityWindows.show(agent: agent) { log in
-            await mirror.followActivity(localAgentID: agent.id) { log.show(id: $0.id, date: $0.date, title: $0.title, detail: $0.detail) }
+            await mirror.followActivity(localAgentID: agent.id) { frame in
+                log.show(activityTitle: frame.activityTitle, modelID: frame.modelID, fallbackLogin: frame.fallbackLogin)
+                for line in frame.lines { log.show(id: line.id, date: line.date, title: line.title, detail: line.detail) }
+            }
         }
     }
 

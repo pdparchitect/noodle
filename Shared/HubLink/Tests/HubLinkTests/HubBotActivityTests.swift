@@ -25,6 +25,26 @@ import XCTest
         XCTAssertEqual(activity.revision, 4)
     }
 
+    func testHeaderReplacesThePreviousOneEvenWithoutLinesOrOnAnOlderHub() throws {
+        let log = HubBotActivity()
+        let away = LinkActivity(lines: [], revision: 3, activityTitle: "Codex · Small · Work (temporary)",
+                                modelID: "small", fallbackLogin: "Codex · Work")
+        log.take(try XCTUnwrap(LinkActivity(frame: away.frame)))
+        XCTAssertEqual(log.activityTitle, away.activityTitle)
+        XCTAssertEqual(log.modelID, "small")
+        XCTAssertEqual(log.fallbackLogin, "Codex · Work")
+        struct Old: Decodable { let lines: [HubActivityLine]; let revision: Int }
+        XCTAssertEqual(try JSONDecoder().decode(Old.self, from: away.frame).revision, 3)
+        log.take(LinkActivity(lines: [], revision: 4, activityTitle: "Claude Code"))
+        XCTAssertEqual(log.activityTitle, "Claude Code")
+        XCTAssertNil(log.modelID)
+        XCTAssertNil(log.fallbackLogin)
+        log.take(try XCTUnwrap(LinkActivity(frame: Data(#"{"lines":[],"revision":5}"#.utf8))))
+        XCTAssertNil(log.activityTitle)
+        XCTAssertNil(log.fallbackLogin)
+        XCTAssertEqual(log.revision, 5)
+    }
+
     func testOnlyTheLatestLinesAreKept() {
         let ids = (0..<5).map { _ in UUID() }
         let activity = HubBotActivity(limit: 3)

@@ -372,7 +372,7 @@ import ProductIdentity
                         while !stream.isClosed {
                             try? await Task.sleep(for: Self.activityInterval)
                             guard !stream.isClosed, let next = try? bots.activity(of: query.botID, after: revision, for: user) else { break }
-                            if !next.lines.isEmpty { stream.send(next.frame) }
+                            if next.revision != revision { stream.send(next.frame) }
                             revision = next.revision
                         }
                         stream.close()

@@ -636,11 +636,10 @@ import Observation
     /// Whether the Hub shows its user their own bots' activity, as its last status said.
     public var showsActivity: Bool { pairing.status?.showsActivity == true }
 
-    /// Follows what one of the person's own bots on the Hub does, while a window shows it: `show` gets each line added or
-    /// changed, first every line the Hub keeps. A channel that drops opens again from where it was, until cancelled.
-    public func followActivity(localAgentID: UUID, show: (HubActivityLine) -> Void) async {
+    /// Follows lines and header changes together, including a switch with no new lines.
+    public func followActivity(localAgentID: UUID, show: (LinkActivity) -> Void) async {
         guard let entry = entries.first(where: { $0.agent == localAgentID }), entry.owner == nil, showsActivity else { return }
-        await pairing.followActivity(of: entry.remote) { $0.lines.forEach(show) }
+        await pairing.followActivity(of: entry.remote, take: show)
     }
 
     public func setArchived(_ archived: Bool, conversation: UUID) async throws {

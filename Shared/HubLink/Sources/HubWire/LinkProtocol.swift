@@ -396,9 +396,18 @@ public struct LinkActivity: Codable, Equatable, Sendable {
     public var lines: [HubActivityLine]
     public var revision: Int
 
-    public init(lines: [HubActivityLine], revision: Int) {
+    /// The complete header at this revision, even on frames with no lines. An older Hub sends none.
+    public var activityTitle: String?
+    public var modelID: String?
+    public var fallbackLogin: String?
+
+    public init(lines: [HubActivityLine], revision: Int, activityTitle: String? = nil,
+                modelID: String? = nil, fallbackLogin: String? = nil) {
         self.lines = lines
         self.revision = revision
+        self.activityTitle = activityTitle
+        self.modelID = modelID
+        self.fallbackLogin = fallbackLogin
     }
 
     /// As it travels down a `watchActivity` channel, one to a frame.
