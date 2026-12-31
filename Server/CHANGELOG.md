@@ -6,6 +6,10 @@
 
 - Activity shows the model the running harness reports and logs changes, including mid-turn switches.
 
+### Changed
+
+- Bots can use terminals and transfer files while you watch a computer. They still cannot stop it until you close the view.
+
 ### Fixed
 
 - When a bot switches logins, its owner now sees the temporary login in Activity and a notice in their direct conversation.

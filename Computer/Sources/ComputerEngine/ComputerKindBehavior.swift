@@ -50,8 +50,6 @@ struct ComputerClientService {
     var deletion = false
     /// A person may watch it live, which starts it when it is stopped.
     var liveView = true
-    /// Agents' shells and file transfers wait while a person watches it live.
-    var agentsWaitWhileWatched = true
     /// What a client is told while it is not running.
     var stoppedMessage: (UUID) -> String = {
         "Computer is stopped. Start it in \(ComputerAppIdentity.name) or with computer start --computer \($0.uuidString)."
