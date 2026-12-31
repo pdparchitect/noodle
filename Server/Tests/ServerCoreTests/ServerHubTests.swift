@@ -203,7 +203,7 @@ import XCTest
         let invitation = try hub.link.invite(ada)
 
         XCTAssertTrue(invitation.endpoints.isEmpty, "\(invitation.endpoints)")
-        XCTAssertFalse(ServerAddresses.local(port: configuration.port).contains(where: isLoopback))
+        XCTAssertFalse(LinkEndpoint.local(port: configuration.port).contains(where: isLoopback))
     }
 
     /// Whoever looks after the server finds in its log who paired, connected and left, what was refused, and
