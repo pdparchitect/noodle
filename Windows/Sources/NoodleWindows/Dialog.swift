@@ -23,12 +23,13 @@ import WinUI
 
     /// Shows the dialog and says which button closed it. WinUI opens one ContentDialog at a time and refuses the
     /// rest, so one asked for while another is open, such as a problem found while a form is up, waits until it closes.
-    static func show(_ dialog: ContentDialog) async -> ContentDialogResult {
+    static func show(_ dialog: ContentDialog, while stillNeeded: () -> Bool = { true }) async -> ContentDialogResult {
         if isShowing { await withCheckedContinuation { waiting.append($0) } }
         isShowing = true
         defer {
             if waiting.isEmpty { isShowing = false } else { waiting.removeFirst().resume() }
         }
+        guard stillNeeded() else { return .none }
         do {
             return try await dialog.showAsync().get()
         } catch {

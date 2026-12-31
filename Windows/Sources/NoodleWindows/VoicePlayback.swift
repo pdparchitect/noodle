@@ -34,6 +34,10 @@ import WinSDK
                   let seconds = duration(ofWave: wave) else { return nil }
             return (wave, seconds)
         }).value else { return false }
+        return play(id, wave: wave, seconds: seconds, stopped: stopped)
+    }
+
+    static func play(_ id: Foundation.UUID, wave: Data, seconds: Double, stopped: @escaping () -> Void) -> Bool {
         // Another started meanwhile goes first.
         stop()
         let memory = UnsafeMutableRawBufferPointer.allocate(byteCount: wave.count, alignment: 8)
@@ -120,12 +124,16 @@ import WinSDK
             pcm.append(UInt8(truncatingIfNeeded: sample >> 8))
             index += width
         }
+        return wave(pcm: Data(pcm), rate: Int(format.rate), channels: format.channels)
+    }
+
+    nonisolated static func wave(pcm: Data, rate: Int, channels: Int) -> Data {
         func little(_ value: Int, _ count: Int) -> [UInt8] { (0..<count).map { UInt8(truncatingIfNeeded: value >> ($0 * 8)) } }
-        let rate = Int(format.rate), block = format.channels * 2
+        let block = channels * 2
         var wave = Array("RIFF".utf8) + little(36 + pcm.count, 4) + Array("WAVEfmt ".utf8) + little(16, 4)
-        wave += little(1, 2) + little(format.channels, 2) + little(rate, 4) + little(rate * block, 4) + little(block, 2) + little(16, 2)
-        wave += Array("data".utf8) + little(pcm.count, 4) + pcm
-        return Data(wave)
+        wave += little(1, 2) + little(channels, 2) + little(rate, 4) + little(rate * block, 4) + little(block, 2) + little(16, 2)
+        wave += Array("data".utf8) + little(pcm.count, 4)
+        return Data(wave) + pcm
     }
 
     /// How long a WAV of PCM plays, in seconds.

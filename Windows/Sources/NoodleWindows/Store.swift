@@ -312,10 +312,17 @@ import ProductIdentity
     }
 
     /// Saves the message, then reads the store again, which can move its conversation up the list.
-    func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws {
-        guard let store, let conversation = UUID(uuidString: id).flatMap(store.conversation(withID:)) else { return }
+    func send(_ text: String, files: [URL], recording: VoiceUpload?, to id: String, interrupt: Bool) async throws {
+        guard let store, let conversation = UUID(uuidString: id).flatMap(store.conversation(withID:)) else {
+            throw LinkError("This conversation is no longer available.")
+        }
         if let runtime {
-            try runtime.send(text, files: files, to: conversation.id, interrupt: interrupt)
+            try runtime.send(text, files: files, recording: recording, to: conversation.id, interrupt: interrupt)
+        } else if let recording {
+            try LocalRuntime.withAttachments(files, recording: recording, in: conversation.id, repository: repository) { attachments in
+                try PersonMessage.send("", files: attachments, voice: attachments.last?.voice, to: conversation,
+                                       members: [], runtime: nil, repository: repository)
+            }
         } else {
             guard files.isEmpty else { throw CocoaError(.featureUnsupported) }
             _ = try store.send(text, to: conversation)

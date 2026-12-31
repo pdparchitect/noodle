@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- On Windows, choose the microphone beside the message box to record, listen back and send a voice message to a local or Hub conversation. Your typed draft stays in the message box. If the microphone disconnects, you can still review and send what was recorded.
+
 ## [0.119.0] - 2026-12-31
 
 ### Added

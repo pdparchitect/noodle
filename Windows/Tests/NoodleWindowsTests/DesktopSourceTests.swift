@@ -326,6 +326,33 @@ struct DesktopSourceTests {
         #expect(labels().isEmpty)
     }
 
+    @Test func voiceUsesTheOriginalConversationAndOnlyTakesStagedFiles() async throws {
+        let pc = Source(), hub = Source()
+        let desktop = DesktopSource(local: pc, remote: hub)
+        let drafts = WindowDrafts()
+        let clip = try VoiceRecordingTests.sample()
+        let note = URL(fileURLWithPath: "notes.txt")
+        for target in [id, remoteID] {
+            let source = target == id ? pc : hub
+            desktop.show(target == id ? remoteID : id)
+            drafts[target].draft.text = "Still typing"
+            drafts[target].files = [note]
+            do {
+                try await drafts.sendVoice(clip, files: [], to: target, through: desktop)
+                Issue.record("Should refuse files added while recording")
+            } catch {}
+            #expect(source.sent.isEmpty)
+            #expect(drafts[target].files == [note])
+            try await drafts.sendVoice(clip, files: [note], to: target, through: desktop)
+            #expect(drafts[target].draft.text == "Still typing")
+            #expect(drafts[target].files.isEmpty)
+            #expect(source.lastVoice == clip.voice)
+            #expect(source.lastSend?.text == VoiceMessage.messageBody)
+            #expect(source.lastSend?.files == [note])
+            #expect(source.sent == [target])
+        }
+    }
+
     @Test func routesByIDWhenSelectionChanges() async throws {
         let pc = Source(), hub = Source()
         let desktop = DesktopSource(local: pc, remote: hub)
@@ -828,6 +855,7 @@ struct DesktopSourceTests {
     var isOnScreen = true
     var selected: String?
     var sent: [String] = []
+    var lastVoice: LinkVoice?
     var hasHubs = false
     var spaceHubs: [SpaceHub] = []
     var pinHubs: [String: Bool] = [:]
@@ -841,7 +869,8 @@ struct DesktopSourceTests {
     var lastSend: (text: String, files: [URL], interrupt: Bool)?
     var unavailable: String?
     var body = "Duplicate text"
-    func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws {
+    func send(_ text: String, files: [URL], recording: VoiceUpload?, to id: String, interrupt: Bool) async throws {
+        lastVoice = recording?.voice
         sent.append(id)
         lastSend = (text, files, interrupt)
     }

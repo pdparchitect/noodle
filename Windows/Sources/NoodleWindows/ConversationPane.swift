@@ -33,6 +33,21 @@ import WinUI
         }
     }
 
+    /// Like the Mac, send staged files with the audio and leave the text draft alone.
+    func sendVoice(_ recording: VoiceRecording, files: [URL], to id: String, through source: ChatSource) async throws {
+        guard self[id].files == files else {
+            throw LinkError("Your attachments changed in another window. Check the files before recording again.")
+        }
+        let upload = try recording.upload()
+        self[id].files = []
+        do {
+            try await source.send(VoiceMessage.messageBody, files: files, recording: upload, to: id, interrupt: false)
+        } catch {
+            restore(Entry(files: files), in: id)
+            throw error
+        }
+    }
+
     func take(_ id: String) -> Entry? {
         guard let entry = entries[id], entry.canSend else { return nil }
         self[id] = Entry()
@@ -137,6 +152,8 @@ import WinUI
     private var composing = false
     private var mention: AgentNameCompletion?
     private let attach: Button
+    private let microphone: Button
+    private var voice: VoiceComposer?
     /// What the attach button offers in a conversation with the person's own bot.
     private let attachMenu = MenuFlyout()
     private let sendNow: Button
@@ -193,6 +210,7 @@ import WinUI
         pendingFiles = Xaml.find(root, "PendingFiles")
         mentions = Xaml.find(root, "Mentions")
         attach = Xaml.find(root, "Attach")
+        microphone = Xaml.find(root, "Microphone")
         sendNow = Xaml.find(root, "SendNow")
         send = Xaml.find(root, "Send")
         // The first transcript can arrive before WinUI attaches the list and measures its rows.
@@ -320,6 +338,8 @@ import WinUI
         send.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.sendDraft(interrupt: false) } }
         sendNow.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.sendDraft(interrupt: true) } }
         // With a menu to choose from, the button only opens it.
+        microphone.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.recordVoice() } }
+        root.unloaded.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.voice?.cancel() } }
         attach.click.addHandler { [weak self] _, _ in
             MainActor.assumeIsolated { if self?.shown?.canSharePrivately != true { self?.chooseFiles() } }
         }
@@ -387,6 +407,7 @@ import WinUI
     func show(_ chat: ShownChat) {
         let before = shown
         let isNew = before?.id != chat.id
+        if isNew || chat.unavailable != nil { voice?.cancel() }
         if isNew {
             savePosition()
             cancelReveal()
@@ -427,6 +448,7 @@ import WinUI
         showInMainButton.visibility = showInMainWindow != nil ? .visible : .collapsed
         composer.isEnabled = chat.unavailable == nil
         attach.isEnabled = composer.isEnabled
+        microphone.isEnabled = composer.isEnabled
         attach.flyout = shown?.canSharePrivately == true ? attachMenu : nil
         composer.placeholderText = chat.unavailable ?? "Message \(chat.title)"
         let draft = drafts[chat.id].draft.text
@@ -472,6 +494,7 @@ import WinUI
     }
 
     func showProblem(_ problem: String, detail: String) {
+        voice?.cancel()
         savePosition()
         cancelReveal()
         shown = nil
@@ -793,6 +816,24 @@ import WinUI
     }
 
     // MARK: Composing
+
+    private func recordVoice() {
+        guard voice == nil, let chat = shown, chat.unavailable == nil else { return }
+        let id = chat.id
+        let files = drafts[id].files
+        let dialog = VoiceComposer(over: root, title: chat.title, fileCount: files.count) { [weak self] recording in
+            guard let self, self.shown?.id == id, self.shown?.unavailable == nil else {
+                throw LinkError("This conversation is no longer available.")
+            }
+            self.followsNext = true
+            try await self.drafts.sendVoice(recording, files: files, to: id, through: self.source)
+        }
+        voice = dialog
+        Task { [weak self] in
+            await dialog.show()
+            self?.voice = nil
+        }
+    }
 
     func syncDraft(_ id: String, filesChanged: Bool) {
         guard shown?.id == id else { return }
@@ -1307,8 +1348,9 @@ import WinUI
           <ColumnDefinition Width="*"/>
           <ColumnDefinition Width="Auto"/>
           <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
-        <StackPanel Grid.ColumnSpan="4" Spacing="6">
+        <StackPanel Grid.ColumnSpan="5" Spacing="6">
           <InfoBar x:Name="Pause" IsOpen="False" IsClosable="False" Severity="Warning">
             <StackPanel x:Name="PauseActions" Orientation="Horizontal" Spacing="8" Margin="0,0,0,12" Visibility="Collapsed"/>
           </InfoBar>
@@ -1322,12 +1364,16 @@ import WinUI
         <Grid x:Name="ComposerCard" Grid.Row="1" Grid.Column="1" CornerRadius="4" Visibility="Collapsed"
               Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"/>
         <TextBox x:Name="Composer" Grid.Row="1" Grid.Column="1" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="160"/>
-        <Button x:Name="SendNow" Grid.Row="1" Width="40" Height="32" Margin="8,0,0,0" Grid.Column="2" VerticalAlignment="Bottom" Visibility="Collapsed" IsEnabled="False"
+        <Button x:Name="Microphone" Grid.Row="1" Grid.Column="2" Width="40" Height="32" Margin="8,0,0,0" VerticalAlignment="Bottom"
+                ToolTipService.ToolTip="Record voice message" AutomationProperties.Name="Record voice message">
+          <FontIcon Glyph="&#xE720;" FontSize="16"/>
+        </Button>
+        <Button x:Name="SendNow" Grid.Row="1" Width="40" Height="32" Margin="8,0,0,0" Grid.Column="3" VerticalAlignment="Bottom" Visibility="Collapsed" IsEnabled="False"
                 ToolTipService.ToolTip="Send Immediately: the bot stops what it is doing and reads this now"
                 AutomationProperties.Name="Send Immediately">
           <FontIcon Glyph="&#xE945;" FontSize="16"/>
         </Button>
-        <Button x:Name="Send" Grid.Row="1" Width="40" Height="32" Margin="8,0,0,0" Grid.Column="3" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Bottom"
+        <Button x:Name="Send" Grid.Row="1" Width="40" Height="32" Margin="8,0,0,0" Grid.Column="4" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Bottom"
                 IsEnabled="False" ToolTipService.ToolTip="Send (Enter)" AutomationProperties.Name="Send">
           <FontIcon Glyph="&#xE724;" FontSize="16"/>
         </Button>

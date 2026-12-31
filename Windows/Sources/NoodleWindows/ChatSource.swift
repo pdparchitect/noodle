@@ -33,7 +33,7 @@ import NoodleRuntime
     var isOnScreen: Bool { get set }
     func loadEarlier(_ id: String) async throws
     /// Sends words and files; `interrupt` ends the bot's turn so it reads them at once.
-    func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws
+    func send(_ text: String, files: [URL], recording: VoiceUpload?, to id: String, interrupt: Bool) async throws
     /// Shares files and secrets with the conversation's bot privately, or answers its request.
     func share(_ items: [(name: String, content: ShareContent)], in id: String, answering request: UUID?, note: String?,
                for expiry: LinkShare.Expiry) async throws
@@ -78,6 +78,10 @@ struct MessageResult {
 }
 
 extension ChatSource {
+    func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws {
+        try await send(text, files: files, recording: nil, to: id, interrupt: interrupt)
+    }
+
     /// Check again when the person clicks. The bot can answer, or be archived, while the menu is open.
     func poke(_ id: String) async throws {
         guard chat(id)?.canPoke == true else { return }
@@ -567,8 +571,8 @@ struct ShownReaction: Equatable {
         return (first.mentions(in: id) + second.mentions(in: id)).filter { seen.insert($0.name).inserted }
     }
     func loadEarlier(_ id: String) async throws { try await owner(id).loadEarlier(id) }
-    func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws {
-        try await owner(id).send(text, files: files, to: id, interrupt: interrupt)
+    func send(_ text: String, files: [URL], recording: VoiceUpload?, to id: String, interrupt: Bool) async throws {
+        try await owner(id).send(text, files: files, recording: recording, to: id, interrupt: interrupt)
     }
     func share(_ items: [(name: String, content: ShareContent)], in id: String, answering request: UUID?, note: String?,
                for expiry: LinkShare.Expiry) async throws {
