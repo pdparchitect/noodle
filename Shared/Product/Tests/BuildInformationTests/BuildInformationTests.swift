@@ -1,7 +1,7 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-import BuildInformation
+@testable import BuildInformation
 import Foundation
 import XCTest
 
@@ -33,6 +33,47 @@ final class BuildInformationTests: XCTestCase {
             XCTAssertFalse(product.description.contains("release"))
         }
         #endif
+    }
+
+    func testOnlyTheEmbeddingApplicationCanSupplyAVersion() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let contents = root.appendingPathComponent("Host.app/Contents")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        func host(_ id: String, messenger: Bool = false) throws {
+            var info = ["CFBundleIdentifier": id, "CFBundleName": "Host", "CFBundleShortVersionString": "27.3"]
+            if messenger { info["NoodleApplicationIdentifier"] = id }
+            try PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0)
+                .write(to: contents.appendingPathComponent("Info.plist"))
+        }
+        let browser = contents.appendingPathComponent("MacOS/noodle-browser")
+        let computer = contents.appendingPathComponent("MacOS/noodle-computer")
+        let messenger = contents.appendingPathComponent("Helpers/messenger")
+        try host("com.apple.dt.Xcode")
+        XCTAssertNil(NoodleBuild.application("noodle-computer", at: computer))
+        XCTAssertNil(NoodleBuild.application("noodle-browser", at: browser))
+        XCTAssertNil(NoodleBuild.application("messenger", at: messenger))
+        for suffix in ["", ".local", ".tests"] {
+            try host("com.pdparchitect.noodle.computer" + suffix)
+            XCTAssertEqual(NoodleBuild.application("noodle-computer", at: computer)?.version, "27.3")
+            XCTAssertNil(NoodleBuild.application("noodle-browser", at: browser))
+        }
+        for suffix in ["", ".local"] {
+            try host("com.pdparchitect.noodle.browser" + suffix)
+            XCTAssertEqual(NoodleBuild.application("noodle-browser", at: browser)?.version, "27.3")
+            XCTAssertNil(NoodleBuild.application("noodle-computer", at: computer))
+            XCTAssertNil(NoodleBuild.application("noodle-browser", at: contents.appendingPathComponent("Developer/usr/bin/xctest")))
+        }
+        #if !os(Windows)
+        try FileManager.default.createDirectory(at: browser.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: browser)
+        let link = root.appendingPathComponent("shortcut")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: browser)
+        XCTAssertEqual(NoodleBuild.application("noodle-browser", at: link)?.version, "27.3")
+        #endif
+        try host("org.example.instance", messenger: true)
+        XCTAssertEqual(NoodleBuild.application("messenger", at: messenger)?.version, "27.3")
+        XCTAssertNil(NoodleBuild.application("messenger", at: contents.appendingPathComponent("MacOS/messenger")))
     }
 
     func testStartupKeepsPathsOnTwoLines() {

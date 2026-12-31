@@ -15,24 +15,50 @@ public struct NoodleBuild: Sendable, CustomStringConvertible {
 
     public static let server = Self(product: "Noodle Server", version: Stamp.server)
     public static let terminal = Self(product: "Noodle Terminal", version: Stamp.terminal)
-    public static let computer = Self(product: "Noodle Computer", version: application?.version ?? Stamp.computer)
-    public static let browser = Self(product: "Noodle Browser", version: application?.version ?? Stamp.browser)
+    public static let computer = Self(product: "Noodle Computer",
+                                       version: application("noodle-computer", at: executable)?.version ?? Stamp.computer)
+    public static let browser = Self(product: "Noodle Browser",
+                                       version: application("noodle-browser", at: executable)?.version ?? Stamp.browser)
+    public static var messenger: Self { application("messenger", at: executable) ?? Self(product: "Noodle", version: Stamp.noodle) }
 
-    public static var messenger: Self { application ?? Self(product: "Noodle", version: Stamp.noodle) }
-
-    private static var application: Self? {
+    private static var executable: URL? {
         #if os(macOS)
-        // Bundled tools follow the app’s version, including in a development bundle.
-        var folder = Bundle.main.bundleURL.resolvingSymlinksInPath()
-        while folder.path.count > 1 {
-            if folder.pathExtension == "app", let info = Bundle(url: folder)?.infoDictionary,
-               let name = info["CFBundleName"] as? String, let version = info["CFBundleShortVersionString"] as? String {
-                return Self(product: name, version: version)
-            }
-            folder.deleteLastPathComponent()
-        }
-        #endif
+        var size: UInt32 = 0
+        _ = _NSGetExecutablePath(nil, &size)
+        var path = [CChar](repeating: 0, count: Int(size))
+        guard _NSGetExecutablePath(&path, &size) == 0 else { return nil }
+        return URL(fileURLWithPath: String(cString: path))
+        #else
         return nil
+        #endif
+    }
+
+    /// Only a tool in its own app's embedding location inherits that app's version.
+    /// In particular, XCTest runs from inside Xcode.app.
+    static func application(_ tool: String, at executable: URL?) -> Self? {
+        guard let path = executable?.resolvingSymlinksInPath(), path.lastPathComponent == tool else { return nil }
+        let folder = path.deletingLastPathComponent()
+        let contents = folder.deletingLastPathComponent()
+        guard folder.lastPathComponent == (tool == "messenger" ? "Helpers" : "MacOS"),
+              contents.lastPathComponent == "Contents", contents.deletingLastPathComponent().pathExtension == "app",
+              let data = try? Data(contentsOf: contents.appendingPathComponent("Info.plist")),
+              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let id = info["CFBundleIdentifier"] as? String, !id.isEmpty,
+              let name = info["CFBundleName"] as? String, !name.isEmpty,
+              let version = info["CFBundleShortVersionString"] as? String, !version.isEmpty else { return nil }
+        switch tool {
+        case "noodle-computer":
+            let base = "com.pdparchitect.noodle.computer"
+            guard [base, base + ".local", base + ".tests"].contains(id) else { return nil }
+        case "noodle-browser":
+            let base = "com.pdparchitect.noodle.browser"
+            guard [base, base + ".local"].contains(id) else { return nil }
+        case "messenger":
+            // Every host, including a local instance with a custom bundle ID, declares this key.
+            guard info["NoodleApplicationIdentifier"] as? String == id else { return nil }
+        default: return nil
+        }
+        return Self(product: name, version: version)
     }
 
     public var description: String {
