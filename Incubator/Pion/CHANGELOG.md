@@ -5,6 +5,7 @@
 ### Added
 
 - Keep Pion running, in Settings > General: Pion opens at login, and again if it crashes or is force quit. While it stays closed or stops responding, a notification tells you after five minutes and then every hour. Until you turn it on, General is marked and the sidebar offers it.
+- Show Pion in the menu bar, in Settings > General. Its icon takes the color of your most severe open Investigation, red for critical and orange for high, and pulses while agents work on one. Its menu lists your recent open Investigations with their severity: click one to open it.
 
 ### Fixed
 

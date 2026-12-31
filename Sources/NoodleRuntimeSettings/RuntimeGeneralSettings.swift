@@ -19,7 +19,7 @@ public struct RuntimeGeneralSettings: View {
 
     /// `member` names what the app calls a bot; the name style is kept under `nameStyleKey`. `groupLevels` is a section
     /// with the groups that have a Notifications level of their own, shown below the default,
-    /// and `keepRunning` one with the app's own switch for staying open.
+    /// and `keepRunning` the app's own switches for staying open and in sight.
     public init(member: String, nameStyleKey: String, defaultNameStyle: BotNameStyle,
                 groupNotifications: Binding<LinkNotifications>, groupLevels: AnyView? = nil, keepRunning: AnyView? = nil,
                 runtime: AgentRuntimeCoordinator) {

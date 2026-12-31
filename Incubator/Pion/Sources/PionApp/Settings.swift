@@ -76,7 +76,10 @@ struct PionSettingsView: View {
                                    defaultNameStyle: PionModel.defaultAgentNameStyle,
                                    groupNotifications: Binding(get: { host.model.groupNotifications },
                                                                  set: { host.model.groupNotifications = $0 }),
-                                   keepRunning: AnyView(KeepRunningSection(model: host.model)), runtime: host.model.runtime)
+                                   keepRunning: AnyView(Group {
+                                       KeepRunningSection(model: host.model)
+                                       MenuBarSection(model: host.model)
+                                   }), runtime: host.model.runtime)
                 .settingsContentSize(width: Self.width)
                 .tabItem { Label("General", systemImage: "gearshape") }
                 .tag(PionSettingsHost.Tab.general)
