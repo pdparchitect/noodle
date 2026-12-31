@@ -2885,10 +2885,12 @@ final class NoodleStore {
         let snapshot = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
         let marked = try AnnotationContent.data(for: note, snapshot: snapshot, pointing: true)
         let title = [context.appName, context.windowTitle].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-        let detail = fields == nil ? context.pageURL :
-            "Bots can fill this field for \(Int(ContextFieldGrants.lifetime / 60)) minutes after sending."
-        let preview = AttachmentPreviewController.PointPreview(anchor: point, region: region, png: marked, title: title, detail: detail,
-            windowName: context.title, attribution: attribution)
+        var detail: [String] = []
+        if context.quote != nil { detail.append("The field’s text is sent too.") }
+        if fields != nil { detail.append("Bots can fill this field for \(Int(ContextFieldGrants.lifetime / 60)) minutes after sending.") }
+        if detail.isEmpty, let page = context.pageURL { detail.append(page) }
+        let preview = AttachmentPreviewController.PointPreview(anchor: point, region: region, png: marked, title: title,
+            detail: detail.isEmpty ? nil : detail.joined(separator: "\n"), windowName: context.title, attribution: attribution)
         editor.focusConversationComposer = { NotificationCenter.default.post(name: .focusConversationComposer, object: id) }
         editor.annotateConversation(in: window, source: source, quote: context.quote, point: preview) { [weak self] note, content, source in
             guard let self, self.conversation(withID: id) != nil else { throw WorkspaceError.missingConversation(id) }

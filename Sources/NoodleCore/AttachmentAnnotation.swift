@@ -49,7 +49,8 @@ public struct AttachmentAnnotation: Codable, Hashable, Sendable {
 
     /// One that arrived from elsewhere, such as a Noodle Hub; check `isValid` before keeping it.
     public init(version: Int, sourceAttachmentID: UUID, sourceFilename: String, sourceMessageID: UUID?, quote: String?,
-                comment: String, region: Region?) {
+                comment: String, region: Region?, pointContext: String? = nil) {
+        self.pointContext = pointContext
         self.version = version
         self.sourceAttachmentID = sourceAttachmentID
         self.sourceFilename = sourceFilename
@@ -72,8 +73,8 @@ public struct AttachmentAnnotation: Codable, Hashable, Sendable {
         version == 1 ? "pdf" : region == nil ? "txt" : "png"
     }
 
-    /// Deliver the same comment format as Choose Conversation with Context, including to older Hubs.
-    public var forDelivery: Self {
+    /// Only Messenger joins these for a bot. People see the original comment on every device.
+    var forDelivery: Self {
         guard let pointContext else { return self }
         var copy = self
         copy.comment += "\n\n" + pointContext

@@ -82,6 +82,8 @@ struct PointToolbarControl: NSViewRepresentable {
                                 backing: .buffered, defer: false)
             panel.isOpaque = false
             panel.backgroundColor = .clear
+            // A quick click can arrive before the next frame draws the arrow under it.
+            panel.ignoresMouseEvents = false
             panel.hasShadow = false
             panel.hidesOnDeactivate = false
             panel.level = .screenSaver

@@ -1512,7 +1512,8 @@ import XCTest
         XCTAssertTrue(status.explainsPauses)
         let photo = LinkAttachment(id: UUID(), filename: "Photo.png", mediaType: "image/png", byteCount: 3)
         let region = LinkAnnotation.Region(x: 0.25, y: 0.5, width: 0.5, height: 0.25)
-        let comment = LinkAnnotation(version: 2, sourceAttachmentID: photo.id, sourceFilename: "Photo.png", comment: "Crop here", region: region)
+        let comment = LinkAnnotation(version: 2, sourceAttachmentID: photo.id, sourceFilename: "Photo.png", comment: "Crop here",
+                                     region: region, pointContext: "Context from Preview")
         let marked = LinkAttachment(id: UUID(), filename: "Annotation — Photo.png", mediaType: "image/png", byteCount: 3, annotation: comment)
         // A comment that says nothing is no comment: its file still arrives, as a plain file.
         let blank = LinkAttachment(id: UUID(), filename: "Annotation — Photo 2.png", mediaType: "image/png", byteCount: 3,
@@ -1530,6 +1531,11 @@ import XCTest
         let stored = try f.hub.repository.loadAttachments(conversationID: bot.conversationID)
         let note = try XCTUnwrap(stored.first { $0.id == marked.id }?.annotation)
         XCTAssertEqual(note.comment, "Crop here")
+        XCTAssertEqual(note.pointContext, "Context from Preview")
+        let attachment = try XCTUnwrap(stored.first { $0.id == marked.id })
+        let delivered = MessengerAttachment(attachment: attachment, absolutePath: "")
+        XCTAssertEqual(delivered.annotation?.comment, "Crop here\n\nContext from Preview")
+        XCTAssertNil(delivered.annotation?.pointContext)
         XCTAssertEqual(note.sourceAttachmentID, photo.id)
         XCTAssertEqual(note.region, AttachmentAnnotation.Region(x: 0.25, y: 0.5, width: 0.5, height: 0.25))
         XCTAssertNil(try XCTUnwrap(stored.first { $0.id == blank.id }).annotation)

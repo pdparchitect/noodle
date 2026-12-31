@@ -2869,7 +2869,8 @@ extension LinkAnnotation {
     init(_ annotation: AttachmentAnnotation) {
         self.init(version: annotation.version, sourceAttachmentID: annotation.sourceAttachmentID,
                   sourceFilename: annotation.sourceFilename, sourceMessageID: annotation.sourceMessageID, quote: annotation.quote,
-                  comment: annotation.forDelivery.comment, region: annotation.region.map { Region(x: $0.x, y: $0.y, width: $0.width, height: $0.height) })
+                  comment: annotation.comment, region: annotation.region.map { Region(x: $0.x, y: $0.y, width: $0.width, height: $0.height) },
+                  pointContext: annotation.pointContext)
     }
 }
 
@@ -2878,7 +2879,8 @@ extension AttachmentAnnotation {
     init(_ link: LinkAnnotation) {
         self.init(version: link.version, sourceAttachmentID: link.sourceAttachmentID, sourceFilename: link.sourceFilename,
                   sourceMessageID: link.sourceMessageID, quote: link.quote, comment: link.comment,
-                  region: link.region.map { Region(x: $0.x, y: $0.y, width: $0.width, height: $0.height) })
+                  region: link.region.map { Region(x: $0.x, y: $0.y, width: $0.width, height: $0.height) },
+                  pointContext: link.pointContext)
     }
 }
 

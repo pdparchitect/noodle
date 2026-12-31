@@ -146,7 +146,9 @@ enum FocusedContextReader {
     /// overlay never becomes the target and pointing doesn't change the front app.
     nonisolated static func target(at point: CGPoint, display: CGRect, excluding overlays: Set<CGWindowID>) -> ScreenPoint {
         let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        let window = ScreenPoint.window(at: point, in: windows, excluding: overlays)
+        let window = ScreenPoint.window(at: point, in: windows, excluding: overlays, display: display) { pid in
+            hitTest(pid, at: point).flatMap(frame)
+        }
         var bounds: CGRect?
         if let window, let hit = hitTest(window.pid, at: point),
            let role = string(hit, kAXRoleAttribute), ![kAXWindowRole, kAXApplicationRole, "AXWebArea", kAXUnknownRole].contains(role) {

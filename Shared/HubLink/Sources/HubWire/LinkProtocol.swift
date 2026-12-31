@@ -2827,10 +2827,13 @@ public struct LinkAnnotation: Codable, Equatable, Sendable {
     public var sourceMessageID: UUID?
     public var quote: String?
     public var comment: String
+    /// A screen note's origin, kept apart from the person's words until a bot reads the note.
+    public var pointContext: String?
     public var region: Region?
 
     public init(version: Int, sourceAttachmentID: UUID, sourceFilename: String, sourceMessageID: UUID? = nil,
-                quote: String? = nil, comment: String, region: Region? = nil) {
+                quote: String? = nil, comment: String, region: Region? = nil, pointContext: String? = nil) {
+        self.pointContext = pointContext
         self.version = version
         self.sourceAttachmentID = sourceAttachmentID
         self.sourceFilename = sourceFilename

@@ -18,8 +18,14 @@ final class ScreenPointTests: XCTestCase {
         var systemOverlay = window(9, display)
         systemOverlay[kCGWindowLayer as String] = 23
         let windows = [systemOverlay, window(1, display), window(2, .zero), window(3, display), window(4, display)]
-        XCTAssertEqual(ScreenPoint.window(at: point, in: windows, excluding: [1])?.id, 3)
-        XCTAssertNil(ScreenPoint.window(at: .zero, in: windows, excluding: []))
+        XCTAssertEqual(ScreenPoint.window(at: point, in: windows, excluding: [1], display: display, systemHit: { _ in nil })?.id, 3)
+        let control = CGRect(x: -950, y: 0, width: 100, height: 100)
+        XCTAssertNil(ScreenPoint.window(at: point, in: windows, excluding: [], display: display, systemHit: { _ in control }))
+        XCTAssertEqual(ScreenPoint.window(at: point, in: windows, excluding: [], display: display, systemHit: { _ in display })?.id, 1)
+        var menu = window(10, control)
+        menu[kCGWindowLayer as String] = Int(CGWindowLevelForKey(.mainMenuWindow))
+        XCTAssertNil(ScreenPoint.window(at: point, in: [menu] + windows, excluding: [], display: display, systemHit: { _ in nil }))
+        XCTAssertNil(ScreenPoint.window(at: .zero, in: windows, excluding: [], display: display, systemHit: { _ in nil }))
     }
 
     func testWindowClipsElementAndIsKeptAtNativeSize() {
@@ -109,7 +115,7 @@ final class ScreenPointTests: XCTestCase {
         editor.saveComment()
         let note = try XCTUnwrap(fixture.store.pendingAttachments(for: fixture.directA.id).first?.annotation)
         XCTAssertEqual(note.comment, "Desktop")
-        XCTAssertEqual(note.forDelivery.comment, "Desktop\n\nContext from Desktop")
+        XCTAssertEqual(note.pointContext, "Context from Desktop")
         XCTAssertTrue(fixture.store.contextFields.grants(for: fixture.a.id).isEmpty)
     }
 
@@ -142,7 +148,8 @@ final class ScreenPointTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: fixture.store.attachmentFileURL(staged)), png)
         let edited = try fixture.store.reviseAnnotationComment(staged, comment: "Over there")
         XCTAssertEqual(edited.annotation?.comment, "Over there")
-        XCTAssertEqual(edited.annotation?.forDelivery.comment, "Over there\n\nContext from Preview: Test image")
+        XCTAssertEqual(MessengerAttachment(attachment: edited, absolutePath: "").annotation?.comment,
+                       "Over there\n\nContext from Preview: Test image")
         XCTAssertEqual(try Data(contentsOf: fixture.store.attachmentFileURL(edited)), png)
         fixture.store.removePendingAttachment(edited)
         XCTAssertTrue(fixture.store.pendingAttachments(for: id).isEmpty)

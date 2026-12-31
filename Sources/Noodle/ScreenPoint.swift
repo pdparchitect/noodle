@@ -18,14 +18,22 @@ struct ScreenPoint: Equatable, Sendable {
     let mark: CGRect
 
     /// Front to back. No titles, field values, selection or pixels are needed to aim.
-    static func window(at point: CGPoint, in windows: [[String: Any]], excluding overlays: Set<CGWindowID>) -> Window? {
+    static func window(at point: CGPoint, in windows: [[String: Any]], excluding overlays: Set<CGWindowID>,
+                       display: CGRect, systemHit: (pid_t) -> CGRect?) -> Window? {
         for item in windows {
             guard let id = item[kCGWindowNumber as String] as? CGWindowID, !overlays.contains(id),
                   let pid = item[kCGWindowOwnerPID as String] as? pid_t,
-                  let layer = item[kCGWindowLayer as String] as? Int, layer >= 0, layer < CGWindowLevelForKey(.dockWindow),
+                  let layer = item[kCGWindowLayer as String] as? Int, layer >= 0,
                   (item[kCGWindowAlpha as String] as? Double) != 0,
                   let bounds = item[kCGWindowBounds as String] as? NSDictionary,
                   let frame = CGRect(dictionaryRepresentation: bounds), frame.contains(point) else { continue }
+            if layer >= CGWindowLevelForKey(.dockWindow) {
+                // The Dock and Notification Center use a transparent window spanning the display.
+                // Their controls have a smaller AX frame. The menu bar has its own narrow window.
+                if !frame.contains(display) { return nil }
+                if let hit = systemHit(pid), hit.contains(point), !hit.contains(display) { return nil }
+                continue
+            }
             return Window(id: id, pid: pid, frame: frame)
         }
         return nil

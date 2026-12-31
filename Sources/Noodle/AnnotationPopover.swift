@@ -106,16 +106,16 @@ extension AttachmentPreviewController {
         reference.layer?.cornerRadius = 10
         let quote = annotationLabel(pointPreview?.title ?? message ?? pending.quote?.replacingOccurrences(of: "\n", with: " ") ??
             (pendingImage == nil ? "Whole attachment · no selected text" : "Selected image region"), size: 12, weight: .medium)
-        quote.maximumNumberOfLines = 2; quote.lineBreakMode = .byTruncatingTail
+        quote.maximumNumberOfLines = pointPreview == nil ? 2 : 1; quote.lineBreakMode = .byTruncatingTail
         let source = annotationLabel(pointPreview == nil ? pending.file : pointPreview?.detail ?? "", size: 11)
         source.isHidden = source.stringValue.isEmpty; source.textColor = .secondaryLabelColor
-        source.maximumNumberOfLines = 1; source.lineBreakMode = .byTruncatingTail
+        source.maximumNumberOfLines = pointPreview == nil ? 1 : 2; source.lineBreakMode = .byTruncatingTail
         let refStack = NSStackView(views: [quote, source]); refStack.orientation = .vertical; refStack.alignment = .leading; refStack.spacing = 4
         refStack.translatesAutoresizingMaskIntoConstraints = false; reference.addSubview(refStack)
         NSLayoutConstraint.activate([refStack.leadingAnchor.constraint(equalTo: reference.leadingAnchor, constant: 11),
             refStack.trailingAnchor.constraint(equalTo: reference.trailingAnchor, constant: -11),
             refStack.centerYAnchor.constraint(equalTo: reference.centerYAnchor),
-            source.widthAnchor.constraint(lessThanOrEqualTo: refStack.widthAnchor),
+            source.widthAnchor.constraint(equalTo: refStack.widthAnchor),
             quote.widthAnchor.constraint(equalTo: refStack.widthAnchor)])
         stack.addArrangedSubview(reference)
         reference.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
