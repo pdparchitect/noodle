@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
-import CryptoKit
 
 // Runs each companion's publication against fake gh/git commands in a disposable tree.
 // No GitHub connection, credentials, tags or real release assets are involved.
@@ -23,12 +22,12 @@ for path in ["scripts", "\(folder)/Support", "bin", "dist/\(product)-1.2.3"] {
     try fm.createDirectory(at: root.appendingPathComponent(path), withIntermediateDirectories: true)
 }
 func write(_ text: String, _ path: String) throws { try text.write(to: root.appendingPathComponent(path), atomically: true, encoding: .utf8) }
-for path in ["scripts/publish-xcode-release.sh", "\(folder)/Support/download-page.md"] {
+for path in ["scripts/publish-xcode-release.sh", "scripts/publish_channel.py", "\(folder)/Support/download-page.md"] {
     try fm.copyItem(at: source.appendingPathComponent(path), to: root.appendingPathComponent(path))
 }
 try write("1.2.3\n", "\(folder)/VERSION")
 try write("Fixture release notes\n", "notes.md")
-let fixtureDigest = SHA256.hash(data: Data("fixture".utf8)).map { String(format: "%02x", $0) }.joined()
+let fixtureDigest = "f16d05ec6b29248d2c61adb1e9263f78e4f7bace1b955014a2d17872cfe4064d" // SHA-256 of "fixture"
 for file in ["\(base)-arm64.zip", "\(base)-arm64.dmg", "appcast.xml"] {
     try write("fixture", "dist/\(product)-1.2.3/" + file)
     if file != "appcast.xml" {
@@ -36,44 +35,18 @@ for file in ["\(base)-arm64.zip", "\(base)-arm64.dmg", "appcast.xml"] {
     }
 }
 for guide in guides { try write("fixture", "dist/\(product)-1.2.3/" + guide) }
-try write("""
-#!/bin/zsh
-print -r -- "$*" >> "$PUBLISH_TEST_LOG"
-case "$1 $2 $3" in
-    'api repos/pdparchitect/noodle --jq')
-        if [[ "$PUBLISH_TEST_MODE" == private ]]; then print true; else print false; fi ;;
-    'release view \(product)-v1.2.3') [[ "$PUBLISH_TEST_MODE" == existing ]] ;;
-    'release view \(product)-latest')
-        if [[ "$*" == *'--json assets'* ]]; then
-            print -l \(base)-arm64.zip \(base)-arm64.zip.sha256 appcast.xml other.txt
-            exit 0
-        fi
-        case "$PUBLISH_TEST_MODE" in
-            first) exit 1 ;;
-            rollback) print '\(title) 9.0.0' ;;
-            *) print '\(title) 1.2.2' ;;
-        esac ;;
-    'release edit \(product)-v1.2.3') [[ "$PUBLISH_TEST_MODE" != version-failure ]] ;;
-    'release upload \(product)-latest')
-        # Fixed-name assets already exist on established channels.
-        if [[ "$PUBLISH_TEST_MODE" == upgrade && "$*" != *'--clobber'* ]]; then exit 1; fi
-        if [[ "$4" == *.zip && "$PUBLISH_TEST_MODE" == archive-failure ]]; then exit 1; fi
-        if [[ "$5" == *.zip.sha256 && "$PUBLISH_TEST_MODE" == checksum-failure ]]; then exit 1; fi
-        if [[ "$6" == *.dmg && "$PUBLISH_TEST_MODE" == dmg-failure ]]; then exit 1; fi
-        if [[ "$7" == *.dmg.sha256 && "$PUBLISH_TEST_MODE" == dmg-checksum-failure ]]; then exit 1; fi
-        if [[ "$4" == */appcast.xml && "$PUBLISH_TEST_MODE" == feed-failure ]]; then exit 1; fi ;;
-    *) exit 0 ;;
-esac
-""", "bin/gh")
+try fm.copyItem(at: source.appendingPathComponent("Tests/ReleaseAutomation/fake_release_gh.py"), to: root.appendingPathComponent("bin/gh"))
+try write("#!/bin/sh\nexit 0\n", "bin/sleep")
 try write("#!/bin/zsh\nprint 0123456789012345678901234567890123456789\n", "bin/git")
-for name in ["gh", "git"] { try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.appendingPathComponent("bin/" + name).path) }
+for name in ["gh", "git", "sleep"] { try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.appendingPathComponent("bin/" + name).path) }
 func run(_ mode: String) throws -> (Int32, String) {
+    try? fm.removeItem(at: root.appendingPathComponent("commands.json"))
     try write("", "commands.log")
     let process = Process(), pipe = Pipe()
     process.executableURL = URL(fileURLWithPath: "/bin/zsh")
     process.arguments = [root.appendingPathComponent("scripts/publish-xcode-release.sh").path, app, "1.2.3", root.appendingPathComponent("notes.md").path]
     process.environment = ["PATH": root.appendingPathComponent("bin").path + ":/usr/bin:/bin:/usr/sbin:/sbin",
-                           "PUBLISH_TEST_MODE": mode, "PUBLISH_TEST_LOG": root.appendingPathComponent("commands.log").path]
+                           "TEST_PRODUCT": app, "PUBLISH_TEST_MODE": mode, "PUBLISH_TEST_LOG": root.appendingPathComponent("commands.log").path]
     process.standardOutput = pipe; process.standardError = pipe
     try process.run()
     let output = pipe.fileHandleForReading.readDataToEndOfFile()
@@ -99,25 +72,22 @@ for mode in ["first", "upgrade"] {
     let channel = log.range(of: mode == "first" ? "release create \(product)-latest" : "release upload \(product)-latest")!
     precondition(publication.lowerBound < channel.lowerBound, "Channel must follow version publication")
     let channelCommand = log.split(separator: "\n").first {
-        $0.hasPrefix(mode == "first" ? "release create \(product)-latest" : "release upload \(product)-latest")
+        $0.hasPrefix("release upload \(product)-latest")
     }!
     precondition(channelCommand.contains("/\(base)-arm64.zip "))
     precondition(channelCommand.contains("/\(base)-arm64.zip.sha256 "))
     precondition(channelCommand.contains("/\(base)-arm64.dmg "))
     precondition(channelCommand.contains("/\(base)-arm64.dmg.sha256 "))
     for guide in guides { precondition(channelCommand.contains("/\(guide) "), "The channel keeps \(guide) at a fixed address") }
-    if mode == "first" {
-        precondition(channelCommand.contains("/appcast.xml "))
-    } else {
-        precondition(channelCommand.contains("--clobber"))
-        let feedCommand = log.split(separator: "\n").first {
-            $0.hasPrefix("release upload \(product)-latest ") && $0.contains("/appcast.xml ")
-        }!
-        let feed = log.range(of: String(feedCommand))!
-        let promotion = log.range(of: "release edit \(product)-latest")!
-        precondition(channel.lowerBound < feed.lowerBound && feed.lowerBound < promotion.lowerBound)
-        precondition(feedCommand.contains("--clobber"))
-    }
+    precondition(!channelCommand.contains("/appcast.xml "))
+    precondition(channelCommand.contains("--clobber"))
+    let feedCommand = log.split(separator: "\n").first {
+        $0.hasPrefix("release upload \(product)-latest ") && $0.contains("/appcast.xml ")
+    }!
+    let feed = log.range(of: String(feedCommand))!
+    let promotion = log.range(of: "release edit \(product)-latest")!
+    precondition(channel.lowerBound < feed.lowerBound && feed.lowerBound < promotion.lowerBound)
+    precondition(feedCommand.contains("--clobber"))
     precondition(!log.contains("release delete-asset"), "Publication never deletes a channel's downloads")
     // The channel page is the app's own, filled in for this release.
     precondition(log.contains("--notes \(title) 1.2.3") && log.contains("Requires macOS"))

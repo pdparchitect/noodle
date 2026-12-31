@@ -4,17 +4,26 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import plistlib
+import shutil
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
 
+from fake_release_gh import asset
+
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('suite', ROOT / 'scripts/suite-release.py')
 suite = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(suite)
+sys.path.insert(0, str(ROOT / 'scripts'))
+try:
+    spec.loader.exec_module(suite)
+finally:
+    sys.path.pop(0)
 
 
 class GitHubFixture:
@@ -37,17 +46,19 @@ class GitHubFixture:
 
     def release(self, tag, files, draft=False, prerelease=False):
         self.items = [item for item in self.items if item['tag_name'] != tag]
-        self.items.append(dict(tag_name=tag, draft=draft, prerelease=prerelease,
-                               assets=[{'name': name} for name in files]))
+        self.items.append(dict(tag_name=tag, id=1 + max((item['id'] for item in self.items), default=0),
+                               draft=draft, prerelease=prerelease,
+                               assets=[asset(name, content, i) for i, (name, content) in enumerate(files.items())]))
         self.files.update({(tag, name): value for name, value in files.items()})
 
     def snapshot(self, tag, manifest, draft=False):
         files = {}
         for name in [suite.IMAGE, *suite.INSTALLERS]:
-            data = b'verified ' + name.encode()
+            data = (suite.snapshot_tag(manifest) + name).encode()
             files[name] = data
             files[name + '.sha256'] = f'{hashlib.sha256(data).hexdigest()}  {name}\n'.encode()
         self.release(tag, {**files, suite.MANIFEST: json.dumps(manifest).encode()}, draft=draft)
+        self.items[-1].update(name=suite.suite_title(suite.snapshot_tag(manifest)), body=suite.release_notes(manifest))
 
     def releases(self):
         return copy.deepcopy(self.items)
@@ -309,64 +320,74 @@ class SuiteTests(unittest.TestCase):
             suite.publish(self.github, planned, directory, 'a' * 40)
             command.assert_not_called()
 
+    def publish(self, directory, planned, mode=''):
+        log = directory / 'commands.log'
+        state = log.with_suffix('.json')
+        state.write_text(json.dumps({item['tag_name']: item for item in self.github.items}))
+        log.write_text('')
+        shutil.copyfile(ROOT / 'Tests/ReleaseAutomation/fake_release_gh.py', directory / 'gh')
+        (directory / 'gh').chmod(0o700)
+        (directory / 'sleep').write_text('#!/bin/sh\nexit 0\n')
+        (directory / 'sleep').chmod(0o700)
+        with patch.object(suite, 'recipe_digest', return_value=self.recipe), patch.dict(
+                os.environ, PATH=f'{directory}:/usr/bin:/bin', PUBLISH_TEST_LOG=str(log), PUBLISH_TEST_MODE=mode):
+            try:
+                suite.publish(self.github, planned, directory, 'a' * 40)
+            finally:
+                self.github.items = list(json.loads(state.read_text()).values())
+        return [line for line in log.read_text().splitlines() if line.startswith('release ')]
+
     def test_promotion_keeps_noodle_latest_and_never_overwrites_immutable_assets(self):
         planned = self.plan()
-        with tempfile.TemporaryDirectory() as temporary, patch.object(suite, 'recipe_digest', return_value=self.recipe), \
-                patch.object(suite, 'command') as command:
+        with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
             self.assets(directory, planned)
             planned['action'] = 'reuse'
-            suite.publish(self.github, planned, directory, 'a' * 40)
-            calls = [call.args for call in command.call_args_list]
-            self.assertEqual(calls[0][:4], ('gh', 'release', 'edit', planned['tag']))
-            self.assertEqual(calls[1][:4], ('gh', 'release', 'create', suite.CHANNEL))
-            self.assertTrue(all('--latest=false' in call for call in calls))
-            self.assertFalse(any('--clobber' in call for call in calls))
-            self.github.snapshot(suite.CHANNEL, planned['manifest'])
-            command.reset_mock()
-            suite.publish(self.github, planned, directory, 'a' * 40)
-            for call in command.call_args_list:
-                if '--clobber' in call.args:
-                    self.assertEqual(call.args[:4], ('gh', 'release', 'upload', suite.CHANNEL))
+            calls = self.publish(directory, planned, 'transient')
+            self.assertFalse(any(call.split()[2] == planned['tag'] for call in calls))
+            self.assertTrue(calls[0].startswith('release create suite-latest '))
+            self.assertTrue(all('--latest=false' in call for call in calls if 'upload' not in call))
+            self.assertTrue(all('--clobber' in call for call in calls if 'upload' in call))
+            self.assertIn(suite.MANIFEST, calls[-2])
+            self.assertTrue(calls[-1].startswith('release edit suite-latest '))
+            self.assertEqual(self.plan()['action'], 'none')
 
     def test_new_snapshot_is_drafted_before_publication(self):
         planned = self.plan()
-        with tempfile.TemporaryDirectory() as temporary, patch.object(suite, 'recipe_digest', return_value=self.recipe), \
-                patch.object(suite, 'command') as command:
+        with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
             self.assets(directory, planned)
             self.github.items = [item for item in self.github.items if item['tag_name'] != planned['tag']]
-            suite.publish(self.github, planned, directory, 'a' * 40)
-            calls = [call.args for call in command.call_args_list]
-            self.assertEqual(calls[0][:4], ('gh', 'release', 'create', planned['tag']))
+            calls = self.publish(directory, planned)
+            self.assertTrue(calls[0].startswith('release create ' + planned['tag']))
             self.assertIn('--draft', calls[0])
-            self.assertEqual(calls[1][:4], ('gh', 'release', 'edit', planned['tag']))
+            self.assertTrue(calls[1].startswith('release edit ' + planned['tag']))
             self.assertIn('--draft=false', calls[1])
-            self.assertTrue(all('--latest=false' in call for call in calls))
+            self.assertTrue(all('--latest=false' in call for call in calls if 'upload' not in call))
 
-    def test_interrupted_promotion_keeps_the_old_manifest_so_retry_reuses_snapshot(self):
+    def test_interrupted_promotion_reuses_verified_snapshot_even_after_marker_upload(self):
         previous = self.plan()
         self.github.snapshot(suite.CHANNEL, previous['manifest'])
         self.github.app('computer', '1.2.4')
         planned = self.plan()
-        with tempfile.TemporaryDirectory() as temporary, patch.object(suite, 'recipe_digest', return_value=self.recipe):
+        with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
             self.assets(directory, planned)
             planned['action'] = 'reuse'
-            def fail_during_edit(*args):
-                if args[:4] == ('gh', 'release', 'edit', suite.CHANNEL):
-                    raise RuntimeError('simulated interruption')
-            with patch.object(suite, 'command', side_effect=fail_during_edit) as command:
-                with self.assertRaisesRegex(RuntimeError, 'simulated interruption'):
-                    suite.publish(self.github, planned, directory, 'a' * 40)
-                uploads = [call.args for call in command.call_args_list if call.args[2] == 'upload']
-                self.assertEqual(len(uploads), 1)
-                self.assertNotIn(str(directory / suite.MANIFEST), uploads[0])
+            with self.assertRaisesRegex(ValueError, 'still incomplete'):
+                self.publish(directory, planned, 'persistent')
+            self.assertNotIn(str(directory / suite.MANIFEST), (directory / 'commands.log').read_text())
             self.assertEqual(self.plan()['action'], 'reuse')
-            with patch.object(suite, 'command') as command:
-                suite.publish(self.github, planned, directory, 'a' * 40)
-                self.assertEqual(command.call_args.args[:5],
-                                 ('gh', 'release', 'upload', suite.CHANNEL, str(directory / suite.MANIFEST)))
+            with self.assertRaises(suite.subprocess.CalledProcessError):
+                self.publish(directory, planned, 'edit-failure')
+            self.assertEqual(self.plan()['action'], 'reuse')
+            calls = self.publish(directory, planned)
+            self.assertEqual(len(calls), 1)
+            self.assertTrue(calls[0].startswith('release edit suite-latest '))
+            self.assertEqual(self.plan()['action'], 'none')
+            channel = next(item for item in self.github.items if item['tag_name'] == suite.CHANNEL)
+            channel['assets'][0]['digest'] = 'sha256:' + '0' * 64
+            self.assertEqual(self.plan()['action'], 'reuse')
 
 
 if __name__ == '__main__':
