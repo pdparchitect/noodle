@@ -9,6 +9,7 @@ All notable changes to Noodle are documented here, following
 ### Changed
 
 - The Library in the sidebar looks like your bots and groups: large icons when the sidebar shows icons, and rows that name what you opened last in a list.
+- A bot you ask to keep something you shared privately asks you to share it again, expiring When Removed, rather than only saying it can't.
 
 ### Fixed
 

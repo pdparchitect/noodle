@@ -185,6 +185,14 @@ final class PrivateSharesTests: XCTestCase {
         XCTAssertThrowsError(try shares.request([("C", .secret)], reason: "Why", by: bot.id))
     }
 
+    /// A bot whose person wants it to keep what they shared asks for it again until removed, which every share card
+    /// offers as When Removed, rather than refusing without saying how or keeping a copy of its own.
+    func testABotAskedToKeepAShareSaysHow() {
+        for kind in [MessengerCommandKind.useShare, .openShare] {
+            XCTAssertTrue(kind.guidance.contains("share it again, expiring When Removed"), kind.rawValue)
+        }
+    }
+
     func testVariablesNeverReplaceOnesACommandNeeds() {
         XCTAssertEqual(PrivateShares.variable(for: "Path"), "SHARE_PATH")
         XCTAssertEqual(PrivateShares.variable(for: "DYLD insert libraries"), "SHARE_DYLD_INSERT_LIBRARIES")
