@@ -5104,13 +5104,22 @@ struct AgentEditor: View {
                                 LabeledContent("Sharing", value: Self.sharing((chats.agent(agent.id)?.sharedWith ?? agent.sharedWith).count))
                             }
                         }
-                    } else if !hubSharing.isEmpty {
+                    } else if let summary = BotSharingSummary(hubSharing, people: { $0.sharedWith.count }) {
                         Section {
-                            ForEach(hubSharing) { hub in
-                                NavigationLink { BotSharingScreen(chats: chats, agent: agent, hub: hub.id) } label: {
-                                    LabeledContent(hubSharing.count > 1 ? "Sharing on \(hub.name)" : "Sharing",
-                                                   value: Self.sharing(hub.sharedWith.count))
+                            NavigationLink {
+                                if let hub = summary.direct {
+                                    BotSharingScreen(chats: chats, agent: agent, hub: hub.id)
+                                } else {
+                                    List(hubSharing) { hub in
+                                        NavigationLink { BotSharingScreen(chats: chats, agent: agent, hub: hub.id) } label: {
+                                            LabeledContent(hub.name, value: Self.sharing(hub.sharedWith.count))
+                                        }
+                                    }
+                                    .navigationTitle("Sharing")
+                                    .task { hubSharing = await chats.hubSharing(agent) }
                                 }
+                            } label: {
+                                LabeledContent("Sharing", value: Self.sharing(summary.count))
                             }
                         }
                     }
@@ -5195,7 +5204,7 @@ struct AgentEditor: View {
         }
     }
 
-    private static func sharing(_ count: Int) -> String { count == 0 ? "Only You" : count == 1 ? "1 Person" : "\(count) People" }
+    private static func sharing(_ count: Int) -> String { count == 0 ? "None" : count == 1 ? "1 Person" : "\(count) People" }
 
     /// Asks the Hub for something, showing what went wrong in the editor.
     private func run(thenClose: Bool = false, _ request: @escaping () async throws -> Void) {

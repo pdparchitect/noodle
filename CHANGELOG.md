@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Changed
+
+- In Edit Bot, one Sharing row shows the total across Hubs. Choose a Hub to see its people.
+
 ### Added
 
 - Drag folders from Finder onto the Folders sheet to add several at once.

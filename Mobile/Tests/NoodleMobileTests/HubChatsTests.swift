@@ -739,9 +739,11 @@ private actor RecordedSubscriptions: PushSubscriptions {
                                  LinkHubSharing(id: "office", name: "Office", people: [grace], sharedWith: [])])
         let listed = await chats.hubSharing(scout)
         #expect(listed.map(\.name) == ["Studio", "Office"])
+        #expect(BotSharingSummary(listed, people: { $0.sharedWith.count })?.count == 1)
         let shared = try await chats.toggleSharing(scout, with: grace.id, on: try #require(listed.first))
         #expect(Set(shared.first { $0.id == "studio" }?.sharedWith ?? []) == [bea.id, grace.id])
         #expect(shared.first { $0.id == "office" }?.sharedWith == [])
+        #expect(BotSharingSummary(shared, people: { $0.sharedWith.count })?.count == 2)
         let unshared = try await chats.toggleSharing(scout, with: bea.id, on: try #require(shared.first { $0.id == "studio" }))
         #expect(unshared.first { $0.id == "studio" }?.sharedWith == [grace.id])
     }

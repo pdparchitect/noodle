@@ -371,12 +371,24 @@ struct EditBotSheet: View {
                     }
                     if let sharingHub {
                         BotSharingPicker(mirror: sharingHub, selectedIDs: $sharedWith)
-                    }
-                    ForEach(localSharingHubs, id: \.pairing.directory) { hub in
-                        BotSharingPicker(mirror: hub, selectedIDs: Binding(
-                            get: { sharedOnHubs[hub.pairing.directory] ?? [] },
-                            set: { sharedOnHubs[hub.pairing.directory] = $0 }),
-                            title: localSharingHubs.count > 1 ? "Sharing on \(hub.pairing.hub?.name ?? "Noodle Hub")" : "Sharing")
+                    } else if let summary = BotSharingSummary(localSharingHubs, people: { sharedOnHubs[$0.pairing.directory]?.count ?? 0 }) {
+                        if let hub = summary.direct {
+                            BotSharingPicker(mirror: hub, selectedIDs: BotSharingPicker.people(on: hub.pairing.directory, in: $sharedOnHubs))
+                        } else {
+                            SharingRow(title: "Sharing", count: summary.count) {
+                                SharingSheet(title: "Sharing", selection: $sharedOnHubs) { draft in
+                                    ScrollView {
+                                        LazyVStack {
+                                            ForEach(localSharingHubs, id: \.pairing.directory) { hub in
+                                                BotSharingPicker(mirror: hub, selectedIDs: BotSharingPicker.people(on: hub.pairing.directory, in: draft),
+                                                                 title: hub.pairing.hub?.name ?? "Noodle Hub")
+                                            }
+                                        }
+                                    }
+                                    .frame(height: min(320, CGFloat(localSharingHubs.count) * 56))
+                                }
+                            }
+                        }
                     }
                     Divider()
                     DestructiveActionButton(title: "Delete Bot") {
@@ -560,6 +572,25 @@ struct BotSharingPicker: View {
     let mirror: HubMirror
     @Binding var selectedIDs: Set<UUID>
     var title = "Sharing"
+
+    static func people(on directory: URL, in selection: Binding<[URL: Set<UUID>]>) -> Binding<Set<UUID>> {
+        return Binding(get: { selection.wrappedValue[directory] ?? [] },
+                       set: { selection.wrappedValue[directory] = $0 })
+    }
+
+    var body: some View {
+        SharingRow(title: title, count: selectedIDs.count) {
+            SharingSheet(title: title, selection: $selectedIDs) { draft in
+                SharingPeopleList(mirror: mirror, draft: draft)
+            }
+        }
+    }
+}
+
+private struct SharingRow<Content: View>: View {
+    let title: String
+    let count: Int
+    @ViewBuilder let content: () -> Content
     @State private var editing = false
 
     var body: some View {
@@ -567,31 +598,29 @@ struct BotSharingPicker: View {
             HStack {
                 Label(title, systemImage: "person.2")
                 Spacer()
-                Text(selectedIDs.isEmpty ? "None" : "\(selectedIDs.count)").foregroundStyle(.secondary)
+                Text(count == 0 ? "None" : "\(count)").foregroundStyle(.secondary)
                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
             }.padding(12).background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
         .sheet(isPresented: $editing) {
-            BotSharingSheet(mirror: mirror, selectedIDs: $selectedIDs, title: title).noodleSheetSizing()
+            content().noodleSheetSizing()
         }
     }
 }
 
-private struct BotSharingSheet: View {
+private struct SharingSheet<Selection: Equatable, Content: View>: View {
     @Environment(\.dismiss) private var dismiss
-    let mirror: HubMirror
-    @Binding var selectedIDs: Set<UUID>
     let title: String
-    @State private var draft: Set<UUID>
-    @State private var people: [LinkPerson]?
-    @State private var failure: String?
+    @Binding var selection: Selection
+    @State private var draft: Selection
+    let content: (Binding<Selection>) -> Content
 
-    init(mirror: HubMirror, selectedIDs: Binding<Set<UUID>>, title: String) {
-        self.mirror = mirror
-        _selectedIDs = selectedIDs
+    init(title: String, selection: Binding<Selection>, @ViewBuilder content: @escaping (Binding<Selection>) -> Content) {
         self.title = title
-        _draft = State(initialValue: selectedIDs.wrappedValue)
+        _selection = selection
+        _draft = State(initialValue: selection.wrappedValue)
+        self.content = content
     }
 
     var body: some View {
@@ -604,29 +633,40 @@ private struct BotSharingSheet: View {
                 Text(title).font(.headline)
                 Spacer()
                 Button("Apply") {
-                    selectedIDs = draft
+                    selection = draft
                     dismiss()
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(Color.accentColor)
-                .disabled(draft == selectedIDs)
+                .disabled(draft == selection)
                 .keyboardShortcut(.defaultAction)
             }
-            Group {
-                if let people, people.isEmpty {
-                    Text("Nobody else is on this Hub").font(.caption).foregroundStyle(.secondary)
-                } else if let people {
-                    BotSharingPeople(people: people, selectedIDs: $draft)
-                } else if let failure {
-                    Text(failure).font(.caption).foregroundStyle(.red)
-                } else {
-                    ProgressView().controlSize(.small)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            content($draft)
         }
         .padding(20)
         .frame(width: 480)
+    }
+}
+
+private struct SharingPeopleList: View {
+    let mirror: HubMirror
+    @Binding var draft: Set<UUID>
+    @State private var people: [LinkPerson]?
+    @State private var failure: String?
+
+    var body: some View {
+        Group {
+            if let people, people.isEmpty {
+                Text("Nobody else is on this Hub").font(.caption).foregroundStyle(.secondary)
+            } else if let people {
+                BotSharingPeople(people: people, selectedIDs: $draft)
+            } else if let failure {
+                Text(failure).font(.caption).foregroundStyle(.red)
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .task {
             do { people = try await mirror.people() } catch { failure = error.localizedDescription }
         }

@@ -620,7 +620,11 @@ struct BotSharingScreen: View {
                 return
             }
             shared = await chats.hubSharing(agent).first { $0.id == hub }
-            if let shared { people = shared.people } else { problem = "Your Mac cannot reach this Hub right now." }
+            if let shared, shared.unavailable != true {
+                people = shared.people
+            } else {
+                problem = "Your Mac cannot reach this Hub right now."
+            }
         }
     }
 

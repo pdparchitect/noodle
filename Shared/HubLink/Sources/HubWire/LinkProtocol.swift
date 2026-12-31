@@ -429,6 +429,7 @@ public struct LinkHubSharing: Codable, Equatable, Identifiable, Sendable {
     /// Everyone else on that Hub.
     public var people: [LinkPerson]
     public var sharedWith: [UUID]
+    public var unavailable: Bool?
 
     public init(id: String, name: String, people: [LinkPerson], sharedWith: [UUID]) {
         self.id = id

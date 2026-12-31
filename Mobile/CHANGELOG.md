@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- In Edit Bot, one Sharing row shows the total across Hubs. Choose a Hub to see its people.
+
+### What to Test
+
+- Open Sharing with one Hub and then several. Check that the counts follow changes when you go back and that an offline Hub leaves the others available.
+
 ## [0.74.0] - 2026-12-31
 
 ### Changed
