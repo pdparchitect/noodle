@@ -160,6 +160,101 @@ import XCTest
         XCTAssertFalse(try XCTUnwrap(host.dispatcher.library.profile(browser).tabs.first?.url).contains("127.0.0.1"))
     }
 
+    func testLiveToolbarDrawsAndTargetsEveryControlInACrowdedStrip() throws {
+        let tabs = (0..<30).map { BrowserTabInfo(title: "Page \($0)") }
+        let bar = BrowserToolbar(width: 1280, tabs: tabs, selected: tabs[10].id, address: "https://example.com",
+                                 editing: false, note: "A message from the browser")
+        let pixels = try bar.render()
+        XCTAssertEqual(pixels.count, 1280 * bar.rows * 4)
+        XCTAssertGreaterThan(Set(pixels).count, 10)
+        XCTAssertGreaterThan(CGFloat(bar.rows), BrowserToolbar.height)
+        let hits = Set([22, 62].flatMap { y in
+            stride(from: 0, to: 1280, by: 4).compactMap { bar.target(at: CGPoint(x: $0, y: y)) }
+        })
+        for target in [BrowserTabStripTarget.tab(tabs[10].id), .close(tabs[10].id), .newTab, .address, .back, .forward, .reload] {
+            XCTAssertTrue(hits.contains(target))
+        }
+        XCTAssertTrue(hits.contains(.tab(tabs[8].id)), "The previous group should be reachable")
+        XCTAssertTrue(hits.contains(.tab(tabs[18].id)), "The next group should be reachable")
+        XCTAssertNil(bar.target(at: CGPoint(x: 400, y: bar.rows)))
+    }
+
+    func testLiveToolbarRoutesInputAndLeavesThePageAtItsOwnCoordinates() async throws {
+        let host = try host()
+        defer { host.shutdown() }
+        let (browser, tab) = try await page(host, """
+            <title>First page</title>
+            <button style="position:fixed;inset:0" onclick="document.title='Page '+event.clientY">Press</button>
+            """)
+        let view = BrowserLiveView(browserID: browser, dispatcher: host.dispatcher)
+        func click(_ x: Double, _ y: Double) throws {
+            try view.apply(.pointer(.down, x: x, y: y, clickCount: 1))
+            try view.apply(.pointer(.up, x: x, y: y, clickCount: 1))
+        }
+        let first = try await view.picture()
+        XCTAssertEqual(first?.width, 1280)
+        XCTAssertEqual(first?.height, 800 + Int(BrowserToolbar.height))
+        try click(300, BrowserToolbar.height + 60)
+        try await until("the page click below the toolbar") {
+            try view.controls.profile().tabs.first?.title == "Page 60"
+        }
+        try click(1260, 22)
+        let second = try XCTUnwrap(view.controls.profile().selectedTabID)
+        XCTAssertNotEqual(second, tab)
+        XCTAssertEqual(view.controls.draft?.text, "")
+        try view.apply(.text("example.com"))
+        XCTAssertEqual(try view.controls.address(in: view.controls.profile()), "example.com")
+        let edited = try await view.picture()
+        XCTAssertEqual(edited?.changed, true)
+        try view.apply(.key(.escape))
+        XCTAssertNil(view.controls.draft)
+        try click(100, 22)
+        XCTAssertEqual(try view.controls.profile().selectedTabID, tab)
+        _ = try await view.picture()
+        try click(450, 22)
+        XCTAssertEqual(try view.controls.profile().tabs.map(\.id), [tab])
+        _ = try await view.picture()
+        try click(224, 22)
+        XCTAssertTrue(try view.controls.profile().tabs.isEmpty)
+        let empty = try await view.picture()
+        XCTAssertEqual(empty?.changed, true, "The last page should disappear when its tab closes")
+        try click(1260, 22)
+        XCTAssertEqual(try view.controls.profile().tabs.count, 1)
+        try click(400, 62)
+        try view.apply(.text("http://127.0.0.1/"))
+        try view.apply(.key(.enter))
+        XCTAssertNil(view.controls.draft)
+        XCTAssertEqual(try view.controls.profile().tabs.first?.error, WPETab.localAddress)
+        let refusal = try await view.picture()
+        XCTAssertEqual(refusal?.height, 800 + Int(BrowserToolbar.height) + 30)
+    }
+
+    func testLiveToolbarNavigatesHistoryAndReloads() async throws {
+        let host = try host()
+        defer { host.shutdown() }
+        let (browser, id) = try await page(host, "")
+        let tab = try host.dispatcher.tab(browserID: browser, tabID: id)
+        let view = BrowserLiveView(browserID: browser, dispatcher: host.dispatcher)
+        for name in ["One", "Two"] {
+            let html = Data("<title>\(name)</title>".utf8).base64EncodedString()
+            tab.navigate(try XCTUnwrap(URL(string: "data:text/html;base64," + html)))
+            try await until("the page named \(name)") { tab.info.title == name && !tab.info.loading }
+        }
+        _ = try await view.picture()
+        func click(_ x: Double) throws {
+            try view.apply(.pointer(.down, x: x, y: 62, clickCount: 1))
+            try view.apply(.pointer(.up, x: x, y: 62, clickCount: 1))
+        }
+        try click(24)
+        try await until("back to One") { tab.info.title == "One" && !tab.info.loading }
+        try click(58)
+        try await until("forward to Two") { tab.info.title == "Two" && !tab.info.loading }
+        _ = try await tab.evaluate("document.title = 'Changed'; return true")
+        try await until("the changed title") { tab.info.title == "Changed" }
+        try click(92)
+        try await until("the original title after a reload") { tab.info.title == "Two" && !tab.info.loading }
+    }
+
     func testAPageThatOpensAWindowGetsATab() async throws {
         let host = try host()
         defer { host.shutdown() }

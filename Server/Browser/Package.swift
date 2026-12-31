@@ -22,7 +22,9 @@ let package = Package(
         .package(url: "https://github.com/jpsim/Yams.git", from: "5.1.0"),
     ],
     targets: [
+        .systemLibrary(name: "CPangoCairo", pkgConfig: "pangocairo", providers: [.apt(["libpango1.0-dev"])]),
         .target(name: "NBrowserKit", dependencies: [
+            "CPangoCairo",
             .product(name: "BrowserService", package: "BrowserProtocol"),
             .product(name: "BrowserBridge", package: "BrowserProtocol"),
             .product(name: "NoodletFormat", package: "Protocol"),

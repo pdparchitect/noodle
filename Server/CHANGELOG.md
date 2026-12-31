@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- On Linux, people watching a browser live can switch, open and close tabs, type an address or search, go back and forward, and reload the page.
+
 ### Changed
 
 - On Linux, Browser and Applet check where a website name points before connecting, including after a redirect. Pages restricted to the public web need direct internet access, including on installations that previously used a company proxy.
