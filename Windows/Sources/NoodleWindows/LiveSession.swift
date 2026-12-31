@@ -19,6 +19,7 @@ struct LiveStream {
     private(set) var failure: String?
     private(set) var notice: SurfaceNotice?
     var changed: (() -> Void)?
+    private(set) lazy var gamepad = LiveGamepad { [weak self] in self?.send(.input($0)) }
     var size: CGSize = .zero {
         didSet { if oldValue != size { reportSize() } }
     }
@@ -37,6 +38,7 @@ struct LiveStream {
     func close() {
         closed = true
         changed = nil
+        gamepad.controls = nil
         stream?.cancel()
         stream = nil
         reader?.cancel()
@@ -63,6 +65,7 @@ struct LiveStream {
         stream = channel
         let worker = VideoWorker()
         defer {
+            gamepad.controls = nil
             worker.stop()
             stream?.cancel()
             stream = nil
@@ -77,6 +80,7 @@ struct LiveStream {
                 switch LinkSurface.message(frame) {
                 case .opened?: reportSize()
                 case .failed(let reason)?: return fail(reason)
+                case .controls(let layout)?: gamepad.controls = layout
                 case .notice(let value)?:
                     notice = value
                     changed?()
@@ -113,7 +117,6 @@ struct LiveStream {
                     }
                 case nil:
                     if case .failure(let reason)? = try? LinkProtocol.decodeResponse(frame) { return fail(reason) }
-                default: break
                 }
             }
             if !closed { fail(LinkSurface.ending(reason: nil, showing: picture != nil) ?? "The live view ended.") }

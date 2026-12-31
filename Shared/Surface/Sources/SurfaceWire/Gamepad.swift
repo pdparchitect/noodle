@@ -1,6 +1,9 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 import Foundation
 
 /// The keys a game listens for, as its noodlet declares them: up to two pads of directions,
@@ -100,5 +103,53 @@ public struct Gamepad: Codable, Equatable, Sendable {
         for pad in pads where Set(pad.keys).count != pad.keys.count { throw fail("A pad needs a different key for each direction.") }
         let pressed = buttons.map(\.key) + [menu].compactMap { $0 }
         guard Set(pressed).count == pressed.count else { throw fail("Each button and the menu need their own key.") }
+    }
+}
+
+extension Gamepad.Pad {
+    /// The keys a stick or d-pad at `x`, `y` holds, each -1...1 with up positive.
+    public func held(x: Float, y: Float) -> Set<String> {
+        held(at: CGPoint(x: 1 + CGFloat(x), y: 1 - CGFloat(y)), in: CGRect(x: 0, y: 0, width: 2, height: 2))
+    }
+
+    public func held(at point: CGPoint, in frame: CGRect) -> Set<String> {
+        let dx = point.x - frame.midX, dy = point.y - frame.midY
+        let rest = frame.width / 2 * 0.25
+        let horizontal = self.left != nil || self.right != nil, vertical = self.up != nil || self.down != nil
+        var held: [String?] = []
+        if horizontal && !vertical {
+            if abs(dx) > rest { held = [dx < 0 ? self.left : self.right] }
+        } else if vertical && !horizontal {
+            if abs(dy) > rest { held = [dy < 0 ? self.up : self.down] }
+        } else if hypot(dx, dy) > rest {
+            let sector = (Int((atan2(-dy, dx) / (.pi / 4)).rounded()) + 8) % 8
+            let ways: [[String?]] = [[self.right], [self.right, self.up], [self.up], [self.up, self.left],
+                                     [self.left], [self.left, self.down], [self.down], [self.down, self.right]]
+            held = ways[sector]
+        }
+        return Set(held.compactMap { $0 })
+    }
+}
+
+/// A key going down or coming up.
+public struct GamepadKeyChange: Equatable, Sendable {
+    public var key: String
+    public var pressed: Bool
+    public init(key: String, pressed: Bool) {
+        self.key = key
+        self.pressed = pressed
+    }
+
+    /// Releases come first, so sliding a thumb across never holds opposite directions at once.
+    public static func changes(from old: Set<String>, to new: Set<String>) -> [Self] {
+        old.subtracting(new).sorted().map { Self(key: $0, pressed: false) } + new.subtracting(old).sorted().map { Self(key: $0, pressed: true) }
+    }
+
+    /// What changes as `source` goes to holding `keys` among everything `held`: a key two
+    /// controls hold stays down until both let go.
+    public static func changes<Source: Hashable>(in held: inout [Source: Set<String>], setting source: Source, to keys: Set<String>) -> [Self] {
+        let before = held.values.reduce(into: Set<String>()) { $0.formUnion($1) }
+        held[source] = keys
+        return changes(from: before, to: held.values.reduce(into: Set<String>()) { $0.formUnion($1) })
     }
 }

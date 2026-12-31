@@ -149,6 +149,11 @@ import WinUI
                 }
             }
         }
+        window.activated.addHandler { [weak self] _, args in
+            MainActor.assumeIsolated {
+                self?.session?.gamepad.active = args?.windowActivationState != .deactivated
+            }
+        }
         retry.click.addHandler { [weak self] _, _ in
             MainActor.assumeIsolated {
                 self?.show(.live, restart: true)
@@ -218,6 +223,7 @@ import WinUI
         let canvas = DesktopCanvas(session: session)
         viewport.children.append(canvas.root)
         self.session = session
+        if let handle = MainWindow.handle(of: window) { session.gamepad.active = GetForegroundWindow() == handle }
         self.canvas = canvas
         canvas.root.opacity = 0
         session.changed = { [weak self] in self?.update() }
