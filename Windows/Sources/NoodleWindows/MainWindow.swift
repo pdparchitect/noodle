@@ -1208,8 +1208,7 @@ import WinUI
             let icon = FontIcon()
             icon.glyph = glyph
             picture.children.append(icon)
-            let detail = chat.listing.map { $0.kindName.lowercased() + ", " + chat.detail } ?? chat.tip
-            try? AutomationProperties.setName(item, "\(title), \(detail)")
+            try? AutomationProperties.setName(item, chat.listing?.sidebarLabel ?? "\(title), \(chat.tip)")
         } else {
             picture.children.append(BotAvatar.element(chat.picture, name: title, size: 24))
         }
@@ -1407,7 +1406,7 @@ import WinUI
       </Grid.ColumnDefinitions>
       <Grid x:Name="Picture" Width="24" Height="24" VerticalAlignment="Center"/>
       <StackPanel Grid.Column="1" VerticalAlignment="Center">
-        <TextBlock x:Name="Title" TextTrimming="CharacterEllipsis"/>
+        <TextBlock x:Name="Title" TextWrapping="NoWrap" MaxLines="1" TextTrimming="CharacterEllipsis"/>
         <TextBlock x:Name="Snippet" Visibility="Collapsed" TextTrimming="CharacterEllipsis" MaxLines="1"
                    Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
       </StackPanel>
