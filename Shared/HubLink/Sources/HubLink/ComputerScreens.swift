@@ -18,13 +18,22 @@ public enum ComputerScreens {
 
     /// Show a kept screen first. The user or their computers may change while the Hub answers.
     @MainActor public static func load(_ id: UUID, in folder: URL, allowed: () -> Bool,
-                                      request: (LinkRequest) async throws -> LinkResponse, show: (Data?) -> Void) async {
+                                      request: (LinkRequest) async throws -> LinkResponse,
+                                      write: ((Data, URL) throws -> Void)? = nil, show: (Data?) -> Void) async {
         guard !Task.isCancelled, allowed() else { return }
         let kept = kept(id, in: folder)
         if let kept { show(kept) }
         guard case .picture(let picture) = try? await request(.picture(.computerScreen(id))),
               !Task.isCancelled, allowed(), picture != kept else { return }
-        if let picture { keep(picture, of: id, in: folder) }
+        // The Hub's bytes are ready to display even if this device cannot save a copy.
+        if let picture {
+            if let write {
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try? write(picture, file(id, in: folder))
+            } else {
+                keep(picture, of: id, in: folder)
+            }
+        }
         show(picture)
     }
 

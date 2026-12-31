@@ -23,12 +23,14 @@ extension HubChats {
 /// A Hub can be joined again as another person in the same pairing directory.
 @MainActor final class LibraryScreens {
     private let root: URL
+    private let write: (Data, URL) throws -> Void
     private var folder: URL?
     private(set) var user: UUID?
     private var computers: Set<UUID>?
     private(set) var revision = 0
 
-    init(directory: URL) {
+    init(directory: URL, write: @escaping (Data, URL) throws -> Void = AtomicFile.write) {
+        self.write = write
         root = directory.appendingPathComponent("Computer Screens", isDirectory: true)
     }
 
@@ -59,14 +61,16 @@ extension HubChats {
         computers = ids
     }
 
+    func file(_ id: UUID) -> URL? { folder.map { ComputerScreens.file(id, in: $0) } }
+
     func load(_ id: UUID, current: () -> Bool, request: (LinkRequest) async throws -> LinkResponse,
-              show: (URL?) -> Void) async {
-        guard let folder, computers?.contains(id) == true else { return }
+              show: (Data?) -> Void) async {
+        guard let file = file(id), let folder, computers?.contains(id) == true else { return }
         let revision = revision
-        let file = ComputerScreens.file(id, in: folder)
-        await ComputerScreens.load(id, in: folder, allowed: { self.revision == revision && current() }, request: request) { data in
+        await ComputerScreens.load(id, in: folder, allowed: { self.revision == revision && current() },
+                                   request: request, write: write) { data in
             if data == nil { try? FileManager.default.removeItem(at: file) }
-            show(data == nil ? nil : file)
+            show(data)
         }
     }
 }
@@ -107,7 +111,7 @@ extension HubChats {
         }
     }
 
-    func screen(_ id: UUID, show: (URL?) -> Void) async {
+    func screen(_ id: UUID, show: (Data?) -> Void) async {
         let pairing = chats.pairing
         guard let user = screens.user, let hub = chats.spaceKey else { return }
         await screens.load(id, current: {
@@ -354,22 +358,20 @@ extension LibrarySection {
         previews.append(Task {
             for (library, item, preview) in pictures {
                 guard !Task.isCancelled else { return }
-                func show(_ file: URL?) {
-                    if preview.children.size > 1 { preview.children.removeAt(1) }
-                    let options = item.kind == .computer ? #"CreateOptions="IgnoreImageCache""# : ""
-                    guard let file, let image: Grid = Xaml.words("""
+                if item.kind == .computer {
+                    await library.screen(item.id) { data in
+                        if preview.children.size > 1 { preview.children.removeAt(1) }
+                        if let data, let image = ScreenPicture.image(data) { preview.children.append(image) }
+                    }
+                } else if let file = await library.cache.pictureFile(of: item.id), !Task.isCancelled,
+                          let image: Grid = Xaml.words("""
                     <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
                       <Image Stretch="UniformToFill"><Image.Source>
-                        <BitmapImage UriSource="\(MessageText.escaped(file.absoluteString))" \(options) DecodePixelWidth="480"/>
+                        <BitmapImage UriSource="\(MessageText.escaped(file.absoluteString))" DecodePixelWidth="480"/>
                       </Image.Source></Image>
                     </Grid>
-                    """) else { return }
+                    """) {
                     preview.children.append(image)
-                }
-                if item.kind == .computer {
-                    await library.screen(item.id, show: show)
-                } else if let file = await library.cache.pictureFile(of: item.id), !Task.isCancelled {
-                    show(file)
                 }
             }
         })

@@ -17,24 +17,23 @@ import Testing
                                 userID: user, hasLibrary: true)
         var pc = LinkComputer(id: id, name: "PC", kind: "Windows", state: "Running", symbol: "", hasDesktop: true)
         let initial = Data([1]), update = Data([2])
-        var shown = [Data?](), file: URL?
-        func show(_ url: URL?) {
-            if let url { file = url }
-            shown.append(url.flatMap { try? Data(contentsOf: $0) })
-        }
+        var shown = [Data?]()
+        func show(_ data: Data?) { shown.append(data) }
         cache.update(status: status, computers: [pc])
         await cache.load(id, current: { true }, request: { request in
             if case .picture(.computerScreen(let target)) = request { #expect(target == id) }
             else { Issue.record("Only a screen request is expected") }
             return .picture(initial)
         }, show: show)
-        let first = try #require(file)
+        let first = try #require(cache.file(id))
+        #expect(try Data(contentsOf: first) == initial)
         #expect(shown == [initial])
         pc.state = "Stopped"
         cache.update(status: status, computers: [pc])
         shown.removeAll()
         await cache.load(id, current: { true }, request: { _ in .picture(update) }, show: show)
         #expect(shown == [initial, update])
+        #expect(try Data(contentsOf: first) == update)
         shown.removeAll()
         await cache.load(id, current: { true }, request: { _ in throw URLError(.notConnectedToInternet) }, show: show)
         #expect(shown == [update])
@@ -60,6 +59,33 @@ import Testing
         }, show: { _ in Issue.record("A disabled plan must not show screens") })
     }
 
+    @Test func computerScreenDisplaysTheReplyEvenWhenFirstWriteOrReplacementFails() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let id = UUID()
+        let status = LinkStatus(hubName: "Studio", userName: "Test", planName: "", harnesses: [], endpoints: [],
+                                userID: UUID(), hasLibrary: true)
+        let pc = LinkComputer(id: id, name: "PC", kind: "Windows", state: "Stopped", symbol: "", hasDesktop: true)
+        var attempts = [Data]()
+        let cache = LibraryScreens(directory: root) { data, _ in
+            attempts.append(data)
+            throw CocoaError(.fileWriteOutOfSpace)
+        }
+        cache.update(status: status, computers: [pc])
+        let file = try #require(cache.file(id))
+        let initial = Data([1]), fresh = Data([2])
+        var shown = [Data?]()
+        await cache.load(id, current: { true }, request: { _ in .picture(initial) }) { shown.append($0) }
+        #expect(shown == [initial])
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        try initial.write(to: file)
+        shown.removeAll()
+        await cache.load(id, current: { true }, request: { _ in .picture(fresh) }) { shown.append($0) }
+        #expect(shown == [initial, fresh])
+        #expect(attempts == [initial, fresh])
+        #expect(try Data(contentsOf: file) == initial)
+    }
+
     @Test func computerScreensRejectStaleRepliesAndSeparatePeopleAndHubs() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -70,13 +96,15 @@ import Testing
                                 userID: UUID(), hasLibrary: true)
         var pc = LinkComputer(id: id, name: "PC", kind: "Linux", state: "Stopped", symbol: "", hasDesktop: true)
         let data = Data([1])
-        var shown: [URL] = []
-        func show(_ url: URL?) { if let url { shown.append(url) } }
+        var shown = [Data?]()
+        func show(_ data: Data?) { shown.append(data) }
         for cache in [a, b] {
             cache.update(status: status, computers: [pc])
             await cache.load(id, current: { true }, request: { _ in .picture(data) }, show: show)
         }
-        let first = try #require(shown.first), other = try #require(shown.last)
+        let first = try #require(a.file(id)), other = try #require(b.file(id))
+        #expect(try Data(contentsOf: first) == data)
+        #expect(try Data(contentsOf: other) == data)
         #expect(shown.count == 2 && first != other)
         status.userID = UUID()
         a.update(status: status, computers: [pc])
@@ -93,7 +121,8 @@ import Testing
         await a.load(id, current: { authorized }, request: { _ in authorized = false; return .picture(data) }, show: show)
         #expect(shown.isEmpty)
         await a.load(id, current: { true }, request: { _ in .picture(data) }, show: show)
-        let second = try #require(shown.first)
+        let second = try #require(a.file(id))
+        #expect(try Data(contentsOf: second) == data)
         #expect(shown.count == 1 && first != second)
         pc.hasDesktop = false
         a.update(status: status, computers: [pc])
