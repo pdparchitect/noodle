@@ -11,6 +11,10 @@ All notable changes to Noodle are documented here, following
 - In Windows Hub chats, rest the pointer on a noodlet card to see a silent preview. Turning off Windows animations keeps the picture still.
 - On Windows, click a noodlet card in a Hub conversation to open it live.
 
+### Changed
+
+- On Windows, a private sharing request has a purple lock, title and border until you answer or the request ends.
+
 ### Fixed
 
 - On Mac, model downloads double-check free space when macOS reports zero, so they can start when there is enough room.
