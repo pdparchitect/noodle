@@ -225,7 +225,8 @@ private actor FakeHub {
 
     func reply(to data: Data) -> LinkResponse {
         switch LinkProtocol.decode(data) {
-        case .success(.enroll):
+        // Following the event stream checks the Hub status again after enrollment.
+        case .success(.enroll), .success(.status):
             return .status(LinkStatus(hubName: "Studio", userName: "Petko", planName: "", harnesses: [], endpoints: endpoints,
                                       hostsGroupMembers: hostsGroupMembers, hasLibrary: true))
         case .success(.bots):
@@ -1597,7 +1598,9 @@ private actor RecordedSubscriptions: PushSubscriptions {
 
         let following = Task { await chats.follow() }
         defer { following.cancel() }
-        try await Self.waitUntil { chats.isConnected && chats.agent(scout.id) != nil }
+        try await Self.waitUntil { chats.isConnected && chats.isLoaded }
+        let originalMessages = chats.messages(of: scout)
+        #expect(originalMessages.map(\.body) == ["Hello"])
         #expect(supported.controllerSupportBot == nil)
         #expect(other.controllerNote == item.controllerNote)
         #expect(other.controllerSupportBot == nil)
@@ -1636,7 +1639,7 @@ private actor RecordedSubscriptions: PushSubscriptions {
         #expect(draft == item.listing.addingControllerSupportRequest(to: "My notes"))
         #expect(draft.contains("Puck"))
         #expect(await hub.acceptedSendRequests == 0)
-        #expect(chats.messages(of: scout).isEmpty)
+        #expect(chats.messages(of: scout) == originalMessages)
     }
 
     /// A draft of nothing but blank lines or spaces is not kept, so the field comes back empty, at its usual size.
