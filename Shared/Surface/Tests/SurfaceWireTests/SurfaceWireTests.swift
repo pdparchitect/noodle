@@ -40,6 +40,16 @@ final class SurfaceWireTests: XCTestCase {
         return ends
     }
 
+    func testControllerDirectionsAndKeyChanges() {
+        let pad = Gamepad.Pad(left: "a", right: "d", up: "w", down: "s")
+        XCTAssertEqual(pad.held(x: 0.25, y: 0), [])
+        XCTAssertEqual(pad.held(x: -1, y: 1), ["a", "w"])
+        XCTAssertEqual(pad.held(at: CGPoint(x: 0, y: 0), in: CGRect(x: 0, y: 0, width: 80, height: 80)), ["a", "w"])
+        XCTAssertEqual(Gamepad.Pad(left: "a", right: "d").held(x: 0, y: 1), [])
+        XCTAssertEqual(GamepadKeyChange.changes(from: ["a", "w"], to: ["d", "w"]),
+                       [.init(key: "a", pressed: false), .init(key: "d", pressed: true)])
+    }
+
     func testInputRoundTripsThroughJSON() throws {
         let inputs: [SurfaceInput] = [.pointer(.down, x: 10, y: 20, clickCount: 2), .scroll(x: 5, y: 6, dx: 0, dy: -40),
                                       .secondary(.up, x: 3, y: 4), .key(.enter), .text("héllo")]
