@@ -13,6 +13,11 @@ All notable changes to Noodle are documented here, following
 - Run `messenger --version` to see the version and build that came with the app.
 - On Windows, type `:` and a name in a message to find an emoji. Press Enter or Tab to choose it, or type the full name with both colons, like `:smile:`.
 
+### Fixed
+
+- On Windows, clicking a pinned conversation opens it again. Dragging a pin still changes its place in the sidebar.
+- On Windows, Ctrl+K shows the full height of both lines in each result when you increase the text size.
+
 ## [0.119.0] - 2026-12-31
 
 ### Added
