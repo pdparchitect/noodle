@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Fixed
+
+- On Mac, model downloads double-check free space when macOS reports zero, so they can start when there is enough room.
+
 ## [0.121.0] - 2026-12-31
 
 ### Changed

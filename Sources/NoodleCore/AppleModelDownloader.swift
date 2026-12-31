@@ -24,13 +24,18 @@ public struct AppleModelDownloadProgress: Sendable {
 public struct AppleModelDownloader: Sendable {
     typealias Fetch = @Sendable (URL, URL, Int64, @escaping @Sendable (Int64) -> Void) async throws -> Void
     private let fetch: Fetch
+    private let capacity: @Sendable (URL) throws -> Int64?
 
     public init() {
-        fetch = { url, destination, byteCount, progress in
+        self.init { url, destination, byteCount, progress in
             try await Self.fetchResource(url, destination: destination, byteCount: byteCount, progress: progress)
         }
     }
-    init(fetch: @escaping Fetch) { self.fetch = fetch }
+    init(capacity: @escaping @Sendable (URL) throws -> Int64? = { try availableCapacity(at: $0) },
+         fetch: @escaping Fetch) {
+        self.capacity = capacity
+        self.fetch = fetch
+    }
 
     public func download(_ downloadable: AppleDownloadableModel, into store: AppleLocalModelStore,
                          progress: @escaping @Sendable (AppleModelDownloadProgress) -> Void = { _ in }) async throws -> AppleLocalModel {
@@ -41,7 +46,7 @@ public struct AppleModelDownloader: Sendable {
         try FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
         // Partial weights from an interrupted run must not count against this download.
         store.removeAbandonedStaging()
-        if let available = try availableCapacity(at: store.directory),
+        if let available = try capacity(store.directory),
            available < downloadable.byteCount * 2 + 64 * 1_024 * 1_024 {
             throw HarnessSetupError("Not enough disk space to download and import this model.")
         }

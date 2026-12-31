@@ -155,10 +155,18 @@ package func runningExecutablePaths() -> [String] {
 /// The space free for what this app keeps on the volume holding `url`.
 package func availableCapacity(at url: URL) throws -> Int64? {
     #if canImport(Darwin)
-    try url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
+    let important = try url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
+    return availableCapacity(important: important, ordinary: try? url.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity)
     #else
     try url.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity.map(Int64.init)
     #endif
+}
+
+/// macOS can report zero for important usage on a volume that still has free space.
+/// Only a positive second reading can override that zero.
+func availableCapacity(important: Int64?, ordinary: @autoclosure () -> Int?) -> Int64? {
+    guard important == 0, let bytes = ordinary(), bytes > 0 else { return important }
+    return Int64(bytes)
 }
 
 package extension URLSession {

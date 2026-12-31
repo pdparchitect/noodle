@@ -45,13 +45,28 @@ final class ImageModelsTests: XCTestCase {
         XCTAssertEqual(store.models(), [])
     }
 
+    func testDownloadKeepsAPositiveImportantReadingEvenWhenOrdinarySpaceIsLarger() async throws {
+        let store = ImageModelStore(repository: root)
+        let model = try XCTUnwrap(ImageDownloadableModel.available.first)
+        do {
+            _ = try await store.download(model, progress: { _ in }, capacity: { _ in
+                availableCapacity(important: 1, ordinary: Int.max)
+            }) { _, _, _, _ in XCTFail("Started a download without enough space") }
+            XCTFail("Expected a disk space error")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("Not enough disk space"))
+        }
+    }
+
     func testDownloadStoresFp16WeightsWhereTheLoaderLooksAndStopsOnABadFile() async throws {
         let store = ImageModelStore(repository: root)
         let downloadable = try XCTUnwrap(ImageDownloadableModel.available.first)
         let fetched = Fetched()
         // Every file arrives wrong, so the first check fails and nothing is published.
         do {
-            _ = try await store.download(downloadable, progress: { _ in }) { url, destination, _, _ in
+            _ = try await store.download(downloadable, progress: { _ in }, capacity: { _ in
+                availableCapacity(important: 0, ordinary: Int.max)
+            }) { url, destination, _, _ in
                 await fetched.append(url.lastPathComponent)
                 try Data("wrong".utf8).write(to: destination)
             }
