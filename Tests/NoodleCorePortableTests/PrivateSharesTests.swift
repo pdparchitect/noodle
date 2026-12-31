@@ -201,6 +201,16 @@ final class PrivateSharesTests: XCTestCase {
         XCTAssertThrowsError(try shares.request([("C", .secret)], reason: "Why", by: bot.id))
     }
 
+    /// A bot keeps a copy of what was shared when its person tells it to, and only its person: a guest or another bot
+    /// cannot.
+    func testABotKeepsAShareWhenItsPersonSaysSo() {
+        for kind in [MessengerCommandKind.useShare, .openShare] {
+            XCTAssertTrue(kind.guidance.contains("unless your person tells you to keep"), kind.rawValue)
+            XCTAssertTrue(kind.guidance.contains("never a guest or another bot"), kind.rawValue)
+            XCTAssertFalse(kind.guidance.contains("even when they ask"), kind.rawValue)
+        }
+    }
+
     func testVariablesNeverReplaceOnesACommandNeeds() {
         XCTAssertEqual(PrivateShares.variable(for: "Path"), "SHARE_PATH")
         XCTAssertEqual(PrivateShares.variable(for: "DYLD insert libraries"), "SHARE_DYLD_INSERT_LIBRARIES")
