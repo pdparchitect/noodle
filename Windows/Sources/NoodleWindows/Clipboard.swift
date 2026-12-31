@@ -183,7 +183,7 @@ enum Clipboard {
                   info.isRegularFile == true, let size = info.fileSize, size <= BackgroundPicture.limit else { return nil }
             return try? Data(contentsOf: url)
         }
-        return picture()
+        return WindowsClipboard.picture()
     }
 
     /// The text on the clipboard, if any.
