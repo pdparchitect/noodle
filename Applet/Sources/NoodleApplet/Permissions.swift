@@ -90,7 +90,7 @@ import Speech
       alert.addButton(withTitle: "Allow")
       alert.addButton(withTitle: "Don’t Allow")
       NSApp.activate(ignoringOtherApps: true)
-      guard alert.runModal() == .alertFirstButtonReturn else {
+      guard await PlayAlert.ask(alert) else {
         return NoodletGrants.refusal(package.manifest)
       }
       defaults.set(wanted.sorted(), forKey: key)

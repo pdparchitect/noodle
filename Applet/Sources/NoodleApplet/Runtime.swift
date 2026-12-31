@@ -276,25 +276,25 @@ extension SurfaceStreamer: @retroactive NoodletLiveView {}
     Task { await openAsking(package) }
   }
   /// Asks the user whether to close a bot's test session, given what Applet says about it.
-  var confirmClosingTestSession: (String) -> Bool = AppletRuntime.askToCloseTestSession
+  var confirmClosingTestSession: (String) async -> Bool = AppletRuntime.askToCloseTestSession
   /// Opens a noodlet the user clicked, asking first whether to close a test session in its way.
   @discardableResult func openAsking(_ package: NoodletPackage) async -> AppletResponse {
     var response = await openInForeground(package)
     if response.errorCode == "test-session-open", let question = response.error {
-      guard confirmClosingTestSession(question) else { return response }
+      guard await confirmClosingTestSession(question), !Task.isCancelled else { return response }
       response = await openInForeground(package, closingTestSession: true)
     }
     if let error = response.error { self.error = error }
     return response
   }
-  static func askToCloseTestSession(_ text: String) -> Bool {
+  static func askToCloseTestSession(_ text: String) async -> Bool {
     let alert = NSAlert()
     alert.messageText = "Open this \(AppletFormat.noun)?"
     alert.informativeText = text
     alert.addButton(withTitle: "Open")
     alert.addButton(withTitle: "Cancel")
     NSApp.activate(ignoringOtherApps: true)
-    return alert.runModal() == .alertFirstButtonReturn
+    return await PlayAlert.ask(alert)
   }
   /// The user clicking a noodlet asks to see and hear it. A session the agent left out of sight
   /// cannot be given the audio output or the user's data after the fact; a test session makes

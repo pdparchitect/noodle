@@ -153,12 +153,12 @@ import WebKit
 
     #if os(macOS)
     /// Asks the person at this Mac.
-    public static func ask(_ manifest: NoodletManifest) -> Bool {
+    public static func ask(_ manifest: NoodletManifest) async -> Bool {
         let alert = NSAlert()
         alert.messageText = NoodletGrants.question(manifest)
         alert.addButton(withTitle: "Allow")
         alert.addButton(withTitle: "Don’t Allow")
-        return alert.runModal() == .alertFirstButtonReturn
+        return await PlayAlert.ask(alert)
     }
     #endif
 

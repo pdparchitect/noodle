@@ -5,6 +5,7 @@ import AppKit
 import AppletBridge
 import NoodleCore
 import NoodleRuntime
+import NoodletRuntime
 
 /// Annotating a noodlet open in Noodle Applet, in place. Applet passes on the person's Annotate
 /// Region and Add Annotation shortcuts in a noodlet Noodle opened from a conversation; Noodle marks
@@ -27,7 +28,7 @@ import NoodleRuntime
     let notification: String
     var present: ((Capture) -> Void)?
     /// Asks the person whether to close a bot's test session, given what Applet says about it.
-    private let confirm: (String) -> Bool
+    private let confirm: (String) async -> Bool
     private let applets: AppletController
     /// The conversation each session was last opened from.
     private var conversations: [UUID: UUID] = [:]
@@ -35,20 +36,20 @@ import NoodleRuntime
     private var capturing = false
 
     init(applets: AppletController, notification: String = "\(Bundle.main.bundleIdentifier ?? "Noodle").annotate-noodlet",
-         present: ((Capture) -> Void)? = nil, confirm: @escaping (String) -> Bool = NoodletAnnotations.askToCloseTestSession) {
+         present: ((Capture) -> Void)? = nil, confirm: @escaping (String) async -> Bool = NoodletAnnotations.askToCloseTestSession) {
         self.applets = applets
         self.notification = notification
         self.present = present
         self.confirm = confirm
     }
 
-    static func askToCloseTestSession(_ text: String) -> Bool {
+    static func askToCloseTestSession(_ text: String) async -> Bool {
         let alert = NSAlert()
         alert.messageText = "Open this noodlet?"
         alert.informativeText = text
         alert.addButton(withTitle: "Open")
         alert.addButton(withTitle: "Cancel")
-        return alert.runModal() == .alertFirstButtonReturn
+        return await PlayAlert.ask(alert)
     }
 
     deinit { observers.forEach(DistributedNotificationCenter.default().removeObserver) }
@@ -79,7 +80,7 @@ import NoodleRuntime
         do { response = try await applets.openNoodlet(url, annotation: annotation, play: play) }
         catch let error as AppletError where error.code == "test-session-open" {
             // A bot may still be using its test session, so it is closed only once the person agrees.
-            guard confirm(error.message) else { return nil }
+            guard await confirm(error.message), !Task.isCancelled else { return nil }
             response = try await applets.openNoodlet(url, annotation: annotation, closingTestSession: true, play: play)
         }
         if annotation != nil, let session = response.sessionID { conversations[session] = conversationID }
