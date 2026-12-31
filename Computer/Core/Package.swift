@@ -15,6 +15,7 @@ let package = Package(
                .library(name: "ComputerServiceTesting", targets: ["ComputerServiceTesting"])],
     dependencies: [
         .package(path: "../../Shared/Wallpaper"),
+        .package(path: "../../Shared/ProgressText"),
         .package(path: "../Bridge"),
         // CryptoKit where there is none, as on Linux.
         .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0" ..< "5.0.0"),
@@ -24,6 +25,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "ComputerCore", dependencies: [
+            .product(name: "ProgressText", package: "ProgressText"),
             .product(name: "NoodleWallpaperCore", package: "Wallpaper"),
             .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
         ], resources: [.process("Resources")]),

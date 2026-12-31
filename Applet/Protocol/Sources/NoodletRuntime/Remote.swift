@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
+import ProgressText
 import NoodletFormat
 import SwiftUI
 
@@ -106,19 +107,14 @@ public struct NoodletLoadingView: View {
     private var detail: String {
         switch stage {
         case .preparing, .arriving(.preparing): "Packing files"
-        case .arriving(.downloading(let received, let total)): "\(Self.size(received)) of \(Self.size(total))"
-        case .arriving(.unpacking): size > 0 ? Self.size(size) : "Unpacking its files"
+        case .arriving(.downloading(let received, let total)): ProgressText.transfer(Int64(received), of: Int64(total))
+        case .arriving(.unpacking): size > 0 ? ProgressText.amount(Int64(size)).trimmingCharacters(in: .whitespaces) : "Unpacking its files"
         case .starting: "Almost ready"
         }
     }
 
     private var downloading: (received: Int, total: Int)? {
         if case .arriving(.downloading(let received, let total)) = stage { (received, total) } else { nil }
-    }
-
-    /// Megabytes with one decimal always, so the count keeps its width as it grows.
-    private static func size(_ bytes: Int) -> String {
-        (Double(bytes) / 1_000_000).formatted(.number.precision(.fractionLength(1)).grouping(.never)) + " MB"
     }
 }
 

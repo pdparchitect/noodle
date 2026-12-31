@@ -861,6 +861,7 @@ struct ComputerCreationProgressView: View {
             Spacer()
             if let progress = store.creationProgress {
               Text(progress, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+                .frame(width: 48, alignment: .trailing)
             }
           }.font(.caption).foregroundStyle(.secondary)
         }

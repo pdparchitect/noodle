@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- File transfers and installer downloads keep item counts, sizes and speeds aligned as they change.
+
 ## [0.42.2] - 2026-12-31
 
 ### Added

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import AppKit
+import ProgressText
 import ComputerCore
 import ComputerEngine
 import NoodleSettingsUI
@@ -101,7 +102,7 @@ struct ComputerFilesView: View {
                             .progressViewStyle(.linear)
                             .accessibilityLabel("Transfer progress")
                         if let progress = model.transferProgress {
-                            Text("\(progress.completedItems) of \(progress.totalItems) items · \(ByteCountFormatter.string(fromByteCount: progress.transferredBytes, countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: progress.totalBytes, countStyle: .file))")
+                            Text("\(ProgressText.count(progress.completedItems, of: progress.totalItems)) of \(progress.totalItems) items · \(ProgressText.transfer(progress.transferredBytes, of: progress.totalBytes))")
                                 .font(.caption).monospacedDigit().foregroundStyle(.secondary)
                         }
                     }
