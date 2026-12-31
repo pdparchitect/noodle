@@ -9,6 +9,7 @@ All notable changes to Noodle are documented here, following
 ### Fixed
 
 - On Windows, clicking a pinned conversation opens it again. Dragging a pin still changes its place in the sidebar.
+- On Windows, Ctrl+K shows the full height of both lines in each result when you increase the text size.
 
 ## [0.119.0] - 2026-12-31
 

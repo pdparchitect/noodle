@@ -225,7 +225,7 @@ struct PaletteSelection {
         } ?? ""
         let row = Xaml.load("""
         <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Height="40" ColumnSpacing="10" Background="Transparent"
+              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" MinHeight="40" Padding="0,2" ColumnSpacing="10" Background="Transparent"
               AutomationProperties.Name="\(MessageText.escaped(item.detail.isEmpty ? item.title : item.title + ", " + item.detail))">
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="24"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
