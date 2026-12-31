@@ -95,28 +95,51 @@ enum FocusedContextReader {
             context.windowTitle = string(window, kAXTitleAttribute)
             context.windowFrame = frame(window)
         }
+        guard let field = element(app, kAXFocusedUIElementAttribute) else { return context }
+        readField(field, into: &context)
+        return context
+    }
+
+    /// A drop never borrows the focused field in another part of the window.
+    nonisolated static func read(_ target: ScreenPoint, context: FocusedContext) -> (FocusedContext, ContextFieldCapture?) {
+        var context = context
+        guard let window = target.window, AXIsProcessTrusted(),
+              let hit = hitTest(window.pid, at: target.point) else { return (context, nil) }
+        context.pageURL = page(containing: hit)
+        guard ContextFieldReader.kind(hit) != nil, let rect = frame(hit),
+              rect.intersection(target.source) == target.mark,
+              readField(hit, into: &context) else { return (context, nil) }
+        return (context, ContextFieldReader.capture(hit, context: context, includeForm: false))
+    }
+
+    @discardableResult private nonisolated static func readField(_ field: AXUIElement, into context: inout FocusedContext) -> Bool {
         // Passwords are never read, nor what looks like card details, a code or an identity number.
-        guard let field = element(app, kAXFocusedUIElementAttribute),
-              string(field, kAXSubroleAttribute) != kAXSecureTextFieldSubrole,
-              !ContextFieldReader.isSensitive(field, value: string(field, kAXValueAttribute)) else { return context }
-        context.text = string(field, kAXValueAttribute)
+        guard string(field, kAXSubroleAttribute) != kAXSecureTextFieldSubrole,
+              !ContextFieldReader.isSensitive(field, value: nil) else { return false }
+        let value = string(field, kAXValueAttribute)
+        guard !ContextFieldReader.isSensitive(field, value: value) else { return false }
+        context.text = value
         context.selection = string(field, kAXSelectedTextAttribute)
         // A focused button or list is no field to quote.
-        guard context.text != nil || context.selection != nil else { return context }
+        guard context.text != nil || context.selection != nil else { return false }
         context.fieldRole = string(field, kAXRoleDescriptionAttribute)
         context.fieldFrame = frame(field)
         context.fieldLabel = [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute]
             .lazy.compactMap { string(field, $0) }.first { !$0.isEmpty }
+        if context.pageURL == nil { context.pageURL = page(containing: field) }
+        return true
+    }
+
+    private nonisolated static func page(containing field: AXUIElement) -> String? {
         var current: AXUIElement? = field
         for _ in 0..<60 {
             guard let element = current else { break }
             if string(element, kAXRoleAttribute) == "AXWebArea" {
-                context.pageURL = (attribute(element, "AXURL") as? URL)?.absoluteString
-                break
+                return (attribute(element, "AXURL") as? URL)?.absoluteString
             }
             current = self.element(element, kAXParentAttribute)
         }
-        return context
+        return nil
     }
 
     /// Only geometry and roles while aiming. Resolve against the window's app, so the
@@ -183,8 +206,12 @@ enum ContextFieldReader {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, timeout)
         guard let focused = element(app, kAXFocusedUIElementAttribute), kind(focused) != nil else { return nil }
+        return capture(focused, context: context, includeForm: true)
+    }
+
+    nonisolated static func capture(_ focused: AXUIElement, context: FocusedContext, includeForm: Bool) -> ContextFieldCapture? {
         var scope = focused
-        var current = element(focused, kAXParentAttribute)
+        var current = includeForm ? element(focused, kAXParentAttribute) : nil
         for _ in 0..<40 {
             guard let ancestor = current, string(ancestor, kAXRoleAttribute) != "AXWebArea" else { break }
             if string(ancestor, kAXSubroleAttribute) == "AXLandmarkForm" { scope = ancestor; break }
@@ -221,9 +248,13 @@ enum ContextFieldReader {
 
     /// Passwords are never captured, nor a rich editor's own toolbar buttons.
     static func kind(_ element: AXUIElement) -> ContextFieldKind? {
-        let subrole = string(element, kAXSubroleAttribute)
-        guard subrole != kAXSecureTextFieldSubrole, (attribute(element, kAXEnabledAttribute) as? Bool) != false else { return nil }
-        switch string(element, kAXRoleAttribute) {
+        kind(role: string(element, kAXRoleAttribute), subrole: string(element, kAXSubroleAttribute),
+             enabled: (attribute(element, kAXEnabledAttribute) as? Bool) != false)
+    }
+
+    static func kind(role: String?, subrole: String?, enabled: Bool) -> ContextFieldKind? {
+        guard subrole != kAXSecureTextFieldSubrole, enabled else { return nil }
+        switch role {
         case kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole: return .text
         case kAXCheckBoxRole: return subrole == kAXToggleSubrole || subrole == "AXToggleButton" ? nil : .checkbox
         case kAXRadioButtonRole: return .radio
@@ -400,9 +431,38 @@ enum WindowSnapshot {
               })?[kCGWindowNumber as String] as? CGWindowID,
               let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true),
               let window = content.windows.first(where: { $0.windowID == id }) else { return nil }
-        let filter = SCContentFilter(desktopIndependentWindow: window)
+        return await image(SCContentFilter(desktopIndependentWindow: window))
+    }
+
+    static func capture(_ target: ScreenPoint, displayID: CGDirectDisplayID) async -> (CGImage, FocusedContext)? {
+        guard CGPreflightScreenCaptureAccess(),
+              let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) else { return nil }
+        let filter: SCContentFilter
+        var context: FocusedContext
+        if let selected = target.window {
+            guard let window = content.windows.first(where: { $0.windowID == selected.id }),
+                  let app = window.owningApplication, app.processID == selected.pid, window.frame == selected.frame else { return nil }
+            filter = SCContentFilter(desktopIndependentWindow: window)
+            context = FocusedContext(appName: app.applicationName, bundleIdentifier: app.bundleIdentifier)
+            context.windowTitle = window.title
+        } else {
+            guard let display = content.displays.first(where: { $0.displayID == displayID }) else { return nil }
+            let ownWindows = content.windows.filter { $0.owningApplication?.processID == getpid() }
+            filter = SCContentFilter(display: display, excludingWindows: ownWindows)
+            context = FocusedContext(appName: "Desktop", bundleIdentifier: nil)
+        }
+        let crop = target.crop(scale: CGFloat(filter.pointPixelScale))
+        let local = crop.offsetBy(dx: -target.source.minX, dy: -target.source.minY)
+        guard let screenshot = await image(filter, crop: local) else { return nil }
+        context.windowFrame = crop
+        context.fieldFrame = target.mark
+        return (screenshot, context)
+    }
+
+    private static func image(_ filter: SCContentFilter, crop: CGRect? = nil) async -> CGImage? {
         let configuration = SCStreamConfiguration()
-        let size = filter.contentRect.size
+        if let crop { configuration.sourceRect = crop }
+        let size = crop?.size ?? filter.contentRect.size
         let scale = min(CGFloat(filter.pointPixelScale), longestEdge / max(1, size.width, size.height))
         configuration.width = max(1, Int((size.width * scale).rounded()))
         configuration.height = max(1, Int((size.height * scale).rounded()))

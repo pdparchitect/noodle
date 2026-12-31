@@ -3,6 +3,7 @@
 
 import AppKit
 import XCTest
+import NoodleCore
 @testable import Noodle
 
 final class ScreenPointTests: XCTestCase {
@@ -54,5 +55,97 @@ final class ScreenPointTests: XCTestCase {
         XCTAssertEqual(ScreenPoint.commentEdge(at: .init(x: -5990, y: 10), size: size, visible: display), .maxX)
         let narrow = CGRect(x: 0, y: 0, width: 600, height: 1050)
         XCTAssertEqual(ScreenPoint.commentEdge(at: .init(x: 300, y: 100), size: size, visible: narrow), .maxY)
+    }
+}
+
+@MainActor final class ScreenPointInteractionTests: XCTestCase {
+    func testOnlyMissingPermissionsAreRequested() {
+        let recording = PointToolbarControl.permissionMessage(accessibility: true, recording: false)
+        XCTAssertEqual(recording, "To point at the screen, allow Noodle in System Settings → Privacy & Security → Screen Recording.")
+        XCTAssertTrue(PointToolbarControl.permissionMessage(accessibility: false, recording: true)?.hasSuffix("Accessibility.") == true)
+        XCTAssertNil(PointToolbarControl.permissionMessage(accessibility: true, recording: true))
+    }
+
+    func testCancellingWhileAimingNeverStartsACapture() async {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let button = PointButton(frame: NSRect(x: 0, y: 0, width: 30, height: 30))
+        window.contentView?.addSubview(button)
+        let pointer = ScreenPointer()
+        var captures = 0
+        pointer.begin(from: button, mouseDown: true) { _, _ in captures += 1 }
+        await Task.yield()
+        pointer.cancel()
+        XCTAssertEqual(captures, 0)
+    }
+
+    func testPasswordAndButtonNeverQualifyForFieldReadingOrPermission() {
+        XCTAssertNil(ContextFieldReader.kind(role: kAXTextFieldRole, subrole: kAXSecureTextFieldSubrole, enabled: true))
+        XCTAssertNil(ContextFieldReader.kind(role: kAXButtonRole, subrole: nil, enabled: true))
+        XCTAssertNotNil(ContextFieldReader.kind(role: kAXTextFieldRole, subrole: nil, enabled: true))
+    }
+
+    func testDesktopHasNoFieldAndNeedsNoComment() throws {
+        let fixture = try StoreFixture()
+        let editor = AttachmentPreviewController()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { editor.close(); window.close(); fixture.cleanUp() }
+        let desktop = ScreenPoint(point: CGPoint(x: 10, y: 50), display: window.frame, window: nil, element: nil)
+        var source = FocusedContext(appName: "Desktop", bundleIdentifier: nil)
+        source.fieldFrame = desktop.mark; source.windowFrame = desktop.source
+        let (context, fields) = FocusedContextReader.read(desktop, context: source)
+        XCTAssertNil(fields)
+        XCTAssertNil(context.quote)
+        let image = try XCTUnwrap(CGContext(data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 1600,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage())
+        try fixture.store.editPoint(context, image: image, fields: fields, at: .init(x: 150, y: 100), in: window,
+                                    editor: editor, into: fixture.directA.id)
+        XCTAssertNil(editor.pointPreview?.detail)
+        editor.saveComment()
+        let note = try XCTUnwrap(fixture.store.pendingAttachments(for: fixture.directA.id).first?.annotation)
+        XCTAssertEqual(note.comment, "Desktop")
+        XCTAssertEqual(note.forDelivery.comment, "Desktop\n\nContext from Desktop")
+        XCTAssertTrue(fixture.store.contextFields.grants(for: fixture.a.id).isEmpty)
+    }
+
+    func testPreviewMatchesSavedAttachmentAndCancelLeavesDraftAlone() throws {
+        let fixture = try StoreFixture()
+        let id = fixture.directA.id
+        let editor = AttachmentPreviewController()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 400),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { editor.close(); window.close(); fixture.cleanUp() }
+        let image = try XCTUnwrap(CGContext(data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 1600,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage())
+        var context = FocusedContext(appName: "Preview", bundleIdentifier: nil)
+        context.windowTitle = "Test image"
+        context.windowFrame = CGRect(x: 0, y: 0, width: 400, height: 200)
+        context.fieldFrame = CGRect(x: 30, y: 10, width: 80, height: 80)
+        try fixture.store.editPoint(context, image: image, fields: nil, at: .init(x: 100, y: 100), in: window, editor: editor, into: id)
+        editor.cancelAnnotation()
+        XCTAssertTrue(fixture.store.pendingAttachments(for: id).isEmpty)
+        try fixture.store.editPoint(context, image: image, fields: nil, at: .init(x: 100, y: 100), in: window, editor: editor, into: id)
+        let png = try XCTUnwrap(editor.pointPreview?.png)
+        editor.commentInput?.string = "Here!"
+        editor.saveComment()
+        let staged = try XCTUnwrap(fixture.store.pendingAttachments(for: id).first)
+        XCTAssertEqual(staged.annotation?.comment, "Here!")
+        XCTAssertEqual(MessengerAttachment(attachment: staged, absolutePath: "").annotation?.comment,
+                       "Here!\n\nContext from Preview: Test image")
+        XCTAssertEqual(staged.annotation?.region, context.region)
+        XCTAssertEqual(try Data(contentsOf: fixture.store.attachmentFileURL(staged)), png)
+        let edited = try fixture.store.reviseAnnotationComment(staged, comment: "Over there")
+        XCTAssertEqual(edited.annotation?.comment, "Over there")
+        XCTAssertEqual(edited.annotation?.forDelivery.comment, "Over there\n\nContext from Preview: Test image")
+        XCTAssertEqual(try Data(contentsOf: fixture.store.attachmentFileURL(edited)), png)
+        fixture.store.removePendingAttachment(edited)
+        XCTAssertTrue(fixture.store.pendingAttachments(for: id).isEmpty)
+        XCTAssertTrue(try fixture.repository.loadMessages(conversationID: id).isEmpty)
     }
 }

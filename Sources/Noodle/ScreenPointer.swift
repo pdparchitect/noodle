@@ -8,6 +8,15 @@ struct PointToolbarControl: NSViewRepresentable {
     let store: NoodleStore
     let conversationID: UUID
 
+    static func permissionMessage(accessibility: Bool, recording: Bool) -> String? {
+        guard !accessibility || !recording else { return nil }
+        var missing = [String]()
+        if !accessibility { missing.append("Accessibility") }
+        if !recording { missing.append("Screen Recording") }
+        return "To point at the screen, allow Noodle in System Settings → Privacy & Security → " +
+            missing.joined(separator: " and ") + "."
+    }
+
     func makeNSView(context: Context) -> PointButton {
         let button = PointButton(image: NSImage(systemSymbolName: "scope", accessibilityDescription: "Point at the screen")!,
                                  target: nil, action: #selector(PointButton.beginPointing))
@@ -21,18 +30,18 @@ struct PointToolbarControl: NSViewRepresentable {
     func updateNSView(_ button: PointButton, context: Context) {
         button.start = { [weak store, weak button] mouseDown in
             guard let button, let store else { return }
-            if AccessibilityAccess.status != .allowed || ScreenRecordingAccess.status != .allowed {
-                var missing = [String]()
-                if AccessibilityAccess.status != .allowed { missing.append("Accessibility") }
-                if ScreenRecordingAccess.status != .allowed { missing.append("Screen Recording") }
-                store.errorMessage = "To point at the screen, allow Noodle in System Settings → Privacy & Security → " +
-                    missing.joined(separator: " and ") + "."
+            if let message = Self.permissionMessage(accessibility: AccessibilityAccess.status == .allowed,
+                                                    recording: ScreenRecordingAccess.status == .allowed) {
+                store.errorMessage = message
                 if AccessibilityAccess.status == .notRequested { AccessibilityAccess.request() }
                 else if ScreenRecordingAccess.status == .notRequested { ScreenRecordingAccess.request() }
                 return
             }
-            ScreenPointer.shared.begin(from: button, mouseDown: mouseDown) { target, screen in
-                // The drop is the first time a capture may start.
+            let pointer = ScreenPointer.shared
+            guard let host = button.window else { return }
+            pointer.begin(from: button, mouseDown: mouseDown) { [weak host] target, screen in
+                guard let host, host.isVisible else { return }
+                await pointer.comment(on: target, screen: screen, in: host, store: store, conversationID: conversationID)
             }
         }
     }
@@ -55,9 +64,11 @@ struct PointToolbarControl: NSViewRepresentable {
     private var pressedAt: CGPoint?
     private var previous: CGPoint?
     private var hover: Task<Void, Never>?
-    private var drop: ((ScreenPoint, NSScreen) -> Void)?
+    private var drop: ((ScreenPoint, NSScreen) async -> Void)?
+    private var capture: Task<Void, Never>?
+    private let editor = AttachmentPreviewController()
 
-    func begin(from button: NSButton, mouseDown: Bool, drop: @escaping (ScreenPoint, NSScreen) -> Void) {
+    func begin(from button: NSButton, mouseDown: Bool, drop: @escaping (ScreenPoint, NSScreen) async -> Void) {
         cancel()
         guard let window = button.window else { return }
         self.button = button
@@ -110,6 +121,8 @@ struct PointToolbarControl: NSViewRepresentable {
     }
 
     func cancel() {
+        capture?.cancel(); capture = nil
+        editor.close()
         timer?.invalidate(); timer = nil
         monitors.forEach(NSEvent.removeMonitor); monitors.removeAll()
         panels.forEach { $0.orderOut(nil) }; panels.removeAll()
@@ -162,12 +175,38 @@ struct PointToolbarControl: NSViewRepresentable {
         let location = NSEvent.mouseLocation, action = drop
         cancel()
         guard let (screen, _, point, display) = destination(location) else { return }
-        Task {
+        if let key = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
+            guard event.keyCode == 53 else { return event }
+            self?.cancel()
+            return nil
+        }) { monitors.append(key) }
+        capture = Task {
             let target = await Task.detached(priority: .userInitiated) {
                 FocusedContextReader.target(at: point, display: display, excluding: [])
             }.value
-            action?(target, screen)
+            guard !Task.isCancelled else { return }
+            await action?(target, screen)
+            guard !Task.isCancelled else { return }
+            monitors.forEach(NSEvent.removeMonitor); monitors.removeAll()
+            capture = nil
         }
+    }
+
+    fileprivate func comment(on target: ScreenPoint, screen: NSScreen, in host: NSWindow, store: NoodleStore, conversationID: UUID) async {
+        guard let display = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+              let (image, source) = await WindowSnapshot.capture(target, displayID: display.uint32Value) else {
+            if !Task.isCancelled { store.errorMessage = "Couldn’t capture this place. Check Screen Recording access and try again." }
+            return
+        }
+        guard !Task.isCancelled else { return }
+        let (context, fields) = await Task.detached(priority: .userInitiated) {
+            FocusedContextReader.read(target, context: source)
+        }.value
+        guard !Task.isCancelled, host.isVisible, let height = NSScreen.screens.first?.frame.maxY else { return }
+        let point = CGPoint(x: target.point.x, y: height - target.point.y)
+        do {
+            try store.editPoint(context, image: image, fields: fields, at: point, in: host, editor: editor, into: conversationID)
+        } catch { store.errorMessage = error.localizedDescription }
     }
 }
 

@@ -488,7 +488,7 @@ public struct MessengerAttachment: Codable, Hashable, Sendable {
         url = attachment.url
         voice = attachment.voice
         card = attachment.card
-        annotation = attachment.annotation
+        annotation = attachment.annotation?.forDelivery
     }
 }
 

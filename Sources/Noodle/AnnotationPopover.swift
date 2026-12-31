@@ -59,7 +59,7 @@ extension AttachmentPreviewController {
         editor.isOpaque = false; editor.backgroundColor = .clear; editor.hasShadow = false
         editor.ignoresMouseEvents = true
         editor.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
-        let content = NSView(frame: NSRect(x: 0, y: 0, width: 346, height: 278))
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: pointPreview == nil ? 346 : 400, height: pointPreview == nil ? 278 : 474))
         let contentController = AnnotationCommentController()
         contentController.owner = self; contentController.view = content
         contentController.nextResponder = self
@@ -90,18 +90,32 @@ extension AttachmentPreviewController {
         header.addArrangedSubview(close); stack.addArrangedSubview(header)
         header.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
+        if let pointPreview, let image = NSImage(data: pointPreview.png) {
+            // NSPopover uses its content's fitting size. Keep Retina pixels from widening it.
+            let scale = min(364 / image.size.width, 183 / image.size.height)
+            image.size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
+            let preview = NSImageView(image: image)
+            preview.imageScaling = .scaleProportionallyUpOrDown
+            preview.setAccessibilityLabel("Picture to attach with the place outlined")
+            stack.addArrangedSubview(preview)
+            preview.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            preview.heightAnchor.constraint(equalToConstant: 183).isActive = true
+        }
         let reference = NSView(); reference.wantsLayer = true
         reference.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.045).cgColor
         reference.layer?.cornerRadius = 10
-        let quote = annotationLabel(message ?? pending.quote?.replacingOccurrences(of: "\n", with: " ") ??
+        let quote = annotationLabel(pointPreview?.title ?? message ?? pending.quote?.replacingOccurrences(of: "\n", with: " ") ??
             (pendingImage == nil ? "Whole attachment · no selected text" : "Selected image region"), size: 12, weight: .medium)
         quote.maximumNumberOfLines = 2; quote.lineBreakMode = .byTruncatingTail
-        let source = annotationLabel(pending.file, size: 11); source.textColor = .secondaryLabelColor
+        let source = annotationLabel(pointPreview == nil ? pending.file : pointPreview?.detail ?? "", size: 11)
+        source.isHidden = source.stringValue.isEmpty; source.textColor = .secondaryLabelColor
+        source.maximumNumberOfLines = 1; source.lineBreakMode = .byTruncatingTail
         let refStack = NSStackView(views: [quote, source]); refStack.orientation = .vertical; refStack.alignment = .leading; refStack.spacing = 4
         refStack.translatesAutoresizingMaskIntoConstraints = false; reference.addSubview(refStack)
         NSLayoutConstraint.activate([refStack.leadingAnchor.constraint(equalTo: reference.leadingAnchor, constant: 11),
             refStack.trailingAnchor.constraint(equalTo: reference.trailingAnchor, constant: -11),
             refStack.centerYAnchor.constraint(equalTo: reference.centerYAnchor),
+            source.widthAnchor.constraint(lessThanOrEqualTo: refStack.widthAnchor),
             quote.widthAnchor.constraint(equalTo: refStack.widthAnchor)])
         stack.addArrangedSubview(reference)
         reference.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
@@ -121,7 +135,7 @@ extension AttachmentPreviewController {
         scroll.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         scroll.heightAnchor.constraint(equalToConstant: 88).isActive = true
         let footer = NSStackView(); footer.orientation = .horizontal
-        let hint = NSHostingView(rootView: AnnotationShortcutHint())
+        let hint = NSHostingView(rootView: AnnotationShortcutHint(pointing: pointPreview != nil))
         footer.addArrangedSubview(hint)
         let footerSpace = NSView(); footerSpace.setContentHuggingPriority(.init(1), for: .horizontal); footer.addArrangedSubview(footerSpace)
         let save = NSButton(title: "Save", target: self, action: #selector(saveComment)); save.bezelStyle = .rounded
@@ -131,7 +145,12 @@ extension AttachmentPreviewController {
         footer.addArrangedSubview(save); stack.addArrangedSubview(footer)
         footer.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         commentPanel = editor; commentPopover = popover; commentInput = input
-        panel.addChildWindow(editor, ordered: .above)
+        if pointPreview != nil {
+            editor.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications]
+            editor.level = .floating
+        } else {
+            panel.addChildWindow(editor, ordered: .above)
+        }
         editor.orderFront(nil)
         positionComment()
         content.window?.title = "Add annotation"
@@ -141,6 +160,12 @@ extension AttachmentPreviewController {
 
     func positionComment() {
         guard let editor = commentPanel, let panel = annotationWindow, let popover = commentPopover else { return }
+        if let point = pointPreview?.anchor, let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) {
+            let edge = ScreenPoint.commentEdge(at: point, size: popover.contentSize, visible: screen.visibleFrame)
+            editor.setFrame(NSRect(origin: point, size: .init(width: 1, height: 1)), display: true)
+            popover.show(relativeTo: editor.contentView!.bounds, of: editor.contentView!, preferredEdge: edge)
+            return
+        }
         let visible = panel.screen?.visibleFrame ?? panel.frame
         let anchor: NSRect
         if let point = textAnchorInPreview {
@@ -166,8 +191,9 @@ extension AttachmentPreviewController {
 }
 
 private struct AnnotationShortcutHint: View {
+    let pointing: Bool
     var body: some View {
-        Text(KeyboardBindings.shared.binding(for: .saveAnnotation)
+        Text(pointing ? "Return to save  ·  Esc to cancel" : KeyboardBindings.shared.binding(for: .saveAnnotation)
             .map { "\($0.displayName) to save  ·  Esc to cancel" } ?? "Esc to cancel")
             .font(.system(size: 10)).foregroundStyle(.secondary).fixedSize()
     }
