@@ -6,6 +6,16 @@ import XCTest
 @testable import ComputerCore
 
 final class RestoreImageCacheTests: XCTestCase {
+    func testTransferDetailKeepsRateAligned() {
+        for expected: Int64 in [-1, 2_100_000_000] {
+            let labels = [1, 9_900_000, 10_000_000, 540_400_000, 541_000_000, 1_000_000_000, 2_100_000_000].map {
+                TransferProgress(received: Int64($0), expected: expected, elapsed: 2).detail
+            }
+            XCTAssertEqual(Set(labels.map(\.count)).count, 1)
+            XCTAssertTrue(labels.allSatisfy { $0.hasSuffix("/s") })
+        }
+    }
+
     func testPinnedISOChecksumAndReuse() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

@@ -25,7 +25,7 @@ let package = Package(
         .library(name: "AppletService", targets: ["AppletService"]),
         .library(name: "NoodletWeb", targets: ["NoodletWeb"]),
     ],
-    dependencies: [.package(path: "../../Shared/Surface")] + cryptoPackage,
+    dependencies: [.package(path: "../../Shared/Surface"), .package(path: "../../Shared/ProgressText")] + cryptoPackage,
     targets: [
         /// The system's zlib, for the archive a noodlet travels in. Windows has none and runs no noodlets yet.
         .systemLibrary(name: "CZlib", pkgConfig: "zlib"),
@@ -53,7 +53,7 @@ let package = Package(
 // only Apple platforms build it.
 package.products.append(.library(name: "NoodletRuntime", targets: ["NoodletRuntime"]))
 package.targets += [
-    .target(name: "NoodletRuntime", dependencies: ["NoodletFormat", "NoodletWeb", surface]),
+    .target(name: "NoodletRuntime", dependencies: [.product(name: "ProgressText", package: "ProgressText"), "NoodletFormat", "NoodletWeb", surface]),
     .testTarget(name: "NoodletRuntimeTests", dependencies: ["NoodletRuntime"]),
 ]
 #endif

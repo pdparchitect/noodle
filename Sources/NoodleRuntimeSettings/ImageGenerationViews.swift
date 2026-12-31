@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import NoodleCore
+import ProgressText
 import NoodleRuntime
 import NoodleSettingsUI
 import SwiftUI
@@ -79,14 +80,6 @@ public struct ImageModelsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var removing: ImageModel?
     @State private var listHeight: CGFloat = 0
-    private static let byteFormatter: ByteCountFormatter = {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        formatter.isAdaptive = false
-        formatter.zeroPadsFractionDigits = true
-        formatter.allowsNonnumericFormatting = false
-        return formatter
-    }()
 
     public var body: some View {
         VStack(spacing: 0) {
@@ -165,7 +158,7 @@ public struct ImageModelsSheet: View {
                     if controller.downloadingID == model.id {
                         VStack(alignment: .leading, spacing: 5) {
                             ProgressView(value: controller.downloadProgress?.fraction ?? 0)
-                            Text(downloadStatus).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            Text(downloadStatus).font(.caption.monospaced()).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -207,7 +200,7 @@ public struct ImageModelsSheet: View {
         guard let progress = controller.downloadProgress else { return "Preparing download…" }
         switch progress.phase {
         case .downloading:
-            return "Downloading \(Self.byteFormatter.string(fromByteCount: progress.completedBytes)) of \(Self.byteFormatter.string(fromByteCount: progress.totalBytes))…"
+            return "Downloading \(ProgressText.transfer(progress.completedBytes, of: progress.totalBytes))…"
         case .verifying: return "Verifying model files…"
         case .importing: return "Importing model files…"
         }

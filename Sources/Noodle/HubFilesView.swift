@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import AppKit
+import ProgressText
 import HubLink
 import Observation
 import SwiftUI
@@ -115,8 +116,8 @@ struct HubFilesView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("\(transfer.isUpload ? "Uploading" : "Downloading") \(transfer.name)").font(.callout).lineLimit(1).truncationMode(.middle)
                     ProgressView(value: transfer.fraction).progressViewStyle(.linear).accessibilityLabel("Transfer progress")
-                    Text("\(ByteCountFormatter.string(fromByteCount: transfer.done, countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: transfer.total, countStyle: .file))")
-                        .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                    Text(ProgressText.transfer(transfer.done, of: transfer.total))
+                        .font(.caption.monospaced()).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Button("Cancel") { files.cancelTransfer() }

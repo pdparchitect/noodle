@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
+import ProgressText
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -22,16 +23,12 @@ public struct TransferProgress: Sendable {
     }
 
     public var detail: String {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        formatter.zeroPadsFractionDigits = true
-        let bytes = formatter.string(fromByteCount: received)
-        let total =
-            expected > 0
-            ? " of " + formatter.string(fromByteCount: expected) : " downloaded"
-        guard elapsed >= 1, received > 0 else { return bytes + total }
-        let rate = formatter.string(fromByteCount: Int64(Double(received) / elapsed))
-        return bytes + total + " · " + rate + "/s"
+        let amount = expected > 0
+            ? ProgressText.transfer(received, of: expected)
+            : ProgressText.amount(received) + " downloaded"
+        guard elapsed >= 1, received > 0 else { return amount }
+        let rate = Int64(exactly: (Double(received) / elapsed).rounded(.down)) ?? Int64.max
+        return amount + " · " + ProgressText.amount(rate) + "/s"
     }
 }
 

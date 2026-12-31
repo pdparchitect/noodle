@@ -857,10 +857,11 @@ struct ComputerCreationProgressView: View {
           .accessibilityLabel(store.creationStatus ?? "Creation progress")
         if store.creationDetail != nil || store.creationProgress != nil {
           HStack {
-            if let detail = store.creationDetail { Text(ComputerNotice.linked(detail)).monospacedDigit() }
+            if let detail = store.creationDetail { Text(ComputerNotice.linked(detail)).monospaced() }
             Spacer()
             if let progress = store.creationProgress {
               Text(progress, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+                .frame(width: 48, alignment: .trailing)
             }
           }.font(.caption).foregroundStyle(.secondary)
         }

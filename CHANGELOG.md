@@ -18,6 +18,8 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Transfer and model download amounts keep their decimal places and stay aligned as they grow, including when switching from MB to GB.
+
 - If Spotlight can’t update the bots and groups it finds, Noodle tries again after 30 seconds.
 - Your own keyboard shortcuts all stay when a new version adds a shortcut whose key you already use. The new one starts without a key.
 - On Windows, opening a chat from the command palette no longer briefly replaces sidebar pictures with initials.

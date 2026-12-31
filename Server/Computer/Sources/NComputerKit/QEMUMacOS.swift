@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import ComputerBridge
+import ProgressText
 import ComputerCore
 import ComputerService
 import Foundation
@@ -405,7 +406,7 @@ import Glibc
         let installer = downloads.appendingPathComponent(MacOSRelease.installer.lastPathComponent)
         if QEMUWindows.usable(installer) { return installer }
         let partial = installer.appendingPathExtension("part")
-        try await QEMUWindows.download(MacOSRelease.installer, to: partial, size: MacOSRelease.size) { percent in progress("Downloading macOS \(percent)%") }
+        try await QEMUWindows.download(MacOSRelease.installer, to: partial, size: MacOSRelease.size) { percent in progress("Downloading macOS \(ProgressText.count(percent, of: 100))%") }
         progress("Checking the macOS download")
         let sum = String(decoding: try await QEMUWindows.output("sha1sum", [partial.path]), as: UTF8.self).prefix(40)
         guard sum == MacOSRelease.sha1 else {
