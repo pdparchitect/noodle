@@ -297,6 +297,8 @@ public final class ACPAgentProcess: AgentRuntimeProcess {
     }
     private func request(_ purpose: Purpose, method: String, params: [String: Any]) {
         sequence += 1
+        // A selection supersedes the opening default. An update may beat the reply.
+        if case .model = purpose { sessionModel = nil }
         requests[sequence] = purpose
         send(["jsonrpc": "2.0", "id": sequence, "method": method, "params": params])
     }

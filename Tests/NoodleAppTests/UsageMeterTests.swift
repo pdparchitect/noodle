@@ -168,7 +168,8 @@ import XCTest
     }
 
     func testACPUsesPostSelectionReportAndLaterChangesBeforeFallingBackToChoice() async throws {
-        for reports in [false, true] {
+        for scenario in ["silent", "empty", "reply", "early"] {
+            let reports = scenario == "reply" || scenario == "early"
             let f = try HarnessRuntimeFixture(), wire = HarnessWire()
             defer { f.cleanUp() }
             var models: [String] = []
@@ -183,10 +184,15 @@ import XCTest
             try wire.reply("initialize", result: ["protocolVersion": 1])
             try await f.wait { wire.count("session/new") > 0 }
             var session: [String: Any] = ["sessionId": "s"]
-            if reports { session["models"] = ["currentModelId": "before"] }
+            if scenario != "silent" { session["models"] = ["currentModelId": "before"] }
             try wire.reply("session/new", result: session)
             try await f.wait { wire.count("session/set_config_option") == 1 }
-            try wire.reply("session/set_config_option", result: reports ? ["configOptions": [["id": "model", "currentValue": "actual"]]] : [:])
+            let options = [["id": "model", "currentValue": "actual"]]
+            if scenario == "early" {
+                wire.emit(["method": "session/update", "params": ["sessionId": "s", "update": [
+                    "sessionUpdate": "config_option_update", "configOptions": options]]])
+            }
+            try wire.reply("session/set_config_option", result: scenario == "reply" ? ["configOptions": options] : [:])
             for turn in 1...2 {
                 try await f.wait { process.snapshot.phase == .ready }
                 process.notify()

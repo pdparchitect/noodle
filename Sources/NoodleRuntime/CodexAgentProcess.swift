@@ -447,7 +447,6 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
                 turnModel = nil
                 finishedTurnID = nil
                 finishedTurnModel = nil
-                subagentModels.removeAll()
                 subagentRoutes.removeAll()
                 guard saveState(threadID: id) else { startupTimeout?.cancel(); return }
                 setThreadName(id)
@@ -815,6 +814,7 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
         interruptingTurnID = nil
         spokenTurnID = nil
         lastAgentMessage = nil
+        turnModel = nil
         earlyReroute = nil
         earlyTurnCompletion = nil
         earlyTurnError = nil
