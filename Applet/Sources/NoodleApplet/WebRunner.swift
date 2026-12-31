@@ -54,6 +54,7 @@ final class WebRunner: NSObject, NoodletEnginePage, NoodletPageHost, NSWindowDel
   }
   var closed: (() -> Void)?
   private var stopped = false
+  private var returnToPlay: (() -> Void)?
   private let actions: NoodletWindowActions
   private var keyMonitor: Any?
   /// Takes a key press in the window that asks Noodle to annotate it, if it is one.
@@ -125,8 +126,13 @@ final class WebRunner: NSObject, NoodletEnginePage, NoodletPageHost, NSWindowDel
     NSLayoutConstraint.activate([
       notice.topAnchor.constraint(equalTo: web.topAnchor), notice.trailingAnchor.constraint(equalTo: web.trailingAnchor),
     ])
-    keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-      guard let self, event.window === self.window, !event.isARepeat, self.annotate?(event) == true else { return event }
+    keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
+      guard let self, event.window === self.window else { return event }
+      if self.returnToPlay != nil, event.keyCode == 53 {
+        if !event.isARepeat { self.gamepad.playEscape(event.type == .keyDown) }
+        return nil
+      }
+      guard event.type == .keyDown, !event.isARepeat, self.annotate?(event) == true else { return event }
       return nil
     }
     if package.manifest.permissions?.contains("screen-capture") == true, !NoodletPage.supportsDisplayCapture {
@@ -285,6 +291,33 @@ final class WebRunner: NSObject, NoodletEnginePage, NoodletPageHost, NSWindowDel
       log.append("audio", "This WebKit build cannot mute a page, so media playback is suspended instead.")
     }
   }
+  func leavePlay() {
+    guard returnToPlay != nil else { return }
+    window.performClose(nil)
+  }
+
+  /// Even a game that reads its controller directly needs the way back to Play.
+  func startPlay(on screen: NSScreen, ended: @escaping () -> Void) throws {
+    guard !stopped, returnToPlay == nil else { throw AppletError("This game is already in Play.") }
+    returnToPlay = ended
+    gamepad.onView = { [weak self] in self?.leavePlay() }
+    if package.manifest.controls == nil { gamepad.attach(Gamepad(), in: window) { _ in } }
+    let hint = NoticeHost(rootView: PlayReturnHint(gamepad))
+    hint.translatesAutoresizingMaskIntoConstraints = false
+    web.addSubview(hint)
+    NSLayoutConstraint.activate([
+      hint.centerXAnchor.constraint(equalTo: web.centerXAnchor),
+      hint.topAnchor.constraint(equalTo: web.topAnchor, constant: 24),
+    ])
+    setMuted(false)
+    // WebKit is transparent until the first draw. Match the loading screen to the game.
+    if window.isOpaque {
+      window.backgroundColor = package.manifest.backgroundColor.flatMap(NoodletPage.colour) ?? .black
+    }
+    cast.presentOverPlay(on: screen)
+    window.makeFirstResponder(web)
+  }
+
   func stop() {
     guard !stopped else { return }
     stopped = true
@@ -301,6 +334,10 @@ final class WebRunner: NSObject, NoodletEnginePage, NoodletPageHost, NSWindowDel
     session.stop()
     window.close()
     window.contentView = nil
+    if let ended = returnToPlay {
+      returnToPlay = nil
+      DispatchQueue.main.async { ended() }
+    }
   }
   /// Closed, a noodlet ends, whatever its manifest says: only an app of its own shows in the Dock that it runs on.
   func windowWillClose(_ notification: Notification) { if !stopped { closed?() } }
@@ -314,7 +351,9 @@ final class WebRunner: NSObject, NoodletEnginePage, NoodletPageHost, NSWindowDel
     setMuted(false)
     cast.play(on: screen)
   }
-  func bringBack() { cast.bringBack() }
+  func bringBack() {
+    if returnToPlay != nil { leavePlay() } else { cast.bringBack() }
+  }
   func windowDidFailToEnterFullScreen(_ window: NSWindow) { cast.bringBack() }
   func handleBridge(operation: String, body: [String: Any]) async -> (Any?, String?) {
     await page.handleBridge(operation: operation, body: body)
@@ -408,6 +447,6 @@ private struct PageNotice: View {
 }
 
 /// Shows the notice without taking the clicks meant for the page under it.
-private final class NoticeHost: NSHostingView<PageNotice> {
+private final class NoticeHost<Content: View>: NSHostingView<Content> {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

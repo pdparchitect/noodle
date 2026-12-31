@@ -231,7 +231,22 @@ extension SurfaceStreamer: @retroactive NoodletLiveView {}
       response.errorCode = "environment-mismatch"
       return response
     }
-    return await perform(input, caller: identity, surface: socket)
+    guard let display = input.playDisplay else { return await perform(input, caller: identity, surface: socket) }
+    guard identity == AppletBuildIdentity.current.noodleID, input.operation == .open, input.mode == "foreground", input.owner == nil else {
+      return AppletResponse(error: "Only Noodle can open Play on this display.")
+    }
+    var response = await perform(input, caller: identity, surface: socket)
+    guard response.error == nil else { return response }
+    let launch = input.id
+    do {
+      try beginPlay(response, display: display) {
+        NSApp.yieldActivation(toApplicationWithBundleIdentifier: identity)
+        DistributedNotificationCenter.default().postNotificationName(
+          PlayWindow.gameEnded, object: launch.uuidString, userInfo: nil, deliverImmediately: true)
+      }
+      response.playProcessID = ProcessInfo.processInfo.processIdentifier
+      return response
+    } catch { return AppletResponse(error: error.localizedDescription) }
   }
 
   /// Shows what a noodlet's own app asks for in Finder. No other caller reaches this, so nobody opens Finder from another device.
