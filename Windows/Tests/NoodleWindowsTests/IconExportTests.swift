@@ -24,9 +24,23 @@ struct IconExportTests {
         let again = try await IconExport.make(LinkBotDraft(name: "B", provider: "", avatarImageData: png))
         let dib = again.dib
         #expect(dib.count == 40 + 40 * 30 * 4)
-        #expect(Array(dib[4..<12]) == [40, 0, 0, 0, 226, 255, 255, 255])
+        #expect(Array(dib[4..<12]) == [40, 0, 0, 0, 30, 0, 0, 0])
         #expect(Array(dib[40..<44]) == [0, 255, 0, 255])
-        #expect(dib.last == 0)
+        #expect(again.pixels.last == 0)
+        #expect(Array(dib.suffix(4)) == [255, 255, 255, 255])
+    }
+
+    @Test func pastingTransparentPNGPreservesAlphaAndOnlyTheLegacyBitmapFlattensIt() async throws {
+        // Half-transparent red at top left, opaque green at bottom right.
+        let image = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAE0lEQVQI12P4z8DQwAAH/xn+AwAb/QN+v8axtwAAAABJRU5ErkJggg=="))
+        let pasted = try await IconExport.pasted(image)
+        #expect(pasted.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]))
+        let icon = try await IconExport.make(LinkBotDraft(name: "A", provider: "", avatarImageData: pasted))
+        #expect(Array(icon.pixels.prefix(8)) == [0, 0, 255, 128, 0, 0, 0, 0])
+        #expect(Array(icon.dib.suffix(16)) == [
+            255, 255, 255, 255, 0, 255, 0, 255,
+            127, 127, 255, 255, 255, 255, 255, 255
+        ])
     }
 
     @Test func symbolIsSquareAndPastesAsASmallerJPEG() async throws {
@@ -34,8 +48,8 @@ struct IconExportTests {
         let icon = try await IconExport.make(draft)
         let dib = icon.dib
         #expect(dib.count == 40 + 1024 * 1024 * 4)
-        #expect(Array(dib[40..<44]) == [255, 122, 0, 255])
-        #expect(Array(dib.suffix(4)) == [230, 173, 50, 255])
+        #expect(Array(icon.pixels.prefix(4)) == [255, 122, 0, 255])
+        #expect(Array(icon.pixels.suffix(4)) == [230, 173, 50, 255])
         #expect(dib.range(of: Data(repeating: 255, count: 12)) != nil)
         let png = try await icon.png()
         let jpeg = try await IconExport.pasted(png)

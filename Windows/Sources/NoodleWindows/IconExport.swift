@@ -13,7 +13,7 @@ struct IconExport {
     static let side = 1024
     private let width: UInt32
     private let height: UInt32
-    private let pixels: [UInt8] // top-down straight BGRA
+    let pixels: [UInt8] // top-down straight BGRA
 
     static func filename(_ name: String) -> String {
         let clean = name.components(separatedBy: CharacterSet(charactersIn: "/:").union(.newlines))
@@ -87,8 +87,25 @@ struct IconExport {
     /// Windows synthesizes CF_BITMAP from this for programs that do not accept PNG.
     var dib: Data {
         var info = Self.header(width, height)
+        // Legacy readers expect bottom-up BI_RGB. Flatten only this fallback, leaving the PNG intact.
+        info.biHeight = Int32(height)
         var result = withUnsafeBytes(of: &info) { Data($0) }
-        result.append(contentsOf: pixels)
+        let pitch = Int(width) * 4
+        result.reserveCapacity(result.count + pixels.count)
+        for row in (0..<Int(height)).reversed() {
+            let start = row * pitch
+            result.append(contentsOf: pixels[start..<(start + pitch)])
+        }
+        let offset = Int(info.biSize)
+        result.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) in
+            for i in stride(from: offset, to: bytes.count, by: 4) where bytes[i + 3] != 255 {
+                let alpha = Int(bytes[i + 3])
+                for c in i..<(i + 3) {
+                    bytes[c] = UInt8(255 - ((255 - Int(bytes[c])) * alpha + 127) / 255)
+                }
+                bytes[i + 3] = 255
+            }
+        }
         return result
     }
 
@@ -125,9 +142,14 @@ struct IconExport {
 
     static func pasted(_ data: Data) async throws -> Data {
         let picture = try await decode(data, fitting: 512)
-        let jpeg = try await picture.encoded(jpeg: true)
-        guard jpeg.count <= BotEditor.pictureLimit else { throw CocoaError(.fileReadTooLarge) }
-        return jpeg
+        let transparent = stride(from: 3, to: picture.pixels.count, by: 4).contains { picture.pixels[$0] != 255 }
+        var output = try await picture.encoded(jpeg: !transparent)
+        if transparent && output.count > BotEditor.pictureLimit {
+            // A noisy 512-square RGBA image can exceed the Hub limit even with PNG compression.
+            output = try await decode(data, fitting: 448).png()
+        }
+        guard output.count <= BotEditor.pictureLimit else { throw CocoaError(.fileReadTooLarge) }
+        return output
     }
 
     func png() async throws -> Data { try await encoded(jpeg: false) }
