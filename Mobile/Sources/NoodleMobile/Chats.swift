@@ -2145,6 +2145,7 @@ struct AgentsView: View {
     @State private var approvalProblem: String?
     @State private var showsAllTasks = false
     @State private var showingConsole = false
+    @State private var libraryAfterPlay = false
     @State private var showingLibrary = false
     /// The row of the Library tapped in the list, whose page the Library opens on.
     @State private var librarySection: LibrarySection?
@@ -2673,11 +2674,16 @@ struct AgentsView: View {
                 }
             }
             .approvalProblem($approvalProblem)
-            .fullScreenCover(isPresented: $showingConsole) { ConsoleView(hubs: chats) }
+            .fullScreenCover(isPresented: $showingConsole, onDismiss: {
+                if libraryAfterPlay {
+                    libraryAfterPlay = false
+                    showingLibrary = true
+                }
+            }) { ConsoleView(hubs: chats) { libraryAfterPlay = true } }
             .fullScreenCover(item: $openingItem) { LibraryItemScreen(item: $0, beside: libraryItems) }
             .sheet(isPresented: $showingLibrary, onDismiss: { librarySection = nil }) {
                 LibraryScreen(title: spaces.shown == .all ? "Library" : "\(spaceTitle) Library", items: libraryItems,
-                              isLoaded: chats.allSatisfy(\.isLoaded), pins: pinActions, section: librarySection) {
+                              isLoaded: chats.allSatisfy(\.isLoaded), actions: libraryActions, section: librarySection) {
                     for hub in chats { try? await hub.library.refresh() }
                 }
             }
@@ -2960,9 +2966,13 @@ struct AgentsView: View {
         }
     }
 
-    private var pinActions: PinActions {
+    private var libraryActions: LibraryActions {
         let pins = Set(HubChats.pins(in: spaces, of: chats))
-        return PinActions(isPinned: pins.contains, setPinned: setPinned)
+        return LibraryActions(askForControllerSupport: { item, conversation in
+            guard let link = item.prepareControllerSupportRequest(for: conversation, in: libraryItems) else { return }
+            showingLibrary = false
+            navigation.open(link, in: layout)
+        }, isPinned: pins.contains, setPinned: setPinned)
     }
 
     private func open(_ pin: HomePin<Row>) {
@@ -2989,8 +2999,8 @@ struct AgentsView: View {
 
     @ViewBuilder
     private func menu(for item: LibraryItem) -> some View {
-        LibraryMenu(item: item, pins: pinActions) { openingItem = item }
-        if pinActions.isPinned(item.id) { arrangePinsButton }
+        LibraryMenu(item: item, actions: libraryActions) { openingItem = item }
+        if libraryActions.isPinned(item.id) { arrangePinsButton }
     }
 
     private var arrangePinsButton: some View {
@@ -3463,6 +3473,7 @@ private struct PinnedItem: View {
         }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
+        .accessibilityValue(item.controllerNote ?? "")
     }
 }
 
@@ -3481,6 +3492,7 @@ private struct LibraryTile: View {
         .frame(maxWidth: .infinity)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
+        .accessibilityValue(item.controllerNote ?? "")
     }
 }
 
@@ -4060,6 +4072,10 @@ struct ChatView: View {
         }
         .onDisappear { if chats.shownConversation == thread.conversationID { chats.shownConversation = nil } }
         .onChange(of: draft) { chats.setDraft(draft, for: thread) }
+        // On iPad the Library can add a request to a conversation that stayed open underneath it.
+        .onChange(of: chats.draft(for: thread)) { old, new in
+            if draft == old { draft = new }
+        }
         .onChange(of: files) { chats.setPendingFiles(files, for: thread) }
         .onChange(of: messages.last?.id) { chats.markRead(thread) }
         // Behind the attach panel, as in Messages: the conversation blurs, and tapping it closes the panel.

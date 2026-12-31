@@ -36,13 +36,14 @@ import NoodleRuntimeSettings
 struct CompanionAppCommands: Commands {
     let store: NoodleStore
     @State private var menu = CompanionAppMenu()
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
         CommandGroup(after: .windowArrangement) {
             Divider()
             TasksMenuButton()
             LibraryMenuButton()
-            Button("Play") { store.showPlay() }
+            Button("Play") { store.showPlay { openWindow(id: LibraryWindow.windowID) } }
             Divider()
             ForEach(CompanionApp.allCases) { app in
                 Button(app.name) {

@@ -12,18 +12,18 @@ import SwiftUI
     let name: String
     let source: String?
     let offer: String?
-    let game: Bool
+    public let category: String
     let opened: Date?
     let picture: @MainActor () async -> Image?
     let clip: @MainActor () async -> URL?
 
-    public init(id: String, name: String, source: String? = nil, game: Bool, opened: Date?,
+    public init(id: String, name: String, source: String? = nil, category: String, opened: Date?,
                 picture: @escaping @MainActor () async -> Image?, clip: @escaping @MainActor () async -> URL?, offer: String? = nil) {
         self.id = id
         self.name = name
         self.offer = offer
         self.source = source
-        self.game = game
+        self.category = category
         self.opened = opened
         self.picture = picture
         self.clip = clip
@@ -47,14 +47,56 @@ struct PlayButtons: Equatable {
     }
 }
 
+/// Each opening gets a single four-second reminder. Rebuilding the view on
+/// rotation or a display change can resume that interval, never restart it.
+struct PlayHints {
+    private var deadline: ContinuousClock.Instant?
+    private(set) var dismissed = false
+    private(set) var atEdge = false
+
+    mutating func start(afterIntro: Bool, now: ContinuousClock.Instant) -> ContinuousClock.Instant? {
+        guard afterIntro, !dismissed else { return nil }
+        if deadline == nil { deadline = now.advanced(by: .seconds(4)) }
+        return deadline
+    }
+
+    mutating func dismiss(keepingPointer: Bool = false) {
+        dismissed = true
+        if !keepingPointer { atEdge = false }
+    }
+
+    /// Leave room to reach the Exit button from the bottom without losing it.
+    mutating func hover(distanceFromBottom: CGFloat, scale: CGFloat) {
+        let reveal = distanceFromBottom <= (atEdge ? 80 : 18) * scale
+        if reveal != atEdge { atEdge = reveal }
+    }
+
+    func visible(controller: Bool, instructions: Bool, voiceOver: Bool) -> Bool {
+        instructions || voiceOver || atEdge || (!controller && !dismissed)
+    }
+}
+
 /// The same moves from a controller or the keyboard. Selection survives a change in order.
 @MainActor @Observable public final class PlayBoard {
-    public init() {}
+    public let intro = PlayIntro()
+    var hints = PlayHints()
 
-    private(set) var tabs: [Bool] = []
-    private(set) var games = true
+    public func leaveShelves() {
+        intro.skip()
+        hints.dismiss()
+    }
+
+    public init() {
+        pad.onOtherMenuButton = { [weak self] in
+            self?.intro.skip()
+            self?.hints.dismiss()
+        }
+    }
+
+    private(set) var tabs: [String] = []
+    private(set) var category = "games"
     private var titles: [PlayTitle] = []
-    private var selection: [Bool: String] = [:]
+    private var selection: [String: String] = [:]
     private(set) var onTabs = false
     var columns = 3
     public var loading = true
@@ -63,19 +105,27 @@ struct PlayButtons: Equatable {
     var problem: String?
     public let pad = HardwareGamepad()
     public var activate: (PlayTitle) -> Void = { _ in }
+    public var openLibrary: () -> Void = {}
     public var exit: () -> Void = {}
+
+    var needsInstructions: Bool { problem != nil || (current == nil && !loading) }
+
+    func showsHints(voiceOver: Bool) -> Bool {
+        hints.visible(controller: pad.hasController, instructions: needsInstructions, voiceOver: voiceOver)
+    }
 
     var buttons: PlayButtons? {
         controller && pad.hasController ? PlayButtons(category: pad.category, hasView: pad.hasView) : nil
     }
 
-    var items: [PlayTitle] { titles.filter { $0.game == games } }
-    var index: Int { items.firstIndex { $0.id == selection[games] } ?? 0 }
+    var items: [PlayTitle] { titles.filter { $0.category == category } }
+    var index: Int { items.firstIndex { $0.id == selection[category] } ?? 0 }
     public var current: PlayTitle? { items.isEmpty ? nil : items[index] }
 
     public func update(_ entries: [PlayTitle]) {
         // A recent launch can reorder the shelf. Keep visible art under the new
         // cards while their current previews load, including across that reorder.
+        let previous = current?.id
         let pictures = Dictionary(titles.compactMap { item in item.still.map { (item.id, $0) } },
                                   uniquingKeysWith: { first, _ in first })
         for item in entries where item.still == nil { item.still = pictures[item.id] }
@@ -85,27 +135,33 @@ struct PlayButtons: Equatable {
             if a != b { return a > b }
             return $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
-        tabs = [true, false].filter { kind in titles.contains { $0.game == kind } }
-        if !tabs.contains(games) { games = tabs.first ?? true }
-        if tabs.count < 2 { onTabs = false }
-        if let current { selection[games] = current.id }
+        let categories = PlayCategories(titles.map(\.category))
+        tabs = categories.tabs
+        if let previous, let moved = titles.first(where: { $0.id == previous }) {
+            category = moved.category
+            selection[category] = previous
+        } else if !categories.ordered.contains(category) {
+            category = categories.ordered.first ?? "games"
+        }
+        if tabs.isEmpty { onTabs = false }
+        if let current { selection[category] = current.id }
         loading = false
     }
 
     public func focus(_ id: String) {
         guard let item = titles.first(where: { $0.id == id }) else { return }
-        show(item.game)
+        show(item.category)
         point(item)
     }
 
-    func show(_ games: Bool) {
-        self.games = games
+    func show(_ category: String) {
+        self.category = category
         onTabs = false
     }
 
     func point(_ item: PlayTitle) {
         onTabs = false
-        selection[games] = item.id
+        selection[category] = item.id
     }
 
     func tap(_ item: PlayTitle, tablet: Bool) {
@@ -123,13 +179,15 @@ struct PlayButtons: Equatable {
         }
         if input == .back { return exit() }
         guard let current else {
-            if input == .choose && !loading { exit() }
+            if input == .choose && !loading { openLibrary() }
             return
         }
         if onTabs {
             switch input {
-            case .left: games = true
-            case .right: games = false
+            case .left, .right:
+                guard let index = tabs.firstIndex(of: category) else { return }
+                let next = index + (input == .left ? -1 : 1)
+                if tabs.indices.contains(next) { category = tabs[next] }
             case .choose, .down: onTabs = false
             default: break
             }
@@ -145,6 +203,23 @@ struct PlayButtons: Equatable {
         case .choose: activate(current)
         default: break
         }
+    }
+}
+
+/// A game can still be opened in the Library even when it cannot be played with a controller.
+public struct ControllerNote: View {
+    public static let text = "No controller support"
+
+    public static func isVisible(unsupported: Bool, selected: Bool, hovered: Bool) -> Bool {
+        unsupported && (selected || hovered)
+    }
+
+    public init() {}
+
+    public var body: some View {
+        Text(Self.text).font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
+            .foregroundStyle(.white).padding(.horizontal, 9).padding(.vertical, 5)
+            .background(.black.opacity(0.72), in: Capsule()).padding(8).allowsHitTesting(false)
     }
 }
 
@@ -186,6 +261,7 @@ public struct PlayScreen: View {
     let board: PlayBoard
     let local: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
     public var body: some View {
         GeometryReader { proxy in
@@ -208,7 +284,7 @@ public struct PlayScreen: View {
                     } else if board.loading {
                         ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else if board.items.isEmpty {
-                        message("Nothing to play yet", scale: scale, detail: emptyMessage, icon: "gamecontroller.fill")
+                        message("Nothing to play yet", scale: scale, detail: Self.emptyMessage, icon: "gamecontroller.fill")
                     } else {
                         grid(width: width, columns: columns, scale: scale)
                             .frame(maxHeight: layout.portrait ? .infinity : width * 1.34 + 27 * scale)
@@ -221,41 +297,57 @@ public struct PlayScreen: View {
             }
             .onChange(of: columns, initial: true) { board.columns = columns }
         }
+        .onChange(of: board.pad.hasController, initial: true) {
+            if board.pad.hasController { board.hints.dismiss() }
+        }
+        .task(id: board.intro.finished) {
+            guard let deadline = board.hints.start(afterIntro: board.intro.finished, now: .now) else { return }
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.35)) { board.hints.dismiss(keepingPointer: true) }
+        }
         .background(.black).foregroundStyle(.white).buttonStyle(.plain)
         .preferredColorScheme(.dark)
     }
 
-    private var emptyMessage: String {
-        if display != .desktop { return "Ask a bot to make a game on your Hub." }
-        return local ? "Open a noodlet on this Mac." : "Ask a bot to make a game or open a noodlet on this Mac."
-    }
+    public static let emptyMessage = "Play shows games and other noodlets with controller support. Find the rest in the Library."
 
     private func header(_ scale: CGFloat) -> some View {
-        ZStack {
+        HStack(spacing: 20 * scale) {
             HStack {
                 Text("Play").font(.system(size: 33 * scale, weight: .heavy, design: .rounded))
                 if local { Text("This Mac").opacity(0.8) }
-                Spacer()
-                if board.pad.hasController { Image(systemName: "gamecontroller.fill") }
-                TimelineView(.everyMinute) { Text($0.date, style: .time).monospacedDigit() }
-            }
-            if board.tabs.count > 1 && board.problem == nil {
-                HStack(spacing: 0) {
-                    ForEach(board.tabs, id: \.self) { games in
-                        Button {
-                            if display == .tablet { board.controller = false }
-                            board.show(games)
-                        } label: {
-                            Text(games ? "Games" : "Noodlets").bold().padding(.horizontal, 25).padding(.vertical, 8)
-                                .foregroundStyle(games == board.games ? Color.black : .white)
-                                .background(games == board.games ? Color.white : .clear, in: Capsule())
+            }.fixedSize()
+            if !board.tabs.isEmpty && board.problem == nil {
+                ScrollViewReader { reader in
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 0) {
+                            ForEach(board.tabs, id: \.self) { category in
+                                let selected = category == board.category
+                                Button {
+                                    if display == .tablet { board.controller = false }
+                                    board.show(category)
+                                } label: {
+                                    Text(PlayCategories.title(for: category)).bold().fixedSize()
+                                        .padding(.horizontal, 22 * scale).padding(.vertical, 8 * scale)
+                                        .foregroundStyle(selected ? Color.black : .white)
+                                        .background(selected ? Color.white : .clear, in: Capsule())
+                                }
+                                .accessibilityAddTraits(selected ? .isSelected : [])
+                                .id(category)
+                            }
                         }
-                        .accessibilityAddTraits(games == board.games ? .isSelected : [])
+                        .background(.white.opacity(0.15), in: Capsule())
+                        .overlay(Capsule().inset(by: -5).stroke(.white, lineWidth: board.onTabs ? 3 : 0))
+                        .padding(6)
                     }
+                    .scrollIndicators(.never)
+                    .defaultScrollAnchor(.center, for: .alignment)
+                    .onChange(of: board.category, initial: true) { reader.scrollTo(board.category, anchor: .center) }
                 }
-                .background(.white.opacity(0.15), in: Capsule())
-                .overlay(Capsule().inset(by: -5).stroke(.white, lineWidth: board.onTabs ? 3 : 0))
-            }
+                .fixedSize(horizontal: false, vertical: true)
+            } else { Spacer() }
+            if board.pad.hasController { Image(systemName: "gamecontroller.fill") }
+            TimelineView(.everyMinute) { Text($0.date, style: .time).monospacedDigit() }.fixedSize()
         }
     }
 
@@ -265,9 +357,9 @@ public struct PlayScreen: View {
                 .foregroundStyle(LinearGradient(colors: [.white, .cyan, .blue], startPoint: .top, endPoint: .bottom))
                 .shadow(color: .blue, radius: 26 * scale)
             Text(title).font(.system(size: 42 * scale, weight: .bold, design: .rounded))
-            Text(detail).multilineTextAlignment(.center)
+            Text(detail).multilineTextAlignment(.center).frame(maxWidth: 530 * scale)
             Button { board.move(.choose) } label: {
-                Text("Done").bold().foregroundStyle(.black).padding(.horizontal, 42).padding(.vertical, 10)
+                Text(board.problem == nil ? "Open Library" : "Done").bold().foregroundStyle(.black).padding(.horizontal, 42).padding(.vertical, 10)
                     .background(.white, in: Capsule())
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -295,6 +387,7 @@ public struct PlayScreen: View {
                     }
                 }.padding(.vertical, 10 * scale)
             }
+            .scrollIndicators(.never)
             .defaultScrollAnchor(.center, for: .alignment)
             .onChange(of: columns) {
                 if let selected { reader.scrollTo(selected, anchor: .center) }
@@ -315,14 +408,27 @@ public struct PlayScreen: View {
         }
     }
 
-    @ViewBuilder private func footer(_ scale: CGFloat) -> some View {
-        if display == .tablet && board.buttons == nil {
-            Button { board.move(.back) } label: {
-                Text("Exit Play").bold().padding(.horizontal, 32).frame(minHeight: 44)
-                    .background(.white.opacity(0.15), in: Capsule())
+    private func footer(_ scale: CGFloat) -> some View {
+        let visible = board.showsHints(voiceOver: voiceOver)
+        return HStack {
+            // Fade only the instructions. The footer keeps its space, and touch always has a way out.
+            Group {
+                if display == .tablet && board.buttons == nil {
+                    Text(board.loading || board.needsInstructions ? "" : "Tap to select, then tap to play")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    hints(scale)
+                }
             }
-        } else {
-            hints(scale)
+            .opacity(visible ? 1 : 0)
+            .allowsHitTesting(visible)
+            .accessibilityHidden(!visible)
+            if display == .tablet {
+                Button { board.exit() } label: {
+                    Text("Exit Play").bold().padding(.horizontal, 32).frame(minHeight: 44)
+                        .background(.white.opacity(0.15), in: Capsule())
+                }
+            }
         }
     }
 
@@ -332,6 +438,8 @@ public struct PlayScreen: View {
             if board.current != nil && board.problem == nil {
                 hint(display != .desktop || board.buttons != nil ? "✚" : "← ↑ ↓ →", "Move", scale)
                 hint(board.buttons?.choose ?? (remote ? "A" : "Return"), board.onTabs ? "Select" : board.current?.offer == nil ? "Play" : "Open", scale)
+            } else if !board.loading && board.problem == nil {
+                hint(board.buttons?.choose ?? (remote ? "A" : "Return"), "Open Library", scale)
             }
             Button { board.move(.back) } label: {
                 hint(board.buttons?.exit ?? (remote ? "Done" : "Esc"), board.problem == nil ? "Exit" : "Back", scale)
@@ -366,7 +474,7 @@ private struct PlayCard: View {
                             Text(offer).font(.system(size: width * 0.059)).multilineTextAlignment(.center)
                         }.padding(.horizontal, width * 0.06)
                     } else if let still = item.still { still.resizable().scaledToFill() }
-                    else { Image(systemName: item.game ? "gamecontroller.fill" : "square.grid.2x2.fill").font(.largeTitle) }
+                    else { Image(systemName: item.category == "games" ? "gamecontroller.fill" : "square.grid.2x2.fill").font(.largeTitle) }
                 }
                 .overlay {
                     if focused {

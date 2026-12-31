@@ -4,7 +4,6 @@
 import GameController
 import HubLink
 import Network
-import NoodleBrand
 import NoodletRuntime
 import SwiftUI
 
@@ -14,7 +13,8 @@ struct ConsoleTitle: Identifiable, Equatable {
     let item: LiveItem
     /// The bots that made it.
     let detail: String
-    let isGame: Bool
+    let category: String
+    var isGame: Bool { category == "games" }
 
     var opened: Date?
     var id: LinkSource { item.id }
@@ -22,24 +22,14 @@ struct ConsoleTitle: Identifiable, Equatable {
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.hub === rhs.hub && lhs.item == rhs.item && lhs.detail == rhs.detail &&
-            lhs.isGame == rhs.isGame && lhs.opened == rhs.opened
+            lhs.category == rhs.category && lhs.opened == rhs.opened
     }
 }
 
-struct ConsoleShelf: Identifiable {
-    enum Kind { case games, noodlets }
-
-    let kind: Kind
+struct ConsoleShelf: Identifiable, Equatable {
+    let id: String
     let titles: [ConsoleTitle]
-
-    var id: Kind { kind }
-
-    var name: String {
-        switch kind {
-        case .games: "Games"
-        case .noodlets: "Noodlets"
-        }
-    }
+    var name: String { PlayCategories.title(for: id) }
 }
 
 /// The card chosen on the console's shelves.
@@ -112,15 +102,13 @@ enum ConsolePad {
     }
 }
 
-/// The phone as a games console: every noodlet the person has on their Hubs, games first, played on the
+/// The phone as a games console: controller-ready noodlets from their Hubs, games first, played on the
 /// phone or, with a TV connected, on the TV with the phone as the controller.
 @MainActor @Observable final class Console {
     private(set) var hubs: [HubChats] = []
     var selection = ConsoleSelection()
     /// The noodlet playing, in place of the shelves.
     private(set) var playing: ConsoleTitle?
-    /// Whether the start-up has finished and the shelves show.
-    var booted = false
     private(set) var isLoading = false
     private var pictures: [String: Data] = [:]
     /// A controller in hand steers the shelves.
@@ -138,9 +126,10 @@ enum ConsolePad {
     }
 
     var shelves: [ConsoleShelf] {
-        Self.shelves(HubChats.library(of: hubs).filter { $0.listing.kind == .noodlet }.map {
-            ConsoleTitle(hub: $0.chats, item: $0.live, detail: $0.chats.names(of: $0.listing.bots), isGame: $0.listing.isGame,
-                         opened: $0.listing.openedAt)
+        Self.shelves(HubChats.library(of: hubs).compactMap { item in
+            guard let category = item.listing.playCategory else { return nil }
+            return ConsoleTitle(hub: item.chats, item: item.live, detail: item.chats.names(of: item.listing.bots),
+                                category: category, opened: item.listing.openedAt)
         })
     }
 
@@ -149,8 +138,9 @@ enum ConsolePad {
     var selected: ConsoleTitle? { selection.title(in: shelves) }
 
     static func shelves(_ titles: [ConsoleTitle]) -> [ConsoleShelf] {
-        [ConsoleShelf(kind: .games, titles: titles.filter(\.isGame)), ConsoleShelf(kind: .noodlets, titles: titles.filter { !$0.isGame })]
-            .filter { !$0.titles.isEmpty }
+        PlayCategories(titles.map(\.category)).ordered.map { category in
+            ConsoleShelf(id: category, titles: titles.filter { $0.category == category })
+        }
     }
 
     /// The card a title shows: with its picture once fetched.
@@ -178,7 +168,7 @@ enum ConsolePad {
     func updateGrid(_ titles: [ConsoleTitle], restoring: Bool) {
         board.update(titles.map { title in
             PlayTitle(id: title.gridID, name: title.item.title, source: hubs.count > 1 ? title.hub.pairing.hubName : nil,
-                      game: title.isGame, opened: title.opened, picture: { [weak self] in
+                      category: title.category, opened: title.opened, picture: { [weak self] in
                 await self?.fetchPicture(title)
                 guard let data = self?.shown(title).image, let image = DecodedImages.picture(data) else { return nil }
                 return Image(uiImage: image)
@@ -210,14 +200,16 @@ enum ConsolePad {
 
     /// A controller's press on the shelves.
     func respond(_ input: HardwareGamepad.MenuInput) {
-        guard booted, playing == nil else { return }
+        guard playing == nil, !board.intro.skip() else { return }
         if grid != nil {
             board.controller = true
             board.move(input)
             return
         }
         switch input {
-        case .choose: if let selected { play(selected) }
+        case .choose:
+            if let selected { play(selected) }
+            else if !isLoading && hubs.allSatisfy(\.isLoaded) { board.openLibrary() }
         case .back: board.exit()
         default: move(input)
         }
@@ -225,6 +217,7 @@ enum ConsolePad {
 
     /// The noodlet takes the controller in hand while it plays.
     func play(_ title: ConsoleTitle) {
+        board.leaveShelves()
         select(title)
         releaseController()
         playing = title
@@ -249,6 +242,7 @@ enum ConsolePad {
     }
 
     func releaseController() {
+        board.openLibrary = {}
         board.exit = {}
         hardware.menu = nil
         hardware.detach()
@@ -258,6 +252,7 @@ enum ConsolePad {
 /// The console, over the whole screen: its start-up, then the shelves, and the noodlet chosen.
 struct ConsoleView: View {
     let hubs: [HubChats]
+    let openLibrary: () -> Void
     @Environment(\.dismiss) private var dismiss
     @AppStorage(ScreenControlHaptics.key) private var haptics = false
     @State private var console = Console()
@@ -295,51 +290,25 @@ struct ConsoleView: View {
     /// On the phone, or on the TV while the phone becomes its controller.
     private var shelves: some View {
         ZStack {
-            if !console.booted {
-                ConsoleStart(console: console)
-            } else if tvAvailable {
+            if tvAvailable {
                 ConsoleController(console: console, haptics: haptics) { dismiss() }
             } else {
                 ConsoleHome(console: console, onTV: false) { dismiss() }
             }
         }
+        .playIntro(console.board, drawsWordmark: !tvAvailable)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
-        .onAppear { console.takeController { dismiss() } }
-        .externalScreen(enabled: .constant(true), available: $tvAvailable) {
-            if console.booted {
-                ConsoleHome(console: console, onTV: true) { dismiss() }
-            } else {
-                ConsoleStart(console: console, onTV: true)
+        .onAppear {
+            console.board.openLibrary = {
+                openLibrary()
+                dismiss()
             }
+            console.takeController { dismiss() }
         }
-    }
-}
-
-/// The wordmark written on as the console starts, as a console shows its maker's mark.
-private struct ConsoleStart: View {
-    let console: Console
-    var onTV = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var written = false
-
-    var body: some View {
-        GeometryReader { proxy in
-            let width = min(proxy.size.width * 0.4, 420)
-            Wordmark(progress: written ? 1 : 0, wordWidth: width)
-                .stroke(.white, style: StrokeStyle(lineWidth: Wordmark.lineWidth(forWordWidth: width), lineCap: .round, lineJoin: .round))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .background(.black)
-        .ignoresSafeArea()
-        .accessibilityLabel("Noodle")
-        .task {
-            withAnimation(.easeInOut(duration: 1.4)) { written = true }
-            // The phone's start-up leads; the TV's only draws along.
-            guard !onTV else { return }
-            if reduceMotion { return console.booted = true }
-            try? await Task.sleep(for: .seconds(1.9))
-            withAnimation(.easeOut(duration: 0.35)) { console.booted = true }
+        .externalScreen(enabled: .constant(true), available: $tvAvailable) {
+            ConsoleHome(console: console, onTV: true) { dismiss() }
+                .playIntro(console.board)
         }
     }
 }
@@ -429,7 +398,7 @@ private struct ConsoleHome: View {
         return ZStack(alignment: .top) {
             ConsoleBackdrop(image: console.selected.flatMap { console.shown($0).image })
             VStack(spacing: 0) {
-                ConsoleTopBar(shelves: shelves.map(\.name), shelf: at.shelf, exit: exit) { console.show(shelf: $0) }
+                ConsoleTopBar(shelves: shelves.count > 1 ? shelves.map(\.name) : [], shelf: at.shelf, exit: exit) { console.show(shelf: $0) }
                 Spacer(minLength: 0)
                 if shelves.indices.contains(at.shelf) {
                     let titles = shelves[at.shelf].titles
@@ -458,11 +427,22 @@ private struct ConsoleHome: View {
                     if console.isLoading || console.hubs.contains(where: { !$0.isLoaded }) {
                         ProgressView().tint(.white)
                     } else {
-                        ContentUnavailableView("No Noodlets", systemImage: "gamecontroller")
+                        ContentUnavailableView {
+                            Label("Nothing to play yet", systemImage: "gamecontroller.fill")
+                        } description: {
+                            Text(PlayScreen.emptyMessage)
+                        } actions: {
+                            Button("Open Library", action: console.board.openLibrary).buttonStyle(.borderedProminent)
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+        }
+        .onChange(of: shelves) { old, new in
+            let id = console.selection.title(in: old)?.gridID
+            console.selection = console.selection.clamped(new.map(\.titles.count))
+            if let id { console.selection.select(id, in: new) }
         }
         // The backdrop's picture fills the screen without making it any larger.
         .frame(width: size.width, height: size.height)
@@ -750,17 +730,29 @@ private struct ConsoleTopBar: View {
     var body: some View {
         HStack(spacing: 18) {
             Button("Done", action: exit).buttonStyle(.glass)
-            ForEach(Array(shelves.enumerated()), id: \.offset) { index, name in
-                Button { choose(index) } label: {
-                    Text(name)
-                        .font(.headline)
-                        .foregroundStyle(.white.opacity(index == shelf ? 1 : 0.45))
-                        .contentShape(Rectangle())
+            if shelves.isEmpty {
+                Spacer()
+            } else {
+                ScrollViewReader { reader in
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 18) {
+                            ForEach(Array(shelves.enumerated()), id: \.element) { index, name in
+                                Button { choose(index) } label: {
+                                    Text(name).font(.headline).fixedSize()
+                                        .foregroundStyle(.white.opacity(index == shelf ? 1 : 0.55))
+                                        .frame(minHeight: 44).contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(index == shelf ? .isSelected : [])
+                                .id(index)
+                            }
+                        }
+                    }
+                    .scrollIndicators(.never)
+                    .onChange(of: shelf, initial: true) { reader.scrollTo(shelf, anchor: .center) }
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(index == shelf ? .isSelected : [])
+                .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
             let _ = changes
             ForEach(ConnectedController.list(GCController.controllers())) { controller in
                 Image(systemName: controller.symbol)

@@ -79,9 +79,11 @@ import SurfaceWire
         if status?.offersNoodlets != false {
             items += noodlets.map { noodlet in
                 let about = about[noodlet.id]
+                // Older Hubs sent the complete manifest without a separate controller flag.
+                let hasControls = noodlet.hasControls ?? (about?.controls != nil)
                 return LibraryListing(id: noodlet.id, kind: .noodlet, title: about?.title ?? "Noodlet", category: about?.category,
                                       isGame: about.map { Gamepad.isGame(category: $0.category, hasControls: $0.controls != nil) } ?? false,
-                                      isPrivate: about?.isPrivate == true, hub: key,
+                                      hasControls: hasControls, isPrivate: about?.isPrivate == true, hub: key,
                                       bots: Set([noodlet.botID.flatMap(bots)].compactMap { $0 }), openedAt: noodlet.openedAt)
             }
         }

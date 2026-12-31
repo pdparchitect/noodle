@@ -236,6 +236,7 @@ let package = Package(
         /// The shared engine runs on Linux over loopback QUIC. HubCoreTests keeps the cases that need
         /// the Mac host, AppKit pictures, the desktop mirror or companion apps.
         .testTarget(name: "HubCorePortableTests", dependencies: ["HubCore", "NoodleCore", "NoodleRuntime", "NoodleToolConnections",
+                                                                .product(name: "AppletBridge", package: "Protocol"),
                                                                 .product(name: "HubWire", package: "HubLink"), .product(name: "HubLink", package: "HubLink")]),
         /// What a Hub lends, tested on Linux too.
         .testTarget(name: "HubCompanionsTests", dependencies: ["HubCompanions", "HubCore", "NoodleCore", .product(name: "BrowserBridge", package: "BrowserProtocol")]),

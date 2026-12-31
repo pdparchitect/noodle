@@ -11,15 +11,91 @@ import Surface
 import Testing
 
 @MainActor struct PlayTests {
-    private func title(_ id: String, _ name: String, game: Bool = true, day: Int? = nil) -> PlayTitle {
-        PlayTitle(id: id, name: name, game: game, opened: day.map { Date(timeIntervalSince1970: Double($0)) },
+    private func title(_ id: String, _ name: String, category: String = "games", day: Int? = nil) -> PlayTitle {
+        PlayTitle(id: id, name: name, category: category, opened: day.map { Date(timeIntervalSince1970: Double($0)) },
                   picture: { nil }, clip: { nil })
+    }
+
+    @Test func controllerNoteOnlyShowsOnAnUnsupportedGameWhileSelectedOrHovered() {
+        #expect(!ControllerNote.isVisible(unsupported: true, selected: false, hovered: false))
+        #expect(ControllerNote.isVisible(unsupported: true, selected: true, hovered: false))
+        #expect(ControllerNote.isVisible(unsupported: true, selected: false, hovered: true))
+        #expect(!ControllerNote.isVisible(unsupported: false, selected: true, hovered: true))
+    }
+
+    @Test func hintClockStartsAfterTheIntroAndSurvivesRotationAndKeys() {
+        let board = PlayBoard()
+        board.update([title("a", "A"), title("b", "B")])
+        let now = ContinuousClock.now
+        #expect(board.hints.start(afterIntro: board.intro.finished, now: now) == nil)
+        board.intro.skip()
+        let deadline = board.hints.start(afterIntro: board.intro.finished, now: now)
+        #expect(deadline == now.advanced(by: .seconds(4)))
+        board.move(.right)
+        #expect(board.hints.start(afterIntro: true, now: now.advanced(by: .seconds(2))) == deadline)
+        board.hints.dismiss(keepingPointer: true)
+        board.move(.left)
+        #expect(!board.showsHints(voiceOver: false))
+        #expect(board.hints.start(afterIntro: true, now: now.advanced(by: .seconds(8))) == nil)
+    }
+
+    @Test func connectedPadHidesHintsImmediatelyButTheTVLayoutAloneDoesNot() {
+        let board = PlayBoard()
+        board.controller = true
+        board.update([title("a", "A")])
+        #expect(board.showsHints(voiceOver: false))
+        #expect(!board.hints.visible(controller: true, instructions: false, voiceOver: false))
+        board.hints.dismiss()
+        #expect(!board.showsHints(voiceOver: false))
+        #expect(board.showsHints(voiceOver: true))
+        #expect(board.hints.visible(controller: true, instructions: false, voiceOver: true))
+    }
+
+    @Test func emptyAndErrorScreensKeepInstructionsEvenAfterTheHintsFade() {
+        let board = PlayBoard()
+        board.hints.dismiss()
+        board.update([])
+        #expect(board.showsHints(voiceOver: false))
+        board.update([title("a", "A")])
+        board.problem = "Offline"
+        #expect(board.showsHints(voiceOver: false))
+        #expect(board.hints.visible(controller: true, instructions: board.needsInstructions, voiceOver: false))
+        board.move(.choose)
+        #expect(!board.showsHints(voiceOver: false))
+    }
+
+    @Test func bottomEdgeRevealsExitUntilPointerLeavesTheFooter() {
+        let board = PlayBoard()
+        board.update([title("a", "A")])
+        board.hints.hover(distanceFromBottom: 1, scale: 1)
+        board.hints.dismiss(keepingPointer: true)
+        #expect(board.showsHints(voiceOver: false))
+        board.hints.hover(distanceFromBottom: 50, scale: 1)
+        #expect(board.showsHints(voiceOver: false))
+        board.hints.hover(distanceFromBottom: 120, scale: 1)
+        #expect(!board.showsHints(voiceOver: false))
+        board.hints.hover(distanceFromBottom: 2, scale: 1)
+        #expect(board.showsHints(voiceOver: false))
+        board.leaveShelves()
+        #expect(!board.showsHints(voiceOver: false))
+    }
+
+    @Test func returningFromAGameNeverRestartsHintsButOpeningPlayAgainDoes() {
+        let board = PlayBoard()
+        board.update([title("a", "A")])
+        board.leaveShelves()
+        board.update([title("a", "A")])
+        #expect(!board.showsHints(voiceOver: false))
+        #expect(board.hints.start(afterIntro: true, now: .now) == nil)
+        let reopened = PlayBoard()
+        reopened.update([title("a", "A")])
+        #expect(reopened.showsHints(voiceOver: false))
     }
 
     @Test func controllerReachesBothTabsAndRestoresTheExactTitleAfterItMoves() {
         let board = PlayBoard()
         let entries = [title("mac", "Orbit"), title("hub", "Orbit", day: 2),
-                       title("tool", "Clock", game: false, day: 4), title("new", "Coast", day: 2)]
+                       title("tool", "Clock", category: "utilities", day: 4), title("new", "Coast", day: 2)]
         board.update(entries)
         #expect(board.items.map(\.id) == ["new", "hub", "mac"])
         var opened: String?
@@ -42,6 +118,30 @@ import Testing
         #expect(board.current?.still != nil)
     }
 
+    @Test func tabsComeAndGoWhileTheSameTitleStaysSelected() {
+        let board = PlayBoard()
+        let player = title("radio", "Radio", category: "media")
+        let game = title("orbit", "Orbit")
+        let sketch = title("draw", "Sketch", category: "creativity")
+        board.update([game])
+        #expect(board.tabs.isEmpty && board.current?.id == "orbit")
+        board.update([player, game])
+        #expect(board.tabs == ["games", "media"])
+        board.update([sketch, player, game])
+        #expect(board.tabs == ["games", "media", "creativity"])
+        board.move(.up)
+        board.move(.right)
+        board.move(.right)
+        board.move(.right)
+        #expect(board.onTabs && board.current?.id == "draw")
+        board.update([sketch])
+        #expect(board.tabs.isEmpty && !board.onTabs && board.current?.id == "draw")
+        board.update([game, player, title("draw", "Sketch", category: "writing")])
+        #expect(board.category == "writing" && board.current?.id == "draw")
+        board.update([game, player])
+        #expect(board.category == "games" && board.current?.id == "orbit")
+    }
+
     @Test func portraitMakesRoomForMoreRowsAndRotationKeepsTheChosenGame() {
         let tablet = PlayScreen.Layout(size: CGSize(width: 834, height: 1194), display: .tablet)
         let landscape = PlayScreen.Layout(size: CGSize(width: 1194, height: 834), display: .tablet)
@@ -49,9 +149,9 @@ import Testing
         #expect(!landscape.portrait && landscape.columns == 3)
         #expect(PlayScreen.Layout(size: CGSize(width: 3440, height: 1440), display: .television).columns == 4)
         let board = PlayBoard()
-        board.update((1...40).map { title("\($0)", "Game \($0)") } + [title("other", "Notes", game: false)])
+        board.update((1...40).map { title("\($0)", "Game \($0)") } + [title("other", "Notes", category: "utilities")])
         board.focus("other")
-        #expect(!board.games)
+        #expect(board.category == "utilities")
         board.focus("31")
         board.columns = tablet.columns
         board.move(.down)
@@ -94,19 +194,56 @@ import Testing
 
     @Test func noGamesAndAnEmptyLibraryNeedNoPointer() {
         let board = PlayBoard()
-        var exits = 0
+        var exits = 0, libraries = 0
         board.exit = { exits += 1 }
-        board.update([title("map", "Map", game: false)])
+        board.openLibrary = { libraries += 1 }
+        board.update([title("map", "Map", category: "utilities")])
         board.move(.up)
         #expect(!board.onTabs && board.current?.id == "map")
         board.update([])
         board.move(.down)
         board.move(.choose)
         board.move(.back)
-        #expect(exits == 2)
+        #expect(exits == 1 && libraries == 1)
     }
 
     #if os(macOS)
+    @Test func introUsesOneClockAndReduceMotionSkipsBeforeDrawing() {
+        let board = PlayBoard()
+        let now = Date()
+        board.intro.begin(at: now, reduceMotion: false)
+        board.intro.begin(at: now.addingTimeInterval(1), reduceMotion: false)
+        #expect(board.intro.started == now && !board.intro.finished)
+        #expect(PlayIntro.duration == 2.25)
+        board.pad.onOtherMenuButton?()
+        #expect(board.intro.finished && !board.intro.skip())
+        let next = PlayBoard()
+        next.intro.begin(at: now, reduceMotion: true)
+        next.intro.begin(at: now, reduceMotion: false)
+        #expect(next.intro.started == nil && next.intro.finished)
+    }
+
+    @Test func introConsumesTheFirstKeyOrClickAndEscapeClosesInstead() throws {
+        _ = NSApplication.shared
+        guard let screen = NSScreen.main else { return }
+        for key: UInt16 in [0, 36, 53, 123, 999] {
+            let game = title("1", "Game")
+            let window = PlayWindow(screen: screen, local: false, load: { [game] }, launch: { _, _, _ in })
+            defer { window.close() }
+            window.board.update([game])
+            let event = key == 999
+                ? NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
+                : NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                    windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "",
+                    isARepeat: false, keyCode: key)
+            window.sendEvent(try #require(event))
+            #expect(window.playing == nil)
+            if key == 53 { #expect(window.contentView == nil) }
+            else { #expect(window.board.intro.finished) }
+        }
+    }
+
     @Test func keysAndGamepadUseTheSameMoves() {
         #expect(PlayWindow.input(123) == .left)
         #expect(PlayWindow.input(124) == .right)
@@ -185,7 +322,7 @@ import Testing
         window.finish(id)
         #expect(window.playing == next)
         window.finish(next, problem: "Ended")
-        #expect(window.board.problem == "Ended")
+        #expect(window.board.problem == "Ended" && window.board.intro.finished)
         window.board.move(.choose)
         #expect(window.board.problem == nil && window.board.current?.id == game.id)
     }
@@ -212,10 +349,13 @@ import XCTest
         defer { app.setActivationPolicy(policy) }
         app.setActivationPolicy(.regular)
         func title(_ id: String, _ name: String) -> PlayTitle {
-            PlayTitle(id: id, name: name, game: true, opened: nil, picture: { nil }, clip: { nil })
+            PlayTitle(id: id, name: name, category: "games", opened: nil, picture: { nil }, clip: { nil })
         }
         let first = title("1", "Dunes"), game = title("2", "Orbit Hop")
-        let window = PlayWindow(screen: screen, local: false, load: { [first, game] }, launch: { _, _, _ in })
+        // While playing, another title arrives before this one and a second category appears.
+        let newGame = title("3", "Comet")
+        let radio = PlayTitle(id: "4", name: "Radio", category: "media", opened: nil, picture: { nil }, clip: { nil })
+        let window = PlayWindow(screen: screen, local: false, load: { [newGame, first, game, radio] }, launch: { _, _, _ in })
         defer { window.close() }
         window.board.update([first, game])
         window.makeKeyAndOrderFront(nil)
@@ -244,6 +384,8 @@ import XCTest
         XCTAssertTrue(app.isActive)
         XCTAssertTrue(NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier)
         XCTAssertTrue(app.keyWindow === window && window.isVisible)
+        XCTAssertEqual(window.board.tabs, ["games", "media"])
+        XCTAssertEqual(window.board.index, 2)
         XCTAssertTrue(window.board.current?.id == game.id)
         XCTAssertEqual(window.frame, screen.frame)
         let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,

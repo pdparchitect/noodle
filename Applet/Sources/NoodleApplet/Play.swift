@@ -8,9 +8,10 @@ import SwiftUI
 
 extension AppletRuntime {
   func showPlay() {
-    PlayWindow.show(local: true, refresh: { [library] in [{ await library.refresh() }] }) { [library] in
-      return library.playEntries.map { entry in
-        PlayTitle(id: entry.id, name: entry.title, game: entry.package.manifest.isGame, opened: library.openedAt[entry.id],
+    PlayWindow.show(local: true, openLibrary: { [library] in library.openWindow?() },
+                    refresh: { [library] in [{ await library.refresh() }] }) { [library] in
+      library.playEntries.map { entry, category in
+        PlayTitle(id: entry.id, name: entry.title, category: category, opened: library.openedAt[entry.id],
           picture: {
             if let picture = await CardPicture(library.thumbnail(of: entry))?.load() {
               return Image(decorative: picture, scale: 1)
@@ -22,7 +23,7 @@ extension AppletRuntime {
           })
       }
     } launch: { window, title, id in
-      guard let entry = self.library.playEntries.first(where: { $0.id == title.id }) else {
+      guard let entry = self.library.playEntries.first(where: { $0.entry.id == title.id })?.entry else {
         throw AppletError("This noodlet is no longer in the Library.")
       }
       let display = window.display
@@ -41,7 +42,11 @@ extension AppletRuntime {
 }
 
 extension AppletLibrary {
-  var playEntries: [LibraryEntry] {
-    entries.filter { !hidden.contains($0.id) && !hub.contains($0.id) }
+  var playEntries: [(entry: LibraryEntry, category: String)] {
+    entries.compactMap { entry in
+      guard !hidden.contains(entry.id), !hub.contains(entry.id),
+            let category = entry.package.manifest.playCategory else { return nil }
+      return (entry, category)
+    }
   }
 }

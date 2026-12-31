@@ -6,6 +6,13 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Changed
+
+- Play hides shelf hints when a controller is connected or after four seconds. On Mac, move the pointer to the bottom to bring them back. VoiceOver keeps them visible.
+- When Play opens, the Noodle logo writes itself over the loading shelves. Press a key, click or use the controller to skip it. Reduce Motion skips it automatically.
+- On Mac, Play shows only games and other noodlets with controller support. Switch categories using the tabs, which appear only when there’s more than one category. Games without controller support still open from the Library.
+- Select or point to a game in the Library to see if it lacks controller support. If the bot that made the game can answer, right-click the card and choose Ask for Controller Support to prepare an editable message.
+
 ### Fixed
 
 - On Windows, changes to spaces and pins now retry in order if Windows briefly denies access to the file. The window stays responsive while saving.

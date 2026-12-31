@@ -50,6 +50,39 @@ import XCTest
         try await Task.sleep(for: .milliseconds(200))
     }
 
+    func testAppletOfferRemainsUnderGamesWithoutPlayableHubTitles() {
+        let local = LibraryListing(id: UUID(), kind: .noodlet, title: "Local", hasControls: true)
+        for offer in [AppletController.PlayOffer.install, .update] {
+            for listings in [[], [local]] {
+                let shelf = PlayShelf.entries(listings, offer: offer) { item, category in
+                    XCTFail("Local titles need Applet before they can play")
+                    return PlayTitle(id: item.playID, name: item.title, category: category, opened: nil, picture: { nil }, clip: { nil })
+                }
+                XCTAssertEqual(shelf.map(\.category), ["games"])
+                XCTAssertEqual(shelf.map(\.id), ["applet-\(offer.rawValue)-games"])
+                XCTAssertTrue(shelf.allSatisfy(PlayShelf.isOffer))
+            }
+        }
+    }
+
+    func testOnlyPlayableTitlesCreateShelvesWithAppletAvailable() {
+        let touch = LibraryListing(id: UUID(), kind: .noodlet, title: "Tap", category: "games", isGame: true, hasControls: false)
+        let media = LibraryListing(id: UUID(), kind: .noodlet, title: "Radio", category: "media", hasControls: true, hub: "home")
+        let game = LibraryListing(id: UUID(), kind: .noodlet, title: "Orbit", hasControls: true, hub: "home")
+        XCTAssertTrue(touch.gameWithoutController)
+        XCTAssertFalse(media.gameWithoutController)
+        func titles(_ items: [LibraryListing], offer: AppletController.PlayOffer? = nil) -> [PlayTitle] {
+            PlayShelf.entries(items, offer: offer) { item, category in
+                PlayTitle(id: item.playID, name: item.title, category: category, opened: nil, picture: { nil }, clip: { nil })
+            }
+        }
+        XCTAssertTrue(titles([touch]).isEmpty)
+        XCTAssertEqual(titles([media], offer: .install).map(\.category), ["media", "media"])
+        let shelf = titles([touch, media, game], offer: .install)
+        XCTAssertEqual(shelf.map(\.category), ["media", "games", "games", "media"])
+        XCTAssertEqual(shelf.filter(PlayShelf.isOffer).count, 2)
+    }
+
     func testOldAndMissingAppletNeverGetAnOpenAndLeaveHubGamesPlayable() async throws {
         for installed in [false, true] {
             let recorder = OpenRecorder()
@@ -63,12 +96,12 @@ import XCTest
             try await applets.listedNoodlets()
             let offer: AppletController.PlayOffer = installed ? .update : .install
             XCTAssertEqual(applets.playOffer, offer)
-            let local = LibraryListing(id: UUID(), kind: .noodlet, title: "Local", isGame: true)
-            let hub = LibraryListing(id: UUID(), kind: .noodlet, title: "Remote", isGame: true, hub: "home")
-            let shelf = PlayShelf.entries([local, hub], offer: applets.playOffer) { item in
-                PlayTitle(id: item.playID, name: item.title, game: true, opened: nil, picture: { nil }, clip: { nil })
+            let local = LibraryListing(id: UUID(), kind: .noodlet, title: "Local", isGame: true, hasControls: true)
+            let hub = LibraryListing(id: UUID(), kind: .noodlet, title: "Remote", isGame: true, hasControls: true, hub: "home")
+            let shelf = PlayShelf.entries([local, hub], offer: applets.playOffer) { item, category in
+                PlayTitle(id: item.playID, name: item.title, category: category, opened: nil, picture: { nil }, clip: { nil })
             }
-            XCTAssertEqual(shelf.map(\.id), [hub.playID, PlayShelf.offerID(offer, games: true)])
+            XCTAssertEqual(shelf.map(\.id), [hub.playID, "applet-\(offer.rawValue)-games"])
             do {
                 try await applets.openNoodlet(NoodletLink.url(for: local.id), annotation: nil, play: (UUID(), 1))
                 XCTFail("Only an Applet that advertises Play may open a game")
