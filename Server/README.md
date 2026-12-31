@@ -629,6 +629,32 @@ sudo -u noodled noodlectl computer return "Build box"
 Once lent, the computer is Ada's as if Ada had made it: it shows in Noodle and Ada can give it to
 their bots. A computer someone already has is not lent to anyone else until you take it back.
 
+## WebKit on Ubuntu 24.04
+
+Applet and Browser use Bubblewrap to sandbox web pages. On Ubuntu 24.04, AppArmor can prevent
+the service from creating the user namespace it needs. In Server 0.22.0 the service starts
+but can stop when it opens its first page.
+
+Skip these steps if AppArmor is off, if `sysctl -n kernel.apparmor_restrict_unprivileged_userns`
+doesn't print `1`, or if your machine already has a working profile for Bubblewrap or the
+service. Keep WebKit’s sandbox and Ubuntu’s user namespace restrictions on.
+
+From the directory containing the unpacked download, set `service` to `nappletd` for Applet
+or `nbrowserd` for Browser. Run this once for each service you install, before starting it.
+The profile applies to that service’s executable in its standard location. Ubuntu loads it
+again at boot.
+
+```
+service=nappletd
+sudo install -m 644 "$service/$service.apparmor" "/etc/apparmor.d/$service"
+sudo apparmor_parser -r "/etc/apparmor.d/$service"
+```
+
+**Already running 0.22.0?** That download did not include a profile. Unpack the latest
+download for the same service and follow the steps above. You can keep the installed
+0.22.0 binary and configuration. Restart it with `sudo systemctl restart "$service"`
+when nobody is using it. Open a noodlet or browser page to check that it works.
+
 ## Noodlets
 
 Noodle Server Applet is a download of its own, for Linux on
@@ -645,6 +671,8 @@ same packages. Install the few things it uses from the system:
 sudo apt install curl libcurl4t64 bzip2 bubblewrap libegl1 libgl1 libgles2 libegl-mesa0 \
   libgl1-mesa-dri libgbm1 fonts-dejavu-core fontconfig-config
 ```
+
+On Ubuntu 24.04, follow [WebKit on Ubuntu 24.04](#webkit-on-ubuntu-2404) for this service.
 
 Give it an account of its own and put it in place. It works only from `/usr/local/lib/nappletd`:
 
@@ -726,6 +754,8 @@ same packages. Install the few things it uses from the system:
 sudo apt install curl libcurl4t64 bzip2 bubblewrap libegl1 libgl1 libgles2 libegl-mesa0 \
   libgl1-mesa-dri libgbm1 fonts-dejavu-core fontconfig-config
 ```
+
+On Ubuntu 24.04, follow [WebKit on Ubuntu 24.04](#webkit-on-ubuntu-2404) for this service.
 
 Give it an account of its own and put it in place. It works only from `/usr/local/lib/nbrowserd`:
 

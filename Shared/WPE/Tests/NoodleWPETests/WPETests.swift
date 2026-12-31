@@ -2,10 +2,19 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
-import NoodleWPE
+@testable import NoodleWPE
 import XCTest
 
 final class WPETests: XCTestCase {
+    func testSandboxStartupDiagnostics() {
+        func problem(_ path: String) -> String? {
+            WPEWebKit.sandboxProblem(bubblewrap: URL(fileURLWithPath: path))
+        }
+        XCTAssertNil(problem("/bin/true"))
+        XCTAssertTrue(problem("/bin/false")?.contains("AppArmor") == true)
+        XCTAssertTrue(problem("/missing/bwrap")?.contains("bubblewrap package") == true)
+    }
+
     /// The WebKit a Server host carries plays media only through the GStreamer plugins and fetches only through the TLS
     /// module it carries, never a mix of those and the system's.
     func testABundledWebKitUsesOnlyWhatItCarries() throws {

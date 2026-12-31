@@ -6,6 +6,31 @@ import Foundation
 
 /// WPE WebKit as every Server host starts it, and the calls into its pages they all make.
 public enum WPEWebKit {
+    /// Check the user and network namespaces before WebKit tries to launch its first sandboxed process.
+    public static func sandboxProblem() -> String? {
+        sandboxProblem(bubblewrap: URL(fileURLWithPath: "/usr/bin/bwrap"))
+    }
+
+    static func sandboxProblem(bubblewrap: URL) -> String? {
+        guard FileManager.default.isExecutableFile(atPath: bubblewrap.path) else {
+            return "Install the bubblewrap package. WebKit needs \(bubblewrap.path)."
+        }
+        let probe = Process()
+        probe.executableURL = bubblewrap
+        probe.arguments = ["--unshare-user", "--unshare-net", "--ro-bind", "/", "/", "--", "/bin/true"]
+        let errors = Pipe()
+        probe.standardError = errors
+        do { try probe.run() }
+        catch { return "Cannot start bubblewrap: \(error.localizedDescription)" }
+        let detail = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        probe.waitUntilExit()
+        guard probe.terminationStatus != 0 else { return nil }
+        let reason = detail.isEmpty ? "status \(probe.terminationStatus)" : detail
+        return "WebKit cannot start its sandbox (\(reason)). Check user and network namespace support. "
+            + "On Ubuntu 24.04, see WebKit on Ubuntu 24.04 in the Server README for the service AppArmor profile."
+    }
+
     /// Starts WebKit, once, with `scheme` as its pages' own if there is one. `webkit` is the WebKit the host carries,
     /// used with what it carries when it is there; `data` is where WebKit may keep what it learns about it.
     public static func start(scheme: String?, webkit: URL?, data: URL) {
