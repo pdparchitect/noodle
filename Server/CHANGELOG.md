@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- On Linux, Browser and Applet check where a website name points before connecting, including after a redirect. Pages restricted to the public web need direct internet access, including on installations that previously used a company proxy.
+
+### Fixed
+
+- On Linux servers, scrolling in live views of noodlets and browser pages now moves the content under the pointer.
+
 ## [0.23.0] - 2026-12-31
 
 ### Added

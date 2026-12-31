@@ -9,10 +9,17 @@ All notable changes to Noodle are documented here, following
 ### Added
 
 - Choose **Window → Library** (**⌥⌘L**) to see your noodlets, computers and browsers in a window of their own: each category a row of cards, with a search over all of them and your spaces to switch between. Use the arrow keys and Return to choose and open cards, including on category pages and in search results. As you move, the window scrolls to keep the focused card clear of the edges. If a card disappears, focus moves to a nearby card. VoiceOver names the kind of card.
+- On Windows, find Hub computers in sidebar search or with Ctrl+K and `!`. Pin them beside chats from search or Computers. In All and your own spaces, drag pins to reorder them or choose Move Up or Move Down from their menu. If a Hub is offline when you first edit pins in All, its old pins appear when it loads.
+
+### Changed
+
+- On Windows, Noodle hides computer and noodlet cards that your Hub or plan turns off and leaves that Hub out of Computers when computers are off.
 
 ### Fixed
 
 - Your own keyboard shortcuts all stay when a new version adds a shortcut whose key you already use. The new one starts without a key.
+- On Windows, opening a chat from the command palette no longer briefly replaces sidebar pictures with initials.
+- On Windows, the attachment and send buttons line up with the message box and have equal spacing.
 
 ## [0.118.0] - 2026-12-31
 

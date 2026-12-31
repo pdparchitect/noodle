@@ -94,8 +94,9 @@ import SurfaceEncoding
         let relay = Unmanaged.passRetained(SessionRelay(browserID: browserID, engine: self))
         var callbacks = NWSessionCallbacks(download: Self.download, download_finished: Self.downloadFinished)
         guard let pointer = nw_session_new(data.path, cache.path, folder.appendingPathComponent("Incoming").path, largest,
-                                          &callbacks, relay.toOpaque()) else {
+                                          localNetwork, &callbacks, relay.toOpaque()) else {
             relay.release()
+            if !localNetwork, let reason = nw_proxy_error() { throw BrowserError(String(cString: reason)) }
             throw BrowserError("WebKit could not keep this browser's data.")
         }
         sessions[browserID] = (pointer, relay)
@@ -214,7 +215,7 @@ import SurfaceEncoding
                                             width: Int32(WPEBrowserEngine.width), height: Int32(WPEBrowserEngine.height),
                                             scripts: nil, script_count: 0,
                                             frame_scripts: frameScripts.baseAddress, frame_script_count: frameScripts.count,
-                                            content_rules: rulesPointer, filter_store: filterPath, muted: muted, popups: true)
+                                            content_rules: rulesPointer, filter_store: filterPath, muted: muted, popups: true, local_network: false)
                     return nw_page_new(&setup, &callbacks, relay.toOpaque(), &error)
                 }
             }

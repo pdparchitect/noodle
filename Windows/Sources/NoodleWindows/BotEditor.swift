@@ -5,6 +5,7 @@ import Foundation
 import HubClient
 import HubLink
 import NoodleBrand
+import Observation
 import WindowsFoundation
 import WinUI
 
@@ -221,6 +222,25 @@ import WinUI
         updateSignInHint()
         showIcon()
         fillTools()
+        for (index, place) in places.enumerated() {
+            if let hub = place.chats as? HubChats { followComputers(hub, at: index) }
+        }
+    }
+
+    /// A plan can change while this dialog is open. Keep edits to the other tabs.
+    private func followComputers(_ hub: HubChats, at index: Int) {
+        let offered = hub.offersComputers, listed = hub.computers
+        withObservationTracking {
+            _ = (hub.offersComputers, hub.computers)
+        } onChange: { [weak self, weak hub] in
+            Task { @MainActor in
+                guard let self, let hub else { return }
+                self.followComputers(hub, at: index)
+                guard self.place == index, offered != hub.offersComputers || listed != hub.computers else { return }
+                self.toolsPlace = nil
+                self.fillTools()
+            }
+        }
     }
 
     /// What is ticked: what the bot uses, with the person's changes over it.
@@ -287,10 +307,17 @@ import WinUI
         let chats = places[place].chats, hub = chats as? HubChats
         let subject = bot ?? LinkBot(id: Foundation.UUID(), conversationID: Foundation.UUID(), draft: draft, createdAt: Date())
         for (kind, name) in [(HubChats.Tool.connection, "Tools"), (.computer, "Computers"), (.browser, "Browsers")] {
-            let tools = (chats as? any ToolActions)?.tools(kind, for: subject) ?? []
+            let visible = kind == .connection || (kind == .computer ? hub?.offersComputers == true : hub != nil)
+            let item: SelectorBarItem = Xaml.find(dialog, name + "Item")
+            if !visible, item.isSelected {
+                let tabs: SelectorBar = Xaml.find(dialog, "Tabs")
+                tabs.selectedItem = Xaml.find(dialog, "GeneralItem") as SelectorBarItem
+            }
+            item.visibility = visible ? .visible : .collapsed
+            if !visible { changes[kind] = nil }
+            let tools = visible ? (chats as? any ToolActions)?.tools(kind, for: subject) ?? [] : []
             assigned[kind] = Set(tools.filter(\.assigned).map(\.id))
             chosen[kind] = Self.ticked(assigned: assigned[kind] ?? [], changes: changes[kind] ?? [:])
-            (Xaml.find(dialog, name + "Item") as FrameworkElement).visibility = kind == .connection || hub != nil ? .visible : .collapsed
             let panel: StackPanel = Xaml.find(dialog, name + "Tab")
             panel.children.clear()
             if kind == .connection, let hub {
@@ -330,6 +357,7 @@ import WinUI
     private func assignTools(to bot: LinkBot) async throws {
         guard let tools = places[place].chats as? any ToolActions else { return }
         for kind in [HubChats.Tool.connection, .computer, .browser] {
+            if kind == .computer, (tools as? HubChats)?.offersComputers != true { continue }
             let before = assigned[kind] ?? [], after = chosen[kind] ?? []
             for id in after.subtracting(before) { try await tools.setAssigned(true, kind, id, for: bot) }
             for id in before.subtracting(after) { try await tools.setAssigned(false, kind, id, for: bot) }

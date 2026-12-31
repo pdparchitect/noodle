@@ -25,6 +25,7 @@ import WinUI
     private var sections: [ChatSection] = []
     private var archived: [ChatRow] = []
     private var selection: String?
+    private var sidebarItems: [String: NavigationViewItem] = [:]
     private var archivedItem: NavigationViewItem?
     private let notifier = Notifier()
     private var badgeCount = 0
@@ -36,6 +37,8 @@ import WinUI
     private var searching: Task<Void, Never>?
     private var card: ProfileCard?
     private var localCard: ProfileCard?
+    private var pinSpaceID: Foundation.UUID?
+    private var draggedPin: (row: String, space: Spaces.Choice)?
     private var contextMenus: [String: MenuFlyout] = [:]
     private var work: WorkViews?
     private let sidebarMenu = MenuFlyout()
@@ -206,6 +209,10 @@ import WinUI
                         // ItemInvoked precedes SelectionChanged. Only an explicit invocation takes focus
                         // from the sidebar, never a refresh or a right-click on another row.
                         let id = item.conversationID
+                        if id.hasPrefix("library/") {
+                            self?.openComputer(id)
+                            return
+                        }
                         // Invoke handles a repeated click on the same search result, too.
                         if id.hasPrefix("match/") {
                             if (self?.navigation.selectedItem as? ConversationItem)?.conversationID == id {
@@ -526,6 +533,11 @@ import WinUI
                 catch { await Dialog.tell("That didn’t work", error.localizedDescription, over: root) }
             }
         })
+        for item in hubs?.spaceHubs.flatMap(\.library) ?? [] {
+            let bots = hubs?.computerHubs.first { $0.spaceKey == item.hub }?.bots ?? []
+            let names = bots.filter { item.bots.contains($0.id) }.map { $0.draft.name }
+            items.append(.computer(item, bots: names) { [weak self] in self?.openComputer($0) })
+        }
         if !places.isEmpty {
             items.append(.command("New Bot", glyph: "\u{E8FA}", shortcut: .newBot) { [weak self] in self?.perform(.newBot) })
         }
@@ -679,10 +691,10 @@ import WinUI
         }
         if work != nil {
             menu.items.append(MenuFlyoutSeparator())
-            if let hubs, hubs.hasHubs {
+            if let hubs, !hubs.computerHubs.isEmpty {
                 add("Computers") { [weak self] in
                     guard let self else { return }
-                    let computers = ComputersPage(hubs: hubs)
+                    let computers = ComputersPage(hubs: hubs, desktop: self.desktop)
                     self.computers = computers
                     computers.back = { [weak self] in self?.returnToChat() }
                     self.showPage(computers.root)
@@ -797,7 +809,13 @@ import WinUI
         }
         selection = nil
         select(chat)
-        fillPane()
+        // The command palette and notifications open an existing row. Keep its loaded picture.
+        if let item = sidebarItems[chat], selection == chat {
+            if archived.contains(where: { $0.id == chat }) { archivedItem?.isExpanded = true }
+            navigation.selectedItem = item
+        } else {
+            fillPane()
+        }
     }
 
     /// What the person chose for a file in a message, through the Hub, or on this PC for saving and showing it.
@@ -924,13 +942,26 @@ import WinUI
             self.selection = nil
             self.sections = []
         }
-        if sections != self.sections || archived != self.archived {
+        let pinSpace = isSearching ? nil : space?.pinSpace?.id
+        if sections != self.sections || archived != self.archived || pinSpace != pinSpaceID {
+            let badgesOnly = pinSpace == pinSpaceID && archived == self.archived && sections.count == self.sections.count
+                && zip(sections, self.sections).allSatisfy { $0.canUpdateBadges(from: $1) }
+            pinSpaceID = pinSpace
             self.sections = sections
             self.archived = archived
-            fillPane()
+            if badgesOnly {
+                for section in sections {
+                    for row in section.rows {
+                        guard let item = sidebarItems[row.id], (item.infoBadge != nil) != row.isUnread else { continue }
+                        item.infoBadge = row.isUnread ? InfoBadge() : nil
+                    }
+                }
+            } else {
+                fillPane()
+            }
         }
         if let tasks, page === tasks.root { tasks.refresh() }
-        ComputerWindow.closeExcept(hubs?.hubs.chats ?? [])
+        ComputerWindow.closeExcept(hubs?.computerHubs ?? [])
         if let computers, page === computers.root { computers.refresh() }
         let unread = source.unreadCount
         if unread != badgeCount {
@@ -962,7 +993,7 @@ import WinUI
     private func shownSections(in space: DesktopSpace?) -> [ChatSection] {
         guard isSearching, let hubs else { return desktop?.sections(in: space) ?? source.sections }
         let found = local.sections(matching: searchText) + hubs.sections(matching: searchText)
-        return DesktopSource.searchSections(found, messages: foundMessages, in: space)
+        return DesktopSource.searchSections(found, messages: foundMessages, in: space, search: ConversationSearch(searchText))
     }
 
     /// Bots and groups filter as the words are typed; the Hubs are asked for messages once typing pauses.
@@ -987,7 +1018,15 @@ import WinUI
         }
     }
 
-    private static func opensOnItsOwn(_ id: String) -> Bool { id.hasPrefix("approval/") || id.hasPrefix("task/") }
+    private func openComputer(_ id: String) {
+        guard let hubs, let item = hubs.spaceHubs.flatMap(\.library).first(where: { $0.sidebarID == id }),
+              let chats = hubs.computerHubs.first(where: { $0.spaceKey == item.hub }) else { return }
+        ComputerWindow.show(on: chats, computer: item.id, title: item.title)
+    }
+
+    private static func opensOnItsOwn(_ id: String) -> Bool {
+        id.hasPrefix("approval/") || id.hasPrefix("task/") || id.hasPrefix("library/")
+    }
 
     private func select(_ id: String) {
         // A held call or a task opens on its own, and the conversation on screen stays.
@@ -1027,7 +1066,9 @@ import WinUI
     private func fillPane() {
         let items = navigation.menuItems!
         let archivedWasOpen = archivedItem?.isExpanded == true
+        draggedPin = nil
         items.clear()
+        sidebarItems.removeAll()
         contextMenus.removeAll()
         var first: (String, NavigationViewItem)?, selected: NavigationViewItem?
         for section in sections {
@@ -1087,6 +1128,7 @@ import WinUI
 
     private func item(for chat: ChatRow) -> NavigationViewItem {
         let item = ConversationItem(conversationID: chat.id)
+        sidebarItems[chat.id] = item
         // The picture, the name, and on its right when anything was last said there.
         let row = Xaml.load(Self.row) as! Grid
         let match = chat.id.hasPrefix("match/") && !chat.tip.isEmpty
@@ -1110,14 +1152,24 @@ import WinUI
             snippet.text = line
             snippet.visibility = .visible
         }
-        (Xaml.find(row, "Time") as TextBlock).text = SidebarTimestamp.text(for: chat.lastActivity)
+        if chat.listing == nil { (Xaml.find(row, "Time") as TextBlock).text = SidebarTimestamp.text(for: chat.lastActivity) }
         item.content = row
         try? AutomationProperties.setName(item, match ? title + ", " + chat.title : [title, chat.pause?.summary].compactMap { $0 }.joined(separator: ", "))
         // The bot's picture, or for a group the People glyph on a gradient, before the name.
-        (Xaml.find(row, "Picture") as Grid).children.append(BotAvatar.element(chat.picture, name: title, size: 24))
+        let picture: Grid = Xaml.find(row, "Picture")
+        if chat.listing != nil {
+            item.selectsOnInvoked = false
+            let icon = FontIcon()
+            icon.glyph = "\u{E7F4}"
+            picture.children.append(icon)
+            try? AutomationProperties.setName(item, "\(title), computer, \(chat.detail)")
+        } else {
+            picture.children.append(BotAvatar.element(chat.picture, name: title, size: 24))
+        }
+        if chat.isPinned, pinSpaceID != nil { allowMoving(item, row: row) }
         if chat.isUnread { item.infoBadge = InfoBadge() }
         (Xaml.find(row, "Working") as Grid).visibility = chat.isWorking ? .visible : .collapsed
-        if source.canOrganize && !Self.opensOnItsOwn(chat.id) && !chat.id.hasPrefix("match/") {
+        if source.canOrganize && (chat.listing != nil || !Self.opensOnItsOwn(chat.id)) && !chat.id.hasPrefix("match/") {
             let menu = MenuFlyout()
             // Resolve this row when the menu opens. A notification override need not redraw the sidebar.
             menu.opening.addHandler { [weak self, weak menu] _, _ in
@@ -1210,27 +1262,82 @@ import WinUI
         }
     }
 
+    private func allowMoving(_ item: ConversationItem, row: Grid) {
+        let id = item.conversationID
+        item.dragSource = row
+        row.canDrag = true
+        item.allowDrop = true
+        row.dragStarting.addHandler { [weak self] _, args in
+            MainActor.assumeIsolated {
+                guard let self, let space = self.desktop?.shownSpace, let args, let data = args.data else { return }
+                // Only a marker leaves the window. The actual pin stays here.
+                do { try data.setData("Noodle.SidebarPin", "pin") } catch { args.cancel = true; return }
+                args.allowedOperations = .move
+                data.requestedOperation = .move
+                self.draggedPin = (id, space.spaces.shown)
+            }
+        }
+        row.dropCompleted.addHandler { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.draggedPin = nil }
+        }
+        item.dragOver.addHandler { [weak self] _, args in
+            MainActor.assumeIsolated {
+                guard let dragged = self?.draggedPin, dragged.row != id else { return }
+                args?.acceptedOperation = .move
+                args?.handled = true
+            }
+        }
+        item.drop.addHandler { [weak self] _, args in
+            MainActor.assumeIsolated {
+                guard let self, let dragged = self.draggedPin else { return }
+                self.draggedPin = nil
+                args?.acceptedOperation = .move
+                args?.handled = true
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    do { try self.desktop?.movePin(dragged.row, onto: id, in: dragged.space) }
+                    catch { await Dialog.tell("Couldn’t move pin", error.localizedDescription, over: self.root) }
+                }
+            }
+        }
+    }
+
     private func fill(_ menu: MenuFlyout, for chat: ChatRow) {
         menu.items.clear()
         let id = chat.id
-        guard let target = source.chat(id) else { return }
         func add(_ title: String, _ action: @escaping @MainActor () async throws -> Void) {
             let item = MenuFlyoutItem()
             item.text = title
             item.click.addHandler { [weak self] _, _ in
                 Task { @MainActor in
-                    guard let self, self.source.chat(id) != nil else { return }
+                    guard let self, chat.listing != nil || self.source.chat(id) != nil else { return }
                     do { try await action() } catch { await Dialog.tell("That didn’t work", error.localizedDescription, over: self.root) }
                 }
             }
             menu.items.append(item)
         }
+        func pins() {
+            add(chat.isPinned ? "Unpin" : "Pin") { [source] in try await source.setPinned(!chat.isPinned, id) }
+            guard let desktop, pinSpaceID != nil, let rows = sections.first(where: { $0.title == "Pinned" })?.rows,
+                  let index = rows.firstIndex(where: { $0.id == id }) else { return }
+            let choice = desktop.shownSpace.spaces.shown
+            for (label, position) in [("Move Up", index - 1), ("Move Down", index + 1)] where rows.indices.contains(position) {
+                let target = rows[position].id
+                add(label) { try desktop.movePin(id, onto: target, in: choice) }
+            }
+        }
+        if chat.listing != nil {
+            add("Open") { [weak self] in self?.openComputer(id) }
+            if desktop?.shownSpace.pinSpace != nil { pins() }
+            return
+        }
+        guard let target = source.chat(id) else { return }
         add("Open in New Window") { [weak self] in self?.openWindow(id) }
         add("Float on Top") { [weak self] in self?.openWindow(id, floating: true) }
         if let spaceMenu { menu.items.append(spaceMenu.submenu(for: id)) }
         if !chat.isArchived {
             menu.items.append(MenuFlyoutSeparator())
-            add(chat.isPinned ? "Unpin" : "Pin") { [source] in try await source.setPinned(!chat.isPinned, id) }
+            pins()
             let profile = DesktopSource.isLocal(id) ? localCard : card
             profile?.addActions(for: id, to: menu)
             if target.canStop { add("Stop") { [source] in try await source.stop(id) } }
@@ -1244,7 +1351,7 @@ import WinUI
 
     private static let row = """
     <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" ColumnSpacing="8">
+          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" ColumnSpacing="8" Background="Transparent">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="Auto"/>
         <ColumnDefinition Width="*"/>
@@ -1309,6 +1416,8 @@ import WinUI
 /// A sidebar row that knows its conversation, so a selection finds it without boxing an ID into Tag.
 private final class ConversationItem: NavigationViewItem {
     let conversationID: String
+    /// Keep the Swift wrapper alive for the row's drag handlers.
+    var dragSource: Grid?
 
     init(conversationID: String) {
         self.conversationID = conversationID

@@ -10,7 +10,7 @@
 
 // Pages in WPE WebKit, which runs on a thread of its own with GLib's main loop: a noodlet's in nappletd, a browser's
 // tab in nbrowserd. Every function here may be called from any thread: each hands its work to WebKit's thread.
-// Callbacks come on WebKit's thread. A callback left NULL is something the page doesn't do.
+// Page and session callbacks come on WebKit's thread. A callback left NULL is something the page doesn't do.
 
 typedef struct NWPage NWPage;
 typedef struct NWSession NWSession;
@@ -67,6 +67,8 @@ typedef struct {
     bool muted;
     // Whether its scripts may open windows without a click, which `popup` then hears of.
     bool popups;
+    // Only for a page with its own session. Default to the public web.
+    bool local_network;
 } NWPageSetup;
 
 typedef struct {
@@ -81,13 +83,19 @@ typedef void (*NWPicture)(void *call, int32_t width, int32_t height, int32_t str
                           const char *error);
 typedef void (*NWDone)(void *call, const char *error);
 
-// Starts WebKit's thread, once, registering `scheme` as the pages' own when it isn't NULL.
-void nw_start(const char *scheme);
+// Runs on a proxy worker for each numeric address before connecting.
+typedef bool (*NWPublicAddress)(const char *address);
+// Starts WebKit once, registering the pages' scheme and the service's random proxy password.
+void nw_start(const char *scheme, const char *token, NWPublicAddress check);
+
+// Why the proxy could not start, or NULL when available. Owned by the service.
+const char *nw_proxy_error(void);
 
 // Cookies, storage and caches in `data_directory` and `cache_directory`, for pages that share them; downloads land in
 // `download_directory` until the host moves them, and stop once past `largest_download` bytes, unless it is 0.
+// Unless local_network is set, every connection must use the service's own proxy.
 NWSession *nw_session_new(const char *data_directory, const char *cache_directory, const char *download_directory,
-                          uint64_t largest_download, const NWSessionCallbacks *callbacks, void *context);
+                          uint64_t largest_download, bool local_network, const NWSessionCallbacks *callbacks, void *context);
 // Deletes everything the session keeps, once none of its pages is left.
 void nw_session_clear(NWSession *session, void *call, NWDone done);
 // Lets go of it; pages still using it keep it until they stop.

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 #include "CNoodleWPE.h"
+#include "Proxy.h"
 
 #include <libsoup/soup.h>
 #include <png.h>
@@ -146,11 +147,20 @@ static gpointer run(gpointer loop) {
 
 typedef struct {
     const char *scheme;
+    const char *token;
+    NWPublicAddress check;
 } Start;
+
+static char *proxy_endpoint;
+
+const char *nw_proxy_error(void) {
+    return proxy_endpoint ? NULL : "The page could not open because the server's web proxy could not start. Ask the server administrator to check local socket access and restart the service.";
+}
 
 static gboolean start_context(gpointer data) {
     Start *start = data;
     web_context = webkit_web_context_new();
+    proxy_endpoint = nw_proxy_start(start->token, start->check);
     downloads = g_hash_table_new(g_direct_hash, g_direct_equal);
     if (start->scheme) {
         webkit_web_context_register_uri_scheme(web_context, start->scheme, serve, NULL, NULL);
@@ -161,7 +171,7 @@ static gboolean start_context(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
-void nw_start(const char *scheme) {
+void nw_start(const char *scheme, const char *token, NWPublicAddress check) {
     static gsize started = 0;
     if (g_once_init_enter(&started)) {
         main_context = g_main_context_default();
@@ -170,7 +180,7 @@ void nw_start(const char *scheme) {
         g_mutex_lock(&started_lock);
         while (!thread_started) g_cond_wait(&started_signal, &started_lock);
         g_mutex_unlock(&started_lock);
-        Start start = {.scheme = scheme};
+        Start start = {.scheme = scheme, .token = token, .check = check};
         on_thread_sync(start_context, &start);
         g_once_init_leave(&started, 1);
     }
@@ -232,24 +242,51 @@ typedef struct {
     NWSession *session;
     const char *data;
     const char *cache;
+    bool local_network;
 } MakeSession;
+
+// Both a browser profile and a noodlet's private session install their policy before
+// WebKit sees the first page. A missing listener must never mean a direct connection.
+static WebKitNetworkSession *network_session(const char *data, const char *cache, bool local_network) {
+    if (!local_network && !proxy_endpoint) return NULL;
+    WebKitNetworkSession *session = webkit_network_session_new(data, cache);
+    if (!local_network) {
+        // The username tags a session for the connection limit. The password is private to this service.
+        g_autofree char *identifier = g_uuid_string_random();
+        g_autofree char *uri = g_strdup_printf("socks5://%s:%s", identifier, proxy_endpoint);
+        WebKitNetworkProxySettings *proxy = webkit_network_proxy_settings_new(uri, NULL);
+        if (!proxy) {
+            g_object_unref(session);
+            return NULL;
+        }
+        webkit_network_session_set_proxy_settings(session, WEBKIT_NETWORK_PROXY_MODE_CUSTOM, proxy);
+        webkit_network_proxy_settings_free(proxy);
+    }
+    return session;
+}
 
 static gboolean make_session(gpointer data) {
     MakeSession *make = data;
-    make->session->session = webkit_network_session_new(make->data, make->cache);
+    make->session->session = network_session(make->data, make->cache, make->local_network);
+    if (!make->session->session) return G_SOURCE_REMOVE;
     g_signal_connect(make->session->session, "download-started", G_CALLBACK(download_started), make->session);
     return G_SOURCE_REMOVE;
 }
 
 NWSession *nw_session_new(const char *data_directory, const char *cache_directory, const char *download_directory,
-                          uint64_t largest_download, const NWSessionCallbacks *callbacks, void *context) {
+                          uint64_t largest_download, bool local_network, const NWSessionCallbacks *callbacks, void *context) {
     NWSession *session = g_new0(NWSession, 1);
     session->callbacks = *callbacks;
     session->context = context;
     session->downloads = g_strdup(download_directory);
     session->largest = largest_download;
-    MakeSession make = {.session = session, .data = data_directory, .cache = cache_directory};
+    MakeSession make = {.session = session, .data = data_directory, .cache = cache_directory, .local_network = local_network};
     on_thread_sync(make_session, &make);
+    if (!session->session) {
+        g_free(session->downloads);
+        g_free(session);
+        return NULL;
+    }
     return session;
 }
 
@@ -533,6 +570,9 @@ static gboolean create(gpointer data) {
     Create *create = data;
     const NWPageSetup *setup = create->setup;
     NWPage *page = create->page;
+    WebKitNetworkSession *session = setup->session ? g_object_ref(setup->session->session)
+                                                   : network_session(setup->data_directory, setup->cache_directory, setup->local_network);
+    if (!session) return G_SOURCE_REMOVE;
     WebKitUserContentManager *manager = webkit_user_content_manager_new();
     for (size_t index = 0; index < setup->frame_script_count; index++) {
         WebKitUserScript *script = webkit_user_script_new(setup->frame_scripts[index], WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
@@ -552,6 +592,13 @@ static gboolean create(gpointer data) {
     }
 
     WebKitSettings *settings = webkit_settings_new();
+    // Headless WPE can deliver wheel events without moving the page when threaded scrolling is on.
+    // Let WebKit scroll on its main thread, including inside overflow containers.
+    g_autoptr(WebKitFeatureList) features = webkit_settings_get_all_features();
+    WebKitFeature *threaded = webkit_feature_list_find(features, "ThreadedScrolling");
+    if (threaded) webkit_settings_set_feature_enabled(settings, threaded, FALSE);
+    // WebRTC has its own transport outside the session proxy.
+    webkit_settings_set_enable_webrtc(settings, FALSE);
     webkit_settings_set_enable_webgl(settings, TRUE);
     webkit_settings_set_enable_webaudio(settings, TRUE);
     webkit_settings_set_enable_media(settings, TRUE);
@@ -561,8 +608,6 @@ static gboolean create(gpointer data) {
     webkit_settings_set_enable_write_console_messages_to_stdout(settings, FALSE);
     webkit_settings_set_javascript_can_open_windows_automatically(settings, setup->popups);
 
-    WebKitNetworkSession *session = setup->session ? g_object_ref(setup->session->session)
-                                                   : webkit_network_session_new(setup->data_directory, setup->cache_directory);
     WebKitWebsitePolicies *policies = webkit_website_policies_new_with_policies("autoplay", WEBKIT_AUTOPLAY_ALLOW, NULL);
     WPEDisplay *display = wpe_display_headless_new();
     page->view = g_object_new(WEBKIT_TYPE_WEB_VIEW, "display", display, "user-content-manager", manager, "settings", settings,
@@ -603,7 +648,8 @@ NWPage *nw_page_new(const NWPageSetup *setup, const NWCallbacks *callbacks, void
     Create data = {.setup = setup, .page = page};
     on_thread_sync(create, &data);
     if (!page->view) {
-        *error = g_strdup("WebKit could not make the page.");
+        const char *reason = setup->local_network ? NULL : nw_proxy_error();
+        *error = g_strdup(reason ? reason : "WebKit could not make the page.");
         g_free(page->rules);
         g_free(page->filter_store);
         g_free(page);

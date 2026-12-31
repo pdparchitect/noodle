@@ -162,7 +162,7 @@ import NoodletFormat
 
   /// Whether a numeric address is on the public internet, not loopback, private, link-local,
   /// shared, multicast or reserved, including IPv4 carried inside IPv6.
-  nonisolated static func isPublic(address: String) -> Bool {
+  public nonisolated static func isPublic(address: String) -> Bool {
     var v4 = in_addr(), v6 = in6_addr()
     if inet_pton(AF_INET, address, &v4) == 1 {
       return isPublic(v4: withUnsafeBytes(of: v4) { Array($0) })
