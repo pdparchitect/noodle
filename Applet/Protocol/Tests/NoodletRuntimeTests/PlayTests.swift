@@ -16,6 +16,13 @@ import Testing
                   picture: { nil }, clip: { nil })
     }
 
+    @Test func controllerNoteOnlyShowsOnAnUnsupportedGameWhileSelectedOrHovered() {
+        #expect(!ControllerNote.isVisible(unsupported: true, selected: false, hovered: false))
+        #expect(ControllerNote.isVisible(unsupported: true, selected: true, hovered: false))
+        #expect(ControllerNote.isVisible(unsupported: true, selected: false, hovered: true))
+        #expect(!ControllerNote.isVisible(unsupported: false, selected: true, hovered: true))
+    }
+
     @Test func hintClockStartsAfterTheIntroAndSurvivesRotationAndKeys() {
         let board = PlayBoard()
         board.update([title("a", "A"), title("b", "B")])

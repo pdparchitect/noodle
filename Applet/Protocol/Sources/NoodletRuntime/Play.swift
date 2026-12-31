@@ -209,6 +209,11 @@ struct PlayHints {
 /// A game can still be opened in the Library even when it cannot be played with a controller.
 public struct ControllerNote: View {
     public static let text = "No controller support"
+
+    public static func isVisible(unsupported: Bool, selected: Bool, hovered: Bool) -> Bool {
+        unsupported && (selected || hovered)
+    }
+
     public init() {}
 
     public var body: some View {

@@ -25,6 +25,17 @@ public struct LibraryListing: Identifiable, Hashable, Sendable {
     public var gameWithoutController: Bool {
         kind == .noodlet && category == "games" && playCategory == nil
     }
+    /// A noodlet names its maker. Never guess between multiple bots or use an assigned device's bots.
+    public var controllerSupportAuthor: UUID? {
+        gameWithoutController && bots.count == 1 ? bots.first : nil
+    }
+
+    public func addingControllerSupportRequest(to draft: String) -> String {
+        let request = "Please add game controller support to “\(title)” so I can use it in Play."
+        if draft == request || draft.hasSuffix("\n" + request) { return draft }
+        return draft.isEmpty ? request : draft + "\n" + request
+    }
+
     /// A noodlet marked private, which can't be published.
     public var isPrivate: Bool
     /// The key of the Hub that keeps it; nil for this device's own.

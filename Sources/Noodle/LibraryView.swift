@@ -142,6 +142,29 @@ extension NoodleStore {
         }
     }
 
+    /// Only the game's maker, in the person's own direct chat on the same Mac or Hub.
+    func controllerSupportChat(for item: LibraryListing) -> UUID? {
+        guard let author = item.controllerSupportAuthor,
+              let agent = agents.first(where: { $0.id == author }), agent.archivedAt == nil, !agent.isSuspended(),
+              let chat = conversations.first(where: { $0.isShownHere && $0.kind == .direct && $0.participantIDs == [author] }),
+              pauseSummary(for: chat) == nil else { return nil }
+        let mirror = hubMirror(forAgent: author)
+        guard mirror === hubMirror(forConversation: chat.id), mirror?.pairing.hub?.key.spaceKey == item.hub else { return nil }
+        switch runtimeStatus(for: chat) {
+        case .ready, .working: return chat.id
+        case .idle, .failed: return nil
+        }
+    }
+
+    /// A menu can outlive its listing or a bot's availability. Never redirect an old request to a new maker.
+    func prepareControllerSupport(for item: LibraryListing, in chat: UUID) -> Bool {
+        guard let current = everyLibraryListing.first(where: { $0.kind == .noodlet && $0.pin == item.pin }),
+              current.controllerSupportAuthor == item.controllerSupportAuthor,
+              controllerSupportChat(for: current) == chat else { return false }
+        setDraft(current.addingControllerSupportRequest(to: draft(for: chat)), for: chat)
+        return true
+    }
+
     func openListing(_ item: LibraryListing) {
         Task {
             do { try await open(item) } catch is CancellationError {} catch { errorMessage = error.localizedDescription }
@@ -185,11 +208,18 @@ struct LibraryPin: View {
 
 /// The menu of something in the Library, wherever it is shown.
 struct LibraryMenu: View {
+    @Environment(\.openWindow) private var openWindow
     @Environment(NoodleStore.self) private var store
     let item: LibraryListing
 
     var body: some View {
         Button("Open") { store.openListing(item) }
+        if let chat = store.controllerSupportChat(for: item) {
+            Button("Ask for Controller Support") {
+                guard store.prepareControllerSupport(for: item, in: chat) else { return }
+                if !store.conversationWindows.focus(chat) { openWindow(id: "conversation", value: chat) }
+            }
+        }
         Divider()
         if store.isPinned(item.pin) {
             Button("Unpin") { store.setPinned(false, item.pin) }
@@ -258,7 +288,8 @@ struct LibraryCard: View {
     let item: LibraryListing
     /// Only the separate Library window drives focus. The profile buttons keep their own keyboard actions.
     var keyboard: (focus: FocusState<LibraryWindow.Place?>.Binding, place: LibraryWindow.Place)?
-    private var focused: Bool { keyboard.map { $0.focus.wrappedValue == $0.place } ?? false }
+    @FocusState private var buttonFocused: Bool
+    private var focused: Bool { keyboard.map { $0.focus.wrappedValue == $0.place } ?? buttonFocused }
     @State private var picture: NSImage?
     @State private var hovered = false
     /// Its preview video, played in place of its picture while the pointer rests on it.
@@ -276,7 +307,11 @@ struct LibraryCard: View {
                     // Clicks are the card's.
                     .overlay { if let clip { ClipView(url: clip).allowsHitTesting(false).accessibilityHidden(true) } }
                     .clipped()
-                    .overlay(alignment: .bottomLeading) { if item.gameWithoutController { ControllerNote() } }
+                    .overlay(alignment: .bottomLeading) {
+                        if ControllerNote.isVisible(unsupported: item.gameWithoutController, selected: focused, hovered: hovered) {
+                            ControllerNote()
+                        }
+                    }
                 HStack(spacing: 8) {
                     if picture != nil { LibraryIcon(item: item, size: 22) }
                     Text(item.title).font(.system(size: 13.5, weight: .semibold)).lineLimit(1).help(item.title)
@@ -328,7 +363,7 @@ struct LibraryCard: View {
                         return .handled
                     }
             } else {
-                button
+                button.focused($buttonFocused)
             }
         }
         .overlay(alignment: .bottomTrailing) { bots.frame(height: 24).padding(.horizontal, 12).padding(.vertical, 9) }

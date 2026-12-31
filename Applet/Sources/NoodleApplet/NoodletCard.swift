@@ -27,6 +27,7 @@ struct NoodletCard: View {
   @State private var picture: CGImage?
   @State private var unreadable = false
   @State private var hovered = false
+  @FocusState private var selected: Bool
   /// Whether its video plays in place of its picture.
   @State private var plays = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -40,6 +41,7 @@ struct NoodletCard: View {
     // The last one stays until a new one is read.
     let image = wanted.flatMap { $0.ready ?? picture }
     let running = runtime.isRunning(entry.id)
+    let unsupported = entry.package.manifest.category == "games" && entry.package.manifest.playCategory == nil
     return VStack(alignment: .leading, spacing: 0) {
       Button {
         runtime.open(entry.package)
@@ -74,11 +76,13 @@ struct NoodletCard: View {
           }.padding(12)
         }.frame(height: 160).clipped()
           .overlay(alignment: .bottomLeading) {
-            if entry.package.manifest.category == "games", entry.package.manifest.playCategory == nil {
+            if ControllerNote.isVisible(unsupported: unsupported, selected: selected, hovered: hovered) {
               ControllerNote()
             }
           }
       }.buttonStyle(.plain)
+        .focused($selected)
+        .accessibilityLabel(unsupported ? entry.title + ", " + ControllerNote.text : entry.title)
       VStack(alignment: .leading, spacing: 8) {
         HStack {
           icon(22)

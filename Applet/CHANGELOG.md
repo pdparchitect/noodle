@@ -5,6 +5,7 @@
 ### Changed
 
 - Play shows only games and other noodlets with controller support. Switch categories using the tabs, which appear only when there’s more than one category. Games without controller support still open from the Library.
+- Select or point to a game in the Library to see if it lacks controller support.
 
 ## [0.41.0] - 2026-12-31
 
