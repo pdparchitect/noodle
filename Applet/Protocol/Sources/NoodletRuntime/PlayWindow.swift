@@ -71,7 +71,7 @@ import SwiftUI
         gamePad = nil
         board.pointing = false
         refresh = board.refresh(from: sources(), load: load)
-        host(PlayScreen(board: board, local: local))
+        host(PlayScreen(board: board, local: local).playIntro(board))
         makeKeyAndOrderFront(nil)
         // Applet yields activation before announcing the close. Claim it from the same
         // process, so Finder does not take focus as the game's full-screen Space disappears.
@@ -81,6 +81,7 @@ import SwiftUI
             NSApp.activate(ignoringOtherApps: true)
         }
         board.pad.menu = { [weak board] move in
+            guard board?.intro.skip() == false else { return }
             board?.pointing = false
             board?.controller = true
             board?.move(move)
@@ -98,6 +99,7 @@ import SwiftUI
 
     func start(_ title: PlayTitle) {
         guard playing == nil else { return }
+        board.intro.skip()
         let id = UUID()
         playing = id
         refresh?.cancel()
@@ -204,6 +206,15 @@ import SwiftUI
     }
 
     public override func sendEvent(_ event: NSEvent) {
+        if playing == nil, !board.intro.finished {
+            switch event.type {
+            case .keyDown where event.keyCode == 53: close(); return
+            case .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown:
+                board.intro.skip()
+                return
+            default: break
+            }
+        }
         if playing != nil, event.type == .keyDown || event.type == .keyUp, event.keyCode == 53 {
             guard !event.isARepeat else { return }
             if let pad = gamePad, pad.menu == nil {

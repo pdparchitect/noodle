@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Changed
 
+- When Play opens, the Noodle logo writes itself over the loading shelves. Press a key, click or use the controller to skip it. Reduce Motion skips it automatically.
 - On Mac, Play shows only games and other noodlets with controller support. Switch categories using the tabs, which appear only when there’s more than one category. Games without controller support still open from the Library.
 
 ## [0.120.0] - 2026-12-31

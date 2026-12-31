@@ -49,7 +49,11 @@ struct PlayButtons: Equatable {
 
 /// The same moves from a controller or the keyboard. Selection survives a change in order.
 @MainActor @Observable public final class PlayBoard {
-    public init() {}
+    public let intro = PlayIntro()
+
+    public init() {
+        pad.onOtherMenuButton = { [weak intro] in intro?.skip() }
+    }
 
     private(set) var tabs: [String] = []
     private(set) var category = "games"

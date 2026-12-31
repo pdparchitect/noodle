@@ -115,7 +115,7 @@ import Testing
 
     @Test func phoneRemoteUsesGridMovesAndKeepsSteeringWhenDisplaysChange() {
         let console = Console()
-        console.booted = true
+        console.board.intro.skip()
         let titles = ["A", "B", "C", "D"].map { title($0, category: "games") }
         console.updateGrid(titles, restoring: true)
         var exits = 0
@@ -138,8 +138,7 @@ import Testing
         var exits = 0
         console.takeController { exits += 1 }
         console.hardware.menu?(.back)
-        #expect(exits == 0)
-        console.booted = true
+        #expect(exits == 0 && console.board.intro.finished)
         console.hardware.menu?(.back)
         #expect(exits == 1)
         console.play(title("Race", category: "games"))
@@ -208,8 +207,7 @@ import Testing
         let console = Console()
         let racer = title("Racer", category: "games")
         console.respond(.choose)
-        #expect(console.playing == nil)
-        console.booted = true
+        #expect(console.playing == nil && console.board.intro.finished)
         console.play(racer)
         #expect(console.playing?.id == racer.id)
         console.leave()

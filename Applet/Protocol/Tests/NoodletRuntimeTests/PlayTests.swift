@@ -132,6 +132,42 @@ import Testing
     }
 
     #if os(macOS)
+    @Test func introUsesOneClockAndReduceMotionSkipsBeforeDrawing() {
+        let board = PlayBoard()
+        let now = Date()
+        board.intro.begin(at: now, reduceMotion: false)
+        board.intro.begin(at: now.addingTimeInterval(1), reduceMotion: false)
+        #expect(board.intro.started == now && !board.intro.finished)
+        #expect(PlayIntro.duration == 2.25)
+        board.pad.onOtherMenuButton?()
+        #expect(board.intro.finished && !board.intro.skip())
+        let next = PlayBoard()
+        next.intro.begin(at: now, reduceMotion: true)
+        next.intro.begin(at: now, reduceMotion: false)
+        #expect(next.intro.started == nil && next.intro.finished)
+    }
+
+    @Test func introConsumesTheFirstKeyOrClickAndEscapeClosesInstead() throws {
+        _ = NSApplication.shared
+        guard let screen = NSScreen.main else { return }
+        for key: UInt16 in [0, 36, 53, 123, 999] {
+            let game = title("1", "Game")
+            let window = PlayWindow(screen: screen, local: false, load: { [game] }, launch: { _, _, _ in })
+            defer { window.close() }
+            window.board.update([game])
+            let event = key == 999
+                ? NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
+                : NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                    windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "",
+                    isARepeat: false, keyCode: key)
+            window.sendEvent(try #require(event))
+            #expect(window.playing == nil)
+            if key == 53 { #expect(window.contentView == nil) }
+            else { #expect(window.board.intro.finished) }
+        }
+    }
+
     @Test func keysAndGamepadUseTheSameMoves() {
         #expect(PlayWindow.input(123) == .left)
         #expect(PlayWindow.input(124) == .right)
@@ -210,7 +246,7 @@ import Testing
         window.finish(id)
         #expect(window.playing == next)
         window.finish(next, problem: "Ended")
-        #expect(window.board.problem == "Ended")
+        #expect(window.board.problem == "Ended" && window.board.intro.finished)
         window.board.move(.choose)
         #expect(window.board.problem == nil && window.board.current?.id == game.id)
     }

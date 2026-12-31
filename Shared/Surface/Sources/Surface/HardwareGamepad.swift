@@ -34,6 +34,8 @@ import Observation
     /// What the View button does (Create on PlayStation, − on Switch), which games played with
     /// keys leave free. The home button is no use: the system always takes it.
     @ObservationIgnored public var onView: (() -> Void)?
+    /// Buttons with no normal menu action can still skip a presentation.
+    @ObservationIgnored public var onOtherMenuButton: (() -> Void)?
     /// Only Play repeats directions. Other menus still move once per tilt.
     @ObservationIgnored public var repeatsDirections = false
     @ObservationIgnored private var repeating: Task<Void, Never>?
@@ -181,7 +183,8 @@ import Observation
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     if let menu = self.menu {
-                        if pressed, let input { menu(input) }
+                        guard pressed else { return }
+                        if let input { menu(input) } else { self.onOtherMenuButton?() }
                     } else if let key {
                         self.set(source, pressed ? [key] : [])
                     }
@@ -211,9 +214,15 @@ import Observation
             full.rightThumbstick.valueChangedHandler = steer("right stick", pad: 1)
             buttons = [full.buttonA, full.buttonB, full.buttonX, full.buttonY, full.leftShoulder, full.rightShoulder,
                        full.leftTrigger, full.rightTrigger]
+            full.leftThumbstickButton?.pressedChangedHandler = press("left stick button", nil)
+            full.rightThumbstickButton?.pressedChangedHandler = press("right stick button", nil)
             watchMenu(full.buttonMenu)
             full.buttonOptions?.pressedChangedHandler = { [weak self] _, _, pressed in
-                MainActor.assumeIsolated { if pressed { self?.onView?() } }
+                MainActor.assumeIsolated {
+                    guard let self, pressed else { return }
+                    if self.menu != nil, let other = self.onOtherMenuButton { other() }
+                    else { self.onView?() }
+                }
             }
             offer(GamepadController(pads: 2, buttons: buttons.indices.map(String.init), menu: true))
         } else if let remote = next.microGamepad {
@@ -315,6 +324,8 @@ import Observation
             [full.dpad, full.leftThumbstick, full.rightThumbstick].forEach { $0.valueChangedHandler = nil }
             [full.buttonA, full.buttonB, full.buttonX, full.buttonY, full.leftShoulder, full.rightShoulder, full.leftTrigger,
              full.rightTrigger].forEach { $0.pressedChangedHandler = nil }
+            full.leftThumbstickButton?.pressedChangedHandler = nil
+            full.rightThumbstickButton?.pressedChangedHandler = nil
             full.buttonMenu.pressedChangedHandler = nil
             full.buttonOptions?.pressedChangedHandler = nil
         } else if let remote = old.microGamepad {

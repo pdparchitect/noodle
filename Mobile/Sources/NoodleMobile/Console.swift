@@ -4,7 +4,6 @@
 import GameController
 import HubLink
 import Network
-import NoodleBrand
 import NoodletRuntime
 import SwiftUI
 
@@ -110,8 +109,6 @@ enum ConsolePad {
     var selection = ConsoleSelection()
     /// The noodlet playing, in place of the shelves.
     private(set) var playing: ConsoleTitle?
-    /// Whether the start-up has finished and the shelves show.
-    var booted = false
     private(set) var isLoading = false
     private var pictures: [String: Data] = [:]
     /// A controller in hand steers the shelves.
@@ -203,7 +200,7 @@ enum ConsolePad {
 
     /// A controller's press on the shelves.
     func respond(_ input: HardwareGamepad.MenuInput) {
-        guard booted, playing == nil else { return }
+        guard playing == nil, !board.intro.skip() else { return }
         if grid != nil {
             board.controller = true
             board.move(input)
@@ -220,6 +217,7 @@ enum ConsolePad {
 
     /// The noodlet takes the controller in hand while it plays.
     func play(_ title: ConsoleTitle) {
+        board.intro.skip()
         select(title)
         releaseController()
         playing = title
@@ -292,14 +290,13 @@ struct ConsoleView: View {
     /// On the phone, or on the TV while the phone becomes its controller.
     private var shelves: some View {
         ZStack {
-            if !console.booted {
-                ConsoleStart(console: console)
-            } else if tvAvailable {
+            if tvAvailable {
                 ConsoleController(console: console, haptics: haptics) { dismiss() }
             } else {
                 ConsoleHome(console: console, onTV: false) { dismiss() }
             }
         }
+        .playIntro(console.board, drawsWordmark: !tvAvailable)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         .onAppear {
@@ -310,39 +307,8 @@ struct ConsoleView: View {
             console.takeController { dismiss() }
         }
         .externalScreen(enabled: .constant(true), available: $tvAvailable) {
-            if console.booted {
-                ConsoleHome(console: console, onTV: true) { dismiss() }
-            } else {
-                ConsoleStart(console: console, onTV: true)
-            }
-        }
-    }
-}
-
-/// The wordmark written on as the console starts, as a console shows its maker's mark.
-private struct ConsoleStart: View {
-    let console: Console
-    var onTV = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var written = false
-
-    var body: some View {
-        GeometryReader { proxy in
-            let width = min(proxy.size.width * 0.4, 420)
-            Wordmark(progress: written ? 1 : 0, wordWidth: width)
-                .stroke(.white, style: StrokeStyle(lineWidth: Wordmark.lineWidth(forWordWidth: width), lineCap: .round, lineJoin: .round))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .background(.black)
-        .ignoresSafeArea()
-        .accessibilityLabel("Noodle")
-        .task {
-            withAnimation(.easeInOut(duration: 1.4)) { written = true }
-            // The phone's start-up leads; the TV's only draws along.
-            guard !onTV else { return }
-            if reduceMotion { return console.booted = true }
-            try? await Task.sleep(for: .seconds(1.9))
-            withAnimation(.easeOut(duration: 0.35)) { console.booted = true }
+            ConsoleHome(console: console, onTV: true) { dismiss() }
+                .playIntro(console.board)
         }
     }
 }
