@@ -10,6 +10,15 @@ No changelog entries for `website/` changes; they would trigger rebuilds.
 
 Do not publish a release unless the user explicitly asks.
 
+# Issues
+
+Label every issue you create with each product and platform it is about, besides `bug` or `enhancement`:
+
+- Product: `noodle`, `hub`, `server`, `computer`, `browser`, `applet`, `terminal`, `pion`, `rook`.
+- Platform: `macos`, `windows`, `linux`, `ios`.
+
+Leave out either kind when the issue is general. If a label is missing on GitHub, create it with that name.
+
 # Crediting people
 
 External pull requests are closed; people contribute through issues. When a commit comes from an issue opened by someone outside the project, end its message with `Co-authored-by: Name <ID+username@users.noreply.github.com>` for that person, unless they asked not to be credited. Get the numeric ID with `gh api users/USERNAME --jq .id`. Never use their real email address. Keep the line when squashing or merging.
