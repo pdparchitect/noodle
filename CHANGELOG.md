@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Usage now counts Codex calls under the model serving each turn, including reroutes, and uses the model an ACP session reports even when it differs from the bot’s settings.
 - On Mac, model downloads double-check free space when macOS reports zero, so they can start when there is enough room.
 
 ## [0.121.0] - 2026-12-31

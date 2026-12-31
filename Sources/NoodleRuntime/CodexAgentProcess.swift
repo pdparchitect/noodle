@@ -79,8 +79,14 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
     private var interruptingTurnID: String?
     private var finishedTurnID: String?
     private var threadModel: String?
+    // Codex reroutes one turn. Its last usage can still arrive during the next turn.
+    private var turnModel: String?
+    private var finishedTurnModel: String?
+    private var runningModel: String? { turnModel ?? threadModel }
+    private var subagentRoutes: [String: (turn: String, model: String)] = [:]
     /// The model of each subagent thread started from this bot's thread, or from one of those, as Codex announced it.
     private var subagentModels: [String: String] = [:]
+    private var earlyReroute: [String: Any]?
     private var earlyTurnCompletion: [String: Any]?
     private var earlyTurnError: [String: Any]?
     private var turnErrorDetail: String?
@@ -234,6 +240,7 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
         purposes.removeAll()
         turnIsActive = false
         activeTurnID = nil
+        earlyReroute = nil
         earlyTurnCompletion = nil
         earlyTurnError = nil
         turnErrorDetail = nil
@@ -437,6 +444,11 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
                 }
                 threadID = id
                 threadModel = result["model"] as? String
+                turnModel = nil
+                finishedTurnID = nil
+                finishedTurnModel = nil
+                subagentModels.removeAll()
+                subagentRoutes.removeAll()
                 guard saveState(threadID: id) else { startupTimeout?.cancel(); return }
                 setThreadName(id)
             case .setThreadName:
@@ -454,6 +466,10 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
                 turnIsActive = true
                 update(.working, snapshot.detail)
                 if reason.isScheduled { onHeartbeat() }
+                if let route = earlyReroute {
+                    earlyReroute = nil
+                    handle(route)
+                }
                 if let error = earlyTurnError {
                     earlyTurnError = nil
                     handle(error)
@@ -528,16 +544,32 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
            let parent = thread["parentThreadId"] as? String, parent == threadID || subagentModels[parent] != nil {
             subagentModels[id] = thread["model"] as? String ?? threadModel ?? ""
         }
+        if method == "model/rerouted", let params, let thread = params["threadId"] as? String,
+           let turn = params["turnId"] as? String, let model = params["toModel"] as? String,
+           FxProtocol.validIdentifier(model) {
+            if thread == threadID, turnIsActive, turn == activeTurnID {
+                turnModel = model
+            } else if thread == threadID, turn == finishedTurnID {
+                finishedTurnModel = model
+            } else if thread == threadID, turnIsActive, activeTurnID == nil {
+                earlyReroute = message
+            } else if subagentModels[thread] != nil {
+                subagentRoutes[thread] = (turn, model)
+            }
+            return
+        }
         // The last call's usage may arrive after its turn has completed. A subagent's calls are the bot's too, in
         // turns of their own.
         if method == "thread/tokenUsage/updated", var params = message["params"] as? [String: Any],
            let thread = params["threadId"] as? String {
             if thread == threadID, let reportedTurn = params["turnId"] as? String,
                reportedTurn == activeTurnID || reportedTurn == finishedTurnID {
-                params["model"] = threadModel
+                params["model"] = reportedTurn == activeTurnID ? runningModel : finishedTurnModel
                 onActivity(["method": method, "params": params])
             } else if let model = subagentModels[thread] {
-                params["model"] = model
+                if let route = subagentRoutes[thread], route.turn == params["turnId"] as? String {
+                    params["model"] = route.model
+                } else { params["model"] = model }
                 onActivity(["method": method, "params": params])
             }
         }
@@ -600,6 +632,8 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
             }
             turnIsActive = false
             finishedTurnID = activeTurnID
+            finishedTurnModel = runningModel
+            turnModel = nil
             speakAnswer(of: activeTurnID)
             self.activeTurnID = nil
             interruptingTurnID = nil
@@ -781,6 +815,7 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
         interruptingTurnID = nil
         spokenTurnID = nil
         lastAgentMessage = nil
+        earlyReroute = nil
         earlyTurnCompletion = nil
         earlyTurnError = nil
         turnErrorDetail = nil

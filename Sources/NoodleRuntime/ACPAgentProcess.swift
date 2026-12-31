@@ -306,6 +306,15 @@ public final class ACPAgentProcess: AgentRuntimeProcess {
             connection.write(try JSONSerialization.data(withJSONObject: object) + Data([10]))
         } catch { terminated(error.localizedDescription) }
     }
+    /// ACP agents report the selected model as a config option or in the older models object.
+    private func readModel(_ result: [String: Any]) {
+        if let id = DevinProtocol.currentModel(fromSession: result)
+            ?? ((result["models"] as? [String: Any])?["currentModelId"] as? String),
+           FxProtocol.validIdentifier(id) {
+            sessionModel = id
+        }
+    }
+
     private func receive(_ object: [String: Any]) {
         guard !stopped, running else { return }
         if let method = object["method"] as? String {
@@ -320,7 +329,11 @@ public final class ACPAgentProcess: AgentRuntimeProcess {
                 } else {
                     send(["jsonrpc": "2.0", "id": id.json, "error": ["code": -32601, "message": "Unsupported client request"]])
                 }
-            } else if method == "session/update", params["sessionId"] as? String == sessionID, turnIsActive {
+            } else if method == "session/update", let sessionID, params["sessionId"] as? String == sessionID {
+                if let update = params["update"] as? [String: Any], update["sessionUpdate"] as? String == "config_option_update" {
+                    readModel(update)
+                }
+                guard turnIsActive else { return }
                 onActivity(object)
                 trace.outputObserved()
                 if let update = params["update"] as? [String: Any] {
@@ -431,8 +444,8 @@ public final class ACPAgentProcess: AgentRuntimeProcess {
             openSession()
         case .create, .load:
             if let returned = result["sessionId"] as? String { sessionID = returned }
-            sessionModel = configuration.modelIdentifier ?? (result["models"] as? [String: Any])?["currentModelId"] as? String
-                ?? (provider == .devin ? DevinProtocol.currentModel(fromSession: result) : nil)
+            sessionModel = nil
+            readModel(result)
             guard let sessionID, FxProtocol.validIdentifier(sessionID) else { terminated("\(name) did not identify its session"); return }
             do {
                 try FileManager.default.createDirectory(at: stateURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -455,15 +468,17 @@ public final class ACPAgentProcess: AgentRuntimeProcess {
             if let meta = result["_meta"] as? [String: Any], let model = meta["model"] as? [String: Any], model["Err"] != nil {
                 terminated("Grok Build rejected the selected model."); return
             }
+            readModel(result)
             configureEffort()
         case .effort:
+            readModel(result)
             sessionReady()
         case .sessionCleanup:
             break
         case .prompt:
             // Per-turn usage is only in the response, which is not a session update.
             if let usage = result["usage"] as? [String: Any] {
-                onActivity(["model": sessionModel ?? "", "result": ["usage": usage]])
+                onActivity(["model": sessionModel ?? configuration.modelIdentifier ?? "", "result": ["usage": usage]])
             }
             if let usageLimitDetail {
                 pause(usageLimitDetail, failure: .usageLimit)
