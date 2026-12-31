@@ -8,7 +8,8 @@ import HubLink
 extension Script {
     func body(stdin: () throws -> Data?) throws -> String {
         let value: String
-        if let text { value = text }
+        if let text, text != "-" { value = text }
+        else if text == nil, !files.isEmpty { value = "" }
         else if let data = try stdin() {
             guard let decoded = String(data: data, encoding: .utf8) else { throw ScriptFailure.usage("Supply UTF-8 text.") }
             value = decoded
@@ -39,6 +40,7 @@ extension HubScript {
     }
 
     func send(to thread: HubThread, inputIsTerminal: Bool) async throws {
+        if inputIsTerminal, script.text == "-" { throw ScriptFailure.usage("Pipe UTF-8 text when using -.") }
         let text = try script.body { inputIsTerminal ? nil : try FileHandle.standardInput.readToEnd() }
         let files = try script.attachmentURLs().map { url in
             let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0

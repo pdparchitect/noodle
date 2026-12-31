@@ -29,7 +29,8 @@ struct NoodleTerminalApp {
           status TARGET           Show each bot's phase and pause reason.
           messages TARGET         Read messages [--limit 1..100] [--before N | --after N].
           approvals ls            List calls waiting for approval.
-          send TARGET [TEXT]      Send text or UTF-8 stdin. Repeat --attach FILE for files.
+          send TARGET [TEXT|-]    Read stdin with - or when neither text nor files are given.
+                                  Repeat --attach FILE to send files.
           kick BOT                Restart a bot when the Hub permits it without confirmation.
           watch TARGET            Stream JSON lines [--bot NAME|ID] [--kind message|phase]
                                   [--mention NAME] [--match TEXT].

@@ -89,6 +89,22 @@ struct ScriptTests {
         #expect(throws: ScriptFailure.self) { try Script(["send", "Team", "one", "two"]) }
     }
 
+    @Test func attachmentsLeaveAnOpenPipeUntouchedUnlessDashRequestsIt() throws {
+        let pipe = Pipe()
+        let bytes = Data("next command\n".utf8)
+        try pipe.fileHandleForWriting.write(contentsOf: bytes)
+        defer { try? pipe.fileHandleForWriting.close() }
+        let files = try Script(["send", "Team", "--attach", "report.txt"])
+        #expect(try files.body {
+            Issue.record("Attachment-only sends must not touch stdin")
+            return nil
+        } == "Sent 1 attachment")
+        let dash = try Script(["send", "Team", "-", "--attach", "report.txt"])
+        #expect(try dash.body { try pipe.fileHandleForReading.read(upToCount: bytes.count) } == "next command\n")
+        let plain = try Script(["send", "Team", "-"])
+        #expect(try plain.body { Data("from stdin".utf8) } == "from stdin")
+    }
+
     @Test func filesAreExplicitAndMustBeRegular() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)

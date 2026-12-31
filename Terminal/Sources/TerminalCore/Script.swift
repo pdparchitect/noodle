@@ -51,7 +51,7 @@ package struct Script {
         var literal = false, json = false
         var args = arguments.makeIterator()
         while let word = args.next() {
-            if literal || !word.hasPrefix("-") { words.append(word); continue }
+            if literal || word == "-" || !word.hasPrefix("-") { words.append(word); continue }
             if word == "--" { literal = true; continue }
             if word == "--json" { json = true; continue }
             if word == "--attach" {
@@ -78,7 +78,7 @@ package struct Script {
             guard words.count == 2, words[1] == "ls" else { throw unsupported }
         case .send:
             guard (2...3).contains(words.count), !words[1].isEmpty else {
-                throw ScriptFailure.usage("Use noodle send TARGET [TEXT] [--attach FILE].")
+                throw ScriptFailure.usage("Use noodle send TARGET [TEXT|-] [--attach FILE].")
             }
         case .kick:
             guard words.count == 2, !words[1].isEmpty else { throw ScriptFailure.usage("Use noodle kick BOT.") }
