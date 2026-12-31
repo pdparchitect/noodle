@@ -81,16 +81,36 @@ import ProductIdentity
     /// The person's noodlets on this Mac, as Noodle Applet last listed them.
     public internal(set) var noodlets: [AppletItem] = []
     @ObservationIgnored private var hasListed = false
+    public enum PlayOffer: String { case install, update }
+    public private(set) var playOffer: PlayOffer?
+
+    /// Check the running provider before sending a foreground open. Older Applets
+    /// ignore unknown fields and would otherwise open an ordinary window.
+    private func checkPlay() async throws {
+        guard isInstalled() else {
+            playOffer = .install
+            throw AppletError("Install Noodle Applet to play games on this Mac.")
+        }
+        let reply = try await call(AppletRequest(.list)).checked()
+        guard reply.features?.contains(AppletResponse.playFeature) == true else {
+            playOffer = .update
+            throw AppletError("Update Noodle Applet to play games on this Mac.")
+        }
+        playOffer = nil
+    }
     /// The noodlets as they are now, or while Noodle Applet is closed as it last listed them; launched only to list
     /// them a first time.
     @discardableResult public func listedNoodlets() async throws -> [AppletItem] {
         guard isInstalled() else {
+            playOffer = .install
+            hasListed = false
             if !noodlets.isEmpty { noodlets = [] }
             return []
         }
         let request = AppletRequest(.list)
-        let listed = hasListed ? await answer(request) : try await call(request).checked()
-        guard let items = listed?.items else { return noodlets }
+        let listed = hasListed && playOffer != .update ? await answer(request) : try await call(request).checked()
+        guard let listed, let items = listed.items else { return noodlets }
+        playOffer = listed.features?.contains(AppletResponse.playFeature) == true ? nil : .update
         hasListed = true
         if items != noodlets { noodlets = items }
         return items
@@ -140,6 +160,8 @@ import ProductIdentity
         if closingTestSession { request.closeTestSession = true }
         try Task.checkCancellation()
         guard let play else { return try await call(request).checked() }
+        try await checkPlay()
+        try Task.checkCancellation()
         return try await withTaskCancellationHandler {
             let response = try await call(request)
             // Cancellation can overtake the initial request on a second connection.

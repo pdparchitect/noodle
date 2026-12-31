@@ -244,6 +244,11 @@ extension SurfaceStreamer: @retroactive NoodletLiveView {}
       }
       return AppletResponse()
     }
+    if input.operation == .list, identity == AppletBuildIdentity.current.noodleID {
+      var response = await perform(input, caller: identity, surface: socket)
+      response.features = (response.features ?? []) + [AppletResponse.playFeature]
+      return response
+    }
     guard let display = input.playDisplay else { return await perform(input, caller: identity, surface: socket) }
     guard identity == AppletBuildIdentity.current.noodleID, input.operation == .open, input.mode == "foreground", input.owner == nil else {
       return AppletResponse(error: "Only Noodle can open Play on this display.")

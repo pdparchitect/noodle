@@ -113,6 +113,27 @@ import Testing
         #expect(keys.count == 2 && window.playing == nil)
     }
 
+    @Test func escapeAndTheBackButtonsCancelAnUnansweredLaunch() async throws {
+        _ = NSApplication.shared
+        guard let screen = NSScreen.main else { return }
+        let game = title("1", "Game")
+        let window = PlayWindow(screen: screen, local: false, load: { [game] }, launch: { _, _, _ in
+            try await Task.sleep(for: .seconds(60))
+        })
+        defer { window.close() }
+        window.board.update([game])
+        window.start(game)
+        let first = try #require(window.playing)
+        window.waitForApplet(first)
+        window.sendEvent(try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+            charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)))
+        #expect(window.playing == nil && window.board.current?.id == game.id)
+        window.start(game)
+        window.board.pad.menu?(.back)
+        #expect(window.playing == nil && window.board.current?.id == game.id)
+    }
+
     @Test func appletExitAndFailedGameRestoreTheGridButAnOldCloseDoesNot() async throws {
         _ = NSApplication.shared
         guard let screen = NSScreen.main else { return }

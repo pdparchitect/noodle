@@ -269,6 +269,7 @@ public struct AppletResponse: Codable, Sendable {
     public var capabilities: [String]?
     /// What this Noodle Applet can do beyond its first version, on `list`.
     public var features: [String]?
+    public static let playFeature = "mac-play"
     /// Each permission the manifest declares: granted, denied or not-requested.
     public var permissions: [String: String]?
     /// The controls the manifest declares, for a viewer to show as a controller.

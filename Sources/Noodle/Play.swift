@@ -4,11 +4,37 @@
 import AppletBridge
 import HubLink
 import NoodleRuntime
+import NoodleRuntimeSettings
 import NoodletRuntime
 import SwiftUI
 
 extension LibraryListing {
     var playID: String { "\(hub ?? "")/\(id)" }
+}
+
+/// A missing or old companion only affects this Mac's titles. Keep Hub games
+/// playable and put the action at the end of each available shelf.
+enum PlayShelf {
+    static func entries(_ listings: [LibraryListing], offer: AppletController.PlayOffer?,
+                        title: (LibraryListing) -> PlayTitle) -> [PlayTitle] {
+        let available = listings.filter { $0.kind == .noodlet && (offer == nil || $0.hub != nil) }
+        var titles = available.map(title)
+        guard let offer else { return titles }
+        for games in [true, false] where titles.isEmpty || available.contains(where: { $0.isGame == games }) {
+            let action = offer == .install ? "Install Noodle Applet" : "Update Noodle Applet"
+            titles.append(PlayTitle(id: offerID(offer, games: games), name: action, game: games,
+                opened: nil, picture: { nil }, clip: { nil }, offer: offer == .install
+                    ? "Noodle Applet isn’t installed on this Mac."
+                    : "This Mac’s Noodle Applet is too old for Play."))
+        }
+        return titles
+    }
+
+    static func offerID(_ offer: AppletController.PlayOffer, games: Bool) -> String {
+        "applet-\(offer.rawValue)-\(games)"
+    }
+
+    static func isOffer(_ title: PlayTitle) -> Bool { title.id.hasPrefix("applet-") }
 }
 
 extension NoodleStore {
@@ -21,7 +47,7 @@ extension NoodleStore {
 
     func showPlay() {
         PlayWindow.show(local: false, refresh: { self.playRefreshes }) {
-            return self.everyLibraryListing.filter { $0.kind == .noodlet }.map { item in
+            PlayShelf.entries(self.everyLibraryListing, offer: self.applets.playOffer) { item in
                 let source = item.hub.map { self.mirror(withSpaceKey: $0)?.pairing.hub?.name ?? "Noodle Hub" }
                 return PlayTitle(id: item.playID, name: item.title, source: source ?? "This Mac",
                                  game: item.isGame, opened: item.openedAt, picture: {
@@ -29,6 +55,13 @@ extension NoodleStore {
                 }, clip: { await self.libraryClip(of: item) })
             }
         } launch: { window, title, id in
+            if PlayShelf.isOffer(title) {
+                guard NSWorkspace.shared.open(CompanionApp.applet.installURL) else {
+                    throw AppletError("Open Settings → Companion Apps to get Noodle Applet.")
+                }
+                window.close()
+                return
+            }
             guard let item = self.everyLibraryListing.first(where: { $0.kind == .noodlet && $0.playID == title.id }) else {
                 throw AppletError("This noodlet is no longer in the Library.")
             }

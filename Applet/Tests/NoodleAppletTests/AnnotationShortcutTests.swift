@@ -121,6 +121,52 @@ import XCTest
         XCTAssertFalse(web.window.isVisible)
     }
 
+    func testAppletAdvertisesPlayAndIgnoresACancelForAnOlderLaunch() async throws {
+        let identity = AppletBuildIdentity.current.noodleID
+        let listed = try await runtime.handle(AppletRequest(.list), identity: identity).checked()
+        XCTAssertTrue(listed.features?.contains(AppletResponse.playFeature) == true)
+        let (_, id) = try await install()
+        var open = AppletRequest(.open)
+        open.noodletID = id
+        open.mode = "foreground"
+        open.playDisplay = 0
+        let result = try await runtime.handle(open, identity: identity).checked()
+        let session = try XCTUnwrap(runtime.sessions[try XCTUnwrap(result.sessionID)])
+        let web = try XCTUnwrap(session.web)
+        var cancel = AppletRequest(.close)
+        cancel.cancelPlay = UUID()
+        _ = try await runtime.handle(cancel, identity: identity).checked()
+        XCTAssertTrue(web.window.isVisible)
+        cancel.cancelPlay = open.id
+        let denied = await runtime.handle(cancel, identity: AppletBuildIdentity.current.hubID)
+        XCTAssertNotNil(denied.error)
+        XCTAssertTrue(web.window.isVisible)
+        _ = try await runtime.handle(cancel, identity: identity).checked()
+        XCTAssertFalse(web.window.isVisible)
+    }
+
+    func testCancellingWhileTheGameLoadsDiscardsTheLateWindow() async throws {
+        let identity = AppletBuildIdentity.current.noodleID
+        let (_, id) = try await install()
+        var open = AppletRequest(.open)
+        open.noodletID = id
+        open.mode = "foreground"
+        open.playDisplay = 0
+        var cancel = AppletRequest(.close)
+        cancel.cancelPlay = open.id
+        var game: NSWindow?
+        let prepare = runtime.dispatcher.prepared
+        runtime.dispatcher.prepared = { [runtime] session in
+            prepare?(session)
+            game = session.web?.window
+            Task { @MainActor in _ = await runtime?.handle(cancel, identity: identity) }
+        }
+        let result = await runtime.handle(open, identity: identity)
+        XCTAssertNotNil(result.error)
+        XCTAssertNil(result.playProcessID)
+        XCTAssertFalse(try XCTUnwrap(game).isVisible)
+    }
+
     func testOnlyTheLocalPersonCanAskToPlay() async throws {
         let (_, id) = try await install()
         var open = AppletRequest(.open)

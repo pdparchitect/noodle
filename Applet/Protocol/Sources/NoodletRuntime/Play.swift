@@ -11,15 +11,17 @@ import SwiftUI
     public let id: String
     let name: String
     let source: String?
+    let offer: String?
     let game: Bool
     let opened: Date?
     let picture: @MainActor () async -> Image?
     let clip: @MainActor () async -> URL?
 
     public init(id: String, name: String, source: String? = nil, game: Bool, opened: Date?,
-                picture: @escaping @MainActor () async -> Image?, clip: @escaping @MainActor () async -> URL?) {
+                picture: @escaping @MainActor () async -> Image?, clip: @escaping @MainActor () async -> URL?, offer: String? = nil) {
         self.id = id
         self.name = name
+        self.offer = offer
         self.source = source
         self.game = game
         self.opened = opened
@@ -76,6 +78,7 @@ struct PlayButtons: Equatable {
                                   uniquingKeysWith: { first, _ in first })
         for item in entries where item.still == nil { item.still = pictures[item.id] }
         titles = entries.sorted {
+            if ($0.offer == nil) != ($1.offer == nil) { return $0.offer == nil }
             let a = $0.opened ?? .distantPast, b = $1.opened ?? .distantPast
             if a != b { return a > b }
             return $0.name.localizedStandardCompare($1.name) == .orderedAscending
@@ -239,7 +242,7 @@ struct PlayScreen: View {
                 }.padding(.vertical, 10 * scale)
             }
             .defaultScrollAnchor(.center, for: .alignment)
-            .onChange(of: selected, initial: true) {
+            .onChange(of: items.firstIndex { $0.id == selected }, initial: true) {
                 if let selected { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { reader.scrollTo(selected) } }
             }
         }
@@ -259,7 +262,7 @@ struct PlayScreen: View {
         HStack(spacing: 30 * scale) {
             if board.current != nil && board.problem == nil {
                 hint(board.buttons != nil ? "✚" : "← ↑ ↓ →", "Move", scale)
-                hint(board.buttons?.choose ?? "Return", board.onTabs ? "Select" : "Play", scale)
+                hint(board.buttons?.choose ?? "Return", board.onTabs ? "Select" : board.current?.offer == nil ? "Play" : "Open", scale)
             }
             Button { board.move(.back) } label: {
                 hint(board.buttons?.exit ?? "Esc", board.problem == nil ? "Exit" : "Back", scale)
@@ -279,6 +282,7 @@ private struct PlayCard: View {
     let width: CGFloat
     let focused: Bool
     @State private var clip: URL?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: width * 0.055)
@@ -286,7 +290,12 @@ private struct PlayCard: View {
             Color(white: 0.14)
                 .frame(width: width, height: width * 9 / 16)
                 .overlay {
-                    if let still = item.still { still.resizable().scaledToFill() }
+                    if let offer = item.offer {
+                        VStack(spacing: width * 0.03) {
+                            Image(systemName: "arrow.down.circle").font(.system(size: width * 0.12))
+                            Text(offer).font(.system(size: width * 0.059)).multilineTextAlignment(.center)
+                        }.padding(.horizontal, width * 0.06)
+                    } else if let still = item.still { still.resizable().scaledToFill() }
                     else { Image(systemName: item.game ? "gamecontroller.fill" : "square.grid.2x2.fill").font(.largeTitle) }
                 }
                 .overlay { if focused, let clip { ClipView(url: clip).id(clip).allowsHitTesting(false) } }
@@ -304,9 +313,9 @@ private struct PlayCard: View {
             let image = await item.picture()
             if !Task.isCancelled { item.still = image }
         }
-        .task(id: focused) {
+        .task(id: focused && !reduceMotion) {
             clip = nil
-            guard focused else { return }
+            guard focused, !reduceMotion, item.offer == nil else { return }
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled else { return }
             let file = await item.clip()
