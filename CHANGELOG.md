@@ -8,7 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
-- On Mac, Play, the Library and conversation cards use the picture that came with a local noodlet when Applet has no saved preview.
+- On Mac, Play and the Library show the picture that came with a local noodlet when Applet has no saved preview. Conversation cards can still ask Quick Look for a thumbnail if both pictures are missing.
 
 ## [0.119.0] - 2026-12-31
 

@@ -91,7 +91,7 @@ extension NoodleStore {
     func libraryPicture(of item: LibraryListing) async -> NSImage? {
         if let hub = item.hub { return await mirror(withSpaceKey: hub)?.library.picture(of: item.id).flatMap(NSImage.init(data:)) }
         guard connectsServices else { return nil }
-        return try? await NoodletAttachmentCard.load(NoodletLink.url(for: item.id), from: applets).image
+        return try? await NoodletAttachmentCard.load(NoodletLink.url(for: item.id), from: applets, policy: .library).image
     }
 
     /// A copy of a noodlet's preview video on this Mac; nil without one.

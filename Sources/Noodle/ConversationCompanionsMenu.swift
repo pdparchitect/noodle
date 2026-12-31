@@ -102,7 +102,7 @@ private struct CompanionRow: View {
                 return
             }
             do {
-                let preview = try await NoodletAttachmentCard.load(url, from: store.applets, presentedOnly: embedded)
+                let preview = try await NoodletAttachmentCard.load(url, from: store.applets, policy: embedded ? .embedded : .conversation)
                 noodletTitle = preview.title
                 noodletPreview = preview.image
             } catch { noodletUnavailable = true }
