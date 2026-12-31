@@ -53,6 +53,58 @@ import XCTest
         XCTAssertNil(requests.first?.mode)
     }
 
+    func testLibraryAndPlayPreferPresentedStillsThenUseOnlyBoundedPackagePictures() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let package = root.appendingPathComponent("Game").appendingPathExtension(AppletBuildIdentity.current.fileExtension)
+        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("{}".utf8).write(to: package.appendingPathComponent("noodlet.json"))
+        let file = package.appendingPathComponent("preview.png")
+        let id = UUID(), url = NoodletLink.url(for: id)
+        let bookmark = try package.bookmarkData()
+        func picture(_ width: Int) throws -> Data {
+            let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: 1, bitsPerSample: 8,
+                                          samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                          bytesPerRow: 0, bitsPerPixel: 0)
+            return try XCTUnwrap(bitmap?.representation(using: .png, properties: [:]))
+        }
+        func load(presented: Data? = nil, policy: NoodletAttachmentCard.PreviewPolicy = .library) async throws -> Int? {
+            let controller = AppletController(connection: { _ in
+                var response = AppletResponse()
+                response.noodletID = id
+                response.previewBookmark = bookmark
+                response.data = presented
+                response.mediaType = "image/png"
+                return response
+            })
+            let card = try await NoodletAttachmentCard.load(url, from: controller, policy: policy) { _ in
+                XCTFail("Quick Look is not needed for this preview")
+                return nil
+            }
+            return card.image?.representations.first?.pixelsWide
+        }
+
+        let png = try picture(2)
+        try png.write(to: file)
+        let bundled = try await load()
+        XCTAssertEqual(bundled, 2)
+        let presented = try await load(presented: picture(1))
+        XCTAssertEqual(presented, 1)
+        let conversation = try await load(policy: .conversation)
+        XCTAssertEqual(conversation, 2)
+        let embedded = try await load(policy: .embedded)
+        XCTAssertNil(embedded)
+        try (png + Data(count: 4 * 1_048_576 + 1 - png.count)).write(to: file)
+        let oversized = try await load()
+        XCTAssertNil(oversized)
+        try FileManager.default.removeItem(at: file)
+        let outside = root.appendingPathComponent("outside.png")
+        try png.write(to: outside)
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: outside)
+        let linked = try await load()
+        XCTAssertNil(linked)
+    }
+
     /// A missing offline preview must not cause Quick Look to render a package in another app.
     func testEmbeddedCardUsesOnlyThePresentedPicture() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -67,13 +119,16 @@ import XCTest
         response.previewBookmark = try package.bookmarkData()
         let reply = response
         let controller = AppletController(connection: { _ in reply })
-        let card = try await NoodletAttachmentCard.load(NoodletLink.url(for: id), from: controller, presentedOnly: true)
+        let card = try await NoodletAttachmentCard.load(NoodletLink.url(for: id), from: controller, policy: .embedded) { _ in
+            XCTFail("An embedded host must not ask Quick Look")
+            return nil
+        }
         XCTAssertEqual(card.title, "Board")
         XCTAssertNil(card.image)
     }
 
     /// The Shared popover shows what the conversation's card already loaded, without asking Applet again.
-    func testSharedPopoverReusesTheCardTheConversationLoaded() async throws {
+    func testConversationFallsBackToQuickLookAndLibraryDoesNotReplaceItsSharedPicture() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let package = root.appendingPathComponent("Flap.noodlet")
         try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
@@ -92,10 +147,22 @@ import XCTest
         })
         let url = NoodletLink.url(for: id)
         XCTAssertNil(NoodletAttachmentCard.shown(url))
-        _ = try await NoodletAttachmentCard.load(url, from: controller)
+        let rendered = NSImage(size: NSSize(width: 10, height: 10))
+        let card = try await NoodletAttachmentCard.load(url, from: controller, policy: .conversation) { target in
+            XCTAssertEqual(target.resolvingSymlinksInPath(), package.resolvingSymlinksInPath())
+            return rendered
+        }
+        XCTAssertTrue(card.image === rendered)
         XCTAssertEqual(NoodletAttachmentCard.shown(url)?.title, "Flap")
         let requests = await recorder.requests
         XCTAssertEqual(requests.count, 1)
+
+        let library = try await NoodletAttachmentCard.load(url, from: controller, policy: .library) { _ in
+            XCTFail("Play and Library must not ask Quick Look")
+            return nil
+        }
+        XCTAssertNil(library.image)
+        XCTAssertTrue(NoodletAttachmentCard.shown(url)?.image === rendered)
     }
 
     /// Applet serves only a few connections at once and drops the rest, so the Shared popover's
@@ -123,7 +190,12 @@ import XCTest
             return response
         })
         let loads = (0..<8).map { _ in
-            Task { try await NoodletAttachmentCard.load(NoodletLink.url(for: UUID()), from: controller) }
+            Task {
+                try await NoodletAttachmentCard.load(NoodletLink.url(for: UUID()), from: controller, policy: .conversation) { _ in
+                    XCTFail("Presented pictures take precedence over Quick Look")
+                    return nil
+                }
+            }
         }
         for load in loads { _ = try await load.value }
         let peak = await tracker.peak

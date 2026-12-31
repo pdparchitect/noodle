@@ -34,7 +34,7 @@ struct NoodletAttachmentCard: View {
         .task(id: shouldLoad) {
             guard shouldLoad else { return }
             do {
-                let preview = try await Self.load(url, from: store.applets, presentedOnly: embedded)
+                let preview = try await Self.load(url, from: store.applets, policy: embedded ? .embedded : .conversation)
                 guard !Task.isCancelled else { return }
                 title = preview.title
                 thumbnail = preview.image
@@ -50,20 +50,37 @@ struct NoodletAttachmentCard: View {
 
     @MainActor static func shown(_ url: URL) -> (title: String, image: NSImage?)? { loaded[url] }
 
-    /// The live noodlet's title and thumbnail, kept for the conversation's Shared popover.
-    @MainActor static func load(_ url: URL, from applets: AppletController, presentedOnly: Bool = false) async throws -> (title: String, image: NSImage?) {
-        let access = try await oneOfFew { try await applets.resolvePreview(url) }
-        defer { withExtendedLifetime(access) {} }
-        var image = access.imageData.flatMap(NSImage.init(data:))
-        // An embedded host keeps its previews private. Quick Look may start another app's renderer.
-        if image == nil, !presentedOnly { image = NSImage(contentsOf: access.url.appendingPathComponent("preview.png")) }
-        if image == nil, !presentedOnly {
-            let request = QLThumbnailGenerator.Request(fileAt: access.url,
-                size: CGSize(width: 560, height: 300), scale: 1, representationTypes: .all)
-            image = (try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request))?.nsImage
+    enum PreviewPolicy { case conversation, library, embedded }
+
+    /// Only conversation cards may ask another app's renderer. Keep the bookmark active until it answers.
+    @MainActor static func load(_ url: URL, from applets: AppletController, policy: PreviewPolicy,
+                                quickLook: @MainActor (URL) async -> NSImage? = thumbnail) async throws -> (title: String, image: NSImage?) {
+        let access: NoodletPreviewAccess
+        do { access = try await oneOfFew { try await applets.resolvePreview(url) } }
+        catch {
+            if !Task.isCancelled {
+                NSLog("Cannot resolve local noodlet preview (%@ %ld)", (error as NSError).domain, (error as NSError).code)
+            }
+            throw error
         }
-        loaded[url] = (access.title, image)
+        defer { withExtendedLifetime(access) {} }
+        func decode(_ data: Data) -> NSImage? {
+            let image = NSImage(data: data)
+            if image == nil { NSLog("Cannot decode local noodlet preview") }
+            return image
+        }
+        var image = access.imageData.flatMap(decode)
+        if image == nil, policy != .embedded { image = access.packagePicture().flatMap(decode) }
+        if image == nil, policy == .conversation { image = await quickLook(access.url) }
+        // Browsing Play or Library must not replace the card remembered for Shared.
+        if policy != .library { loaded[url] = (access.title, image) }
         return (access.title, image)
+    }
+
+    @MainActor private static func thumbnail(_ package: URL) async -> NSImage? {
+        let request = QLThumbnailGenerator.Request(fileAt: package,
+            size: CGSize(width: 560, height: 300), scale: 1, representationTypes: .all)
+        return (try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request))?.nsImage
     }
 
     @MainActor private static var asking = 0
