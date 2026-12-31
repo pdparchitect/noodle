@@ -149,6 +149,43 @@ enum Clipboard {
         }
     }
 
+    /// Publish PNG for modern apps and a device-independent bitmap for older Windows programs.
+    static func copyIcon(png: Data, dib: Data, owner: UInt64) throws {
+        let format = RegisterClipboardFormatW("PNG".wide)
+        guard format != 0, let handle = HWND(bitPattern: UInt(owner)) else { throw CocoaError(.fileWriteUnknown) }
+        func block(_ data: Data) throws -> HGLOBAL {
+            guard let memory = GlobalAlloc(UINT(GMEM_MOVEABLE), SIZE_T(data.count)) else { throw CocoaError(.fileWriteUnknown) }
+            guard let bytes = GlobalLock(memory) else {
+                GlobalFree(memory)
+                throw CocoaError(.fileWriteUnknown)
+            }
+            data.copyBytes(to: bytes.assumingMemoryBound(to: UInt8.self), count: data.count)
+            GlobalUnlock(memory)
+            return memory
+        }
+        // Allocate before emptying the clipboard. Windows owns each successful transfer.
+        var picture: HGLOBAL? = try block(png)
+        defer { if let picture { GlobalFree(picture) } }
+        var bitmap: HGLOBAL? = try block(dib)
+        defer { if let bitmap { GlobalFree(bitmap) } }
+        guard OpenClipboard(handle) else { throw CocoaError(.fileWriteUnknown) }
+        defer { CloseClipboard() }
+        guard EmptyClipboard(), SetClipboardData(format, picture) != nil else { throw CocoaError(.fileWriteUnknown) }
+        picture = nil
+        if SetClipboardData(UINT(CF_DIB), bitmap) != nil { bitmap = nil }
+    }
+
+    /// Invoked only by Paste on the icon. Explorer files take precedence over bitmap representations.
+    static func iconPicture() -> Data? {
+        let images = ["png", "jpg", "jpeg", "gif", "heic", "webp", "bmp", "tif", "tiff"]
+        if let url = files()?.first(where: { images.contains($0.pathExtension.lowercased()) }) {
+            guard let info = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+                  info.isRegularFile == true, let size = info.fileSize, size <= BackgroundPicture.limit else { return nil }
+            return try? Data(contentsOf: url)
+        }
+        return picture()
+    }
+
     /// The text on the clipboard, if any.
     static func text() -> String? {
         guard IsClipboardFormatAvailable(UINT(CF_UNICODETEXT)), OpenClipboard(nil) else { return nil }
