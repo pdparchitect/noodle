@@ -101,6 +101,16 @@ instead, or All again, and Control-O goes to the next. `/hub` lists your Hubs an
 they're connected; choose one to pair another device, manage its users if you're an admin,
 choose how groups notify you, or leave it.
 
+## Emoji
+
+Type `:sm` at the start of a message, after a space or after an opening bracket.
+Use Up and Down to highlight an emoji, then press Tab or Return to insert it.
+You can also click a row. Escape keeps the text you typed. Type a full name
+like `:smile:` to insert 😄 immediately. Control-Z restores the text in one step.
+
+Code between backticks, fenced code blocks and text the terminal marks as a paste
+stay as typed. Recent choices come first among similar matches for this session.
+
 ## Attach files
 
 Drop one or more files into a message. You can also paste a list of file paths. Each file

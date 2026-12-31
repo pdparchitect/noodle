@@ -70,12 +70,12 @@ final class KeyTests: XCTestCase {
         XCTAssertEqual(keys("\u{1B}[200~ab", "cd\u{1B}[201~"), [.paste("abcd")])
     }
 
-    func testOnlyTheMouseWheelIsReported() {
+    func testMouseWheelAndPrimaryPress() {
         XCTAssertEqual(keys("\u{1B}[<64;10;5M\u{1B}[<65;10;5M"), [.wheelUp, .wheelDown])
         // With Shift, Option or Control held, still the wheel.
         XCTAssertEqual(keys("\u{1B}[<68;1;1M\u{1B}[<81;1;1M"), [.wheelUp, .wheelDown])
-        // Clicks and releases mean nothing here.
-        XCTAssertEqual(keys("\u{1B}[<0;10;5M\u{1B}[<0;10;5m"), [])
+        XCTAssertEqual(keys("\u{1B}[<0;10;", "5M\u{1B}[<0;10;5m"), [.click(column: 10, row: 5)])
+        XCTAssertEqual(keys("\u{1B}[<4;10;5M\u{1B}[<32;10;5M\u{1B}[<0;0;5M\u{1B}[<0;;3M"), [])
         // The older report: the button plus 32, then the column and row.
         XCTAssertEqual(keys("\u{1B}[M\u{60}!!\u{1B}[M\u{61}!!"), [.wheelUp, .wheelDown])
     }

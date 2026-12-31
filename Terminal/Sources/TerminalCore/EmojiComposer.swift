@@ -27,6 +27,14 @@ package struct EmojiComposer {
         undo = nil
     }
 
+    /// Bracketed paste, prompts and slash commands insert text without opening or accepting a suggestion.
+    package mutating func insertLiteral(_ text: String, in input: inout [DraftItem], cursor: inout Int) {
+        reset()
+        let items = text.replacingOccurrences(of: "\t", with: "    ").map(DraftItem.letter)
+        input.insert(contentsOf: items, at: cursor)
+        cursor += items.count
+    }
+
     /// A read can contain several keystrokes. Expand a closing colon before inserting the next word.
     package mutating func type(_ text: String, in input: inout [DraftItem], cursor: inout Int) {
         var start = text.startIndex
@@ -65,8 +73,9 @@ package struct EmojiComposer {
         let index = index ?? selection
         guard let request, request.matches.indices.contains(index) else { return }
         let emoji = request.matches[index].emoji
+        guard emoji.count == 1, let character = emoji.first else { return }
         undo = (replacement.lowerBound, Array(input[replacement]), cursor)
-        input.replaceSubrange(replacement, with: [DraftItem.letter(Character(emoji))])
+        input.replaceSubrange(replacement, with: [DraftItem.letter(character)])
         cursor = replacement.lowerBound + 1
         recent.removeAll { $0 == emoji }
         recent.insert(emoji, at: 0)

@@ -146,6 +146,7 @@ struct Command {
     var current: HubList.Row.Key? {
         didSet {
             // When a conversation disappears or the space changes, never carry files to a different recipient.
+            if oldValue != current { emoji.reset() }
             if oldValue != current, hasAttachments {
                 input.removeAttachments(cursor: &cursor)
                 suggestion = 0
@@ -161,6 +162,8 @@ struct Command {
     /// How many lines the transcript is scrolled up from its end.
     var scroll = 0
     var suggestion = 0
+    private var emoji = EmojiComposer()
+    private var emojiRows: [Int: Int] = [:]
     var picker: Picker? { didSet { scheduleRedraw() } }
     var prompt: Prompt? { didSet { scheduleRedraw() } }
     var notice: String? { didSet { scheduleRedraw() } }
@@ -433,10 +436,21 @@ struct Command {
         let listed = rows
         let row = current.flatMap { key in listed.first { $0.id == key } }
         let field = fieldLines(row)
-        var below = listLines(listed)
         // Keep the approvals heading and first row even with a long picker or command list.
         let reserved = calls.isEmpty ? 0 : 2
-        below = Array(below.prefix(max(1, height - field.count - 3 - reserved)))
+        let limit = max(1, height - field.count - 3 - reserved)
+        emojiRows.removeAll()
+        let below: [String]
+        if emoji.isOpen, picker == nil, prompt == nil {
+            let matches = listWindow(count: emoji.count, selection: emoji.selection, height: min(limit, 5))
+            below = matches.enumerated().map { offset, index in
+                emojiRows[height - matches.count + 1 + offset] = index
+                let label = fitted(emoji.label(at: index), to: width - 3)
+                return index == emoji.selection ? (" ❯ " + label).styled(.accent) : "   " + label
+            }
+        } else {
+            below = Array(listLines(listed).prefix(limit))
+        }
         let room = max(0, height - (2 + field.count + max(1, below.count)))
         let header = approvals.lines(calls, width: width, height: room > 2 ? room - 1 : room)
         let available = room - header.count
@@ -713,11 +727,32 @@ struct Command {
     // MARK: Keys
 
     func handle(_ key: Key) {
+        if case .click(let column, let line) = key {
+            if !approvals.reviewing, picker == nil, prompt == nil, column <= width,
+               let index = emojiRows[line] {
+                emoji.choose(index, in: &input, cursor: &cursor)
+            }
+            return
+        }
         if approvals.reviewing { return handleApproval(key) }
         if picker != nil { return handlePicker(key) }
         if notice != nil, key != .escape {
             clearing?.cancel()
             notice = nil
+        }
+        if emoji.isOpen {
+            switch key {
+            case .up: emoji.move(-1); return
+            case .down: emoji.move(1); return
+            case .enter, .tab: emoji.choose(in: &input, cursor: &cursor); return
+            case .escape: emoji.reset(); return
+            default: break
+            }
+        }
+        switch key {
+        case .control("z"): emoji.undoChoice(in: &input, cursor: &cursor); return
+        case .wheelUp, .wheelDown, .pageUp, .pageDown, .control("l"): break
+        default: emoji.reset(); emojiRows.removeAll()
         }
         let options = suggestions(rows)
         if !options.isEmpty { suggestion = min(suggestion, options.count - 1) }
@@ -725,7 +760,12 @@ struct Command {
         case .text(let text):
             // A message being written leaves the chosen one; a command keeps it, to act on it.
             if selected != nil, !(textInput + text).hasPrefix("/") { selected = nil }
-            insert(text)
+            if prompt == nil, row != nil, input.first?.character != "/" {
+                emoji.type(text, in: &input, cursor: &cursor)
+                suggestion = 0
+            } else {
+                insert(text)
+            }
         case .paste(let text):
             if prompt == nil, input.first?.character != "/", row != nil {
                 do {
@@ -769,9 +809,17 @@ struct Command {
             }
             cursor = input.count
         case .backspace:
-            if cursor > 0 { input.remove(at: cursor - 1); cursor -= 1; suggestion = 0 }
+            if cursor > 0 {
+                input.remove(at: cursor - 1)
+                cursor -= 1
+                suggestion = 0
+                if prompt == nil, row != nil { emoji.refresh(&input, cursor: &cursor) }
+            }
         case .delete:
-            if cursor < input.count { input.remove(at: cursor) }
+            if cursor < input.count {
+                input.remove(at: cursor)
+                if prompt == nil, row != nil { emoji.refresh(&input, cursor: &cursor) }
+            }
         case .control("d"):
             // Control-D deletes forward, as in a shell, and quits from an empty field.
             if !input.isEmpty { if cursor < input.count { input.remove(at: cursor) } } else if prompt == nil { quit() }
@@ -815,14 +863,13 @@ struct Command {
         } catch { tell(error.localizedDescription) }
     }
 
-    func insert(_ text: String) {
-        let items = text.replacingOccurrences(of: "\t", with: "    ").map(DraftItem.letter)
-        input.insert(contentsOf: items, at: cursor)
-        cursor += items.count
+    private func insert(_ text: String) {
+        emoji.insertLiteral(text, in: &input, cursor: &cursor)
         suggestion = 0
     }
 
     func setInput(_ text: String) {
+        emoji.reset()
         input = text.map(DraftItem.letter)
         cursor = input.count
         suggestion = 0
