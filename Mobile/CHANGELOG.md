@@ -2,12 +2,17 @@
 
 ## [Unreleased]
 
+### Added
+
+- In Play, pause on a game to see a silent video preview when one is available.
+
 ### Changed
 
 - Share a file or secret privately for one use, one hour or one day. You can still remove it early.
 
 ### What to Test
 
+- Swipe quickly through Play, then rest on a game with a video. Only the centre card should fade into a silent preview. Start the game or switch apps to stop it. Check that Reduce Motion and Low Power Mode keep pictures still and Low Data Mode on mobile data skips new video downloads.
 - Check that Share Privately offers only those three choices. Share a file for an hour, check the time on its card and remove it early.
 - Move a large file to and from a computer on an updated Hub. Files shows when the Hub is copying, and you can cancel that step.
 

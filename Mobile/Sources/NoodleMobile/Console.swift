@@ -3,6 +3,7 @@
 
 import GameController
 import HubLink
+import Network
 import NoodleBrand
 import NoodletRuntime
 import SwiftUI
@@ -294,6 +295,15 @@ private struct ConsoleHome: View {
     let console: Console
     let onTV: Bool
     var exit: (() -> Void)?
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    @State private var download = false
+
+    private var previews: Bool {
+        ConsolePreview.enabled(active: phase == .active, playing: console.playing != nil,
+                               reduceMotion: reduceMotion, lowPower: lowPower)
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -308,8 +318,10 @@ private struct ConsoleHome: View {
                     if shelves.indices.contains(at.shelf) {
                         let titles = shelves[at.shelf].titles
                         ConsoleCarousel(count: titles.count, selected: at.item, cardWidth: cardWidth, interactive: !onTV) { item, chosen in
-                            ConsoleCard(item: console.shown(titles[item]), isGame: titles[item].isGame, chosen: chosen, width: cardWidth)
-                                .task { await console.fetchPicture(titles[item]) }
+                            let title = titles[item]
+                            ConsoleCard(item: console.shown(title), isGame: title.isGame, chosen: chosen, width: cardWidth,
+                                        preview: previews ? title.hub.library : nil, download: download)
+                                .task(id: title.id) { await console.fetchPicture(title) }
                         } select: { item in
                             console.select(titles[item])
                         } activate: { item in
@@ -344,6 +356,20 @@ private struct ConsoleHome: View {
         .background(.black)
         .environment(\.colorScheme, .dark)
         .ignoresSafeArea(edges: onTV ? .all : [])
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+            lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
+        .task(id: previews) {
+            download = false
+            guard previews else { return }
+            let monitor = NWPathMonitor()
+            defer { monitor.cancel() }
+            for await path in monitor {
+                guard !Task.isCancelled else { return }
+                download = ConsolePreview.canDownload(online: path.status == .satisfied,
+                    cellular: path.usesInterfaceType(.cellular), constrained: path.isConstrained)
+            }
+        }
     }
 
     private func subtitle(_ title: ConsoleTitle) -> String {
@@ -510,11 +536,65 @@ private struct ConsoleBackdrop: View {
     }
 }
 
+/// A new Hub, game or recording starts a fresh wait, even if the carousel index stays the same.
+struct ConsolePreview: Hashable {
+    let hub: ObjectIdentifier
+    let id: UUID
+    let revision: String
+
+    @MainActor init?(library: HubLibrary, source: LinkSource, isGame: Bool, chosen: Bool) {
+        guard chosen, isGame, case .own(.noodlet(let id)) = source,
+              let revision = library.noodlets.first(where: { $0.id == id })?.clipRevision else { return nil }
+        hub = ObjectIdentifier(library)
+        self.id = id
+        self.revision = revision
+    }
+
+    static func enabled(active: Bool, playing: Bool, reduceMotion: Bool, lowPower: Bool) -> Bool {
+        active && !playing && !reduceMotion && !lowPower
+    }
+
+    static func canDownload(online: Bool, cellular: Bool, constrained: Bool) -> Bool {
+        online && !(cellular && constrained)
+    }
+
+    @MainActor static func afterRest(_ load: @MainActor () async throws -> URL?) async -> URL? {
+        do {
+            try await Task.sleep(for: .milliseconds(350))
+            let file = try await load()
+            return Task.isCancelled ? nil : file
+        } catch { return nil }
+    }
+}
+
+/// This view exists only for the middle game, never on the in-game switcher.
+/// Removing it cancels the Hub request and dismantles the muted player.
+private struct ConsoleClip: View {
+    let library: HubLibrary
+    let id: UUID
+    let download: Bool
+    @State private var file: URL?
+
+    var body: some View {
+        Color.clear
+            .overlay { if let file { ClipView(url: file).id(file) } }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .task(id: download) {
+                guard file == nil else { return }
+                let copy = await ConsolePreview.afterRest { try await library.clip(of: id, allowDownload: download) }
+                if !Task.isCancelled { file = copy }
+            }
+    }
+}
+
 private struct ConsoleCard: View {
     let item: LiveItem
     let isGame: Bool
     let chosen: Bool
     let width: CGFloat
+    var preview: HubLibrary?
+    var download = false
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: width * 0.07, style: .continuous)
@@ -531,6 +611,11 @@ private struct ConsoleCard: View {
             }
         }
         .frame(width: width, height: width * 9 / 16)
+        .overlay {
+            if let preview, let clip = ConsolePreview(library: preview, source: item.source, isGame: isGame, chosen: chosen) {
+                ConsoleClip(library: preview, id: clip.id, download: download).id(clip).transition(.identity)
+            }
+        }
         .clipShape(shape)
         .overlay(shape.strokeBorder(.white, lineWidth: chosen ? max(width * 0.012, 3) : 0))
         .shadow(color: .white.opacity(chosen ? 0.35 : 0), radius: width * 0.08)

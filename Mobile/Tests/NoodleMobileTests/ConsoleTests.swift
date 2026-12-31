@@ -16,6 +16,74 @@ import Testing
         return ConsoleTitle(hub: hub, item: item, detail: "Scout", isGame: game)
     }
 
+    @Test func previewsStopForGamesBackgroundMotionAndPowerSettings() {
+        #expect(ConsolePreview.enabled(active: true, playing: false, reduceMotion: false, lowPower: false))
+        #expect(!ConsolePreview.enabled(active: true, playing: true, reduceMotion: false, lowPower: false))
+        #expect(!ConsolePreview.enabled(active: false, playing: false, reduceMotion: false, lowPower: false))
+        #expect(!ConsolePreview.enabled(active: true, playing: false, reduceMotion: true, lowPower: false))
+        #expect(!ConsolePreview.enabled(active: true, playing: false, reduceMotion: false, lowPower: true))
+    }
+
+    @Test func lowDataOnCellularAndOfflineKeepDownloadsOff() {
+        #expect(!ConsolePreview.canDownload(online: true, cellular: true, constrained: true))
+        #expect(!ConsolePreview.canDownload(online: false, cellular: false, constrained: false))
+        #expect(ConsolePreview.canDownload(online: true, cellular: true, constrained: false))
+        #expect(ConsolePreview.canDownload(online: true, cellular: false, constrained: true))
+    }
+
+    @Test func onlyTheGameWhereTheCarouselRestsLoadsAClip() async throws {
+        var fetched: [Int] = []
+        let url = URL(fileURLWithPath: "/preview.mp4")
+        var selection: Task<URL?, Never>?
+        for i in 0..<40 {
+            selection?.cancel()
+            selection = Task { await ConsolePreview.afterRest { fetched.append(i); return url } }
+            await Task.yield()
+        }
+        #expect(fetched.isEmpty)
+        let file = await selection?.value
+        #expect(file == url)
+        #expect(fetched == [39])
+    }
+
+    @Test func aMissingOrLateClipLeavesThePictureAlone() async {
+        let missing = await ConsolePreview.afterRest { nil }
+        #expect(missing == nil)
+        let late = Task {
+            await ConsolePreview.afterRest {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return URL(fileURLWithPath: "/late.mp4")
+            }
+        }
+        let file = await late.value
+        #expect(file == nil)
+    }
+
+    @Test func lowDataCanReadACachedClipButNeverRequestsOne() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let cache = NoodletPreview.folder.appendingPathComponent(directory.lastPathComponent)
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            try? FileManager.default.removeItem(at: cache)
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let id = UUID()
+        let item = LinkKeptNoodlet(id: id, manifest: Data(), clipRevision: "one")
+        try JSONEncoder().encode([item]).write(to: directory.appendingPathComponent("noodlets.json"))
+        // An unpaired Hub throws if any request reaches it.
+        let library = HubLibrary(pairing: HubPairing(directory: directory, deviceName: "iPhone"))
+        let source = LinkSource.own(.noodlet(id))
+        #expect(ConsolePreview(library: library, source: source, isGame: true, chosen: true)?.id == id)
+        #expect(ConsolePreview(library: library, source: source, isGame: true, chosen: false) == nil)
+        #expect(ConsolePreview(library: library, source: source, isGame: false, chosen: true) == nil)
+        #expect(ConsolePreview(library: library, source: .own(.noodlet(UUID())), isGame: true, chosen: true) == nil)
+        let missing = try await library.clip(of: id, allowDownload: false)
+        #expect(missing == nil)
+        let cached = try await NoodletPreview.file(id, revision: "one", kind: "mp4", in: cache) { @Sendable _ in (Data([1]), true) }
+        let found = try await library.clip(of: id, allowDownload: false)
+        #expect(found == cached && found != nil)
+    }
+
     @Test func gamesComeBeforeOtherNoodlets() {
         let notes = title("Notes"), racer = title("Racer", game: true)
         let shelves = Console.shelves([notes, racer])
