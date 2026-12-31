@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-31
+
 ### Added
 
 - Pion's menu in the menu bar lists your computers, each with its status: click one to open it.

@@ -19,11 +19,68 @@ extension HubChats {
     }
 }
 
+/// Only the computers the Hub lists for the signed-in person can supply a screen, including when off.
+/// A Hub can be joined again as another person in the same pairing directory.
+@MainActor final class LibraryScreens {
+    private let root: URL
+    private let write: (Data, URL) throws -> Void
+    private var folder: URL?
+    private(set) var user: UUID?
+    private var computers: Set<UUID>?
+    private(set) var revision = 0
+
+    init(directory: URL, write: @escaping (Data, URL) throws -> Void = AtomicFile.write) {
+        self.write = write
+        root = directory.appendingPathComponent("Computer Screens", isDirectory: true)
+    }
+
+    func update(status: LinkStatus?, computers listed: [LinkComputer]?) {
+        let user = status.flatMap { $0.offersComputers && $0.hasLibrary ? $0.userID : nil }
+        let next = user.map { root.appendingPathComponent($0.uuidString, isDirectory: true) }
+        let ids = listed.map { Set($0.filter { $0.hasDesktop != false }.map(\.id)) }
+        guard next != folder || ids != computers else { return }
+        revision += 1
+        let files = FileManager.default
+        // On reopening, wait for the person's first listing (which can itself be empty)
+        // before pruning their folder. There can also be a previous person's folder.
+        if next != folder || revision == 1 {
+            for name in (try? files.contentsOfDirectory(atPath: root.path)) ?? [] where name != user?.uuidString {
+                try? files.removeItem(at: root.appendingPathComponent(name))
+            }
+        }
+        if let next, let ids {
+            for name in (try? files.contentsOfDirectory(atPath: next.path)) ?? [] {
+                let file = next.appendingPathComponent(name)
+                if let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent), !ids.contains(id) {
+                    try? files.removeItem(at: file)
+                }
+            }
+        }
+        self.user = user
+        folder = next
+        computers = ids
+    }
+
+    func file(_ id: UUID) -> URL? { folder.map { ComputerScreens.file(id, in: $0) } }
+
+    func load(_ id: UUID, current: () -> Bool, request: (LinkRequest) async throws -> LinkResponse,
+              show: (Data?) -> Void) async {
+        guard let file = file(id), let folder, computers?.contains(id) == true else { return }
+        let revision = revision
+        await ComputerScreens.load(id, in: folder, allowed: { self.revision == revision && current() },
+                                   request: request, write: write) { data in
+            if data == nil { try? FileManager.default.removeItem(at: file) }
+            show(data)
+        }
+    }
+}
+
 /// Keep the last snapshot for offline browsing. Reload after reconnecting or a change event.
 /// Serialize requests so a slow old response cannot replace a newer list.
 @MainActor final class JoinedLibrary {
     let chats: HubChats
     let cache: HubLibrary
+    let screens: LibraryScreens
     private var revision: Int?
     private var loading = false
     private var requested = false
@@ -31,9 +88,12 @@ extension HubChats {
     init(_ chats: HubChats) {
         self.chats = chats
         cache = HubLibrary(pairing: chats.pairing)
+        screens = LibraryScreens(directory: chats.pairing.directory)
     }
 
     func followChanges() {
+        let status = chats.pairing.status
+        screens.update(status: status, computers: chats.computerListUserID == status?.userID ? chats.computers : nil)
         let next = chats.noodletRevision
         guard chats.isConnected, chats.pairing.status?.hasLibrary == true, chats.pairing.status?.offersNoodlets == true
         else { revision = nil; requested = false; return }
@@ -49,6 +109,16 @@ extension HubChats {
                 do { try await cache.refresh() } catch { revision = nil }
             }
         }
+    }
+
+    func screen(_ id: UUID, show: (Data?) -> Void) async {
+        let pairing = chats.pairing
+        guard let user = screens.user, let hub = chats.spaceKey else { return }
+        await screens.load(id, current: {
+            self.chats.spaceKey == hub && pairing.status?.userID == user && pairing.status?.hasLibrary == true
+                && self.chats.computerListUserID == user && self.chats.offersComputers
+                && self.chats.computers.contains { $0.id == id && $0.hasDesktop != false }
+        }, request: pairing.request, show: show)
     }
 
     func listings(computers: [LinkComputer]) -> [LibraryListing] {
@@ -119,11 +189,16 @@ extension LibrarySection {
     }
 }
 
-/// One shelf in the main pane. A new space can keep the page open only if it still has this shelf.
+/// The same cards in a category page, a horizontal shelf or a group of search results.
+/// An embedded group takes its items from the Library window and shares its search field.
 @MainActor final class LibraryPage {
     let root: ScrollViewer
+    enum Layout { case page, shelf, results }
     let section: LibrarySection
-    private let search: TextBox
+    private let layout: Layout
+    var move: ((_ down: Bool, _ column: Int) -> Void)?
+    var revealInWindow: ((Button) -> Void)?
+    private let search: TextBox?
     private let rows: StackPanel
     private let desktop: DesktopSource
     private let hubs: HubSource
@@ -133,64 +208,89 @@ extension LibrarySection {
     private var pins: [String]?
     private var names: [String: String] = [:]
     private var metadata: [CustomSpace.Member: String] = [:]
+    private var screenRevisions: [ObjectIdentifier: Int] = [:]
     private var found: [LibraryListing] = []
     private var appending = false
     private var previews: [Task<Void, Never>] = []
     var back: (() -> Void)?
     var open: ((String) -> Void)?
 
-    init(section: LibrarySection, desktop: DesktopSource, hubs: HubSource) {
+    init(section: LibrarySection, desktop: DesktopSource, hubs: HubSource, layout: Layout = .page) {
+        self.layout = layout
         self.section = section
         self.desktop = desktop
         self.hubs = hubs
-        root = Xaml.page("""
-        <StackPanel Orientation="Horizontal" Spacing="12">
-          <Button x:Name="Back" AutomationProperties.Name="Back to conversations" ToolTipService.ToolTip="Back to conversations">
-            <FontIcon Glyph="&#xE72B;" FontSize="16"/>
-          </Button>
-          <TextBlock x:Name="Title" Style="{StaticResource TitleTextBlockStyle}"/>
-        </StackPanel>
-        <TextBox x:Name="Search"/>
-        <StackPanel x:Name="Rows" Spacing="12"/>
-        """, spacing: 16, maxWidth: 1440)
+        if layout == .page {
+            root = Xaml.page("""
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <Button x:Name="Back" AutomationProperties.Name="Back to conversations" ToolTipService.ToolTip="Back to conversations">
+                <FontIcon Glyph="&#xE72B;" FontSize="16"/>
+              </Button>
+              <TextBlock x:Name="Title" Style="{StaticResource TitleTextBlockStyle}"/>
+            </StackPanel>
+            <TextBox x:Name="Search"/>
+            <StackPanel x:Name="Rows" Spacing="12"/>
+            """, spacing: 16, maxWidth: 1440)
+            let search: TextBox = Xaml.find(root, "Search")
+            self.search = search
+            search.placeholderText = "Search " + section.title
+            try? AutomationProperties.setName(search, search.placeholderText)
+            (Xaml.find(root, "Title") as TextBlock).text = section.title
+        } else {
+            let horizontal = layout == .shelf
+            root = Xaml.load("""
+            <ScrollViewer xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                          HorizontalScrollMode="\(horizontal ? "Enabled" : "Disabled")"
+                          HorizontalScrollBarVisibility="\(horizontal ? "Auto" : "Disabled")"
+                          HorizontalContentAlignment="Stretch" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
+              <StackPanel x:Name="Rows" Spacing="12" Orientation="\(horizontal ? "Horizontal" : "Vertical")"/>
+            </ScrollViewer>
+            """) as! ScrollViewer
+            search = nil
+        }
         rows = Xaml.find(root, "Rows")
-        search = Xaml.find(root, "Search")
-        search.placeholderText = "Search " + section.title
-        try? AutomationProperties.setName(search, search.placeholderText)
-        (Xaml.find(root, "Title") as TextBlock).text = section.title
-        Xaml.onClick(root, "Back") { [weak self] _, _ in MainActor.assumeIsolated { self?.back?() } }
-        search.textChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.draw() } }
+        if let search {
+            Xaml.onClick(root, "Back") { [weak self] _, _ in MainActor.assumeIsolated { self?.back?() } }
+            search.textChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.draw() } }
+        }
         root.viewChanged.addHandler { [weak self] _, _ in
             MainActor.assumeIsolated {
-                guard let self, self.root.scrollableHeight > 0,
-                      self.root.scrollableHeight - self.root.verticalOffset <= self.root.viewportHeight else { return }
-                self.appendRows()
+                guard let self else { return }
+                if self.layout == .shelf {
+                    if self.root.scrollableWidth - self.root.horizontalOffset <= self.root.viewportWidth { self.appendRows() }
+                } else if self.root.scrollableHeight > 0, self.root.scrollableHeight - self.root.verticalOffset <= self.root.viewportHeight {
+                    self.appendRows()
+                }
             }
         }
         rows.sizeChanged.addHandler { [weak self] _, _ in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, self.layout != .shelf else { return }
                 let count = max(1, Int((self.rows.actualWidth + 12) / 232))
                 if count != self.columns { self.columns = count; self.draw() }
             }
         }
     }
 
-    func focusSearch() { _ = try? search.focus(.keyboard) }
+    func focusSearch() { _ = try? search?.focus(.keyboard) }
     func hide() {
         previews.forEach { $0.cancel() }
         previews.removeAll()
     }
 
-    func refresh(in space: DesktopSpace) {
-        guard let shelf = LibrarySection.windowsShelves(space.library).first(where: { $0.section == section })
+    func refresh(in space: DesktopSpace, group: [LibraryListing]? = nil) {
+        guard let shelf = group.map({ (section: section, items: $0) })
+                ?? LibrarySection.windowsShelves(space.library).first(where: { $0.section == section })
         else { back?(); return }
         let names = Dictionary(space.hubs.map { ($0.key, $0.name) }, uniquingKeysWith: { first, _ in first })
         var metadata: [CustomSpace.Member: String] = [:]
+        var revisions: [ObjectIdentifier: Int] = [:]
         for chats in hubs.hubs.chats {
             guard let key = chats.spaceKey else { continue }
             switch section {
             case .computers:
+                revisions[chats.id] = hubs.library(on: chats).screens.revision
                 for pc in chats.computers { metadata[CustomSpace.Member(hub: key, id: pc.id)] = pc.state }
             case .browsers:
                 for browser in chats.browsers where browser.paused { metadata[CustomSpace.Member(hub: key, id: browser.id)] = "Paused for bots" }
@@ -200,7 +300,9 @@ extension LibrarySection {
                 }
             }
         }
-        guard items != shelf.items || pins != space.pins || names != self.names || metadata != self.metadata else { return }
+        guard items != shelf.items || pins != space.pins || names != self.names || metadata != self.metadata
+            || revisions != screenRevisions else { return }
+        screenRevisions = revisions
         self.metadata = metadata
         items = shelf.items
         pins = space.pins
@@ -220,7 +322,41 @@ extension LibrarySection {
         }
     }
 
+    var focusedColumn: Int? {
+        guard let index = buttons.firstIndex(where: { $0.open.focusState != .unfocused || $0.pin.focusState != .unfocused }) else { return nil }
+        return layout == .shelf ? index : index % columns
+    }
+
+    func focus(column: Int, lastRow: Bool) {
+        guard !found.isEmpty else { return }
+        let start = layout == .results && lastRow ? (found.count - 1) / columns * columns : 0
+        let index = min(start + column, found.count - 1)
+        if index >= buttons.count { appendRows(through: index) }
+        _ = try? buttons[index].open.focus(.keyboard)
+    }
+
+    func extendResults(in viewer: ScrollViewer) {
+        guard layout == .results, buttons.count < found.count, let transform = try? root.transformToVisual(viewer),
+              let point = try? transform.transformPoint(.init(x: 0, y: 0)),
+              Double(point.y) + root.actualHeight < viewer.viewportHeight * 2 else { return }
+        appendRows()
+    }
+
     private func reveal(_ button: Button) {
+        revealInWindow?(button)
+        if layout == .shelf {
+            guard let transform = try? button.transformToVisual(root),
+                  let point = try? transform.transformPoint(.init(x: 0, y: 0)) else { return }
+            let left = Double(point.x)
+            let delta = left < 8 ? left - 8 : max(0, left + button.actualWidth + 8 - root.viewportWidth)
+            if delta != 0 { _ = try? root.changeView(max(0, root.horizontalOffset + delta), nil, nil, true) }
+            return
+        }
+        guard layout == .page else { return }
+        Self.reveal(button, in: root)
+    }
+
+    static func reveal(_ button: Button, in root: ScrollViewer) {
         guard let transform = try? button.transformToVisual(root),
               let point = try? transform.transformPoint(.init(x: 0, y: 0)) else { return }
         let top = Double(point.y), bottom = top + button.actualHeight
@@ -235,7 +371,7 @@ extension LibrarySection {
         let onPin = previous.map { $0.pin.focusState != .unfocused } == true
         buttons.removeAll()
         rows.children.clear()
-        let query = search.text
+        let query = search?.text ?? ""
         found = query.isEmpty ? items : items.filter { SearchQuery.matches(query, [$0.title, $0.detail, names[$0.hub ?? ""]]) }
         if found.isEmpty { rows.children.append(MessageText.plain("No matches.")); return }
         if let previous, let focused {
@@ -260,7 +396,7 @@ extension LibrarySection {
         appending = true
         defer { appending = false }
         let end = Self.batchEnd(start: first, count: found.count, columns: columns, height: root.viewportHeight, through: index)
-        var pictures: [(HubLibrary, UUID, Grid)] = []
+        var pictures: [(JoinedLibrary, LibraryListing, Grid)] = []
         let widths = String(repeating: #"<ColumnDefinition Width="*"/>"#, count: columns)
         for start in stride(from: first, to: end, by: columns) {
             let line = Xaml.load("""
@@ -268,28 +404,37 @@ extension LibrarySection {
               <Grid.ColumnDefinitions>\(widths)</Grid.ColumnDefinitions>
             </Grid>
             """) as! Grid
+            if layout == .shelf { line.width = 220 }
             rows.children.append(line)
             for (index, item) in found[start...].prefix(columns).enumerated() {
                 let card = tile(item)
                 try? Grid.setColumn(card, Int32(index))
                 line.children.append(card)
-                if item.kind == .noodlet, metadata[item.pin] != nil, let chats = hubs.hubs.chats.first(where: { $0.spaceKey == item.hub }) {
-                    pictures.append((hubs.library(on: chats).cache, item.id, Xaml.find(card, "Preview")))
+                if item.kind == .computer || (item.kind == .noodlet && metadata[item.pin] != nil),
+                   let chats = hubs.hubs.chats.first(where: { $0.spaceKey == item.hub }) {
+                    pictures.append((hubs.library(on: chats), item, Xaml.find(card, "Preview")))
                 }
             }
         }
         guard !pictures.isEmpty else { return }
         previews.append(Task {
-            for (cache, id, preview) in pictures {
+            for (library, item, preview) in pictures {
                 guard !Task.isCancelled else { return }
-                guard let file = await cache.pictureFile(of: id), !Task.isCancelled, let image: Grid = Xaml.words("""
-                <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
-                  <Image Stretch="UniformToFill"><Image.Source>
-                    <BitmapImage UriSource="\(MessageText.escaped(file.absoluteString))" DecodePixelWidth="480"/>
-                  </Image.Source></Image>
-                </Grid>
-                """) else { continue }
-                preview.children.append(image)
+                if item.kind == .computer {
+                    await library.screen(item.id) { data in
+                        if preview.children.size > 1 { preview.children.removeAt(1) }
+                        if let data, let image = ScreenPicture.image(data) { preview.children.append(image) }
+                    }
+                } else if let file = await library.cache.pictureFile(of: item.id), !Task.isCancelled,
+                          let image: Grid = Xaml.words("""
+                    <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+                      <Image Stretch="UniformToFill"><Image.Source>
+                        <BitmapImage UriSource="\(MessageText.escaped(file.absoluteString))" DecodePixelWidth="480"/>
+                      </Image.Source></Image>
+                    </Grid>
+                    """) {
+                    preview.children.append(image)
+                }
             }
         })
     }
@@ -329,8 +474,16 @@ extension LibrarySection {
         for control in [button, pin] {
             control.previewKeyDown.addHandler { [weak self] _, args in
                 MainActor.assumeIsolated {
-                    guard let self, let args,
-                          let next = Self.step(Int(args.key.rawValue), from: index, count: self.found.count, columns: self.columns) else { return }
+                    guard let self, let args else { return }
+                    let key = Int(args.key.rawValue)
+                    let width = self.layout == .shelf ? self.found.count : self.columns
+                    guard let next = Self.step(key, from: index, count: self.found.count, columns: width) else {
+                        if let move = self.move, key == 0x26 || key == 0x28 {
+                            args.handled = true
+                            move(key == 0x28, index % width)
+                        }
+                        return
+                    }
                     args.handled = true
                     if next >= self.buttons.count { self.appendRows(through: next) }
                     _ = try? self.buttons[next].open.focus(.keyboard)

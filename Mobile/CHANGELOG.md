@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.72.0] - 2026-12-31
+
 ### Changed
 
 - Share a file or secret privately for one use, one hour or one day. You can still remove it early.

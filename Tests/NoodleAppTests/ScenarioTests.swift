@@ -20,7 +20,11 @@ import XCTest
     private var sessions: [ScenarioSession] = []
 
     override func tearDown() async throws {
-        for session in sessions { session.store.stopMonitoring() }
+        for session in sessions {
+            // Recording installs a process-wide event monitor, independent of the store.
+            session.takesShots = false
+            session.store.stopMonitoring()
+        }
         for suite in suites { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
         for directory in directories { try? FileManager.default.removeItem(at: directory) }
     }

@@ -30,10 +30,10 @@ import WinUI
         }
     }
 
-    func refresh(_ spaces: Spaces) {
+    func refresh(_ spaces: Spaces, alwaysShow: Bool = false) {
         let button: Button = Xaml.find(root, "SpacePicker")
         let choices = spaces.choices
-        button.visibility = choices.count > 1 && showsPicker ? .visible : .collapsed
+        button.visibility = choices.count > 1 && (alwaysShow || showsPicker) ? .visible : .collapsed
         let title = choices.first { $0.choice == spaces.shown }?.title ?? "All"
         (Xaml.find(root, "SpaceTitle") as TextBlock).text = title
         try? AutomationProperties.setName(button, "Space, " + title)

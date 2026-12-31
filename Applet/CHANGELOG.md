@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-31
+
+### Added
+
+- Choose **Window → Play** to browse this Mac’s games and other noodlets full screen. Use a controller, keyboard or mouse. During a game, press View on Xbox or Create on DualSense to return to the same tile. On controllers without that button, hold Menu for one second. Press Esc on the keyboard. If the game uses Esc for its own menu, hold Esc for one second.
+
 ### Fixed
 
 - Applet stops publishing to GitHub if it can’t check the privacy setting in `noodlet.json` and tells you why.

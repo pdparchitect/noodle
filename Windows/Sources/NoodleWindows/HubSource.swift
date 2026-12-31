@@ -95,6 +95,9 @@ import ProductIdentity
             _ = archived
             _ = ownerAway
             let joined = Set(hubs.chats.map(\.id))
+            for (id, library) in libraries where !joined.contains(id) {
+                library.screens.update(status: nil, computers: [])
+            }
             libraries = libraries.filter { joined.contains($0.key) }
             for chats in hubs.chats {
                 _ = (chats.isLoaded, chats.error, chats.computers, chats.browsers, chats.pairing.status)

@@ -257,6 +257,13 @@ extension WindowPresentation {
 private let menuShortcut = Selector(("noop:"))
 
 @MainActor private class PageWindow: NSWindow {
+  // Play removes the title bar while this window fills the screen.
+  override var canBecomeKey: Bool { !styleMask.contains(.titled) || super.canBecomeKey }
+  override func performClose(_ sender: Any?) {
+    if styleMask.contains(.titled) { super.performClose(sender) }
+    else if delegate?.windowShouldClose?(self) != false { close() }
+  }
+
   override func noResponder(for eventSelector: Selector) {
     if eventSelector != #selector(NSResponder.keyDown(with:)) || !pageHasKeys(in: self) { super.noResponder(for: eventSelector) }
   }
@@ -266,6 +273,13 @@ private let menuShortcut = Selector(("noop:"))
 }
 
 @MainActor private final class PagePanel: NSPanel {
+  // Play removes the title bar while this window fills the screen.
+  override var canBecomeKey: Bool { !styleMask.contains(.titled) || super.canBecomeKey }
+  override func performClose(_ sender: Any?) {
+    if styleMask.contains(.titled) { super.performClose(sender) }
+    else if delegate?.windowShouldClose?(self) != false { close() }
+  }
+
   override func noResponder(for eventSelector: Selector) {
     if eventSelector != #selector(NSResponder.keyDown(with:)) || !pageHasKeys(in: self) { super.noResponder(for: eventSelector) }
   }
@@ -276,12 +290,7 @@ private let menuShortcut = Selector(("noop:"))
 
 /// A noodlet window with a cornerRadius: no title bar, yet it takes the keyboard and closes with ⌘W.
 @MainActor private final class UntitledWindow: PageWindow {
-  override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { true }
-  // The inherited one refuses without a close button.
-  override func performClose(_ sender: Any?) {
-    if delegate?.windowShouldClose?(self) != false { close() }
-  }
 }
 
 /// Clips a noodlet window to its cornerRadius, over the window background when opaque.

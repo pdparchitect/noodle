@@ -50,6 +50,9 @@ struct NoodleAppletApp: App {
     .defaultSize(width: 1080, height: 720)
     .windowToolbarStyle(.unified(showsTitle: false))
     .commands {
+      CommandGroup(after: .windowArrangement) {
+        Button("Play") { delegate.runtime.showPlay() }
+      }
       CommandGroup(replacing: .appInfo) {
         Button("About \(AppletBuildIdentity.current.appName)") {
           NSApp.orderFrontStandardAboutPanel(options: [.applicationName: AppletBuildIdentity.current.appName])
@@ -113,6 +116,7 @@ private struct AppletMenu: View {
 
   var body: some View {
     Button("Open Library", action: openLibrary)
+    Button("Play") { runtime.showPlay() }
     Divider()
     ForEach(library.menuPinned) { entry in
       item(entry)
