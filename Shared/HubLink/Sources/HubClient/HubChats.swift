@@ -515,7 +515,7 @@ public enum HubThread: Equatable, Sendable {
     /// A message waiting for the Hub, with its files, which go up first.
     private struct Outgoing {
         var message: LinkOutgoingMessage
-        var files: [(url: URL, attachment: LinkAttachment)]
+        var files: [(file: HubDraftFile, attachment: LinkAttachment)]
     }
 
     @ObservationIgnored private var outgoing: [UUID: Outgoing] = [:]
@@ -526,15 +526,22 @@ public enum HubThread: Equatable, Sendable {
     /// `task` is one of the bot's tasks the message is about.
     public func send(_ text: String, files: [URL] = [], to thread: HubThread, about task: UUID? = nil, interrupt: Bool = false)
         async throws {
+        try await send(text, attachments: files.map(HubDraftFile.init), to: thread, about: task, interrupt: interrupt)
+    }
+
+    /// Keep temporary files with their message until it goes through or the person discards it, including retries.
+    public func send(_ text: String, attachments: [HubDraftFile], to thread: HubThread, about task: UUID? = nil, interrupt: Bool = false)
+        async throws {
         let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !typed.isEmpty || !files.isEmpty else { return }
-        let attached = try files.map { url in
-            (url: url, attachment: LinkAttachment(
+        guard !typed.isEmpty || !attachments.isEmpty else { return }
+        let attached = try attachments.map { file in
+            let url = file.url
+            return (file: file, attachment: LinkAttachment(
                 id: UUID(), filename: url.lastPathComponent, mediaType: Self.mediaType(of: url),
                 byteCount: try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0,
                 pixelSize: LinkPixelSize(pictureAt: url)))
         }
-        let body = !typed.isEmpty ? typed : "Sent \(files.count) attachment\(files.count == 1 ? "" : "s")"
+        let body = !typed.isEmpty ? typed : "Sent \(attachments.count) attachment\(attachments.count == 1 ? "" : "s")"
         let message = LinkOutgoingMessage(conversationID: thread.conversationID, id: UUID(), body: body,
                                           attachmentIDs: attached.map(\.attachment.id), taskID: task, interrupt: interrupt ? true : nil)
         outgoing[message.id] = Outgoing(message: message, files: attached)
@@ -594,7 +601,7 @@ public enum HubThread: Equatable, Sendable {
             let conversationID = waiting.message.conversationID
             do {
                 // Files first: the Hub refuses a message that points at a file it lacks.
-                for file in waiting.files { try await pairing.upload(file.url, as: file.attachment, to: conversationID) }
+                for (file, attachment) in waiting.files { try await pairing.upload(file.url, as: attachment, to: conversationID) }
                 guard case .message(let sent) = try await pairing.request(.send(waiting.message)) else {
                     throw LinkError("The Hub sent an unexpected answer.")
                 }
@@ -644,4 +651,34 @@ struct Backoff {
     }
 
     mutating func reset() { failures = 0 }
+}
+
+/// A file in a draft. Only a pasted picture owns its file; a dropped original always stays where it was.
+public final class HubDraftFile: Sendable {
+    public let url: URL
+    private let temporary: Bool
+
+    public init(_ url: URL) {
+        self.url = url
+        temporary = false
+    }
+
+    public static let pictureLimit = 50 * 1024 * 1024
+
+    public init(png: Data, in directory: URL) throws {
+        guard png.count <= Self.pictureLimit else { throw LinkError("The clipboard image is larger than 50 MB.") }
+        guard png.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else { throw LinkError("The clipboard has no PNG image.") }
+        let folder = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        url = folder.appendingPathComponent("Pasted Image.png")
+        temporary = true
+        do { try png.write(to: url, options: .withoutOverwriting) } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+    }
+
+    deinit {
+        if temporary { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    }
 }

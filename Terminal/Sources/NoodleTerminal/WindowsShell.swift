@@ -3,12 +3,18 @@
 
 #if os(Windows)
 import Foundation
+import HubClient
 import WinSDK
 
 /// Shell handlers can be shell extensions, which Windows asks to be given COM first, once per process.
 @MainActor private let comStarted: Void = {
     _ = CoInitializeEx(nil, DWORD(bitPattern: COINIT_APARTMENTTHREADED.rawValue | COINIT_DISABLE_OLE1DDE.rawValue))
 }()
+
+@MainActor func clipboardPicture() -> Data? {
+    _ = comStarted
+    return WindowsClipboard.picture()
+}
 
 /// Opens a link, or a file by its Windows path, with the app Windows chooses for it.
 @MainActor func shellOpen(_ url: URL) throws {

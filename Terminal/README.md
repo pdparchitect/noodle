@@ -88,6 +88,18 @@ instead, or All again, and Control-O goes to the next. `/hub` lists your Hubs an
 they're connected; choose one to pair another device, manage its users if you're an admin,
 choose how groups notify you, or leave it.
 
+## Attach files
+
+Drop one or more files into a message. You can also paste a list of file paths. Each file
+appears in brackets with its name and size. If the paste includes other words, a missing
+file or a folder, it stays as text.
+
+To attach a screenshot, use `/paste`. You can also press Control-V, or Command-V on a Mac,
+if your terminal passes the shortcut through. On Linux, this needs `wl-paste` or `xclip`.
+
+Type a message before or after the files and press Return to send everything together.
+Backspace immediately after an attachment removes it. Escape clears the draft.
+
 ## Commands
 
 Type `/` and the commands appear under the message field. Keep typing to narrow them, use
@@ -111,7 +123,7 @@ Down to choose another. These act on the chosen message, or the newest:
 - `/copy` copies it, and `/react` adds or takes back a reaction.
 - `/open` opens one of its links or files, and `/save` saves a file to Downloads.
 - `/retry` sends a message that didn't go through again, and `/discard` deletes it.
-- `/file` and a path sends a file. You can drop a file on the window to type its path.
+- `/file` and a path sends a file. Use `/paste` to attach a picture from the clipboard.
 - `/private` shares files and secrets with your own bot without putting them in the
   conversation, answers what the bot asks for, and removes what you shared.
 
@@ -138,7 +150,7 @@ To send a message that starts with a slash, type two.
 ## Keys
 
 - Return sends what you typed. Control-J starts a new line.
-- Escape closes a list, stops a form, or leaves the chosen message.
+- Escape closes a list, stops a form, leaves the chosen message or clears the draft.
 - Page Up and Page Down scroll, and so does the mouse wheel; End goes back to the newest.
 - Control-U clears what's before the cursor, and Control-W the word before it.
 - Control-C clears the message field, or quits when it's empty.

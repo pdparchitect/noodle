@@ -159,6 +159,8 @@ public struct KeyDecoder: Sendable {
             let button = Int(parameters.dropFirst().split(separator: ";").first ?? "") ?? -1
             return .key(Self.wheel(button), length)
         }
+        // Terminals forwarding modified keys as CSI-u report Super-V (Command-V on a Mac) or Control-V.
+        if final == "u", parameters == "118;9" || parameters == "118;5" { return .key(.control("v"), length) }
         if parameters.isEmpty, final == "M" {
             // An older mouse report: three bytes follow, the first the button plus 32.
             guard rest.endIndex - end > 3 else { return .incomplete }

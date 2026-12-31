@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Drop files into a message or paste a screenshot with `/paste`. Review the attachments and press Return to send them with your text.
+
 ### Changed
 
 - Share files and secrets with `/private` for one use, one hour or one day. You can still remove them early.

@@ -117,8 +117,16 @@ struct Command {
 @MainActor final class App {
     let console = Console()
     let hubs = HubList(directory: App.directory, deviceName: HubList.terminalDeviceName)
-    var current: HubList.Row.Key?
-    var input: [Character] = []
+    var current: HubList.Row.Key? {
+        didSet {
+            // When a conversation disappears or the space changes, never carry files to a different recipient.
+            if oldValue != current, hasAttachments { setInput("") }
+        }
+    }
+    var input: [DraftItem] = []
+    private var textInput: String { String(input.compactMap(\.character)) }
+    private var hasAttachments: Bool { input.contains { $0.file != nil } }
+    private let pictures = FileManager.default.temporaryDirectory.appendingPathComponent("noodle-\(UUID())", isDirectory: true)
     var cursor = 0
     /// How many lines the transcript is scrolled up from its end.
     var scroll = 0
@@ -187,6 +195,7 @@ struct Command {
     }
 
     func quit() -> Never {
+        try? FileManager.default.removeItem(at: pictures)
         console.stop()
         exit(0)
     }
@@ -552,12 +561,21 @@ struct Command {
         let lines = TerminalScreen.fieldLines(shown, width: fieldWidth)
         let visible = visibleLines(lines)
         return visible.map { range in
-            (range.lowerBound == 0 ? Self.promptMark : "   ") + printable(String(shown[range]))
+            (range.lowerBound == 0 ? Self.promptMark : "   ") + printable(shown[range].joined())
         }
     }
 
     /// What the field shows of what is typed: a secret only as dots.
-    private var shownInput: [Character] { prompt?.isSecret == true ? input.map { _ in "•" } : input }
+    private var shownInput: [String] {
+        let available = max(1, width - promptWidth - 1)
+        if prompt?.isSecret == true { return Array(repeating: "•", count: input.count) }
+        return input.map { item in
+            switch item {
+            case .letter(let character): String(character)
+            case .attachment(_, let label): "[" + fitted(label, to: available - 2) + "]"
+            }
+        }
+    }
 
     private func visibleLines(_ lines: [Range<Int>]) -> ArraySlice<Range<Int>> {
         let at = fieldLine(of: cursor, in: lines)
@@ -574,7 +592,7 @@ struct Command {
         let visible = visibleLines(lines)
         let at = fieldLine(of: cursor, in: lines)
         let line = lines[at]
-        let column = columns(of: printable(String(shown[line.lowerBound..<cursor]))) + promptWidth + 1
+        let column = columns(of: printable(shown[line.lowerBound..<cursor].joined())) + promptWidth + 1
         return (fieldTop + (at - visible.startIndex), min(column, width))
     }
 
@@ -621,8 +639,8 @@ struct Command {
     /// What the message field offers while a command is typed: commands and bots and groups by name, or what may
     /// follow a command's name.
     func suggestions(_ listed: [HubList.Row]) -> [Suggestion] {
-        guard picker == nil, prompt == nil, input.first == "/", !input.contains("\n") else { return [] }
-        let body = String(input.dropFirst())
+        guard picker == nil, prompt == nil, input.first?.character == "/", !hasAttachments, !input.contains(where: { $0.character == "\n" }) else { return [] }
+        let body = String(textInput.dropFirst())
         if let space = body.firstIndex(of: " ") {
             let name = body[..<space].lowercased(), rest = String(body[body.index(after: space)...])
             guard let command = commands.first(where: { $0.name == name }), command.isAvailable(), let options = command.options else { return [] }
@@ -660,22 +678,34 @@ struct Command {
         switch key {
         case .text(let text):
             // A message being written leaves the chosen one; a command keeps it, to act on it.
-            if selected != nil, !(String(input) + text).hasPrefix("/") { selected = nil }
+            if selected != nil, !(textInput + text).hasPrefix("/") { selected = nil }
             insert(text)
         case .paste(let text):
-            if selected != nil, !(String(input) + text).hasPrefix("/") { selected = nil }
+            if prompt == nil, input.first?.character != "/", row != nil {
+                do {
+                    if let files = try DraftItem.dropped(text) {
+                        attach(files)
+                        return
+                    }
+                } catch { tell(error.localizedDescription) }
+            }
+            if selected != nil, !(textInput + text).hasPrefix("/") { selected = nil }
             insert(text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n"))
+        case .control("v"):
+            if prompt == nil, input.first?.character != "/", row != nil { pasteImage() }
         case .enter:
             if let open = prompt {
-                let text = String(input)
+                let text = textInput
                 prompt = nil
                 setInput("")
                 open.finish(text)
             } else if options.indices.contains(suggestion) {
                 let option = options[suggestion]
                 if option.runs { submit(option.completion) } else { setInput(option.completion) }
+            } else if hasAttachments {
+                send(textInput, files: input.compactMap(\.file))
             } else {
-                submit(String(input))
+                submit(textInput)
             }
         case .tab:
             if options.indices.contains(suggestion) { setInput(options[suggestion].completion) }
@@ -702,8 +732,8 @@ struct Command {
         case .control("u"): input.removeSubrange(0..<cursor); cursor = 0; suggestion = 0
         case .control("w"):
             var start = cursor
-            while start > 0, input[start - 1] == " " { start -= 1 }
-            while start > 0, input[start - 1] != " " { start -= 1 }
+            while start > 0, input[start - 1].character == " " { start -= 1 }
+            while start > 0, input[start - 1].character != " " { start -= 1 }
             input.removeSubrange(start..<cursor); cursor = start; suggestion = 0
         case .control("c"):
             if prompt != nil { closeAsking() } else if input.isEmpty { quit() } else { setInput("") }
@@ -715,7 +745,7 @@ struct Command {
             clearing?.cancel()
             notice = nil
             selected = nil
-            if !options.isEmpty { setInput("") }
+            setInput("")
         case .pageUp: scroll += max(1, console.rows - 8)
         case .pageDown: scroll = max(0, scroll - max(1, console.rows - 8))
         case .wheelUp: scroll += 3
@@ -724,27 +754,43 @@ struct Command {
         }
     }
 
+    private func attach(_ files: [DraftItem]) {
+        selected = nil
+        input.insert(contentsOf: files, at: cursor)
+        cursor += files.count
+        suggestion = 0
+    }
+
+    func pasteImage() {
+        do {
+            guard let png = try Desktop.clipboardPNG() else { return tell("No picture available on the clipboard.") }
+            attach([try .chip(HubDraftFile(png: png, in: pictures))])
+        } catch { tell(error.localizedDescription) }
+    }
+
     func insert(_ text: String) {
-        input.insert(contentsOf: text.replacingOccurrences(of: "\t", with: "    "), at: cursor)
-        cursor += text.replacingOccurrences(of: "\t", with: "    ").count
+        let items = text.replacingOccurrences(of: "\t", with: "    ").map(DraftItem.letter)
+        input.insert(contentsOf: items, at: cursor)
+        cursor += items.count
         suggestion = 0
     }
 
     func setInput(_ text: String) {
-        input = Array(text)
+        input = text.map(DraftItem.letter)
         cursor = input.count
         suggestion = 0
     }
 
     /// Up and Down in a field of several lines go from line to line, keeping the column where they can.
     private func moveLine(_ step: Int) {
-        let lines = TerminalScreen.fieldLines(input, width: max(1, width - promptWidth - 1))
+        let shown = shownInput
+        let lines = TerminalScreen.fieldLines(shown, width: max(1, width - promptWidth - 1))
         let at = fieldLine(of: cursor, in: lines), next = at + step
         guard lines.indices.contains(next) else { return }
-        let column = columns(of: String(input[lines[at].lowerBound..<cursor]))
+        let column = columns(of: shown[lines[at].lowerBound..<cursor].joined())
         var position = lines[next].lowerBound, used = 0
-        while position < lines[next].upperBound, used + columns(of: input[position]) <= column {
-            used += columns(of: input[position]); position += 1
+        while position < lines[next].upperBound, used + columns(of: shown[position]) <= column {
+            used += columns(of: shown[position]); position += 1
         }
         cursor = position
     }

@@ -74,6 +74,9 @@ extension App {
             Command(name: "file", argument: "path", summary: "Send a file from \(Desktop.computer)", fills: true, isAvailable: hasRow) {
                 [unowned self] in sendFile($0)
             },
+            Command(name: "paste", summary: "Attach a picture from the clipboard", isAvailable: hasRow) {
+                [unowned self] _ in pasteImage()
+            },
             Command(name: "private", summary: "Share files and secrets with the bot privately, answer what it asks for, or remove them", isAvailable: ownBot) {
                 [unowned self] _ in sharePrivately()
             },
@@ -151,7 +154,7 @@ extension App {
         case "copy", "react", "open", "save": "There are no messages yet."
         case "retry": "Only the newest message, if it wasn't delivered, can be sent again."
         case "discard": "Only a message that wasn't delivered can be deleted here."
-        case "file": "Nothing can be sent here."
+        case "file", "paste": "Nothing can be sent here."
         case "model": "Its harness offers no choice of model."
         case "effort": "Its model offers no choice of effort."
         case "share": "Only your own bots can be shared, where your plan allows it."
@@ -470,19 +473,11 @@ extension App {
     }
 
     private func sendFile(_ typed: String) {
-        guard let row else { return }
         guard let path = typedPath(typed, home: FileManager.default.homeDirectoryForCurrentUser.path) else {
             return tell("Type or drop the file's path after /file.")
         }
         let url = URL(fileURLWithPath: path)
-        var isFolder: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), !isFolder.boolValue else {
-            return tell("There is no file at \(url.path).")
-        }
-        if let reason = row.chats.composerUnavailableReason(for: row.thread) { return tell(reason) }
-        scroll = 0
-        selected = nil
-        perform { try await row.chats.send("", files: [url], to: row.thread) }
+        send("", files: [HubDraftFile(url)])
     }
 
     /// The bot's requests first, then something new to share, then what can be taken back.
@@ -541,11 +536,17 @@ extension App {
         return (item.name.isEmpty ? url.lastPathComponent : item.name, try .file(at: url))
     }
 
-    func send(_ text: String) {
+    func send(_ text: String, files: [HubDraftFile] = []) {
         guard let row else { return tell(hubs.chats.isEmpty ? "Join a Hub first: paste an invitation link or code." : "Make a bot first: /new bot") }
         if let reason = row.chats.composerUnavailableReason(for: row.thread) { return tell(reason) }
+        if !files.isEmpty {
+            do { for file in files { try DraftItem.check(file.url) } }
+            catch { return tell(error.localizedDescription) }
+            setInput("")
+        }
         scroll = 0
-        perform { try await row.chats.send(text, to: row.thread) }
+        selected = nil
+        perform { try await row.chats.send(text, attachments: files, to: row.thread) }
     }
 
     // MARK: Hubs and help
