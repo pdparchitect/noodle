@@ -190,11 +190,10 @@ enum ConsolePad {
         if let id = board.current?.id { selection.select(id, in: rows) }
     }
 
-    func showGrid(_ display: PlayScreen.Display, exit: @escaping () -> Void) {
+    func showGrid(_ display: PlayScreen.Display) {
         grid = display
         board.controller = true
         hardware.repeatsDirections = true
-        board.exit = exit
         board.activate = { [weak self] item in
             if let title = self?.titles.first(where: { $0.gridID == item.id }) { self?.play(title) }
         }
@@ -207,7 +206,6 @@ enum ConsolePad {
         grid = nil
         hardware.repeatsDirections = false
         board.activate = { _ in }
-        board.exit = {}
     }
 
     /// A controller's press on the shelves.
@@ -220,7 +218,7 @@ enum ConsolePad {
         }
         switch input {
         case .choose: if let selected { play(selected) }
-        case .back: break
+        case .back: board.exit()
         default: move(input)
         }
     }
@@ -243,12 +241,15 @@ enum ConsolePad {
     }
 
     /// The controller in hand steers the shelves, taking it back from a noodlet that has closed.
-    func takeController() {
+    func takeController(exit: @escaping () -> Void) {
+        // One exit action survives rotation, Split View and moving Play to a TV.
+        board.exit = exit
         hardware.attach(Gamepad()) { _ in }
         hardware.menu = { [weak self] in self?.respond($0) }
     }
 
     func releaseController() {
+        board.exit = {}
         hardware.menu = nil
         hardware.detach()
     }
@@ -304,7 +305,7 @@ struct ConsoleView: View {
         }
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
-        .onAppear { console.takeController() }
+        .onAppear { console.takeController { dismiss() } }
         .externalScreen(enabled: .constant(true), available: $tvAvailable) {
             if console.booted {
                 ConsoleHome(console: console, onTV: true) { dismiss() }
@@ -355,7 +356,6 @@ private struct ConsoleGrid: View {
     let display: PlayScreen.Display
     let previews: Bool
     let download: Bool
-    let exit: () -> Void
 
     var body: some View {
         let board = console.board
@@ -374,7 +374,7 @@ private struct ConsoleGrid: View {
         .onChange(of: board.current?.id) {
             if let id = board.current?.id { console.selection.select(id, in: Console.shelves(titles)) }
         }
-        .onAppear { console.showGrid(display, exit: exit) }
+        .onAppear { console.showGrid(display) }
         .onDisappear { console.hideGrid(display) }
     }
 }
@@ -398,7 +398,7 @@ private struct ConsoleHome: View {
     var body: some View {
         GeometryReader { proxy in
             if ConsoleLayout.grid(size: proxy.size, phone: UIDevice.current.userInterfaceIdiom == .phone, onTV: onTV) {
-                ConsoleGrid(console: console, display: onTV ? .television : .tablet, previews: previews, download: download, exit: exit)
+                ConsoleGrid(console: console, display: onTV ? .television : .tablet, previews: previews, download: download)
             } else {
                 carousel(proxy.size)
             }

@@ -119,8 +119,10 @@ import Testing
         let titles = ["A", "B", "C", "D"].map { title($0, game: true) }
         console.updateGrid(titles, restoring: true)
         var exits = 0
-        console.showGrid(.tablet) { exits += 10 }
-        console.showGrid(.television) { exits += 1 }
+        console.takeController { exits += 1 }
+        defer { console.releaseController() }
+        console.showGrid(.tablet)
+        console.showGrid(.television)
         console.hideGrid(.tablet)
         console.respond(.down)
         #expect(console.board.current?.id == titles[3].gridID)
@@ -128,7 +130,22 @@ import Testing
         #expect(exits == 1)
         console.hideGrid(.television)
         console.respond(.back)
-        #expect(exits == 1 && !console.hardware.repeatsDirections)
+        #expect(exits == 2 && !console.hardware.repeatsDirections)
+    }
+
+    @Test func backClosesTheCarouselOnlyWhileTheShelvesOwnTheController() {
+        let console = Console()
+        var exits = 0
+        console.takeController { exits += 1 }
+        console.hardware.menu?(.back)
+        #expect(exits == 0)
+        console.booted = true
+        console.hardware.menu?(.back)
+        #expect(exits == 1)
+        console.play(title("Race", game: true))
+        #expect(console.hardware.menu == nil)
+        console.respond(.back)
+        #expect(exits == 1)
     }
 
     @Test func gamesComeBeforeOtherNoodlets() {
