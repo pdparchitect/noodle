@@ -4,6 +4,7 @@
 import AppKit
 import AppletBridge
 import AppletCore
+import NoodletRuntime
 import XCTest
 
 @testable import AppletService
@@ -33,16 +34,165 @@ import XCTest
         defaults.removePersistentDomain(forName: suite)
     }
 
-    private func install() async throws -> (NoodletPackage, UUID) {
+    private func install(_ manifest: NoodletManifest = NoodletManifest(title: "Board")) async throws -> (NoodletPackage, UUID) {
         var validate = AppletRequest(.validate)
         validate.path = try botNoodlet([
-            "noodlet.json": try JSONEncoder().encode(NoodletManifest(title: "Board")),
+            "noodlet.json": try JSONEncoder().encode(manifest),
             "index.html": Data("<title>Board</title>".utf8),
         ], named: "Board", owner: "author", root: library.root)
         validate.owner = "author"
         let response = try await runtime.handle(validate, identity: AppletBuildIdentity.current.noodleID).checked()
         let id = try XCTUnwrap(response.noodletID)
         return (try library.package(for: id), id)
+    }
+
+    func testPlaySendsOnlyItsLaunchIDBackWhenItsGameFails() async throws {
+        let (_, id) = try await install()
+        var open = AppletRequest(.open)
+        open.noodletID = id
+        open.mode = "foreground"
+        open.playDisplay = 0
+        var received: [String] = []
+        let center = DistributedNotificationCenter.default()
+        let observer = center.addObserver(forName: PlayWindow.gameEnded, object: open.id.uuidString, queue: .main) { note in
+            MainActor.assumeIsolated { received.append(note.object as? String ?? "") }
+        }
+        defer { center.removeObserver(observer) }
+        let result = try await runtime.handle(open, identity: AppletBuildIdentity.current.noodleID).checked()
+        XCTAssertEqual(result.playProcessID, ProcessInfo.processInfo.processIdentifier)
+        let session = try XCTUnwrap(runtime.sessions[try XCTUnwrap(result.sessionID)])
+        let web = try XCTUnwrap(session.web)
+        XCTAssertTrue(web.isCasting)
+        web.failed?("Web process ended")
+        XCTAssertEqual(session.state, "failed")
+        web.stop()
+        let end = ContinuousClock.now.advanced(by: .seconds(3))
+        while received.isEmpty, ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(received, [open.id.uuidString])
+    }
+
+    func testPlayFillsTheMainScreenWhenAPreviewLosesItsDisplay() async throws {
+        var manifest = NoodletManifest(title: "Board")
+        var options = NoodletWindowOptions()
+        options.type = .preview
+        manifest.window = options
+        let (_, id) = try await install(manifest)
+        var open = AppletRequest(.open)
+        open.noodletID = id
+        open.mode = "foreground"
+        open.playDisplay = .max
+        let result = try await runtime.handle(open, identity: AppletBuildIdentity.current.noodleID).checked()
+        let session = try XCTUnwrap(runtime.sessions[try XCTUnwrap(result.sessionID)])
+        let web = try XCTUnwrap(session.web)
+        XCTAssertFalse(web.canCast)
+        XCTAssertEqual(web.window.frame, NSScreen.main?.frame)
+        XCTAssertTrue(web.window.frameAutosaveName.isEmpty)
+        XCTAssertTrue(web.window.canBecomeKey)
+        try escape(.keyDown, in: web.window)
+        XCTAssertFalse(web.window.isVisible)
+    }
+
+    private func escape(_ type: NSEvent.EventType, in window: NSWindow) throws {
+        NSApp.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+            charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)))
+    }
+
+    func testAppletPassesShortEscapeToTheMenuAndReturnsOnHold() async throws {
+        var manifest = NoodletManifest(title: "Board")
+        manifest.controls = .init(menu: "escape")
+        let (_, id) = try await install(manifest)
+        var open = AppletRequest(.open)
+        open.noodletID = id
+        open.mode = "foreground"
+        open.playDisplay = 0
+        let result = try await runtime.handle(open, identity: AppletBuildIdentity.current.noodleID).checked()
+        let session = try XCTUnwrap(runtime.sessions[try XCTUnwrap(result.sessionID)])
+        let web = try XCTUnwrap(session.web)
+        _ = try await web.evaluate("window.menuCount = 0; addEventListener('keydown', e => { if (e.key === 'Escape') menuCount++ })")
+        try escape(.keyDown, in: web.window)
+        try escape(.keyUp, in: web.window)
+        try await Task.sleep(for: .milliseconds(150))
+        let count = try await web.evaluate("return window.menuCount")
+        XCTAssertEqual(count, "1")
+        XCTAssertTrue(web.window.isVisible)
+        try escape(.keyDown, in: web.window)
+        try await Task.sleep(for: .milliseconds(1300))
+        XCTAssertFalse(web.window.isVisible)
+    }
+
+    func testAppletAdvertisesPlayAndIgnoresACancelForAnOlderLaunch() async throws {
+        let identity = AppletBuildIdentity.current.noodleID
+        let listed = try await runtime.handle(AppletRequest(.list), identity: identity).checked()
+        XCTAssertTrue(listed.features?.contains(AppletResponse.playFeature) == true)
+        let (_, id) = try await install()
+        var open = AppletRequest(.open)
+        open.noodletID = id
+        open.mode = "foreground"
+        open.playDisplay = 0
+        let result = try await runtime.handle(open, identity: identity).checked()
+        let session = try XCTUnwrap(runtime.sessions[try XCTUnwrap(result.sessionID)])
+        let web = try XCTUnwrap(session.web)
+        var cancel = AppletRequest(.close)
+        cancel.cancelPlay = UUID()
+        _ = try await runtime.handle(cancel, identity: identity).checked()
+        XCTAssertTrue(web.window.isVisible)
+        cancel.cancelPlay = open.id
+        let denied = await runtime.handle(cancel, identity: AppletBuildIdentity.current.hubID)
+        XCTAssertNotNil(denied.error)
+        XCTAssertTrue(web.window.isVisible)
+        _ = try await runtime.handle(cancel, identity: identity).checked()
+        XCTAssertFalse(web.window.isVisible)
+    }
+
+    func testCancellingWhileTheGameLoadsDiscardsTheLateWindow() async throws {
+        let identity = AppletBuildIdentity.current.noodleID
+        let (_, id) = try await install()
+        var open = AppletRequest(.open)
+        open.noodletID = id
+        open.mode = "foreground"
+        open.playDisplay = 0
+        var cancel = AppletRequest(.close)
+        cancel.cancelPlay = open.id
+        var game: NSWindow?
+        let prepare = runtime.dispatcher.prepared
+        runtime.dispatcher.prepared = { [runtime] session in
+            prepare?(session)
+            game = session.web?.window
+            Task { @MainActor in _ = await runtime?.handle(cancel, identity: identity) }
+        }
+        let result = await runtime.handle(open, identity: identity)
+        XCTAssertNotNil(result.error)
+        XCTAssertNil(result.playProcessID)
+        XCTAssertFalse(try XCTUnwrap(game).isVisible)
+    }
+
+    func testOnlyTheLocalPersonCanAskToPlay() async throws {
+        let (_, id) = try await install()
+        var open = AppletRequest(.open)
+        open.noodletID = id
+        open.playDisplay = 42
+        XCTAssertThrowsError(try open.validate())
+        open.mode = "foreground"
+        open.owner = "author"
+        let bot = await runtime.handle(open, identity: AppletBuildIdentity.current.noodleID)
+        XCTAssertNotNil(bot.error)
+        open.owner = nil
+        let hub = await runtime.handle(open, identity: AppletBuildIdentity.current.hubID)
+        XCTAssertNotNil(hub.error)
+        XCTAssertTrue(runtime.sessions.isEmpty)
+    }
+
+    func testStandalonePlayExcludesHiddenAndHubEntries() async throws {
+        let (package, _) = try await install()
+        let entry = LibraryEntry(package: package, thumbnails: root)
+        library.entries = [entry]
+        XCTAssertEqual(library.playEntries, [entry])
+        library.hidden = [entry.id]
+        XCTAssertTrue(library.playEntries.isEmpty)
+        library.hidden = []
+        library.hub = [entry.id]
+        XCTAssertTrue(library.playEntries.isEmpty)
     }
 
     /// ⇧⌘R and ⇧⌘A, as Noodle sends them.

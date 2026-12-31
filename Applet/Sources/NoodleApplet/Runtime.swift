@@ -46,6 +46,8 @@ extension SurfaceStreamer: @retroactive NoodletLiveView {}
   @Published private(set) var frontPackage: NoodletPackage?
   private var server: AppletConnectionServer?
   private let embedded: Bool
+  private enum PlayRequest { case opening, cancelled, running(UUID) }
+  private var playRequests: [UUID: PlayRequest] = [:]
   init(library: AppletLibrary, defaults: UserDefaults = .standard, embedded: Bool = false) {
     self.embedded = embedded
     self.library = library
@@ -231,7 +233,54 @@ extension SurfaceStreamer: @retroactive NoodletLiveView {}
       response.errorCode = "environment-mismatch"
       return response
     }
-    return await perform(input, caller: identity, surface: socket)
+    if let id = input.cancelPlay {
+      guard identity == AppletBuildIdentity.current.noodleID, input.operation == .close, input.owner == nil else {
+        return AppletResponse(error: "Only Noodle can cancel its Play launch.")
+      }
+      switch playRequests[id] {
+      case .opening: playRequests[id] = .cancelled
+      case .running(let session): sessions[session]?.web?.leavePlay()
+      case .cancelled, nil: break
+      }
+      return AppletResponse()
+    }
+    if input.operation == .list, identity == AppletBuildIdentity.current.noodleID {
+      var response = await perform(input, caller: identity, surface: socket)
+      response.features = (response.features ?? []) + [AppletResponse.playFeature]
+      return response
+    }
+    guard let display = input.playDisplay else { return await perform(input, caller: identity, surface: socket) }
+    guard identity == AppletBuildIdentity.current.noodleID, input.operation == .open, input.mode == "foreground", input.owner == nil else {
+      return AppletResponse(error: "Only Noodle can open Play on this display.")
+    }
+    let launch = input.id
+    guard playRequests[launch] == nil else { return AppletResponse(error: "Play is already opening this game.") }
+    playRequests[launch] = .opening
+    let existing = Set(sessions.keys)
+    var response = await PlayAlert.$display.withValue(display) {
+      await perform(input, caller: identity, surface: socket)
+    }
+    let state = playRequests.removeValue(forKey: launch)
+    if case .cancelled = state {
+      discardPlay(response, existing: existing)
+      NSApp.yieldActivation(toApplicationWithBundleIdentifier: identity)
+      return AppletResponse(error: "Play cancelled.")
+    }
+    guard response.error == nil, let session = response.sessionID else {
+      NSApp.yieldActivation(toApplicationWithBundleIdentifier: identity)
+      return response
+    }
+    do {
+      try beginPlay(response, display: display) { [weak self] in
+        self?.playRequests[launch] = nil
+        NSApp.yieldActivation(toApplicationWithBundleIdentifier: identity)
+        DistributedNotificationCenter.default().postNotificationName(
+          PlayWindow.gameEnded, object: launch.uuidString, userInfo: nil, deliverImmediately: true)
+      }
+      playRequests[launch] = .running(session)
+      response.playProcessID = ProcessInfo.processInfo.processIdentifier
+      return response
+    } catch { return AppletResponse(error: error.localizedDescription) }
   }
 
   /// Shows what a noodlet's own app asks for in Finder. No other caller reaches this, so nobody opens Finder from another device.
@@ -261,25 +310,25 @@ extension SurfaceStreamer: @retroactive NoodletLiveView {}
     Task { await openAsking(package) }
   }
   /// Asks the user whether to close a bot's test session, given what Applet says about it.
-  var confirmClosingTestSession: (String) -> Bool = AppletRuntime.askToCloseTestSession
+  var confirmClosingTestSession: (String) async -> Bool = AppletRuntime.askToCloseTestSession
   /// Opens a noodlet the user clicked, asking first whether to close a test session in its way.
   @discardableResult func openAsking(_ package: NoodletPackage) async -> AppletResponse {
     var response = await openInForeground(package)
     if response.errorCode == "test-session-open", let question = response.error {
-      guard confirmClosingTestSession(question) else { return response }
+      guard await confirmClosingTestSession(question), !Task.isCancelled else { return response }
       response = await openInForeground(package, closingTestSession: true)
     }
     if let error = response.error { self.error = error }
     return response
   }
-  static func askToCloseTestSession(_ text: String) -> Bool {
+  static func askToCloseTestSession(_ text: String) async -> Bool {
     let alert = NSAlert()
     alert.messageText = "Open this \(AppletFormat.noun)?"
     alert.informativeText = text
     alert.addButton(withTitle: "Open")
     alert.addButton(withTitle: "Cancel")
     NSApp.activate(ignoringOtherApps: true)
-    return alert.runModal() == .alertFirstButtonReturn
+    return await PlayAlert.ask(alert)
   }
   /// The user clicking a noodlet asks to see and hear it. A session the agent left out of sight
   /// cannot be given the audio output or the user's data after the fact; a test session makes

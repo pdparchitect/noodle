@@ -3,6 +3,8 @@
 
 import AppKit
 import AppletBridge
+import HubLink
+import NoodletRuntime
 import NoodleCore
 import NoodleRuntime
 import XCTest
@@ -46,6 +48,90 @@ import XCTest
         let end = ContinuousClock.now.advanced(by: .seconds(5))
         while presented().isEmpty, ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(20)) }
         try await Task.sleep(for: .milliseconds(200))
+    }
+
+    func testOldAndMissingAppletNeverGetAnOpenAndLeaveHubGamesPlayable() async throws {
+        for installed in [false, true] {
+            let recorder = OpenRecorder()
+            let applets = AppletController(connection: { request in
+                await recorder.record(request)
+                var listed = AppletResponse()
+                listed.items = []
+                listed.features = ["older-feature"]
+                return listed
+            }, isInstalled: { installed })
+            try await applets.listedNoodlets()
+            let offer: AppletController.PlayOffer = installed ? .update : .install
+            XCTAssertEqual(applets.playOffer, offer)
+            let local = LibraryListing(id: UUID(), kind: .noodlet, title: "Local", isGame: true)
+            let hub = LibraryListing(id: UUID(), kind: .noodlet, title: "Remote", isGame: true, hub: "home")
+            let shelf = PlayShelf.entries([local, hub], offer: applets.playOffer) { item in
+                PlayTitle(id: item.playID, name: item.title, game: true, opened: nil, picture: { nil }, clip: { nil })
+            }
+            XCTAssertEqual(shelf.map(\.id), [hub.playID, PlayShelf.offerID(offer, games: true)])
+            do {
+                try await applets.openNoodlet(NoodletLink.url(for: local.id), annotation: nil, play: (UUID(), 1))
+                XCTFail("Only an Applet that advertises Play may open a game")
+            } catch {
+                XCTAssertTrue(error.localizedDescription.hasPrefix(installed ? "Update" : "Install"))
+            }
+            let calls = await recorder.requests
+            XCTAssertEqual(calls.map(\.operation), installed ? [.list, .list] : [])
+        }
+    }
+
+    func testCancelDuringOpenAlsoClosesALateReplyByLaunchID() async throws {
+        let launches = AsyncStream<Void>.makeStream()
+        let replies = AsyncStream<Void>.makeStream()
+        let recorder = OpenRecorder()
+        let applets = AppletController(connection: { request in
+            var result = AppletResponse()
+            if request.operation == .list {
+                result.features = [AppletResponse.playFeature]
+            } else if request.operation == .open {
+                await recorder.hold(started: launches.continuation)
+                result.playProcessID = 99
+            } else {
+                await recorder.record(request)
+                replies.continuation.yield()
+            }
+            return result
+        })
+        let id = UUID()
+        let task = Task { try await applets.openNoodlet(NoodletLink.url(for: UUID()), annotation: nil, play: (id, 1)) }
+        for await _ in launches.stream {}
+        task.cancel()
+        var events = replies.stream.makeAsyncIterator()
+        _ = await events.next()
+        await recorder.resume()
+        do { _ = try await task.value; XCTFail("Cancelled launch succeeded") } catch is CancellationError {}
+        let requests = await recorder.requests
+        XCTAssertEqual(requests.map(\.cancelPlay), [id, id])
+        XCTAssertTrue(requests.allSatisfy { $0.operation == .close && $0.sessionID == nil })
+    }
+
+    func testPlayKeepsItsDisplayAndReturnIDWhenATestSessionMakesWay() async throws {
+        let recorder = OpenRecorder(), id = UUID()
+        let applets = AppletController(connection: { request in
+            if request.operation == .list {
+                var available = AppletResponse()
+                available.features = [AppletResponse.playFeature]
+                return available
+            }
+            await recorder.record(request)
+            if request.closeTestSession != true { return AppletResponse(error: "Close?", errorCode: "test-session-open") }
+            var opened = AppletResponse()
+            opened.playProcessID = 42
+            return opened
+        })
+        let annotations = NoodletAnnotations(applets: applets, confirm: { _ in true })
+        let response = try await annotations.open(NoodletLink.url(for: UUID()), from: nil, region: nil,
+                                                   selection: nil, play: (id, 23))
+        let requests = await recorder.requests
+        XCTAssertEqual(requests.map(\.id), [id, id])
+        XCTAssertEqual(requests.map(\.playDisplay), [23, 23])
+        XCTAssertTrue(requests.allSatisfy { $0.mode == "foreground" && $0.annotation == nil })
+        XCTAssertEqual(response?.playProcessID, 42)
     }
 
     /// A bot may still be using its test session of a noodlet, so opening it from a conversation
@@ -208,6 +294,11 @@ private actor FakeApplet {
 }
 
 private actor OpenRecorder {
+    var continuation: CheckedContinuation<Void, Never>?
+    func hold(started: AsyncStream<Void>.Continuation) async {
+        await withCheckedContinuation { continuation = $0; started.finish() }
+    }
+    func resume() { continuation?.resume() }
     var requests: [AppletRequest] = []
     func record(_ request: AppletRequest) { requests.append(request) }
 }
