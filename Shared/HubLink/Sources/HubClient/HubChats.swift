@@ -95,6 +95,8 @@ public enum HubThread: Equatable, Sendable {
     public internal(set) var groups: [LinkGroup] = []
     /// This user's tool connections, computers and browsers on the Hub, which bots use when assigned.
     public internal(set) var connections: [LinkConnection] = []
+    /// Whose list was received, so a previous list cannot authorize showing a saved screen.
+    public internal(set) var computerListUserID: UUID?
     public internal(set) var computers: [LinkComputer] = []
     public internal(set) var browsers: [LinkBrowser] = []
     /// A device showing the Library reloads its cached list on this signal and when it reconnects.

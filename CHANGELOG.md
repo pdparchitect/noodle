@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
+- On Windows, computer cards in the Library show the last screen the Hub has, even when the computer is off.
 - On Mac, drag the pointer from a conversation to outline a place on the screen. You can also click the pointer, then click the place. Review the marked picture, add a comment and press Return to attach it. The preview tells you when the field’s text goes with it and when bots can fill the field for 15 minutes after sending.
 - On Windows, use an Xbox or compatible controller to play a game streamed from a Hub. Only the active game window receives input.
 - In Choose Conversation on Mac, press Tab to finish the selected name. With `@` or `#`, type your message after it. Return still opens the conversation straight away when there’s no message.

@@ -16,7 +16,19 @@ public enum ComputerScreens {
         try? picture.write(to: file(id, in: folder), options: .atomic)
     }
 
-    private static func file(_ id: UUID, in folder: URL) -> URL { folder.appendingPathComponent(id.uuidString + ".jpg") }
+    /// Show a kept screen first. The user or their computers may change while the Hub answers.
+    @MainActor public static func load(_ id: UUID, in folder: URL, allowed: () -> Bool,
+                                      request: (LinkRequest) async throws -> LinkResponse, show: (Data?) -> Void) async {
+        guard !Task.isCancelled, allowed() else { return }
+        let kept = kept(id, in: folder)
+        if let kept { show(kept) }
+        guard case .picture(let picture) = try? await request(.picture(.computerScreen(id))),
+              !Task.isCancelled, allowed(), picture != kept else { return }
+        if let picture { keep(picture, of: id, in: folder) }
+        show(picture)
+    }
+
+    public static func file(_ id: UUID, in folder: URL) -> URL { folder.appendingPathComponent(id.uuidString + ".jpg") }
 }
 
 extension HubPairing {
@@ -24,10 +36,8 @@ extension HubPairing {
     /// before it kept them has none.
     public func screen(ofComputer id: UUID, show: (Data) -> Void) async {
         let folder = ComputerScreens.folder.appendingPathComponent(directory.lastPathComponent, isDirectory: true)
-        let kept = ComputerScreens.kept(id, in: folder)
-        if let kept { show(kept) }
-        guard case .picture(let picture?) = try? await request(.picture(.computerScreen(id))), picture != kept, !Task.isCancelled else { return }
-        ComputerScreens.keep(picture, of: id, in: folder)
-        show(picture)
+        await ComputerScreens.load(id, in: folder, allowed: { true }, request: request) { data in
+            if let data { show(data) }
+        }
     }
 }
