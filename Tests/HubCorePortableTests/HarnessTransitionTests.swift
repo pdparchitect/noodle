@@ -548,6 +548,31 @@ import XCTest
         XCTAssertEqual(AntigravityAgentProcess.reportedModel(initialization: ["init": ["model": "flash"]]), "flash")
     }
 
+    func testClaudeInitAndMessageAliasesDoNotLogModelChangesAcrossTurns() throws {
+        let model = "claude-opus-5-6"
+        for alias in [model + "[1m]", "eu.anthropic." + model, "us.anthropic." + model + "[1m]"] {
+            let log = ActivityLog()
+            log.start(.claudeCode)
+            log.record(AgentRuntimeSnapshot(agentID: UUID(), phase: .ready, detail: "Claude Code ready"))
+            func receive(_ message: [String: Any]) throws {
+                let id = try XCTUnwrap(ClaudeAgentProcess.reportedModel(message))
+                XCTAssertTrue(FxProtocol.validIdentifier(id))
+                log.report(model: id, displayName: nil, reason: nil)
+            }
+            XCTAssertTrue(FxProtocol.validIdentifier(alias))
+            for _ in 1...2 {
+                try receive(["type": "system", "subtype": "init", "model": alias])
+                XCTAssertEqual(log.modelID, model)
+                try receive(["type": "assistant", "message": ["model": model]])
+                XCTAssertEqual(log.activityTitle, "Claude Code · \(model)")
+            }
+            XCTAssertFalse(log.text.contains("switched from"))
+            try receive(["type": "assistant", "message": ["model": "claude-sonnet-5-6"]])
+            XCTAssertEqual(log.entries.filter { $0.title.contains("switched from") }.map(\.title),
+                           ["Claude Code switched from \(model) to claude-sonnet-5-6"])
+        }
+    }
+
     func testClaudeModelReportsIgnoreSubagentsAndCumulativeUsage() {
         XCTAssertEqual(ClaudeAgentProcess.reportedModel(["type": "system", "subtype": "init", "model": "initial"]), "initial")
         XCTAssertEqual(ClaudeAgentProcess.reportedModel(["type": "stream_event", "event": [

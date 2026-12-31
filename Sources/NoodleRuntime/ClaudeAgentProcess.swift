@@ -358,14 +358,19 @@ public final class ClaudeAgentProcess: AgentRuntimeProcess {
     static func reportedModel(_ message: [String: Any]) -> String? {
         guard message["parent_tool_use_id"] as? String == nil, message["agent_id"] as? String == nil,
               message["isSidechain"] as? Bool != true else { return nil }
+        let reported: String?
         switch message["type"] as? String {
-        case "system" where message["subtype"] as? String == "init": return message["model"] as? String
-        case "assistant": return (message["message"] as? [String: Any])?["model"] as? String
+        case "system" where message["subtype"] as? String == "init": reported = message["model"] as? String
+        case "assistant": reported = (message["message"] as? [String: Any])?["model"] as? String
         case "stream_event":
             guard let event = message["event"] as? [String: Any], event["type"] as? String == "message_start" else { return nil }
-            return (event["message"] as? [String: Any])?["model"] as? String
+            reported = (event["message"] as? [String: Any])?["model"] as? String
         default: return nil
         }
+        guard let reported else { return nil }
+        // Init can include a context-window selector that the assistant message omits.
+        let model = UsageMeter.canonical(reported)
+        return model.hasSuffix("[1m]") ? String(model.dropLast(4)) : model
     }
 
     private func handle(_ message: [String: Any]) {
