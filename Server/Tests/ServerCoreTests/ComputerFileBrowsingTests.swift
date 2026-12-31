@@ -76,9 +76,10 @@ import XCTest
         // Down in the link's pieces, then up again under another name.
         var downloaded = Data(), total = 0
         repeat {
-            let piece = try await computers.download(LinkComputerFileFetch(computerID: box, path: "/home/agent/big.bin", offset: downloaded.count), for: ada)
-            downloaded.append(piece.data)
-            total = piece.total
+            let reply = try await computers.download(LinkComputerFileFetch(computerID: box, path: "/home/agent/big.bin", offset: downloaded.count), for: ada)
+            guard case .chunk(let data, let count) = reply, !data.isEmpty else { return XCTFail("Expected a nonempty download chunk") }
+            downloaded.append(data)
+            total = count
         } while downloaded.count < total
         XCTAssertEqual(downloaded, provider.files["/home/agent/big.bin"])
         let late = try? await computers.download(LinkComputerFileFetch(computerID: box, path: "/home/agent/big.bin", offset: 512), for: ada)
@@ -87,8 +88,9 @@ import XCTest
         var offset = 0
         while offset < downloaded.count {
             let data = downloaded.subdata(in: offset..<min(offset + LinkProtocol.chunkSize, downloaded.count))
-            try await computers.upload(LinkComputerFilePiece(computerID: box, path: "/home/agent/up.bin", size: Int64(downloaded.count),
-                                                             offset: Int64(offset), data: data), for: ada)
+            let reply = try await computers.upload(LinkComputerFilePiece(computerID: box, path: "/home/agent/up.bin", size: Int64(downloaded.count),
+                                                                         offset: Int64(offset), data: data), for: ada)
+            guard case .done = reply else { return XCTFail("Expected the upload piece to be accepted") }
             offset += data.count
         }
         XCTAssertEqual(provider.files["/home/agent/up.bin"], downloaded)
