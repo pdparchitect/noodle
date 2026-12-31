@@ -20,6 +20,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- On Windows, a live Hub view can recover if it misses the first picture. Triple-clicks also reach the remote app.
 - On Windows, Files now shows “1 item” when only one entry is visible.
 - On Windows, hover over a pinned Library item to read its full name. Screen readers now announce the item type once.
 - Transfer and model download amounts keep their decimal places and stay aligned as they grow, including when switching from MB to GB.

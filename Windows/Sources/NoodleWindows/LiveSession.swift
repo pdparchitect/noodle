@@ -68,8 +68,8 @@ struct LiveStream {
             stream = nil
             reader = nil
         }
-        var waitingForKeyFrame = true
-        var last: UInt64?
+        var requestedKeyFrame = false
+        var expectedSequence: UInt64?
         var askedForFirstPicture = false
         do {
             for try await frame in channel.frames {
@@ -83,15 +83,16 @@ struct LiveStream {
                 case .packets(let packets)?:
                     for packet in packets {
                         if packet.keyFrame {
-                            waitingForKeyFrame = false
-                        } else if waitingForKeyFrame {
+                            requestedKeyFrame = false
+                        } else if requestedKeyFrame {
                             continue
-                        } else if let last, packet.sequence != last &+ 1, !packet.recovery {
-                            waitingForKeyFrame = true
+                        } else if expectedSequence == nil || (!packet.recovery && expectedSequence != packet.sequence) {
+                            // Media Foundation needs an initial key frame even for a recovery packet.
+                            requestedKeyFrame = true
                             send(.keyFrame)
                             continue
                         }
-                        last = packet.sequence
+                        expectedSequence = packet.sequence &+ 1
                         do {
                             let next = try await worker.decode(packet)
                             guard !closed else { return }
@@ -106,7 +107,7 @@ struct LiveStream {
                         } catch {
                             guard !closed else { return }
                             if packet.keyFrame { throw error }
-                            waitingForKeyFrame = true
+                            requestedKeyFrame = true
                             send(.keyFrame)
                         }
                     }
