@@ -3,8 +3,11 @@
 
 import AppKit
 import AppletBridge
+import BrowserBridge
 import HubLink
 @testable import NoodleRuntime
+import NoodleSettingsUI
+import NoodleWallpaper
 import SwiftUI
 import XCTest
 @testable import Noodle
@@ -87,6 +90,51 @@ import XCTest
         XCTAssertEqual(LibraryWindow.replacement(for: old[1][2], from: old, to: new), old[2][0])
         XCTAssertEqual(LibraryWindow.replacement(for: old[1][1], from: old, to: [old[0]]), old[0][1])
         XCTAssertEqual(LibraryWindow.replacement(for: old[0][2], from: old, to: [old[1]]), old[1][2])
+    }
+
+    func testBrowserCardUsesOnlyItsOwnProfileAndFallsBackToTheHubName() {
+        let id = UUID()
+        let local = RemoteBrowser(id: id, name: "Work", description: "  Orders  \nSecond line", symbol: "cart", colour: 2)
+        let shared = LinkBrowser(id: id, name: "Design", description: " \n ", colour: 4, icon: Data([1, 2]))
+        var item = LibraryListing(id: id, kind: .browser, title: local.name)
+        let profile = LibraryBrowserProfile(item, local: [local], hub: [shared])
+        XCTAssertEqual(profile.icon, IconAppearance(symbol: "cart", colour: 2))
+        XCTAssertEqual(profile.caption, "Orders")
+        XCTAssertEqual(LibraryCard.label(for: item, summary: profile.summary), "Work, browser, Orders")
+
+        item = LibraryListing(id: id, kind: .browser, title: shared.name, detail: "Studio", hub: "studio")
+        let remote = LibraryBrowserProfile(item, local: [local], hub: [shared])
+        XCTAssertEqual(remote.icon.iconImage, shared.icon)
+        XCTAssertEqual(remote.icon.iconColour, 4)
+        XCTAssertEqual(remote.caption, "Studio")
+        XCTAssertEqual(LibraryCard.label(for: item, summary: remote.summary), "Design, browser, Studio")
+        var described = shared
+        described.description = "Brand assets"
+        let detailed = LibraryBrowserProfile(item, local: [local], hub: [described])
+        XCTAssertEqual(detailed.caption, "Brand assets")
+        XCTAssertEqual(LibraryCard.label(for: item, summary: detailed.summary), "Design, browser, Brand assets, Studio")
+
+        let missing = LibraryBrowserProfile(item, local: [local], hub: [])
+        XCTAssertEqual(missing.caption, "Studio")
+        XCTAssertNil(missing.icon.iconSymbol)
+    }
+
+    func testBrowserCardTextAndSymbolContrastAcrossThePalette() throws {
+        for scheme in [ColorScheme.light, .dark] {
+            for colour in IconPalette.gradients.indices {
+                let view = LibraryBrowserPreview.background(colour, in: scheme)
+                    .frame(width: 48, height: 24).environment(\.colorScheme, scheme)
+                let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(ImageRenderer(content: view).cgImage))
+                var minimum: CGFloat = 21
+                for x in 0..<bitmap.pixelsWide {
+                    for y in 0..<bitmap.pixelsHigh {
+                        let level = AccentLink.luminance(try XCTUnwrap(bitmap.colorAt(x: x, y: y))) + 0.05
+                        minimum = min(minimum, scheme == .dark ? 1.05 / level : level / 0.05)
+                    }
+                }
+                XCTAssertGreaterThanOrEqual(minimum, 4.5, "Palette \(colour), \(scheme)")
+            }
+        }
     }
 
     func testVoiceOverNamesTheKindEvenWithoutADetail() {

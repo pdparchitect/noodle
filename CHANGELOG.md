@@ -14,6 +14,7 @@ All notable changes to Noodle are documented here, following
 
 ### Changed
 
+- On Mac, browser cards in the Library show the profile’s colour, icon and description, or the Hub name when there’s no description. The cards use no page content.
 - On Windows, Noodle hides computer and noodlet cards that your Hub or plan turns off and leaves that Hub out of Computers when computers are off.
 
 ### Fixed

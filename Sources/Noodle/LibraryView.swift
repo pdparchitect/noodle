@@ -3,12 +3,14 @@
 
 import AppKit
 import AppletBridge
+import BrowserBridge
 import HubLink
 import NoodleCore
 import NoodleRuntime
 import NoodleRuntimeSettings
 import NoodleSettingsUI
 import NoodletRuntime
+import NoodleWallpaper
 import SwiftUI
 
 extension LibrarySection {
@@ -247,6 +249,70 @@ struct LibraryGrid<Card: View>: View {
     }
 }
 
+/// Browser cards use only the saved profile. A Hub's browser and a local one can have the same ID.
+struct LibraryBrowserProfile {
+    let icon: IconAppearance
+    let summary: String?
+    let caption: String?
+
+    init(_ item: LibraryListing, local: [RemoteBrowser], hub: [LinkBrowser]) {
+        let description: String?
+        if item.hub != nil {
+            let browser = hub.first { $0.id == item.id }
+            icon = IconAppearance(symbol: browser?.symbol, colour: browser?.colour ?? 0, image: browser?.icon)
+            description = browser?.description
+        } else {
+            let browser = local.first { $0.id == item.id }
+            icon = IconAppearance(symbol: browser?.symbol, colour: browser?.colour ?? 0, image: browser?.icon)
+            description = browser?.description
+        }
+        let firstLine = description?.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(whereSeparator: \.isNewline).first?.trimmingCharacters(in: .whitespaces)
+        summary = firstLine == item.detail ? nil : firstLine
+        caption = summary ?? item.detail
+    }
+}
+
+private extension NoodleStore {
+    func browserProfile(for item: LibraryListing) -> LibraryBrowserProfile {
+        LibraryBrowserProfile(item, local: browsers.registry.browsers,
+                              hub: item.hub.flatMap { mirror(withSpaceKey: $0)?.browsers } ?? [])
+    }
+}
+
+struct LibraryBrowserPreview: View {
+    let icon: IconAppearance
+    let caption: String?
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.displayScale) private var scale
+
+    /// Keep even the lightest yellow dark enough for white, and the deepest indigo light enough for black.
+    static func background(_ colour: Int, in scheme: ColorScheme) -> some View {
+        LinearGradient(colors: IconPalette.gradients[IconPalette.clamped(colour)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            .overlay(scheme == .dark ? Color.black.opacity(0.62) : Color.white.opacity(0.54))
+    }
+
+    var body: some View {
+        Self.background(icon.iconColour, in: scheme)
+            .overlay {
+                VStack(spacing: 7) {
+                    if let data = icon.iconImage, let image = IconImage.thumbnail(data, pixels: Int(42 * scale)) {
+                        Image(decorative: image, scale: scale).resizable().scaledToFill().frame(width: 42, height: 42).clipShape(Circle())
+                    } else {
+                        Image(systemName: icon.iconSymbol ?? "globe")
+                            .font(.system(size: 30, weight: .medium)).symbolRenderingMode(.monochrome)
+                            .frame(height: 42)
+                    }
+                    if let caption {
+                        Text(caption).font(.system(size: 12, weight: .medium)).lineLimit(1).help(caption)
+                    }
+                }
+                .foregroundStyle(scheme == .dark ? Color.white : Color.black)
+                .padding(.horizontal, 12)
+            }
+    }
+}
+
 struct LibraryCard: View {
     @Environment(NoodleStore.self) private var store
     let item: LibraryListing
@@ -260,22 +326,27 @@ struct LibraryCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var button: some View {
-        Button(action: open) {
+        let browser = item.kind == .browser ? store.browserProfile(for: item) : nil
+        return Button(action: open) {
             VStack(alignment: .leading, spacing: 0) {
                 Color.primary.opacity(0.05)
                     .frame(height: item.kind == .browser ? 96 : 130)
                     .overlay {
-                        if let picture { Image(nsImage: picture).resizable().aspectRatio(contentMode: .fill) } else { LibraryIcon(item: item, size: 56) }
+                        if let browser {
+                            LibraryBrowserPreview(icon: browser.icon, caption: browser.caption)
+                        } else if let picture {
+                            Image(nsImage: picture).resizable().aspectRatio(contentMode: .fill)
+                        } else { LibraryIcon(item: item, size: 56) }
                     }
                     // Clicks are the card's.
                     .overlay { if let clip { ClipView(url: clip).allowsHitTesting(false).accessibilityHidden(true) } }
                     .clipped()
                 HStack(spacing: 8) {
-                    if picture != nil { LibraryIcon(item: item, size: 22) }
+                    if browser == nil, picture != nil { LibraryIcon(item: item, size: 22) }
                     Text(item.title).font(.system(size: 13.5, weight: .semibold)).lineLimit(1).help(item.title)
                     Spacer(minLength: 0)
-                    // A noodlet's detail is its bot, whose picture says it.
-                    if item.kind != .noodlet, let detail = item.detail {
+                    // The Hub name is already in the preview if the browser has no description.
+                    if item.kind == .computer || browser?.summary != nil, let detail = item.detail {
                         Text(detail).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
                     }
                     // Room for the pictures, which are buttons of their own over the card's.
@@ -295,18 +366,18 @@ struct LibraryCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Self.label(for: item))
+        .accessibilityLabel(Self.label(for: item, summary: browser?.summary))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(.default, open)
     }
 
-    static func label(for item: LibraryListing) -> String {
+    static func label(for item: LibraryListing, summary: String? = nil) -> String {
         let kind = switch item.kind {
         case .noodlet: "noodlet"
         case .computer: "computer"
         case .browser: "browser"
         }
-        return [item.title, kind, item.detail].compactMap { $0 }.joined(separator: ", ")
+        return [item.title, kind, summary, item.detail].compactMap { $0 }.joined(separator: ", ")
     }
 
     var body: some View {
@@ -395,11 +466,7 @@ struct LibraryIcon: View {
                 avatar(own.name, own.symbol, own.colour, own.icon, size)
             }
         case .browser:
-            if let kept = mirror?.browsers.first(where: { $0.id == item.id }) {
-                avatar(kept.name, kept.symbol, kept.colour, kept.icon, size)
-            } else if let own = store.browsers.registry.browsers.first(where: { $0.id == item.id }) {
-                avatar(own.name, own.symbol, own.colour, own.icon, size)
-            }
+            IconBadge(appearance: store.browserProfile(for: item).icon.clampingColour(), symbol: "globe", size: size)
         }
     }
 
