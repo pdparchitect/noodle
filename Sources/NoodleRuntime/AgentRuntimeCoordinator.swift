@@ -1379,6 +1379,15 @@ public final class AgentRuntimeCoordinator {
                 self?.runtimeTerminated(terminated, agent: configured, repository: repository,
                     detail: detail, needsRecovery: needsRecovery)
             },
+            onModel: { [weak self] id, reason in
+                guard let self, self.runtimeIDs[agent.id] == runtimeID else { return }
+                if let id, !FxProtocol.validIdentifier(id) || id == "<synthetic>" { return }
+                let name = id.flatMap { model in
+                    self.models(for: installation.provider.rawValue, profile: profile).first { $0.id == model }?.displayName
+                        ?? RemoteModelID(model)?.modelID
+                }
+                self.activity.log(for: agent.id).report(model: id, displayName: name, reason: reason)
+            },
             onActivity: { [weak self] message in
                 guard let self, self.runtimeIDs[agent.id] == runtimeID else { return }
                 self.activity.record(message, provider: installation.provider, agentID: agent.id)
@@ -2117,7 +2126,9 @@ public final class AgentRuntimeCoordinator {
     }
 
     private func announceHarnessSwitch(_ agentID: UUID, _ line: String) {
-        activity.log(for: agentID).record(ActivityEvent(title: line), at: now())
+        let log = activity.log(for: agentID)
+        let title = line + (log.modelName.map { " · \($0)" } ?? "")
+        log.record(ActivityEvent(title: title), at: now())
         onHarnessSwitch?(agentID, line)
     }
 
@@ -2300,6 +2311,7 @@ public final class AgentRuntimeCoordinator {
         guard !isStoppingAll,
               let current = processes[agent.id],
               ObjectIdentifier(current) == ObjectIdentifier(terminated) else { return }
+        activity.end(agent.id)
         // A reported pause owns its retry policy even if the child exits afterward.
         if current.snapshot.phase == .failed, current.snapshot.failure != nil, stoppingTurns[agent.id] == nil {
             if needsRecovery { recoveryPending.insert(agent.id) }
@@ -2387,6 +2399,10 @@ public final class AgentRuntimeCoordinator {
         return { [weak self] reported in
             guard let self, self.runtimeIDs[agentID] == runtimeID, reported.agentID == agentID else { return }
             let snapshot = self.bedrockModelRefusal(reported, agent: agent, repository: repository)
+            // A paused adapter can retain its retry state after disconnecting the child.
+            if snapshot.phase == .offline || (snapshot.phase == .failed && snapshot.failure != nil) {
+                self.activity.end(agentID)
+            }
             defer { previousPhase = snapshot.phase }
             // The stopped turn ended: restart now, once the harness has finished reporting it.
             if snapshot.phase != .working, self.stoppingTurns[agentID] != nil {

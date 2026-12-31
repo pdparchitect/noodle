@@ -143,6 +143,33 @@ import XCTest
         XCTAssertTrue(meter.readings(update, provider: .openCode).isEmpty)
     }
 
+    func testCodexResumeReplacesThePreviousReportEvenWithNoModel() async throws {
+        let f = try HarnessRuntimeFixture()
+        defer { f.cleanUp() }
+        var displayed: [String?] = []
+        for (index, model) in ["first", "resumed", nil].enumerated() {
+            let wire = HarnessWire()
+            let process = CodexAgentProcess(agent: .init(displayName: "Codex", harnessIdentifier: "codex", modelIdentifier: "chosen"),
+                executableURL: f.root, workspaceURL: f.workspace, extendedAccess: true, recoverInterruptedWork: false,
+                onSnapshot: { _ in }, onHeartbeat: {}, onUnexpectedTermination: { _, _, _ in },
+                onModel: { id, _ in displayed.append(id) }, makeConnection: { wire }, sleep: { try await f.clock.sleep($0) })
+            f.processes.append(process)
+            process.start()
+            try await f.wait { wire.count("initialize") > 0 }
+            try wire.reply("initialize")
+            let method = index == 0 ? "thread/start" : "thread/resume"
+            try await f.wait { wire.count(method) > 0 }
+            var result: [String: Any] = ["thread": ["id": "fixture-thread"]]
+            result["model"] = model
+            try wire.reply(method, result: result)
+            try await f.wait { wire.count("thread/name/set") > 0 }
+            try wire.reply("thread/name/set")
+            try await f.wait { process.snapshot.phase == .ready }
+            process.stop()
+        }
+        XCTAssertEqual(displayed, ["first", "resumed", nil])
+    }
+
     func testACPForwardsPromptUsageWithTheSessionModel() async throws {
         let f = try HarnessRuntimeFixture(), wire = HarnessWire()
         defer { f.cleanUp() }
@@ -172,10 +199,11 @@ import XCTest
             let reports = scenario == "reply" || scenario == "early"
             let f = try HarnessRuntimeFixture(), wire = HarnessWire()
             defer { f.cleanUp() }
-            var models: [String] = []
+            var models: [String] = [], displayed: [String?] = []
             let process = ACPAgentProcess(provider: .copilot, agent: .init(displayName: "ACP", harnessIdentifier: "copilot", modelIdentifier: "chosen"),
                 executableURL: f.root, workspaceURL: f.workspace, extendedAccess: true, recoverInterruptedWork: false,
                 onSnapshot: { _ in }, onHeartbeat: {}, onUnexpectedTermination: { _, _, _ in },
+                onModel: { id, _ in displayed.append(id) },
                 onActivity: { if let model = $0["model"] as? String { models.append(model) } },
                 makeConnection: { wire }, sleep: { try await f.clock.sleep($0) })
             f.processes.append(process)
@@ -207,6 +235,7 @@ import XCTest
                 try await f.wait { models.count == turn }
             }
             XCTAssertEqual(models, reports ? ["actual", "s-later"] : ["chosen", "chosen"])
+            XCTAssertEqual(displayed, reports ? ["actual", "s-later"] : [nil])
         }
     }
 
@@ -214,9 +243,14 @@ import XCTest
         let f = try HarnessRuntimeFixture(), wire = HarnessWire()
         defer { f.cleanUp() }
         var received: [[String: Any]] = []
+        var displayed: [String?] = [], reasons: [String] = []
         let process = CodexAgentProcess(agent: .init(displayName: "Codex", harnessIdentifier: "codex"),
             executableURL: f.root, workspaceURL: f.workspace, extendedAccess: true, recoverInterruptedWork: false,
             onSnapshot: { _ in }, onHeartbeat: {}, onUnexpectedTermination: { _, _, _ in },
+            onModel: { id, reason in
+                displayed.append(id)
+                if let reason { reasons.append(reason) }
+            },
             onActivity: { received.append($0) }, makeConnection: { wire }, sleep: { try await f.clock.sleep($0) })
         f.processes.append(process)
         process.start()
@@ -261,6 +295,8 @@ import XCTest
                        ["current", "current", "current", "next", "current"])
         XCTAssertEqual(forwarded().map { ($0["params"] as? [String: Any])?["model"] as? String },
                        ["gpt-5.5", "routed", "routed", "gpt-5.5", "routed"])
+        XCTAssertEqual(displayed, ["gpt-5.5", "routed", "gpt-5.5"])
+        XCTAssertEqual(reasons, ["highRiskCyberActivity"])
     }
 
     /// A Codex subagent works in a thread of its own, started from the bot's thread; what it uses is the bot's too.
@@ -268,9 +304,14 @@ import XCTest
         let f = try HarnessRuntimeFixture(), wire = HarnessWire()
         defer { f.cleanUp() }
         var received: [[String: Any]] = []
+        var displayed: [String?] = [], reasons: [String] = []
         let process = CodexAgentProcess(agent: .init(displayName: "Codex", harnessIdentifier: "codex"),
             executableURL: f.root, workspaceURL: f.workspace, extendedAccess: true, recoverInterruptedWork: false,
             onSnapshot: { _ in }, onHeartbeat: {}, onUnexpectedTermination: { _, _, _ in },
+            onModel: { id, reason in
+                displayed.append(id)
+                if let reason { reasons.append(reason) }
+            },
             onActivity: { received.append($0) }, makeConnection: { wire }, sleep: { try await f.clock.sleep($0) })
         f.processes.append(process)
         process.start()
@@ -303,6 +344,8 @@ import XCTest
         XCTAssertEqual(forwarded().map { ($0["params"] as? [String: Any])?["threadId"] as? String }, ["helper", "nested", "helper"])
         XCTAssertEqual(forwarded().map { ($0["params"] as? [String: Any])?["model"] as? String },
                        ["gpt-5.5-mini", "gpt-5.5-mini", "helper-reroute"])
+        XCTAssertEqual(displayed, ["gpt-5.5"])
+        XCTAssertTrue(reasons.isEmpty)
     }
 }
 

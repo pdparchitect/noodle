@@ -64,6 +64,7 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
     private var hostPID: Int32?
     private let onSnapshot: @MainActor (AgentRuntimeSnapshot) -> Void
     private let onHeartbeat: @MainActor () -> Void
+    private let onModel: ModelReport
     private let onActivity: @MainActor ([String: Any]) -> Void
     private let onUnexpectedTermination: @MainActor (CodexAgentProcess, String, Bool) -> Void
     private let stateURL: URL
@@ -133,6 +134,7 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
         onSnapshot: @escaping @MainActor (AgentRuntimeSnapshot) -> Void,
         onHeartbeat: @escaping @MainActor () -> Void,
         onUnexpectedTermination: @escaping @MainActor (CodexAgentProcess, String, Bool) -> Void,
+        onModel: @escaping ModelReport = { _, _ in },
         onActivity: @escaping @MainActor ([String: Any]) -> Void = { _ in },
         makeConnection: @escaping @MainActor () throws -> any HarnessRuntimeConnection = { try ExtendedAgentConnection() },
         sleep: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
@@ -149,6 +151,7 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
         self.onBedrock = onBedrock
         self.onSnapshot = onSnapshot
         self.onHeartbeat = onHeartbeat
+        self.onModel = onModel
         self.onActivity = onActivity
         self.onUnexpectedTermination = onUnexpectedTermination
         stateURL = AgentStorageLayout(workspace: workspaceURL).sessionState(provider: .codex, extendedAccess: extendedAccess)
@@ -448,6 +451,7 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
                 finishedTurnID = nil
                 finishedTurnModel = nil
                 subagentRoutes.removeAll()
+                onModel(runningModel, nil)
                 guard saveState(threadID: id) else { startupTimeout?.cancel(); return }
                 setThreadName(id)
             case .setThreadName:
@@ -548,6 +552,7 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
            FxProtocol.validIdentifier(model) {
             if thread == threadID, turnIsActive, turn == activeTurnID {
                 turnModel = model
+                onModel(runningModel, params["reason"] as? String)
             } else if thread == threadID, turn == finishedTurnID {
                 finishedTurnModel = model
             } else if thread == threadID, turnIsActive, activeTurnID == nil {
@@ -632,7 +637,7 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
             turnIsActive = false
             finishedTurnID = activeTurnID
             finishedTurnModel = runningModel
-            turnModel = nil
+            clearRoute()
             speakAnswer(of: activeTurnID)
             self.activeTurnID = nil
             interruptingTurnID = nil
@@ -808,13 +813,19 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
         startTurn(reason: busyRetry == nil ? .inboxChanged : .runtimeRecovered)
     }
 
+    private func clearRoute() {
+        guard turnModel != nil else { return }
+        turnModel = nil
+        onModel(runningModel, nil)
+    }
+
     private func startTurn(reason: AgentWakeReason) {
         guard let threadID else { return }
         activeTurnID = nil
         interruptingTurnID = nil
         spokenTurnID = nil
         lastAgentMessage = nil
-        turnModel = nil
+        clearRoute()
         earlyReroute = nil
         earlyTurnCompletion = nil
         earlyTurnError = nil

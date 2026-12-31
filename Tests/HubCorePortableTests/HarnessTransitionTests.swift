@@ -478,6 +478,87 @@ import XCTest
         }
     }
 
+    func testActivityFollowsOnlyTheRunningProcessAndItsReportedModel() throws {
+        let f = try fixture()
+        let login = try f.repository.harnessProfiles.create(provider: .claudeCode, named: "Work")
+        f.runtime.harnesses.setFallbackTargets([.init(provider: .claudeCode, profile: login.id)])
+        var agent = f.agent
+        agent.modelIdentifier = "chosen"
+        f.runtime.start(agent: agent, repository: f.repository)
+        let first = try XCTUnwrap(f.factory.processes.last)
+        let log = f.runtime.activity.log(for: agent.id)
+        XCTAssertEqual(log.activityTitle, "Codex")
+        XCTAssertNil(log.modelID)
+        first.launch.onModel("reported", nil)
+        XCTAssertEqual(log.activityTitle, "Codex · reported")
+        first.launch.onModel("next", "capacity")
+        let revision = log.revision
+        first.launch.onModel("next", "capacity")
+        XCTAssertEqual(log.revision, revision)
+        XCTAssertEqual(log.entries.last?.title, "Codex switched from reported to next (capacity)")
+        first.fail(.usageLimit)
+        let fallback = try XCTUnwrap(f.factory.processes.last)
+        XCTAssertEqual(log.activityTitle, "Claude Code · Work (temporary)")
+        XCTAssertNil(log.modelID)
+        fallback.launch.onModel("opus", nil)
+        first.launch.onModel("late", nil)
+        XCTAssertEqual(log.activityTitle, "Claude Code · opus · Work (temporary)")
+        XCTAssertEqual(log.header(forOwner: false).activityTitle, "Claude Code · opus")
+        XCTAssertNil(log.header(forOwner: false).fallbackLogin)
+        _ = f.runtime.kick(agent: agent, repository: f.repository)
+        XCTAssertEqual(log.activityTitle, "Codex")
+        XCTAssertNil(log.modelID)
+        XCTAssertNil(log.fallbackLogin)
+        f.runtime.stop(agentID: agent.id)
+        fallback.launch.onModel("stale", nil)
+        XCTAssertNil(log.activityTitle)
+        XCTAssertNil(log.modelID)
+    }
+
+    func testActivityUsesModelDisplayNameAndMirrorsACompleteHeader() {
+        let log = ActivityLog()
+        log.start(.codex)
+        log.report(model: "model-id", displayName: "Friendly name", reason: nil)
+        log.record(AgentRuntimeSnapshot(agentID: UUID(), phase: .ready, detail: "Codex ready"))
+        XCTAssertEqual(log.activityTitle, "Codex · Friendly name")
+        XCTAssertEqual(log.modelID, "model-id")
+        XCTAssertEqual(log.entries.last?.title, "Codex ready · Friendly name")
+        let mirror = ActivityLog()
+        mirror.show(activityTitle: log.activityTitle, modelID: log.modelID, fallbackLogin: nil)
+        XCTAssertEqual(mirror.activityTitle, log.activityTitle)
+        mirror.show(activityTitle: nil, modelID: nil, fallbackLogin: nil)
+        XCTAssertNil(mirror.activityTitle)
+        XCTAssertNil(mirror.modelID)
+    }
+
+    func testPausedProcessKeepsItsRetryStateButHasNoRunningModel() throws {
+        let f = try fixture()
+        f.runtime.harnesses.setFallback(on: false)
+        let process = try f.start(), log = f.runtime.activity.log(for: f.agent.id)
+        process.launch.onModel("model", nil)
+        process.fail(.usageLimit)
+        XCTAssertNil(log.activityTitle)
+        XCTAssertNil(log.modelID)
+    }
+
+    func testMuseAndAntigravityUseOnlyExplicitModelReports() {
+        XCTAssertNil(MuseAgentProcess.reportedModel(["status": "accepted"]))
+        XCTAssertEqual(MuseAgentProcess.reportedModel(["model": ["modelId": "muse-spark"]]), "muse-spark")
+        XCTAssertNil(AntigravityAgentProcess.reportedModel(initialization: ["init": ["cwd": "/w"]]))
+        XCTAssertEqual(AntigravityAgentProcess.reportedModel(initialization: ["init": ["model": "flash"]]), "flash")
+    }
+
+    func testClaudeModelReportsIgnoreSubagentsAndCumulativeUsage() {
+        XCTAssertEqual(ClaudeAgentProcess.reportedModel(["type": "system", "subtype": "init", "model": "initial"]), "initial")
+        XCTAssertEqual(ClaudeAgentProcess.reportedModel(["type": "stream_event", "event": [
+            "type": "message_start", "message": ["model": "streamed"]]]), "streamed")
+        var message: [String: Any] = ["type": "assistant", "message": ["model": "actual"]]
+        XCTAssertEqual(ClaudeAgentProcess.reportedModel(message), "actual")
+        message["parent_tool_use_id"] = "tool"
+        XCTAssertNil(ClaudeAgentProcess.reportedModel(message))
+        XCTAssertNil(ClaudeAgentProcess.reportedModel(["type": "result", "modelUsage": ["small": [:], "large": [:]]]))
+    }
+
     func testQuotaRecoveryUsesTheFallbackProfilesOwnUsage() throws {
         for provider in [HarnessProvider.codex, .claudeCode] {
             let f = try fixture(), start = f.clock.date

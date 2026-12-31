@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- Activity shows the model the running harness reports and logs changes, including mid-turn switches.
+
 ### Fixed
 
 - Activity now shows a Hub bot’s temporary login until the bot returns to its own.

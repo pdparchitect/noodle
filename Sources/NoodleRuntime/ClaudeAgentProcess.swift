@@ -18,6 +18,7 @@ public final class ClaudeAgentProcess: AgentRuntimeProcess {
     private let appsEnabled: Bool
     private let onSnapshot: @MainActor (AgentRuntimeSnapshot) -> Void
     private let onHeartbeat: @MainActor () -> Void
+    private let onModel: ModelReport
     private let onActivity: @MainActor ([String: Any]) -> Void
     private let onUnexpectedTermination: @MainActor (ClaudeAgentProcess, String, Bool) -> Void
     private var sessionState: ClaudeSessionState
@@ -72,6 +73,7 @@ public final class ClaudeAgentProcess: AgentRuntimeProcess {
         onSnapshot: @escaping @MainActor (AgentRuntimeSnapshot) -> Void,
         onHeartbeat: @escaping @MainActor () -> Void,
         onUnexpectedTermination: @escaping @MainActor (ClaudeAgentProcess, String, Bool) -> Void,
+        onModel: @escaping ModelReport = { _, _ in },
         onActivity: @escaping @MainActor ([String: Any]) -> Void = { _ in },
         makeConnection: @escaping @MainActor () throws -> any HarnessRuntimeConnection = { try ExtendedAgentConnection() },
         sleep: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
@@ -85,6 +87,7 @@ public final class ClaudeAgentProcess: AgentRuntimeProcess {
         self.appsEnabled = appsEnabled
         self.onSnapshot = onSnapshot
         self.onHeartbeat = onHeartbeat
+        self.onModel = onModel
         self.onActivity = onActivity
         self.onUnexpectedTermination = onUnexpectedTermination
         let stateURL = AgentStorageLayout(workspace: workspaceURL).sessionState(provider: .claudeCode, extendedAccess: extendedAccess)
@@ -351,10 +354,25 @@ public final class ClaudeAgentProcess: AgentRuntimeProcess {
         }
     }
 
+    /// The main assistant names its model before the cumulative, possibly multi-model result.
+    static func reportedModel(_ message: [String: Any]) -> String? {
+        guard message["parent_tool_use_id"] as? String == nil, message["agent_id"] as? String == nil,
+              message["isSidechain"] as? Bool != true else { return nil }
+        switch message["type"] as? String {
+        case "system" where message["subtype"] as? String == "init": return message["model"] as? String
+        case "assistant": return (message["message"] as? [String: Any])?["model"] as? String
+        case "stream_event":
+            guard let event = message["event"] as? [String: Any], event["type"] as? String == "message_start" else { return nil }
+            return (event["message"] as? [String: Any])?["model"] as? String
+        default: return nil
+        }
+    }
+
     private func handle(_ message: [String: Any]) {
         guard !intentionallyStopped, running else { return }
         let type = message["type"] as? String
         let ownSession = (message["session_id"] as? String).flatMap(UUID.init(uuidString:)) == sessionID
+        if ownSession, let model = Self.reportedModel(message) { onModel(model, nil) }
         if ownSession, !turnIsActive, !paused, type == "assistant", message["parent_tool_use_id"] as? String == nil {
             beginSelfStartedTurn()
         }

@@ -408,7 +408,9 @@ extension App {
         let following = Task { await row.chats.pairing.followActivity(of: bot.id) { activity.take($0) } }
         Task {
             defer { following.cancel() }
-            while case .chose(let item) = await pick(Picker(title: "\(bot.draft.name)'s activity", verb: "copies", items: {
+            while case .chose(let item) = await pick(Picker(title: "\(bot.draft.name)'s activity", verb: "copies", heading: {
+                activityHeading(activity, width: $0)
+            }, items: {
                 activityRows(activity.lines).map { Picker.Item(id: $0.id.uuidString, label: $0.title, detail: $0.detail) }
             })) {
                 guard let line = activity.lines.first(where: { $0.id.uuidString == item.id }) else { continue }

@@ -380,6 +380,11 @@ public func dayLine(_ name: String, width: Int) -> String {
 
 // MARK: Activity
 
+/// The live heading stays outside the list of lines a person can filter or copy.
+@MainActor public func activityHeading(_ activity: HubBotActivity, width: Int) -> String? {
+    activity.activityTitle.map { fitted($0, to: width) }
+}
+
 /// A bot's activity as a list shows it: newest first, so the list keeps up as lines come, each line's title beside its
 /// time and any output under it, on one line.
 public func activityRows(_ lines: [HubActivityLine]) -> [(id: UUID, title: String, detail: String)] {

@@ -5,7 +5,7 @@ import Foundation
 @testable import HubCore
 import HubWire
 @testable import NoodleCore
-import NoodleRuntime
+@testable import NoodleRuntime
 import NoodleToolConnections
 import XCTest
 
@@ -42,15 +42,18 @@ import XCTest
         let log = hub.runtime.activity.log(for: bot.id)
         let first = try hub.bots.activity(of: bot.id, after: nil, for: owner)
         XCTAssertEqual(first.activityTitle, "Codex")
+        let process = try XCTUnwrap(hub.processes().last)
+        process.launch.onModel("reported", nil)
         log.fallbackLogin = "Codex · Work"
         let notice = "Codex is out of usage, continuing on Codex · Work"
         try XCTUnwrap(hub.runtime.onHarnessSwitch)(bot.id, notice)
         let opened = try hub.bots.activity(of: bot.id, after: nil, for: owner)
-        XCTAssertEqual(opened.activityTitle, "Codex · Work (temporary)")
+        XCTAssertEqual(opened.modelID, "reported")
+        XCTAssertEqual(opened.activityTitle, "Codex · reported · Work (temporary)")
         XCTAssertEqual(opened.fallbackLogin, "Codex · Work")
         XCTAssertEqual(log.activityTitle, opened.activityTitle)
         XCTAssertEqual(log.fallbackLogin, opened.fallbackLogin)
-        XCTAssertEqual(log.header(forOwner: false).activityTitle, "Codex")
+        XCTAssertEqual(log.header(forOwner: false).activityTitle, "Codex · reported")
         XCTAssertNil(log.header(forOwner: false).fallbackLogin)
         XCTAssertThrowsError(try hub.bots.activity(of: bot.id, after: nil, for: guest))
         let chats = try hub.repository.loadConversations().filter { $0.kind == .direct && $0.participantIDs == [bot.id] }
@@ -64,7 +67,7 @@ import XCTest
         XCTAssertGreaterThan(back.revision, opened.revision)
         XCTAssertTrue(back.lines.isEmpty)
         XCTAssertNil(back.fallbackLogin)
-        XCTAssertEqual(back.activityTitle, "Codex")
+        XCTAssertEqual(back.activityTitle, "Codex · reported")
     }
 
     func testADeviceSharesAFileInPiecesAndSeesItListedWithoutItsContent() throws {

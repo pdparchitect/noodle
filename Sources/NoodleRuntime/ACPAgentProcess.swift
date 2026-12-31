@@ -17,6 +17,7 @@ public final class ACPAgentProcess: AgentRuntimeProcess {
     private let extendedAccess: Bool
     private let onSnapshot: @MainActor (AgentRuntimeSnapshot) -> Void
     private let onHeartbeat: @MainActor () -> Void
+    private let onModel: ModelReport
     private let onActivity: @MainActor ([String: Any]) -> Void
     private let onUnexpectedTermination: @MainActor (ACPAgentProcess, String, Bool) -> Void
     private let stateURL: URL
@@ -72,6 +73,7 @@ public final class ACPAgentProcess: AgentRuntimeProcess {
          onSnapshot: @escaping @MainActor (AgentRuntimeSnapshot) -> Void,
          onHeartbeat: @escaping @MainActor () -> Void,
          onUnexpectedTermination: @escaping @MainActor (ACPAgentProcess, String, Bool) -> Void,
+         onModel: @escaping ModelReport = { _, _ in },
          onActivity: @escaping @MainActor ([String: Any]) -> Void = { _ in },
         makeConnection: @escaping @MainActor () throws -> any HarnessRuntimeConnection = { try ExtendedAgentConnection() },
         sleep: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
@@ -88,6 +90,7 @@ public final class ACPAgentProcess: AgentRuntimeProcess {
         self.extendedAccess = extendedAccess
         self.onSnapshot = onSnapshot
         self.onHeartbeat = onHeartbeat
+        self.onModel = onModel
         self.onActivity = onActivity
         self.onUnexpectedTermination = onUnexpectedTermination
         stateURL = AgentStorageLayout(workspace: workspaceURL).sessionState(provider: provider, extendedAccess: extendedAccess)
@@ -314,6 +317,7 @@ public final class ACPAgentProcess: AgentRuntimeProcess {
             ?? ((result["models"] as? [String: Any])?["currentModelId"] as? String),
            FxProtocol.validIdentifier(id) {
             sessionModel = id
+            if snapshot.phase == .ready || snapshot.phase == .working { onModel(id, nil) }
         }
     }
 
@@ -541,6 +545,8 @@ public final class ACPAgentProcess: AgentRuntimeProcess {
     }
 
     private func sessionReady() {
+        // Only after configuration: the opening default may already have been superseded.
+        onModel(sessionModel, nil)
         startupTimeout?.cancel()
         update(.ready, "\(name) ready")
         if recoveryPending {

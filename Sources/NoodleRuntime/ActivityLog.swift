@@ -73,13 +73,16 @@ public final class ActivityLog {
     private var mirroredTitle: String?
     public private(set) var modelID: String?
     private var harness: String?
+    private(set) var modelName: String?
     public var activityTitle: String? { mirroredTitle ?? header(forOwner: true).activityTitle }
 
     /// The Hub itself and the owner see the login. No guest gets to read the log.
     public func header(forOwner owner: Bool) -> (activityTitle: String?, fallbackLogin: String?) {
         guard let harness else { return (nil, nil) }
-        guard owner, let login = fallbackLogin else { return (harness, nil) }
-        return ("\(login) (temporary)", login)
+        let title = modelName.map { "\(harness) · \($0)" } ?? harness
+        guard owner, let login = fallbackLogin else { return (title, nil) }
+        let suffix = login.hasPrefix(harness) ? String(login.dropFirst(harness.count)) : " · \(login)"
+        return ("\(title)\(suffix) (temporary)", login)
     }
 
     func start(_ provider: HarnessProvider) {
@@ -87,11 +90,27 @@ public final class ActivityLog {
         revision &+= 1
     }
 
+    func report(model id: String?, displayName: String?, reason: String?) {
+        guard let harness, id != modelID else { return }
+        let previous = modelName
+        modelID = id
+        modelName = displayName ?? id
+        revision &+= 1
+        guard let modelName else { return }
+        if let previous {
+            let explanation = reason.map { " (\($0))" } ?? ""
+            record(.init(title: "\(harness) switched from \(previous) to \(modelName)\(explanation)"))
+        } else if phase == .ready || phase == .working {
+            record(.init(title: "\(harness) · \(modelName)"))
+        }
+    }
+
     func end() {
         guard harness != nil || fallbackLogin != nil else { return }
         harness = nil
         fallbackLogin = nil
         modelID = nil
+        modelName = nil
         revision &+= 1
     }
 
@@ -166,7 +185,8 @@ public final class ActivityLog {
             byteCount -= entries[index].streamID?.utf8.count ?? 0
             entries[index].streamID = nil
         }
-        record(.init(title: snapshot.detail))
+        let suffix = snapshot.phase == .ready && snapshot.detail.hasSuffix(" ready") ? modelName.map { " · \($0)" } : nil
+        record(.init(title: snapshot.detail + (suffix ?? "")))
     }
 
     public func clear() {
