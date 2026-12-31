@@ -13,16 +13,20 @@ public struct RuntimeGeneralSettings: View {
     let member: String
     let groupNotifications: Binding<LinkNotifications>
     let groupLevels: AnyView?
+    let keepRunning: AnyView?
     let runtime: AgentRuntimeCoordinator
     @AppStorage private var nameStyle: String
 
     /// `member` names what the app calls a bot; the name style is kept under `nameStyleKey`. `groupLevels` is a section
-    /// with the groups that have a Notifications level of their own, shown below the default.
+    /// with the groups that have a Notifications level of their own, shown below the default,
+    /// and `keepRunning` one with the app's own switch for staying open.
     public init(member: String, nameStyleKey: String, defaultNameStyle: BotNameStyle,
-                groupNotifications: Binding<LinkNotifications>, groupLevels: AnyView? = nil, runtime: AgentRuntimeCoordinator) {
+                groupNotifications: Binding<LinkNotifications>, groupLevels: AnyView? = nil, keepRunning: AnyView? = nil,
+                runtime: AgentRuntimeCoordinator) {
         self.member = member
         self.groupNotifications = groupNotifications
         self.groupLevels = groupLevels
+        self.keepRunning = keepRunning
         self.runtime = runtime
         _nameStyle = AppStorage(wrappedValue: defaultNameStyle.rawValue, nameStyleKey)
     }
@@ -53,6 +57,7 @@ public struct RuntimeGeneralSettings: View {
             } footer: {
                 Text("Prevents automatic idle sleep only while an agent is working. Closing the lid or choosing Sleep still suspends the Mac.")
             }
+            if let keepRunning { keepRunning }
             // Only on a Mac whose organisation set policies with a configuration profile.
             OrganisationPoliciesSection()
         }

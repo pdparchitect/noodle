@@ -266,7 +266,10 @@ struct PionApp: App {
             view.sizingOptions = []
             return view
         }
-        if !model.isScripted { connectNotifications() }
+        if !model.isScripted {
+            connectNotifications()
+            model.keepRunning.start()
+        }
         model.start()
         if !model.isScripted { calls.ringPendingCalls() }
         // As in Noodle, what floated when Pion quit floats again.
@@ -340,6 +343,7 @@ struct PionApp: App {
 
     func applicationWillTerminate(_ notification: Notification) {
         harnessUpdates?.cancel()
+        if !model.isScripted { model.keepRunning.quit() }
         model.stop()
     }
 }

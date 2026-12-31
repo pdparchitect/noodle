@@ -30,6 +30,16 @@ let embedHelpers: TargetScript = .post(script: """
     done
     sign "$helpers/messenger"
     sign --identifier "$PRODUCT_BUNDLE_IDENTIFIER.apple-agent" "$helpers/NoodleAppleAgent"
+    # The login agent that opens Pion again when something other than quitting ends it. Pion is sandboxed, so it must be too.
+    support="$SRCROOT/Support" keeper="$PRODUCT_BUNDLE_IDENTIFIER.keeper"
+    agents="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchAgents"
+    fill() { sed -e "s/@APP@/$PRODUCT_BUNDLE_IDENTIFIER/g" -e "s/@TEAM@/$DEVELOPMENT_TEAM/g" "$1"; }
+    rm -rf "$agents"
+    mkdir -p "$agents" "$DERIVED_FILE_DIR"
+    fill "$support/PionKeeper-LaunchAgent.plist" > "$agents/$keeper.plist"
+    fill "$support/PionKeeper.entitlements" > "$DERIVED_FILE_DIR/PionKeeper.entitlements"
+    ditto "$BUILT_PRODUCTS_DIR/PionKeeper" "$helpers/PionKeeper"
+    sign --identifier "$keeper" --entitlements "$DERIVED_FILE_DIR/PionKeeper.entitlements" "$helpers/PionKeeper"
     for bundle in mlx-swift_Cmlx swift-transformers_Hub swift-crypto_Crypto; do
         if [ -d "$BUILT_PRODUCTS_DIR/$bundle.bundle" ]; then
             ditto "$BUILT_PRODUCTS_DIR/$bundle.bundle" "$helpers/$bundle.bundle"
@@ -102,6 +112,7 @@ let project = Project(
         .local(path: "../../Shared/Wallpaper"),
         .local(path: "../../Shared/Document"),
         .local(path: "../../Shared/Brand"),
+        .local(path: "../../Shared/LaunchChecks"),
         .local(path: "../../Computer"),
         .local(path: "../../Computer/Bridge"),
         .local(path: "../../Computer/Core"),
@@ -292,6 +303,7 @@ let project = Project(
                 .package(product: "BrowserExternal"),
                 .package(product: "NoodleBrowserTools"),
                 .package(product: "NoodleBrand"),
+                .package(product: "NoodleLaunchChecks"),
                 .package(product: "NoodleCore"),
                 .package(product: "NoodleRuntime"),
                 .package(product: "NoodleRuntimeSettings"),
@@ -310,6 +322,7 @@ let project = Project(
                 .package(product: "NoodleSharing"),
                 .target(name: "NoodleAgentHost"),
                 .target(name: "messenger"),
+                .target(name: "PionKeeper"),
                 .target(name: "NoodleAppleAgent"),
                 .target(name: "PionShareExtension"),
             ],
@@ -355,12 +368,13 @@ let project = Project(
             // Test the model without launching the app or starting anyone's harnesses.
             sources: ["Tests/PionAppTests/**", "Sources/PionApp/PionModel.swift", "../Shared/MessageBodyRenderer.swift", "../Shared/AuditLog.swift",
                       "../../Sources/Noodle/MessageMarkdownCache.swift",
-                      "Sources/PionApp/WindowState.swift", "Sources/PionApp/Style.swift", "../../Sources/Noodle/SheetControls.swift", "../Shared/BackdropGames.swift",
+                      "Sources/PionApp/WindowState.swift", "Sources/PionApp/KeepRunning.swift", "Sources/PionApp/Style.swift", "../../Sources/Noodle/SheetControls.swift", "../Shared/BackdropGames.swift",
                       "../../Sources/Noodle/AgentSettingsCheckpoint.swift", "../../Sources/Noodle/ComputerController.swift",
                       "../../Sources/Noodle/BrowserController.swift",
                       "../../Sources/Noodle/CompanionAssignmentPicker.swift", "Sources/PionApp/ScenarioComputers.swift"],
             dependencies: [.package(product: "NoodleCore"), .package(product: "NoodleRuntime"), .package(product: "PionCore"),
                            .package(product: "HubLink"), .package(product: "NoodleBrand"), .package(product: "NoodleRuntimeSettings"),
+                           .package(product: "NoodleLaunchChecks"),
                            .package(product: "HubCore"), .package(product: "HubMac"),
                            .package(product: "ComputerBridge"), .package(product: "ComputerCore"), .package(product: "ComputerEngine"),
                            .package(product: "NoodleComputerTools"), .package(product: "NoodleHubClient"),
@@ -414,6 +428,16 @@ let project = Project(
                // The workspace copy parses --attach before contacting Pion.
                infoPlist: .dictionary(["EmbeddedAppletScheme": "$(PION_URL_SCHEME)-applet",
                                        "NoodleProductIdentifier": "$(PION_PRODUCT_BUNDLE_ID)"]),
+               settings: ["CREATE_INFOPLIST_SECTION_IN_BINARY": "YES"]),
+        // Noodle Hub's helper, opening Pion again instead.
+        helper("PionKeeper", sources: ["../../Hub/Sources/HubKeeper/**"],
+               dependencies: [.package(product: "NoodleLaunchChecks")],
+               infoPlist: .dictionary(["CFBundleIdentifier": "$(PION_APP_BUNDLE_ID).keeper",
+                                       "CFBundleName": "$(PION_APP_NAME)",
+                                       "CFBundlePackageType": "TOOL",
+                                       "LSBackgroundOnly": true,
+                                       "NoodleKeptApp": "$(PION_APP_BUNDLE_ID)",
+                                       "NoodleKeeperGroup": "$(DEVELOPMENT_TEAM).$(PION_APP_BUNDLE_ID).sharing"]),
                settings: ["CREATE_INFOPLIST_SECTION_IN_BINARY": "YES"]),
         helper("NoodleAppleAgent", sources: ["../../Sources/NoodleAppleAgent/**"],
                dependencies: [.package(product: "NoodleCore"), .package(product: "NoodleAppleRuntime")],

@@ -53,4 +53,18 @@ if signed != expected:
     sys.exit(f'Pion entitlements differ from {sys.argv[2]}:\n{signed}')
 PY
 done
+# The helper that opens Pion again is a login agent, and sandboxed, or macOS refuses to register it.
+keeper="$app/Contents/Helpers/PionKeeper"
+agent="$app/Contents/Library/LaunchAgents/$bundle.keeper.plist"
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :Label' "$agent")" == "$bundle.keeper" ]]
+[[ -x "$app/$(/usr/libexec/PlistBuddy -c 'Print :BundleProgram' "$agent")" ]]
+[[ "$(codesign -dv "$keeper" 2>&1 | sed -n 's/^Identifier=//p')" == "$bundle.keeper" ]]
+codesign -d --entitlements :- "$keeper" > "$signed" 2>/dev/null
+python3 - "$signed" "$bundle" "$team" <<'PY'
+import plistlib, sys
+signed = plistlib.load(open(sys.argv[1], 'rb'))
+if signed != {'com.apple.security.app-sandbox': True,
+              'com.apple.security.application-groups': [f'{sys.argv[3]}.{sys.argv[2]}.sharing']}:
+    sys.exit(f'The helper that opens Pion again has other entitlements:\n{signed}')
+PY
 print "Pion bundle, identity, updater, Agent Host, Send to Pion and entitlements verified"

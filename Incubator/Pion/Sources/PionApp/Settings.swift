@@ -75,7 +75,8 @@ struct PionSettingsView: View {
             RuntimeGeneralSettings(member: "agent", nameStyleKey: PionModel.agentNameStyleKey,
                                    defaultNameStyle: PionModel.defaultAgentNameStyle,
                                    groupNotifications: Binding(get: { host.model.groupNotifications },
-                                                                 set: { host.model.groupNotifications = $0 }), runtime: host.model.runtime)
+                                                                 set: { host.model.groupNotifications = $0 }),
+                                   keepRunning: AnyView(KeepRunningSection(model: host.model)), runtime: host.model.runtime)
                 .settingsContentSize(width: Self.width)
                 .tabItem { Label("General", systemImage: "gearshape") }
                 .tag(PionSettingsHost.Tab.general)
@@ -162,7 +163,8 @@ struct PionSettingsView: View {
                 .tabItem { Label("Update", systemImage: "arrow.triangle.2.circlepath") }
                 .tag(PionSettingsHost.Tab.updates)
         }
-        .background(SettingsTabBadge(counts: ["Harness": host.harnessesNeedingAttention(host.setup),
+        .background(SettingsTabBadge(counts: ["General": host.model.keepRunning.needsAttention ? 1 : 0,
+                                              "Harness": host.harnessesNeedingAttention(host.setup),
                                               "Tools": host.toolsNeedingAttention,
                                               "Permissions": permissions.needingAttention,
                                               "Update": appUpdater.availableVersion == nil ? 0 : 1]))
