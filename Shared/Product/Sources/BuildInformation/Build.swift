@@ -15,12 +15,14 @@ public struct NoodleBuild: Sendable, CustomStringConvertible {
 
     public static let server = Self(product: "Noodle Server", version: Stamp.server)
     public static let terminal = Self(product: "Noodle Terminal", version: Stamp.terminal)
-    public static let computer = Self(product: "Noodle Computer", version: Stamp.computer)
-    public static let browser = Self(product: "Noodle Browser", version: Stamp.browser)
+    public static let computer = Self(product: "Noodle Computer", version: application?.version ?? Stamp.computer)
+    public static let browser = Self(product: "Noodle Browser", version: application?.version ?? Stamp.browser)
 
-    public static var messenger: Self {
+    public static var messenger: Self { application ?? Self(product: "Noodle", version: Stamp.noodle) }
+
+    private static var application: Self? {
         #if os(macOS)
-        // Several apps ship their own messenger.
+        // Bundled tools follow the app’s version, including in a development bundle.
         var folder = Bundle.main.bundleURL.resolvingSymlinksInPath()
         while folder.path.count > 1 {
             if folder.pathExtension == "app", let info = Bundle(url: folder)?.infoDictionary,
@@ -30,16 +32,11 @@ public struct NoodleBuild: Sendable, CustomStringConvertible {
             folder.deleteLastPathComponent()
         }
         #endif
-        return Self(product: "Noodle", version: Stamp.noodle)
+        return nil
     }
 
     public var description: String {
-        #if DEBUG
-        let kind = "development"
-        #else
-        let kind = Stamp.ci ? "release" : "development"
-        #endif
-        return "\(product) \(version) (\(kind), commit \(Stamp.commit), tree \(Stamp.changes), built \(Stamp.date))"
+        version == Stamp.build ? "\(product) \(version)" : "\(product) \(version) (\(Stamp.build))"
     }
 
     public static func requestsVersion(_ arguments: [String]) -> Bool {

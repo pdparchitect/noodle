@@ -22,8 +22,8 @@ archive="Noodle-Server-macos-arm64.zip"
 
 build=(swift build -c release --arch arm64 --package-path "$project_root/Server"
        --scratch-path "$project_root/.build/server-release")
-zsh "$project_root/scripts/build-priority.sh" "${build[@]}" --product noodled >&2
-zsh "$project_root/scripts/build-priority.sh" "${build[@]}" --product noodlectl >&2
+zsh "$project_root/scripts/build-priority.sh" python3 "$project_root/scripts/with-release-stamp.py" "${build[@]}" --product noodled >&2
+zsh "$project_root/scripts/build-priority.sh" python3 "$project_root/scripts/with-release-stamp.py" "${build[@]}" --product noodlectl >&2
 binary="$("${build[@]}" --show-bin-path)/noodled"
 # The archive holds the program, the example configuration and the README; anything else the build put beside the
 # program would be left behind.

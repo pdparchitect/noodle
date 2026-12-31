@@ -1,5 +1,6 @@
 .build/
 .release/
+/Shared/Product/Sources/BuildInformation/ReleaseStamp.swift
 dist/
 .swiftpm/
 .DS_Store

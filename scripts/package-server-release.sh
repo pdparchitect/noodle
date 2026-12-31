@@ -17,8 +17,8 @@ transport="$root/.build/msquic/lib"
 cmake -DDESTINATION="$transport" -DARCH="$arch" -P "$root/scripts/build-msquic.cmake"
 build=(swift build -c release --package-path "$root/Server" --scratch-path "$root/.build/server-release" --force-resolved-versions
        --static-swift-stdlib)
-"${build[@]}" --product noodled
-"${build[@]}" --product noodlectl
+python3 "$root/scripts/with-release-stamp.py" "${build[@]}" --product noodled
+python3 "$root/scripts/with-release-stamp.py" "${build[@]}" --product noodlectl
 binary="$("${build[@]}" --show-bin-path)/noodled"
 "$binary" help > /dev/null
 "$(dirname "$binary")/noodlectl" help > /dev/null

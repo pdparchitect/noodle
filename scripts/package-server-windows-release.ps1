@@ -13,8 +13,8 @@ if ($env:NOODLE_DEV_HOOKS) { throw 'Unset NOODLE_DEV_HOOKS for a release build.'
 
 $build = @('build', '-c', 'release', '--package-path', "$root/Server",
            '--scratch-path', "$root/.build/server-windows-release") + $SwiftWindowsFlags
-Invoke-Swift @build --product noodled
-Invoke-Swift @build --product noodlectl
+Invoke-ReleaseBuild @build --product noodled
+Invoke-ReleaseBuild @build --product noodlectl
 $arch = Get-SwiftTargetArchitecture
 $bin = (Invoke-Swift @build --show-bin-path | Select-Object -Last 1).Trim()
 

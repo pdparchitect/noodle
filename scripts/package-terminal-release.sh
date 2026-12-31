@@ -22,7 +22,7 @@ output="$project_root/dist/terminal-$version"
 [[ ! -e "$output" ]] || { print -u2 "Release output already exists: $output"; exit 1; }
 
 scratch="$project_root/.build/terminal-release"
-zsh "$project_root/scripts/build-priority.sh" swift build -c release --arch arm64 \
+zsh "$project_root/scripts/build-priority.sh" python3 "$project_root/scripts/with-release-stamp.py" swift build -c release --arch arm64 \
     --package-path "$project_root/Terminal" --scratch-path "$scratch" >&2
 binary="$(swift build -c release --arch arm64 --package-path "$project_root/Terminal" --scratch-path "$scratch" --show-bin-path)/noodle"
 # The archive holds the binary alone; anything the build put beside it would be left behind.

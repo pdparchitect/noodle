@@ -15,6 +15,7 @@ final class BuildInformationTests: XCTestCase {
     }
 
     func testProductVersionsAndBuild() throws {
+        #if NOODLE_RELEASE_STAMP
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         for (product, name) in [(NoodleBuild.server, "Server"), (.computer, "Computer"), (.browser, "Browser"), (.terminal, "Terminal")] {
@@ -22,10 +23,16 @@ final class BuildInformationTests: XCTestCase {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             XCTAssertEqual(product.version, version)
             XCTAssertTrue(product.description.contains("Noodle \(name) \(version)"))
-            XCTAssertTrue(product.description.contains("commit "))
+            XCTAssertTrue(product.description.contains("release, commit "))
             XCTAssertTrue(product.description.contains("built "))
             XCTAssertTrue(product.description.contains("tree "))
         }
+        #else
+        for product in [NoodleBuild.server, .computer, .browser, .terminal, .messenger] {
+            XCTAssertTrue(product.description.contains("development"))
+            XCTAssertFalse(product.description.contains("release"))
+        }
+        #endif
     }
 
     func testStartupKeepsPathsOnTwoLines() {

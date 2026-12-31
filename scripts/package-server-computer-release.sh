@@ -33,7 +33,7 @@ mkdir -p "$out"
 programs=(ncomputerd ncomputerctl ncomputer)
 computer_build=(swift build -c release --package-path "$root/Server/Computer" --scratch-path "$root/.build/server-computer-release"
                 --force-resolved-versions --static-swift-stdlib -Xlinker -rpath -Xlinker '$ORIGIN/lib' -Xlinker --disable-new-dtags)
-for program in "${programs[@]}"; do "${computer_build[@]}" --product "$program"; done
+for program in "${programs[@]}"; do python3 "$root/scripts/with-release-stamp.py" "${computer_build[@]}" --product "$program"; done
 computer_bin="$("${computer_build[@]}" --show-bin-path)"
 computer="$stage/ncomputerd"
 mkdir -p "$computer/lib" "$computer/licenses" "$computer/windows-guest"

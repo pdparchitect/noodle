@@ -14,8 +14,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "ProductIdentity"),
-        .plugin(name: "StampBuild", capability: .buildTool()),
-        .target(name: "BuildInformation", plugins: ["StampBuild"]),
+        .target(name: "BuildInformation"),
         .testTarget(name: "BuildInformationTests", dependencies: ["BuildInformation"]),
         .testTarget(name: "ProductIdentityTests", dependencies: ["ProductIdentity"]),
     ]

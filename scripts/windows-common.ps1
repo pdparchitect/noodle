@@ -41,6 +41,12 @@ if (Test-Path $windowsLockfile) {
 
 # Runs swift, passing its output on as text. Its warnings on standard error are not failures; its exit code
 # says whether it built and passed.
+function Invoke-ReleaseBuild {
+    $ErrorActionPreference = 'Continue'
+    & python "$PSScriptRoot/with-release-stamp.py" swift @args 2>&1 | ForEach-Object { "$_" }
+    if ($LASTEXITCODE -ne 0) { throw "Release build failed." }
+}
+
 function Invoke-Swift {
     $ErrorActionPreference = 'Continue'
     & swift @args 2>&1 | ForEach-Object { "$_" }
