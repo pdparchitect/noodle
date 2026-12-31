@@ -29,9 +29,11 @@ struct NoodletPlayer: View {
     var body: some View {
         NoodletScreen(chats: chats, item: playing, requested: requested)
             .id(playing.id)
-            .environment(\.noodletMenu, NoodletMenu(choices: Self.shown(choices, fetched: fetched), current: playing.id) { next in
-                requested = nil
-                playing = next
+            .environment(\.noodletMenu, {
+                NoodletMenu(choices: Self.shown(choices, fetched: fetched), current: playing.id) { next in
+                    requested = nil
+                    playing = next
+                }
             })
             .task {
                 for choice in choices where fetched[choice.id] == nil {
@@ -261,7 +263,7 @@ struct NoodletDeviceScreen: View {
                     MovableView(view: page.web).ignoresSafeArea(edges: fullScreen ? .all : .bottom)
                 }
                 if let screenControls, page != nil { GamepadOverlay(gamepad: screenControls, haptics: haptics, onKey: press) }
-                if !onTV { GameMenuOverlay(gameMenu: gameMenu, menu: noodletMenu, onTV: false).ignoresSafeArea() }
+                if !onTV { GameMenuOverlay(gameMenu: gameMenu, onTV: false).ignoresSafeArea() }
                 // Over the page until it first draws, then fading away to show it.
                 ZStack {
                     backdrop
@@ -332,11 +334,11 @@ struct NoodletDeviceScreen: View {
         .externalScreen(enabled: Binding(get: { manifest.controls != nil && !onPhone }, set: { onPhone = !$0 }),
                         available: $tvAvailable) {
             if let page { MovableView(view: page.web) }
-            GameMenuOverlay(gameMenu: gameMenu, menu: noodletMenu, onTV: true)
+            GameMenuOverlay(gameMenu: gameMenu, onTV: true)
         }
         .tvConnectionAlert(isPresented: $connectingTV)
         .task { await start() }
-        .onAppear { gameMenu.follow(hardware: hardware, menu: { noodletMenu }, close: close) }
+        .onAppear { gameMenu.follow(hardware: hardware, menu: noodletMenu, close: close) }
         // The phone turns sideways as a controller does.
         .onChange(of: onTV, initial: true) {
             ScreenOrientation.hold(onTV ? .landscape : manifest.orientation)

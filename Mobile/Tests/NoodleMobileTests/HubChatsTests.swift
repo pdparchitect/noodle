@@ -780,6 +780,35 @@ private actor RecordedSubscriptions: PushSubscriptions {
         #expect(chats.messages(of: scout).map(\.body) == ["Hello"] + (1..<120).map { "Message \($0)" })
     }
 
+    @Test func playUsesTheDisplayedGameAfterRecentsChangeAndOnReturn() async throws {
+        let hub = FakeHub(), scout = await hub.bot
+        let spy = await hub.keepNoodlet(#"{"title":"Sly Spy","category":"games","controls":{}}"#, by: scout.id)
+        let flight = await hub.keepNoodlet(#"{"title":"Sky Flight","category":"games","controls":{}}"#, by: scout.id)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let (chats, server) = try await paired(to: hub, directory: directory)
+        defer { server.stop() }
+        try await chats.reload()
+        let console = Console()
+        await console.show([chats])
+        let first = try #require(console.selected)
+        #expect(first.id == .own(.noodlet(flight)))
+        console.play(first)
+        let menu = console.menu(for: first)
+        let card = try #require(menu.choices.last)
+        #expect(card.title == "Sly Spy" && card.source == .own(.noodlet(spy)))
+
+        _ = await hub.keepNoodlet(#"{"title":"Arcade","category":"games","controls":{}}"#, by: scout.id, openedAt: Date())
+        try await chats.apply(.noodletsChanged)
+        #expect(console.titles.first?.item.title == "Arcade")
+        menu.open(card)
+        #expect(console.playing?.item.source == card.source)
+        console.leave()
+        #expect(console.selected?.item.source == card.source)
+        console.board.intro.skip()
+        console.respond(.choose)
+        #expect(console.playing?.item.source == card.source)
+    }
+
     /// Play lists controller-ready titles in each category by recency then name. Other games stay in the Library.
     @Test func playShowsTheNoodletsTheHubKeeps() async throws {
         let hub = FakeHub(), scout = await hub.bot

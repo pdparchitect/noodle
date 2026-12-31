@@ -228,9 +228,15 @@ enum ConsolePad {
         playing = nil
     }
 
-    /// Switches to another noodlet from the menu over the one playing.
-    func open(_ item: LiveItem) {
-        if let title = titles.first(where: { $0.id == item.id }) { play(title) }
+    /// Read Recents when View is pressed. Resolve the chosen game on its original
+    /// Hub even if a refresh moves it while the menu is open.
+    func menu(for playing: ConsoleTitle) -> NoodletMenu {
+        let choices = titles
+        return NoodletMenu(choices: choices.map(shown), current: playing.id, fromPlay: true) { [weak self] item in
+            guard let self, let id = choices.first(where: { $0.id == item.id })?.gridID,
+                  let title = titles.first(where: { $0.gridID == id }) else { return }
+            play(title)
+        }
     }
 
     /// The controller in hand steers the shelves, taking it back from a noodlet that has closed.
@@ -262,10 +268,8 @@ struct ConsoleView: View {
         Group {
             if let playing = console.playing {
                 NoodletScreen(chats: playing.hub, item: console.shown(playing))
-                    .id(playing.id)
-                    .environment(\.noodletMenu, NoodletMenu(choices: console.titles.map(console.shown), current: playing.id, fromPlay: true) { next in
-                        console.open(next)
-                    })
+                    .id(playing.gridID)
+                    .environment(\.noodletMenu, { console.menu(for: playing) })
                     .environment(\.closeNoodlet) { console.leave() }
             } else {
                 shelves
@@ -406,7 +410,7 @@ private struct ConsoleHome: View {
                         let title = titles[item]
                         ConsoleCard(item: console.shown(title), isGame: title.isGame, chosen: chosen, width: cardWidth,
                                     preview: previews ? title.hub.library : nil, download: download)
-                            .task(id: title.id) { await console.fetchPicture(title) }
+                            .task(id: title.gridID) { await console.fetchPicture(title) }
                     } select: { item in
                         console.select(titles[item])
                     } activate: { item in
@@ -514,6 +518,7 @@ struct ConsoleCarousel<Card: View>: View {
                 let offset = CGFloat(index) - position
                 let place = ConsoleStack.placement(offset: offset, cardWidth: cardWidth)
                 card(index, index == selected && dragged == 0)
+                    .contentShape(RoundedRectangle(cornerRadius: cardWidth * 0.07, style: .continuous))
                     .rotation3DEffect(.degrees(place.angle), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
                     .scaleEffect(place.scale)
                     .offset(x: place.x)
@@ -525,7 +530,11 @@ struct ConsoleCarousel<Card: View>: View {
                         if index == selected { activate(index) } else { withAnimation(.spring(duration: 0.35, bounce: 0.2)) { select(index) } }
                     }
                     .accessibilityAddTraits(.isButton)
-                    .accessibilityAction { activate(index) }
+                    .accessibilityAction {
+                        guard interactive else { return }
+                        select(index)
+                        activate(index)
+                    }
             }
         }
         .frame(maxWidth: .infinity)
@@ -553,6 +562,8 @@ struct ConsoleMenuView: View {
     let selected: Int
     /// Told, not guessed from the width: a large iPad on its side is as wide as a TV showing 720p.
     let onTV: Bool
+    let select: (Int) -> Void
+    let activate: (Int) -> Void
 
     var body: some View {
         GeometryReader { proxy in
@@ -562,14 +573,14 @@ struct ConsoleMenuView: View {
                 Color.black.opacity(0.8)
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
-                    ConsoleCarousel(count: items.count, selected: selected, cardWidth: cardWidth, interactive: false) { index, chosen in
+                    ConsoleCarousel(count: items.count, selected: selected, cardWidth: cardWidth, interactive: !onTV) { index, chosen in
                         switch items[index] {
                         case .noodlet(let item):
                             ConsoleCard(item: item, isGame: false, chosen: chosen, width: cardWidth)
                         case .closeGame:
                             ConsoleSymbolCard(symbol: "house.fill", chosen: chosen, width: cardWidth)
                         }
-                    }
+                    } select: { select($0) } activate: { activate($0) }
                     if items.indices.contains(selected) {
                         ConsoleCaption(title: title(items[selected]), detail: nil, cardWidth: cardWidth, onTV: onTV)
                     }

@@ -7,6 +7,14 @@
 - Hold a game’s Library card to see whether it lacks controller support. When its maker is available, choose Ask for Controller Support to open an editable draft in their chat.
 - Play shows only games and other noodlets with controller support. Switch categories using the tabs, which appear only when there’s more than one category. Games without controller support still open from the Library.
 
+### Fixed
+
+- Choosing a game in Play’s switcher opens the highlighted game even when the Library changes order.
+
+### What to Test
+
+- On iPhone, open the second game in Play, bring up the switcher and choose the first game by touch and by controller. Check the title against the game that starts, then return to Play and check the highlighted card and preview.
+
 ## [0.73.0] - 2026-12-31
 
 ### Added

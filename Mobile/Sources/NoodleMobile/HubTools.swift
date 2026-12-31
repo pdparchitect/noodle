@@ -1116,7 +1116,7 @@ struct LiveSurfaceScreen: View {
                         .ignoresSafeArea(edges: fullScreen ? .all : .bottom)
                 }
                 if let screenControls, showing { GamepadOverlay(gamepad: screenControls, haptics: haptics, onKey: hold) }
-                if !onTV { GameMenuOverlay(gameMenu: gameMenu, menu: noodletMenu, onTV: false).ignoresSafeArea() }
+                if !onTV { GameMenuOverlay(gameMenu: gameMenu, onTV: false).ignoresSafeArea() }
                 if !showing {
                     if let failure { Text(failure).foregroundStyle(.secondary).padding() }
                     else { ProgressView().tint(.white) }
@@ -1157,7 +1157,7 @@ struct LiveSurfaceScreen: View {
         // The TV's view tells the Hub its size, so the game is drawn for the TV.
         .externalScreen(enabled: Binding(get: { controls != nil && !onPhone }, set: { onPhone = !$0 }), available: $tvAvailable) {
             SurfaceView(feed: feed) { control in channel?.send(LinkSurface.control(control)) }
-            GameMenuOverlay(gameMenu: gameMenu, menu: noodletMenu, onTV: true)
+            GameMenuOverlay(gameMenu: gameMenu, onTV: true)
         }
         .tvConnectionAlert(isPresented: $connectingTV)
         .sheet(isPresented: Binding(get: { signInForm != nil }, set: { if !$0 { signInForm = nil } })) {
@@ -1213,7 +1213,7 @@ struct LiveSurfaceScreen: View {
             // A noodlet with no keys still gets the View button's menu.
             if item.kind == .noodlet {
                 hardware.attach(Gamepad(), onKey: hold)
-                gameMenu.follow(hardware: hardware, menu: { noodletMenu }, close: close)
+                gameMenu.follow(hardware: hardware, menu: noodletMenu, close: close)
             }
             for try await frame in channel.frames {
                 switch LinkSurface.message(frame) {
