@@ -12,9 +12,16 @@ enum BotAvatar {
         switch picture {
         case .bot(let id, let symbol, let colour, let image):
             if let image, let file = imageFile(image, for: id) {
+                // PersonPicture shows initials through transparent pixels in the image.
                 return Xaml.words("""
-                <PersonPicture xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                               Width="\(size)" Height="\(size)" DisplayName="\(MessageText.escaped(name))" ProfilePicture="\(MessageText.escaped(file.absoluteString))"/>
+                <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                      Width="\(size)" Height="\(size)" AutomationProperties.Name="\(MessageText.escaped(name))">
+                  <Ellipse>
+                    <Ellipse.Fill>
+                      <ImageBrush ImageSource="\(MessageText.escaped(file.absoluteString))" Stretch="UniformToFill"/>
+                    </Ellipse.Fill>
+                  </Ellipse>
+                </Grid>
                 """) ?? badge(glyph: glyph(symbol), colour: colour, size: size)
             }
             return badge(glyph: glyph(symbol), colour: colour, size: size)
