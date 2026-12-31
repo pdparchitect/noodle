@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Private shares now end after one use, one hour or one day. Anything shared without an end expires one day after you first open the updated Rook app.
+
 ## [0.19.1] - 2026-12-31
 
 ### Fixed

@@ -114,7 +114,7 @@ final class PrivateSharesTests: XCTestCase {
 
     func testOpenedFilesGoWhenTheShareIsRemovedAndSecretsAreNotOpened() throws {
         let share = try shares.share([.init(name: "TOKEN", secret: "secret-value"), .init(name: "Report", filename: "../../r.txt", data: Data("report-body".utf8))],
-                                     with: bot.id, for: .untilRemoved).share
+                                     with: bot.id, for: .day).share
         let opened = messenger("--open-share", share.id.uuidString)
         XCTAssertEqual(opened.exitCode, 0, opened.standardError)
         XCTAssertFalse(opened.standardOutput.contains("secret-value"))
@@ -125,6 +125,44 @@ final class PrivateSharesTests: XCTestCase {
         XCTAssertEqual(try files(containing: "report-body"), [])
         XCTAssertEqual(shares.shares(of: bot.id).first?.state, .removed)
         XCTAssertNil(shares.shares(of: bot.id).first?.items.last?.filename)
+    }
+
+    func testEveryChoiceExpiresEvenIfUnused() throws {
+        XCTAssertEqual(PrivateShare.Expiry.allCases, [.once, .hour, .day])
+        for expiry in PrivateShare.Expiry.allCases {
+            let share = try shares.share([.init(name: "KEY", secret: "v")], with: bot.id, for: expiry).share
+            XCTAssertEqual(share.once, expiry == .once)
+            XCTAssertEqual(share.expiresAt, share.createdAt.addingTimeInterval(expiry == .hour ? 3_600 : 86_400))
+        }
+    }
+
+    func testFirstSweepSavesOneDayForAShareWithoutAnEndEvenAfterRestart() throws {
+        broker.stop()
+        let sweep = Date(timeIntervalSince1970: 1_800_000_000)
+        let old = try shares.share([.init(name: "KEY", secret: "v")], with: bot.id, for: .day, now: sweep.addingTimeInterval(-300_000)).share
+        let records = root.appendingPathComponent("PrivateShares/\(bot.id.uuidString)/shares.json")
+        func rows() throws -> [[String: Any]] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: records)) as? [[String: Any]])
+        }
+        var original = try rows()
+        original[0].removeValue(forKey: "expiresAt")
+        try JSONSerialization.data(withJSONObject: original).write(to: records)
+
+        let updated = PrivateShares(repository: repository, key: key)
+        updated.endExpired(now: sweep)
+        let end = sweep.addingTimeInterval(86_400)
+        XCTAssertEqual(try rows().first?["expiresAt"] as? TimeInterval, end.timeIntervalSince1970)
+        let converted = try XCTUnwrap(updated.shares(of: bot.id).first)
+        XCTAssertEqual(converted.id, old.id)
+        XCTAssertEqual(converted.state, .shared)
+        XCTAssertEqual(converted.expiresAt, end)
+
+        let restarted = PrivateShares(repository: repository, key: key)
+        restarted.endExpired(now: end.addingTimeInterval(-60))
+        XCTAssertEqual(try rows().first?["expiresAt"] as? TimeInterval, end.timeIntervalSince1970)
+        XCTAssertEqual(restarted.shares(of: bot.id).first?.state, .shared)
+        restarted.endExpired(now: end)
+        XCTAssertEqual(restarted.shares(of: bot.id).first?.state, .expired)
     }
 
     func testAShareExpiresWithWhatItHeldEvenAfterARestart() throws {
@@ -142,7 +180,7 @@ final class PrivateSharesTests: XCTestCase {
     }
 
     func testForgettingABotDeletesItsSharesAndTheFilesItOpened() throws {
-        let sent = try shares.share([PrivateShareContent(name: "Notes", filename: "n.txt", data: Data("plain-55".utf8))], with: bot.id, for: .untilRemoved)
+        let sent = try shares.share([PrivateShareContent(name: "Notes", filename: "n.txt", data: Data("plain-55".utf8))], with: bot.id, for: .day)
         XCTAssertEqual(messenger("--open-share", sent.share.id.uuidString).exitCode, 0)
         XCTAssertFalse(try files(containing: "plain-55").isEmpty)
         try shares.forget(bot.id)
@@ -154,7 +192,7 @@ final class PrivateSharesTests: XCTestCase {
 
     /// A bot whose agent.json cannot be read is set aside untouched, so what was shared with it is kept too.
     func testABotThatCannotBeLoadedForNowKeepsItsShares() throws {
-        _ = try shares.share([PrivateShareContent(name: "KEY", secret: "v")], with: bot.id, for: .untilRemoved)
+        _ = try shares.share([PrivateShareContent(name: "KEY", secret: "v")], with: bot.id, for: .day)
         let configuration = try XCTUnwrap(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?
             .compactMap { $0 as? URL }.first { $0.lastPathComponent == "agent.json" })
         let saved = try Data(contentsOf: configuration)
@@ -167,7 +205,7 @@ final class PrivateSharesTests: XCTestCase {
 
     /// A command that was killed deletes nothing, and a share can end just before its file is written.
     func testFilesLeftBehindAreDeletedInTime() throws {
-        let share = try shares.share([PrivateShareContent(name: "Notes", filename: "n.txt", data: Data("left-66".utf8))], with: bot.id, for: .untilRemoved).share
+        let share = try shares.share([PrivateShareContent(name: "Notes", filename: "n.txt", data: Data("left-66".utf8))], with: bot.id, for: .day).share
         let folder = workspace.appendingPathComponent(ShareFiles.path)
         func leave(_ name: String) throws {
             try FileManager.default.createDirectory(at: folder.appendingPathComponent(name), withIntermediateDirectories: true)

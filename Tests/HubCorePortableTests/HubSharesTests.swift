@@ -54,21 +54,35 @@ import XCTest
         XCTAssertEqual(f.bots.shares.shares(of: f.agent.id).first?.state, .shared)
     }
 
+    func testOldDeviceSharingWithoutAnEndGetsADay() throws {
+        let f = try fixture()
+        let wire = """
+        {"version":1,"request":{"sharePrivately":{"_0":{"botID":"\(f.agent.id)","messageID":"\(UUID())",
+        "items":[{"name":"KEY","secret":"v"}],"expiry":"untilRemoved"}}}}
+        """
+        guard case .sharePrivately(let draft) = try LinkProtocol.decode(Data(wire.utf8)).get() else { return XCTFail("Wrong request") }
+        XCTAssertEqual(draft.expiry, .day)
+        try f.bots.share(draft, for: f.owner)
+        let share = try XCTUnwrap(f.bots.bots(for: f.owner).first?.shares.first)
+        XCTAssertEqual(share.expiresAt, share.createdAt.addingTimeInterval(86_400))
+        XCTAssertTrue(share.expiryText?.hasPrefix("Expires ") == true)
+    }
+
     /// A device that got no answer sends the same again; the bot has it once.
     func testAShareSentAgainIsSharedOnce() throws {
         let f = try fixture()
-        let draft = LinkShareDraft(botID: f.agent.id, items: [.init(name: "KEY", secret: "v")], expiry: .untilRemoved)
+        let draft = LinkShareDraft(botID: f.agent.id, items: [.init(name: "KEY", secret: "v")], expiry: .day)
         try f.bots.share(draft, for: f.owner)
         try f.bots.share(draft, for: f.owner)
         XCTAssertEqual(f.bots.shares.shares(of: f.agent.id).count, 1)
-        try f.bots.share(LinkShareDraft(botID: f.agent.id, items: [.init(name: "KEY", secret: "v")], expiry: .untilRemoved), for: f.owner)
+        try f.bots.share(LinkShareDraft(botID: f.agent.id, items: [.init(name: "KEY", secret: "v")], expiry: .day), for: f.owner)
         XCTAssertEqual(f.bots.shares.shares(of: f.agent.id).count, 2)
     }
 
     /// The new owner never gets what the old one shared, nor a request meant for them.
     func testABotGivenToSomeoneElseLeavesItsSharesBehind() throws {
         let f = try fixture(), bea = HubUser(name: "Bea")
-        try f.bots.share(LinkShareDraft(botID: f.agent.id, items: [.init(name: "KEY", secret: "s3cret-88")], expiry: .untilRemoved), for: f.owner)
+        try f.bots.share(LinkShareDraft(botID: f.agent.id, items: [.init(name: "KEY", secret: "s3cret-88")], expiry: .day), for: f.owner)
         _ = try f.bots.shares.request([("Token", .secret)], reason: "To deploy", by: f.agent.id)
         _ = try f.bots.adminTransfer(f.agent, to: bea, with: try f.bots.adminDraft(of: f.agent))
         XCTAssertTrue(f.bots.shares.shares(of: f.agent.id).isEmpty)

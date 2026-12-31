@@ -15,6 +15,7 @@ All notable changes to Noodle are documented here, following
 
 ### Changed
 
+- Private shares now end after one use, one hour or one day. You can still remove them early. Anything shared without an end now expires one day after you first open the updated app or start the updated Hub.
 - On Windows, Noodle hides computer and noodlet cards that your Hub or plan turns off and leaves that Hub out of Computers when computers are off.
 
 ### Fixed

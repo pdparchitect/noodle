@@ -10,6 +10,19 @@ final class LinkShareTests: XCTestCase {
         LinkShare(id: UUID(), requested: false, items: [.init(name: "Notes", kind: .file)], state: .used, once: true, createdAt: Date(), openedUntil: openedUntil)
     }
 
+    func testOnlyTheThreeFiniteChoicesAreOfferedAndAnUnknownChoiceFails() throws {
+        XCTAssertEqual(LinkShare.Expiry.allCases.map(\.title), ["After One Use", "After 1 Hour", "After 1 Day"])
+        XCTAssertThrowsError(try JSONDecoder().decode(LinkShare.Expiry.self, from: Data(#""unknown""#.utf8)))
+    }
+
+    func testAnOlderHubCanStillReportAShareWithoutAnEnd() throws {
+        let data = Data("""
+        {"id":"\(UUID())","requested":false,"items":[{"name":"Notes","kind":"file"}],"state":"shared","once":false,"createdAt":0}
+        """.utf8)
+        let share = try JSONDecoder().decode(LinkShare.self, from: data)
+        XCTAssertEqual(share.expiryText, "Until you remove it")
+    }
+
     /// A single-use file the bot has open is still there to remove, and its card says so.
     func testAUsedFileStillOpenSaysSo() {
         let open = used(openedUntil: Date().addingTimeInterval(600))
