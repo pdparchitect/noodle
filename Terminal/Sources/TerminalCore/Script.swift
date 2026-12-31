@@ -33,10 +33,12 @@ package enum ScriptFailure: Error {
 
 package struct Script {
     enum Command: String {
-        case hubs, bots, groups, messages, status, approvals, watch
+        case hubs, bots, groups, messages, status, approvals, watch, send, kick
     }
     let command: Command
     let target: String?
+    let text: String?
+    let files: [String]
     let json: Bool
     let options: [String: String]
     var limit: Int { options["--limit"].flatMap(Int.init) ?? 50 }
@@ -45,12 +47,20 @@ package struct Script {
 
     package init(_ arguments: [String]) throws {
         var values: [String: String] = [:], words: [String] = []
+        var attachments: [String] = []
         var literal = false, json = false
         var args = arguments.makeIterator()
         while let word = args.next() {
             if literal || !word.hasPrefix("-") { words.append(word); continue }
             if word == "--" { literal = true; continue }
             if word == "--json" { json = true; continue }
+            if word == "--attach" {
+                guard let path = args.next(), !path.isEmpty, !path.hasPrefix("--") else {
+                    throw ScriptFailure.usage("Supply a file after --attach.")
+                }
+                attachments.append(path)
+                continue
+            }
             guard ["--hub", "--limit", "--before", "--after", "--bot", "--kind", "--mention", "--match"].contains(word),
                   values[word] == nil, let value = args.next(), !value.isEmpty, !value.hasPrefix("--") else {
                 throw ScriptFailure.usage("Unknown, repeated or incomplete option \(word). See noodle --help.")
@@ -59,12 +69,19 @@ package struct Script {
         }
         let unsupported = ScriptFailure.usage("Unsupported command. Run noodle interactively for setup or approvals. See noodle --help.")
         guard let name = words.first, let command = Command(rawValue: name) else { throw unsupported }
+        guard command == .send || attachments.isEmpty else { throw ScriptFailure.usage("Only send accepts --attach.") }
         var allowed = ["--hub"]
         switch command {
         case .hubs:
             guard words.count == 1 else { throw unsupported }
         case .bots, .groups, .approvals:
             guard words.count == 2, words[1] == "ls" else { throw unsupported }
+        case .send:
+            guard (2...3).contains(words.count), !words[1].isEmpty else {
+                throw ScriptFailure.usage("Use noodle send TARGET [TEXT] [--attach FILE].")
+            }
+        case .kick:
+            guard words.count == 2, !words[1].isEmpty else { throw ScriptFailure.usage("Use noodle kick BOT.") }
         case .messages, .status, .watch:
             guard words.count == 2, !words[1].isEmpty else { throw ScriptFailure.usage("Supply one bot or group name or ID.") }
             if command == .messages {
@@ -92,6 +109,8 @@ package struct Script {
         options = values
         self.json = json || command == .watch
         target = words.dropFirst().first
+        text = words.count == 3 ? words[2] : nil
+        files = attachments
     }
 
     /// Names are exact apart from case. A stable ID takes precedence over a name that looks like one.

@@ -29,6 +29,8 @@ struct NoodleTerminalApp {
           status TARGET           Show each bot's phase and pause reason.
           messages TARGET         Read messages [--limit 1..100] [--before N | --after N].
           approvals ls            List calls waiting for approval.
+          send TARGET [TEXT]      Send text or UTF-8 stdin. Repeat --attach FILE for files.
+          kick BOT                Restart a bot when the Hub permits it without confirmation.
           watch TARGET            Stream JSON lines [--bot NAME|ID] [--kind message|phase]
                                   [--mention NAME] [--match TEXT].
 
@@ -50,7 +52,8 @@ struct NoodleTerminalApp {
         if !arguments.isEmpty {
             do {
                 let script = try Script(arguments)
-                try await script.run(directory: App.directory, outputIsTerminal: Console.outputIsTerminal)
+                try await script.run(directory: App.directory, inputIsTerminal: Console.inputIsTerminal,
+                                     outputIsTerminal: Console.outputIsTerminal)
             } catch {
                 let failure = ScriptFailure.failure(error)
                 FileHandle.standardError.write(Data("Error: \(ScriptOutput.visible(failure.message))\n".utf8))

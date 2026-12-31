@@ -7,7 +7,7 @@ import HubLink
 
 /// Use just the saved pairing. Starting the chat model would also run its housekeeping and read tracking.
 extension Script {
-    @MainActor package func run(directory: URL, outputIsTerminal: Bool) async throws {
+    @MainActor package func run(directory: URL, inputIsTerminal: Bool, outputIsTerminal: Bool) async throws {
         let output = ScriptOutput(json: json || !outputIsTerminal)
         let memberships = HubMemberships(directory: directory, deviceName: HubList.terminalDeviceName)
         let hubs = memberships.hubs.compactMap { pairing -> (HubPairing, HubInfo)? in
@@ -21,7 +21,7 @@ extension Script {
         let (pairing, info) = try Self.choose(hubs, named: options["--hub"], kind: "Hub", id: { $0.1.id }, name: { $0.1.name })
         if command == .hubs { return try output.write([info], lines: [info.line]) }
         let session = HubScript(pairing: pairing, output: output, script: self)
-        try await session.run()
+        try await session.run(inputIsTerminal: inputIsTerminal)
     }
 }
 
@@ -112,7 +112,7 @@ struct Catalog {
             guard case .bots(let listed) = try await pairing.request(.bots) else { throw Self.unexpected }
             bots = listed
         }
-        if ![.bots, .approvals].contains(script.command) {
+        if ![.bots, .approvals, .kick].contains(script.command) {
             guard case .groups(let listed) = try await pairing.request(.groups) else { throw Self.unexpected }
             groups = listed
         }
@@ -126,7 +126,7 @@ struct Catalog {
         return page
     }
 
-    func run() async throws {
+    func run(inputIsTerminal: Bool) async throws {
         let catalog = try await catalog()
         switch script.command {
         case .hubs: return
@@ -140,6 +140,13 @@ struct Catalog {
                 bot.approvals.map { Pending(botID: bot.id, bot: bot.draft.name, approval: $0) }
             }.sorted { $0.approval.createdAt < $1.approval.createdAt }
             try output.write(pending, lines: pending.map(\.line))
+        case .send:
+            let thread = try catalog.thread(script.target ?? "")
+            try await send(to: thread, inputIsTerminal: inputIsTerminal)
+        case .kick:
+            let bot = try Script.choose(catalog.bots, named: script.target, kind: "bot",
+                                        id: { $0.id.uuidString }, name: { $0.draft.name })
+            try await kick(bot)
         case .messages, .status, .watch:
             let thread = try catalog.thread(script.target ?? "")
             switch script.command {

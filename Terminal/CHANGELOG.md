@@ -5,6 +5,7 @@
 ### Added
 
 - Use noodle in scripts to list Hubs, bots, groups and pending approvals, read messages, check status and watch conversations.
+- Send text and files or kick a bot from a script. Kicks that need confirmation stay in the chat app.
 
 ## [0.7.0] - 2026-12-31
 

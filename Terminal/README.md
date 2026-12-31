@@ -180,7 +180,19 @@ A ready event marks the start. After a gap event, watch reconnects, prints recon
 and fetches missed messages where possible. Check status for phase changes during a gap.
 An edited message can appear again with the same ID.
 
-Other commands print readable text in a terminal. Pipe the output or add --json for JSON.
+To send a message or kick a bot, use commands like these.
+
+    noodle --hub Studio send Team "Ready for review"
+    printf 'Here are the results' | noodle --hub Studio send Team --attach report.txt
+    noodle --hub Studio kick Blake
+
+Put the message in one argument or pipe UTF-8 text. Only --attach adds a file. Repeat
+it for several files. Sending returns the message ID, conversation ID and attachment
+IDs in JSON. If the answer is lost, noodle gives you the message ID and stops.
+Check messages for that ID before trying again. Kick returns the bot ID. If the Hub
+asks for confirmation, use /kick in the chat app instead.
+
+Commands other than watch print readable text in a terminal. Pipe the output or add --json for JSON.
 Dates in JSON are milliseconds since 1970. Hidden characters appear as codes in text
 and keep their original values when you read the JSON. Errors go to standard error.
 Exit codes are 2 for a refusal, 3 for no match, 4 for no pairing, 5 for a connection

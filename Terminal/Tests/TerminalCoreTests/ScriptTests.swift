@@ -78,4 +78,43 @@ struct ScriptTests {
         #expect(ScriptFailure.failure(LinkError("Offline", isUnreachable: true)).code == 5)
         #expect(ScriptFailure.usage("Usage").code == 64)
     }
+
+    @Test func sendOnlyReadsStdinWithoutExplicitText() throws {
+        let message = try Script(["send", "Team", "--", "--literal"])
+        #expect(try message.body { Issue.record("Unexpected stdin read"); return nil } == "--literal")
+        let pipe = try Script(["send", "Team"])
+        #expect(try pipe.body { Data("a\nb\n".utf8) } == "a\nb\n")
+        #expect(throws: ScriptFailure.self) { try pipe.body { nil } }
+        #expect(throws: ScriptFailure.self) { try pipe.body { Data([0xff]) } }
+        #expect(throws: ScriptFailure.self) { try Script(["send", "Team", "one", "two"]) }
+    }
+
+    @Test func filesAreExplicitAndMustBeRegular() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("my file.sh")
+        try Data("#!/bin/sh\n".utf8).write(to: file)
+        let plain = try Script(["send", "Team", file.path])
+        #expect(try plain.attachmentURLs().isEmpty)
+        let attached = try Script(["send", "Team", "--attach", file.path, "--attach", file.path])
+        #expect(try attached.attachmentURLs().map(\.path) == [file.path, file.path])
+        #expect(try attached.body { nil } == "Sent 2 attachments")
+        let directory = try Script(["send", "Team", "--attach", folder.path])
+        #expect(throws: ScriptFailure.self) { try directory.attachmentURLs() }
+        #if !os(Windows)
+        let link = folder.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+        let alias = try Script(["send", "Team", "--attach", link.path])
+        #expect(throws: ScriptFailure.self) { try alias.attachmentURLs() }
+        #endif
+    }
+
+    @Test func actionsCannotBypassConfirmation() throws {
+        #expect(try Script(["kick", "Blake"]).target == "Blake")
+        for words in [["kick", "Blake", "--yes"], ["kick", "Blake", "confirm"], ["kick", "Blake", "--attach", "path"],
+                      ["send", "Team", "--attach"], ["send", "Team", "--yes"], ["send", "Team", "--attach", "--json"]] {
+            #expect(throws: ScriptFailure.self) { try Script(words) }
+        }
+    }
 }
