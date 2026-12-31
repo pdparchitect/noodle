@@ -233,7 +233,10 @@ let package = Package(
         ),
         /// NoodleCore's tests that also run on Linux.
         .testTarget(name: "NoodleCorePortableTests", dependencies: ["NoodleCore", .target(name: "CLinuxSandbox", condition: .when(platforms: [.linux])), .target(name: "CSQLite", condition: .when(platforms: [.linux, .windows])), .product(name: "ProductIdentity", package: "Product")]),
-        .testTarget(name: "HubCorePortableTests", dependencies: ["HubCore", "NoodleCore", "NoodleRuntime", "NoodleToolConnections", .product(name: "HubWire", package: "HubLink")]),
+        /// The shared engine runs on Linux over loopback QUIC. HubCoreTests keeps the cases that need
+        /// the Mac host, AppKit pictures, the desktop mirror or companion apps.
+        .testTarget(name: "HubCorePortableTests", dependencies: ["HubCore", "NoodleCore", "NoodleRuntime", "NoodleToolConnections",
+                                                                .product(name: "HubWire", package: "HubLink"), .product(name: "HubLink", package: "HubLink")]),
         /// What a Hub lends, tested on Linux too.
         .testTarget(name: "HubCompanionsTests", dependencies: ["HubCompanions", "HubCore", "NoodleCore", .product(name: "BrowserBridge", package: "BrowserProtocol")]),
         /// The tool connections' tests that also run on Linux.

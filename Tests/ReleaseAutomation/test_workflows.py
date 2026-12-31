@@ -1098,6 +1098,16 @@ class PathScopeTests(unittest.TestCase):
                 self.assertIn(suite, self.suites(script), f'{suite}: {script}')
         self.assertIn('Mobile', self.scope.SUITES['mobile'][0])
 
+    def test_linux_runs_the_hub_engine_and_server_for_changes_to_either(self):
+        for path in ['Sources/HubCore/HubBots.swift', 'Sources/NoodleCore/Agent.swift',
+                     'Sources/HubCompanions/HubComputers.swift', 'Shared/HubLink/Sources/HubWire/LinkProtocol.swift',
+                     'Tests/HubCorePortableTests/HubHostedGroupsTests.swift', 'Server/Sources/ServerCore/ServerHub.swift',
+                     'Server/Tests/ServerCoreTests/ComputerFileBrowsingTests.swift']:
+            self.assertIn('server-linux', self.suites(path), path)
+        commands = [step.get('run') for step in self.jobs['test-server-linux']['steps'] if 'if' not in step]
+        self.assertIn('swift test --scratch-path .build/linux', commands)
+        self.assertIn('swift test --package-path Server --scratch-path .build/linux-server --force-resolved-versions', commands)
+
     def test_ignored_files_are_the_ones_the_trigger_leaves_out(self):
         triggers = self.flow.get('on', self.flow.get('true'))
         for event in ['push', 'pull_request']:
