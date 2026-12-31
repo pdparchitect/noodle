@@ -69,7 +69,7 @@ import WinUI
           <Grid Grid.Row="4" x:Name="Progress" ColumnSpacing="14" Visibility="Collapsed">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <StackPanel Spacing="6" VerticalAlignment="Center">
-              <TextBlock x:Name="Transfer" FontFamily="Consolas" TextTrimming="CharacterEllipsis"/>
+              <TextBlock x:Name="Transfer" Typography.NumeralAlignment="Tabular" TextTrimming="CharacterEllipsis"/>
               <ProgressBar x:Name="Amount" Maximum="1" AutomationProperties.Name="Transfer progress"/>
             </StackPanel>
             <Button Grid.Column="1" x:Name="Cancel" Content="Cancel"/>

@@ -158,7 +158,7 @@ public struct ImageModelsSheet: View {
                     if controller.downloadingID == model.id {
                         VStack(alignment: .leading, spacing: 5) {
                             ProgressView(value: controller.downloadProgress?.fraction ?? 0)
-                            Text(downloadStatus).font(.caption.monospaced()).foregroundStyle(.secondary)
+                            Text(downloadStatus).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         }
                     }
                 }

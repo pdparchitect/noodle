@@ -3,7 +3,7 @@
 
 import Foundation
 
-/// For live labels in a monospaced font. Reserve six columns for 999.99 and three for the unit.
+/// For live labels using tabular digits. Reserve six columns for 999.99 and three for the unit.
 /// Figure spaces keep the padding together with the digits.
 public enum ProgressText {
     private static func padded(_ text: String, to width: Int) -> String {

@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import ComputerBridge
-import ProgressText
 import ComputerCore
 import ComputerService
 import Foundation
@@ -351,7 +350,7 @@ import Glibc
         let esd = downloads.appendingPathComponent(image.fileName)
         if !FileManager.default.fileExists(atPath: esd.path) {
             let partial = downloads.appendingPathComponent(image.fileName + ".part")
-            try await Self.download(image.url, to: partial, size: image.size) { percent in progress("Downloading Windows \(ProgressText.count(percent, of: 100))%") }
+            try await Self.download(image.url, to: partial, size: image.size) { percent in progress("Downloading Windows \(percent)%") }
             progress("Checking the Windows download")
             let sum = String(decoding: try await Self.output("sha1sum", [partial.path]), as: UTF8.self).prefix(40)
             guard sum == image.sha1 else {

@@ -80,7 +80,7 @@ public struct NoodletLoadingView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
             NoodletProgressBar(fraction: downloading.map { Double($0.received) / Double(max($0.total, 1)) }, pace: pace)
-            Text(detail).font(.footnote.monospaced()).foregroundStyle(.secondary)
+            Text(detail).font(.footnote).monospacedDigit().foregroundStyle(.secondary)
         }
         .lineLimit(1)
         .frame(width: 240, alignment: .leading)

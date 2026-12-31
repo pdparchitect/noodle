@@ -22,7 +22,6 @@ let package = Package(
         .package(path: "../../Shared/TrustedFiles"),
         // What the command lines print for scripts with --json, as every Noodle command line does.
         .package(path: "../../Shared/CommandOutput"),
-        .package(path: "../../Shared/ProgressText"),
         .package(path: "../../Shared/SurfaceEncoding"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.86.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0" ..< "5.0.0"),
@@ -34,7 +33,6 @@ let package = Package(
         /// What Swift cannot call itself, as prctl.
         .target(name: "CNComputer"),
         .target(name: "NComputerKit", dependencies: [
-            .product(name: "ProgressText", package: "ProgressText"),
             .product(name: "Yams", package: "Yams"),
             .product(name: "TrustedFiles", package: "TrustedFiles"),
             "CNComputer",

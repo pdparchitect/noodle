@@ -117,7 +117,7 @@ struct HubFilesView: View {
                     Text("\(transfer.isUpload ? "Uploading" : "Downloading") \(transfer.name)").font(.callout).lineLimit(1).truncationMode(.middle)
                     ProgressView(value: transfer.fraction).progressViewStyle(.linear).accessibilityLabel("Transfer progress")
                     Text(ProgressText.transfer(transfer.done, of: transfer.total))
-                        .font(.caption.monospaced()).foregroundStyle(.secondary)
+                        .font(.caption).monospacedDigit().foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Button("Cancel") { files.cancelTransfer() }

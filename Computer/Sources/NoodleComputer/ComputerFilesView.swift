@@ -103,7 +103,7 @@ struct ComputerFilesView: View {
                             .accessibilityLabel("Transfer progress")
                         if let progress = model.transferProgress {
                             Text("\(ProgressText.count(progress.completedItems, of: progress.totalItems)) of \(progress.totalItems) items · \(ProgressText.transfer(progress.transferredBytes, of: progress.totalBytes))")
-                                .font(.caption.monospaced()).foregroundStyle(.secondary)
+                                .font(.caption).monospacedDigit().foregroundStyle(.secondary)
                         }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)

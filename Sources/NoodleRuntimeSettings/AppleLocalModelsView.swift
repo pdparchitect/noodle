@@ -221,7 +221,7 @@ public struct AppleLocalModelsView: View {
                         if downloadingID == downloadable.id {
                             VStack(alignment: .leading, spacing: 5) {
                                 ProgressView(value: downloadProgress?.fraction ?? 0)
-                                Text(downloadStatus).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                Text(downloadStatus).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                             }
                         }
                     }
