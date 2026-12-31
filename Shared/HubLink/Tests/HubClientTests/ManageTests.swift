@@ -121,6 +121,32 @@ extension ChatsTests {
         XCTAssertTrue(hub.requests.contains(.setNotifications(LinkNotificationsChange(conversationID: group.id, notifications: .muted))))
     }
 
+    func testPastedPictureAndDroppedFileStayWithTheTextThroughRetry() async throws {
+        let (chats, thread) = try await loadedThread()
+        chats.retryPauses = [.zero]
+        hub.refuses = true
+        let notes = directory.appendingPathComponent("notes.txt")
+        try Data("Notes".utf8).write(to: notes)
+        let png = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+        var image: HubDraftFile? = try HubDraftFile(png: png, in: directory)
+        let url = try XCTUnwrap(image?.url)
+        try await chats.send("Keep these", attachments: [try XCTUnwrap(image), HubDraftFile(notes)], to: thread)
+        image = nil
+        let waiting = try XCTUnwrap(chats.messages(of: thread).last)
+        XCTAssertTrue(chats.canTryAgain(waiting))
+        XCTAssertEqual(try Data(contentsOf: url), png)
+
+        hub.refuses = false
+        hub.files = [:]
+        await chats.tryAgain(waiting)
+        let sent = try XCTUnwrap(hub.messages.last)
+        XCTAssertEqual(sent.body, "Keep these")
+        XCTAssertEqual(sent.attachments.map(\.filename), ["Pasted Image.png", "notes.txt"])
+        XCTAssertEqual(sent.attachments.compactMap { hub.files[$0.id]?.data }, [png, Data("Notes".utf8)])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertEqual(try Data(contentsOf: notes), Data("Notes".utf8))
+    }
+
     func testAFileGoesUpBeforeItsMessage() async throws {
         let (chats, thread) = try await loadedThread()
         let file = directory.appendingPathComponent("notes.txt")
