@@ -177,18 +177,22 @@ final class MessengerDocumentationTests: XCTestCase {
             storedFilename: "Message.txt", mediaType: "text/plain", byteCount: 10)
         let notes = [
             AttachmentAnnotation(source: source, quote: "Selected text", comment: "Feedback", sourceMessageID: UUID()),
-            AttachmentAnnotation(source: source, comment: "Visual feedback", region: .init(x: 0, y: 0, width: 1, height: 1))
+            AttachmentAnnotation(source: source, comment: "Visual feedback", region: .init(x: 0, y: 0, width: 1, height: 1),
+                pointContext: "Context from Preview")
         ]
+        XCTAssertEqual(notes[1].forDelivery.comment, "Visual feedback\n\nContext from Preview")
         let guidance = try XCTUnwrap(MessengerDocumentation.attachmentFields.first { $0.0 == "annotation" }?.1)
-        let stored = Set(Mirror(reflecting: notes[0]).children.compactMap(\.label))
+        let deliveryFields = Set(Mirror(reflecting: notes[0]).children.compactMap(\.label)).subtracting(["pointContext"])
         var encoded = Set<String>()
         for note in notes {
-            let wire = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(note)) as? [String: Any])
+            let delivered = note.forDelivery
+            let data = try JSONEncoder().encode(delivered)
+            let wire = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
             encoded.formUnion(wire.keys)
-            XCTAssertEqual(try JSONDecoder().decode(AttachmentAnnotation.self, from: JSONEncoder().encode(note)), note)
+            XCTAssertEqual(try JSONDecoder().decode(AttachmentAnnotation.self, from: data), delivered)
         }
-        XCTAssertEqual(encoded, stored)
-        for field in stored { XCTAssertTrue(guidance.contains(field), field) }
+        XCTAssertEqual(encoded, deliveryFields)
+        for field in encoded { XCTAssertTrue(guidance.contains(field), field) }
     }
 
     func testWorkspaceRefreshUsesCatalogueAndPreservesBotContent() throws {
