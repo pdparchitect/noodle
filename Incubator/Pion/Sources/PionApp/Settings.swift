@@ -66,7 +66,7 @@ struct PionSettingsView: View {
     let applets: EmbeddedAppletHost?
     @State private var showingApplets = false
     @ObservedObject private var appUpdater = AppUpdater.shared
-    private let permissions = AppPermissionChecker.shared
+    @State private var permissions = AppPermissionChecker(permissions: [.microphone, .screenRecording, .notifications])
     /// As Noodle's: wide enough for every tab in the toolbar, none left in its overflow menu.
     private static let width: CGFloat = 740
 
@@ -137,7 +137,7 @@ struct PionSettingsView: View {
                 .tabItem { Label("Keybindings", systemImage: "keyboard") }
                 .tag(PionSettingsHost.Tab.keybindings)
             // Noodle's own pane; Pion asks only for what voice messages, capture and notifications need.
-            PermissionsSettingsView(permissions: [.microphone, .screenRecording, .notifications])
+            PermissionsSettingsView(checker: permissions)
                 .settingsContentSize(width: Self.width)
                 .tabItem { Label("Permissions", systemImage: "hand.raised") }
                 .tag(PionSettingsHost.Tab.permissions)

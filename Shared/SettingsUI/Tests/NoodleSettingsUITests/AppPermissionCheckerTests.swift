@@ -3,7 +3,7 @@
 
 import Foundation
 import XCTest
-@testable import Noodle
+@testable import NoodleSettingsUI
 
 @MainActor final class AppPermissionCheckerTests: XCTestCase {
     func testRefreshReportsEveryPermissionAndCountsOnlyRefusals() async {
@@ -38,6 +38,39 @@ import XCTest
         XCTAssertEqual(asked, [.microphone, .screenRecording])
         XCTAssertEqual(checker.statuses[.screenRecording], .denied)
         XCTAssertEqual(checker.needingAttention, 1)
+    }
+
+    func testAllowAllOnlyAsksUnansweredPermissionsInOrderAndChecksEachAgain() async {
+        var system: [AppPermission: AppPermissionStatus] = [
+            .camera: .denied, .microphone: .allowed, .localNetwork: .unknown
+        ]
+        var asked: [AppPermission] = []
+        let checker = AppPermissionChecker(
+            permissions: [.bluetooth, .camera, .microphone, .speechRecognition, .screenRecording, .localNetwork],
+            status: { system[$0] ?? .notRequested },
+            ask: { permission in
+                asked.append(permission)
+                await Task.yield()
+                XCTAssertEqual(asked.last, permission)
+                system[permission] = permission == .bluetooth ? .denied : .allowed
+                // A separate Settings change while the first prompt is up.
+                if permission == .bluetooth { system[.speechRecognition] = .allowed }
+            })
+        await checker.refresh().value
+        XCTAssertTrue(asked.isEmpty)
+        XCTAssertEqual(checker.needingAttention, 1)
+        await checker.request()
+        XCTAssertEqual(asked, [.bluetooth, .screenRecording])
+        XCTAssertNil(checker.requesting)
+        XCTAssertEqual(checker.needingAttention, 2)
+        system[.camera] = .allowed
+        system[.bluetooth] = .allowed
+        await checker.refresh().value
+        XCTAssertEqual(checker.needingAttention, 0)
+        XCTAssertEqual(checker.statuses, system)
+        await checker.request(.notifications)
+        await checker.request()
+        XCTAssertEqual(asked, [.bluetooth, .screenRecording])
     }
 
     func testEveryPermissionOpensASystemSettingsPane() {

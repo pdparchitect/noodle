@@ -582,6 +582,9 @@ private struct LibraryView: View {
         }
       )
     ) {
+      if let url = runtime.errorSettingsURL {
+        Button("Open System Settings") { NSWorkspace.shared.open(url) }
+      }
       Button("OK") {
         runtime.error = nil
         library.error = nil

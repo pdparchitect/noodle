@@ -14,6 +14,7 @@ struct AppletSettingsView: View {
     @ObservedObject var library: AppletLibrary
     @ObservedObject var runtime: AppletRuntime
     @State private var selection: AppletSettingsTab = .general
+    private let permissions = AppletPermissions.checker
     @ObservedObject private var updater = AppletUpdater.shared
 
     var body: some View {
@@ -48,9 +49,16 @@ struct AppletSettingsView: View {
                 .tabItem { Label("Update", systemImage: "arrow.triangle.2.circlepath") }
                 .tag(AppletSettingsTab.updates)
         }
-        .background(SettingsTabBadge(counts: ["Update": updater.availableVersion == nil ? 0 : 1]))
+        .background(SettingsTabBadge(counts: ["Permissions": permissions.needingAttention,
+                                              "Update": updater.availableVersion == nil ? 0 : 1]))
         // Check on opening Settings so the tab is badged before it is selected.
-        .onAppear { updater.probeForUpdate() }
+        .onAppear {
+            updater.probeForUpdate()
+            permissions.refresh()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if selection != .permissions { permissions.refresh() }
+        }
     }
 }
 
@@ -84,24 +92,35 @@ private struct AppletPermissionsSettingsView: View {
         let embeds = Dictionary(library.entries.map { ($0.id, $0.package.manifest.embeddedSites) }) { first, _ in first }
         let rows = AppletPermissions.rows(grants: grants, embeds: embeds)
         let keys = rows.keys.sorted { noodletTitle($0, in: entries) < noodletTitle($1, in: entries) }
-        SettingsListPanel(empty: "No noodlets have permissions.", isEmpty: keys.isEmpty) {
-            ForEach(keys, id: \.self) { key in
-                NoodletSettingsRow(
-                    library: library, runtime: runtime, entry: entries[key],
-                    title: noodletTitle(key, in: entries),
-                    detail: rows[key],
-                    divider: key != keys.last
-                ) {
-                    // The sites it embeds come with it; only what the user allowed can be taken back.
-                    if grants[key] != nil {
-                        Button("Remove") {
-                            AppletPermissions.revoke(packageKey: key, defaults: .standard)
-                            grants = AppletPermissions.grants(defaults: .standard)
+        PermissionsSettingsView(
+            checker: AppletPermissions.checker, title: "Noodle Applet",
+            explanation: "Each noodlet needs your permission too. Noodlets added to Applications ask macOS separately.",
+            allowAll: true, summaries: [
+                .microphone: "Listen and record through the microphone.",
+                .screenRecording: "Capture the screen. Quit and reopen Applet after allowing access."
+            ]
+        ) {
+            Section("Noodlets") {
+                if keys.isEmpty { Text("No noodlets have permissions.").foregroundStyle(.secondary) }
+                ForEach(keys, id: \.self) { key in
+                    NoodletSettingsRow(
+                        library: library, runtime: runtime, entry: entries[key],
+                        title: noodletTitle(key, in: entries),
+                        detail: rows[key],
+                        divider: false
+                    ) {
+                        // The sites it embeds come with it; only what the user allowed can be taken back.
+                        if grants[key] != nil {
+                            Button("Remove") {
+                                AppletPermissions.revoke(packageKey: key, defaults: .standard)
+                                grants = AppletPermissions.grants(defaults: .standard)
+                            }
                         }
                     }
                 }
             }
         }
+        .buttonStyle(.accentLink)
         .onAppear { grants = AppletPermissions.grants(defaults: .standard) }
         .task { await library.readUnlisted() }
     }

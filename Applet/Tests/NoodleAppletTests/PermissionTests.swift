@@ -5,6 +5,7 @@ import AppletBridge
 import AppletCore
 import CoreBluetooth
 import NoodletRuntime
+import NoodleSettingsUI
 import WebKit
 import XCTest
 @testable import NoodleApplet
@@ -50,7 +51,8 @@ import XCTest
             "index.html": Data("fixture".utf8),
         ], to: root.appendingPathComponent("Twice.noodlet"))
         XCTAssertEqual(package.manifest.permissions, ["local-network", "bluetooth"])
-        XCTAssertEqual(AppletPermissions.status(package, defaults: defaults)?.keys.sorted(), ["bluetooth", "local-network"])
+        let status = AppletPermissions.status(package, defaults: defaults, read: { _ in .notRequested })
+        XCTAssertEqual(status?.keys.sorted(), ["bluetooth", "local-network"])
     }
 
     /// A sandboxed app without the entitlement never finds a device, and one without the usage
@@ -61,9 +63,65 @@ import XCTest
         let text = { (name: String) in try String(contentsOf: support.appendingPathComponent(name), encoding: .utf8) }
         XCTAssertTrue(try text("Applet.entitlements").contains("<key>com.apple.security.device.bluetooth</key>\n\t<true/>"))
         XCTAssertTrue(try text("Info.plist").contains("<key>NSBluetoothAlwaysUsageDescription</key>"))
-        XCTAssertNil(AppletPermissions.bluetooth(.notDetermined))
-        XCTAssertEqual(AppletPermissions.bluetooth(.allowedAlways), true)
-        XCTAssertEqual(AppletPermissions.bluetooth(.denied), false)
+        XCTAssertTrue(try text("Info.plist").contains("<key>NSLocalNetworkUsageDescription</key>"))
+        XCTAssertEqual(AppPermissionStatus.bluetooth(.notDetermined), .notRequested)
+        XCTAssertEqual(AppPermissionStatus.bluetooth(.allowedAlways), .allowed)
+        XCTAssertEqual(AppPermissionStatus.bluetooth(.denied), .denied)
+        XCTAssertEqual(AppPermissionStatus.bluetooth(.restricted), .denied)
+    }
+
+    func testAppAccessAndNoodletConsentAreIndependent() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "AppletPermissions." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
+        let package = try NoodletPackage.install([
+            "noodlet.json": Data(#"{"title":"Photo","runtime":"html","entry":"index.html","permissions":["camera"]}"#.utf8),
+            "index.html": Data("fixture".utf8),
+        ], to: root.appendingPathComponent("Photo.noodlet"))
+        let permissions = AppletPermissions.checker.permissions
+        XCTAssertEqual(Set(permissions.map(\.rawValue)), Set(NoodletManifest.knownPermissions))
+        var camera = AppPermissionStatus.notRequested
+        let checker = AppPermissionChecker(permissions: permissions, status: { $0 == .camera ? camera : .unknown },
+                                           ask: { XCTAssertEqual($0, .camera); camera = .allowed })
+        func status() -> String? {
+            AppletPermissions.status(package, defaults: defaults, read: { _ in camera })?["camera"]
+        }
+        await checker.request()
+        XCTAssertEqual(camera, .allowed)
+        XCTAssertEqual(status(), "not-requested")
+        XCTAssertTrue(AppletPermissions.grants(defaults: defaults).isEmpty)
+        defaults.set(["camera"], forKey: "permissions.\(package.key)")
+        XCTAssertEqual(status(), "granted")
+        camera = .denied
+        XCTAssertEqual(status(), "denied")
+        let failure = await AppletPermissions.systemRefusal(for: ["camera"], checker: checker)
+        XCTAssertNotNil(failure)
+        XCTAssertEqual(AppletPermissions.settingsURL(for: failure), AppPermission.camera.settingsURL)
+        XCTAssertNil(AppletPermissions.settingsURL(for: NoodletGrants.refusal(package.manifest)))
+        camera = .allowed
+        await checker.refresh().value
+        XCTAssertEqual(checker.needingAttention, 0)
+        let retry = await AppletPermissions.systemRefusal(for: ["camera"], checker: checker)
+        XCTAssertNil(retry)
+        AppletPermissions.revoke(packageKey: package.key, defaults: defaults)
+        XCTAssertEqual(status(), "not-requested")
+        XCTAssertEqual(camera, .allowed)
+    }
+
+    func testScreenRecordingRefusalAndLocalNetworkDoNotAskAgain() async {
+        var recording = AppPermissionStatus.notRequested
+        var asked: [AppPermission] = []
+        let checker = AppPermissionChecker(permissions: [.localNetwork, .screenRecording],
+            status: { $0 == .screenRecording ? recording : .unknown },
+            ask: { asked.append($0); recording = .denied })
+        for _ in 0..<2 {
+            let failure = await AppletPermissions.systemRefusal(for: ["screen-capture", "local-network"], checker: checker)
+            XCTAssertEqual(AppletPermissions.settingsURL(for: failure), AppPermission.screenRecording.settingsURL)
+            XCTAssertTrue(failure?.contains("quit and reopen") == true)
+        }
+        XCTAssertEqual(asked, [.screenRecording])
+        XCTAssertEqual(checker.needingAttention, 1)
     }
 
     func testManifestAcceptsKnownCategoriesOnly() throws {

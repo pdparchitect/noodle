@@ -166,7 +166,6 @@ let project = Project(
                 "../../Sources/Noodle/VoiceMessagePlayer.swift",
                 "../../Sources/Noodle/VoiceMessageComposer.swift",
                 "../../Sources/Noodle/HarnessChoosers.swift",
-                "../../Sources/Noodle/PermissionsSettingsView.swift",
                 "../../Sources/Noodle/AppUpdater.swift",
                 "../../Sources/Noodle/AttachmentPreviewController.swift",
                 "../../Sources/Noodle/AttachmentDrag.swift",

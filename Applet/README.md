@@ -186,8 +186,13 @@ device you choose, until you close the noodlet.
 
 In Settings:
 
-- **Permissions** lists what each noodlet was allowed and lets you take it back,
-  so the noodlet asks again.
+- **Permissions** shows what macOS allows Noodle Applet to use. Choose **Allow**
+  beside a permission or **Allow All** to see the remaining requests one at a time.
+  If you refused access, choose **Open System Settings** to change it. Local Network
+  access can only be checked there. Quit and reopen Applet after allowing Screen Recording.
+  Apps added to Applications ask macOS separately.
+- Under **Noodlets**, each noodlet still needs your permission. Choose **Remove**
+  to take it back so the noodlet asks again.
 - **Secrets** lists the names of keys and tokens each noodlet has saved, never
   their values, and removes them. A noodlet can only reach its own secrets.
 - **Storage** shows how much each noodlet takes, its files, saved data and cache, largest
