@@ -92,9 +92,9 @@ import XCTest
         XCTAssertFalse(web.window.isVisible)
     }
 
-    private func escape(_ type: NSEvent.EventType, in window: NSWindow) throws {
+    private func escape(_ type: NSEvent.EventType, in window: NSWindow, at time: TimeInterval = 0) throws {
         NSApp.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
-            timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+            timestamp: time, windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
             charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)))
     }
 
@@ -109,15 +109,19 @@ import XCTest
         let result = try await runtime.handle(open, identity: AppletBuildIdentity.current.noodleID).checked()
         let session = try XCTUnwrap(runtime.sessions[try XCTUnwrap(result.sessionID)])
         let web = try XCTUnwrap(session.web)
-        _ = try await web.evaluate("window.menuCount = 0; addEventListener('keydown', e => { if (e.key === 'Escape') menuCount++ })")
-        try escape(.keyDown, in: web.window)
-        try escape(.keyUp, in: web.window)
-        try await Task.sleep(for: .milliseconds(150))
-        let count = try await web.evaluate("return window.menuCount")
+        _ = try await web.evaluate("""
+            window.menuCount = 0
+            window.menuReceived = new Promise(resolve => {
+                addEventListener('keydown', e => { if (e.key === 'Escape') { menuCount++; resolve() } })
+            })
+            """)
+        try escape(.keyDown, in: web.window, at: 3)
+        try escape(.keyUp, in: web.window, at: 3.1)
+        let count = try await web.evaluate("await window.menuReceived; return window.menuCount")
         XCTAssertEqual(count, "1")
         XCTAssertTrue(web.window.isVisible)
-        try escape(.keyDown, in: web.window)
-        try await Task.sleep(for: .milliseconds(1300))
+        try escape(.keyDown, in: web.window, at: 4)
+        try escape(.keyUp, in: web.window, at: 5.3)
         XCTAssertFalse(web.window.isVisible)
     }
 

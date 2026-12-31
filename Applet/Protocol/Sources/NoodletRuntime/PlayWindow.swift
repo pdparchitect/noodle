@@ -203,7 +203,7 @@ import SwiftUI
         if playing != nil, event.type == .keyDown || event.type == .keyUp, event.keyCode == 53 {
             guard !event.isARepeat else { return }
             if let pad = gamePad, pad.menu == nil {
-                pad.playEscape(event.type == .keyDown)
+                pad.playEscape(event.type == .keyDown, at: event.timestamp)
             } else if event.type == .keyDown, let playing {
                 finish(playing)
             }

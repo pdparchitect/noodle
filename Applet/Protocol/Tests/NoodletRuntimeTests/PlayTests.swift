@@ -84,7 +84,7 @@ import Testing
         #expect(PlayWindow.input(0) == nil)
     }
 
-    @Test func hubGameReceivesOnlyShortEscapeWhenItUsesTheMenu() async throws {
+    @Test func hubGameReceivesOnlyShortEscapeWhenItUsesTheMenu() throws {
         _ = NSApplication.shared
         guard let screen = NSScreen.main else { return }
         let game = title("1", "Game")
@@ -99,17 +99,16 @@ import Testing
         defer { pad.detach() }
         pad.onView = { [weak window] in window?.finish(id) }
         window.gamePad = pad
-        func escape(_ type: NSEvent.EventType) throws {
+        func escape(_ type: NSEvent.EventType, at time: TimeInterval) throws {
             window.sendEvent(try #require(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
-                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+                timestamp: time, windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
                 charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)))
         }
-        try escape(.keyDown)
-        try escape(.keyUp)
+        try escape(.keyDown, at: 3)
+        try escape(.keyUp, at: 3.1)
         #expect(keys.map(\.pressed) == [true, false] && window.playing == id)
-        try escape(.keyDown)
-        try await Task.sleep(for: .milliseconds(1200))
-        try escape(.keyUp)
+        try escape(.keyDown, at: 4)
+        try escape(.keyUp, at: 5.2)
         #expect(keys.count == 2 && window.playing == nil)
     }
 
