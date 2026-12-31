@@ -19,9 +19,10 @@ import WinUI
                         thumbnail: @escaping () async -> URL?, live: (() -> Void)? = nil) -> FrameworkElement {
         if let note = attachment.annotation { return annotation(note) }
         if let url = attachment.url {
+            let fallback = CompanionLink(url)?.isNoodlet == true ? "noodlet" : "computer"
             if let live, let button: Button = Xaml.words("""
             <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Padding="0" HorizontalAlignment="Left"
-                    AutomationProperties.Name="Open \(MessageText.escaped(attachment.title ?? "computer")) live"
+                    AutomationProperties.Name="Open \(MessageText.escaped(attachment.title ?? fallback)) live"
                     ToolTipService.ToolTip="Open live view"/>
             """) {
                 button.content = card(url, attachment)

@@ -508,13 +508,37 @@ import ProductIdentity
         return (row, message, file)
     }
 
-    func openComputer(_ attachment: ShownAttachment, in id: String) throws {
-        guard let (row, _, file) = message(of: attachment, in: id),
-              let computer = LiveComputer.id(in: file.url), file.url == attachment.url else {
-            throw LinkError("This computer card is no longer available.")
+    func openLiveCard(_ attachment: ShownAttachment, in id: String) throws {
+        guard let (row, message, file) = message(of: attachment, in: id),
+              message.conversationID == row.thread.conversationID, file.url == attachment.url,
+              let item = LiveCard.item(in: file.url), row.chats.offers(item) else {
+            throw LinkError("This live view is no longer available.")
         }
-        ComputerWindow.show(on: row.chats, computer: computer, title: file.card?.title ?? file.filename,
-                            card: .openSurface(conversationID: row.thread.conversationID, attachmentID: file.id))
+        let card = LinkSource.card(conversationID: message.conversationID, attachmentID: file.id)
+        ComputerWindow.show(on: row.chats, item: item, title: file.card?.title ?? file.filename, card: card.surface)
+    }
+
+    /// The posted picture can be old. Fetch the current still and revision together, then let the Hub
+    /// authorize the clip for this conversation and attachment, including on a cache hit.
+    func noodletPreview(of attachment: ShownAttachment, in id: String) async -> NoodletCardPreview? {
+        guard let (row, message, file) = message(of: attachment, in: id),
+              case .noodlet? = LiveCard.item(in: file.url), file.url == attachment.url,
+              message.conversationID == row.thread.conversationID else { return nil }
+        let chats = row.chats, pairing = chats.pairing, conversation = message.conversationID
+        guard let user = pairing.status?.userID, let hub = pairing.hub?.key else { return nil }
+        let generation = chats.noodletRevision
+        let current = { [weak self] in
+            chats.isConnected && chats.noodletRevision == generation && pairing.hub?.key == hub &&
+            pairing.status?.userID == user && pairing.status?.offersNoodlets == true &&
+            self?.hubs.chats.contains(where: { $0 === chats }) == true
+        }
+        guard current(), case .linkCard(let card?) = try? await pairing.request(.linkCard(
+            conversationID: conversation, attachmentID: file.id)), let image = card.image,
+              !Task.isCancelled, current(), self.message(of: attachment, in: id)?.2.url == file.url else { return nil }
+        let cache = library(on: chats).cache
+        return NoodletCardPreview(title: card.title, image: image, revision: card.previewRevision, current: current) { revision in
+            try await cache.cardClip(conversationID: conversation, attachmentID: file.id, revision: revision)
+        }
     }
 
     /// Where a file can be forwarded: every bot and group that takes messages now, but its own conversation.

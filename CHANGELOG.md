@@ -11,12 +11,15 @@ All notable changes to Noodle are documented here, following
 - Activity shows the model the running harness reports and logs changes, including mid-turn switches.
 - Point to a noodlet card in a conversation to play its silent preview. Move away to return to the picture.
 - Drag folders from Finder onto the Folders sheet to add several at once.
+- In Windows Hub chats, rest the pointer on a noodlet card to see a silent preview. Turning off Windows animations keeps the picture still.
+- On Windows, click a noodlet card in a Hub conversation to open it live.
 
 ### Changed
 
 - If a noodlet finds no Bluetooth devices after ten seconds, the picker suggests what to check and keeps looking.
 - Private requests for files or secrets have a purple lock and outline until you answer or the request ends.
 - In Edit Bot, one Sharing row shows the total across Hubs. Choose a Hub to see its people.
+- On Windows, a private sharing request has a purple lock, title and border until you answer or the request ends.
 
 ### Fixed
 

@@ -6,10 +6,15 @@ import Foundation
 import HubLink
 import NoodleCore
 
-enum LiveComputer {
-    static func id(in url: URL?) -> UUID? {
-        guard let url, case .computer(let id, _, _)? = CompanionLink(url) else { return nil }
-        return id
+/// A live conversation card always opens through the message that grants access, even for a Library item.
+enum LiveCard {
+    static func item(in url: URL?) -> LinkItem? {
+        guard let url else { return nil }
+        switch CompanionLink(url) {
+        case .computer(let id, _, _): return .computer(id)
+        case .noodlet(let id): return .noodlet(id)
+        case .browser, nil: return nil
+        }
     }
 }
 

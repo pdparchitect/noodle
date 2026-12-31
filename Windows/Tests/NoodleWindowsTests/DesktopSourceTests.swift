@@ -305,6 +305,30 @@ struct DesktopSourceTests {
         }
     }
 
+    @Test func onlyAnUnansweredRequestUsesThePendingColour() {
+        var share = LinkShare(id: UUID(), requested: true, items: [.init(name: "Map", kind: .file)],
+                              state: .waiting, createdAt: Date())
+        let waiting = PrivateShareCard.markup(for: share)
+        #expect(waiting.contains(#"BorderBrush="{ThemeResource PendingRequestBrush}""#))
+        #expect(waiting.components(separatedBy: #"Foreground="{ThemeResource PendingRequestBrush}""#).count == 3)
+        #expect(waiting.contains("SystemColorWindowTextColor"))
+        #expect(waiting.contains("AccentButtonBackground"))
+        let actions = PrivateShareCard.actions(for: share, answer: { _ in }, end: { _ in })
+        #expect(actions.map { $0.0 } == ["Share…", "Decline"])
+        for state in [LinkShare.State.shared, .used, .expired, .declined, .removed, .withdrawn] {
+            share.state = state
+            let plain = PrivateShareCard.markup(for: share)
+            #expect(!plain.contains("PendingRequestBrush"))
+            #expect(!plain.contains("AccentButtonBackground"))
+            let remaining = PrivateShareCard.actions(for: share, answer: { _ in }, end: { _ in })
+            #expect(remaining.map { $0.0 } == (state == .shared ? ["Remove"] : []))
+        }
+        share.state = .used
+        share.openedUntil = .distantFuture
+        #expect(!PrivateShareCard.markup(for: share).contains("PendingRequestBrush"))
+        #expect(!PrivateShareCard.markup(for: nil).contains("PendingRequestBrush"))
+    }
+
     @Test func usedPrivateFileCanBeRemovedOnlyWhileOpen() {
         var removed: UUID?
         var share = LinkShare(id: UUID(), requested: false, items: [.init(name: "Map", kind: .file)],

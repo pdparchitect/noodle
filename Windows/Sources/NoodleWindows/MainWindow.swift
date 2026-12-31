@@ -116,11 +116,14 @@ import WinUI
         }
         conversation.pickFiles = { [window] in await Self.pickFiles(for: window) }
         conversation.saveTable = { [window] table in Task { @MainActor in await Self.save(table, for: window) } }
-        conversation.openComputer = { [weak self] attachment, id in
+        conversation.openLiveCard = { [weak self] attachment, id in
             guard let self else { return }
-            do { try self.hubs?.openComputer(attachment, in: id) } catch {
-                Task { @MainActor in await Dialog.tell("Can’t open computer", error.localizedDescription, over: self.root) }
+            do { try self.hubs?.openLiveCard(attachment, in: id) } catch {
+                Task { @MainActor in await Dialog.tell("Can’t open live view", error.localizedDescription, over: self.root) }
             }
+        }
+        conversation.noodletPreview = { [weak self] attachment, id in
+            await self?.hubs?.noodletPreview(of: attachment, in: id)
         }
         conversation.attachmentAction = { [weak self] action, attachment, id in self?.act(action, attachment, in: id) }
         source.onReply = { [weak self] reply in
@@ -1275,7 +1278,8 @@ import WinUI
         let opened = ConversationWindow(id: id, source: source, drafts: conversation.drafts)
         opened.pane.pickFiles = { [window = opened.window] in await Self.pickFiles(for: window) }
         opened.pane.saveTable = conversation.saveTable
-        opened.pane.openComputer = conversation.openComputer
+        opened.pane.openLiveCard = conversation.openLiveCard
+        opened.pane.noodletPreview = conversation.noodletPreview
         opened.pane.attachmentAction = conversation.attachmentAction
         opened.pane.signIn = conversation.signIn
         opened.pane.retryAfterSignIn = conversation.retryAfterSignIn

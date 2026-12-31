@@ -369,6 +369,14 @@ import XCTest
         addTeardownBlock { try? FileManager.default.removeItem(at: device.directory) }
         await device.join(try f.link.invite(grace).url().absoluteString)
 
+        // Sharing the bot with Grace does not let her open a card in Ada's conversation with it.
+        let privateCard = try post(made(in: folder(of: bot, f), f), in: bot, byBot: true, hub: f.hub)
+        let source = LinkSource.card(conversationID: bot.conversationID, attachmentID: privateCard)
+        let denied = try? await device.firstSurfacePackets(source.surface)
+        denied?.0.cancel()
+        XCTAssertNil(denied)
+        XCTAssertTrue(f.applet.opened.isEmpty)
+
         let noodlet = try post(made(in: folder(of: bot, f), f), in: graces, byBot: true, hub: f.hub)
         let (channel, packets) = try await device.firstSurfacePackets(.openSurface(conversationID: graces.conversationID, attachmentID: noodlet))
         channel.cancel()
