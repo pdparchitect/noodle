@@ -73,7 +73,8 @@ system="$( { [[ -z "$curl" ]] || { echo "$curl"; paths "$curl"; }; } | xargs -r 
 BUNDLE_SEARCH="$folder/webkit/lib" BUNDLE_OWN="$folder/webkit" \
     BUNDLE_SYSTEM="^(${system:-none}|lib(EGL|GL|GLX|GLESv2|GLdispatch|OpenGL|gbm|drm|glapi|vulkan)[._].*)$" \
     bundle_libraries "$folder/webkit/lib" "$folder/licenses" "$stage/source-packages.txt" "$folder/$service"
-install -m 644 "$root/Server/$product/$service.service" "$root/Server/$product/$service.yaml" "$root/Server/$product/NOTICE.md" \
+install -m 644 "$root/Server/$product/$service.service" "$root/Server/$product/$service.yaml" \
+    "$root/Server/$product/$service.apparmor" "$root/Server/$product/NOTICE.md" \
     "$root/Server/README.md" "$folder/"
 install -m 644 "$root/Shared/SurfaceEncoding/NOTICE.md" "$folder/licenses/live-views.md"
 "$folder/$service" --help > /dev/null
