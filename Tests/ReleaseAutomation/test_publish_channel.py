@@ -18,7 +18,9 @@ ROOT = Path(__file__).resolve().parents[2]
 VERSION = '1.10.0'
 
 
-class ChannelTests(unittest.TestCase):
+class ChannelFixture(unittest.TestCase):
+    product_name = 'Server'
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -35,7 +37,7 @@ class ChannelTests(unittest.TestCase):
             (self.bin / tool).chmod(0o700)
         self.notes = self.root / 'notes.md'
         self.notes.write_text('Prepared release notes')
-        self.product('Server')
+        self.product(self.product_name)
 
     def product(self, product):
         slug = product.lower()
@@ -97,6 +99,8 @@ class ChannelTests(unittest.TestCase):
                          {f.name: 'sha256:' + hashlib.sha256(f.read_bytes()).hexdigest() for f in self.files})
         self.assertTrue(all(a['state'] == 'uploaded' for a in channel['assets']))
 
+
+class ChannelTests(ChannelFixture):
     def test_partial_500_retries_only_unfinished_assets(self):
         self.assertEqual(len(self.files), 34)
         good, wrong = self.files[:2]
@@ -175,25 +179,10 @@ class ChannelTests(unittest.TestCase):
             self.publish(mode, success=False)
             self.assertFalse(self.writes)
 
-    def test_channel_only_marker_follows_verified_downloads_and_is_never_part_of_the_version(self):
-        self.product('Terminal')
-        marker = self.assets / 'manifest.json'
-        marker.write_text(json.dumps({'version': VERSION}))
-        self.command = ['/usr/bin/python3', self.bin / 'publish_channel.py', self.tag, self.channel,
-                        self.title + ' ' + VERSION, self.notes, '/releases/tag/' + self.tag, *self.files, '--marker', marker]
-        self.files.append(marker)
-        self.publish('corrupt', success=False)
-        self.assertFalse(any('manifest.json' in upload for upload in self.uploads))
+    def test_omarchy_keeps_fixed_downloads(self):
+        self.product('Omarchy')
+        self.publish('persistent', success=False)
         self.publish()
-        self.assertIn('manifest.json', self.uploads[-1])
-        self.assertNotIn('manifest.json', self.uploads[0])
-        self.assertNotIn(marker.name, [a['name'] for a in self.releases[self.tag]['assets']])
-
-    def test_terminal_and_omarchy_keep_fixed_downloads(self):
-        for product in ('Terminal', 'Omarchy'):
-            self.product(product)
-            self.publish('persistent', success=False)
-            self.publish()
 
 
 if __name__ == '__main__':

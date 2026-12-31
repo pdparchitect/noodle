@@ -6,6 +6,7 @@ from pathlib import Path
 import plistlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -14,7 +15,12 @@ import xml.etree.ElementTree as ElementTree
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('installers', ROOT / 'scripts/build-installers.py')
 installers = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(installers)
+# Match the scripts directory on sys.path when build-installers.py loads Suite and its publisher.
+sys.path.insert(0, str(ROOT / 'scripts'))
+try:
+    spec.loader.exec_module(installers)
+finally:
+    sys.path.pop(0)
 suite = installers.suite
 
 MINIMUMS = {'noodle': '26.0', 'computer': '26.0', 'browser': '26.0', 'applet': '15.0', 'hub': '26.0'}
