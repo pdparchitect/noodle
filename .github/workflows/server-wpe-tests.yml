@@ -1,0 +1,105 @@
+name: Linux Browser and Applet tests
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/server-wpe-tests.yml'
+      - '.github/workflows/server-webkit.yml'
+      - 'scripts/test-server-webkit.sh'
+      - 'scripts/package-server-webkit-release.sh'
+      - 'scripts/prebuilt.py'
+      - 'scripts/bundle-libraries.sh'
+      - 'Server/Browser/**'
+      - 'Server/Applet/**'
+      - 'Server/WebKit/**'
+      - 'Shared/WPE/**'
+      - 'Applet/Protocol/**'
+      - 'Browser/BrowserProtocol/**'
+      - 'Shared/Surface/**'
+      - 'Shared/SurfaceEncoding/**'
+      - 'Shared/TrustedFiles/**'
+      - 'Shared/Wallpaper/**'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # Native Ubuntu: Bubblewrap needs the runner's AppArmor profiles and user namespaces.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install the release build dependencies and headless runtime
+        run: |
+          key=kernel.apparmor_restrict_unprivileged_userns
+          if [[ $(sysctl -n "$key") != 1 ]]; then sudo sysctl -w "$key=1"; fi
+          test "$(sysctl -n "$key")" = 1
+          sudo aa-enabled
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config curl bzip2 gnupg \
+            libedit2 libncurses-dev libpython3.12 libz3-dev zlib1g-dev \
+            libsqlite3-dev libcurl4-openssl-dev libxml2-dev libssl-dev libglib2.0-dev libsoup-3.0-dev \
+            libopus-dev libturbojpeg0-dev libxkbcommon-dev libpng-dev libpango1.0-dev bubblewrap xdg-dbus-proxy \
+            libegl1 libgl1 libgles2 libegl-mesa0 libgl1-mesa-dri libgbm1 fonts-dejavu-core fontconfig-config
+
+      - name: Verify and unpack the Server release's Swift toolchain
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          GNUPGHOME="$(mktemp -d)"
+          export GNUPGHOME
+          url=https://download.swift.org/swift-6.4.1-release/ubuntu2404/swift-6.4.1-RELEASE/swift-6.4.1-RELEASE-ubuntu24.04.tar.gz
+          curl -fsSL --retry 3 --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import
+          curl -fsSL --retry 3 "$url" -o swift.tar.gz
+          curl -fsSL --retry 3 "$url.sig" -o swift.tar.gz.sig
+          gpg --batch --status-fd=1 --verify swift.tar.gz.sig swift.tar.gz | grep -F '[GNUPG:] VALIDSIG 52BB7E3DE28A71BE22EC05FFEF80A866B47A981F '
+          mkdir swift
+          tar -xzf swift.tar.gz -C swift --strip-components=1
+          rm swift.tar.gz
+          echo "$RUNNER_TEMP/swift/usr/bin" >> "$GITHUB_PATH"
+
+      # A PR can change the WebKit build itself. That candidate is built by server-webkit.yml but is
+      # published only after merge. Test the PR's services against the base branch's published WebKit.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: .build/webkit-base
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/prebuilt.py
+            /scripts/bundle-libraries.sh
+            /.github/workflows/server-webkit.yml
+            /Server/WebKit/
+
+      - name: Fetch both prebuilt WebKits at their compiled paths
+        run: |
+          swift --version
+          for product in browser applet; do
+            folder="$RUNNER_TEMP/$product"
+            python3 .build/webkit-base/scripts/prebuilt.py fetch "server-$product-webkit" x86_64 "$folder"
+            sudo install -d "/usr/local/lib/n${product}d"
+            sudo cp -a "$folder/webkit" "/usr/local/lib/n${product}d/"
+          done
+
+      - name: Fetch Cisco's OpenH264 for the live view and recording tests
+        shell: bash
+        run: |
+          file=Shared/SurfaceEncoding/Sources/SurfaceEncoding/Encoding.swift
+          url=$(grep -o 'https://ciscobinary.openh264.org/libopenh264-[0-9.]*-linux64\.[0-9]*\.so\.bz2' "$file")
+          sum=$(grep -A1 -F "$url" "$file" | grep -o '[0-9a-f]\{64\}')
+          curl -fsSL --retry 3 "$url" | bzip2 -dc > "$RUNNER_TEMP/libopenh264.so"
+          echo "$sum  $RUNNER_TEMP/libopenh264.so" | sha256sum -c
+          echo "OPENH264=$RUNNER_TEMP/libopenh264.so" >> "$GITHUB_ENV"
+
+      - name: Build and test Browser in release mode
+        run: bash scripts/test-server-webkit.sh Browser
+      - name: Build and test Applet in release mode
+        run: bash scripts/test-server-webkit.sh Applet
+      - name: Test shared WPE and its proxy fixture
+        run: bash scripts/test-server-webkit.sh WPE
