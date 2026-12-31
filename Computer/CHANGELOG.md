@@ -5,6 +5,7 @@
 ### Changed
 
 - Bots can use terminals and transfer files while you watch a computer. They still cannot stop it until you close the view.
+- On Noodle Server, uploads to macOS and Ubuntu computers now use larger chunks without the pauses needed by Windows.
 
 ## [0.43.1] - 2026-12-31
 

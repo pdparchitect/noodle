@@ -257,7 +257,7 @@ import Glibc
         while ContinuousClock.now < deadline {
             guard isRunning(in: machine.folder) else { throw ComputerError("Windows stopped.") }
             if agent == nil, let fd = Self.connectSocket(machine.agentSocket) {
-                agent = WindowsAgent(host: FileHandle(fileDescriptor: fd, closeOnDealloc: true))
+                agent = WindowsAgent(host: FileHandle(fileDescriptor: fd, closeOnDealloc: true), kind: .windows)
             }
             if let agent {
                 if agent.hello != nil { return agent }

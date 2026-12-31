@@ -1023,7 +1023,7 @@ final class AgentRun: ComputerRun {
         let fd = try ComputerTransferFiles.openSource(staging)
         defer { Glibc.close(fd) }
         let size = try ComputerTransferFiles.size(fd)
-        let chunks = ComputerTransferFiles.chunks(fd, count: 1 << 16)
+        let chunks = ComputerTransferFiles.chunks(fd, count: WindowsAgent.uploadChunkSize)
         return try await agent.write(try guestPath(path), from: chunks, expected: size)
     }
 
