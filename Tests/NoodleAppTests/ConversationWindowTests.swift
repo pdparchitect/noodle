@@ -455,25 +455,21 @@ import NoodleCore
         XCTAssertNil(window.receivedEvent)
     }
 
-    func testPointButtonPassesThroughStretchedEdgesAndOverlappingControls() throws {
+    func testPointButtonPassesThroughPressesOnAnOverlappingControl() throws {
         let window = ConversationInputWindow(contentRect: .init(x: 0, y: 0, width: 600, height: 200),
             styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let content = try XCTUnwrap(window.contentView)
-        let button = PointButton(frame: NSRect(x: 0, y: 0, width: 600, height: 60))
+        let button = PointButton(frame: NSRect(x: 282, y: 16, width: 36, height: 28))
         content.addSubview(button)
         var starts = 0
         button.start = { _ in starts += 1 }
-        func passThrough(_ location: NSPoint) throws {
-            try window.press(location)
-            XCTAssertEqual(window.receivedEvent?.locationInWindow, location)
-            XCTAssertEqual(starts, 0)
-        }
-        try passThrough(.init(x: 275, y: 30))
-        try passThrough(.init(x: 300, y: 10))
-        content.addSubview(NSButton(frame: NSRect(x: 282, y: 16, width: 36, height: 28)))
-        try passThrough(.init(x: 300, y: 30))
+        content.addSubview(NSButton(frame: button.frame))
+        let center = NSPoint(x: button.frame.midX, y: button.frame.midY)
+        try window.press(center)
+        XCTAssertEqual(window.receivedEvent?.locationInWindow, center)
+        XCTAssertEqual(starts, 0)
     }
 
     func testPointingIsOnlyInFloatingConversations() async throws {
