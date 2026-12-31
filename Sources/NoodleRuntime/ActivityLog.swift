@@ -68,24 +68,17 @@ public final class ActivityLog {
     public private(set) var revision = 0
     /// The login a bot is temporarily running on while its own is out of usage; nil on its own.
     public var fallbackLogin: String? {
-        get { showsLoginNames ? temporaryLogin : nil }
-        set {
-            guard temporaryLogin != newValue else { return }
-            temporaryLogin = newValue
-            revision &+= 1
-        }
+        didSet { if oldValue != fallbackLogin { revision &+= 1 } }
     }
-    private var temporaryLogin: String?
-    fileprivate var showsLoginNames = true
     private var mirroredTitle: String?
     public private(set) var modelID: String?
     private var harness: String?
-    public var activityTitle: String? { mirroredTitle ?? header(forOwner: showsLoginNames).activityTitle }
+    public var activityTitle: String? { mirroredTitle ?? header(forOwner: true).activityTitle }
 
-    /// A Hub's administrator may see the log, but only the bot's owner gets its login.
+    /// The Hub itself and the owner see the login. No guest gets to read the log.
     public func header(forOwner owner: Bool) -> (activityTitle: String?, fallbackLogin: String?) {
         guard let harness else { return (nil, nil) }
-        guard owner, let login = temporaryLogin else { return (harness, nil) }
+        guard owner, let login = fallbackLogin else { return (harness, nil) }
         return ("\(login) (temporary)", login)
     }
 
@@ -95,19 +88,19 @@ public final class ActivityLog {
     }
 
     func end() {
-        guard harness != nil || temporaryLogin != nil else { return }
+        guard harness != nil || fallbackLogin != nil else { return }
         harness = nil
-        temporaryLogin = nil
+        fallbackLogin = nil
         modelID = nil
         revision &+= 1
     }
 
     /// A mirror replaces the entire header, including nils from older Hubs.
     public func show(activityTitle: String?, modelID: String?, fallbackLogin: String?) {
-        guard mirroredTitle != activityTitle || self.modelID != modelID || temporaryLogin != fallbackLogin else { return }
+        guard mirroredTitle != activityTitle || self.modelID != modelID || self.fallbackLogin != fallbackLogin else { return }
         mirroredTitle = activityTitle
         self.modelID = modelID
-        temporaryLogin = fallbackLogin
+        self.fallbackLogin = fallbackLogin
         revision &+= 1
     }
 
@@ -199,9 +192,6 @@ public final class ActivityLog {
 @MainActor
 public final class ActivityStore {
     private var logs: [UUID: ActivityLog] = [:]
-    public var showsLoginNames = true {
-        didSet { for log in logs.values { log.showsLoginNames = showsLoginNames } }
-    }
 
     func end(_ id: UUID) { logs[id]?.end() }
 
@@ -210,7 +200,6 @@ public final class ActivityStore {
     public func log(for id: UUID) -> ActivityLog {
         if let log = logs[id] { return log }
         let log = ActivityLog()
-        log.showsLoginNames = showsLoginNames
         logs[id] = log
         return log
     }

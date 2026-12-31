@@ -172,7 +172,6 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         notificationsURL = notifications
         self.repository = repository
         self.runtime = runtime
-        if !access.isPersonal { runtime.activity.showsLoginNames = false }
         self.access = access
         self.connections = connections
         self.computers = computers

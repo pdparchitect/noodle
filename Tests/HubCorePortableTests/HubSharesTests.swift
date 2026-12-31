@@ -28,7 +28,7 @@ import XCTest
         return (bots, repository, owner, agent)
     }
 
-    func testOnlyOwnerGetsLoginAndNoticeAndAHeaderChangeNeedsNoLogLine() throws {
+    func testHubAndOwnerSeeLoginAndOnlyOwnersChatGetsTheNotice() throws {
         let hub = try TestHub(self)
         let plan = try hub.access.addPlan(named: "Family")
         hub.access.set(HubHarness(provider: .codex, profile: nil), included: true, in: plan)
@@ -48,8 +48,10 @@ import XCTest
         let opened = try hub.bots.activity(of: bot.id, after: nil, for: owner)
         XCTAssertEqual(opened.activityTitle, "Codex · Work (temporary)")
         XCTAssertEqual(opened.fallbackLogin, "Codex · Work")
-        XCTAssertEqual(log.activityTitle, "Codex", "The Hub administrator is not the owner")
-        XCTAssertNil(log.fallbackLogin)
+        XCTAssertEqual(log.activityTitle, opened.activityTitle)
+        XCTAssertEqual(log.fallbackLogin, opened.fallbackLogin)
+        XCTAssertEqual(log.header(forOwner: false).activityTitle, "Codex")
+        XCTAssertNil(log.header(forOwner: false).fallbackLogin)
         XCTAssertThrowsError(try hub.bots.activity(of: bot.id, after: nil, for: guest))
         let chats = try hub.repository.loadConversations().filter { $0.kind == .direct && $0.participantIDs == [bot.id] }
         XCTAssertEqual(chats.count, 2)

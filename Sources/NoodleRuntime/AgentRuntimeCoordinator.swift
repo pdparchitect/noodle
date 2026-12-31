@@ -2116,10 +2116,8 @@ public final class AgentRuntimeCoordinator {
         restart(agent: agent, repository: repository, sessionRecovery: nil)
     }
 
-    private func announceHarnessSwitch(_ agentID: UUID, _ line: String, target: HarnessFallbackTarget) {
-        let summary = harnessFallbacks[agentID] == nil ? "Back on" : "Continuing on"
-        let title = activity.showsLoginNames ? line : "\(summary) \(target.provider.displayName)"
-        activity.log(for: agentID).record(ActivityEvent(title: title), at: now())
+    private func announceHarnessSwitch(_ agentID: UUID, _ line: String) {
+        activity.log(for: agentID).record(ActivityEvent(title: line), at: now())
         onHarnessSwitch?(agentID, line)
     }
 
@@ -2426,14 +2424,14 @@ public final class AgentRuntimeCoordinator {
         }
         if snapshot.phase == .ready || snapshot.phase == .working {
             let log = activity.log(for: agentID)
-            if harnessFallbacks[agentID] != nil, log.header(forOwner: true).fallbackLogin == nil,
+            if harnessFallbacks[agentID] != nil, log.fallbackLogin == nil,
                let login = runningLogin(for: agent, repository: repository) {
                 log.fallbackLogin = fallbackName(login, repository: repository)
             }
             if let change = pendingSwitch.removeValue(forKey: agentID),
                runningLogin(for: agent, repository: repository) == change.target {
                 recoveryPending.remove(agentID)
-                announceHarnessSwitch(agentID, change.line, target: change.target)
+                announceHarnessSwitch(agentID, change.line)
             }
         }
         if snapshot.phase == .failed, snapshot.failure == .authenticationRequired,
