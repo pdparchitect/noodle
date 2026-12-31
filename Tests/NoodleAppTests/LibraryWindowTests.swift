@@ -22,7 +22,7 @@ import XCTest
         f.store.applets.noodlets = ["Chess", "Go"].map(noodlet)
         let window = host(LibraryWindow().frame(width: 700, height: 600).environment(f.store))
         try await wait { window.layoutSubtreeIfNeeded(); return self.hasControl("Chess", in: window) }
-        XCTAssertTrue(hasControl("Go", in: window))
+        XCTAssertTrue(hasControl("Go, noodlet", in: window))
         XCTAssertTrue(hasControl("2 noodlets", in: window))
         press(try await control("2 noodlets", in: window))
         // The page has no titles of rows.
@@ -40,8 +40,8 @@ import XCTest
     func testArrowKeysMoveBetweenCards() throws {
         let games = (0..<3).map { LibraryListing(id: UUID(), kind: .noodlet, title: "Game \($0)") }
         let computer = LibraryListing(id: UUID(), kind: .computer, title: "Desktop")
-        let shelves: [(section: LibrarySection, items: [LibraryListing])] = [(.category("games"), games), (.computers, [computer])]
-        func at(_ section: LibrarySection, _ item: LibraryListing) -> LibraryWindow.Place { .init(section: section, item: item.pin) }
+        let shelves = LibraryWindow.rows([(.section(.category("games")), games), (.section(.computers), [computer])], columns: nil)
+        func at(_ section: LibrarySection, _ item: LibraryListing) -> LibraryWindow.Place { .init(group: .section(section), item: item.pin) }
         let first = at(.category("games"), games[0]), last = at(.category("games"), games[2]), desktop = at(.computers, computer)
         XCTAssertEqual(LibraryWindow.step(from: first, .right, in: shelves), at(.category("games"), games[1]))
         XCTAssertNil(LibraryWindow.step(from: first, .left, in: shelves))
@@ -51,5 +51,47 @@ import XCTest
         XCTAssertEqual(LibraryWindow.step(from: desktop, .up, in: shelves), first)
         XCTAssertNil(LibraryWindow.step(from: desktop, .down, in: shelves))
         XCTAssertNil(LibraryWindow.step(from: at(.browsers, computer), .up, in: shelves), "A card that has gone")
+    }
+
+    func testGridArrowsFollowTheWidthAndEachKindStartsANewRow() {
+        let games = (0..<5).map { LibraryListing(id: UUID(), kind: .noodlet, title: "Game \($0)") }
+        let browser = LibraryListing(id: UUID(), kind: .browser, title: "Work")
+        XCTAssertEqual(LibraryGridLayout.columns(in: 417), 1)
+        XCTAssertEqual(LibraryGridLayout.columns(in: 418), 2)
+        let page = LibraryWindow.rows([(.section(.category("games")), games)], columns: 3)
+        XCTAssertEqual(page.map(\.count), [3, 2])
+        XCTAssertNil(LibraryWindow.step(from: page[0][2], .right, in: page))
+        XCTAssertEqual(LibraryWindow.step(from: page[0][2], .down, in: page), page[1][1])
+        let search = LibraryWindow.rows([(.results("Noodlets"), games), (.results("Browsers"), [browser])], columns: 2)
+        XCTAssertEqual(search.map(\.count), [2, 2, 1, 1])
+        XCTAssertEqual(LibraryWindow.step(from: search[2][0], .down, in: search)?.item, browser.pin)
+        XCTAssertEqual(LibraryWindow.step(from: search[3][0], .up, in: search)?.item, games[4].pin)
+    }
+
+    func testFocusRecoveryKeepsTheSlotOnlyWhenTheFocusedCardDisappears() {
+        let games = (0..<5).map { LibraryListing(id: UUID(), kind: .noodlet, title: "Game \($0)") }
+        let old = LibraryWindow.rows([(.section(.recent), games)], columns: 2)
+        let new = LibraryWindow.rows([(.section(.recent), [games[0], games[2], games[3]])], columns: 2)
+        XCTAssertNil(LibraryWindow.replacement(for: nil, from: old, to: new))
+        XCTAssertNil(LibraryWindow.replacement(for: old[1][0], from: old, to: new), "The card moved but still exists")
+        XCTAssertEqual(LibraryWindow.replacement(for: old[0][1], from: old, to: new)?.item, games[2].pin)
+        XCTAssertEqual(LibraryWindow.replacement(for: old[2][0], from: old, to: new)?.item, games[3].pin)
+        XCTAssertNil(LibraryWindow.replacement(for: old[0][0], from: old, to: []))
+    }
+
+    func testFocusRecoveryPrefersTheNearestRemainingRowAndDistinguishesDuplicateCards() {
+        let games = (0..<3).map { LibraryListing(id: UUID(), kind: .noodlet, title: "Game \($0)") }
+        let old = LibraryWindow.rows([(.section(.recent), games), (.section(.category("games")), games),
+                                      (.section(.privates), [games[1]])], columns: nil)
+        let new = [old[0], old[2]]
+        XCTAssertEqual(LibraryWindow.replacement(for: old[1][2], from: old, to: new), old[2][0])
+        XCTAssertEqual(LibraryWindow.replacement(for: old[1][1], from: old, to: [old[0]]), old[0][1])
+        XCTAssertEqual(LibraryWindow.replacement(for: old[0][2], from: old, to: [old[1]]), old[1][2])
+    }
+
+    func testVoiceOverNamesTheKindEvenWithoutADetail() {
+        XCTAssertEqual(LibraryCard.label(for: .init(id: UUID(), kind: .noodlet, title: "Go", detail: "Ada")), "Go, noodlet, Ada")
+        XCTAssertEqual(LibraryCard.label(for: .init(id: UUID(), kind: .computer, title: "Mac", detail: "Running")), "Mac, computer, Running")
+        XCTAssertEqual(LibraryCard.label(for: .init(id: UUID(), kind: .browser, title: "Work")), "Work, browser")
     }
 }

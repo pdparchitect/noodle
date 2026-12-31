@@ -204,8 +204,14 @@ struct LibraryPage: View {
     var body: some View {
         let items = LibrarySection.shelves(in: store).first { $0.section == section }?.items
         let found = items?.filter { search.isEmpty || SearchQuery.matches(search, [$0.title, $0.detail]) } ?? []
-        ScrollView {
-            LibraryGrid(items: found).padding(20)
+        Group {
+            if leave != nil {
+                LibraryWindow.Cards(groups: [(.section(section), found)])
+            } else {
+                ScrollView {
+                    LibraryGrid(items: found) { LibraryCard(item: $0) }.padding(20)
+                }
+            }
         }
         .overlay { if found.isEmpty, !search.isEmpty { ContentUnavailableView.search(text: search) } }
         .searchable(text: $search, placement: .toolbar, prompt: "Search \(section.title)")
@@ -220,12 +226,23 @@ struct LibraryPage: View {
     }
 }
 
-struct LibraryGrid: View {
+enum LibraryGridLayout {
+    static let minimum: CGFloat = 200
+    static let spacing: CGFloat = 18
+
+    static func columns(in width: CGFloat) -> Int {
+        max(1, Int((width + spacing) / (minimum + spacing)))
+    }
+}
+
+struct LibraryGrid<Card: View>: View {
     let items: [LibraryListing]
+    let card: (LibraryListing) -> Card
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 200, maximum: 340), spacing: 18)], spacing: 18) {
-            ForEach(items) { LibraryCard(item: $0) }
+        let column = GridItem(.adaptive(minimum: LibraryGridLayout.minimum, maximum: 340), spacing: LibraryGridLayout.spacing)
+        LazyVGrid(columns: [column], spacing: LibraryGridLayout.spacing) {
+            ForEach(items, id: \.pin) { item in card(item) }
         }
     }
 }
@@ -233,15 +250,16 @@ struct LibraryGrid: View {
 struct LibraryCard: View {
     @Environment(NoodleStore.self) private var store
     let item: LibraryListing
-    /// Has the keyboard.
-    var focused = false
+    /// Only the separate Library window drives focus. The profile buttons keep their own keyboard actions.
+    var keyboard: (focus: FocusState<LibraryWindow.Place?>.Binding, place: LibraryWindow.Place)?
+    private var focused: Bool { keyboard.map { $0.focus.wrappedValue == $0.place } ?? false }
     @State private var picture: NSImage?
     @State private var hovered = false
     /// Its preview video, played in place of its picture while the pointer rests on it.
     @State private var clip: URL?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    var body: some View {
+    private var button: some View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 0) {
                 Color.primary.opacity(0.05)
@@ -277,9 +295,35 @@ struct LibraryCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([item.title, item.detail].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel(Self.label(for: item))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(.default, open)
+    }
+
+    static func label(for item: LibraryListing) -> String {
+        let kind = switch item.kind {
+        case .noodlet: "noodlet"
+        case .computer: "computer"
+        case .browser: "browser"
+        }
+        return [item.title, kind, item.detail].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    var body: some View {
+        Group {
+            if let keyboard {
+                button
+                    .focusable()
+                    .focusEffectDisabled()
+                    .focused(keyboard.focus, equals: keyboard.place)
+                    .onKeyPress(keys: [.return, .space]) { _ in
+                        open()
+                        return .handled
+                    }
+            } else {
+                button
+            }
+        }
         .overlay(alignment: .bottomTrailing) { bots.frame(height: 24).padding(.horizontal, 12).padding(.vertical, 9) }
         .onHover { hovered = $0 }
         .task(id: hovered) {

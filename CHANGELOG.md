@@ -8,7 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
-- Choose **Window → Library** (**⌥⌘L**) to see your noodlets, computers and browsers in a window of their own: each category a row of cards, with a search over all of them and your spaces to switch between. Arrow keys move between cards and Return opens one.
+- Choose **Window → Library** (**⌥⌘L**) to see your noodlets, computers and browsers in a window of their own: each category a row of cards, with a search over all of them and your spaces to switch between. Use the arrow keys and Return to choose and open cards, including on category pages and in search results. If a card disappears, focus moves to a nearby card. VoiceOver names the kind of card.
 - The Library has a Private category for noodlets marked private.
 - Poke a bot to hear how it is getting on: right-click it, or a group, in the sidebar and choose **Poke**. It answers in a few lines, without you typing anything.
 - A computer’s card in the Library shows what was last on its screen, also while the computer is off. For one kept on a Hub, the Hub needs its next version too.

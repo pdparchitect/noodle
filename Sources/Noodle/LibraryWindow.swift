@@ -47,17 +47,10 @@ extension Notification.Name {
 struct LibraryWindow: View {
     static let windowID = "library"
 
-    /// A card in a row. A noodlet may be in Recent, its category and Private at once.
-    struct Place: Hashable {
-        let section: LibrarySection
-        let item: CustomSpace.Member
-    }
-
     @Environment(NoodleStore.self) private var store
     @State private var path: [LibrarySection] = []
     @State private var search = ""
     @FocusState private var searchIsFocused: Bool
-    @FocusState private var focused: Place?
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -91,78 +84,140 @@ struct LibraryWindow: View {
     @ViewBuilder private var content: some View {
         let shelves = LibrarySection.shelves(in: store)
         if let search = ConversationSearch(search) {
-            results(LibrarySection.found(search, in: store.library))
+            let found = LibrarySection.found(search, in: store.library)
+            Cards(groups: found.map { (.results($0.title), $0.items) })
+                .overlay { if found.isEmpty { ContentUnavailableView.search(text: self.search) } }
         } else if shelves.isEmpty {
             ContentUnavailableView("No Noodlets, Computers or Browsers", systemImage: "square.grid.2x2",
                                    description: Text("What your bots make and use shows here."))
         } else {
-            rows(shelves)
+            Cards(groups: shelves.map { (.section($0.section), $0.items) }) { path = [$0] }
         }
     }
 
-    private func rows(_ shelves: [(section: LibrarySection, items: [LibraryListing])]) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 26) {
-                    ForEach(shelves, id: \.section) { shelf in
-                        VStack(alignment: .leading, spacing: 10) {
-                            LibraryRowTitle(section: shelf.section, count: shelf.items.count) { path = [shelf.section] }
-                                .padding(.horizontal, 20)
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                LazyHStack(spacing: 16) {
-                                    ForEach(shelf.items) { item in
-                                        let place = Place(section: shelf.section, item: item.pin)
-                                        LibraryCard(item: item, focused: focused == place)
-                                            .frame(width: 220)
-                                            .focusable()
-                                            .focusEffectDisabled()
-                                            .focused($focused, equals: place)
-                                            .onKeyPress(keys: [.return, .space]) { _ in
-                                                store.openListing(item)
-                                                return .handled
+    enum Group: Hashable {
+        case section(LibrarySection)
+        case results(String)
+    }
+
+    /// A noodlet may be in Recent, its category and Private at once.
+    struct Place: Hashable {
+        let group: Group
+        let item: CustomSpace.Member
+    }
+
+    /// The same keyboard navigation for the shelves, a category page and all the kinds of search results together.
+    struct Cards: View {
+        let groups: [(group: Group, items: [LibraryListing])]
+        var open: ((LibrarySection) -> Void)?
+        @FocusState private var focused: Place?
+        @State private var pending: Place?
+        @State private var columns = 1
+
+        private struct NavigationState: Equatable {
+            let rows: [[Place]]
+            let focused: Place?
+        }
+
+        var body: some View {
+            let rows = LibraryWindow.rows(groups, columns: open == nil ? columns : nil)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 26) {
+                        ForEach(groups, id: \.group) { group in
+                            VStack(alignment: .leading, spacing: 10) {
+                                if case .section(let section) = group.group, let open {
+                                    LibraryRowTitle(section: section, count: group.items.count) { open(section) }
+                                        .padding(.horizontal, 20)
+                                    ScrollView(.horizontal, showsIndicators: false) {
+                                        LazyHStack(spacing: 16) {
+                                            ForEach(group.items, id: \.pin) { item in
+                                                card(item, in: group.group).frame(width: 220)
                                             }
-                                            .id(place)
+                                        }
+                                        .padding(.horizontal, 20)
+                                        .padding(.vertical, 2)
                                     }
+                                } else {
+                                    if case .results(let title) = group.group {
+                                        Text(title).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                                    }
+                                    LibraryGrid(items: group.items) { card($0, in: group.group) }
+                                        .onGeometryChange(for: Int.self) { LibraryGridLayout.columns(in: $0.size.width) }
+                                            action: { columns = $0 }
                                 }
-                                .padding(.horizontal, 20)
-                                // Room for the edge of a card with the keyboard.
-                                .padding(.vertical, 2)
                             }
                         }
                     }
+                    .padding(.vertical, 20)
+                    .padding(.horizontal, open == nil ? 20 : 0)
                 }
-                .padding(.vertical, 20)
-            }
-            .onMoveCommand { direction in
-                guard let place = focused, let next = Self.step(from: place, direction, in: shelves) else { return }
-                // One out of sight is made only once it is scrolled to.
-                proxy.scrollTo(next)
-                DispatchQueue.main.async { focused = next }
-            }
-        }
-    }
-
-    private func results(_ found: [(title: String, items: [LibraryListing])]) -> some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 26) {
-                ForEach(found, id: \.title) { kind in
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(kind.title).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                        LibraryGrid(items: kind.items)
+                .onMoveCommand { direction in
+                    guard let source = focused, let next = step(from: pending ?? source, direction, in: rows) else { return }
+                    // A lazy stack creates an offscreen card only after scrolling to it.
+                    pending = next
+                    proxy.scrollTo(next)
+                    DispatchQueue.main.async {
+                        guard pending == next, focused == source else { return }
+                        pending = nil
+                        focused = next
                     }
                 }
+                // Removing a card can clear its focus in the same update. Read both old values together.
+                .onChange(of: NavigationState(rows: rows, focused: focused)) { old, new in
+                    pending = nil
+                    guard old.rows != new.rows, new.focused == nil || new.focused == old.focused,
+                          let next = replacement(for: old.focused, from: old.rows, to: new.rows) else { return }
+                    proxy.scrollTo(next)
+                    focused = next
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .focusLibrarySearch)) { _ in pending = nil }
+                .onDisappear { pending = nil }
             }
-            .padding(20)
         }
-        .overlay { if found.isEmpty { ContentUnavailableView.search(text: search) } }
+
+        private func card(_ item: LibraryListing, in group: Group) -> some View {
+            let place = Place(group: group, item: item.pin)
+            return LibraryCard(item: item, keyboard: ($focused, place)).id(place)
+        }
     }
 
-    /// The card an arrow key moves to: along the row, or to the same place in the row above or below, its last card
-    /// where that row is shorter. Nil at an edge.
-    static func step(from place: Place, _ direction: MoveCommandDirection,
-                     in shelves: [(section: LibrarySection, items: [LibraryListing])]) -> Place? {
-        guard let row = shelves.firstIndex(where: { $0.section == place.section }),
-              let column = shelves[row].items.firstIndex(where: { $0.pin == place.item }) else { return nil }
+    /// A shelf stays on one line. Each grid starts on a fresh line, even after an incomplete row.
+    static func rows(_ groups: [(group: Group, items: [LibraryListing])], columns: Int?) -> [[Place]] {
+        groups.flatMap { group -> [[Place]] in
+            let width = max(1, columns ?? group.items.count)
+            return stride(from: 0, to: group.items.count, by: width).map { start in
+                group.items[start...].prefix(width).map { Place(group: group.group, item: $0.pin) }
+            }
+        }
+    }
+
+    /// Keep the slot in the group, falling back to its last card. If the whole group went, prefer the nearest
+    /// surviving row below on a tie. A refresh must never move focus from another control.
+    static func replacement(for place: Place?, from old: [[Place]], to new: [[Place]]) -> Place? {
+        guard let place, !new.isEmpty, !new.contains(where: { $0.contains(place) }),
+              let row = old.firstIndex(where: { $0.contains(place) }), let column = old[row].firstIndex(of: place) else { return nil }
+        let group = new.filter { $0.first?.group == place.group }.flatMap { $0 }
+        if !group.isEmpty {
+            let offset = old[..<row].filter { $0.first?.group == place.group }.reduce(0) { $0 + $1.count }
+            return group[min(offset + column, group.count - 1)]
+        }
+        for distance in 1..<old.count {
+            for index in [row + distance, row - distance] where old.indices.contains(index) {
+                let sameGroup = new.filter { $0.first?.group == old[index].first?.group }
+                if let nearest = index > row ? sameGroup.first : sameGroup.last {
+                    return nearest[min(column, nearest.count - 1)]
+                }
+            }
+        }
+        let nearest = new[min(row, new.count - 1)]
+        return nearest[min(column, nearest.count - 1)]
+    }
+
+    /// Left and right stop at the edges. Up and down clamp to the last card in a shorter row.
+    static func step(from place: Place, _ direction: MoveCommandDirection, in rows: [[Place]]) -> Place? {
+        guard let row = rows.firstIndex(where: { $0.contains(place) }),
+              let column = rows[row].firstIndex(of: place) else { return nil }
         let (nextRow, nextColumn): (Int, Int) = switch direction {
         case .left: (row, column - 1)
         case .right: (row, column + 1)
@@ -170,11 +225,10 @@ struct LibraryWindow: View {
         case .down: (row + 1, column)
         @unknown default: (row, column)
         }
-        guard shelves.indices.contains(nextRow) else { return nil }
-        let items = shelves[nextRow].items
+        guard rows.indices.contains(nextRow) else { return nil }
+        let items = rows[nextRow]
         let index = nextRow == row ? nextColumn : min(nextColumn, items.count - 1)
-        guard items.indices.contains(index) else { return nil }
-        return Place(section: shelves[nextRow].section, item: items[index].pin)
+        return items.indices.contains(index) ? items[index] : nil
     }
 }
 
