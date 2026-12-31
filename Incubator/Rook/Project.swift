@@ -10,6 +10,9 @@ import ProjectDescription
 let version = (try? String(contentsOfFile: "VERSION", encoding: .utf8))?
     .trimmingCharacters(in: .whitespacesAndNewlines) ?? "0.0.0"
 
+// PR builds need the same sources and dependencies, without app assets or packaging scripts.
+let compileOnly = Environment.compileOnly.getBoolean(default: false)
+
 /// Every signed target uses the same identity, hardened, as the Agent Host requires.
 let signing: SettingsDictionary = [
     "CODE_SIGN_STYLE": "Automatic",
@@ -224,7 +227,7 @@ let project = Project(
                 "../../Computer/Sources/NoodleComputer/LocalMacView.swift",
                 "../../Computer/Sources/NoodleComputer/StorageView.swift",
             ],
-            resources: [
+            resources: compileOnly ? [] : [
                 "Support/Assets.xcassets",
                 // Harness marks the shared settings draw, from Noodle's catalog.
                 "../../Support/Assets.xcassets",
@@ -236,7 +239,7 @@ let project = Project(
                 "../../Computer/Support/KERNEL-NOTICE.txt",
             ],
             entitlements: .file(path: "Support/Rook.entitlements"),
-            scripts: [embedHelpers, trimSparkle, computerRuntime],
+            scripts: compileOnly ? [] : [embedHelpers, trimSparkle, computerRuntime],
             dependencies: [
                 .package(product: "RookCore"),
                 .package(product: "NoodleBrand"),

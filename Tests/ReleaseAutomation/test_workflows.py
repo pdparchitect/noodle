@@ -904,7 +904,29 @@ class ScopeGateTests(unittest.TestCase):
         self.assertEqual([step['if'] for step in job['steps']],
                          ["contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')"])
         self.assertEqual(job['needs'][:2], ['workflow-lint', 'versions'])
-        self.assertTrue(set(job['needs'][2:]) <= {'checks'} | {n for n in self.jobs if n.startswith('test-')})
+        self.assertTrue(set(job['needs'][2:]) <= {'checks'} | {n for n in self.jobs if n.startswith(('test-', 'compile-'))})
+
+    def test_incubator_compiles_are_parallel_required_pr_checks_only(self):
+        self.assertEqual(set(self.scope.PR_APPS), {'rook', 'pion'})
+        for app in self.scope.PR_APPS:
+            name = 'compile-' + app
+            job = self.jobs[name]
+            self.assertEqual(job['needs'], ['versions'])
+            self.assertEqual(suite_gate(job['if'], [app]), (True, "github.event_name == 'pull_request'"))
+            self.assertFalse(suite_gate(job['if'], [other for other in self.scope.PR_APPS if other != app])[0])
+            self.assertIn(name, self.jobs['ci-passed']['needs'])
+            self.assertNotIn(name, self.jobs['tag']['needs'])
+            self.assertNotIn('continue-on-error', job)
+            self.assertNotIn('environment', job)
+            self.assertNotIn('secrets.', json.dumps(job))
+            self.assertEqual(job['steps'], [
+                {'uses': 'actions/checkout@v6', 'with': {'persist-credentials': False}},
+                {'run': f'bash scripts/compile-incubator-app.sh {app.title()}'},
+            ])
+        compile_app = (ROOT / 'scripts/compile-incubator-app.sh').read_text()
+        for flag in ['TUIST_COMPILE_ONLY=true', '-scheme "$app"', '-configuration Debug', 'ARCHS=arm64',
+                     'ONLY_ACTIVE_ARCH=YES', 'CODE_SIGNING_ALLOWED=NO build']:
+            self.assertIn(flag, compile_app)
 
     def test_a_release_cannot_be_tagged_with_a_skipped_suite(self):
         # If the suites were ever wrong for a release, its skipped tests would block the tag, never pass it.
@@ -917,7 +939,8 @@ class ScopeGateTests(unittest.TestCase):
         for event in ['push', 'pull_request', 'workflow_dispatch']:
             for release in ['true', 'false']:
                 suites, _ = self.scope.scope({'GITHUB_EVENT_NAME': event, 'RELEASE': release, 'BEFORE': 'f' * 40}, nowhere)
-                self.assertEqual(suites, self.scope.EVERYTHING, (event, release))
+                expected = [*self.scope.EVERYTHING, *self.scope.PR_APPS] if event == 'pull_request' else self.scope.EVERYTHING
+                self.assertEqual(suites, expected, (event, release))
 
 
 def run(*args, cwd):
@@ -1066,7 +1089,8 @@ class ScopeHistoryTests(unittest.TestCase):
         # This fixture has no manifests, so none of these can be placed and each runs every suite.
         for other in ['.github/workflows/release.yml', 'scripts/release-versions.py', 'Mobile/VERSION.txt',
                       'Mobile/Sources/VERSION.swift', 'CHANGELOG.md.orig']:
-            self.assertEqual(self.pull_request_run(*release, other), self.scope.EVERYTHING, other)
+            apps = list(self.scope.PR_APPS) if other == '.github/workflows/release.yml' else []
+            self.assertEqual(self.pull_request_run(*release, other), self.scope.EVERYTHING + apps, other)
         self.assertEqual(self.pull_request_run('Mobile/Chat.swift', release='false'), self.scope.EVERYTHING)
         # Merged, it is a release, whose run tests everything before publishing even though the pull request passed.
         head = self.pull_request(branch='release')
@@ -1113,11 +1137,37 @@ class PathScopeTests(unittest.TestCase):
         for event in ['push', 'pull_request']:
             self.assertEqual(triggers[event]['paths'], ['**'] + ['!' + pattern for pattern in self.scope.IGNORED])
 
+    def test_incubator_compiles_follow_direct_sources_and_package_dependencies(self):
+        both = ['rook', 'pion']
+        for path, expected in [
+            ('Sources/Noodle/AnnotationPopover.swift', both),
+            ('Sources/Noodle/NoodletAnnotation.swift', []),
+            ('Computer/Sources/NoodleComputer/ComputerViews.swift', both),
+            ('Applet/Sources/NoodleApplet/Runtime.swift', ['pion']),
+            ('Applet/Sources/NoodleApplet/Play.swift', []),
+            ('Browser/Sources/NoodleBrowser/BrowserViews.swift', ['pion']),
+            ('Hub/Sources/HubKeeper/Main.swift', ['pion']),
+            ('Incubator/Shared/Backdrop.metal', both),
+            ('Incubator/Rook/Project.swift', ['rook']),
+            ('Incubator/Pion/Sources/PionApp/WindowState.swift', ['pion']),
+            ('Incubator/Rook/Tests/RookCoreTests/Example.swift', []),
+            ('Sources/NoodleCore/Bot.swift', both),
+            ('Shared/HubLink/Sources/HubLink/Pairing.swift', both),
+            ('Browser/Sources/BrowserEngine/Engine.swift', ['pion']),
+            ('Mobile/Sources/NoodleMobile/Chat.swift', []),
+            ('Incubator/Pion/docs/tools/example.py', []),
+            ('Tests/NoodleAppTests/ScreenCaptureTests.swift', []),
+            ('scripts/compile-incubator-app.sh', both),
+        ]:
+            with self.subTest(path=path):
+                self.assertEqual(self.scope.pr_compiles([path], self.nodes), expected)
+
     def test_changes_run_every_suite_that_depends_on_them(self):
         # Noodle for Windows builds on the root package, as Noodle Server does.
         root = ['checks', 'noodle', 'noodle-macos27', 'hub', 'server', 'server-linux', 'server-windows', 'windows']
         applet = ['applet', 'applet-rendering']
         cases = [
+            (['Incubator/Shared/Backdrop.swift', 'scripts/compile-incubator-app.sh'], ['checks']),
             (['Mobile/Sources/NoodleMobile/HubChats.swift'], ['checks', 'mobile']),
             (['Mobile/Project.swift', 'Mobile/Tests/NoodleMobileTests/HubChatsTests.swift'], ['checks', 'mobile']),
             (['Browser/Sources/NoodleBrowser/Tabs.swift'], ['checks', 'browser']),
@@ -1207,6 +1257,17 @@ class PathScopeHistoryTests(ScopeHistoryTests):
     test_every_other_push_runs_every_suite = None
     test_release_pull_request_runs_nothing_and_its_release_run_everything = None
 
+    def test_incubator_compiles_only_on_affected_pull_requests(self):
+        project = self.root / 'Incubator/Pion/Project.swift'
+        project.parent.mkdir(parents=True)
+        project.write_text('import ProjectDescription\n"../../Browser/Sources/Tabs.swift"\n')
+        self.commit('Pion project', 'Incubator/Pion/Sources/.keep')
+        path = 'Browser/Sources/Tabs.swift'
+        self.assertEqual(self.pull_request_run(path, release='false'), ['checks', 'browser', 'pion'])
+        self.assertEqual(self.pull_request_run(path, release='true'), [*self.scope.EVERYTHING, 'pion'])
+        before = self.git('rev-parse', 'HEAD')
+        self.assertEqual(self.push(self.commit('Tabs', path), before), ['checks', 'browser'])
+
     def test_pull_request_runs_what_its_merge_changes(self):
         self.assertEqual(self.pull_request_run('Browser/Sources/Tabs.swift', release='false'), ['checks', 'browser'])
         self.assertEqual(self.pull_request_run('Mobile/Sources/Chat.swift', 'Browser/Sources/Tabs.swift', release='false'),
@@ -1227,7 +1288,7 @@ class PathScopeHistoryTests(ScopeHistoryTests):
                          ['checks', 'mobile'])
         self.git('checkout', '-q', head)
         self.assertEqual(self.scope.scope({'GITHUB_EVENT_NAME': 'pull_request', 'RELEASE': 'false'}, self.root)[0],
-                         self.scope.EVERYTHING)
+                         [*self.scope.EVERYTHING, *self.scope.PR_APPS])
         self.git('checkout', '-q', 'main')
 
     def test_other_pushes_run_what_they_change(self):

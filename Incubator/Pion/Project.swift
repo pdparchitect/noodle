@@ -10,6 +10,9 @@ import ProjectDescription
 let version = (try? String(contentsOfFile: "VERSION", encoding: .utf8))?
     .trimmingCharacters(in: .whitespacesAndNewlines) ?? "0.0.0"
 
+// PR builds need the same sources and dependencies, without app assets or packaging scripts.
+let compileOnly = Environment.compileOnly.getBoolean(default: false)
+
 /// Every signed target uses the same identity, hardened, as the Agent Host requires.
 let signing: SettingsDictionary = [
     "CODE_SIGN_STYLE": "Automatic",
@@ -275,7 +278,7 @@ let project = Project(
                 "../../Browser/Sources/NoodleBrowser/BrowserIconView.swift",
                 "../../Browser/Sources/NoodleBrowser/BrowserBackgroundSheet.swift",
             ],
-            resources: [
+            resources: compileOnly ? [] : [
                 "Support/Assets.xcassets",
                 // Harness marks the shared settings draw, from Noodle's catalog.
                 "../../Support/Assets.xcassets",
@@ -288,7 +291,7 @@ let project = Project(
             entitlements: .file(path: "Support/Pion.entitlements"),
             // TODO: Bring back once Pion has a proper release process, in place of the line above:
             // entitlements: .variable("$(PION_ENTITLEMENTS)"),
-            scripts: [embedHelpers, trimSparkle, computerRuntime, libraryGuides],
+            scripts: compileOnly ? [] : [embedHelpers, trimSparkle, computerRuntime, libraryGuides],
             dependencies: [
                 .package(product: "PionCore"),
                 .package(product: "AppletBridge"),
