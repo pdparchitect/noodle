@@ -18,6 +18,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Files shows when a Hub is still copying to or from a computer. With an updated Hub, copies that take over two minutes can finish or be cancelled.
 - If Spotlight can’t update the bots and groups it finds, Noodle tries again after 30 seconds.
 - Your own keyboard shortcuts all stay when a new version adds a shortcut whose key you already use. The new one starts without a key.
 - On Windows, opening a chat from the command palette no longer briefly replaces sidebar pictures with initials.

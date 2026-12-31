@@ -42,16 +42,7 @@ enum SFTPTransfer {
             throw error
         }
         do {
-            let chunks = AsyncThrowingStream<Data, Error> { continuation in
-                var buffer = [UInt8](repeating: 0, count: SFTPClient.chunk)
-                while true {
-                    let count = read(fd, &buffer, buffer.count)
-                    if count < 0, errno == EINTR { continue }
-                    if count < 0 { continuation.finish(throwing: ComputerBridgeError("Cannot read the file to upload.")); return }
-                    if count == 0 { continuation.finish(); return }
-                    continuation.yield(Data(buffer.prefix(count)))
-                }
-            }
+            let chunks = ComputerTransferFiles.chunks(fd, count: SFTPClient.chunk)
             let written = try await sftp.upload(handle, from: chunks)
             try await sftp.closeHandle(handle)
             guard written == UInt64(size) else { throw ComputerBridgeError("The file changed or the transfer was incomplete.") }
@@ -87,5 +78,16 @@ enum SFTPTransfer {
             throw error
         }
         return Int64(size)
+    }
+}
+
+extension ComputerTransferFiles {
+    /// Read only as the computer asks. Queuing the whole upload first can use 8 GB and delays cancellation.
+    static func chunks(_ fd: Int32, count: Int) -> AsyncThrowingStream<Data, Error> {
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        return AsyncThrowingStream(unfolding: {
+            try Task.checkCancellation()
+            return try file.read(upToCount: count)
+        })
     }
 }

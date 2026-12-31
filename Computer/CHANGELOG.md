@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Cancelling a file transfer on an updated Hub also stops the copy in Noodle Computer.
+
 ## [0.42.2] - 2026-12-31
 
 ### Added

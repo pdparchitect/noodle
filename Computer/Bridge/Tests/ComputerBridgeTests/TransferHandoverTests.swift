@@ -55,6 +55,26 @@ final class TransferHandoverTests: XCTestCase {
 
     private let authenticate: @Sendable (Int32) throws -> String = { try ComputerConnection.authenticatePeer($0, users: [getuid()]) }
 
+    func testCancellingTheCallerStopsTheProvidersCopy() async throws {
+        let url = folder.appendingPathComponent("cancel.sock")
+        let started = expectation(description: "copy started")
+        let cancelled = expectation(description: "provider cancelled")
+        let server = try ComputerConnectionServer(socket: url, transfers: provider, authenticate: authenticate) { _, _ in
+            started.fulfill()
+            do { try await Task.sleep(for: .seconds(4)) }
+            catch { cancelled.fulfill() }
+            return ComputerResponse(error: "Stopped")
+        }
+        defer { withExtendedLifetime(server) {} }
+        let id = UUID()
+        try Data("file".utf8).write(to: try ComputerTransferFiles.staging(root: client, id: id, create: true))
+        let call = Task { try await ComputerConnection.call(request(.fileUpload, id), socket: url, staging: client, authenticate: authenticate) }
+        await fulfillment(of: [started], timeout: 2)
+        call.cancel()
+        await fulfillment(of: [cancelled], timeout: 2)
+        _ = await call.result
+    }
+
     func testAnUploadReachesTheProvidersOwnFolder() async throws {
         let uploads = Mutex()
         let (url, server) = try serve(keeping: uploads)

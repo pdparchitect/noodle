@@ -13,6 +13,7 @@
 
 ### Fixed
 
+- Large transfers to and from computers keep going past two minutes while an updated device checks on the copy. Cancelling the copy tells ncomputerd to stop.
 - On Linux, browser popups can send sign-in results back to the tab that opened them.
 - On Linux servers, scrolling in live views of noodlets and browser pages now moves the content under the pointer.
 

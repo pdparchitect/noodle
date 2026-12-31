@@ -369,6 +369,11 @@ enum LinkWireSamples {
                 computerID: id(0xA0), path: "/home/agent/a.txt", offset: 4))),
             S.request("uploadComputerFile", .uploadComputerFile(LinkComputerFilePiece(
                 computerID: id(0xA0), path: "/home/agent/b.txt", size: 8, offset: 4, data: Data([1, 2, 3, 4])))),
+            S.request("downloadComputerFile.polling", .downloadComputerFile(LinkComputerFileFetch(
+                computerID: id(0xA0), path: "/home/agent/a.txt", offset: 0, copyID: id(0xA1)))),
+            S.request("uploadComputerFile.polling", .uploadComputerFile(LinkComputerFilePiece(
+                computerID: id(0xA0), path: "/home/agent/b.txt", size: 4, offset: 0, data: Data([1, 2, 3, 4]), copyID: id(0xA2)))),
+            S.request("computerFileCopy", .computerFileCopy(id: id(0xA1), cancel: false)),
             S.request("openOwn.computer", .openOwn(.computer(id(0xA0)))),
             S.request("openOwn.browser", .openOwn(.browser(id(0xB0)))),
             S.request("openOwn.noodlet", .openOwn(.noodlet(id(0xC0)))),
@@ -500,6 +505,7 @@ enum LinkWireSamples {
                                                                                      symbol: "terminal")])),
             S.response("computerFiles", .computerFiles(LinkComputerFolder(path: "/home/agent", files: [
                 LinkComputerFile(name: "a.txt", kind: "file", size: 13, modified: date(60), version: "13:1")]))),
+            S.response("copyingComputerFile", .copyingComputerFile),
             S.response("browsers", .browsers([fullBrowser, minimalBrowser])),
             S.response("browser", .browser(fullBrowser)),
             S.response("chunk", .chunk(data: Data([1, 2, 3, 4]), total: 10)),

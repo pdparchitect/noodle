@@ -1014,17 +1014,9 @@ final class AgentRun: ComputerRun {
 
     func upload(_ staging: URL, to path: String) async throws -> Int64 {
         let fd = try ComputerTransferFiles.openSource(staging)
+        defer { Glibc.close(fd) }
         let size = try ComputerTransferFiles.size(fd)
-        Glibc.close(fd)
-        guard size <= ComputerTransferFiles.limit else { throw ComputerBridgeError("Files up to 8 GB move this way.") }
-        let handle = try FileHandle(forReadingFrom: staging)
-        defer { try? handle.close() }
-        let chunks = AsyncThrowingStream<Data, Error> { continuation in
-            while true {
-                guard let data = try? handle.read(upToCount: 1 << 16), !data.isEmpty else { continuation.finish(); return }
-                continuation.yield(data)
-            }
-        }
+        let chunks = ComputerTransferFiles.chunks(fd, count: 1 << 16)
         return try await agent.write(try guestPath(path), from: chunks, expected: size)
     }
 
@@ -1036,7 +1028,9 @@ final class AgentRun: ComputerRun {
         }
         let output = try FileOutput(limit: item.size, url: staging)
         do {
-            try await agent.read(target, version: item.version) { try output.write($0) }
+            try await withTaskCancellationHandler {
+                try await agent.read(target, version: item.version) { try output.write($0) }
+            } onCancel: { output.cancel() }
             _ = try output.finish(expected: item.size)
         } catch { output.cancel(); throw error }
         return item.size

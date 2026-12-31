@@ -797,7 +797,7 @@ import ProductIdentity
             case .browsers where !devicesManageTools: return .browsers([])
             case .saveConnection, .deleteConnection, .assignConnections, .signIn, .finishSignIn,
                  .createComputer, .updateComputer, .deleteComputer, .assignComputers,
-                 .computerFiles, .changeComputerFile, .downloadComputerFile, .uploadComputerFile,
+                 .computerFiles, .changeComputerFile, .downloadComputerFile, .uploadComputerFile, .computerFileCopy,
                  .createBrowser, .updateBrowser, .deleteBrowser, .assignBrowsers:
                 guard devicesManageTools else { throw LinkError("Manage tools, computers and browsers on the Mac.") }
                 try readNoodlesTools()
@@ -1079,11 +1079,11 @@ import ProductIdentity
             try await hubComputers().change(change, for: try user(key))
             return .done
         case .downloadComputerFile(let fetch):
-            let (data, total) = try await hubComputers().download(fetch, for: try user(key))
-            return .chunk(data: data, total: total)
+            return try await hubComputers().download(fetch, for: try user(key))
         case .uploadComputerFile(let piece):
-            try await hubComputers().upload(piece, for: try user(key))
-            return .done
+            return try await hubComputers().upload(piece, for: try user(key))
+        case .computerFileCopy(let id, let cancel):
+            return try hubComputers().computerFileCopy(id: id, cancel: cancel, for: try user(key))
         case .openSurface, .openOwn:
             throw LinkError("Surfaces open a stream.")
         case .openComputerTerminal:

@@ -657,6 +657,17 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.computerFileCopy" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "computerFileCopy" : {
+        "cancel" : false,
+        "id" : "00000000-0000-0000-0000-0000000000A1"
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.computerFiles" : {
     "fetchesPictures" : true,
     "request" : {
@@ -912,6 +923,21 @@
         "_0" : {
           "computerID" : "00000000-0000-0000-0000-0000000000A0",
           "offset" : 4,
+          "path" : "/home/agent/a.txt"
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.downloadComputerFile.polling" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "downloadComputerFile" : {
+        "_0" : {
+          "computerID" : "00000000-0000-0000-0000-0000000000A0",
+          "copyID" : "00000000-0000-0000-0000-0000000000A1",
+          "offset" : 0,
           "path" : "/home/agent/a.txt"
         }
       }
@@ -2408,6 +2434,23 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.uploadComputerFile.polling" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "uploadComputerFile" : {
+        "_0" : {
+          "computerID" : "00000000-0000-0000-0000-0000000000A0",
+          "copyID" : "00000000-0000-0000-0000-0000000000A2",
+          "data" : "AQIDBA==",
+          "offset" : 0,
+          "path" : "/home/agent/b.txt",
+          "size" : 4
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.uploadShareFile" : {
     "fetchesPictures" : true,
     "request" : {
@@ -3065,6 +3108,11 @@
           "signedIn" : false
         }
       ]
+    }
+  },
+  "response.copyingComputerFile" : {
+    "copyingComputerFile" : {
+
     }
   },
   "response.done" : {
