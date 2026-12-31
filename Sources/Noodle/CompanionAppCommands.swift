@@ -42,6 +42,7 @@ struct CompanionAppCommands: Commands {
             Divider()
             TasksMenuButton()
             LibraryMenuButton()
+            Button("Play") { store.showPlay() }
             Divider()
             ForEach(CompanionApp.allCases) { app in
                 Button(app.name) {

@@ -2,10 +2,11 @@
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-31
+
 ### Added
 
 - Bash, Zsh and Fish can complete commands, options, paths and names for `noodlectl` and `ncomputerctl` with Tab.
-
 - On Linux, bots can inspect and interact with embedded frames in Browser tabs.
 - On Linux, people watching a browser live can switch, open and close tabs, type an address or search, go back and forward, and reload the page.
 

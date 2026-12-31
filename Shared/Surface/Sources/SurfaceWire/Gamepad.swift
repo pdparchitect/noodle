@@ -10,6 +10,11 @@ import Foundation
 /// buttons from most to least important, and the key that pauses it. Each viewer shows them its
 /// own way, on a controller or on the screen, and the game only ever sees its keys.
 public struct Gamepad: Codable, Equatable, Sendable {
+    /// The Games shelf includes games in another category that declare their controls.
+    public static func isGame(category: String?, hasControls: Bool) -> Bool {
+        category == "games" || hasControls
+    }
+
     public struct Pad: Codable, Equatable, Sendable {
         public var left, right, up, down: String?
         /// Shown on a touch screen as a thumbstick rather than a d-pad; it presses the same keys.
