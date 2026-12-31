@@ -111,6 +111,20 @@ import SwiftUI
         if request.operation == .list { return discovery }
         return try await connect(request, launchIfNeeded: false)
     }
+    /// What was last on the screen of one of this Mac's computers: at once the picture kept, then what a running one
+    /// shows now. Never opens Noodle Computer and never starts a computer.
+    func screen(of id: UUID, show: (Data) -> Void) async {
+        let folder = ComputerScreens.folder.appendingPathComponent("This Mac", isDirectory: true)
+        guard let computer = registry.computers.first(where: { $0.id == id }), computer.hasWebDisplay != false else { return }
+        let kept = ComputerScreens.kept(id, in: folder)
+        if let kept { show(kept) }
+        var request = ComputerRequest(.preview, computerID: id)
+        request.view = "web"
+        guard computer.state == "Running", let picture = try? await call(request, launchIfNeeded: false).checked().previewImage,
+              picture != kept, !Task.isCancelled else { return }
+        ComputerScreens.keep(picture, of: id, in: folder)
+        show(picture)
+    }
     /// Checked before Noodle reaches Noodle Computer for the person or a bot.
     static func requireAllowed() throws {
         guard Organisation.allows(.computers) else { throw ComputerBridgeError("Your organisation doesn't allow Noodle Computer.") }

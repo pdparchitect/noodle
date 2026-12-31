@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.42.2] - 2026-12-31
+
+### Added
+
+- Right-click a computer’s icon while you edit it to copy it or save it as a PNG. In the icon window you can paste a picture there too.
+
 ## [0.42.1] - 2026-12-30
 
 ### Changed

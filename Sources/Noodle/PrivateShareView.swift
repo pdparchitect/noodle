@@ -184,7 +184,7 @@ struct PrivateShareCard: View {
             }
             .buttonStyle(.accentLink)
             .sheet(isPresented: $answering) { PrivateShareSheet(desk: desk, agent: agent, request: share).noodleSheetSizing() }
-        case .shared:
+        case .shared, .used where share.isOpen:
             Button("Remove") { desk.end(share.id, of: agent.id) }.buttonStyle(.accentLink)
         default: EmptyView()
         }

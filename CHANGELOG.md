@@ -6,6 +6,15 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.118.0] - 2026-12-31
+
+### Added
+
+- The Library has a Private category for noodlets marked private.
+- Poke a bot to hear how it is getting on: right-click it, or a group, in the sidebar and choose **Poke**. It answers in a few lines, without you typing anything.
+- A computer’s card in the Library shows what was last on its screen, also while the computer is off. For one kept on a Hub, the Hub needs its next version too.
+- Right-click a bot’s icon while you edit the bot to copy it or save it as a PNG. In the Bot Icon window you can paste a picture there too.
+
 ### Changed
 
 - The Library in the sidebar looks like your bots and groups: large icons when the sidebar shows icons, and rows that name what you opened last in a list.
@@ -13,6 +22,10 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- In Choose Conversation and the command palette (⌘K), a message to an archived or suspended bot no longer goes to another bot whose name it starts with.
+- Something you share privately is shared once, also when the connection drops and you try again.
+- A file shared for one use that the bot still has open says so on its card, and you can remove it.
+- Files from private shares that a stopped command left behind are deleted.
 - Typing no longer stalls when a bot on a Noodle Hub changes its status or its tasks. Noodle read every conversation again each time; it now updates only that bot, and reads only the conversations that changed.
 - A message that arrives just as a Hub’s bots or groups change shows as unread and notifies you, as any other does.
 - Noodle no longer reads the whole conversation of every bot you share on a Noodle Hub each second. It reads one only when it changes, without holding up the window, and picks up messages and reactions with far less reading after your Mac was away.

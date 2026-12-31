@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.24.3] - 2026-12-31
+
+### Added
+
+- Right-click a browser’s icon while you edit it to copy it or save it as a PNG. In the icon window you can paste a picture there too.
+
 ## [0.24.2] - 2026-12-30
 
 ### Changed

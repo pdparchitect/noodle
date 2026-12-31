@@ -455,7 +455,8 @@ jobs:
     # Noodle Server on Linux and what it builds on: the wire, NoodleCore and NoodleToolConnections, the computer packages
     # ncomputerd shares with Noodle Computer, live views' encoding, and Applet's and Browser's protocols, with the tests that run there.
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Ubuntu's mirrors can take a quarter of an hour to hand over the packages.
+    timeout-minutes: 50
     # The toolchain image Noodle Push builds with.
     container:
       image: swift:6.4.1-noble@sha256:19cbe56bdaec1918f7cf5fdeba42b9bd55bdd8a6149c9990d0e0e3a89a127d63

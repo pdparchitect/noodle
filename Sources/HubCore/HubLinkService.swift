@@ -1018,6 +1018,7 @@ import ProductIdentity
             case .bot(let id): return .picture(try hubBots().picture(ofBot: id, for: user))
             case .connection(let id): return .picture(try hubConnections().link(for: user).first { $0.id == id }?.iconData)
             case .computer(let id): return .picture(try hubComputers().link(for: user).first { $0.id == id }?.icon)
+            case .computerScreen(let id): return .picture(try await hubComputers().screen(of: id, for: user))
             case .browser(let id): return .picture(try hubBrowsers().link(for: user).first { $0.id == id }?.icon)
             // Anyone on the Hub may see anyone's, as `people` lists everyone.
             case .person(let id): return .picture(access.picture(of: id))

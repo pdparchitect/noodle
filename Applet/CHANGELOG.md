@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-31
+
+### Added
+
+- **Private** in the library lists the noodlets marked private.
+
 ### Fixed
 
 - The sound in a recording of a noodlet that draws slowly lasts to the end. It could jump back, and stop before the picture did.

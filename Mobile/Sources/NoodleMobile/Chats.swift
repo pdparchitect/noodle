@@ -1124,6 +1124,18 @@ private extension Spaces {
 
     func latestMessage(of conversation: some HubConversation) -> LinkMessage? { messages(of: conversation).last }
 
+    func canPoke(_ thread: HubThread) -> Bool {
+        Poke.isOffered(lastMessage: latestMessage(of: thread)?.body, unavailable: composerUnavailableReason(for: thread) != nil)
+    }
+
+    /// Asks a bot, or a group, how it is getting on, without opening the conversation.
+    func poke(_ thread: HubThread) {
+        guard canPoke(thread) else { return }
+        Task {
+            do { try await send(Poke.message, to: thread) } catch { self.error = error.localizedDescription }
+        }
+    }
+
     /// The line under a name in the list, as the person chose, the same as on the Mac.
     func line(for thread: HubThread, showing detail: ConversationRowDetail) -> String {
         detail.line(isGroup: thread.group != nil, about: thread.about, status: thread.bot?.status, messages: messages(of: thread),
@@ -2134,6 +2146,9 @@ struct AgentsView: View {
     @State private var showsAllTasks = false
     @State private var showingConsole = false
     @State private var showingLibrary = false
+    /// The row of the Library tapped in the list, whose page the Library opens on.
+    @State private var librarySection: LibrarySection?
+    @AppStorage(LibraryInChats.key) private var showsLibrary = false
     @State private var arrangingPins = false
     /// Something pinned or found from the Library, open over the whole screen.
     @State private var openingItem: LibraryItem?
@@ -2400,6 +2415,7 @@ struct AgentsView: View {
         let (approvals, elsewhere) = ApprovalEntry.shown(ApprovalEntry.listed(in: chats), in: showsAllSpaces ? nil : shownThreads)
         let grants = ApprovalGrantEntry.running(in: chats, threads: showsAllSpaces ? nil : shownThreads)
         let showsApprovals = !approvals.isEmpty || elsewhere > 0 || !grants.isEmpty
+        let libraryShelves = showsLibrary ? LibraryItem.shelves(libraryItems) : []
         return Group {
             if ConversationListStyle(rawValue: listStyle) == .icons {
                 // As on the Mac: each section a grid of pictures, with what each bot is doing under its name. Not a
@@ -2431,6 +2447,17 @@ struct AgentsView: View {
                         } else {
                             iconSection("Unread", unread)
                             iconSection("Others", rest)
+                        }
+                        if !libraryShelves.isEmpty {
+                            iconTitle("Library")
+                            ConversationIconGrid {
+                                ForEach(libraryShelves, id: \.section) { shelf in
+                                    Button { openLibrary(at: shelf.section) } label: { LibrarySectionTile(section: shelf.section, count: shelf.items.count) }
+                                        .buttonStyle(.plain)
+                                        .hoverEffect(.lift)
+                                }
+                            }
+                            .padding(.vertical, 4)
                         }
                     }
                     .padding(.horizontal, 8)
@@ -2473,6 +2500,16 @@ struct AgentsView: View {
                     } else {
                         Section("Unread") { agentRows(unread) }
                         if !rest.isEmpty { Section("Others") { agentRows(rest) } }
+                    }
+                    if !libraryShelves.isEmpty {
+                        Section("Library") {
+                            ForEach(libraryShelves, id: \.section) { shelf in
+                                Button { openLibrary(at: shelf.section) } label: { LibrarySectionRow(section: shelf.section, items: shelf.items) }
+                                    .buttonStyle(.plain)
+                                    .hoverEffect(.highlight)
+                                    .listRowInsets(.leading, AgentRow.dotGap * 2 + AgentRow.dotSize)
+                            }
+                        }
                     }
                 }
                 .listStyle(.plain)
@@ -2638,11 +2675,16 @@ struct AgentsView: View {
             .approvalProblem($approvalProblem)
             .fullScreenCover(isPresented: $showingConsole) { ConsoleView(hubs: chats) }
             .fullScreenCover(item: $openingItem) { LibraryItemScreen(item: $0, beside: libraryItems) }
-            .sheet(isPresented: $showingLibrary) {
+            .sheet(isPresented: $showingLibrary, onDismiss: { librarySection = nil }) {
                 LibraryScreen(title: spaces.shown == .all ? "Library" : "\(spaceTitle) Library", items: libraryItems,
-                              isLoaded: chats.allSatisfy(\.isLoaded), pins: pinActions) {
+                              isLoaded: chats.allSatisfy(\.isLoaded), pins: pinActions, section: librarySection) {
                     for hub in chats { try? await hub.library.refresh() }
                 }
+            }
+            // Its rows in the list are current without the Library ever opened.
+            .task(id: showsLibrary && chats.allSatisfy(\.isLoaded)) {
+                guard showsLibrary else { return }
+                for hub in chats { try? await hub.library.refresh() }
             }
             .sheet(isPresented: $arrangingPins) {
                 PinArranger(pins: pinned(rows).map { pin in
@@ -2829,6 +2871,11 @@ struct AgentsView: View {
         .contextMenu { menu(for: row) } preview: { ConversationPeek(chats: row.chats, thread: row.thread) }
     }
 
+    private func openLibrary(at section: LibrarySection) {
+        librarySection = section
+        showingLibrary = true
+    }
+
     /// The shown space's held calls, never cut short, then how many wait in others, which shows All, and the tools approved
     /// for a while, each to stop. Tapping a call shows it in full to decide.
     @ViewBuilder
@@ -2953,6 +3000,9 @@ struct AgentsView: View {
     /// A conversation's touch-and-hold menu, the same for its row and its pinned circle.
     @ViewBuilder
     private func menu(for row: Row) -> some View {
+        if row.chats.canPoke(row.thread) {
+            Button { row.chats.poke(row.thread) } label: { Label(Poke.title, systemImage: Poke.symbol) }
+        }
         if isPinned(row) {
             Button { togglePin(row) } label: { Label("Unpin", systemImage: "pin.slash.fill") }
             arrangePinsButton

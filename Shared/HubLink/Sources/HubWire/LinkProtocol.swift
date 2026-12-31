@@ -753,6 +753,8 @@ public struct LinkKeptNoodlet: Codable, Equatable, Identifiable, Sendable {
 /// Whose picture: a bot's or a person's, the icon of a connection, computer or browser, or a noodlet's preview.
 public enum LinkPictureOwner: Codable, Hashable, Sendable {
     case bot(UUID), connection(UUID), computer(UUID), browser(UUID), person(UUID), noodlet(UUID)
+    /// What was last on a computer's screen; nil where nothing was seen yet, or it has none.
+    case computerScreen(UUID)
 }
 
 /// Pictures travel apart from the lists that show them: a list carries each one's digest, and
@@ -2013,10 +2015,12 @@ public struct LinkShare: Codable, Equatable, Identifiable, Sendable {
     public var once: Bool
     public var expiresAt: Date?
     public var createdAt: Date
+    /// A single-use file the bot opened to read: until when its copy stays. Nil from an older Hub.
+    public var openedUntil: Date?
 
-    public init(id: UUID, requested: Bool, items: [Item], note: String? = nil, state: State, once: Bool = false, expiresAt: Date? = nil, createdAt: Date) {
+    public init(id: UUID, requested: Bool, items: [Item], note: String? = nil, state: State, once: Bool = false, expiresAt: Date? = nil, createdAt: Date, openedUntil: Date? = nil) {
         self.id = id; self.requested = requested; self.items = items; self.note = note; self.state = state
-        self.once = once; self.expiresAt = expiresAt; self.createdAt = createdAt
+        self.once = once; self.expiresAt = expiresAt; self.createdAt = createdAt; self.openedUntil = openedUntil
     }
 }
 
@@ -2026,7 +2030,7 @@ extension LinkShare {
         switch state {
         case .waiting: "Wants You to Share Privately"
         case .shared: "Shared Privately"
-        case .used: "Used"
+        case .used: isOpen ? "Used, Still Open" : "Used"
         case .expired: "Expired"
         case .declined: "Declined"
         case .removed: "Removed"
@@ -2034,11 +2038,15 @@ extension LinkShare {
         }
     }
 
+    /// Used up, with a copy of its file still open for the bot to read.
+    public var isOpen: Bool { state == .used && openedUntil.map { $0 > Date() } == true }
+
     /// For the card of one no longer listed.
     public static let endedTitle = "No Longer Shared"
 
     /// When what is shared goes; nil for one that holds nothing.
     public var expiryText: String? {
+        if isOpen, let openedUntil { return "The bot’s copy goes at \(openedUntil.formatted(.dateTime.hour().minute()))" }
         guard state == .shared else { return nil }
         if once { return "Can be used once" }
         guard let expiresAt else { return "Until you remove it" }

@@ -165,6 +165,22 @@ final class PrivateSharesTests: XCTestCase {
         XCTAssertEqual(restarted.shares(of: bot.id).map(\.state), [.shared])
     }
 
+    /// A command that was killed deletes nothing, and a share can end just before its file is written.
+    func testFilesLeftBehindAreDeletedInTime() throws {
+        let share = try shares.share([PrivateShareContent(name: "Notes", filename: "n.txt", data: Data("left-66".utf8))], with: bot.id, for: .untilRemoved).share
+        let folder = workspace.appendingPathComponent(ShareFiles.path)
+        func leave(_ name: String) throws {
+            try FileManager.default.createDirectory(at: folder.appendingPathComponent(name), withIntermediateDirectories: true)
+            try Data("left-66".utf8).write(to: folder.appendingPathComponent(name).appendingPathComponent("n.txt"))
+        }
+        let running = share.id.uuidString + "-" + UUID().uuidString, ended = UUID().uuidString
+        try leave(running); try leave(ended)
+        shares.endExpired(now: Date().addingTimeInterval(120))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [running])
+        shares.endExpired(now: Date().addingTimeInterval(90_000))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
+    }
+
     func testWhatABotHasOpenStaysOutOfAnExport() {
         XCTAssertTrue(NoodleExport.staysBehind("workspace/.noodle/shares"))
     }

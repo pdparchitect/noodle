@@ -18,6 +18,7 @@ extension LibrarySection {
         case .category(let name): NoodletManifest.symbol(forCategory: name)
         case .computers: "desktopcomputer"
         case .browsers: "globe"
+        case .privates: "lock"
         }
     }
 
@@ -233,7 +234,7 @@ private struct LibraryCard: View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 0) {
                 Color.primary.opacity(0.05)
-                    .frame(height: item.kind == .noodlet ? 130 : 96)
+                    .frame(height: item.kind == .browser ? 96 : 130)
                     .overlay {
                         if let picture { Image(nsImage: picture).resizable().aspectRatio(contentMode: .fill) } else { LibraryIcon(item: item, size: 56) }
                     }
@@ -277,6 +278,7 @@ private struct LibraryCard: View {
         .contextMenu { LibraryMenu(item: item) }
         .task(id: item.id) {
             // Only a preview its bot presented; without one the card shows the icon.
+            if item.kind == .computer { return await loadScreen() }
             guard item.kind == .noodlet else { return }
             if let hub = item.hub { return picture = await store.mirror(withSpaceKey: hub)?.library.picture(of: item.id).flatMap(NSImage.init(data:)) }
             guard store.connectsServices else { return }
@@ -285,6 +287,15 @@ private struct LibraryCard: View {
     }
 
     private func open() { store.openListing(item) }
+
+    /// What was last on a computer's screen.
+    private func loadScreen() async {
+        if let hub = item.hub {
+            await store.mirror(withSpaceKey: hub)?.pairing.screen(ofComputer: item.id) { picture = NSImage(data: $0) }
+        } else if store.connectsServices {
+            await store.computers.screen(of: item.id) { picture = NSImage(data: $0) }
+        }
+    }
 
     /// The bots that made it or use it, each picture opening its profile; past three, the rest as a number.
     @ViewBuilder private var bots: some View {

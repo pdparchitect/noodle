@@ -54,6 +54,17 @@ import XCTest
         XCTAssertEqual(f.bots.shares.shares(of: f.agent.id).first?.state, .shared)
     }
 
+    /// A device that got no answer sends the same again; the bot has it once.
+    func testAShareSentAgainIsSharedOnce() throws {
+        let f = try fixture()
+        let draft = LinkShareDraft(botID: f.agent.id, items: [.init(name: "KEY", secret: "v")], expiry: .untilRemoved)
+        try f.bots.share(draft, for: f.owner)
+        try f.bots.share(draft, for: f.owner)
+        XCTAssertEqual(f.bots.shares.shares(of: f.agent.id).count, 1)
+        try f.bots.share(LinkShareDraft(botID: f.agent.id, items: [.init(name: "KEY", secret: "v")], expiry: .untilRemoved), for: f.owner)
+        XCTAssertEqual(f.bots.shares.shares(of: f.agent.id).count, 2)
+    }
+
     /// The new owner never gets what the old one shared, nor a request meant for them.
     func testABotGivenToSomeoneElseLeavesItsSharesBehind() throws {
         let f = try fixture(), bea = HubUser(name: "Bea")

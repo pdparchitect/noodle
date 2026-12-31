@@ -15,6 +15,8 @@ public struct LibraryListing: Identifiable, Hashable, Sendable {
     public var category: String?
     /// A noodlet played as a game: in that category, or with keys of its own.
     public var isGame: Bool
+    /// A noodlet marked private, which can't be published.
+    public var isPrivate: Bool
     /// The key of the Hub that keeps it; nil for this device's own.
     public var hub: String?
     /// The bots that made it or that it is assigned to, as this device knows them.
@@ -24,7 +26,7 @@ public struct LibraryListing: Identifiable, Hashable, Sendable {
     /// How the spaces it is pinned in name it.
     public var pin: CustomSpace.Member { CustomSpace.Member(hub: hub, id: id) }
 
-    public init(id: UUID, kind: Kind, title: String, detail: String? = nil, category: String? = nil, isGame: Bool = false, hub: String? = nil,
+    public init(id: UUID, kind: Kind, title: String, detail: String? = nil, category: String? = nil, isGame: Bool = false, isPrivate: Bool = false, hub: String? = nil,
                 bots: Set<UUID> = [], openedAt: Date? = nil) {
         self.id = id
         self.kind = kind
@@ -32,6 +34,7 @@ public struct LibraryListing: Identifiable, Hashable, Sendable {
         self.detail = detail
         self.category = category
         self.isGame = isGame
+        self.isPrivate = isPrivate
         self.hub = hub
         self.bots = bots
         self.openedAt = openedAt
@@ -41,6 +44,8 @@ public struct LibraryListing: Identifiable, Hashable, Sendable {
 /// A row of the Library.
 public enum LibrarySection: Hashable, Sendable {
     case recent, category(String), computers, browsers
+    /// The noodlets marked private, which are in their own categories as well.
+    case privates
 
     /// Noodlets that name no category, or none known here.
     public static let other = "other"
@@ -51,13 +56,14 @@ public enum LibrarySection: Hashable, Sendable {
         case .category(let name): name.capitalized
         case .computers: "Computers"
         case .browsers: "Browsers"
+        case .privates: "Private"
         }
     }
 
     public static let recentLimit = 12
 
     /// The rows that hold something, in order, each with its items: `categories` first to last, then any other
-    /// noodlets, computers and browsers.
+    /// noodlets, the private ones, computers and browsers.
     public static func shelves(_ items: [LibraryListing], categories: [String]) -> [(section: LibrarySection, items: [LibraryListing])] {
         func titled(_ items: [LibraryListing]) -> [LibraryListing] {
             items.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
@@ -67,7 +73,7 @@ public enum LibrarySection: Hashable, Sendable {
         let grouped = Dictionary(grouping: noodlets) { item in item.category.flatMap { categories.contains($0) ? $0 : nil } ?? other }
         let shelves = [(LibrarySection.recent, Array(opened.prefix(recentLimit)))]
             + (categories + [other]).map { (.category($0), titled(grouped[$0] ?? [])) }
-            + [(.computers, titled(items.filter { $0.kind == .computer })), (.browsers, titled(items.filter { $0.kind == .browser }))]
+            + [(.privates, titled(noodlets.filter(\.isPrivate))), (.computers, titled(items.filter { $0.kind == .computer })), (.browsers, titled(items.filter { $0.kind == .browser }))]
         return shelves.filter { !$0.1.isEmpty }.map { (section: $0.0, items: $0.1) }
     }
 
@@ -82,7 +88,7 @@ public enum LibrarySection: Hashable, Sendable {
     /// How many the row holds, as "59 noodlets".
     public func counted(_ count: Int) -> String {
         let noun = switch self {
-        case .recent, .category: "noodlet"
+        case .recent, .category, .privates: "noodlet"
         case .computers: "computer"
         case .browsers: "browser"
         }

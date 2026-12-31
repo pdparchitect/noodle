@@ -72,7 +72,8 @@ import Observation
             items += noodlets.map { noodlet in
                 let about = about[noodlet.id]
                 return LibraryListing(id: noodlet.id, kind: .noodlet, title: about?.title ?? "Noodlet", category: about?.category,
-                                      isGame: about.map { $0.category == "games" || $0.controls != nil } ?? false, hub: key,
+                                      isGame: about.map { $0.category == "games" || $0.controls != nil } ?? false,
+                                      isPrivate: about?.isPrivate == true, hub: key,
                                       bots: Set([noodlet.botID.flatMap(bots)].compactMap { $0 }), openedAt: noodlet.openedAt)
             }
         }
@@ -96,6 +97,9 @@ import Observation
         var title: String
         var category: String?
         var controls: Controls?
+        var isPrivate: Bool?
+
+        enum CodingKeys: String, CodingKey { case title, category, controls, isPrivate = "private" }
     }
 
     private static func about(_ noodlets: [LinkKeptNoodlet]) -> [UUID: NoodletAbout] {

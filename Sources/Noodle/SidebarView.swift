@@ -269,6 +269,7 @@ private struct SidebarList: View {
         Button("Open in New Window") { store.dockConversation(conversation.id) }
         Button("Float on Top") { store.floatConversation(conversation.id) }
         Divider()
+        Button(Poke.title) { store.poke(conversation) }.disabled(!store.canPoke(conversation))
         if store.isPinned(conversation.id) {
             Button("Unpin") { store.setPinned(false, conversationID: conversation.id) }
         } else {

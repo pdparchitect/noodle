@@ -31,6 +31,8 @@ import Observation
     private var registry: ComputerAssignments
     /// What bots were last handed, which leaves out the computers of people without computers.
     private var published: [UUID: Set<String>] = [:]
+    /// When a computer was last asked for its screen, so cards that come and go don't ask each time.
+    private var screenAsked: [UUID: Date] = [:]
     /// Computers being made for each user, which count towards their plan's limit already.
     private var making: [UUID: Int] = [:]
 
@@ -148,6 +150,37 @@ import Observation
         access.setOwner(nil, ofComputer: id)
         publish()
         tell(changedFrom: before)
+    }
+
+    /// What was last on a computer's screen. A running one is asked, at most every `screenAge`, and never started for it;
+    /// the picture is kept for when it is off. Only its owner sees it: the file is named for them too, so whoever the
+    /// computer goes to next finds none.
+    public func screen(of id: UUID, for user: HubUser) async -> Data? {
+        guard access.offers(.computers, to: user), let computer = computers(for: user).first(where: { $0.id == id }),
+              computer.hasWebDisplay != false else { return nil }
+        let file = screens.appendingPathComponent(screenName(id, of: user.id))
+        if computer.state == "Running", screenAsked[id].map({ -$0.timeIntervalSinceNow > Self.screenAge }) ?? true {
+            screenAsked[id] = Date()
+            var request = ComputerRequest(.preview, computerID: id)
+            request.view = "web"
+            if let picture = try? await call(request).checked().previewImage, keeps(id, for: user) {
+                try? FileManager.default.createDirectory(at: screens, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                try? picture.write(to: file, options: .atomic)
+            }
+        }
+        return try? Data(contentsOf: file)
+    }
+
+    static let screenAge: TimeInterval = 20
+    private var screens: URL { root.appendingPathComponent("ComputerScreens", isDirectory: true) }
+    private func screenName(_ computer: UUID, of user: UUID) -> String { "\(user.uuidString)-\(computer.uuidString).jpg" }
+
+    /// Deletes the pictures of computers that are gone or somebody else's now.
+    private func forgetScreens() {
+        let kept = Set(registry.computers.compactMap { computer in access.owner(ofComputer: computer.id).map { screenName(computer.id, of: $0) } })
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: screens.path)) ?? [] where !kept.contains(name) {
+            try? FileManager.default.removeItem(at: screens.appendingPathComponent(name))
+        }
     }
 
     /// A live view of one of the user's computers, its display or the bot's terminal, or with no bot the user's own: video down
@@ -363,6 +396,7 @@ import Observation
     /// Reads names and states from Noodle Computer; computers deleted there are dropped here.
     public func refresh() async {
         await reload()
+        forgetScreens()
         await synchronizeOwners()
     }
 
@@ -485,6 +519,7 @@ import Observation
     /// Hands bots the computers they were given, except those of people the Hub or their plan leaves computers out for,
     /// whose computers wait for them to be back; ends the terminals of bots that just lost one so.
     private func publish() {
+        forgetScreens()
         let granted = registry.toolAssignments(readable: true).filter { access.offers(.computers, toBot: $0.key) }
         let withheld = registry.toolAssignments(readable: true).filter { granted[$0.key] == nil }
         for (bot, ids) in withheld where published[bot] != nil { revoke(Set(ids.compactMap(UUID.init(uuidString:))), from: bot) }

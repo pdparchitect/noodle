@@ -2,8 +2,23 @@
 
 ## [Unreleased]
 
+## [0.71.0] - 2026-12-31
+
+### Added
+
+- The Library has a Private category for noodlets marked private.
+- Poke a bot to hear how it is getting on: touch and hold it, or a group, and choose Poke. It answers in a few lines, without you typing anything.
+- Show the Library among your chats: turn on Show Library in Settings → Conversation List, and each category of noodlets, your computers and your browsers come under your bots and groups, as icons or rows.
+- A computer’s card in the Library shows what was last on its screen, also while the computer is off. The Hub needs its next version too.
+
+### Changed
+
+- Hold a card in the Library and it shows nearly as wide as the screen, in the shape of its picture.
+
 ### Fixed
 
+- Something you share privately is shared once, also when the connection drops and you try again.
+- A file shared for one use that the bot still has open says so on its card, and you can remove it.
 - Tap an annotation in a conversation to read it: your comment, then the text or picture it is about. It opened as a plain file, with IDs, or showed only its name.
 
 ## [0.70.0] - 2026-12-30

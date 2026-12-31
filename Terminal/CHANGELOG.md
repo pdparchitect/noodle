@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-31
+
+### Fixed
+
+- Something you share privately is shared once, also when the connection drops and you try again.
+
 ## [0.6.0] - 2026-12-30
 
 ### Added

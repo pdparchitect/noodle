@@ -109,7 +109,7 @@ public enum CommandPalette {
         guard !scoped.contains(where: { rank(of: $0, for: query.term).map { $0 < 3 } ?? false }) else { return nil }
         let separators = CharacterSet.whitespaces.union(CharacterSet(charactersIn: ",:"))
         var recipients: [CommandPaletteEntry<ID>] = [], body = ""
-        for entry in scoped where entry.takesMessages {
+        for entry in scoped {
             let name = entry.title.trimmingCharacters(in: .whitespaces)
             guard !name.isEmpty, let found = query.term.range(of: name, options: [.caseInsensitive, .diacriticInsensitive, .anchored],
                                                               locale: .current) else { continue }
@@ -124,7 +124,9 @@ public enum CommandPalette {
                 recipients.append(entry)
             }
         }
-        return recipients.isEmpty ? nil : (recipients, body)
+        // A name that takes no messages now still keeps this one from going to a shorter name it starts with.
+        let able = recipients.filter(\.takesMessages)
+        return able.isEmpty ? nil : (able, body)
     }
 
     private static func rank<ID>(of entry: CommandPaletteEntry<ID>, for term: String) -> Int? {

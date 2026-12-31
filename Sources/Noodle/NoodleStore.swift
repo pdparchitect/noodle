@@ -825,7 +825,7 @@ final class NoodleStore {
             item.noodletID.map {
                 let bot = item.bot.flatMap(UUID.init(uuidString:))
                 return LibraryListing(id: $0, kind: .noodlet, title: item.title, detail: bot.flatMap { id in agents.first { $0.id == id }?.displayName },
-                                      category: item.manifest?.category, bots: bot.map { [$0] } ?? [], openedAt: item.openedAt)
+                                      category: item.manifest?.category, isPrivate: item.manifest?.isPrivate == true, bots: bot.map { [$0] } ?? [], openedAt: item.openedAt)
             }
         }
         // Those a Hub on this Mac keeps are its people's, listed by the Hub.
@@ -2548,6 +2548,16 @@ final class NoodleStore {
         voiceCalls.shared(in: conversationID, body: body, attachmentNames: [copy.originalFilename])
         sendToHub(conversationID)
         return message
+    }
+
+    func canPoke(_ conversation: BotConversation) -> Bool {
+        Poke.isOffered(lastMessage: messagesByConversation[conversation.id]?.last?.body, unavailable: composerUnavailableReason(for: conversation) != nil)
+    }
+
+    /// Asks a bot, or a group, how it is getting on, without opening the conversation.
+    func poke(_ conversation: BotConversation) {
+        guard canPoke(conversation) else { return }
+        do { try sendCommand(Poke.message, to: conversation.id) } catch { errorMessage = error.localizedDescription }
     }
 
     /// Sends a message from outside the conversation, such as a Shortcut's. Its files are copied into the

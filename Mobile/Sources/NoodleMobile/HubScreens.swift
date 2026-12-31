@@ -1129,6 +1129,7 @@ struct SettingsView: View {
     @AppStorage(ConversationRowDetail.key) private var rowDetail = ConversationRowDetail.standard.rawValue
     @AppStorage(ConversationListStyle.key) private var listStyle = ConversationListStyle.standard.rawValue
     @AppStorage(TaskListFilter.key) private var tasks = TaskListFilter.standard
+    @AppStorage(LibraryInChats.key) private var showsLibrary = false
     @AppStorage(WebLinkPreview.key) private var previewsLinks = true
     @AppStorage(ScreenControlHaptics.key) private var haptics = false
     @State private var noodlets = NoodletGrants().all
@@ -1155,6 +1156,7 @@ struct SettingsView: View {
                     Picker("Tasks", selection: $tasks) {
                         ForEach(TaskListFilter.allCases) { Text($0.name).tag($0) }
                     }
+                    Toggle("Show Library", isOn: $showsLibrary)
                 } header: {
                     Text("Conversation List")
                 } footer: {
