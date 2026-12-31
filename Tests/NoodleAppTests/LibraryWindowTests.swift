@@ -4,6 +4,7 @@
 import AppKit
 import AppletBridge
 import HubLink
+@testable import NoodleRuntime
 import SwiftUI
 import XCTest
 @testable import Noodle
