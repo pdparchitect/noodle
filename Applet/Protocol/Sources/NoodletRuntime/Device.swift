@@ -158,7 +158,7 @@ import WebKit
         alert.messageText = NoodletGrants.question(manifest)
         alert.addButton(withTitle: "Allow")
         alert.addButton(withTitle: "Don’t Allow")
-        return await PlayAlert.ask(alert)
+        return await PlayAlert.ask(alert, permission: true)
     }
     #endif
 

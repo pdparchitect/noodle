@@ -76,6 +76,29 @@ import Testing
         hardware.detach()
     }
 
+    @Test func holdingTheLaunchButtonDoesNotSendAnotherChoiceToAQuestion() async throws {
+        let controller = GCController.withExtendedGamepad()
+        let button = try #require(controller.extendedGamepad?.buttonA)
+        let hardware = HardwareGamepad()
+        hardware.available = { controller }
+        var inputs: [HardwareGamepad.MenuInput] = []
+        hardware.menu = { inputs.append($0) }
+        hardware.attach(game) { _ in }
+        defer { hardware.detach() }
+
+        button.setValue(1)
+        await Self.settle { inputs.count == 1 }
+        hardware.menu = { inputs.append($0) }
+        button.setValue(1)
+        try await Task.sleep(for: .milliseconds(1100))
+        button.setValue(0)
+        await Self.settle()
+        #expect(inputs == [.choose])
+        button.setValue(1)
+        await Self.settle { inputs.count >= 2 }
+        #expect(inputs == [.choose, .choose])
+    }
+
     /// A connected controller counts before it is pressed, so the phone can stay awake for a game
     /// that reads no keys from it.
     @Test func aConnectedControllerIsKnownBeforeItIsPressed() {
