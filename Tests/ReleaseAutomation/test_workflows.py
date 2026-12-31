@@ -184,6 +184,12 @@ class PionEntitlementTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_server_webkit_build_disables_webrtc(self):
+        # The Linux page proxy cannot carry WebRTC's separate transport.
+        script = (ROOT / 'Server/WebKit/build-webkit.sh').read_text()
+        configure = script.split('log cmake -S ', 1)[1].split('log ninja', 1)[0]
+        self.assertEqual(re.findall(r'-DENABLE_WEB_RTC=(\S+)', configure), ['OFF'])
+
     @classmethod
     def setUpClass(cls):
         cls.flow = workflow('release.yml')

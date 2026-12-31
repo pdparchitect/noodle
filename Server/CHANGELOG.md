@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- On Linux, Browser and Applet check where a website name points before connecting, including after a redirect. Pages restricted to the public web need direct internet access, including on installations that previously used a company proxy.
+
 ### Fixed
 
 - Browser and Applet include AppArmor profiles for Ubuntu 24.04 so opening the first page no longer stops the service. Both check at startup that WebKit can create its sandbox and explain how to fix a missing prerequisite.
