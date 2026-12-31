@@ -13,7 +13,12 @@ repo="pdparchitect/noodle"
 assets="$root/dist/omarchy-$version"
 archive="Noodle-Omarchy.tar.gz"
 [[ -s $assets/$archive && -s $assets/$archive.sha256 ]]
-(cd "$assets" && sha256sum -c "$archive.sha256")
+if command -v sha256sum >/dev/null; then
+    checksum=(sha256sum -c)
+else
+    checksum=(shasum -a 256 -c)
+fi
+(cd "$assets" && "${checksum[@]}" "$archive.sha256")
 files=("$assets/$archive" "$assets/$archive.sha256")
 [[ -s $notes ]]
 
