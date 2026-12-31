@@ -1,41 +1,38 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+import CommandOutput
 import Foundation
 import HubCore
 
 /// `noodlectl bot …`: everyone's bots, managed as their owners manage them in the apps, through the running
 /// server's `HubAdministration`. A bot is named by name or ID; `--person` says whose when several share a name.
 public enum ServerBotCommand {
-    public static let usage = """
-      bot [list]                            Lists the bots people keep: owner, harness and model, access, heartbeat,
-                                            state and ID.
-                                            --person <name>  Only theirs.
-                                            --archived       Archived bots too.
-      bot create <name> --person <name> --harness <login>
-                                            Makes a bot for them, on a login their plan lends, written as in the
-                                            file: codex, or codex/Work.
-                                            --model <model>       Rather than the login's default.
-                                            --effort <effort>     How hard its model thinks.
-                                            --description <text>  What it is for.
-      bot edit <bot>                        Changes what is given and keeps the rest; it starts again with it.
-                                            --name <name>, --harness <login>, and the options of create.
-      bot transfer <bot> <person> [--yes]   Gives it to them, with its workspace and its owner's conversations
-                                            with it. It leaves its old owner's groups and shares, and the
-                                            connections and computers they lent it. Asks first.
-                                            --harness <login>, --model, --effort  As for create, where their
-                                            plan does not lend what it runs on.
-      bot log <bot> [--follow]              What it has been doing since the server started, as Show Activity
-                                            shows it: each line with its time, and its output under it.
-                                            --follow  Keeps saying what it does, until Control-C.
-      bot heartbeat <bot> on|off            Wakes the bot to check on its work while idle, or not.
-      bot access <bot> restricted|extended  Runs it in its sandbox, or with extended access where allowed. It
-                                            starts again with the change.
-      bot archive <bot>                     Archives it, keeping everything; unarchive brings it back.
-      bot unarchive <bot>
-      bot delete <bot> [--yes]              Deletes it with its workspace and conversations. Asks first.
-                                            Each takes --person <name> for a bot whose name others' bots share.
-    """
+    private static let modelOptions = "[--model <model>] [--effort <effort>]"
+    static let loginOptions = "[--harness <login>] \(modelOptions)"
+    static let syntax = [
+        CommandSyntax("bot [list] [--person <person>] [--archived]",
+                      "Lists bots, their owners, settings, state and ID. --archived includes archived bots."),
+        CommandSyntax("bot create <name> --person <person> --harness <login> \(modelOptions) [--description <text>]",
+                      "Makes a bot on a login their plan lends, such as codex or codex/Work."),
+        CommandSyntax("bot edit <bot> [--person <person>] [--name <name>] \(loginOptions) [--description <text>]",
+                      "Changes only the given settings and restarts the bot."),
+        CommandSyntax("bot transfer <bot> <person> [--person <person>] \(loginOptions) [--yes]",
+                      "Gives the bot, workspace and conversations to the new owner. It leaves the old owner's groups, shares, tools and computers. Asks first."),
+        CommandSyntax("bot log <bot> [--person <person>] [--follow]",
+                      "Shows activity since startup. --follow continues until Control-C."),
+        CommandSyntax("bot heartbeat <bot> on|off [--person <person>]",
+                      "Wakes the bot to check on its work while idle, or stops waking it."),
+        CommandSyntax("bot access <bot> restricted|extended [--person <person>]",
+                      "Restarts the bot in its sandbox or with extended access where allowed."),
+        CommandSyntax("bot archive <bot> [--person <person>]",
+                      "Archives the bot, keeping everything."),
+        CommandSyntax("bot unarchive <bot> [--person <person>]",
+                      "Brings an archived bot back."),
+        CommandSyntax("bot delete <bot> [--person <person>] [--yes]",
+                      "Deletes the bot with its workspace and conversations. Asks first. Use --person to tell bots with the same name apart."),
+    ]
+    public static let usage = CommandSyntax.help(syntax)
 
     /// Runs `arguments`, the words after `bot`; returns the exit code.
     public static func run(_ arguments: [String], socket: URL, confirm: (String) -> Bool = AdminCommandLine.ask,
@@ -104,29 +101,27 @@ public enum ServerBotCommand {
     }
 
     static func parse(_ arguments: [String], confirm: (String) -> Bool) throws -> HubAdminCommand {
-        var words = AdminWords(arguments, command: "bot")
+        var words = AdminWords(arguments, command: "bot", syntax: syntax)
         let person = try words.option("--person")
         switch words.verb {
         case "list":
             let archived = words.flag("--archived")
-            _ = try words.exactly(0, "list [--person <name>] [--archived]")
+            _ = try words.exactly()
             return .bots(person: person, archived: archived)
         case "create":
-            let shape = "create <name> --person <name> --harness <login> [--model <model>] [--effort <effort>] [--description <text>]"
             var settings = try self.settings(&words)
-            guard let person, settings.harness != nil, settings.name == nil else { throw AdminWords.Usage("Use noodlectl bot \(shape).") }
-            settings.name = try words.exactly(1, shape)[0]
+            guard let person, settings.harness != nil, settings.name == nil else { throw AdminWords.Usage("Use noodlectl \(words.shape).") }
+            settings.name = try words.exactly()[0]
             return .createBot(person: person, settings)
         case "edit":
-            let shape = "edit <bot> [--name <name>] [--harness <login>] [--model <model>] [--effort <effort>] [--description <text>]"
             let settings = try self.settings(&words)
-            let bot = try words.exactly(1, shape)[0]
-            guard !settings.isEmpty else { throw AdminWords.Usage("Say what to change: use noodlectl bot \(shape).") }
+            let bot = try words.exactly()[0]
+            guard !settings.isEmpty else { throw AdminWords.Usage("Say what to change: use noodlectl \(words.shape).") }
             return .editBot(bot: bot, person: person, settings)
         case "transfer":
             let yes = words.flag("--yes")
             let settings = try self.settings(&words)
-            let given = try words.exactly(2, "transfer <bot> <person> [--harness <login>] [--model <model>] [--effort <effort>] [--yes]")
+            let given = try words.exactly()
             guard settings.name == nil, settings.description == nil else {
                 throw AdminWords.Usage("noodlectl bot transfer takes --harness, --model and --effort; change the rest with bot edit.")
             }
@@ -137,25 +132,23 @@ public enum ServerBotCommand {
             return .transferBot(bot: given[0], person: person, to: given[1], settings)
         case "log":
             let follow = words.flag("--follow")
-            let bot = try words.exactly(1, "log <bot> [--follow]")[0]
+            let bot = try words.exactly()[0]
             if follow, AdminCommandLine.json {
                 throw AdminWords.Usage("noodlectl bot log --follow says lines as they come; leave out --json.")
             }
             return .botLog(bot: bot, person: person, folded: !follow)
         case "heartbeat":
-            let shape = "heartbeat <bot> on|off"
-            let given = try words.exactly(2, shape)
-            return .setHeartbeat(bot: given[0], person: person, on: try words.choice(given[1], ["on": true, "off": false], shape))
+            let given = try words.exactly()
+            return .setHeartbeat(bot: given[0], person: person, on: try words.choice(given[1], ["on": true, "off": false]))
         case "access":
-            let shape = "access <bot> restricted|extended"
-            let given = try words.exactly(2, shape)
+            let given = try words.exactly()
             return .setAccess(bot: given[0], person: person,
-                              extended: try words.choice(given[1], ["restricted": false, "extended": true], shape))
+                              extended: try words.choice(given[1], ["restricted": false, "extended": true]))
         case "archive", "unarchive":
-            return .setArchived(bot: try words.exactly(1, "\(words.verb) <bot>")[0], person: person, archived: words.verb == "archive")
+            return .setArchived(bot: try words.exactly()[0], person: person, archived: words.verb == "archive")
         case "delete":
             let yes = words.flag("--yes")
-            let bot = try words.exactly(1, "delete <bot> [--yes]")[0]
+            let bot = try words.exactly()[0]
             guard yes || confirm("Delete \(bot), with its workspace and conversations? This cannot be undone; archive keeps them.") else {
                 throw AdminWords.Usage("Nothing was deleted.", code: 1)
             }
