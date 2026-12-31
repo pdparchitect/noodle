@@ -18,7 +18,10 @@ private final class PointProbeView: NSView {
 
 @MainActor final class OwnWindowPointTests: XCTestCase {
     func testPointingAtOurWindowNeverAsksOurViewFromABackgroundThread() async throws {
-        _ = NSApplication.shared
+        // XCTest creates an application without running it. AppKit only installs the
+        // Accessibility handler at launch, so an unguarded hit would otherwise go unnoticed.
+        let app = NSApplication.shared
+        if !app.isRunning { app.finishLaunching() }
         let screen = try XCTUnwrap(NSScreen.screens.first)
         let display = CGRect(origin: .zero, size: screen.frame.size)
         let frame = CGRect(x: floor(screen.visibleFrame.midX) - 120, y: floor(screen.visibleFrame.midY) - 80,
