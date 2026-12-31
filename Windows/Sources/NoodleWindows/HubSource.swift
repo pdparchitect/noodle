@@ -119,11 +119,27 @@ import ProductIdentity
 
     static func id(_ key: HubList.Row.Key) -> String { "\(UInt(bitPattern: key.hub.hashValue))/\(key.thread)" }
 
+    var firstPins: [CustomSpace.Member] {
+        let archived = hubs.chats.flatMap { chats in chats.archivedThreads.map { HubList.Row(chats: chats, thread: $0) } }
+        return (hubs.rows + archived).compactMap { row in
+            guard row.thread.pinnedAt != nil, let key = row.chats.spaceKey else { return nil }
+            return CustomSpace.Member(hub: key, id: row.thread.conversationID)
+        }
+    }
+
     var spaceHubs: [SpaceHub] {
         hubs.chats.compactMap { chats in
             guard let key = chats.spaceKey else { return nil }
             let rows = chats.threads.map { ($0.conversationID, Self.id(HubList.Row(chats: chats, thread: $0).id)) }
-            return SpaceHub(key: key, name: chats.hubName, rows: Dictionary(rows, uniquingKeysWith: { first, _ in first }))
+            let computers = chats.computers.filter { ComputerWindow.action(for: $0, status: chats.pairing.status) != nil }
+            let library = HubLibrary.computers(computers, on: chats.pairing) { $0 }
+            var bots: [UUID: Set<UUID>] = [:]
+            if !library.isEmpty {
+                for bot in chats.bots { bots[bot.conversationID] = [bot.id] }
+                for group in chats.groups { bots[group.id] = Set(group.draft.botIDs) }
+            }
+            return SpaceHub(key: key, name: chats.hubName, rows: Dictionary(rows, uniquingKeysWith: { first, _ in first }),
+                            bots: bots, library: library)
         }
     }
 

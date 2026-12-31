@@ -146,6 +146,10 @@ import ProductIdentity
         markRead(shown)
     }
 
+    var firstPins: [CustomSpace.Member] {
+        store?.pinOrder.map { CustomSpace.Member(hub: nil, id: $0) } ?? []
+    }
+
     /// The calls this PC's bots hold for approval, one bot's calls to one tool together, then pinned, bots and groups.
     var sections: [ChatSection] {
         guard let store else { return [] }
@@ -399,6 +403,8 @@ struct Store: Sendable {
     let agents: [AgentRecord]
     /// Bots whose folders could not be read, so they are not listed.
     let setAside: [SetAsideAgent]
+    /// Keep archived and temporarily unavailable pins when All first saves its own order.
+    let pinOrder: [UUID]
     /// The sidebar's sections, ordered as the Mac app orders them by default.
     let pinned: [BotConversation], bots: [BotConversation], groups: [BotConversation]
     /// Archived bots' conversations and archived groups, listed apart.
@@ -422,7 +428,8 @@ struct Store: Sendable {
         messagesByConversation = messages
         attachmentsByID = Dictionary(all.flatMap { (try? repository.loadAttachments(conversationID: $0.id)) ?? [] }.map { ($0.id, $0) },
                                      uniquingKeysWith: { first, _ in first })
-        let sections = ConversationOrder.standard.sections(shown, pinned: try pinnedIDs ?? repository.loadPinnedConversationIDs(),
+        pinOrder = try pinnedIDs ?? repository.loadPinnedConversationIDs()
+        let sections = ConversationOrder.standard.sections(shown, pinned: pinOrder,
                                                            lastActivity: { $0.lastMessageDate(in: messages[$0.id] ?? []) },
                                                            isUnread: { unread.contains($0.id) })
         pinned = sections.pinned

@@ -21,6 +21,7 @@ import NoodleRuntime
     var listedChatIDs: Set<String> { get }
     var hasHubs: Bool { get }
     var spaceHubs: [SpaceHub] { get }
+    var firstPins: [CustomSpace.Member] { get }
     func chat(_ id: String) -> ShownChat?
     func readingPosition(_ id: String) -> (TranscriptPositionStore, UUID)?
     /// What the window says while there is no bot or group to show.
@@ -77,6 +78,7 @@ struct MessageResult {
 
 extension ChatSource {
     var spaceHubs: [SpaceHub] { [] }
+    var firstPins: [CustomSpace.Member] { [] }
     func readingPosition(_ id: String) -> (TranscriptPositionStore, UUID)? { nil }
     func thumbnail(of attachment: ShownAttachment, in id: String) async -> URL? {
         guard let file = try? await file(of: attachment, in: id) else { return nil }
@@ -244,6 +246,7 @@ struct ChatRow: Equatable, Identifiable {
     var pause: ShownChat.Pause? = nil
     /// For a task or approval, the conversation it belongs to.
     var work: CustomSpace.Member? = nil
+    var listing: LibraryListing? = nil
 }
 
 extension ConversationRowDetail {
@@ -410,6 +413,11 @@ struct ShownReaction: Equatable {
         self.defaults = defaults
         self.local = local
         self.remote = remote
+        // Until the first edit, keep showing the pinned rows Windows had before All kept its own order.
+        spaceList?.firstPins = { [weak self] in
+            guard let self else { return [] }
+            return self.local.firstPins + self.remote.firstPins
+        }
         for source in [local, remote] {
             source.changed = { [weak self] in self?.changed?() }
             source.onReply = { [weak self] in self?.onReply?($0) }
@@ -419,13 +427,18 @@ struct ShownReaction: Equatable {
     static func isLocal(_ id: String) -> Bool { UUID(uuidString: id) != nil }
     private func owner(_ id: String) -> ChatSource { Self.isLocal(id) ? local : remote }
 
-    static func searchSections(_ sections: [ChatSection], messages: [MessageResult], in space: DesktopSpace?) -> [ChatSection] {
+    static func searchSections(_ sections: [ChatSection], messages: [MessageResult], in space: DesktopSpace?, search: ConversationSearch? = nil) -> [ChatSection] {
         let grouped = Dictionary(grouping: sections, by: \.title)
         var result = ["Bots", "Groups"].compactMap { title -> ChatSection? in
             guard let parts = grouped[title] else { return nil }
             let rows = parts.flatMap(\.rows).filter { space?.ids?.contains($0.id) != false }.map { space?.row($0) ?? $0 }
             guard !rows.isEmpty else { return nil }
             return ChatSection(title: title, rows: parts.count == 1 ? rows : rows.sorted { $0.lastActivity > $1.lastActivity })
+        }
+        if let space, let search {
+            for (title, items) in LibrarySection.found(search, in: space.library) {
+                result.append(ChatSection(title: title, rows: items.map { $0.row(pinned: space.pins?.contains($0.sidebarID) == true) }))
+            }
         }
         let hits = messages.filter { space?.ids?.contains($0.chat) != false }
         if !hits.isEmpty { result.append(ChatSection(title: "Messages", rows: hits.map(\.row))) }
@@ -474,7 +487,8 @@ struct ShownReaction: Equatable {
             if pins != nil { shown.isPinned = pinned.contains(row.id) }
             return shown
         }
-        let ordered = Self.order.sections(chats, pinned: pins ?? chats.filter(\.isPinned).map(\.id),
+        let library = space?.library.filter { pinned.contains($0.sidebarID) }.map { $0.row(pinned: true) } ?? []
+        let ordered = Self.order.sections(chats + library, pinned: pins ?? chats.filter(\.isPinned).map(\.id),
                                           lastActivity: { $0.lastActivity }, isUnread: { $0.isUnread })
         let groups = Set(chats.compactMap { row -> String? in
             if case .group = row.picture { return row.id }
@@ -545,11 +559,13 @@ struct ShownReaction: Equatable {
     func thumbnail(of attachment: ShownAttachment, in id: String) async -> URL? { await owner(id).thumbnail(of: attachment, in: id) }
     func setPinned(_ pinned: Bool, _ id: String) async throws {
         let space = shownSpace
-        if let custom = space.spaces.shownCustom {
-            guard let member = space.held(id, in: custom) else { return }
+        if let custom = space.pinSpace {
+            guard let member = space.member(id), space.ids?.contains(id) != false || id.hasPrefix("library/"),
+                  custom.pins.contains(member) != pinned else { return }
             try spaceList?.setPinned(pinned, member, in: custom.id)
             changed?()
         } else {
+            guard !id.hasPrefix("library/") else { return }
             try await owner(id).setPinned(pinned, id)
         }
     }

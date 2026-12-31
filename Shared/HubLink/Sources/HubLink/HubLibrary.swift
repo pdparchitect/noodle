@@ -76,11 +76,7 @@ import Observation
                                       bots: Set([noodlet.botID.flatMap(bots)].compactMap { $0 }), openedAt: noodlet.openedAt)
             }
         }
-        if status?.offersComputers != false {
-            items += computers.map {
-                LibraryListing(id: $0.id, kind: .computer, title: $0.name, detail: hub.name, hub: key, bots: Set($0.botIDs.compactMap(bots)))
-            }
-        }
+        items += Self.computers(computers, on: pairing, bots: bots)
         // Opened with no card only by a Hub that knows how.
         if status?.offersBrowsers != false, status?.hasLibrary == true {
             items += browsers.map {
@@ -88,6 +84,15 @@ import Observation
             }
         }
         return items
+    }
+
+    /// For devices that can open a Hub's computers without keeping the rest of the Library.
+    public static func computers(_ computers: [LinkComputer], on pairing: HubPairing, bots: (UUID) -> UUID?) -> [LibraryListing] {
+        guard let hub = pairing.hub, pairing.status?.offersComputers != false else { return [] }
+        let key = hub.key.spaceKey
+        return computers.map {
+            LibraryListing(id: $0.id, kind: .computer, title: $0.name, detail: hub.name, hub: key, bots: Set($0.botIDs.compactMap(bots)))
+        }
     }
 
     /// What the Library says of a noodlet, from its manifest.
