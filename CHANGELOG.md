@@ -8,7 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
-- In a floating conversation on Mac, drag the pointer to outline a place on the screen. You can also click the crosshair, then click the place. Use it to add another place after opening the conversation with ⌘⌘. Review the marked picture, add a comment and press Return to attach it. The preview tells you when the field’s text goes with it and when bots can fill the field for 15 minutes after sending.
+- In a floating conversation on Mac, drag the pointer to outline a place on the screen. A curved arrow stops at the outline so you can still read the text inside. You can also click the crosshair, then click the place. Use it to add another place after opening the conversation with ⌘⌘. Review the marked picture, add a comment and press Return to attach it. The preview tells you when the field’s text goes with it and when bots can fill the field for 15 minutes after sending.
 - On Windows, right-click a bot or group and choose **Poke** to ask how it’s going. A private file the bot still has open after one use now has **Remove** on its card.
 - In the Windows command palette (Ctrl+K), press Tab to finish the selected name. Start with `@` or `#` to write a message after it.
 - On Windows, use an Xbox or compatible controller to play a game streamed from a Hub. Only the active game window receives input.
