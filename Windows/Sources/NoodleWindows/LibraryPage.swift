@@ -133,7 +133,9 @@ extension LibrarySection {
     private var pins: [String]?
     private var names: [String: String] = [:]
     private var metadata: [CustomSpace.Member: String] = [:]
-    private var previews: Task<Void, Never>?
+    private var found: [LibraryListing] = []
+    private var appending = false
+    private var previews: [Task<Void, Never>] = []
     var back: (() -> Void)?
     var open: ((String) -> Void)?
 
@@ -158,6 +160,13 @@ extension LibrarySection {
         (Xaml.find(root, "Title") as TextBlock).text = section.title
         Xaml.onClick(root, "Back") { [weak self] _, _ in MainActor.assumeIsolated { self?.back?() } }
         search.textChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.draw() } }
+        root.viewChanged.addHandler { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, self.root.scrollableHeight > 0,
+                      self.root.scrollableHeight - self.root.verticalOffset <= self.root.viewportHeight else { return }
+                self.appendRows()
+            }
+        }
         rows.sizeChanged.addHandler { [weak self] _, _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -168,7 +177,10 @@ extension LibrarySection {
     }
 
     func focusSearch() { _ = try? search.focus(.keyboard) }
-    func hide() { previews?.cancel() }
+    func hide() {
+        previews.forEach { $0.cancel() }
+        previews.removeAll()
+    }
 
     func refresh(in space: DesktopSpace) {
         guard let shelf = LibrarySection.windowsShelves(space.library).first(where: { $0.section == section })
@@ -217,17 +229,40 @@ extension LibrarySection {
     }
 
     private func draw() {
-        previews?.cancel()
+        hide()
         let focused = buttons.firstIndex { $0.open.focusState != .unfocused || $0.pin.focusState != .unfocused }
         let previous = focused.map { buttons[$0] }
         let onPin = previous.map { $0.pin.focusState != .unfocused } == true
         buttons.removeAll()
         rows.children.clear()
-        let found = items.filter { SearchQuery.matches(search.text, [$0.title, $0.detail, names[$0.hub ?? ""]]) }
+        let query = search.text
+        found = query.isEmpty ? items : items.filter { SearchQuery.matches(query, [$0.title, $0.detail, names[$0.hub ?? ""]]) }
         if found.isEmpty { rows.children.append(MessageText.plain("No matches.")); return }
+        if let previous, let focused {
+            let index = found.firstIndex { $0.sidebarID == previous.id } ?? min(focused, found.count - 1)
+            appendRows(through: index)
+            let next = buttons[index]
+            _ = try? (onPin && pins != nil ? next.pin : next.open).focus(.keyboard)
+        } else {
+            appendRows()
+        }
+    }
+
+    /// Create complete rows a viewport ahead. A search always uses the whole shelf, including cards not yet drawn.
+    static func batchEnd(start: Int, count: Int, columns: Int, height: Double, through index: Int) -> Int {
+        let rows = max(8, Int(height / 160) + 3)
+        return min(count, max(start + columns * rows, (index / columns + 1) * columns))
+    }
+
+    private func appendRows(through index: Int = 0) {
+        let first = buttons.count
+        guard !appending, first < found.count else { return }
+        appending = true
+        defer { appending = false }
+        let end = Self.batchEnd(start: first, count: found.count, columns: columns, height: root.viewportHeight, through: index)
         var pictures: [(HubLibrary, UUID, Grid)] = []
         let widths = String(repeating: #"<ColumnDefinition Width="*"/>"#, count: columns)
-        for start in stride(from: 0, to: found.count, by: columns) {
+        for start in stride(from: first, to: end, by: columns) {
             let line = Xaml.load("""
             <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" ColumnSpacing="12">
               <Grid.ColumnDefinitions>\(widths)</Grid.ColumnDefinitions>
@@ -238,16 +273,13 @@ extension LibrarySection {
                 let card = tile(item)
                 try? Grid.setColumn(card, Int32(index))
                 line.children.append(card)
-                if item.kind == .noodlet, let chats = hubs.hubs.chats.first(where: { $0.spaceKey == item.hub }) {
+                if item.kind == .noodlet, metadata[item.pin] != nil, let chats = hubs.hubs.chats.first(where: { $0.spaceKey == item.hub }) {
                     pictures.append((hubs.library(on: chats).cache, item.id, Xaml.find(card, "Preview")))
                 }
             }
         }
-        if let previous, let focused {
-            let next = buttons.first { $0.id == previous.id } ?? buttons[min(focused, buttons.count - 1)]
-            _ = try? (onPin && pins != nil ? next.pin : next.open).focus(.keyboard)
-        }
-        previews = Task {
+        guard !pictures.isEmpty else { return }
+        previews.append(Task {
             for (cache, id, preview) in pictures {
                 guard !Task.isCancelled else { return }
                 guard let file = await cache.pictureFile(of: id), !Task.isCancelled, let image: Grid = Xaml.words("""
@@ -259,7 +291,7 @@ extension LibrarySection {
                 """) else { continue }
                 preview.children.append(image)
             }
-        }
+        })
     }
 
     private func tile(_ item: LibraryListing) -> Grid {
@@ -274,8 +306,8 @@ extension LibrarySection {
                 <FontIcon Glyph="\(item.glyph)" FontSize="40" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
               </Grid>
               <StackPanel Margin="12,10,48,12" Spacing="3">
-                <TextBlock x:Name="Name" TextTrimming="CharacterEllipsis" Style="{StaticResource BodyStrongTextBlockStyle}"/>
-                <TextBlock x:Name="Detail" TextTrimming="CharacterEllipsis" Style="{StaticResource CaptionTextBlockStyle}"
+                <TextBlock x:Name="Name" TextWrapping="NoWrap" MaxLines="1" TextTrimming="CharacterEllipsis" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                <TextBlock x:Name="Detail" TextWrapping="NoWrap" MaxLines="1" TextTrimming="CharacterEllipsis" Style="{StaticResource CaptionTextBlockStyle}"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
               </StackPanel>
             </StackPanel>
@@ -289,6 +321,7 @@ extension LibrarySection {
         (Xaml.find(tile, "Name") as TextBlock).text = item.title
         (Xaml.find(tile, "Detail") as TextBlock).text = detail
         let button: Button = Xaml.find(tile, "Open")
+        try? ToolTipService.setToolTip(button, item.title + "\n" + detail)
         try? AutomationProperties.setName(button, "Open \(item.title), \(item.kindName.lowercased()), \(detail)")
         let pin: Button = Xaml.find(tile, "Pin")
         let index = buttons.count
@@ -297,8 +330,9 @@ extension LibrarySection {
             control.previewKeyDown.addHandler { [weak self] _, args in
                 MainActor.assumeIsolated {
                     guard let self, let args,
-                          let next = Self.step(Int(args.key.rawValue), from: index, count: self.buttons.count, columns: self.columns) else { return }
+                          let next = Self.step(Int(args.key.rawValue), from: index, count: self.found.count, columns: self.columns) else { return }
                     args.handled = true
+                    if next >= self.buttons.count { self.appendRows(through: next) }
                     _ = try? self.buttons[next].open.focus(.keyboard)
                 }
             }

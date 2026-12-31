@@ -18,6 +18,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- On Windows, large Library shelves load a few rows at a time. Long names stay on one line, with the full name in a tooltip, so the pin buttons stay on their cards.
 - Your own keyboard shortcuts all stay when a new version adds a shortcut whose key you already use. The new one starts without a key.
 - On Windows, opening a chat from the command palette no longer briefly replaces sidebar pictures with initials.
 - On Windows, the attachment and send buttons line up with the message box and have equal spacing.
