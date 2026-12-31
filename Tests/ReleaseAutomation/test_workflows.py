@@ -51,12 +51,14 @@ class ReleaseSecretsTests(unittest.TestCase):
 
     def test_every_job_that_reads_a_secret_names_its_environment(self):
         ios = {'APP_STORE_CONNECT_API_KEY_P8', 'APP_STORE_CONNECT_KEY_ID', 'APP_STORE_CONNECT_ISSUER_ID'}
+        incubator = ios | {'MACOS_CERTIFICATE_P12', 'MACOS_CERTIFICATE_PASSWORD', 'SPARKLE_PRIVATE_KEY'}
         held = {
+            # TODO: Bring back once Pion has a proper release process: | {'PION_PROVISIONING_PROFILE'}
+            'pion-mac-release': incubator,
+            'rook-mac-release': incubator,
             'mac-release': ios | {'MACOS_CERTIFICATE_P12', 'MACOS_CERTIFICATE_PASSWORD',
                                   'MACOS_INSTALLER_CERTIFICATE_P12', 'MACOS_INSTALLER_CERTIFICATE_PASSWORD',
                                   'SPARKLE_PRIVATE_KEY', 'NOODLE_PROVISIONING_PROFILE', 'HUB_PROVISIONING_PROFILE',
-                                  # TODO: Bring back once Pion has a proper release process:
-                                  # 'PION_PROVISIONING_PROFILE',
                                   'CLOUDKIT_MANAGEMENT_TOKEN'},
             'ios-release': ios,
             'windows-release': {'WINSPARKLE_PRIVATE_KEY'},
@@ -72,6 +74,12 @@ class ReleaseSecretsTests(unittest.TestCase):
                 with self.subTest(workflow=path.name, job=name):
                     self.assertIn(job.get('environment'), held)
                     self.assertLessEqual(read, held[job['environment']])
+
+
+class IncubatorReleaseEnvironmentTests(unittest.TestCase):
+    def test_each_incubating_app_releases_from_its_own_environment(self):
+        for product in ['pion', 'rook']:
+            self.assertEqual(workflow(product + '-release.yml')['jobs']['release']['environment'], product + '-mac-release')
 
 
 class IncubatorImagesWorkflowTests(unittest.TestCase):
