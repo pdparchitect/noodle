@@ -65,8 +65,35 @@ final class WindowsAgentTests: XCTestCase {
         withExtendedLifetime(guest) {}
     }
 
+    func testOnlyWindowsSerialUploadsUseSmallFrames() async throws {
+        let content = Data(repeating: 42, count: 256 * 1024) + Data([1, 2, 3])
+        for kind in [ComputerKind.windows, .macOS, .linux] {
+            let ends = try Self.connectedSockets()
+            let agent = WindowsAgent(host: ends.host, kind: kind)
+            XCTAssertEqual(agent.uploadFrames.pause, kind == .windows ? .microseconds(500) : nil)
+            let received = LockedFrames()
+            let guest = StandInGuest(ends.guest) { frame, guest in
+                if frame.type == 14 { received.append(frame) }
+                if frame.type == 15 { guest.send(110, channel: frame.channel, payload: Data("true".utf8)) }
+            }
+            defer { withExtendedLifetime(guest) {} }
+            let chunks = AsyncStream<Data> { stream in
+                stream.yield(content)
+                stream.finish()
+            }
+            let sent = try await agent.write("upload.bin", from: chunks)
+            XCTAssertEqual(sent, Int64(content.count))
+            let frames = received.frames
+            let expected = kind == .windows ? Array(repeating: 2048, count: 128) : [256 * 1024]
+            XCTAssertEqual(frames.map { $0.payload.count }, expected + [3], kind.title)
+            XCTAssertEqual(frames.reduce(into: Data()) { $0.append($1.payload) }, content)
+        }
+    }
+
     func testFilesGoAndComeInTheAgentsFrames() async throws {
         let agent = WindowsAgent()
+        XCTAssertEqual(agent.uploadFrames.size, 2048)
+        XCTAssertEqual(agent.uploadFrames.pause, .microseconds(500))
         let received = LockedFile()
         let guest = StandInGuest(agent.guest!) { frame, guest in
             switch frame.type {

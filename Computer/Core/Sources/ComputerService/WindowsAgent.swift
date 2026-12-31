@@ -13,8 +13,7 @@ import Foundation
 /// The Noodle agent in Windows, over the virtio-serial port "org.noodle.agent" (see Computer/Resources/Windows/guest).
 /// Replies and output arrive on the channel a request opened; a new hello means the agent restarted. Noodle Computer
 /// reaches it through a virtio console on the Mac, ncomputerd through QEMU's socket for the same port on Linux.
-/// ncomputerd's macOS computers run an agent speaking the same frames (Computer/Resources/macOS/guest), reached through
-/// QEMU's socket for a network port, so this serves both.
+/// The same frames reach ncomputerd's macOS agent over TCP and Ubuntu's over virtio-serial.
 /// TODO: Name it for what it is, a guest's agent, once the Mac's macOS kind uses it too (it has no agent yet, so its bots
 /// have no terminal): the rename reaches Noodle Computer's own code, which only a Mac builds.
 public final class WindowsAgent: @unchecked Sendable {
@@ -32,6 +31,9 @@ public final class WindowsAgent: @unchecked Sendable {
     /// Set once the other end closed, as QEMU's does when the machine stops: nothing reaches this agent again.
     private var closed = false
     private let host: FileHandle
+    public static let uploadChunkSize = 256 * 1024
+    /// Windows' serial driver fails reads when data arrives faster than it hands it on.
+    let uploadFrames: (size: Int, pause: Duration?)
     /// The guest's end, for a virtual machine to attach the port to; nil when the host end came from elsewhere.
     public let guest: FileHandle?
     private var decoder = WindowsAgentFrame.Decoder()
@@ -54,13 +56,14 @@ public final class WindowsAgent: @unchecked Sendable {
         socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0, &pair)
         #endif
         self.init(host: FileHandle(fileDescriptor: pair[0], closeOnDealloc: true),
-                  guest: FileHandle(fileDescriptor: pair[1], closeOnDealloc: true))
+                  guest: FileHandle(fileDescriptor: pair[1], closeOnDealloc: true), kind: .windows)
     }
 
     /// The host's end of a port already connected to the guest, as QEMU's socket for it.
-    public convenience init(host: FileHandle) { self.init(host: host, guest: nil) }
+    public convenience init(host: FileHandle, kind: ComputerKind = .windows) { self.init(host: host, guest: nil, kind: kind) }
 
-    private init(host: FileHandle, guest: FileHandle?) {
+    private init(host: FileHandle, guest: FileHandle?, kind: ComputerKind) {
+        uploadFrames = kind == .windows ? (2048, .microseconds(500)) : (Self.uploadChunkSize, nil)
         self.host = host
         self.guest = guest
         #if canImport(Darwin)
@@ -302,16 +305,14 @@ public final class WindowsAgent: @unchecked Sendable {
         var sent: Int64 = 0
         do {
             for try await data in chunks {
-                try Task.checkCancellation()
-                // Small, paced frames: Windows' serial driver fails reads ("Insufficient system resources") when
-                // data arrives faster than it hands it on.
                 var offset = data.startIndex
                 while offset < data.endIndex {
+                    try Task.checkCancellation()
                     if let failure = result.failure { throw failure }
-                    let end = min(offset + 2048, data.endIndex)
+                    let end = min(offset + uploadFrames.size, data.endIndex)
                     send(14, channel: channel, payload: data.subdata(in: offset..<end))
                     offset = end
-                    try await Task.sleep(for: .microseconds(500))
+                    if let pause = uploadFrames.pause { try await Task.sleep(for: pause) }
                 }
                 sent += Int64(data.count)
                 await progress(sent)
