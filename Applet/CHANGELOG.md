@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Applet stops publishing to GitHub if it can’t check the privacy setting in `noodlet.json` and tells you why.
+
 ## [0.40.0] - 2026-12-31
 
 ### Added

@@ -69,11 +69,45 @@ import XCTest
         library.scan()
         try XCTUnwrap(publisher.items(for: XCTUnwrap(library.entries.first))).publish()
         await publisher.work?.value
-        XCTAssertEqual("\(publisher.state)", "refused")
+        guard case .refused("It’s marked as private.") = publisher.state else { return XCTFail("\(publisher.state)") }
         XCTAssertEqual(publisher.entry?.id, package.key)
         XCTAssertTrue(github.messages.isEmpty)
         await publish()
         XCTAssertTrue(github.messages.isEmpty)
+    }
+
+    func testMissingManifestStopsEvenTheFirstCheck() throws {
+        let entry = try XCTUnwrap(library.entries.first)
+        try FileManager.default.removeItem(at: package.url.appendingPathComponent("noodlet.json"))
+        publisher.ask(entry)
+        guard case .refused(let reason) = publisher.state else { return XCTFail("\(publisher.state)") }
+        XCTAssertTrue(reason.contains("noodlet.json"))
+        XCTAssertTrue(github.writes.isEmpty)
+    }
+
+    func testUnreadableManifestAfterReviewDoesNotCreateARepo() async throws {
+        _ = try await review()
+        try write("{", "noodlet.json")
+        await publish()
+        guard case .refused(let reason) = publisher.state else { return XCTFail("\(publisher.state)") }
+        XCTAssertTrue(reason.contains("noodlet.json"))
+        XCTAssertTrue(github.writes.isEmpty)
+    }
+
+    func testLosingTheManifestBeforeTheBranchMovesLeavesTheOldVersionInPlace() async throws {
+        _ = try await review()
+        await publish()
+        try write("<p>Two", "index.html")
+        _ = try await review()
+        let before = github.head
+        github.asked = { [unowned self] path in
+            guard path.hasSuffix("/git/commits") else { return }
+            do { try self.write("{", "noodlet.json") } catch { XCTFail(error.localizedDescription) }
+        }
+        await publish()
+        guard case .refused(let reason) = publisher.state else { return XCTFail("\(publisher.state)") }
+        XCTAssertTrue(reason.contains("noodlet.json"))
+        XCTAssertEqual(github.head, before)
     }
 
     func testThePersonCanMarkOnePrivateAndBack() throws {
@@ -92,7 +126,7 @@ import XCTest
         _ = try await review()
         try markPrivate()
         await publish()
-        XCTAssertEqual("\(publisher.state)", "refused")
+        guard case .refused("It’s marked as private.") = publisher.state else { return XCTFail("\(publisher.state)") }
         XCTAssertTrue(github.messages.isEmpty)
     }
 
@@ -112,7 +146,7 @@ import XCTest
         XCTAssertNotNil(items.page)
         items.publish()
         await publisher.work?.value
-        XCTAssertEqual("\(publisher.state)", "refused")
+        guard case .refused("It’s marked as private.") = publisher.state else { return XCTFail("\(publisher.state)") }
         XCTAssertEqual(github.messages, sent)
     }
 
