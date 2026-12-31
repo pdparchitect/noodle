@@ -543,6 +543,15 @@ class WorkflowTests(unittest.TestCase):
         needs = jobs[deploy[0]].get('needs', [])
         self.assertIn(upload[0], [needs] if isinstance(needs, str) else needs)
 
+    def test_linux_release_builds_install_python_before_stamping(self):
+        for product, job, script in [('server', 'build', 'package-server-release.sh'),
+                                     ('terminal', 'linux', 'package-terminal-linux-release.sh')]:
+            steps = workflow(f'{product}-release.yml')['jobs'][job]['steps']
+            commands = '\n'.join(step.get('run', '') for step in steps)
+            setup, build, _ = commands.partition(f'bash scripts/{script}')
+            self.assertTrue(build, script)
+            self.assertRegex(setup, r'apt-get install [^\n]*\bpython3\b', product)
+
     def test_every_server_archive_published_is_built(self):
         # The publish script refuses to run without each archive, so each needs a job that builds it.
         published = re.findall(r'Noodle-Server-[A-Za-z0-9_-]+\.(?:zip|tar\.gz)',
