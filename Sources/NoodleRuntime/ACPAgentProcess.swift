@@ -17,6 +17,7 @@ public final class ACPAgentProcess: AgentRuntimeProcess {
     private let extendedAccess: Bool
     private let onSnapshot: @MainActor (AgentRuntimeSnapshot) -> Void
     private let onHeartbeat: @MainActor () -> Void
+    private let onModel: ModelReport
     private let onActivity: @MainActor ([String: Any]) -> Void
     private let onUnexpectedTermination: @MainActor (ACPAgentProcess, String, Bool) -> Void
     private let stateURL: URL
@@ -72,6 +73,7 @@ public final class ACPAgentProcess: AgentRuntimeProcess {
          onSnapshot: @escaping @MainActor (AgentRuntimeSnapshot) -> Void,
          onHeartbeat: @escaping @MainActor () -> Void,
          onUnexpectedTermination: @escaping @MainActor (ACPAgentProcess, String, Bool) -> Void,
+         onModel: @escaping ModelReport = { _, _ in },
          onActivity: @escaping @MainActor ([String: Any]) -> Void = { _ in },
         makeConnection: @escaping @MainActor () throws -> any HarnessRuntimeConnection = { try ExtendedAgentConnection() },
         sleep: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
@@ -88,6 +90,7 @@ public final class ACPAgentProcess: AgentRuntimeProcess {
         self.extendedAccess = extendedAccess
         self.onSnapshot = onSnapshot
         self.onHeartbeat = onHeartbeat
+        self.onModel = onModel
         self.onActivity = onActivity
         self.onUnexpectedTermination = onUnexpectedTermination
         stateURL = AgentStorageLayout(workspace: workspaceURL).sessionState(provider: provider, extendedAccess: extendedAccess)
@@ -297,6 +300,8 @@ public final class ACPAgentProcess: AgentRuntimeProcess {
     }
     private func request(_ purpose: Purpose, method: String, params: [String: Any]) {
         sequence += 1
+        // A selection supersedes the opening default. An update may beat the reply.
+        if case .model = purpose { sessionModel = nil }
         requests[sequence] = purpose
         send(["jsonrpc": "2.0", "id": sequence, "method": method, "params": params])
     }
@@ -306,6 +311,16 @@ public final class ACPAgentProcess: AgentRuntimeProcess {
             connection.write(try JSONSerialization.data(withJSONObject: object) + Data([10]))
         } catch { terminated(error.localizedDescription) }
     }
+    /// ACP agents report the selected model as a config option or in the older models object.
+    private func readModel(_ result: [String: Any]) {
+        if let id = DevinProtocol.currentModel(fromSession: result)
+            ?? ((result["models"] as? [String: Any])?["currentModelId"] as? String),
+           FxProtocol.validIdentifier(id) {
+            sessionModel = id
+            if snapshot.phase == .ready || snapshot.phase == .working { onModel(id, nil) }
+        }
+    }
+
     private func receive(_ object: [String: Any]) {
         guard !stopped, running else { return }
         if let method = object["method"] as? String {
@@ -320,7 +335,11 @@ public final class ACPAgentProcess: AgentRuntimeProcess {
                 } else {
                     send(["jsonrpc": "2.0", "id": id.json, "error": ["code": -32601, "message": "Unsupported client request"]])
                 }
-            } else if method == "session/update", params["sessionId"] as? String == sessionID, turnIsActive {
+            } else if method == "session/update", let sessionID, params["sessionId"] as? String == sessionID {
+                if let update = params["update"] as? [String: Any], update["sessionUpdate"] as? String == "config_option_update" {
+                    readModel(update)
+                }
+                guard turnIsActive else { return }
                 onActivity(object)
                 trace.outputObserved()
                 if let update = params["update"] as? [String: Any] {
@@ -431,8 +450,8 @@ public final class ACPAgentProcess: AgentRuntimeProcess {
             openSession()
         case .create, .load:
             if let returned = result["sessionId"] as? String { sessionID = returned }
-            sessionModel = configuration.modelIdentifier ?? (result["models"] as? [String: Any])?["currentModelId"] as? String
-                ?? (provider == .devin ? DevinProtocol.currentModel(fromSession: result) : nil)
+            sessionModel = nil
+            readModel(result)
             guard let sessionID, FxProtocol.validIdentifier(sessionID) else { terminated("\(name) did not identify its session"); return }
             do {
                 try FileManager.default.createDirectory(at: stateURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -455,15 +474,17 @@ public final class ACPAgentProcess: AgentRuntimeProcess {
             if let meta = result["_meta"] as? [String: Any], let model = meta["model"] as? [String: Any], model["Err"] != nil {
                 terminated("Grok Build rejected the selected model."); return
             }
+            readModel(result)
             configureEffort()
         case .effort:
+            readModel(result)
             sessionReady()
         case .sessionCleanup:
             break
         case .prompt:
             // Per-turn usage is only in the response, which is not a session update.
             if let usage = result["usage"] as? [String: Any] {
-                onActivity(["model": sessionModel ?? "", "result": ["usage": usage]])
+                onActivity(["model": sessionModel ?? configuration.modelIdentifier ?? "", "result": ["usage": usage]])
             }
             if let usageLimitDetail {
                 pause(usageLimitDetail, failure: .usageLimit)
@@ -524,6 +545,8 @@ public final class ACPAgentProcess: AgentRuntimeProcess {
     }
 
     private func sessionReady() {
+        // Only after configuration: the opening default may already have been superseded.
+        onModel(sessionModel, nil)
         startupTimeout?.cancel()
         update(.ready, "\(name) ready")
         if recoveryPending {

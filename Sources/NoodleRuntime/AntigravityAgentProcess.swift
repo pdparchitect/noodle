@@ -15,6 +15,7 @@ public final class AntigravityAgentProcess: AgentRuntimeProcess {
     private let extendedAccess: Bool
     private let onSnapshot: @MainActor (AgentRuntimeSnapshot) -> Void
     private let onHeartbeat: @MainActor () -> Void
+    private let onModel: ModelReport
     private let onActivity: @MainActor ([String: Any]) -> Void
     private let onUnexpectedTermination: @MainActor (AntigravityAgentProcess, String, Bool) -> Void
     private var sessionState: AntigravitySessionState
@@ -49,6 +50,7 @@ public final class AntigravityAgentProcess: AgentRuntimeProcess {
         onSnapshot: @escaping @MainActor (AgentRuntimeSnapshot) -> Void,
         onHeartbeat: @escaping @MainActor () -> Void,
         onUnexpectedTermination: @escaping @MainActor (AntigravityAgentProcess, String, Bool) -> Void,
+        onModel: @escaping ModelReport = { _, _ in },
         onActivity: @escaping @MainActor ([String: Any]) -> Void = { _ in },
         makeConnection: @escaping @MainActor () throws -> any HarnessRuntimeConnection = { try ExtendedAgentConnection() },
         sleep: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
@@ -61,6 +63,7 @@ public final class AntigravityAgentProcess: AgentRuntimeProcess {
         self.extendedAccess = extendedAccess
         self.onSnapshot = onSnapshot
         self.onHeartbeat = onHeartbeat
+        self.onModel = onModel
         self.onActivity = onActivity
         self.onUnexpectedTermination = onUnexpectedTermination
         let stateURL = AgentStorageLayout(workspace: workspaceURL).sessionState(provider: .antigravity, extendedAccess: extendedAccess)
@@ -226,11 +229,17 @@ public final class AntigravityAgentProcess: AgentRuntimeProcess {
         }
     }
 
+    static func reportedModel(initialization message: [String: Any]) -> String? {
+        (message["init"] as? [String: Any])?["model"] as? String ?? message["model"] as? String
+    }
+
     private func handle(_ message: [String: Any]) {
         guard !intentionallyStopped, running else { return }
         if let conversationID = AntigravityProtocol.conversationID(initialization: message) {
-            do { try sessionState.confirm(conversationID: conversationID) }
-            catch { reportUnexpectedTermination("Could not save Antigravity session: \(error.localizedDescription)") }
+            do {
+                try sessionState.confirm(conversationID: conversationID)
+                onModel(Self.reportedModel(initialization: message), nil)
+            } catch { reportUnexpectedTermination("Could not save Antigravity session: \(error.localizedDescription)") }
             return
         }
         if turnIsActive, message["event"] as? String == "step_update" {

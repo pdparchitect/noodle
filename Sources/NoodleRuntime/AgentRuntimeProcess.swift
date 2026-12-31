@@ -53,6 +53,9 @@ extension AgentRuntimeProcess {
     public func endVoiceCall() {}
 }
 
+/// A report from the main session. A nil ID withdraws the previous report.
+typealias ModelReport = @MainActor (_ id: String?, _ reason: String?) -> Void
+
 /// Construction is injected after workspace and access checks, so tests exercise
 /// the same coordinator policy without launching a harness or an XPC helper.
 @MainActor
@@ -67,6 +70,7 @@ public struct AgentRuntimeLaunch {
     public let onSnapshot: @MainActor (AgentRuntimeSnapshot) -> Void
     let onHeartbeat: @MainActor () -> Void
     let onUnexpectedTermination: @MainActor (any AgentRuntimeProcess, String, Bool) -> Void
+    var onModel: ModelReport = { _, _ in }
     var onActivity: @MainActor ([String: Any]) -> Void = { _ in }
 
     /// Only temporary fallback launches override the saved profile. The host resolves this UUID itself.
@@ -101,31 +105,31 @@ public struct AgentRuntimeLaunch {
                 extendedAccess: extendedAccess, recoverInterruptedWork: recoverInterruptedWork,
                 onSnapshot: onSnapshot, onHeartbeat: onHeartbeat,
                 onUnexpectedTermination: { onUnexpectedTermination($0, $1, $2) },
-                onActivity: onActivity, makeConnection: connectMuse)
+                onModel: onModel, onActivity: onActivity, makeConnection: connectMuse)
         case .apple, .fx, .grokBuild, .openCode, .copilot, .devin:
             return ACPAgentProcess(provider: provider, agent: agent, executableURL: executableURL, workspaceURL: workspaceURL,
                 extendedAccess: extendedAccess, recoverInterruptedWork: recoverInterruptedWork,
                 onSnapshot: onSnapshot, onHeartbeat: onHeartbeat,
                 onUnexpectedTermination: { onUnexpectedTermination($0, $1, $2) },
-                onActivity: onActivity, makeConnection: { try connect() })
+                onModel: onModel, onActivity: onActivity, makeConnection: { try connect() })
         case .codex:
             return CodexAgentProcess(agent: agent, executableURL: executableURL, workspaceURL: workspaceURL,
                 extendedAccess: extendedAccess, appsEnabled: appsEnabled, onBedrock: onBedrock, recoverInterruptedWork: recoverInterruptedWork,
                 onSnapshot: onSnapshot, onHeartbeat: onHeartbeat,
                 onUnexpectedTermination: { onUnexpectedTermination($0, $1, $2) },
-                onActivity: onActivity, makeConnection: { try connect() })
+                onModel: onModel, onActivity: onActivity, makeConnection: { try connect() })
         case .antigravity:
             return AntigravityAgentProcess(agent: agent, executableURL: executableURL, workspaceURL: workspaceURL,
                 extendedAccess: extendedAccess, recoverInterruptedWork: recoverInterruptedWork,
                 onSnapshot: onSnapshot, onHeartbeat: onHeartbeat,
                 onUnexpectedTermination: { onUnexpectedTermination($0, $1, $2) },
-                onActivity: onActivity, makeConnection: { try connect() })
+                onModel: onModel, onActivity: onActivity, makeConnection: { try connect() })
         case .claudeCode:
             return ClaudeAgentProcess(agent: agent, executableURL: executableURL, workspaceURL: workspaceURL,
                 extendedAccess: extendedAccess, appsEnabled: appsEnabled, recoverInterruptedWork: recoverInterruptedWork,
                 onSnapshot: onSnapshot, onHeartbeat: onHeartbeat,
                 onUnexpectedTermination: { onUnexpectedTermination($0, $1, $2) },
-                onActivity: onActivity, makeConnection: { try connect() })
+                onModel: onModel, onActivity: onActivity, makeConnection: { try connect() })
         }
     }
 }

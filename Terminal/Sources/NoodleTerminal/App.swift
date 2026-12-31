@@ -95,6 +95,8 @@ struct Picker {
     var verb = "opens"
     /// Words above the list, wrapped to fit, such as what a question means.
     var message: [String] = []
+    /// Heading above the list, refreshed even when the rows have not changed.
+    var heading: (@MainActor (Int) -> String?)? = nil
     /// Read on every frame, so the list keeps up with the Hub.
     var items: @MainActor () -> [Item]
     var filterable = true
@@ -552,6 +554,7 @@ struct Command {
     private func listLines(_ listed: [HubList.Row]) -> [String] {
         if let picker {
             var lines = picker.message.flatMap { wrapped($0, width: width - 4).map { "   " + $0 } }
+            if let heading = picker.heading?(width - 4) { lines.append("   " + heading.styled(.accent)) }
             let items = picker.shown()
             if items.isEmpty {
                 lines.append("   Nothing matches".styled(.dim))

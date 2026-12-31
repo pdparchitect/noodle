@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Activity shows the running harness, its reported model and any temporary login above the log.
+
 ## [0.8.1] - 2026-12-31
 
 ### Changed

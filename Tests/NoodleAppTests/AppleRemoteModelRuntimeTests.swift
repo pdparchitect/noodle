@@ -28,6 +28,38 @@ import XCTest
         XCTAssertEqual(asked, [id])
     }
 
+    func testAppleReportAndUsageKeepTheSameAccountScopedID() async throws {
+        let f = try HarnessRuntimeFixture(), wire = HarnessWire()
+        defer { f.cleanUp() }
+        let id = RemoteModelID(providerID: "openai", accountID: UUID(), modelID: "gpt-6-luna")
+        var reported: [String] = [], usage: [String] = []
+        let process = ACPAgentProcess(provider: .apple,
+            agent: .init(displayName: "Apple", harnessIdentifier: "apple", modelIdentifier: id.rawValue),
+            executableURL: f.root, workspaceURL: f.workspace, extendedAccess: false, recoverInterruptedWork: false,
+            onSnapshot: { _ in }, onHeartbeat: {}, onUnexpectedTermination: { _, _, _ in },
+            onModel: { model, _ in if let model { reported.append(model) } },
+            onActivity: { if let model = $0["model"] as? String { usage.append(model) } },
+            makeConnection: { wire }, sleep: { try await f.clock.sleep($0) },
+            remoteAccess: { _ in RemoteModelAccess(apiKey: "fixture", model: nil) })
+        f.processes.append(process)
+        process.start()
+        try await f.wait { wire.count("initialize") == 1 }
+        try wire.reply("initialize", result: ["protocolVersion": 1])
+        try await f.wait { wire.count("session/new") == 1 }
+        try wire.reply("session/new", result: ["sessionId": "s", "models": ["currentModelId": "default"]])
+        try await f.wait { wire.count("session/set_model") == 1 }
+        let params = try XCTUnwrap(wire.last("session/set_model")["params"] as? [String: Any])
+        let accepted = try XCTUnwrap(params["modelId"] as? String)
+        try wire.reply("session/set_model", result: ["models": ["currentModelId": accepted]])
+        try await f.wait { process.snapshot.phase == .ready }
+        process.notify()
+        try await f.wait { wire.count("session/prompt") == 1 }
+        try wire.reply("session/prompt", result: ["stopReason": "end_turn", "usage": ["inputTokens": 1]])
+        try await f.wait { process.snapshot.phase == .ready }
+        XCTAssertEqual(reported, [id.rawValue])
+        XCTAssertEqual(usage, reported)
+    }
+
     func testOllamaSelectionCarriesTheModelFoundOnTheServer() async throws {
         let f = try HarnessRuntimeFixture(); defer { f.cleanUp() }
         let wire = HarnessWire()

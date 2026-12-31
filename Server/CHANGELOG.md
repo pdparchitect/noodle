@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- Activity shows the model the running harness reports and logs changes, including mid-turn switches.
+
+### Fixed
+
+- When a bot switches logins, its owner now sees the temporary login in Activity and a notice in their direct conversation.
+
 ## [0.26.0] - 2026-12-31
 
 ### Changed

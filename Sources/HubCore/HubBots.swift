@@ -249,6 +249,15 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         // Suspended before the Hub last quit, so they stay held from the start.
         applySuspensions(agents)
         loadBudgets()
+        // As in NoodleStore, appendNotice targets only the owner's direct conversation, never a guest or group.
+        runtime.onHarnessSwitch = { [weak self] id, line in
+            guard let self else { return }
+            do {
+                if try self.repository.appendNotice(line, toAgent: id) != nil { self.checkForChanges() }
+            } catch {
+                HubLog.bots.error("Could not save a harness change for \(id, privacy: .public)")
+            }
+        }
         // Whoever looks after the Hub sees why a bot cannot run without asking its owner for its status.
         runtime.onFailed = { [weak self] id, reason in
             guard let self, let agent = try? self.repository.loadAgents().first(where: { $0.id == id }) else { return }
@@ -3151,9 +3160,11 @@ extension HubBots {
     /// never one shared with them. A revision ahead of the log's is from before the Hub started again: all of it is new.
     public func activity(of id: UUID, after revision: Int?, for user: HubUser) throws -> LinkActivity {
         let agent = try runHere(id, by: user)
-        let now = runtime.activity.log(for: agent.id).revision
-        let after = revision.map { $0 <= now ? $0 : 0 } ?? 0
-        return LinkActivity(lines: activity(of: agent, folded: false, after: after), revision: now)
+        let log = runtime.activity.log(for: agent.id)
+        let after = revision.map { $0 <= log.revision ? $0 : 0 } ?? 0
+        let header = log.header(forOwner: access.owner(ofBot: id) == user.id)
+        return LinkActivity(lines: activity(of: agent, folded: false, after: after), revision: log.revision,
+                            activityTitle: header.activityTitle, modelID: log.modelID, fallbackLogin: header.fallbackLogin)
     }
 
     /// Deletes a bot, as its owner would: its workspace and conversations go.

@@ -78,7 +78,7 @@ struct UsageMeter {
     }
 
     /// Bedrock's name for a model, such as eu.anthropic.claude-opus-5-5, without its region and vendor.
-    private static func canonical(_ key: String) -> String {
+    static func canonical(_ key: String) -> String {
         key.range(of: "anthropic.", options: .backwards).map { String(key[$0.upperBound...]) } ?? key
     }
 

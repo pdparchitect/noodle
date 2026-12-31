@@ -5,7 +5,7 @@ import Foundation
 @testable import HubCore
 import HubWire
 @testable import NoodleCore
-import NoodleRuntime
+@testable import NoodleRuntime
 import NoodleToolConnections
 import XCTest
 
@@ -26,6 +26,48 @@ import XCTest
                            computers: nil, browsers: nil, applets: nil, uploads: root.appendingPathComponent("Uploads"),
                            readMarks: root.appendingPathComponent("read.json"), pins: nil, notifications: nil)
         return (bots, repository, owner, agent)
+    }
+
+    func testHubAndOwnerSeeLoginAndOnlyOwnersChatGetsTheNotice() throws {
+        let hub = try TestHub(self)
+        let plan = try hub.access.addPlan(named: "Family")
+        hub.access.set(HubHarness(provider: .codex, profile: nil), included: true, in: plan)
+        let owner = try hub.access.addUser(named: "Ada"), guest = try hub.access.addUser(named: "Grace")
+        hub.access.move(owner, to: plan)
+        hub.access.move(guest, to: plan)
+        let bot = try hub.bots.create(LinkBotDraft(name: "Kai", provider: "codex"), for: owner)
+        _ = try hub.bots.share(bot.id, with: [guest.id], for: owner)
+        try hub.bots.start()
+        defer { hub.bots.stop() }
+        let log = hub.runtime.activity.log(for: bot.id)
+        let first = try hub.bots.activity(of: bot.id, after: nil, for: owner)
+        XCTAssertEqual(first.activityTitle, "Codex")
+        let process = try XCTUnwrap(hub.processes().last)
+        process.launch.onModel("reported", nil)
+        log.fallbackLogin = "Codex · Work"
+        let notice = "Codex is out of usage, continuing on Codex · Work"
+        try XCTUnwrap(hub.runtime.onHarnessSwitch)(bot.id, notice)
+        let opened = try hub.bots.activity(of: bot.id, after: nil, for: owner)
+        XCTAssertEqual(opened.modelID, "reported")
+        XCTAssertEqual(opened.activityTitle, "Codex · reported · Work (temporary)")
+        XCTAssertEqual(opened.fallbackLogin, "Codex · Work")
+        XCTAssertEqual(log.activityTitle, opened.activityTitle)
+        XCTAssertEqual(log.fallbackLogin, opened.fallbackLogin)
+        XCTAssertEqual(log.header(forOwner: false).activityTitle, "Codex · reported")
+        XCTAssertNil(log.header(forOwner: false).fallbackLogin)
+        XCTAssertThrowsError(try hub.bots.activity(of: bot.id, after: nil, for: guest))
+        let chats = try hub.repository.loadConversations().filter { $0.kind == .direct && $0.participantIDs == [bot.id] }
+        XCTAssertEqual(chats.count, 2)
+        for chat in chats {
+            let notices = try hub.repository.loadMessages(conversationID: chat.id).filter { $0.body == notice }
+            XCTAssertEqual(notices.count, chat.guest == nil ? 1 : 0)
+        }
+        log.fallbackLogin = nil
+        let back = try hub.bots.activity(of: bot.id, after: opened.revision, for: owner)
+        XCTAssertGreaterThan(back.revision, opened.revision)
+        XCTAssertTrue(back.lines.isEmpty)
+        XCTAssertNil(back.fallbackLogin)
+        XCTAssertEqual(back.activityTitle, "Codex · reported")
     }
 
     func testADeviceSharesAFileInPiecesAndSeesItListedWithoutItsContent() throws {
