@@ -12,10 +12,15 @@ extension LibraryListing {
 }
 
 extension NoodleStore {
+    private var playRefreshes: [PlayWindow.Refresh] {
+        var sources: [PlayWindow.Refresh] = []
+        if connectsServices { sources.append { _ = try await self.applets.listedNoodlets() } }
+        for mirror in hubMirrors { sources.append { try await mirror.library.refresh() } }
+        return sources
+    }
+
     func showPlay() {
-        PlayWindow.show(local: false) {
-            if self.connectsServices { _ = try? await self.applets.listedNoodlets() }
-            for mirror in self.hubMirrors { try? await mirror.library.refresh() }
+        PlayWindow.show(local: false, refresh: { self.playRefreshes }) {
             return self.everyLibraryListing.filter { $0.kind == .noodlet }.map { item in
                 let source = item.hub.map { self.mirror(withSpaceKey: $0)?.pairing.hub?.name ?? "Noodle Hub" }
                 return PlayTitle(id: item.playID, name: item.title, source: source ?? "This Mac",

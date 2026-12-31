@@ -8,8 +8,7 @@ import SwiftUI
 
 extension AppletRuntime {
   func showPlay() {
-    PlayWindow.show(local: true) { [library] in
-      await library.refresh()
+    PlayWindow.show(local: true, refresh: { [library] in [{ await library.refresh() }] }) { [library] in
       return library.playEntries.map { entry in
         PlayTitle(id: entry.id, name: entry.title, game: entry.package.manifest.isGame, opened: library.openedAt[entry.id],
           picture: {

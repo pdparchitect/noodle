@@ -9,11 +9,13 @@ import SwiftUI
 /// A single full-display window in either Mac app. The grid lets go of its controller
 /// before the game window takes over, even when they belong to different apps.
 @MainActor public final class PlayWindow: NSWindow {
-    public typealias Load = @MainActor () async -> [PlayTitle]
+    public typealias Load = @MainActor () -> [PlayTitle]
+    public typealias Refresh = @MainActor @Sendable () async throws -> Void
     public typealias Launch = @MainActor (PlayWindow, PlayTitle, UUID) async throws -> Void
     private static var current: PlayWindow?
     let board = PlayBoard()
     private let local: Bool
+    private let sources: @MainActor () -> [Refresh]
     private let load: Load
     private let launch: Launch
     public private(set) var playing: UUID?
@@ -25,19 +27,22 @@ import SwiftUI
     private var launchTask: Task<Void, Never>?
     public var display: UInt32 { (screen?.deviceDescription[.init("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0 }
 
-    public static func show(local: Bool, load: @escaping Load, launch: @escaping Launch) {
+    public static func show(local: Bool, refresh: @escaping @MainActor () -> [Refresh],
+                            load: @escaping Load, launch: @escaping Launch) {
         if let current {
             if current.playing == nil || current.isVisible { current.makeKeyAndOrderFront(nil) }
             return
         }
         guard let screen = NSApp.keyWindow?.screen ?? NSScreen.main else { return }
-        let window = PlayWindow(screen: screen, local: local, load: load, launch: launch)
+        let window = PlayWindow(screen: screen, local: local, refresh: refresh, load: load, launch: launch)
         current = window
         window.showLibrary()
     }
 
-    init(screen: NSScreen, local: Bool, load: @escaping Load, launch: @escaping Launch) {
+    init(screen: NSScreen, local: Bool, refresh: @escaping @MainActor () -> [Refresh] = { [] },
+         load: @escaping Load, launch: @escaping Launch) {
         self.local = local
+        self.sources = refresh
         self.load = load
         self.launch = launch
         super.init(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
@@ -61,6 +66,7 @@ import SwiftUI
         hidesOnDeactivate = true
         gamePad = nil
         board.pointing = false
+        refresh = board.refresh(from: sources(), load: load)
         host(PlayScreen(board: board, local: local))
         makeKeyAndOrderFront(nil)
         // Applet yields activation before announcing the close. Claim it from the same
@@ -76,10 +82,6 @@ import SwiftUI
             board?.move(move)
         }
         board.pad.attach(Gamepad(), in: self) { _ in }
-        refresh = Task { [weak self, load] in
-            let entries = await load()
-            if !Task.isCancelled { self?.board.update(entries) }
-        }
     }
 
     private func host(_ view: some View) {
@@ -220,6 +222,33 @@ import SwiftUI
             board.pointing = true
         }
         super.sendEvent(event)
+    }
+}
+
+extension PlayBoard {
+    /// Each source updates its own cache. Read them together on the main actor so
+    /// a later reply can never replace a newer shelf with an older snapshot.
+    func refresh(from sources: [PlayWindow.Refresh], load: @escaping PlayWindow.Load) -> Task<Void, Never>? {
+        let cached = load()
+        update(cached)
+        guard !sources.isEmpty else { return nil }
+        loading = cached.isEmpty
+        return Task { [weak self] in
+            await withTaskGroup(of: Bool.self) { group in
+                for source in sources {
+                    group.addTask {
+                        guard !Task.isCancelled else { return false }
+                        do { try await source(); return true }
+                        catch { return false } // Keep that Hub's cached games if it is offline.
+                    }
+                }
+                for await changed in group {
+                    guard !Task.isCancelled else { return }
+                    if changed { self?.update(load()) }
+                }
+                if !Task.isCancelled { self?.loading = false }
+            }
+        }
     }
 }
 
