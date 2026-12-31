@@ -135,9 +135,9 @@ struct LibraryWindow: View {
                                                 card(item, in: group.group).frame(width: 220)
                                             }
                                         }
-                                        .padding(.horizontal, 20)
                                         .padding(.vertical, 2)
                                     }
+                                    .contentMargins(.horizontal, 20, for: .scrollContent)
                                 } else {
                                     if case .results(let title) = group.group {
                                         Text(title).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
@@ -149,9 +149,9 @@ struct LibraryWindow: View {
                             }
                         }
                     }
-                    .padding(.vertical, 20)
                     .padding(.horizontal, open == nil ? 20 : 0)
                 }
+                .contentMargins(.vertical, 20, for: .scrollContent)
                 .onMoveCommand { direction in
                     guard let source = focused, let next = step(from: pending ?? source, direction, in: rows) else { return }
                     // A lazy stack creates an offscreen card only after scrolling to it.
