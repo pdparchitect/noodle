@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
+- In Choose Conversation on Mac, press Tab to finish the selected name. With `@` or `#`, type your message after it. Return still opens the conversation straight away when there’s no message.
 - Choose **Window → Library** (**⌥⌘L**) to see your noodlets, computers and browsers in a window of their own: each category a row of cards, with a search over all of them and your spaces to switch between. Use the arrow keys and Return to choose and open cards, including on category pages and in search results. As you move, the window scrolls to keep the focused card clear of the edges. If a card disappears, focus moves to a nearby card. VoiceOver names the kind of card.
 - On Windows, choose Show Library from the sidebar menu to browse your joined Hubs’ noodlets, computers and browsers by category. Find them in sidebar search or Ctrl+K and open them live, even with the Library hidden.
 - On Windows, find Hub computers in sidebar search or with Ctrl+K and `!`. Pin them beside chats from search or Computers. In All and your own spaces, drag pins to reorder them or choose Move Up or Move Down from their menu. If a Hub is offline when you first edit pins in All, its old pins appear when it loads.

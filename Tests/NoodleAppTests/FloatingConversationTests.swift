@@ -243,6 +243,31 @@ import NoodleCore
         }
     }
 
+    func testPickerOffersTheSelectedNameWithoutChangingTheFilter() throws {
+        let first = AgentPickerItem(id: UUID(), title: "Emma", lastActivity: .now, isFloating: true)
+        let other = AgentPickerItem(id: UUID(), title: "Émma", lastActivity: .now, isFloating: false)
+        let model = AgentPickerModel()
+        model.present([first, other])
+        model.filter = "@emm"
+        XCTAssertEqual(model.completion?.replacement, "@Emma ")
+        model.move(.right)
+        XCTAssertEqual(model.completion?.replacement, "@Émma ")
+        XCTAssertEqual(model.filter, "@emm")
+        XCTAssertNil(model.message)
+        model.filter = try XCTUnwrap(model.acceptCompletion())
+        XCTAssertEqual(model.filter, "@Émma ")
+        XCTAssertEqual(model.visible[model.selection].id, other.id)
+        XCTAssertNil(model.acceptCompletion())
+        model.filter += "hello"
+        XCTAssertEqual(model.message, "hello")
+        XCTAssertEqual(model.visible[model.selection].id, other.id)
+        XCTAssertNil(model.completion)
+        model.filter = "em"
+        XCTAssertEqual(model.completion?.replacement, "Emma")
+        model.filter = "x"
+        XCTAssertNil(model.completion)
+    }
+
     /// Sent from the picker, a message goes at once and no window opens; with context it waits beside it, after any draft.
     func testPickerSendsAMessageWithoutOpeningTheConversation() throws {
         let f = try StoreFixture()
@@ -278,6 +303,33 @@ import NoodleCore
         field.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
         try press(36, "\r")
         XCTAssertEqual(keys.count, 2)
+    }
+
+    func testPickerAcceptsOnlyPlainTabAtTheEndOfAnUnmarkedName() throws {
+        let panel = AgentPickerPanel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
+        let field = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 20))
+        panel.contentView = field
+        var calls = 0
+        panel.complete = { calls += 1; return "@Emma " }
+        func tab(_ flags: NSEvent.ModifierFlags = []) throws {
+            panel.makeFirstResponder(field)
+            panel.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                windowNumber: panel.windowNumber, context: nil, characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48)))
+        }
+        field.string = "emm"
+        field.setSelectedRange(NSRange(location: 3, length: 0))
+        try tab()
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(field.string, "@Emma ")
+        XCTAssertEqual(field.selectedRange(), NSRange(location: 6, length: 0))
+        try tab(.shift)
+        field.setSelectedRange(NSRange(location: 1, length: 1))
+        try tab()
+        field.setSelectedRange(NSRange(location: 1, length: 0))
+        try tab()
+        field.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        try tab()
+        XCTAssertEqual(calls, 1)
     }
 
     func testPickerCallsOrRecordsInThePickedConversationWithTheirShortcuts() throws {
