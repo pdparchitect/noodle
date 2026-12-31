@@ -13,6 +13,7 @@ import NoodleRuntime
 import NoodleRuntimeSettings
 import Observation
 import RookCore
+import SwiftUI
 import UniformTypeIdentifiers
 
 /// What Rook's windows show and do. Noodle's workspace and runtime run the agents; RookStore keeps
@@ -640,6 +641,10 @@ import UniformTypeIdentifiers
             missions: order.arranged(cases) { self.countsAsUnread($0.id) },
             groups: rest.filter { $0.kind == .group && mission($0.id) == nil },
             agents: rest.filter { $0.kind == .direct })
+    }
+
+    var showsMenuBar = UserDefaults.standard.bool(forKey: "RookShowsMenuBar") {
+        didSet { UserDefaults.standard.set(showsMenuBar, forKey: "RookShowsMenuBar") }
     }
 
     /// A Mission's title, an agent's name or a group's, as Noodle shows a name: its first line, shortened when long.
@@ -1555,5 +1560,17 @@ private extension AttachmentTransferPayload {
         case .file(let url): url.lastPathComponent
         case .data(_, let name, _): name
         }
+    }
+}
+
+extension RookModel: MenuBarModel {
+    static var caseNoun: String { "Mission" }
+
+    func openCase(_ id: UUID) -> MenuBarCase? {
+        guard let mission = mission(id), !mission.isClosed else { return nil }
+        // Red alone, as its bars are: Rook keeps colour for critical.
+        return MenuBarCase(id: id, title: mission.title, reference: mission.reference, severity: mission.severityRank,
+                           severityTitle: mission.severityTitle, color: mission.severity == .critical ? NSColor(mission.severityColor) : nil,
+                           glyph: AnyView(SeverityGlyph(severity: mission.severity)))
     }
 }

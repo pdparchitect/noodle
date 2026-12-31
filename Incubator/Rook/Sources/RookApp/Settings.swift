@@ -72,7 +72,8 @@ struct RookSettingsView: View {
             RuntimeGeneralSettings(member: "agent", nameStyleKey: RookModel.agentNameStyleKey,
                                    defaultNameStyle: RookModel.defaultAgentNameStyle,
                                    groupNotifications: Binding(get: { host.model.groupNotifications },
-                                                                 set: { host.model.groupNotifications = $0 }), runtime: host.model.runtime)
+                                                                 set: { host.model.groupNotifications = $0 }),
+                                   keepRunning: AnyView(MenuBarSection(model: host.model)), runtime: host.model.runtime)
                 .settingsContentSize(width: Self.width)
                 .tabItem { Label("General", systemImage: "gearshape") }
                 .tag(RookSettingsHost.Tab.general)

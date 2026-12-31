@@ -177,6 +177,7 @@ struct RookApp: App {
     }
 
     private var harnessUpdates: Task<Void, Never>?
+    private var menuBar: CaseMenuBar?
     /// Services › Send to Agent…, as in Noodle.
     private lazy var services = NoodleServices(publish: { [weak self] in self?.model.publishShareDestinations() },
                                                deliver: { [weak self] in await self?.model.deliverShared() })
@@ -211,7 +212,15 @@ struct RookApp: App {
             view.sizingOptions = []
             return view
         }
-        if !model.isScripted { connectNotifications() }
+        if !model.isScripted {
+            connectNotifications()
+            menuBar = CaseMenuBar(model: model, actions: .init(
+                open: { [weak self] in self?.showConversation($0) },
+                openMain: { [weak self] in self?.window.openMain?() },
+                newCase: { [weak self] in self?.window.sheet = .newMission },
+                computers: { [weak self] in self?.computers?.computers.map(MenuBarComputer.init) ?? [] },
+                openComputer: { [weak self] in self?.model.selection = $0 }))
+        }
         if let computers { model.registerComputerTool(computers.tool) }
         model.start()
         if let computersFailure { model.problem = computersFailure }

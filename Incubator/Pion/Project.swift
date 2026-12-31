@@ -366,7 +366,7 @@ let project = Project(
             deploymentTargets: .macOS("26.0"),
             infoPlist: .default,
             // Test the model without launching the app or starting anyone's harnesses.
-            sources: ["Tests/PionAppTests/**", "Sources/PionApp/PionModel.swift", "../Shared/MessageBodyRenderer.swift", "../Shared/AuditLog.swift",
+            sources: ["Tests/PionAppTests/**", "Sources/PionApp/PionModel.swift", "../Shared/MessageBodyRenderer.swift", "../Shared/AuditLog.swift", "../Shared/MenuBar.swift",
                       "../../Sources/Noodle/MessageMarkdownCache.swift",
                       "Sources/PionApp/WindowState.swift", "Sources/PionApp/KeepRunning.swift", "Sources/PionApp/Style.swift", "../../Sources/Noodle/SheetControls.swift", "../Shared/BackdropGames.swift",
                       "../../Sources/Noodle/AgentSettingsCheckpoint.swift", "../../Sources/Noodle/ComputerController.swift",

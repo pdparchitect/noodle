@@ -91,3 +91,9 @@ struct Observed<Object: ObservableObject, Content: View>: View {
         var body: some View { content() }
     }
 }
+
+extension MenuBarComputer {
+    @MainActor init(_ session: ComputerSession) {
+        self.init(id: session.id, name: session.computer.name, status: session.phase.label, symbol: session.computer.displaySymbol)
+    }
+}

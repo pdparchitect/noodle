@@ -54,7 +54,8 @@ severe open Investigation is critical, orange when it is high, and black or
 white otherwise. It pulses while agents work on an Investigation.
 
 Click it for your most recent open Investigations, each with its severity. The
-ones being worked on pulse too. Choose one to open it.
+ones being worked on pulse too. Your computers are below them, with their status.
+Choose any of them to open it.
 
 An agent in several Investigations counts as working on the one with the newest
 message. With **Reduce Motion** on in macOS, a dot shows instead of the pulse.
