@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Use noodle in scripts to list Hubs, bots, groups and pending approvals, read messages, check status and watch conversations.
+
 ## [0.7.0] - 2026-12-31
 
 ### Changed

@@ -21,6 +21,18 @@ struct NoodleTerminalApp {
         OVERVIEW: Chat with the bots and groups on your Noodle Hub.
 
         USAGE: noodle
+               noodle [--hub NAME|ID] [--json] COMMAND
+
+        COMMANDS:
+          hubs                    List saved Hubs.
+          bots ls | groups ls     List bots or groups.
+          status TARGET           Show each bot's phase and pause reason.
+          messages TARGET         Read messages [--limit 1..100] [--before N | --after N].
+          approvals ls            List calls waiting for approval.
+          watch TARGET            Stream JSON lines [--bot NAME|ID] [--kind message|phase]
+                                  [--mention NAME] [--match TEXT].
+
+        TARGET is a bot or group name or ID. Piped output defaults to JSON.
 
         OPTIONS:
           -h, --help              Show help information.
@@ -31,13 +43,20 @@ struct NoodleTerminalApp {
 
     @MainActor static func main() async {
         let arguments = Array(CommandLine.arguments.dropFirst())
-        if arguments.contains(where: { $0 == "-h" || $0 == "--help" }) {
+        if arguments == ["-h"] || arguments == ["--help"] {
             print(usage, terminator: "")
             return
         }
-        if let unknown = arguments.first {
-            FileHandle.standardError.write(Data("Error: Unknown option '\(unknown)'\nUsage: noodle\n  See 'noodle --help' for more information.\n".utf8))
-            exit(64)
+        if !arguments.isEmpty {
+            do {
+                let script = try Script(arguments)
+                try await script.run(directory: App.directory, outputIsTerminal: Console.outputIsTerminal)
+            } catch {
+                let failure = ScriptFailure.failure(error)
+                FileHandle.standardError.write(Data("Error: \(ScriptOutput.visible(failure.message))\n".utf8))
+                exit(failure.code)
+            }
+            return
         }
         guard Console.isTerminal else {
             FileHandle.standardError.write(Data("noodle needs a terminal to run in.\n".utf8))
@@ -152,7 +171,7 @@ struct Command {
 
     /// Where the Hubs are kept. A development build can be pointed at another folder, so trying it never touches the
     /// person's own pairing.
-    private static var directory: URL {
+    static var directory: URL {
         #if NOODLE_DEV_HOOKS
         if let folder = ProcessInfo.processInfo.environment["NOODLE_TERMINAL_HUBS"] { return URL(fileURLWithPath: folder, isDirectory: true) }
         #endif
