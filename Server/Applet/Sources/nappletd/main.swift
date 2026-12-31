@@ -1,6 +1,7 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+import BuildInformation
 import AppletService
 import Foundation
 import Glibc
@@ -8,6 +9,8 @@ import NAppletKit
 import NoodleWPE
 import SurfaceEncoding
 import TrustedFiles
+
+NoodleBuild.server.reportVersionIfRequested()
 
 let usage = """
 USAGE: nappletd [--config <file>] [--client <account> ...]
@@ -19,6 +22,7 @@ their runtime folder and ~/.local/share/nappletd. Its file, nappletd.yaml, may s
 clients, and openh264: false keeps it from downloading Cisco's OpenH264, which live views are encoded with.
 
 OPTIONS:
+  --version           Show the version and build.
   --config <file>     Its file (default: \(ServicePlaces.current("nappletd").configuration.path), if there is one).
   --client <account>  An account that may run noodlets here, such as noodled (default: noodled). Repeat for more.
 """
@@ -45,6 +49,10 @@ while let argument = arguments.popFirst() {
 let configuration: NAppletConfiguration
 do { configuration = try NAppletConfiguration.load(file, places: .current("nappletd"), trusting: "nappletd") }
 catch { fail(error.localizedDescription) }
+
+print(NoodleBuild.server.startup("nappletd", configuration: file ?? ServicePlaces.current("nappletd").configuration,
+                                 data: configuration.data, socket: configuration.socket,
+                                 capabilities: "OpenH264 allowed \(configuration.openH264)"))
 
 // Its own account and each client that exists here; each acts for the Hub's people, as noodled does.
 var users: Set<uid_t> = [getuid()]

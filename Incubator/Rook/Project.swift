@@ -83,6 +83,7 @@ func helper(_ name: String, sources: SourceFilesList, dependencies: [TargetDepen
 let project = Project(
     name: "Rook",
     packages: [
+        .local(path: "../../Shared/Product"),
         .local(path: "."),
         .local(path: "../.."),
         .local(path: "../../Shared/SettingsUI"),
@@ -352,7 +353,7 @@ let project = Project(
             ]) { $1 })
         ),
         helper("messenger", sources: ["../../Sources/NoodleMessenger/**"],
-               dependencies: [.package(product: "NoodleCore"), .package(product: "NoodleToolScripting")]),
+               dependencies: [.package(product: "BuildInformation"), .package(product: "NoodleCore"), .package(product: "NoodleToolScripting")]),
         helper("NoodleAppleAgent", sources: ["../../Sources/NoodleAppleAgent/**"],
                dependencies: [.package(product: "NoodleCore"), .package(product: "NoodleAppleRuntime")],
                settings: [

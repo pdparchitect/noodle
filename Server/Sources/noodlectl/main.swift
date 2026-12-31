@@ -1,6 +1,7 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+import BuildInformation
 import CommandOutput
 import Foundation
 import ServerCore
@@ -24,6 +25,7 @@ COMMANDS:
 \(CommandSyntax.help(commands))
 
 OPTIONS:
+  --version        Show the version and build (also available as the version command).
   --config <path>  noodled's configuration file, which says where it answers (default: \(ServerConfiguration.defaultFile.path)).
   --json           Prints one JSON document for scripts, with "version": 1; a failure is {"error", "code"} on
                    standard error. Exit status: 0 done, 1 refused or failed, 64 used wrongly, 69 noodled not running.
@@ -36,6 +38,7 @@ func fail(_ message: String, code: CommandOutput.Code) -> Never {
 
 func fail(_ error: Error) -> Never { exit(AdminCommandLine.fail(error)) }
 
+NoodleBuild.server.reportVersionIfRequested()
 var arguments = Array(CommandLine.arguments.dropFirst())
 AdminCommandLine.json = CommandOutput.json(&arguments)
 var file = ServerConfiguration.defaultFile

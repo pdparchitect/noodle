@@ -10,6 +10,19 @@ Noodle Hub.
 One conversation fills the window, newest message at the bottom, with the message field
 under it. Everything else is a command: type `/` to see them.
 
+## Update notices
+
+When you open chat, a release build checks GitHub for a newer Terminal version at most
+once every 24 hours. It requests the same public file for everyone, without sending your
+version, device details or account information. GitHub can see your IP address.
+If a newer version is available, you’ll see one line when you quit. The check never
+downloads or installs software. You can keep using Terminal while it checks.
+
+Run `noodle --no-update-check` to skip the check and notice for one session. Set
+`NOODLE_NO_UPDATE_CHECK=1` to turn them off. Package managers can set the same variable
+when building Terminal to disable checks for everyone using that build.
+Development builds, scripts and redirected output skip the check.
+
 ## Installing
 
 ### On a Mac

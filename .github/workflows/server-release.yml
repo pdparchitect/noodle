@@ -68,7 +68,7 @@ jobs:
         # deb-src too, for the source packages of the libraries Noodle Server Computer carries.
         run: |
           sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
-          apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev cmake build-essential perl git git-lfs ca-certificates libturbojpeg0-dev libarchive-dev libbz2-dev liblzma-dev libssl-dev
+          apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev cmake build-essential perl git git-lfs ca-certificates libturbojpeg0-dev libarchive-dev libbz2-dev liblzma-dev libssl-dev python3
 
       - uses: actions/checkout@v6
         with:
@@ -81,7 +81,6 @@ jobs:
       # Built once for what it is built from, by "Build Noodle Server Computer's runtime", with the source of all it carries.
       - name: Fetch Noodle Server Computer's runtime
         run: |
-          apt-get install -y --no-install-recommends python3
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           python3 scripts/prebuilt.py fetch server-computer-runtime "$([ "$(uname -m)" = aarch64 ] && echo arm64 || echo x86_64)" \
             .build/server-computer-runtime-prebuilt

@@ -91,6 +91,7 @@ func helper(_ name: String, sources: SourceFilesList, bundleID: String,
 let project = Project(
     name: "NoodleHub",
     packages: [
+        .local(path: "../Shared/Product"),
         .local(path: "."),
         .local(path: ".."),
         .local(path: "../Shared/SettingsUI"),
@@ -211,7 +212,7 @@ let project = Project(
             ]) { $1 })
         ),
         helper("messenger", sources: ["../Sources/NoodleMessenger/**"], bundleID: "messenger",
-               dependencies: [.package(product: "NoodleCore"), .package(product: "NoodleToolScripting")]),
+               dependencies: [.package(product: "BuildInformation"), .package(product: "NoodleCore"), .package(product: "NoodleToolScripting")]),
         // Its Info.plist is linked in: a sandboxed tool needs an identifier of its own.
         helper("HubKeeper", sources: ["Sources/HubKeeper/**"], bundleID: "HubKeeper",
                dependencies: [.package(product: "NoodleLaunchChecks")],

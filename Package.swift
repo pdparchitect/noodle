@@ -221,7 +221,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "NoodleMessenger",
-            dependencies: ["NoodleCore", "NoodleToolScripting"]
+            dependencies: [.product(name: "BuildInformation", package: "Product"), "NoodleCore", "NoodleToolScripting"]
         ),
         .testTarget(
             name: "NoodleAppleRuntimeTests",

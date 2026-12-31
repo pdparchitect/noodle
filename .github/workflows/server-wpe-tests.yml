@@ -16,6 +16,7 @@ on:
       - 'Shared/WPE/**'
       - 'Applet/Protocol/**'
       - 'Browser/BrowserProtocol/**'
+      - 'Shared/Product/**'
       - 'Shared/ProgressText/**'
       - 'Shared/Surface/**'
       - 'Shared/SurfaceEncoding/**'

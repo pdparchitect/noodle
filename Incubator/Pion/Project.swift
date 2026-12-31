@@ -105,6 +105,7 @@ func helper(_ name: String, sources: SourceFilesList, dependencies: [TargetDepen
 let project = Project(
     name: "Pion",
     packages: [
+        .local(path: "../../Shared/Product"),
         .local(path: "."),
         .local(path: "../.."),
         .local(path: "../../Shared/SettingsUI"),
@@ -424,7 +425,7 @@ let project = Project(
             ]) { $1 })
         ),
         helper("messenger", sources: ["../../Sources/NoodleMessenger/**"],
-               dependencies: [.package(product: "NoodleCore"), .package(product: "NoodleToolScripting")],
+               dependencies: [.package(product: "BuildInformation"), .package(product: "NoodleCore"), .package(product: "NoodleToolScripting")],
                // The workspace copy parses --attach before contacting Pion.
                infoPlist: .dictionary(["EmbeddedAppletScheme": "$(PION_URL_SCHEME)-applet",
                                        "NoodleProductIdentifier": "$(PION_PRODUCT_BUNDLE_ID)"]),

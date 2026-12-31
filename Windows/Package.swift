@@ -40,7 +40,7 @@ let package = Package(
         .testTarget(name: "NoodleWindowsTests", dependencies: ["NoodleWindowsApp", "CXInput", "StrictHandles", "UWP", "WindowsFoundation", .product(name: "NoodlePatch", package: "Patch")]),
         // Strict handle checks for the test process: a handle closed twice raises where it happens.
         .target(name: "StrictHandles", path: "Tests/StrictHandles", linkerSettings: [.linkedLibrary("dbghelp")]),
-        .executableTarget(name: "NoodleWindowsMessenger", dependencies: [.product(name: "NoodleCore", package: "Noodle")]),
+        .executableTarget(name: "NoodleWindowsMessenger", dependencies: [.product(name: "BuildInformation", package: "Product"), .product(name: "NoodleCore", package: "Noodle")]),
         .systemLibrary(name: "CXInput"),
         // Only the codec identifiers are linked. Media Foundation itself is optional on Windows N.
         .target(name: "CLiveVideo", linkerSettings: [.linkedLibrary("mfuuid"), .linkedLibrary("wmcodecdspuuid"), .linkedLibrary("ole32")]),

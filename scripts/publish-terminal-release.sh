@@ -5,7 +5,9 @@ set -euo pipefail
 project_root="${0:A:h:h}"
 version="${1:?Usage: scripts/publish-terminal-release.sh VERSION NOTES}"
 notes="${2:?Pass the release notes file}"
-[[ "$version" =~ '^[0-9]+\.[0-9]+\.[0-9]+$' ]] || exit 1
+# Match the stable versions Terminal accepts for its update notice.
+component='(0|[1-9][0-9]{0,8})'
+[[ "$version" =~ "^${component}[.]${component}[.]$component$" ]] || exit 1
 [[ "$version" == "$(tr -d '[:space:]' < "$project_root/Terminal/VERSION")" ]] || exit 1
 tag="terminal-v$version"
 channel="terminal-latest"
@@ -33,6 +35,8 @@ if [[ -n "$channel_title" ]]; then
     autoload -Uz is-at-least
     is-at-least "$previous" "$version" || { print -u2 'Refusing to roll back the Terminal channel'; exit 1; }
 fi
+manifest="$assets/manifest.json"
+printf '{"version":"%s"}\n' "$version" > "$manifest"
 gh release create "$tag" "${files[@]}" \
     --repo "$repo" --verify-tag --draft --latest=false --title "Noodle Terminal $version" --notes-file "$notes"
 gh release edit "$tag" --repo "$repo" --draft=false --latest=false
@@ -41,11 +45,13 @@ gh release edit "$tag" --repo "$repo" --draft=false --latest=false
 download="https://github.com/$repo/releases/download/$channel"
 page="Noodle Terminal $version. [Download ZIP for Apple silicon]($download/$archive) · Linux on [arm64]($download/Noodle-Terminal-linux-arm64.tar.gz) · [x86_64]($download/Noodle-Terminal-linux-x86_64.tar.gz) · Windows on [arm64]($download/Noodle-Terminal-windows-arm64.zip) · [x86_64]($download/Noodle-Terminal-windows-x86_64.zip) · [Release notes](https://github.com/$repo/releases/tag/$tag)"
 if [[ -z "$channel_title" ]]; then
-    gh release create "$channel" "${files[@]}" \
+    gh release create "$channel" "${files[@]}" "$manifest" \
         --repo "$repo" --target "$(git -C "$project_root" rev-parse "$tag^{commit}")" \
         --draft --latest=false --title "Noodle Terminal $version" --notes "$page"
     gh release edit "$channel" --repo "$repo" --draft=false --latest=false
 else
     gh release upload "$channel" "${files[@]}" --repo "$repo" --clobber
+    # Advertise the new version only once the downloads are in place.
+    gh release upload "$channel" "$manifest" --repo "$repo" --clobber
     gh release edit "$channel" --repo "$repo" --latest=false --title "Noodle Terminal $version" --notes "$page"
 fi

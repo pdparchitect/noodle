@@ -19,7 +19,7 @@ transport="$root/.build/msquic/lib"
 cmake -DDESTINATION="$transport" -DARCH="$arch" -P "$root/scripts/build-msquic.cmake"
 build=(swift build -c release --package-path "$root/Terminal" --scratch-path "$root/.build/terminal-linux-release" --force-resolved-versions
        --product noodle --static-swift-stdlib)
-"${build[@]}"
+python3 "$root/scripts/with-release-stamp.py" "${build[@]}"
 binary="$("${build[@]}" --show-bin-path)/noodle"
 
 stage="$(mktemp -d)"

@@ -1,6 +1,7 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+import BuildInformation
 import Foundation
 import HubClient
 import HubLink
@@ -23,6 +24,8 @@ struct NoodleTerminalApp {
         USAGE: noodle
 
         OPTIONS:
+          --no-update-check       Skip the update notice and check.
+          --version               Show the version and build.
           -h, --help              Show help information.
 
         Type / in the app to see what it can do.
@@ -30,6 +33,15 @@ struct NoodleTerminalApp {
         """
 
     @MainActor static func main() async {
+        if CommandLine.arguments.dropFirst().first == "--no-update-check" {
+            let remaining = Array(CommandLine.arguments.dropFirst(2))
+            if remaining.isEmpty { return await chat(checkForUpdates: false) }
+            if NoodleBuild.requestsVersion(remaining) {
+                print(NoodleBuild.terminal)
+                return
+            }
+        }
+        NoodleBuild.terminal.reportVersionIfRequested()
         let arguments = Array(CommandLine.arguments.dropFirst())
         if arguments.contains(where: { $0 == "-h" || $0 == "--help" }) {
             print(usage, terminator: "")
@@ -39,11 +51,24 @@ struct NoodleTerminalApp {
             FileHandle.standardError.write(Data("Error: Unknown option '\(unknown)'\nUsage: noodle\n  See 'noodle --help' for more information.\n".utf8))
             exit(64)
         }
+        await chat(checkForUpdates: true)
+    }
+
+    @MainActor private static func chat(checkForUpdates: Bool) async {
         guard Console.isTerminal else {
             FileHandle.standardError.write(Data("noodle needs a terminal to run in.\n".utf8))
             exit(1)
         }
-        await App().run()
+        let app = App()
+        #if !NOODLE_NO_UPDATE_CHECK
+        if checkForUpdates, Console.errorIsTerminal, ProcessInfo.processInfo.environment["NOODLE_NO_UPDATE_CHECK"] != "1" {
+            let folder = App.directory.deletingLastPathComponent().appendingPathComponent("Updates", isDirectory: true)
+            Task(priority: .utility) {
+                app.updateNotice = await UpdateNotice.check(current: NoodleBuild.terminal.version, directory: folder)
+            }
+        }
+        #endif
+        await app.run()
     }
 }
 
@@ -116,6 +141,7 @@ struct Command {
 /// the lines that change are drawn again.
 @MainActor final class App {
     let console = Console()
+    var updateNotice: String?
     let hubs = HubList(directory: App.directory, deviceName: HubList.terminalDeviceName)
     var current: HubList.Row.Key? {
         didSet {
@@ -165,7 +191,7 @@ struct Command {
 
     /// Where the Hubs are kept. A development build can be pointed at another folder, so trying it never touches the
     /// person's own pairing.
-    private static var directory: URL {
+    static var directory: URL {
         #if NOODLE_DEV_HOOKS
         if let folder = ProcessInfo.processInfo.environment["NOODLE_TERMINAL_HUBS"] { return URL(fileURLWithPath: folder, isDirectory: true) }
         #endif
@@ -202,6 +228,7 @@ struct Command {
     func quit() -> Never {
         try? FileManager.default.removeItem(at: pictures)
         console.stop()
+        if let updateNotice { try? FileHandle.standardError.write(contentsOf: Data((updateNotice + "\n").utf8)) }
         exit(0)
     }
 

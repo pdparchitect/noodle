@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- Run `messenger --version` to see the version and build that came with the app.
+
 ## [0.119.0] - 2026-12-31
 
 ### Added

@@ -54,7 +54,7 @@ for file in "$webkit"/lib/pkgconfig/*.pc; do sed "s|/usr/local/lib/$service/webk
 build=(swift build -c release --package-path "$root/Server/$product" --scratch-path "$root/.build/server-$service-release"
        --force-resolved-versions --static-swift-stdlib --product "$service"
        -Xlinker -rpath -Xlinker '$ORIGIN/webkit/lib' -Xlinker --disable-new-dtags -Xlinker -rpath-link -Xlinker "$webkit/lib")
-PKG_CONFIG_PATH="$pkgconfig" "${build[@]}"
+PKG_CONFIG_PATH="$pkgconfig" python3 "$root/scripts/with-release-stamp.py" "${build[@]}"
 folder="$stage/$service"
 mkdir -p "$folder"
 bin="$(PKG_CONFIG_PATH="$pkgconfig" "${build[@]}" --show-bin-path)"

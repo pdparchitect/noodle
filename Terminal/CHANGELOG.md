@@ -6,6 +6,8 @@
 
 - Press Control-R to review a bot’s pending calls. Check the decoded values and original input, then scroll to the end to approve. You can decline at any time.
 - Drop files into a message or paste a screenshot with `/paste`. Review the attachments and press Return to send them with your text. Changing conversations removes the attachments and keeps your text.
+- Terminal can tell you about a newer version when you quit. Use `--no-update-check` to skip it.
+- Run `noodle --version` to see the Terminal version, build date and commit.
 
 ## [0.7.0] - 2026-12-31
 

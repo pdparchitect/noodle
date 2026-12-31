@@ -19,6 +19,15 @@ final class Console: @unchecked Sendable {
     private(set) var rows = 24
     private(set) var columns = 80
 
+    static var errorIsTerminal: Bool {
+        #if os(Windows)
+        var mode: DWORD = 0
+        return GetConsoleMode(GetStdHandle(STD_ERROR_HANDLE), &mode)
+        #else
+        return isatty(STDERR_FILENO) != 0
+        #endif
+    }
+
     /// What is sent on start and on stop: the alternate screen; no wrapping at the edge, so a line can never push
     /// the screen; pasted text marked as such; and the mouse wheel, reported in the extended form.
     private static let enter = "\u{1B}[?1049h\u{1B}[?7l\u{1B}[?2004h\u{1B}[?1000h\u{1B}[?1006h\u{1B}[0m\u{1B}[2J"

@@ -1,10 +1,13 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+import BuildInformation
 import AppKit
 import BrowserBridge
 import BrowserExternal
 import Foundation
+
+NoodleBuild.browser.reportVersionIfRequested()
 
 /// noodle-browser: Noodle Browser for apps outside Noodle, as commands and as an MCP server.
 /// It never touches the companion socket Noodle uses; it talks to the app's external socket,
@@ -61,7 +64,7 @@ case nil, "help", "--help", "-h":
     print(BrowserExternalClient.usage)
 case "mcp":
     do {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        let version = NoodleBuild.browser.version
         await MCPServer(name: "noodle-browser", version: version, instructions: BrowserExternalClient.instructions,
                         source: BrowserMCPSource(client: try client())).run()
     } catch { fail(error.localizedDescription) }

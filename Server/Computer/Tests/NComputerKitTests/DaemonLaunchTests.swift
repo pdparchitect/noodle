@@ -9,6 +9,15 @@ import XCTest
 /// swtpm and QEMU start themselves in the background and keep running: ncomputerd waits only for the one that
 /// launched them, and what they say goes to a log rather than a pipe they would hold open for ever.
 final class DaemonLaunchTests: XCTestCase {
+    func testGuestKernelVersionFromTheBootImage() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("\0Linux version 6.18.35-noodle (builder)\0".utf8).write(to: file)
+        XCTAssertEqual(ComputerRuntime.kernelVersion(file), "6.18.35-noodle")
+        try Data("no kernel".utf8).write(to: file)
+        XCTAssertNil(ComputerRuntime.kernelVersion(file))
+    }
+
     func testStartingAProgramThatStaysRunningReturnsOnceItsLauncherIsDone() async throws {
         let log = FileManager.default.temporaryDirectory.appendingPathComponent("daemon-\(UUID().uuidString).log")
         defer { try? FileManager.default.removeItem(at: log) }
