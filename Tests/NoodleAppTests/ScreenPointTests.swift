@@ -82,10 +82,10 @@ final class ScreenPointTests: XCTestCase {
 
     func testCommentPrefersSideWithRoomAndUsesVerticalSpaceOnNarrowScreens() {
         let size = CGSize(width: 350, height: 460)
-        XCTAssertEqual(ScreenPoint.commentEdge(at: .init(x: -5, y: 500), size: size, visible: display), .minX)
-        XCTAssertEqual(ScreenPoint.commentEdge(at: .init(x: -5990, y: 10), size: size, visible: display), .maxX)
+        XCTAssertEqual(annotationCommentEdge(at: .init(x: -5, y: 500), size: size, visible: display), .minX)
+        XCTAssertEqual(annotationCommentEdge(at: .init(x: -5990, y: 10), size: size, visible: display), .maxX)
         let narrow = CGRect(x: 0, y: 0, width: 600, height: 1050)
-        XCTAssertEqual(ScreenPoint.commentEdge(at: .init(x: 300, y: 100), size: size, visible: narrow), .maxY)
+        XCTAssertEqual(annotationCommentEdge(at: .init(x: 300, y: 100), size: size, visible: narrow), .maxY)
     }
 }
 
