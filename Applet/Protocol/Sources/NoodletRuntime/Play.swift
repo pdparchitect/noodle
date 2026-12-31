@@ -48,20 +48,22 @@ struct PlayButtons: Equatable {
 }
 
 /// The same moves from a controller or the keyboard. Selection survives a change in order.
-@MainActor @Observable final class PlayBoard {
+@MainActor @Observable public final class PlayBoard {
+    public init() {}
+
     private(set) var tabs: [Bool] = []
     private(set) var games = true
     private var titles: [PlayTitle] = []
     private var selection: [Bool: String] = [:]
     private(set) var onTabs = false
     var columns = 3
-    var loading = true
-    var controller = false
+    public var loading = true
+    public var controller = false
     var pointing = false
     var problem: String?
-    let pad = HardwareGamepad()
-    var activate: (PlayTitle) -> Void = { _ in }
-    var exit: () -> Void = {}
+    public let pad = HardwareGamepad()
+    public var activate: (PlayTitle) -> Void = { _ in }
+    public var exit: () -> Void = {}
 
     var buttons: PlayButtons? {
         controller && pad.hasController ? PlayButtons(category: pad.category, hasView: pad.hasView) : nil
@@ -69,9 +71,9 @@ struct PlayButtons: Equatable {
 
     var items: [PlayTitle] { titles.filter { $0.game == games } }
     var index: Int { items.firstIndex { $0.id == selection[games] } ?? 0 }
-    var current: PlayTitle? { items.isEmpty ? nil : items[index] }
+    public var current: PlayTitle? { items.isEmpty ? nil : items[index] }
 
-    func update(_ entries: [PlayTitle]) {
+    public func update(_ entries: [PlayTitle]) {
         // A recent launch can reorder the shelf. Keep visible art under the new
         // cards while their current previews load, including across that reorder.
         let pictures = Dictionary(titles.compactMap { item in item.still.map { (item.id, $0) } },
@@ -90,6 +92,12 @@ struct PlayButtons: Equatable {
         loading = false
     }
 
+    public func focus(_ id: String) {
+        guard let item = titles.first(where: { $0.id == id }) else { return }
+        show(item.game)
+        point(item)
+    }
+
     func show(_ games: Bool) {
         self.games = games
         onTabs = false
@@ -100,7 +108,15 @@ struct PlayButtons: Equatable {
         selection[games] = item.id
     }
 
-    func move(_ input: HardwareGamepad.MenuInput) {
+    func tap(_ item: PlayTitle, tablet: Bool) {
+        // On touch, select to preview and tap the selected title to play, like the phone.
+        let launch = !tablet || (!onTabs && current?.id == item.id)
+        if tablet { controller = false }
+        point(item)
+        if launch { move(.choose) }
+    }
+
+    public func move(_ input: HardwareGamepad.MenuInput) {
         if problem != nil {
             if input == .back || input == .choose { problem = nil }
             return
@@ -133,17 +149,49 @@ struct PlayButtons: Equatable {
 }
 
 /// Large-screen Play. Only the focused card fetches a clip; its still remains behind the first frame.
-struct PlayScreen: View {
+public struct PlayScreen: View {
+    public enum Display { case desktop, tablet, television }
+
+    struct Layout {
+        let portrait: Bool
+        let scale: CGFloat
+        let columns: Int
+        let width: CGFloat
+
+        init(size: CGSize, display: Display) {
+            portrait = display != .desktop && size.height > size.width
+            scale = portrait ? max(0.7, size.width / 834) : max(0.65, min(size.width / 1180, size.height / 665))
+            columns = portrait ? 2 : max(1, min(4, Int((size.width / scale + 30) / 370)))
+            if portrait {
+                // Show four complete rows on taller tablets, three on squarer ones.
+                let rows: CGFloat = size.height / scale >= 1140 ? 4 : 3
+                let height = (size.height - 172 * scale) / rows - 20 * scale
+                width = max(1, min((size.width - 80 * scale) / 2, height / 0.67))
+            } else {
+                width = max(1, min((size.width - 120 * scale) / CGFloat(columns), 395 * scale))
+            }
+        }
+    }
+
+    public init(board: PlayBoard, local: Bool = false, display: Display = .desktop,
+                preview: ((PlayTitle) -> AnyView?)? = nil) {
+        self.board = board
+        self.local = local
+        self.display = display
+        self.preview = preview
+    }
+
+    let display: Display
+    let preview: ((PlayTitle) -> AnyView?)?
     let board: PlayBoard
     let local: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    var body: some View {
+    public var body: some View {
         GeometryReader { proxy in
             let size = proxy.size
-            let scale = max(0.65, min(size.width / 1180, size.height / 665))
-            let columns = max(1, min(4, Int((size.width / scale + 30) / 370)))
-            let width = min((size.width - 120 * scale) / CGFloat(columns), 395 * scale)
+            let layout = Layout(size: size, display: display)
+            let scale = layout.scale, columns = layout.columns, width = layout.width
             ZStack {
                 LinearGradient(colors: [Color.indigo.opacity(0.45), Color.black, Color.cyan.opacity(0.28)],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -160,11 +208,10 @@ struct PlayScreen: View {
                     } else if board.loading {
                         ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else if board.items.isEmpty {
-                        message("Nothing to play yet", scale: scale, detail: local ? "Open a noodlet on this Mac." :
-                            "Ask a bot to make a game or open a noodlet on this Mac.", icon: "gamecontroller.fill")
+                        message("Nothing to play yet", scale: scale, detail: emptyMessage, icon: "gamecontroller.fill")
                     } else {
                         grid(width: width, columns: columns, scale: scale)
-                            .frame(maxHeight: width * 1.34 + 27 * scale)
+                            .frame(maxHeight: layout.portrait ? .infinity : width * 1.34 + 27 * scale)
                             .frame(maxHeight: .infinity)
                     }
                     footer(scale)
@@ -176,6 +223,11 @@ struct PlayScreen: View {
         }
         .background(.black).foregroundStyle(.white).buttonStyle(.plain)
         .preferredColorScheme(.dark)
+    }
+
+    private var emptyMessage: String {
+        if display != .desktop { return "Ask a bot to make a game on your Hub." }
+        return local ? "Open a noodlet on this Mac." : "Ask a bot to make a game or open a noodlet on this Mac."
     }
 
     private func header(_ scale: CGFloat) -> some View {
@@ -190,7 +242,10 @@ struct PlayScreen: View {
             if board.tabs.count > 1 && board.problem == nil {
                 HStack(spacing: 0) {
                     ForEach(board.tabs, id: \.self) { games in
-                        Button { board.show(games) } label: {
+                        Button {
+                            if display == .tablet { board.controller = false }
+                            board.show(games)
+                        } label: {
                             Text(games ? "Games" : "Noodlets").bold().padding(.horizontal, 25).padding(.vertical, 8)
                                 .foregroundStyle(games == board.games ? Color.black : .white)
                                 .background(games == board.games ? Color.white : .clear, in: Capsule())
@@ -228,10 +283,9 @@ struct PlayScreen: View {
                     ForEach(items) { item in
                         let focused = !board.onTabs && item.id == selected
                         Button {
-                            board.point(item)
-                            board.move(.choose)
+                            board.tap(item, tablet: display == .tablet)
                         } label: {
-                            PlayCard(item: item, width: width, focused: focused)
+                            PlayCard(item: item, width: width, focused: focused, preview: preview)
                         }
                         .accessibilityAddTraits(focused ? .isSelected : [])
                         .onContinuousHover { phase in
@@ -242,6 +296,9 @@ struct PlayScreen: View {
                 }.padding(.vertical, 10 * scale)
             }
             .defaultScrollAnchor(.center, for: .alignment)
+            .onChange(of: columns) {
+                if let selected { reader.scrollTo(selected, anchor: .center) }
+            }
             .onChange(of: items.firstIndex { $0.id == selected }, initial: true) {
                 if let selected { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { reader.scrollTo(selected) } }
             }
@@ -258,14 +315,26 @@ struct PlayScreen: View {
         }
     }
 
-    private func footer(_ scale: CGFloat) -> some View {
-        HStack(spacing: 30 * scale) {
+    @ViewBuilder private func footer(_ scale: CGFloat) -> some View {
+        if display == .tablet && board.buttons == nil {
+            Button { board.move(.back) } label: {
+                Text("Exit Play").bold().padding(.horizontal, 32).frame(minHeight: 44)
+                    .background(.white.opacity(0.15), in: Capsule())
+            }
+        } else {
+            hints(scale)
+        }
+    }
+
+    private func hints(_ scale: CGFloat) -> some View {
+        let remote = display == .television && !board.pad.hasController
+        return HStack(spacing: 30 * scale) {
             if board.current != nil && board.problem == nil {
-                hint(board.buttons != nil ? "✚" : "← ↑ ↓ →", "Move", scale)
-                hint(board.buttons?.choose ?? "Return", board.onTabs ? "Select" : board.current?.offer == nil ? "Play" : "Open", scale)
+                hint(display != .desktop || board.buttons != nil ? "✚" : "← ↑ ↓ →", "Move", scale)
+                hint(board.buttons?.choose ?? (remote ? "A" : "Return"), board.onTabs ? "Select" : board.current?.offer == nil ? "Play" : "Open", scale)
             }
             Button { board.move(.back) } label: {
-                hint(board.buttons?.exit ?? "Esc", board.problem == nil ? "Exit" : "Back", scale)
+                hint(board.buttons?.exit ?? (remote ? "Done" : "Esc"), board.problem == nil ? "Exit" : "Back", scale)
             }
         }
         .frame(maxWidth: .infinity)
@@ -281,6 +350,7 @@ private struct PlayCard: View {
     let item: PlayTitle
     let width: CGFloat
     let focused: Bool
+    let preview: ((PlayTitle) -> AnyView?)?
     @State private var clip: URL?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -298,7 +368,12 @@ private struct PlayCard: View {
                     } else if let still = item.still { still.resizable().scaledToFill() }
                     else { Image(systemName: item.game ? "gamecontroller.fill" : "square.grid.2x2.fill").font(.largeTitle) }
                 }
-                .overlay { if focused, let clip { ClipView(url: clip).id(clip).allowsHitTesting(false) } }
+                .overlay {
+                    if focused {
+                        if let preview { preview(item) }
+                        else if let clip { ClipView(url: clip).id(clip).allowsHitTesting(false) }
+                    }
+                }
                 .clipShape(shape)
                 .overlay(shape.strokeBorder(.white, lineWidth: focused ? width * 0.012 : 0))
                 .shadow(color: .white.opacity(focused ? 0.38 : 0), radius: width * 0.035)
@@ -315,7 +390,7 @@ private struct PlayCard: View {
         }
         .task(id: focused && !reduceMotion) {
             clip = nil
-            guard focused, !reduceMotion, item.offer == nil else { return }
+            guard preview == nil, focused, !reduceMotion, item.offer == nil else { return }
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled else { return }
             let file = await item.clip()

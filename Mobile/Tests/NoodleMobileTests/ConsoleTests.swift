@@ -16,6 +16,18 @@ import Testing
         return ConsoleTitle(hub: hub, item: item, detail: "Scout", isGame: game)
     }
 
+    @Test func onlyRoomyTabletWindowsAndConnectedScreensUseTheGrid() {
+        let portrait = CGSize(width: 834, height: 1194)
+        let landscape = CGSize(width: 1194, height: 834)
+        #expect(ConsoleLayout.grid(size: portrait, phone: false, onTV: false))
+        #expect(ConsoleLayout.grid(size: landscape, phone: false, onTV: false))
+        #expect(!ConsoleLayout.grid(size: landscape, phone: true, onTV: false))
+        #expect(!ConsoleLayout.grid(size: CGSize(width: 599, height: 900), phone: false, onTV: false))
+        #expect(!ConsoleLayout.grid(size: CGSize(width: 900, height: 479), phone: false, onTV: false))
+        #expect(ConsoleLayout.grid(size: CGSize(width: 600, height: 480), phone: false, onTV: false))
+        #expect(ConsoleLayout.grid(size: CGSize(width: 1920, height: 1080), phone: true, onTV: true))
+    }
+
     @Test func previewsStopForGamesBackgroundMotionAndPowerSettings() {
         #expect(ConsolePreview.enabled(active: true, playing: false, reduceMotion: false, lowPower: false))
         #expect(!ConsolePreview.enabled(active: true, playing: true, reduceMotion: false, lowPower: false))
@@ -82,6 +94,40 @@ import Testing
         let cached = try await NoodletPreview.file(id, revision: "one", kind: "mp4", in: cache) { @Sendable _ in (Data([1]), true) }
         let found = try await library.clip(of: id, allowDownload: false)
         #expect(found == cached && found != nil)
+    }
+
+    @Test func narrowSplitViewAndGridRestoreTheSameGameAfterReordering() {
+        let console = Console()
+        let a = title("A", game: true), b = title("B", game: true)
+        let c = title("C", game: true), notes = title("Notes")
+        console.selection = ConsoleSelection(shelf: 0, item: 1)
+        console.updateGrid([a, b, c, notes], restoring: true)
+        #expect(console.board.current?.id == b.gridID)
+        let reordered = [c, a, b, notes]
+        console.updateGrid(reordered, restoring: false)
+        let narrow = Console.shelves(reordered)
+        #expect(console.selection.title(in: narrow)?.gridID == b.gridID)
+        console.selection = console.selection.moved(.left, counts: [3, 1])
+        console.updateGrid(reordered, restoring: true)
+        #expect(console.board.current?.id == a.gridID)
+    }
+
+    @Test func phoneRemoteUsesGridMovesAndKeepsSteeringWhenDisplaysChange() {
+        let console = Console()
+        console.booted = true
+        let titles = ["A", "B", "C", "D"].map { title($0, game: true) }
+        console.updateGrid(titles, restoring: true)
+        var exits = 0
+        console.showGrid(.tablet) { exits += 10 }
+        console.showGrid(.television) { exits += 1 }
+        console.hideGrid(.tablet)
+        console.respond(.down)
+        #expect(console.board.current?.id == titles[3].gridID)
+        console.respond(.back)
+        #expect(exits == 1)
+        console.hideGrid(.television)
+        console.respond(.back)
+        #expect(exits == 1 && !console.hardware.repeatsDirections)
     }
 
     @Test func gamesComeBeforeOtherNoodlets() {

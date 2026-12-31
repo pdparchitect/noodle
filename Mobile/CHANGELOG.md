@@ -5,10 +5,12 @@
 ### Added
 
 - In Play, pause on a game to see a silent video preview when one is available.
+- Play shows a grid of games and noodlets on iPad and connected screens. The iPhone keeps its carousel.
 
 ### What to Test
 
-- Swipe quickly through Play, then rest on a game with a video. Only the centre card should fade into a silent preview. Start the game or switch apps to stop it. Check that Reduce Motion and Low Power Mode keep pictures still and Low Data Mode on mobile data skips new video downloads.
+- Tap a game on iPad to select it and tap it again to play. Rotate or resize the window and check that the same game stays selected. On a connected screen, use the phone controls or a controller to switch tabs, launch a game, return and exit Play.
+- On iPhone, swipe quickly through Play, then rest on a game with a video. Only the centre card should fade into a silent preview. Start the game or switch apps to stop it. Check that Reduce Motion and Low Power Mode keep pictures still and Low Data Mode on mobile data skips new video downloads.
 
 ## [0.72.0] - 2026-12-31
 
