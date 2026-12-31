@@ -78,6 +78,8 @@ struct ConversationWindowView: View {
             if isFloatingPanel, conversation != nil {
                 ToolbarItem(placement: .primaryAction) {
                     PointToolbarControl(store: store, conversationID: conversationID)
+                        .frame(width: PointButton.size.width, height: PointButton.size.height)
+                        .fixedSize(horizontal: true, vertical: true)
                 }
             }
 

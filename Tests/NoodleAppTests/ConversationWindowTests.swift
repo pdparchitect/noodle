@@ -415,6 +415,67 @@ import NoodleCore
         XCTAssertTrue(separate.contains("Show in Main Window"), "\(separate)")
     }
 
+    func testFloatingToolbarOnlyStartsPointingOnTheCrosshair() async throws {
+        let (store, bot, _) = try fixture()
+        // Keep the real SwiftUI toolbar but stop at window dispatch so a titlebar press
+        // cannot start a native tracking loop while the test is sending events.
+        let window = ConversationInputWindow(contentRect: .init(x: 0, y: 0, width: 1050, height: 560),
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.contentView = NSHostingView(rootView: ConversationWindowView(conversationID: bot.id,
+            isFloatingPanel: true).environment(store))
+        window.orderFront(nil)
+        defer { window.close() }
+        func crosshair(in view: NSView) -> PointButton? {
+            if let button = view as? PointButton { return button }
+            for child in view.subviews {
+                if let button = crosshair(in: child) { return button }
+            }
+            return nil
+        }
+        let frame = try XCTUnwrap(window.contentView?.superview)
+        for _ in 0..<100 where crosshair(in: frame) == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        frame.layoutSubtreeIfNeeded()
+        let button = try XCTUnwrap(crosshair(in: frame))
+        var starts = 0
+        button.start = { _ in starts += 1 }
+        let rect = button.convert(button.bounds, to: nil)
+        let center = NSPoint(x: rect.midX, y: rect.midY)
+        let beside = NSPoint(x: center.x - 28, y: center.y)
+        try window.press(beside)
+        XCTAssertEqual(starts, 0)
+        XCTAssertEqual(window.receivedEvent?.locationInWindow, beside)
+        XCTAssertEqual(rect.size, NSSize(width: 36, height: 28))
+        try window.press(center)
+        XCTAssertEqual(starts, 1)
+        XCTAssertNil(window.receivedEvent)
+    }
+
+    func testPointButtonPassesThroughStretchedEdgesAndOverlappingControls() throws {
+        let window = ConversationInputWindow(contentRect: .init(x: 0, y: 0, width: 600, height: 200),
+            styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let content = try XCTUnwrap(window.contentView)
+        let button = PointButton(frame: NSRect(x: 0, y: 0, width: 600, height: 60))
+        content.addSubview(button)
+        var starts = 0
+        button.start = { _ in starts += 1 }
+        func passThrough(_ location: NSPoint) throws {
+            try window.press(location)
+            XCTAssertEqual(window.receivedEvent?.locationInWindow, location)
+            XCTAssertEqual(starts, 0)
+        }
+        try passThrough(.init(x: 275, y: 30))
+        try passThrough(.init(x: 300, y: 10))
+        content.addSubview(NSButton(frame: NSRect(x: 282, y: 16, width: 36, height: 28)))
+        try passThrough(.init(x: 300, y: 30))
+    }
+
     func testPointingIsOnlyInFloatingConversations() async throws {
         let (store, bot, _) = try fixture()
         store.selectedConversationID = bot.id
@@ -699,6 +760,13 @@ private final class ConversationInteractionEvent: NSEvent {
 @MainActor private final class ConversationInputWindow: NSWindow {
     var receivedEvent: NSEvent?
     override func sendEvent(_ event: NSEvent) { receivedEvent = event }
+
+    func press(_ location: NSPoint) throws {
+        receivedEvent = nil
+        NSApplication.shared.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown,
+            location: location, modifierFlags: [], timestamp: 0, windowNumber: windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)))
+    }
 }
 
 private struct SwitchingChatFixture: View {

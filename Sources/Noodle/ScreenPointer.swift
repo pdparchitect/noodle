@@ -50,7 +50,23 @@ struct PointToolbarControl: NSViewRepresentable {
 }
 
 @MainActor final class PointButton: NSButton {
+    static let size = NSSize(width: 36, height: 28)
+    override var intrinsicContentSize: NSSize { Self.size }
     var start: ((Bool) -> Void)?
+
+    private func acceptsPress(_ event: NSEvent) -> Bool {
+        guard let window, event.window === window, isEnabled, !isHiddenOrHasHiddenAncestor,
+              var root = window.contentView else { return false }
+        let point = convert(event.locationInWindow, from: nil)
+        let area = NSRect(x: bounds.midX - Self.size.width / 2, y: bounds.midY - Self.size.height / 2,
+                          width: Self.size.width, height: Self.size.height)
+        guard area.contains(point), visibleRect.contains(point) else { return false }
+        // The toolbar is outside the content view. Test from the window frame so an
+        // overlapping control or a detached toolbar copy cannot claim the press.
+        while let parent = root.superview { root = parent }
+        return root.hitTest(event.locationInWindow) === self
+    }
+
     // NSToolbar starts a tracking loop before forwarding mouseDown to its
     // controls. Take the press first so Escape can cancel a drag.
     private var monitor: Any?
@@ -59,16 +75,16 @@ struct PointToolbarControl: NSViewRepresentable {
         if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
         guard window != nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
-            guard let self, let window = self.window, event.window === window, self.isEnabled,
-                  !self.isHiddenOrHasHiddenAncestor,
-                  self.visibleRect.contains(self.convert(event.locationInWindow, from: nil)) else { return event }
-            self.start?(true)
+            guard let self, self.acceptsPress(event), let start = self.start else { return event }
+            start(true)
             return nil
         }
     }
-    override func mouseDown(with event: NSEvent) { start?(true) }
+    override func mouseDown(with event: NSEvent) {
+        guard acceptsPress(event), let start else { nextResponder?.mouseDown(with: event); return }
+        start(true)
+    }
     @objc func beginPointing() { start?(false) }
-    override var intrinsicContentSize: NSSize { NSSize(width: 36, height: 28) }
 }
 
 @MainActor final class ScreenPointer {
