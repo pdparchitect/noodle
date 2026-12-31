@@ -75,8 +75,10 @@ struct ConversationWindowView: View {
                 if let conversation { VoiceCallToolbarControl(store: store, conversation: conversation) }
             }
 
-            ToolbarItem(placement: .primaryAction) {
-                if conversation != nil { PointToolbarControl(store: store, conversationID: conversationID) }
+            if isFloatingPanel, conversation != nil {
+                ToolbarItem(placement: .primaryAction) {
+                    PointToolbarControl(store: store, conversationID: conversationID)
+                }
             }
 
             ToolbarItem(placement: .primaryAction) {

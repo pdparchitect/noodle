@@ -72,6 +72,45 @@ final class ScreenPointTests: XCTestCase {
         XCTAssertNil(PointToolbarControl.permissionMessage(accessibility: true, recording: true))
     }
 
+    func testEscapeDuringToolbarDragReturnsReleaseToWindowWithoutOpeningComment() throws {
+        // Stand in for the toolbar's tracking loop. If the window gets the initial
+        // press, the toolbar can hold Escape until after the drop.
+        final class TrackingWindow: NSWindow {
+            var received: [NSEvent.EventType] = []
+            override func sendEvent(_ event: NSEvent) { received.append(event.type) }
+        }
+        let app = NSApplication.shared
+        let window = TrackingWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200),
+                                    styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let pointer = ScreenPointer()
+        defer { pointer.cancel(); window.close() }
+        let button = PointButton(frame: NSRect(x: 0, y: 0, width: 36, height: 28))
+        window.contentView?.addSubview(button)
+        var starts = 0
+        button.start = { [weak button] pressed in
+            guard let button else { return }
+            starts += 1
+            pointer.begin(from: button, mouseDown: pressed) { _, _ in XCTFail("Opened a comment after Escape") }
+        }
+        func send(_ type: NSEvent.EventType, at point: NSPoint) throws {
+            app.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)))
+        }
+        try send(.leftMouseDown, at: NSPoint(x: 16, y: 12))
+        XCTAssertEqual(starts, 1)
+        XCTAssertFalse(window.received.contains(.leftMouseDown))
+        let destination = NSPoint(x: 165, y: 120)
+        try send(.leftMouseDragged, at: destination)
+        app.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: destination, modifierFlags: [],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+            charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)))
+        try send(.leftMouseUp, at: destination)
+        XCTAssertFalse(window.received.contains(.keyDown))
+        XCTAssertTrue(window.received.contains(.leftMouseUp), "Cancelled pointing must no longer consume the drop")
+        XCTAssertEqual(starts, 1)
+    }
+
     func testCancellingWhileAimingNeverStartsACapture() async {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200),
