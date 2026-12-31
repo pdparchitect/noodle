@@ -21,31 +21,8 @@ for name in "$archive" Noodle-Terminal-linux-arm64.tar.gz Noodle-Terminal-linux-
     files+=("$assets/$name" "$assets/$name.sha256")
 done
 [[ -s "$notes" ]]
-[[ "$(gh api "repos/$repo" --jq .private)" == false ]]
-# Refuse to replace immutable published assets, or regress the stable channel.
-if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
-    print -u2 "Release $tag already exists. Do not overwrite published archives; inspect and repair a failed promotion separately."; exit 1
-fi
-channel_title="$(gh release view "$channel" --repo "$repo" --json name --jq .name 2>/dev/null || true)"
-if [[ -n "$channel_title" ]]; then
-    previous="${channel_title#Noodle Terminal }"
-    [[ "$previous" =~ '^[0-9]+\.[0-9]+\.[0-9]+$' ]] || { print -u2 'Unrecognized Terminal channel version'; exit 1; }
-    autoload -Uz is-at-least
-    is-at-least "$previous" "$version" || { print -u2 'Refusing to roll back the Terminal channel'; exit 1; }
-fi
-gh release create "$tag" "${files[@]}" \
-    --repo "$repo" --verify-tag --draft --latest=false --title "Noodle Terminal $version" --notes-file "$notes"
-gh release edit "$tag" --repo "$repo" --draft=false --latest=false
 
 # The channel is a marker, not a version tag, and never becomes the repository's latest release.
 download="https://github.com/$repo/releases/download/$channel"
 page="Noodle Terminal $version. [Download ZIP for Apple silicon]($download/$archive) · Linux on [arm64]($download/Noodle-Terminal-linux-arm64.tar.gz) · [x86_64]($download/Noodle-Terminal-linux-x86_64.tar.gz) · Windows on [arm64]($download/Noodle-Terminal-windows-arm64.zip) · [x86_64]($download/Noodle-Terminal-windows-x86_64.zip) · [Release notes](https://github.com/$repo/releases/tag/$tag)"
-if [[ -z "$channel_title" ]]; then
-    gh release create "$channel" "${files[@]}" \
-        --repo "$repo" --target "$(git -C "$project_root" rev-parse "$tag^{commit}")" \
-        --draft --latest=false --title "Noodle Terminal $version" --notes "$page"
-    gh release edit "$channel" --repo "$repo" --draft=false --latest=false
-else
-    gh release upload "$channel" "${files[@]}" --repo "$repo" --clobber
-    gh release edit "$channel" --repo "$repo" --latest=false --title "Noodle Terminal $version" --notes "$page"
-fi
+python3 "$project_root/scripts/publish_channel.py" "$tag" "$channel" "Noodle Terminal $version" "$notes" "$page" "${files[@]}"

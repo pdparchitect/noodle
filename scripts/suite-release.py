@@ -12,6 +12,8 @@ import subprocess
 import tempfile
 import zipfile
 
+import publish_channel
+
 ROOT = Path(__file__).resolve().parent.parent
 REPO = 'pdparchitect/noodle'
 CHANNEL = 'suite-latest'
@@ -150,16 +152,21 @@ def plan(github, recipe):
     tag = snapshot_tag(manifest)
     by_tag = {release['tag_name']: release for release in releases}
     channel = by_tag.get(CHANNEL)
-    if (channel and not channel['draft'] and set(ASSETS) <= asset_names(channel)
-            and remote_manifest(github, channel) == manifest):
-        action = 'none'
-    elif tag in by_tag:
-        existing = by_tag[tag]
-        if not set(ASSETS) <= asset_names(existing) or remote_manifest(github, existing) != manifest:
+    existing = by_tag.get(tag)
+    action = 'build'
+    if existing:
+        if (asset_names(existing) != set(ASSETS) or existing['prerelease']
+                or any(item['state'] != 'uploaded' for item in existing['assets'])
+                or remote_manifest(github, existing) != manifest):
             raise ValueError(f'Incomplete Suite snapshot {tag}; restore its saved verified assets before retrying')
         action = 'reuse'
-    else:
-        action = 'build'
+        # An interrupted promotion can leave even the correct manifest beside damaged downloads or stale notes.
+        if (channel and not channel['draft'] and not existing['draft'] and channel['name'] == suite_title(tag)
+                and (channel['body'] or '').replace('\r\n', '\n').strip() == release_notes(manifest).strip()
+                and asset_names(channel) == set(ASSETS)):
+            expected = {item['name']: publish_channel.remote_digest(item) for item in existing['assets']}
+            if not publish_channel.differences(channel, expected):
+                action = 'none'
     return dict(manifest=manifest, tag=tag, action=action)
 
 
@@ -302,27 +309,24 @@ def publish(github, planned, directory, source):
         return
     by_tag = {release['tag_name']: release for release in releases}
     existing = by_tag.get(tag)
-    files = [str(directory / name) for name in ASSETS]
-    title = 'Noodle Suite ' + tag.removeprefix('suite-')[:8]
-    if existing:
-        if planned['action'] != 'reuse' or remote_manifest(github, existing) != manifest:
-            raise ValueError('Suite snapshot already exists; rerun to reuse its verified assets')
-    else:
-        command('gh', 'release', 'create', tag, *files, '--repo', REPO, '--target', source,
-                '--draft', '--latest=false', '--title', title, '--notes-file', str(directory / 'release-notes.md'))
-    command('gh', 'release', 'edit', tag, '--repo', REPO, '--draft=false', '--latest=false')
-    if CHANNEL in by_tag:
-        # The immutable snapshot remains available throughout channel promotion.
-        command('gh', 'release', 'upload', CHANNEL, *files[:-1], '--repo', REPO, '--clobber')
-        command('gh', 'release', 'edit', CHANNEL, '--repo', REPO, '--draft=false', '--latest=false',
-                '--title', title, '--notes-file', str(directory / 'release-notes.md'))
-        # The manifest is the completion marker. A partial upload must never
-        # make the next planner mistake a damaged channel for a finished Suite.
-        command('gh', 'release', 'upload', CHANNEL, files[-1], '--repo', REPO, '--clobber')
-    else:
-        command('gh', 'release', 'create', CHANNEL, *files, '--repo', REPO, '--target', source,
-                '--draft', '--latest=false', '--title', title, '--notes-file', str(directory / 'release-notes.md'))
-        command('gh', 'release', 'edit', CHANNEL, '--repo', REPO, '--draft=false', '--latest=false')
+    files = [directory / name for name in ASSETS]
+    title = suite_title(tag)
+    notes = directory / 'release-notes.md'
+    expected = publish_channel.prepared(files)
+    if existing and (planned['action'] != 'reuse' or remote_manifest(github, existing) != manifest):
+        raise ValueError('Suite snapshot already exists; rerun to reuse its verified assets')
+    publish_channel.publish_version(tag, title, notes, files, expected, existing, target=source)
+    channel = by_tag.get(CHANNEL)
+
+    def unchanged(current):
+        if channel and current['name'] != channel['name']:
+            raise ValueError('Suite channel changed while publishing; rerun to check the latest inputs')
+
+    publish_channel.promote(channel, CHANNEL, title, notes.read_text(), files, expected, MANIFEST, source, unchanged)
+
+
+def suite_title(tag):
+    return 'Noodle Suite ' + tag.removeprefix('suite-')[:8]
 
 
 def main():
