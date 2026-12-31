@@ -256,6 +256,7 @@ struct HubLiveStream {
 /// does over the same channel. Closing its panel ends it, and the bot may go on.
 struct HubSurfaceWindow: View {
     @Environment(NoodleStore.self) private var store
+    @Environment(\.playGame) private var playGame
     let open: @MainActor (NoodleStore) async throws -> HubLiveStream
     /// Signing in to a browser's page, which the header's button starts.
     var signIn: HubBrowserSignIn?
@@ -304,6 +305,7 @@ struct HubSurfaceWindow: View {
     }
 
     private func follow() async {
+        defer { if !Task.isCancelled { playGame?.finish(failure) } }
         feed.onFirstPicture = { showing = true }
         do {
             let channel = try await open(store)
@@ -406,6 +408,7 @@ final class HubNoodletSwitch: PreviewHeaderSwitch {
 
 struct HubNoodletView: View {
     @Environment(NoodleStore.self) private var store
+    @Environment(\.playGame) private var playGame
     let run: HubNoodletRun
 
     var body: some View {
@@ -422,7 +425,11 @@ struct HubNoodletView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(.black)
-            .task { await run.ready(in: store) }
+            .background { if playGame != nil { ControllerInput(controls: nil) { _ in } } }
+            .task {
+                await run.ready(in: store)
+                if !Task.isCancelled, let failure = run.failure { playGame?.finish(failure) }
+            }
         }
     }
 }
@@ -430,6 +437,7 @@ struct HubNoodletView: View {
 /// A Hub's noodlet run on this Mac. Its files come from the Hub once for each revision; its data
 /// and secrets stay there, each call going back.
 struct HubNoodletPage: View {
+    @Environment(\.playGame) private var playGame
     let mirror: HubMirror?
     let session: LinkNoodletSession
     let noodlet: LinkNoodlet
@@ -469,6 +477,7 @@ struct HubNoodletPage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(manifestBackground ?? .black)
         .background(ControllerInput(controls: controls, onKey: press))
+        .onChange(of: failure) { if let failure { playGame?.finish(failure) } }
         .task { await start() }
         .onDisappear { page?.stop() }
     }
@@ -508,14 +517,22 @@ struct HubNoodletPage: View {
 /// Plays the keys a game declared from a controller in hand while its panel is in front. The
 /// Mac's keyboard has the same keys, so nothing goes on the screen.
 private struct ControllerInput: NSViewRepresentable {
+    @Environment(\.playGame) private var playGame
     let controls: Gamepad?
     let onKey: (GamepadKeyChange) -> Void
 
-    func makeNSView(context: Context) -> Probe { Probe() }
+    func makeNSView(context: Context) -> Probe {
+        let probe = Probe()
+        if let playGame {
+            probe.gamepad.onView = { [weak playGame] in playGame?.finish(nil) }
+            Task { @MainActor in playGame.pad = probe.gamepad }
+        }
+        return probe
+    }
 
     func updateNSView(_ probe: Probe, context: Context) {
         probe.onKey = onKey
-        probe.controls = controls
+        probe.controls = controls ?? (playGame == nil ? nil : Gamepad())
     }
 
     static func dismantleNSView(_ probe: Probe, coordinator: ()) { probe.gamepad.detach() }
@@ -534,6 +551,7 @@ private struct ControllerInput: NSViewRepresentable {
 
         private func follow() {
             guard let controls, let window else { return gamepad.detach() }
+            if let play = window as? PlayWindow { play.gamePad = gamepad }
             gamepad.attach(controls, in: window) { [weak self] in self?.onKey($0) }
         }
     }

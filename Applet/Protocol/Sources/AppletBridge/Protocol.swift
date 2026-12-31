@@ -119,6 +119,8 @@ public struct AppletRequest: Codable, Sendable {
     public var store: NoodletStoreCall?
     /// Given by Noodle when a person opens a noodlet from a conversation.
     public var annotation: AppletAnnotation?
+    /// The display that opened Play. The request ID identifies the return to that window.
+    public var playDisplay: UInt32?
     /// Given when the person agreed to close a bot's test session of the noodlet to open it.
     public var closeTestSession: Bool?
     /// Given by a Hub when a person opens a noodlet from one of their devices, so it counts as opened.
@@ -176,6 +178,9 @@ public struct AppletRequest: Codable, Sendable {
         if includePreview == true, operation != .info {
             throw AppletError("Preview access is only valid with info.")
         }
+        if playDisplay != nil, operation != .open || mode != "foreground" {
+            throw AppletError("Play requires a foreground open.")
+        }
         if let annotation, operation != .open || mode != "foreground" || !annotation.isValid {
             throw AppletError("Only opening \(AppletFormat.indefinite) in the foreground takes a valid annotation shortcut.")
         }
@@ -226,6 +231,8 @@ public struct AppletResponse: Codable, Sendable {
     public var version = 1
     public var error: String?
     public var errorCode: String?
+    /// Only on a successful Play launch. Noodle also returns if this instance quits.
+    public var playProcessID: Int32?
     public var sessionID: UUID?
     public var noodletID: UUID?
     /// The folder a noodlet sent as files came from, as its sender named it. Applet runs its own

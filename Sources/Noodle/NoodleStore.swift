@@ -825,7 +825,8 @@ final class NoodleStore {
             item.noodletID.map {
                 let bot = item.bot.flatMap(UUID.init(uuidString:))
                 return LibraryListing(id: $0, kind: .noodlet, title: item.title, detail: bot.flatMap { id in agents.first { $0.id == id }?.displayName },
-                                      category: item.manifest?.category, isPrivate: item.manifest?.isPrivate == true, bots: bot.map { [$0] } ?? [], openedAt: item.openedAt)
+                                      category: item.manifest?.category, isGame: item.manifest?.isGame == true,
+                                      isPrivate: item.manifest?.isPrivate == true, bots: bot.map { [$0] } ?? [], openedAt: item.openedAt)
             }
         }
         // Those a Hub on this Mac keeps are its people's, listed by the Hub.

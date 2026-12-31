@@ -1,0 +1,65 @@
+// Copyright 2026 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+import AppletBridge
+import HubLink
+import NoodleRuntime
+import NoodletRuntime
+import SwiftUI
+
+extension LibraryListing {
+    var playID: String { "\(hub ?? "")/\(id)" }
+}
+
+extension NoodleStore {
+    func showPlay() {
+        PlayWindow.show(local: false) {
+            if self.connectsServices { _ = try? await self.applets.listedNoodlets() }
+            for mirror in self.hubMirrors { try? await mirror.library.refresh() }
+            return self.everyLibraryListing.filter { $0.kind == .noodlet }.map { item in
+                let source = item.hub.map { self.mirror(withSpaceKey: $0)?.pairing.hub?.name ?? "Noodle Hub" }
+                return PlayTitle(id: item.playID, name: item.title, source: source ?? "This Mac",
+                                 game: item.isGame, opened: item.openedAt, picture: {
+                    await self.libraryPicture(of: item).map(Image.init(nsImage:))
+                }, clip: { await self.libraryClip(of: item) })
+            }
+        } launch: { window, title, id in
+            guard let item = self.everyLibraryListing.first(where: { $0.kind == .noodlet && $0.playID == title.id }) else {
+                throw AppletError("This noodlet is no longer in the Library.")
+            }
+            if let hub = item.hub {
+                let target = HubSurfaceTarget(.noodlet(item.id), hub: hub, title: item.title)
+                let game = HubPlayGame { [weak window] in window?.finish(id, problem: $0) }
+                window.showGame(HubNoodletView(run: HubNoodletRun(target: target))
+                    .environment(self).environment(\.playGame, game)
+                    .overlay(alignment: .top) { HubPlayHint(game: game) }, for: id)
+            } else {
+                let display = window.display
+                window.waitForApplet(id)
+                guard let response = try await self.noodletAnnotations.open(NoodletLink.url(for: item.id), from: nil,
+                        region: nil, selection: nil, play: (id, display)) else { return window.finish(id) }
+                guard let pid = response.playProcessID else { throw AppletError("Update Noodle Applet to play full screen.") }
+                window.watch(NSRunningApplication(processIdentifier: pid), for: id)
+            }
+        }
+    }
+}
+
+/// Follows the controller as a Hub game changes from loading to its local page or live stream.
+@MainActor @Observable final class HubPlayGame {
+    var pad: HardwareGamepad?
+    let finish: (String?) -> Void
+    init(finish: @escaping (String?) -> Void) { self.finish = finish }
+}
+
+extension EnvironmentValues {
+    @Entry var playGame: HubPlayGame?
+}
+
+private struct HubPlayHint: View {
+    let game: HubPlayGame
+
+    var body: some View {
+        if let pad = game.pad { PlayReturnHint(pad).padding() }
+    }
+}

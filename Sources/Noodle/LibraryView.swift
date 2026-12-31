@@ -88,6 +88,12 @@ struct SidebarLibraryToggle: View {
 }
 
 extension NoodleStore {
+    func libraryPicture(of item: LibraryListing) async -> NSImage? {
+        if let hub = item.hub { return await mirror(withSpaceKey: hub)?.library.picture(of: item.id).flatMap(NSImage.init(data:)) }
+        guard connectsServices else { return nil }
+        return try? await NoodletAttachmentCard.load(NoodletLink.url(for: item.id), from: applets, presentedOnly: true).image
+    }
+
     /// A copy of a noodlet's preview video on this Mac; nil without one.
     func libraryClip(of item: LibraryListing) async -> URL? {
         if let hub = item.hub { return try? await mirror(withSpaceKey: hub)?.library.clip(of: item.id) }
@@ -338,9 +344,7 @@ struct LibraryCard: View {
             // Only a preview its bot presented; without one the card shows the icon.
             if item.kind == .computer { return await loadScreen() }
             guard item.kind == .noodlet else { return }
-            if let hub = item.hub { return picture = await store.mirror(withSpaceKey: hub)?.library.picture(of: item.id).flatMap(NSImage.init(data:)) }
-            guard store.connectsServices else { return }
-            picture = try? await NoodletAttachmentCard.load(NoodletLink.url(for: item.id), from: store.applets, presentedOnly: true).image
+            picture = await store.libraryPicture(of: item)
         }
     }
 

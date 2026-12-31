@@ -127,12 +127,16 @@ import ProductIdentity
     }
     @discardableResult
     public func openNoodlet(_ url: URL, annotation: AppletAnnotation? = nil,
-                            closingTestSession: Bool = false) async throws -> AppletResponse {
+                            closingTestSession: Bool = false, play: (id: UUID, display: UInt32)? = nil) async throws -> AppletResponse {
         let id = try NoodletLink.requireID(in: url)
         var request = AppletRequest(.open)
         request.noodletID = id
         request.mode = "foreground"
         request.annotation = annotation
+        if let play {
+            request.id = play.id
+            request.playDisplay = play.display
+        }
         if closingTestSession { request.closeTestSession = true }
         try Task.checkCancellation()
         return try await call(request).checked()

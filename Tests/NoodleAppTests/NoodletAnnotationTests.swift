@@ -48,6 +48,25 @@ import XCTest
         try await Task.sleep(for: .milliseconds(200))
     }
 
+    func testPlayKeepsItsDisplayAndReturnIDWhenATestSessionMakesWay() async throws {
+        let recorder = OpenRecorder(), id = UUID()
+        let applets = AppletController(connection: { request in
+            await recorder.record(request)
+            if request.closeTestSession != true { return AppletResponse(error: "Close?", errorCode: "test-session-open") }
+            var opened = AppletResponse()
+            opened.playProcessID = 42
+            return opened
+        })
+        let annotations = NoodletAnnotations(applets: applets, confirm: { _ in true })
+        let response = try await annotations.open(NoodletLink.url(for: UUID()), from: nil, region: nil,
+                                                   selection: nil, play: (id, 23))
+        let requests = await recorder.requests
+        XCTAssertEqual(requests.map(\.id), [id, id])
+        XCTAssertEqual(requests.map(\.playDisplay), [23, 23])
+        XCTAssertTrue(requests.allSatisfy { $0.mode == "foreground" && $0.annotation == nil })
+        XCTAssertEqual(response?.playProcessID, 42)
+    }
+
     /// A bot may still be using its test session of a noodlet, so opening it from a conversation
     /// closes that session only once the person agrees.
     func testOpeningANoodletABotIsTestingAsksFirst() async throws {
