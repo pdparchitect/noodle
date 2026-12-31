@@ -17,7 +17,7 @@ SOURCE = ROOT / "Shared/Product/Sources/BuildInformation/ReleaseStamp.swift"
 
 def stamp():
     def git(*args):
-        return subprocess.check_output(["git", "-C", ROOT, *args], text=True).strip()
+        return subprocess.check_output(["git", "-c", f"safe.directory={ROOT}", "-C", ROOT, *args], text=True).strip()
 
     commit = git("rev-parse", "--verify", "HEAD")
     changed = "modified" if git("status", "--porcelain") else "clean"
