@@ -562,12 +562,11 @@ enum ContainerDesktop {
             throw ComputerBridgeError(checked.errors.isEmpty ? "The file could not be read." : checked.errors)
         }
         guard expected <= ComputerTransferFiles.limit else { throw ComputerBridgeError("Files up to 8 GB move this way.") }
-        let file = try StagingFile(url: staging)
-        defer { file.finish() }
+        let file = try FileOutput(limit: expected, url: staging)
         let result = try await run(#"exec cat -- "$1""#, [target], output: file, timeout: 3600)
-        guard result.code == 0, !file.failed else { throw ComputerBridgeError(file.failed ? "Cannot stage the download." : result.errors) }
-        guard file.written == expected else { throw ComputerBridgeError("The file changed while it downloaded.") }
-        return file.written
+        guard result.code == 0 else { _ = try file.finish(); throw ComputerBridgeError(result.errors) }
+        _ = try file.finish(expected: expected)
+        return expected
     }
 
     /// Noodle Computer's file helper, copied into the computer once a run, as the Mac does: where it was put.
@@ -691,27 +690,4 @@ private final class StagedFile: ReaderStream, @unchecked Sendable {
             continuation.finish()
         }
     }
-}
-
-/// The staging file a client waits on, written as the computer sends it.
-private final class StagingFile: Writer, @unchecked Sendable {
-    private let fd: Int32
-    private let lock = NSLock()
-    private(set) var written: Int64 = 0
-    private(set) var failed = false
-
-    init(url: URL) throws {
-        fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { throw ComputerBridgeError("Cannot stage the download.") }
-    }
-
-    func write(_ data: Data) throws {
-        lock.lock(); defer { lock.unlock() }
-        guard !failed else { return }
-        let count = data.withUnsafeBytes { Glibc.write(fd, $0.baseAddress, data.count) }
-        if count == data.count { written += Int64(count) } else { failed = true }
-    }
-
-    func close() throws {}
-    func finish() { Glibc.close(fd) }
 }

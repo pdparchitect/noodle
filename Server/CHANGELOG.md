@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Browser and Applet include AppArmor profiles for Ubuntu 24.04 so opening the first page no longer stops the service. Both check at startup that WebKit can create its sandbox and explain how to fix a missing prerequisite.
+
+## [0.22.0] - 2026-12-30
+
 ### Added
 
 - Linux computers: Noodle Server Computer runs whole Ubuntu 24.04 systems with their own desktop, on either processor with KVM, for people to make, give to their bots and watch, as Windows and macOS computers. The first one sets Ubuntu up by itself; each one after it is a copy, ready in minutes. Bots work in bash, with `sudo`, and can install software and run services. A plan names them `ubuntu-24.04` in its computer `types`.
@@ -14,6 +20,10 @@
 ### Changed
 
 - Computers from Noodle Computer’s own images, Desktop and Shell, are called containers, not Linux computers.
+
+### Fixed
+
+- `ncomputerctl set --network` applies to Linux, Windows and macOS computers from their next start, as to containers.
 
 ## [0.21.0] - 2026-12-30
 

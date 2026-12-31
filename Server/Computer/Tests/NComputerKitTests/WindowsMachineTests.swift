@@ -36,6 +36,18 @@ final class WindowsMachineTests: XCTestCase {
         XCTAssertTrue(line.contains("-daemonize"), "It outlives a restart of ncomputerd")
     }
 
+    /// A computer whose network is off has no network card at all, so that QEMU adds none of its own, as on the Mac;
+    /// the agent's port is not on the network and stays.
+    func testWithItsNetworkOffWindowsHasNoNetworkCard() {
+        var machine = WindowsMachine(folder: folder, firmware: firmware, cpus: 4, memoryGiB: 8, architecture: .arm64)
+        XCTAssertTrue(machine.arguments().joined(separator: " ").contains("-nic user,model=virtio-net-pci"))
+        machine.network = false
+        let line = machine.arguments().joined(separator: " ")
+        XCTAssertTrue(line.contains("-nic none"), line)
+        XCTAssertFalse(line.contains("virtio-net"), line)
+        XCTAssertTrue(line.contains("name=org.noodle.agent"))
+    }
+
     /// On an x86_64 machine Windows runs as a PC: QEMU's q35, Hyper-V's enlightenments Windows expects of a virtual
     /// machine, the TPM on its LPC bus, and a VGA adapter where Arm has ramfb.
     func testOnAPCItRunsAsAPC() {

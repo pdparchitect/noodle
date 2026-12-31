@@ -76,6 +76,9 @@ import Observation
     private var entries: [Entry] = []
     /// The person's messages the Hub still shows as not taken, by conversation.
     @ObservationIgnored private var waiting: [UUID: Set<UUID>] = [:]
+    /// Each transcript as it was when what the bot wrote there, and which messages it took, was last sent.
+    @ObservationIgnored private var sentFrom: [UUID: [Int64]] = [:]
+    @ObservationIgnored private var checkedFrom: [UUID: [Int64]] = [:]
     /// What each bot was last said to be doing.
     @ObservationIgnored private var reported: [UUID: LinkBotPhase] = [:]
     @ObservationIgnored private var needsFullSync = true
@@ -177,6 +180,7 @@ import Observation
         let conversations = full ? Set(entries.flatMap { $0.threads.map(\.conversation) }) : changedConversations
         let messages = changedMessages
         needsFullSync = false
+        if full { sentFrom = [:]; checkedFrom = [:] }
         botsChanged = false
         changedConversations = []
         changedMessages = []
@@ -188,10 +192,9 @@ import Observation
             for id in read { try await syncMessages(id) }
             // Reactions the Hub told of while this Mac was away come with the latest messages.
             if full { for id in read { try await syncRecentReactions(id) } }
-            try wake(for: messages)
+            try await wake(for: messages)
             try await publishChanges()
-            try await sendReplies()
-            try await sendReactions()
+            try await sendWritten()
             try await sendEffects()
             try await sendDelivered()
             try await sendPhases()
@@ -356,9 +359,14 @@ import Observation
                 conversationID: conversation, after: thread.synced, limit: 100)))) else {
                 throw LinkError("The Hub sent an unexpected answer.")
             }
-            var known = Set(try repository.loadMessages(conversationID: conversation).map(\.id))
+            // The transcript is read and the page written off the main thread, once per page, as `HubMirror` does.
+            var known = Set(try await repository.readMessages(conversationID: conversation).map(\.id))
+            var copies: [ChatMessage] = []
             for message in page.messages {
-                if message.author == .you, !message.delivered { waiting[conversation, default: []].insert(message.id) }
+                if message.author == .you, !message.delivered {
+                    waiting[conversation, default: []].insert(message.id)
+                    checkedFrom[conversation] = nil
+                }
                 if message.author == .you, message.delivered { waiting[conversation]?.remove(message.id) }
                 guard !known.contains(message.id), message.call == nil else { continue }
                 try await fetchMissing(message.attachments, in: conversation)
@@ -368,14 +376,18 @@ import Observation
                 case .bot: .agent(agent)
                 case .system: .system
                 }
-                try repository.append(ChatMessage(id: message.id, conversationID: conversation, author: author, body: message.body,
-                                                  createdAt: message.createdAt,
-                                                  delivery: message.author == .you && !message.delivered ? .queued : .delivered,
-                                                  attachmentIDs: message.attachments.map(\.id)))
+                copies.append(ChatMessage(id: message.id, conversationID: conversation, author: author, body: message.body,
+                                          createdAt: message.createdAt,
+                                          delivery: message.author == .you && !message.delivered ? .queued : .delivered,
+                                          attachmentIDs: message.attachments.map(\.id)))
                 known.insert(message.id)
                 if message.author == .you { woke = true }
             }
-            for message in page.messages where try copyReactions(of: message) { woke = true }
+            if !copies.isEmpty {
+                let repository = repository
+                try await Task.detached { [copies] in try repository.append(contentsOf: copies) }.value
+            }
+            if try await !copyReactions(of: page.messages).isEmpty { woke = true }
             if let latest = page.messages.last?.createdAt, var copy = try repository.loadConversations().first(where: { $0.id == conversation }) {
                 copy.updatedAt = max(copy.updatedAt, latest)
                 try repository.updateConversation(copy)
@@ -389,18 +401,29 @@ import Observation
         if woke, let agent = thread(conversation)?.agent { onMessages?([agent]) }
     }
 
-    /// Makes the person's reactions to a message here the Hub's, and says whether any changed.
-    private func copyReactions(of message: LinkMessage) throws -> Bool {
-        guard let copy = try repository.loadMessages(conversationID: message.conversationID).first(where: { $0.id == message.id }) else {
-            return false
-        }
-        let wanted = Set(message.reactions.filter { $0.author == .you }.map(\.emoji))
-        let present = Set((copy.reactions ?? []).filter { $0.author == .user }.map(\.emoji))
-        for emoji in wanted.symmetricDifference(present).sorted() {
-            _ = try repository.setReaction(conversationID: message.conversationID, messageID: message.id, author: .user,
-                                           emoji: emoji, present: wanted.contains(emoji))
-        }
-        return wanted != present
+    /// Makes the person's reactions to messages here the Hub's, and says in which conversations any changed.
+    private func copyReactions(of messages: [LinkMessage]) async throws -> Set<UUID> {
+        let repository = repository
+        return try await Task.detached {
+            var changed: Set<UUID> = []
+            for (conversation, messages) in Dictionary(grouping: messages, by: \.conversationID) {
+                // The person's reactions to each message here, kept up to date: one may be told of twice.
+                var present = Dictionary(try repository.loadMessages(conversationID: conversation).map { copy in
+                    (copy.id, Set((copy.reactions ?? []).filter { $0.author == .user }.map(\.emoji)))
+                }, uniquingKeysWith: { first, _ in first })
+                for message in messages {
+                    let wanted = Set(message.reactions.filter { $0.author == .you }.map(\.emoji))
+                    guard let had = present[message.id], had != wanted else { continue }
+                    for emoji in wanted.symmetricDifference(had).sorted() {
+                        _ = try repository.setReaction(conversationID: conversation, messageID: message.id, author: .user,
+                                                       emoji: emoji, present: wanted.contains(emoji))
+                    }
+                    present[message.id] = wanted
+                    changed.insert(conversation)
+                }
+            }
+            return changed
+        }.value
     }
 
     /// Copies the person's reactions to the latest messages, which may have changed while this Mac was away.
@@ -408,38 +431,29 @@ import Observation
         guard let agent = thread(conversation)?.agent,
               case .messages(let page) = try await pairing.request(.host(.messagePage(LinkMessagePage(conversationID: conversation,
                                                                                                     limit: 100)))) else { return }
-        var changed = false
-        for message in page.messages where try copyReactions(of: message) { changed = true }
-        if changed { onMessages?([agent]) }
+        if try await !copyReactions(of: page.messages).isEmpty { onMessages?([agent]) }
     }
 
     /// Copies the reactions of messages the Hub said changed, and wakes their bots for them.
-    private func wake(for messages: [LinkMessage]) throws {
-        var bots: Set<UUID> = []
-        for message in messages where try copyReactions(of: message) {
-            if let agent = thread(message.conversationID)?.agent { bots.insert(agent) }
-        }
+    private func wake(for messages: [LinkMessage]) async throws {
+        guard !messages.isEmpty else { return }
+        let bots = Set(try await copyReactions(of: messages).compactMap { thread($0)?.agent })
         if !bots.isEmpty { onMessages?(bots.sorted { $0.uuidString < $1.uuidString }) }
     }
 
     /// Sends the bot's reactions here, and those it took back, in order.
-    private func sendReactions() async throws {
-        for entry in entries where !entry.archived {
-            for thread in entry.threads {
-                let bot = MessageAuthor.agent(entry.agent), sent = thread.reactionsSent ?? 0
-                let all: [MessageReactionChange] = try repository.loadMessages(conversationID: thread.conversation)
-                    .flatMap { $0.reactionChanges ?? [] }
-                let changes = all.filter { $0.author == bot && $0.sequence > sent }.sorted { $0.sequence < $1.sequence }
-                for change in changes {
-                    do {
-                        _ = try await pairing.request(.host(.react(LinkReactionChange(
-                            conversationID: thread.conversation, messageID: change.messageID, emoji: change.emoji, present: !change.removed))))
-                    } catch let failure as LinkError where failure.message == "There is no such message." {
-                        // A message the Hub never had.
-                    }
-                    setThread(thread.conversation) { $0.reactionsSent = change.sequence }
-                }
+    private func sendReactions(in messages: [ChatMessage], of agent: UUID, thread: Thread) async throws {
+        let bot = MessageAuthor.agent(agent), sent = thread.reactionsSent ?? 0
+        let all: [MessageReactionChange] = messages.flatMap { $0.reactionChanges ?? [] }
+        let changes = all.filter { $0.author == bot && $0.sequence > sent }.sorted { $0.sequence < $1.sequence }
+        for change in changes {
+            do {
+                _ = try await pairing.request(.host(.react(LinkReactionChange(
+                    conversationID: thread.conversation, messageID: change.messageID, emoji: change.emoji, present: !change.removed))))
+            } catch let failure as LinkError where failure.message == "There is no such message." {
+                // A message the Hub never had.
             }
+            setThread(thread.conversation) { $0.reactionsSent = change.sequence }
         }
     }
 
@@ -465,21 +479,31 @@ import Observation
         }
     }
 
-    /// Sends the bot's new messages, with their files, in order.
-    private func sendReplies() async throws {
+    /// Sends what each bot wrote and reacted with since. Runs each second, so a transcript is read only once it changed.
+    private func sendWritten() async throws {
         // The Hub takes nothing from an archived bot; what it wrote meanwhile goes once it is back.
         for entry in entries where !entry.archived {
             for thread in entry.threads {
-                let messages = try repository.loadMessages(conversationID: thread.conversation)
-                    .filter { $0.author == .agent(entry.agent) && $0.createdAt > thread.postedUpTo }
-                guard !messages.isEmpty else { continue }
-                let files = Dictionary(try repository.loadAttachments(conversationID: thread.conversation).map { ($0.id, $0) },
-                                       uniquingKeysWith: { first, _ in first })
-                for message in messages {
-                    try await post(message, to: thread.conversation, files: files)
-                    setThread(thread.conversation) { $0.postedUpTo = message.createdAt }
-                }
+                // Taken before reading, so what is written meanwhile is read next time.
+                let stamp = repository.messagesStamp(conversationID: thread.conversation)
+                guard let stamp, sentFrom[thread.conversation] != stamp else { continue }
+                let messages = try await repository.readMessages(conversationID: thread.conversation)
+                try await sendReplies(in: messages, of: entry.agent, thread: thread)
+                try await sendReactions(in: messages, of: entry.agent, thread: thread)
+                sentFrom[thread.conversation] = stamp
             }
+        }
+    }
+
+    /// Sends the bot's new messages, with their files, in order.
+    private func sendReplies(in messages: [ChatMessage], of agent: UUID, thread: Thread) async throws {
+        let messages = messages.filter { $0.author == .agent(agent) && $0.createdAt > thread.postedUpTo }
+        guard !messages.isEmpty else { return }
+        let files = Dictionary(try repository.loadAttachments(conversationID: thread.conversation).map { ($0.id, $0) },
+                               uniquingKeysWith: { first, _ in first })
+        for message in messages {
+            try await post(message, to: thread.conversation, files: files)
+            setThread(thread.conversation) { $0.postedUpTo = message.createdAt }
         }
     }
 
@@ -534,11 +558,15 @@ import Observation
     /// Tells the Hub which of the person's messages the bot has taken.
     private func sendDelivered() async throws {
         for (conversation, ids) in waiting where !ids.isEmpty {
-            let taken = try repository.loadMessages(conversationID: conversation)
+            let stamp = repository.messagesStamp(conversationID: conversation)
+            guard let stamp, checkedFrom[conversation] != stamp else { continue }
+            let taken = try await repository.readMessages(conversationID: conversation)
                 .filter { ids.contains($0.id) && $0.author == .user && $0.delivery == .delivered }.map(\.id)
-            guard !taken.isEmpty else { continue }
-            _ = try await pairing.request(.host(.delivered(conversationID: conversation, messageIDs: taken)))
-            waiting[conversation]?.subtract(taken)
+            if !taken.isEmpty {
+                _ = try await pairing.request(.host(.delivered(conversationID: conversation, messageIDs: taken)))
+                waiting[conversation]?.subtract(taken)
+            }
+            checkedFrom[conversation] = stamp
         }
     }
 

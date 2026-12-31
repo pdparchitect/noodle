@@ -70,7 +70,7 @@ instead, unless it also has `"touch": true`, for one where everything works by t
 start without under `"assets"`, such as `"assets": ["game.wasm", "data/level1.pak"]`, and the page downloads
 them, with a progress bar, before it starts. Its button can then be
 `button-play.svg`, **Play in Browser**, or `button-try.svg`, **Try in Browser**. A noodlet can
-have up to 2,000 files and 200 MB. Files kept in Git LFS can't be installed.
+have up to 2,000 files and 200 MB. Applet publishes files of up to 40 MB each. Files kept in Git LFS can't be installed.
 
 ## Publish noodlets to GitHub
 

@@ -14,7 +14,8 @@ Rook is incubating and releases on its own: never with Noodle, its companions or
 signs, notarizes and verifies the app, creates `rook-vX.Y.Z`, publishes the ZIP and DMG with the Setup Guide and User Guide PDFs, and updates
 `rook-latest`. A version that is already released, or has no dated section, publishes nothing.
 
-Rook uses the same signing secrets and Sparkle key as Noodle. The repository and release assets must be
+Rook is signed with the same certificate, notarization key and Sparkle key as Noodle. Its copies of those secrets
+are in the `rook-mac-release` environment, which only `main` may use; when one changes in `mac-release`, change it there too. The repository and release assets must be
 public for unauthenticated downloads and updates.
 
 ## Downloads and updates

@@ -46,7 +46,7 @@ public struct AppletToolProvider: ToolProvider {
         case .scroll: target + ["target", "toX", "toY"]
         case .drag: target + ["x", "y", "toX", "toY"]
         case .screenshot, .recordStop: target + ["output"]
-        case .record: target + ["script", "output"]
+        case .record: target + ["script", "duration", "output"]
         case .recordStart: target + ["duration"]
         case .step: target + ["frames"]
         case .present: ["path", "id", "session", "conversation", "script", "picture", "video"]
@@ -78,7 +78,7 @@ public struct AppletToolProvider: ToolProvider {
             "x": number("Viewport points."), "y": number("Viewport points."),
             "toX": number("Viewport points."), "toY": number("Viewport points."),
             "output": ["type": "string", "format": "noodle-file", "noodle/access": "write", "description": "New workspace file to create."],
-            "duration": number("Seconds, at most 60."),
+            "duration": number("Seconds, at most 300."),
             "frames": integer("1–600."),
         ]
     }()

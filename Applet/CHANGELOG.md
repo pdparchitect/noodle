@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The sound in a recording of a noodlet that draws slowly lasts to the end. It could jump back, and stop before the picture did.
+- When GitHub refuses a file while you publish a noodlet, Applet names the file, its size and GitHub’s reason. It only said that GitHub couldn’t answer.
+- Applet says a file is too large for GitHub before you publish, not after uploading for a while. The most is 40 MB for each file, and bots now know to compress or split larger ones.
+
+## [0.39.0] - 2026-12-30
+
 ### Added
 
 - Noodle’s new Library lists your noodlets by category, with the ones you opened last first, and plays their preview videos. Those you hide here stay out of it.
@@ -12,7 +20,12 @@
 
 ### Changed
 
+- Bots can record a noodlet for up to 5 minutes, not 1. Without a length, a recording still lasts 30 seconds.
 - With Show in Dock off, Noodle Applet is now in the Dock while a noodlet or any other window is open, so it has its menu bar and is in the app switcher like any other app. It leaves the Dock when you close the last one. With one noodlet open, the icon is that noodlet’s own.
+
+### Fixed
+
+- The sound of a noodlet’s recording stays with its picture. It ran ahead, more the longer the recording, when the Mac was busy.
 
 ## [0.38.0] - 2026-12-30
 

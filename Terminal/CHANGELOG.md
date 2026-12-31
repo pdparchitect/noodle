@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-30
+
 ### Added
 
 - `/private` shares files and secrets with your own bot without putting them in the conversation, answers what the bot asks for, and removes what you shared.

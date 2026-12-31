@@ -220,6 +220,7 @@ struct PionApp: App {
     }
 
     private var harnessUpdates: Task<Void, Never>?
+    private var menuBar: PionMenuBar?
     /// Services › Send to Agent…, as in Noodle.
     private lazy var services = NoodleServices(publish: { [weak self] in self?.model.publishShareDestinations() },
                                                deliver: { [weak self] in await self?.model.deliverShared() })
@@ -266,7 +267,13 @@ struct PionApp: App {
             view.sizingOptions = []
             return view
         }
-        if !model.isScripted { connectNotifications() }
+        if !model.isScripted {
+            connectNotifications()
+            model.keepRunning.start()
+            menuBar = PionMenuBar(model: model, open: { [weak self] in self?.showConversation($0) },
+                                  openMain: { [weak self] in self?.window.openMain?() },
+                                  newInvestigation: { [weak self] in self?.window.sheet = .newInvestigation })
+        }
         model.start()
         if !model.isScripted { calls.ringPendingCalls() }
         // As in Noodle, what floated when Pion quit floats again.
@@ -340,6 +347,7 @@ struct PionApp: App {
 
     func applicationWillTerminate(_ notification: Notification) {
         harnessUpdates?.cancel()
+        if !model.isScripted { model.keepRunning.quit() }
         model.stop()
     }
 }

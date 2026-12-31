@@ -185,6 +185,11 @@ public final class WorkspaceMailbox: @unchecked Sendable {
         _ = try publishData(data, named: name, replaceExisting: replaceExisting)
     }
 
+    /// Leaves a file that already holds the data as it is, for those brought up to date again and again.
+    public func updateData(_ data: Data, named name: String) throws {
+        if (try? read(name, limit: data.count)) != data { try writeData(data, named: name) }
+    }
+
     /// Unlike an optional seed write, a result file must fail if its name is occupied.
     public func writeNewData(_ data: Data, named name: String) throws {
         guard try publishData(data, named: name, replaceExisting: false) else { throw Self.invalid() }
@@ -228,11 +233,21 @@ public final class WorkspaceMailbox: @unchecked Sendable {
         var original = stat(), present = stat()
         if fstat(input, &original) == 0, fstatat(descriptor, name, &present, AT_SYMLINK_NOFOLLOW) == 0,
            present.st_mode & S_IFMT == S_IFREG, present.st_nlink == 1, present.st_size == original.st_size { return }
-        try copy(from: input, named: name)
+        try copy(from: input, named: name, cloning: true)
     }
 
-    private func copy(from input: Int32, named name: String) throws {
+    private func copy(from input: Int32, named name: String, cloning: Bool = false) throws {
         let temporary = "." + UUID().uuidString.lowercased()
+        #if canImport(Darwin)
+        // A clone shares the source's blocks, so nothing is written and no space taken until one of them changes.
+        // Another volume, or one that cannot clone, gets a full copy below.
+        if cloning, fclonefileat(input, descriptor, temporary, UInt32(CLONE_NOOWNERCOPY)) == 0 {
+            defer { unlinkat(descriptor, temporary, 0) }
+            guard fchmodat(descriptor, temporary, 0o600, AT_SYMLINK_NOFOLLOW) == 0,
+                  renameat(descriptor, temporary, descriptor, name) == 0 else { throw Self.invalid() }
+            return
+        }
+        #endif
         let output = openat(descriptor, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard output >= 0 else { throw Self.invalid() }
         defer { close(output); unlinkat(descriptor, temporary, 0) }
@@ -314,8 +329,8 @@ public final class WorkspaceMailbox: @unchecked Sendable {
             return
         }
         let target = try folder ?? WorkspaceMailbox(workspace: workspace, path: ".agents/skills/" + name, create: true)
-        try target.writeData(Data(), named: ".noodle-managed")
-        try target.writeData(Data(instructions.utf8), named: "SKILL.md")
+        try target.updateData(Data(), named: ".noodle-managed")
+        try target.updateData(Data(instructions.utf8), named: "SKILL.md")
         if let executable { try target.symlink(command, destination: executable.path) }
     }
 }

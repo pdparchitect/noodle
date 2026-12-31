@@ -28,7 +28,7 @@ extension NoodletVideoWriter {
     public nonisolated static let audioRate = 48000.0
     /// A film stopped once its time is up but still owing frames, because filming fell behind real time, gets this
     /// long to finish them.
-    nonisolated static let catchUp = Duration.seconds(10)
+    private var catchUp: Duration { .seconds(AppletOperation.filmingGrace(for: duration)) }
 
     public let url: URL
     private let film: NoodletFilm?
@@ -101,8 +101,8 @@ extension NoodletVideoWriter {
     /// time gets `catchUp` longer.
     public func played() async {
         guard let task else { return }
-        let deadline = Task { [duration] in
-            if (try? await Task.sleep(for: .seconds(duration) + Self.catchUp)) != nil { task.cancel() }
+        let deadline = Task { [duration, catchUp] in
+            if (try? await Task.sleep(for: .seconds(duration) + catchUp)) != nil { task.cancel() }
         }
         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         deadline.cancel()
@@ -210,8 +210,8 @@ extension NoodletVideoWriter {
     public func finish() async throws {
         // Stopped once its time is up, a film that fell behind still finishes the frames it owes.
         if film != nil, let started, let task, ContinuousClock.now - started >= .seconds(duration) {
-            let deadline = Task {
-                try? await Task.sleep(for: Self.catchUp)
+            let deadline = Task { [catchUp] in
+                try? await Task.sleep(for: catchUp)
                 task.cancel()
             }
             await task.value

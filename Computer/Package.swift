@@ -99,6 +99,7 @@ let package = Package(
         .testTarget(name: "ComputerExternalTests", dependencies: ["ComputerExternal"]),
         .testTarget(name: "ComputerStorageTests", dependencies: ["ComputerEngine", "NoodleComputer", "ComputerExternal",
             .product(name: "ComputerService", package: "Core"),
+            .product(name: "ComputerContainers", package: "Containers"),
             .product(name: "NIOCore", package: "swift-nio"), .product(name: "NIOPosix", package: "swift-nio"),
             .product(name: "NIOSSH", package: "swift-nio-ssh")])
     ],

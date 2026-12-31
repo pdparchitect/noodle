@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import ComputerBridge
+import ComputerContainers
 import XCTest
 @testable import ComputerEngine
 @testable import NoodleComputer

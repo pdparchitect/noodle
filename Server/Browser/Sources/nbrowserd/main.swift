@@ -5,6 +5,7 @@ import BrowserBridge
 import Foundation
 import Glibc
 import NBrowserKit
+import NoodleWPE
 import SurfaceEncoding
 import TrustedFiles
 
@@ -56,6 +57,8 @@ for name in named.isEmpty ? configuration.clients : named {
     }
     users.insert(entry.pointee.pw_uid)
 }
+
+if let problem = WPEWebKit.sandboxProblem() { fail(problem) }
 
 let data = configuration.data
 // Files a client hands over with its transfers, in a folder only nbrowserd opens.

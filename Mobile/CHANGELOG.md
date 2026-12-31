@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Tap an annotation in a conversation to read it: your comment, then the text or picture it is about. It opened as a plain file, with IDs, or showed only its name.
+
+## [0.70.0] - 2026-12-30
+
 ### Added
 
 - Library, in the … menu: your noodlets by category, with the ones you opened last under Recent, then your computers and browsers, from every Hub you joined. Tap a card to open it, or touch and hold a noodlet to play its preview video. It follows the space you're in.
@@ -13,7 +19,6 @@
 ### Changed
 
 - Play shows every noodlet your Hubs keep for you, the ones you opened last first. It used to look for them in your conversations, so older ones went missing.
-
 - What you pin in All follows you through iCloud to your Mac and your other devices, as your own spaces do, and stays in the order you put it in on the Mac. The first time, the pins each device had are put together, so none is lost.
 
 ### Fixed

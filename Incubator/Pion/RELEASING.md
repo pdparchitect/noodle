@@ -14,7 +14,8 @@ Pion is incubating and releases on its own: never with Noodle, its companions or
 signs, notarizes and verifies the app, creates `pion-vX.Y.Z`, publishes the ZIP and DMG with the Setup Guide and User Guide PDFs, and updates
 `pion-latest`. A version that is already released, or has no dated section, publishes nothing.
 
-Pion uses the same signing secrets and Sparkle key as Noodle. The repository and release assets must be
+Pion is signed with the same certificate, notarization key and Sparkle key as Noodle. Its copies of those secrets
+are in the `pion-mac-release` environment, which only `main` may use; when one changes in `mac-release`, change it there too. The repository and release assets must be
 public for unauthenticated downloads and updates.
 
 ## Downloads and updates

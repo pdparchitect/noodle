@@ -27,6 +27,73 @@ final class RepositoryTests: XCTestCase {
         }
     }
 
+    /// A long conversation is megabytes, so a new message is added to its end: the rest is neither read nor written again.
+    func testANewMessageIsWrittenWithoutTheRestOfTheConversation() throws {
+        let conversation = try repository.createAgent(named: "Steady").conversation.id
+        let file = repository.conversationDirectory(id: conversation).appendingPathComponent("messages.json")
+        let history = (0..<400).map { ChatMessage(conversationID: conversation, author: .user, body: "Message \($0) " + String(repeating: "x", count: 200), delivery: .delivered) }
+        try repository.append(contentsOf: history)
+        let place = try firstBlock(file), reads = repository.transcriptReads.all
+
+        let one = ChatMessage(conversationID: conversation, author: .user, body: "One ]}\n]", delivery: .delivered)
+        let page = (0..<3).map { ChatMessage(conversationID: conversation, author: .system, body: "Page \($0) é", delivery: .delivered) }
+        try repository.append(one)
+        try repository.append(contentsOf: page)
+        try repository.append(contentsOf: [])
+        XCTAssertEqual(try firstBlock(file), place)
+        XCTAssertEqual(repository.transcriptReads.all, reads)
+
+        // The file is what writing all of it gives.
+        let stored = try Data(contentsOf: file), messages = try repository.loadMessages(conversationID: conversation)
+        XCTAssertEqual(messages.map(\.id), (history + [one] + page).map(\.id))
+        XCTAssertEqual(messages.last?.body, "Page 2 é")
+        try repository.write(messages, to: file)
+        XCTAssertEqual(try Data(contentsOf: file), stored)
+        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path)
+            .contains { $0.hasPrefix(".noodle-write-") })
+    }
+
+    /// One edited by hand, or saved another way, is written in full, and a broken one is still refused.
+    func testAMessageIsAddedToAConversationSavedAnotherWay() throws {
+        let conversation = try repository.createAgent(named: "Steady").conversation.id
+        let file = repository.conversationDirectory(id: conversation).appendingPathComponent("messages.json")
+        let first = ChatMessage(conversationID: conversation, author: .user, body: "First", delivery: .delivered)
+        for ending in ["", "\n"] {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            try (encoder.encode([first]) + Data(ending.utf8)).write(to: file)
+            let next = ChatMessage(conversationID: conversation, author: .user, body: "Next", delivery: .delivered)
+            try repository.append(next)
+            XCTAssertEqual(try repository.loadMessages(conversationID: conversation).map(\.id), [first.id, next.id])
+        }
+        try Data("[\n\n]".utf8).write(to: file)
+        try repository.append(first)
+        XCTAssertEqual(try repository.loadMessages(conversationID: conversation).map(\.id), [first.id])
+        try Data("[ {".utf8).write(to: file)
+        XCTAssertThrowsError(try repository.append(first))
+        XCTAssertEqual(try Data(contentsOf: file), Data("[ {".utf8))
+    }
+
+    /// Bots' workspaces are brought up to date at each launch and change, so what is already right is left as it is.
+    func testABotsInstructionsAreWrittenOnlyWhenTheyChange() throws {
+        let agent = try repository.createAgent(named: "Steady").agent
+        let directory = repository.directory(for: agent)
+        let names = ["AGENTS.md", ".agents/skills/messenger/SKILL.md", ".agents/skills/preferences-and-memory/SKILL.md", ".agents/skills/tips/SKILL.md"]
+        func files() throws -> [UInt64] {
+            try names.map { try XCTUnwrap(FileManager.default.attributesOfItem(atPath: directory.appendingPathComponent($0).path)[.systemFileNumber] as? UInt64) }
+        }
+        try repository.synchronizeAgentWorkspace(agent)
+        let before = try files()
+        try repository.synchronizeAgentWorkspace(agent)
+        XCTAssertEqual(try files(), before)
+
+        // One the bot changed is put right, at the same size too.
+        let skill = directory.appendingPathComponent(names[1]), contents = try Data(contentsOf: skill)
+        try Data(repeating: 65, count: contents.count).write(to: skill)
+        try repository.synchronizeAgentWorkspace(agent)
+        XCTAssertEqual(try Data(contentsOf: skill), contents)
+    }
+
     /// Several loops list the conversations every second; an unchanged one is not read again,
     /// but an edit, a new conversation or a deleted one is seen.
     func testUnchangedConversationsAreNotReadAgainButChangesAreSeen() throws {
@@ -665,6 +732,23 @@ final class RepositoryTests: XCTestCase {
         XCTAssertEqual(attachment.mediaType, "image/png")
         XCTAssertEqual(attachment.byteCount, Int64(imageData.count))
         XCTAssertEqual(try Data(contentsOf: repository.attachmentFileURL(attachment)), imageData)
+    }
+
+    /// A file only a Hub has yet is listed from its record alone, which is not read again until the file comes.
+    func testAttachmentsWithoutTheirFileAreNotReadAgainUntilItComes() throws {
+        let created = try repository.createAgent(named: "Pictures")
+        let png = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP438DwHwAGgAJ/EEwb4QAAAABJRU5ErkJggg=="))
+        let imported = try repository.importAttachment(data: png, originalFilename: "dot.png", into: created.conversation.id,
+                                                       mediaType: "application/octet-stream")
+        let file = repository.attachmentFileURL(imported)
+        try FileManager.default.removeItem(at: file)
+        XCTAssertEqual(try repository.loadAttachments(conversationID: created.conversation.id).map(\.id), [imported.id])
+        let reads = repository.attachmentRecords.reads
+        _ = try repository.loadAttachments(conversationID: created.conversation.id)
+        XCTAssertEqual(repository.attachmentRecords.reads, reads)
+
+        try png.write(to: file)
+        XCTAssertEqual(try repository.loadAttachments(conversationID: created.conversation.id).first?.mediaType, "image/png")
     }
 
     /// A device reading a conversation lists its attachments each time; an unchanged one is not

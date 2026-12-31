@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The build fills in the app's identifier and team; see Embed Helpers. -->
+	<key>Label</key>
+	<string>@APP@.keeper</string>
+	<key>BundleProgram</key>
+	<string>Contents/Helpers/PionKeeper</string>
+	<key>AssociatedBundleIdentifiers</key>
+	<string>@APP@</string>
+	<key>KeepAlive</key>
+	<true/>
+</dict>
+</plist>

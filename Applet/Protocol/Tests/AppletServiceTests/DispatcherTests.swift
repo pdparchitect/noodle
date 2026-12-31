@@ -422,6 +422,23 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
         XCTAssertEqual(stopped.text, "\(AppletOperation.cutRecording) It froze.")
     }
 
+    /// A video lasts up to five minutes, and whoever asks for one waits long enough to get it.
+    func testAVideoCanLastFiveMinutes() throws {
+        for operation in [AppletOperation.record, .recordStart] {
+            var request = AppletRequest(operation, sessionID: UUID())
+            request.text = operation == .record ? "return 1" : nil
+            request.duration = 300
+            XCTAssertNoThrow(try request.validate())
+            request.duration = 301
+            XCTAssertThrowsError(try request.validate())
+        }
+        XCTAssertEqual(AppletOperation.filmingGrace(for: 30), 10)
+        XCTAssertEqual(AppletOperation.filmingGrace(for: 300), 50)
+        let late = AppletOperation.filmingGrace(for: AppletOperation.longestRecording)
+        XCTAssertGreaterThan(Double(AppletOperation.record.timeout), AppletOperation.longestRecording + late)
+        XCTAssertGreaterThan(Double(AppletOperation.recordStop.timeout), late)
+    }
+
     /// A noodlet the person has in front of them stays up until its next version has taken its place.
     func testRestartingANoodletThePersonSeesReplacesItsWindow() async throws {
         let dispatcher = try dispatcher()

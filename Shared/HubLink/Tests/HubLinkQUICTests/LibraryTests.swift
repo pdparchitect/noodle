@@ -46,4 +46,13 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(found.map(\.title), ["Noodlets", "Browsers"])
         XCTAssertEqual(found.map { $0.items.map(\.title) }, [["Snake"], ["Snake Shop"]])
     }
+
+    /// A row names what was opened last first, then the rest in the order it lists them, and says how much it holds.
+    func testARowSaysWhatIsInIt() {
+        let items = [noodlet("Chess", opened: 5), noodlet("Dice"), noodlet("Go", opened: 9), noodlet("Hex")]
+        XCTAssertEqual(LibrarySection.names(of: items), "Go, Chess, Dice, Hex")
+        XCTAssertEqual(LibrarySection.names(of: items, limit: 2), "Go, Chess")
+        XCTAssertEqual(LibrarySection.category("games").counted(59), "59 noodlets")
+        XCTAssertEqual(LibrarySection.computers.counted(1), "1 computer")
+    }
 }

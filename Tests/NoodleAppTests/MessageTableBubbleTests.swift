@@ -283,6 +283,16 @@ import HubLink
         XCTAssertTrue(shows("All quiet overnight.", in: view))
     }
 
+    /// The person must hear of an alert, so it asks to break through a Focus; a reply does not.
+    func testAnAlertIsTimeSensitiveAndAReplyIsNot() throws {
+        let f = try fixture()
+        let alert = AgentNotifications.alertContent(from: f.a, subtitle: "Opened a group", body: "Look.", conversationID: f.directA.id)
+        XCTAssertEqual(alert.interruptionLevel, .timeSensitive)
+        XCTAssertNotNil(alert.sound)
+        let message = ChatMessage(conversationID: f.directA.id, author: .agent(f.a.id), body: "Done.", delivery: .delivered)
+        XCTAssertEqual(AgentNotifications.content(message: message, from: f.a, in: f.directA).interruptionLevel, .active)
+    }
+
     func testNotificationsAndPreviewsLeaveTablesOut() throws {
         let f = try fixture()
         let body = "Here you go:\n\n| Day | Messages |\n|---|---|\n| Sep 1 | 4 |\n\nAll **quiet**."

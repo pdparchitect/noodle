@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- A sandboxed app may only register a sandboxed helper. -->
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<!-- Where Pion notes that it is running. The build fills in the team and the app's identifier. -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>@TEAM@.@APP@.sharing</string>
+	</array>
+</dict>
+</plist>

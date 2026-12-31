@@ -4,6 +4,13 @@
 
 ### Added
 
+- Keep Pion running, in Settings > General: Pion opens at login, and again if it crashes or is force quit. While it stays closed or stops responding, a notification tells you after five minutes and then every hour. Until you turn it on, General is marked and the sidebar offers it.
+- Show Pion in the menu bar, in Settings > General. Its icon takes the color of your most severe open Investigation, red for critical and orange for high, and pulses while agents work on one. Its menu lists your recent open Investigations with their severity: click one to open it.
+
+## [0.29.0] - 2026-12-30
+
+### Added
+
 - Send a message from the command palette (⌘K): type @, an agent’s name and your message, such as @James have a look, then Return. It goes to that agent and the conversation opens. # does the same for an Investigation or group.
 - Pin computers, browsers and applet categories beside your Investigations, agents and groups: right-click one in the sidebar and choose Pin.
 - Drag your pins in the sidebar to put them in the order you want, in the list or as icons.

@@ -6,6 +6,23 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Changed
+
+- On Windows, Noodle hides computer and noodlet cards that your Hub or plan turns off and leaves that Hub out of Computers when computers are off.
+- The Library in the sidebar looks like your bots and groups: large icons when the sidebar shows icons, and rows that name what you opened last in a list.
+
+### Fixed
+
+- On Windows, opening a chat from the command palette no longer briefly replaces sidebar pictures with initials.
+- On Windows, the attachment and send buttons line up with the message box and have equal spacing.
+- Typing no longer stalls when a bot on a Noodle Hub changes its status or its tasks. Noodle read every conversation again each time; it now updates only that bot, and reads only the conversations that changed.
+- A message that arrives just as a Hub’s bots or groups change shows as unread and notifies you, as any other does.
+- Noodle no longer reads the whole conversation of every bot you share on a Noodle Hub each second. It reads one only when it changes, without holding up the window, and picks up messages and reactions with far less reading after your Mac was away.
+- A file you send a bot no longer takes its space on disk a second time, or is written a second time, until the bot changes its copy.
+- Far less is written to your disk. A new message is added to the end of its conversation, which was read and written again in full for each one, megabytes in a long one, and bots’ instructions are written only when they change.
+
+## [0.117.0] - 2026-12-30
+
 ### Added
 
 - Library in the sidebar: your noodlets by category, with the ones you opened last under Recent, then your computers and browsers, from this Mac and from your Hubs. Click a line to see them as cards, search them and open one. A noodlet’s card shows its preview, and plays its preview video when you rest the pointer on it; the small picture beside a name opens that bot’s profile. It follows the space you are in: a Hub’s space shows what that Hub keeps, and a space of your own what its bots made or use. Turn it on with View → Sidebar → Show Library. Categories, Recent and preview videos need the next version of Noodle Applet.
@@ -20,14 +37,11 @@ All notable changes to Noodle are documented here, following
 
 ### Changed
 
-- On Windows, Noodle hides computer and noodlet cards that your Hub or plan turns off and leaves that Hub out of Computers when computers are off.
 - What you pin in All, and its order, follows you through iCloud to your other Macs, your iPhone and your iPad, as your own spaces do. The first time, the pins each device had are put together, so none is lost. This Mac’s space, shown once you join a Hub, keeps the pins this Mac had.
 - Bots know about Linux computers, whole Ubuntu systems a Linux server runs, and that Desktop and Shell computers are containers.
 
 ### Fixed
 
-- On Windows, opening a chat from the command palette no longer briefly replaces sidebar pictures with initials.
-- On Windows, the attachment and send buttons line up with the message box and have equal spacing.
 - ⌘C followed quickly by ⌘V no longer opens Choose Conversation with Context. Its double tap, of whichever modifier you chose in Settings › Keybindings, counts only when no other key or mouse button is pressed with it or in between.
 - Holding ↑ or ↓ in the command palette (⌘K) moves through the whole list, not by one row.
 

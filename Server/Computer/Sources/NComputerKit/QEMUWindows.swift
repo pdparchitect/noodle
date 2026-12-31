@@ -51,8 +51,9 @@ import Glibc
         let (_, drivers) = try await media(progress: progress, windows: false)
 
         progress("Setting up Windows")
-        let machine = WindowsMachine(folder: folder, firmware: firmware, cpus: computer.cpuCount, memoryGiB: computer.memoryGiB,
+        var machine = WindowsMachine(folder: folder, firmware: firmware, cpus: computer.cpuCount, memoryGiB: computer.memoryGiB,
                                      displayMode: computer.windowsDisplayMode)
+        machine.network = computer.networkEnabled
         for directory in [machine.run, machine.tpm] { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
         // New files there, the disk among them, skip a copy-on-write file system's copying.
         _ = try? await Self.run("chattr", ["+C", folder.path])
@@ -294,8 +295,9 @@ import Glibc
 
     /// The computer's machine, with its folders and firmware variables ready.
     private func prepare(_ computer: Computer, in folder: URL, firmware: WindowsFirmware) throws -> WindowsMachine {
-        let machine = WindowsMachine(folder: folder, firmware: firmware, cpus: computer.cpuCount, memoryGiB: computer.memoryGiB,
+        var machine = WindowsMachine(folder: folder, firmware: firmware, cpus: computer.cpuCount, memoryGiB: computer.memoryGiB,
                                      displayMode: computer.windowsDisplayMode)
+        machine.network = computer.networkEnabled
         for directory in [machine.run, machine.tpm] { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
         if !FileManager.default.fileExists(atPath: machine.variables.path) {
             try FileManager.default.copyItem(at: firmware.variables, to: machine.variables)

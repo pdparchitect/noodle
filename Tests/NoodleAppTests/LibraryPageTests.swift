@@ -33,4 +33,18 @@ import XCTest
         }
         profile?.close()
     }
+
+    /// In the icon grid a category is a picture with its name and how much it holds, and a click opens its page.
+    func testACategoryInTheIconGridOpensItsPage() async throws {
+        let f = try fixture()
+        f.store.applets.noodlets = ["Chess", "Go"].map { title in
+            var item = AppletItem(path: "/\(title).noodlet", title: title, runtime: "html")
+            item.noodletID = UUID()
+            return item
+        }
+        let sidebar = host(VStack { SidebarLibrary(inList: false) }.frame(width: 360, height: 300).environment(f.store))
+        try await wait { sidebar.layoutSubtreeIfNeeded(); return self.hasControl("Other, 2 noodlets", in: sidebar) }
+        press(try await control("Other, 2 noodlets", in: sidebar))
+        XCTAssertEqual(f.store.libraryShown, .category(LibrarySection.other))
+    }
 }
