@@ -135,6 +135,19 @@ the people on your Hub if you're its admin. `/quit` leaves Noodle Terminal.
 
 To send a message that starts with a slash, type two.
 
+## Approvals
+
+When a bot needs your approval to use a tool, the call appears above the conversation,
+even in another space. Noodle Terminal sends a desktop notification on Mac and Linux
+and rings the terminal bell if it can’t send one.
+
+Press Control-R while writing a message, or type `/approvals`. Use the arrow keys to
+choose a call. Check the conversation, tool and full input. The bot’s reason appears
+separately. Page Up and Page Down scroll the details.
+
+Press `a` to approve or `d` to decline, then `y` to confirm. Escape cancels the choice or
+closes the review. Once you decide on any device, the call disappears.
+
 ## Keys
 
 - Return sends what you typed. Control-J starts a new line.

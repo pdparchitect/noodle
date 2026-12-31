@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Review a bot’s pending tool calls with Control-R and approve or decline each one.
+
 ### Changed
 
 - Share files and secrets with `/private` for one use, one hour or one day. You can still remove them early.
