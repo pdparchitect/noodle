@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- In Play, pause on a game to see a silent video preview when one is available.
+
+### What to Test
+
+- Swipe quickly through Play, then rest on a game with a video. Only the centre card should fade into a silent preview. Start the game or switch apps to stop it. Check that Reduce Motion and Low Power Mode keep pictures still and Low Data Mode on mobile data skips new video downloads.
+
 ## [0.72.0] - 2026-12-31
 
 ### Changed

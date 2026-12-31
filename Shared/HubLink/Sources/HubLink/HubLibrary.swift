@@ -58,10 +58,12 @@ import SurfaceWire
     }
 
     /// A copy of a noodlet's preview video, fetched once for as long as it stays the same; nil without one.
-    public func clip(of id: UUID) async throws -> URL? {
+    /// With downloads off, only a cached copy of the current revision is eligible.
+    public func clip(of id: UUID, allowDownload: Bool = true) async throws -> URL? {
         guard let noodlet = noodlets.first(where: { $0.id == id }), let revision = noodlet.clipRevision else { return nil }
         let pairing = pairing
         return try await NoodletPreview.file(id, revision: revision, kind: "mp4", in: folder) { offset in
+            guard allowDownload, !Task.isCancelled else { return nil }
             guard case .chunk(let data, let total) = try await pairing.request(.noodletClip(id: id, offset: offset)) else { return nil }
             return (data, offset + data.count >= total)
         }
