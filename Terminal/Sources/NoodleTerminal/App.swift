@@ -135,6 +135,7 @@ struct Command {
     }
     /// The messages the last search found, once the Hubs answer.
     var found: [HubList.MessageMatch]?
+    var approvals = ApprovalPanel()
     /// Each Hub's users, kept while the app runs so a user's choices and the list agree.
     var users: [ObjectIdentifier: HubUsers] = [:]
     lazy var commands: [Command] = makeCommands()
@@ -359,10 +360,10 @@ struct Command {
             output += "\u{1B}[\(index + 1);1H\u{1B}[0m\u{1B}[K" + line + Style.reset
         }
         onScreen = lines
-        output += "\u{1B}[\(cursorAt.row);\(cursorAt.column)H\u{1B}[?25h"
+        if !approvals.reviewing { output += "\u{1B}[\(cursorAt.row);\(cursorAt.column)H\u{1B}[?25h" }
         console.write(output)
         redrawScheduled = false
-        if let row, row.chats.isUnread(row.thread) { row.chats.markRead(row.thread) }
+        if !approvals.reviewing, let row, row.chats.isUnread(row.thread) { row.chats.markRead(row.thread) }
     }
 
     func scheduleRedraw() {
@@ -380,12 +381,21 @@ struct Command {
     /// a list, or else the status line. A list pushes the transcript up instead of covering it.
     private func frame() -> [String] {
         let height = console.rows
+        let calls = pendingApprovals
+        for _ in approvals.refresh(calls) { announceApproval() }
+        if approvals.reviewing {
+            return approvals.lines(calls, width: width, height: height)
+        }
         let listed = rows
         let row = current.flatMap { key in listed.first { $0.id == key } }
         let field = fieldLines(row)
         var below = listLines(listed)
-        below = Array(below.prefix(max(1, height - field.count - 3)))
-        let available = max(0, height - (2 + field.count + max(1, below.count)))
+        // Keep the approvals heading and first row even with a long picker or command list.
+        let reserved = calls.isEmpty ? 0 : 2
+        below = Array(below.prefix(max(1, height - field.count - 3 - reserved)))
+        let room = max(0, height - (2 + field.count + max(1, below.count)))
+        let header = approvals.lines(calls, width: width, height: room > 2 ? room - 1 : room)
+        let available = room - header.count
         let (all, spans) = transcript(row)
         // Scrolled back, the view stays on what it showed as messages arrive under it.
         if scroll > 0, lastTranscript.key == row?.id { scroll += all.count - lastTranscript.count }
@@ -399,8 +409,8 @@ struct Command {
         let shown = all[max(0, end - available)..<end]
         let padding = Array(repeating: "", count: available - shown.count)
         let rule = String(repeating: "─", count: width).styled(.dim)
-        cursorAt = cursorPosition(row, fieldTop: available + 2)
-        return padding + shown + [rule] + field + [rule] + (below.isEmpty ? [statusLine(listed, row)] : below)
+        cursorAt = cursorPosition(row, fieldTop: room + 2)
+        return header + padding + shown + [rule] + field + [rule] + (below.isEmpty ? [statusLine(listed, row)] : below)
     }
 
     /// The scroll that shows the lines `span` of a transcript `count` lines long, `available` at a time: as little
@@ -650,6 +660,7 @@ struct Command {
     // MARK: Keys
 
     func handle(_ key: Key) {
+        if approvals.reviewing { return handleApproval(key) }
         if picker != nil { return handlePicker(key) }
         if notice != nil, key != .escape {
             clearing?.cancel()
@@ -708,6 +719,7 @@ struct Command {
         case .control("c"):
             if prompt != nil { closeAsking() } else if input.isEmpty { quit() } else { setInput("") }
         case .control("j"): insert("\n")
+        case .control("r"): if prompt == nil { reviewApprovals() }
         case .control("l"): repaint()
         case .control("o"): if prompt == nil { nextSpace() }
         case .escape:

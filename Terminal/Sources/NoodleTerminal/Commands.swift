@@ -26,6 +26,9 @@ extension App {
             Command(name: "group", summary: "Choose a group", isAvailable: { [unowned self] in rows.contains { $0.thread.group != nil } }) {
                 [unowned self] _ in showThreads("groups", groups: true)
             },
+            Command(name: "approvals", summary: "Review calls waiting for your approval") {
+                [unowned self] _ in reviewApprovals()
+            },
             Command(name: "search", argument: "text", summary: "Find bots, groups and messages", fills: true, isAvailable: { [unowned self] in !hubs.chats.isEmpty }) {
                 [unowned self] in search($0)
             },
