@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-31
+
+### Changed
+
+- Updated the Hub connection code to recognise controller support in Library listings.
+
 ## [0.8.0] - 2026-12-31
 
 ### Added

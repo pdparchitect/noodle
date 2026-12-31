@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.31.1] - 2026-12-31
+
+### Changed
+
+- Select or point to a game card to see if it lacks controller support.
+
 ## [0.31.0] - 2026-12-31
 
 ### Added

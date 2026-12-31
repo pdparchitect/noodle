@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.74.0] - 2026-12-31
+
 ### Changed
 
 - Hold a game’s Library card to see whether it lacks controller support. When its maker is available, choose Ask for Controller Support to open an editable draft in their chat.
@@ -13,6 +15,8 @@
 
 ### What to Test
 
+- Check that Play shows only titles with controller support. Try a Library with one playable category and then two. Tabs should appear only with two or more.
+- Hold a game card without controller support in the Library. If its maker is available, choose Ask for Controller Support and check that the message opens as a draft.
 - On iPhone, open the second game in Play, bring up the switcher and choose the first game by touch and by controller. Check the title against the game that starts, then return to Play and check the highlighted card and preview.
 
 ## [0.73.0] - 2026-12-31

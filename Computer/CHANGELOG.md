@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.43.1] - 2026-12-31
+
+### Changed
+
+- Updated the controller code shared with Play. Computer controls are unchanged.
+
 ## [0.43.0] - 2026-12-31
 
 ### Added

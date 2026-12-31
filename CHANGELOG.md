@@ -6,6 +6,8 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.121.0] - 2026-12-31
+
 ### Changed
 
 - Play hides shelf hints when a controller is connected or after four seconds. On Mac, move the pointer to the bottom to bring them back. VoiceOver keeps them visible.
