@@ -20,7 +20,7 @@ enum ConversationAnnotationContent {
             into: source.conversationID, mediaType: source.mediaType, linkURL: source.url)
         do {
             let savedNote = AttachmentAnnotation(source: savedSource, quote: note.quote, comment: note.comment,
-                region: note.region, sourceMessageID: note.sourceMessageID)
+                region: note.region, sourceMessageID: note.sourceMessageID, pointContext: note.pointContext)
             let data = savedNote.region == nil ? Data(savedNote.textRepresentation.utf8) : content
             let attachment = try repository.importAnnotation(savedNote, content: data, on: source)
             return Saved(source: savedSource, attachment: attachment)

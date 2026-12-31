@@ -31,10 +31,13 @@ public struct AttachmentAnnotation: Codable, Hashable, Sendable {
     public let sourceMessageID: UUID?
     public let quote: String?
     public private(set) var comment: String
+    /// Keep the source and field permission out of the editable words of a screen note.
+    public private(set) var pointContext: String?
     public let region: Region?
 
     public init(source: ConversationAttachment, quote: String? = nil, comment: String, region: Region? = nil,
-                version: Int = 2, sourceMessageID: UUID? = nil) {
+                version: Int = 2, sourceMessageID: UUID? = nil, pointContext: String? = nil) {
+        self.pointContext = pointContext
         self.version = version
         sourceAttachmentID = source.id
         sourceFilename = source.originalFilename
@@ -46,7 +49,8 @@ public struct AttachmentAnnotation: Codable, Hashable, Sendable {
 
     /// One that arrived from elsewhere, such as a Noodle Hub; check `isValid` before keeping it.
     public init(version: Int, sourceAttachmentID: UUID, sourceFilename: String, sourceMessageID: UUID?, quote: String?,
-                comment: String, region: Region?) {
+                comment: String, region: Region?, pointContext: String? = nil) {
+        self.pointContext = pointContext
         self.version = version
         self.sourceAttachmentID = sourceAttachmentID
         self.sourceFilename = sourceFilename
@@ -67,6 +71,15 @@ public struct AttachmentAnnotation: Codable, Hashable, Sendable {
 
     public var fileExtension: String {
         version == 1 ? "pdf" : region == nil ? "txt" : "png"
+    }
+
+    /// Only Messenger joins these for a bot. People see the original comment on every device.
+    var forDelivery: Self {
+        guard let pointContext else { return self }
+        var copy = self
+        copy.comment += "\n\n" + pointContext
+        copy.pointContext = nil
+        return copy
     }
 
     public func replacingComment(_ comment: String) -> Self {

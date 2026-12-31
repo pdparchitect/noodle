@@ -323,6 +323,11 @@ enum LinkWireSamples {
             S.request("send.minimal", .send(LinkOutgoingMessage(conversationID: id(0x11), id: id(0x84), body: "Plain"))),
             S.request("send.written", .send(LinkOutgoingMessage(conversationID: id(0x11), id: id(0x8B), body: "Away", writtenAt: date(30)))),
             S.request("upload", .upload(conversationID: id(0x11), attachment: fullAttachment, offset: 0, data: Data([9, 8, 7]))),
+            S.request("upload.point", .upload(conversationID: id(0x11), attachment: LinkAttachment(
+                id: id(0x72), filename: "comment.png", mediaType: "image/png", byteCount: 1,
+                annotation: LinkAnnotation(version: 2, sourceAttachmentID: id(0x71), sourceFilename: "Desktop",
+                                           comment: "Here", region: .init(x: 0, y: 0, width: 0.25, height: 0.25),
+                                           pointContext: "Context from Desktop")), offset: 0, data: Data([1]))),
             S.request("upload.minimal", .upload(conversationID: id(0x11), attachment: minimalAttachment, offset: 524_288, data: Data())),
             S.request("download", .download(conversationID: id(0x11), attachmentID: id(0x70), offset: 524_288)),
             S.request("react", .react(LinkReactionChange(conversationID: id(0x11), messageID: id(0x80), emoji: "👍", present: true))),

@@ -2401,6 +2401,37 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.upload.point" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "upload" : {
+        "attachment" : {
+          "annotation" : {
+            "comment" : "Here",
+            "pointContext" : "Context from Desktop",
+            "region" : {
+              "height" : 0.25,
+              "width" : 0.25,
+              "x" : 0,
+              "y" : 0
+            },
+            "sourceAttachmentID" : "00000000-0000-0000-0000-000000000071",
+            "sourceFilename" : "Desktop",
+            "version" : 2
+          },
+          "byteCount" : 1,
+          "filename" : "comment.png",
+          "id" : "00000000-0000-0000-0000-000000000072",
+          "mediaType" : "image/png"
+        },
+        "conversationID" : "00000000-0000-0000-0000-000000000011",
+        "data" : "AQ==",
+        "offset" : 0
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.uploadBackground" : {
     "fetchesPictures" : true,
     "request" : {

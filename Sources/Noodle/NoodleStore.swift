@@ -2861,15 +2861,52 @@ final class NoodleStore {
         return saved.attachment
     }
 
+    private func contextFieldsForSending(_ fields: ContextFieldCapture?, to id: UUID) -> ContextFieldCapture? {
+        guard let fields, !fields.fields.isEmpty, !hubMirrors.contains(where: { $0.owns(conversation: id) }) else { return nil }
+        return fields
+    }
+
+    private func contextComment(_ context: FocusedContext, fields: ContextFieldCapture?) -> String {
+        let minutes = Int(ContextFieldGrants.lifetime / 60)
+        return context.comment + (fields == nil ? "" : "\nUntil \(minutes) minutes after this is sent, its fields can be filled with the context-fields tool.")
+    }
+
+    /// Keep both pictures in memory until Return. The popover displays the same PNG that is saved.
+    func editPoint(_ context: FocusedContext, image: CGImage, fields: ContextFieldCapture?, at point: CGPoint,
+                   in window: NSWindow, editor: AttachmentPreviewController, into id: UUID) throws {
+        guard let region = context.region else { throw WorkspaceError.invalidAttachment }
+        let fields = contextFieldsForSending(fields, to: id)
+        let file = "Capture — \(CaptureAttachment.filenameTitle(context.title)).png"
+        let raw = try CaptureAttachment.png(image)
+        let source = ConversationAttachment(conversationID: id, originalFilename: file, storedFilename: file,
+                                            mediaType: "image/png", byteCount: Int64(raw.count))
+        let attribution = contextComment(context, fields: fields)
+        let note = AttachmentAnnotation(source: source, quote: context.quote, comment: attribution, region: region)
+        let snapshot = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+        let marked = try AnnotationContent.data(for: note, snapshot: snapshot, pointing: true)
+        let title = [context.appName, context.windowTitle].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        var detail: [String] = []
+        if context.quote != nil { detail.append("The field’s text is sent too.") }
+        if fields != nil { detail.append("Bots can fill this field for \(Int(ContextFieldGrants.lifetime / 60)) minutes after sending.") }
+        if detail.isEmpty, let page = context.pageURL { detail.append(page) }
+        let preview = AttachmentPreviewController.PointPreview(anchor: point, region: region, png: marked, title: title,
+            detail: detail.isEmpty ? nil : detail.joined(separator: "\n"), windowName: context.title, attribution: attribution)
+        editor.focusConversationComposer = { NotificationCenter.default.post(name: .focusConversationComposer, object: id) }
+        editor.annotateConversation(in: window, source: source, quote: context.quote, point: preview) { [weak self] note, content, source in
+            guard let self, self.conversation(withID: id) != nil else { throw WorkspaceError.missingConversation(id) }
+            let attachment = try self.saveConversationAnnotation(note, content: content, source: source, sourceData: raw)
+            if let fields { self.contextFields.stage(fields, attachment: attachment.id) }
+        }
+    }
+
     /// Choose Conversation with Context: one annotation waits in the conversation's message field, sent only with
     /// the person's message. It marks the field on a picture of its window and quotes its text, or, without
     /// a picture, quotes the text alone. The window's fields wait with it: once sent, each bot it went to may
     /// fill them for a while. Bots on a Noodle Hub cannot reach this Mac's windows, so they are not offered that.
     func stageContext(_ context: FocusedContext, screenshot: CGImage?, fields: ContextFieldCapture? = nil, into conversationID: UUID) throws {
         guard conversations.contains(where: { $0.id == conversationID }) else { throw WorkspaceError.missingConversation(conversationID) }
-        let fields = fields.flatMap { $0.fields.isEmpty || hubMirrors.contains(where: { $0.owns(conversation: conversationID) }) ? nil : $0 }
-        let minutes = Int(ContextFieldGrants.lifetime / 60)
-        let comment = context.comment + (fields == nil ? "" : "\nUntil \(minutes) minutes after this is sent, its fields can be filled with the context-fields tool.")
+        let fields = contextFieldsForSending(fields, to: conversationID)
+        let comment = contextComment(context, fields: fields)
         let attachment: ConversationAttachment
         if let screenshot {
             attachment = try importCapture(image: screenshot, title: context.title, region: context.region ?? .init(x: 0, y: 0, width: 1, height: 1),
