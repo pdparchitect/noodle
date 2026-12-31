@@ -577,7 +577,7 @@ struct DesktopSourceTests {
         #expect(desktop.sections(in: desktop.shownSpace).first?.rows.map(\.id) == [bob.conversation.id.uuidString])
     }
 
-    @Test func allImportsOfflineHubPinsOnceAcrossRestarts() throws {
+    @Test func allImportsOfflineHubPinsOnceAcrossRestarts() async throws {
         let pc = Source(), remote = Source()
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(id, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -590,21 +590,51 @@ struct DesktopSourceTests {
         remote.firstPins = [home]
         let list = SpaceList(file: file, save: AtomicFile.write)
         let desktop = DesktopSource(local: pc, remote: remote, spaceList: list)
-        try desktop.spaceList?.setPinned(false, home, in: CustomSpace.allID)
-        try list.setPinned(true, local, in: CustomSpace.allID)
+        let edits = try #require(desktop.spaceEdits)
+        try await edits.edit { try $0.setPinned(false, home, in: CustomSpace.allID) }
+        try await edits.edit { try $0.setPinned(true, local, in: CustomSpace.allID) }
         remote.firstPins = [home, away]
         remote.pinHubs["away"] = true
         let saved = SpaceList(file: file, save: AtomicFile.write)
         let reopened = DesktopSource(local: pc, remote: remote, spaceList: saved)
+        await reopened.pinImport?.value
         #expect(saved.space(CustomSpace.allID)?.pins == [local, away])
-        try saved.setPinned(false, away, in: CustomSpace.allID)
+        let reopenedEdits = try #require(reopened.spaceEdits)
+        try await reopenedEdits.edit { try $0.setPinned(false, away, in: CustomSpace.allID) }
         remote.firstPins.append(work)
         remote.pinHubs["work"] = true
         remote.changed?()
+        await reopened.pinImport?.value
         #expect(reopened.spaceList?.space(CustomSpace.allID)?.pins == [local, work])
-        try saved.setPinned(false, work, in: CustomSpace.allID)
+        try await reopenedEdits.edit { try $0.setPinned(false, work, in: CustomSpace.allID) }
         let again = DesktopSource(local: pc, remote: remote, spaceList: SpaceList(file: file))
+        await again.pinImport?.value
         #expect(again.spaceList?.space(CustomSpace.allID)?.pins == [local])
+    }
+
+    @Test func anImportRetryCannotUndoALaterUnpin() async throws {
+        let pc = Source(), remote = Source()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(id, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("spaces.json")
+        let local = CustomSpace.Member(hub: nil, id: UUID())
+        let away = CustomSpace.Member(hub: "away", id: UUID())
+        let list = SpaceList(file: file, save: AtomicFile.write)
+        list.unloadedPinHubs = { ["away"] }
+        try list.setPinned(true, local, in: CustomSpace.allID)
+        remote.spaceHubs = [SpaceHub(key: "away", name: "Away", rows: [away.id: remoteID])]
+        remote.firstPins = [away]
+        remote.pinHubs = ["away": true]
+        let attempts = SpaceEditsTests.Attempts(1)
+        let writer = SpaceWriter(write: { try attempts.write($0, $1) }, wait: { _ in await Task.yield() })
+        let desktop = DesktopSource(local: pc, remote: remote, spaceList: list, writer: writer)
+        try await desktop.setPinned(false, remoteID)
+        await desktop.pinImport?.value
+        #expect(attempts.count == 3) // Denial, successful import, unpin.
+        #expect(list.space(CustomSpace.allID)?.pins == [local])
+        let reopened = DesktopSource(local: pc, remote: remote, spaceList: SpaceList(file: file))
+        await reopened.pinImport?.value
+        #expect(reopened.spaceList?.space(CustomSpace.allID)?.pins == [local])
     }
 
     @Test func allKeepsOldPinsAndReordersComputersAmongChatsAcrossRestarts() async throws {
@@ -629,9 +659,10 @@ struct DesktopSourceTests {
         try await desktop.setPinned(true, computer.sidebarID)
         #expect(list.space(CustomSpace.allID)?.pins == [localPin, remotePin, computer.pin])
         let hidden = CustomSpace.Member(hub: "away", id: UUID())
-        try list.setPinned(true, hidden, in: CustomSpace.allID)
-        try list.arrangePins([localPin, hidden, remotePin, computer.pin], in: CustomSpace.allID)
-        try desktop.movePin(computer.sidebarID, onto: id, in: .all)
+        let edits = try #require(desktop.spaceEdits)
+        try await edits.edit { try $0.setPinned(true, hidden, in: CustomSpace.allID) }
+        try await edits.edit { try $0.arrangePins([localPin, hidden, remotePin, computer.pin], in: CustomSpace.allID) }
+        try await desktop.movePin(computer.sidebarID, onto: id, in: .all)
         #expect(list.space(CustomSpace.allID)?.pins == [computer.pin, hidden, localPin, remotePin])
         #expect(desktop.sections(in: desktop.shownSpace).first?.rows.map(\.id) == [computer.sidebarID, id, remoteID])
         try await desktop.setPinned(false, id)
@@ -686,14 +717,14 @@ struct DesktopSourceTests {
         PaletteItem.results(computers, for: "!ada").first?.run()
         #expect(opened == home.sidebarID)
         #expect(PaletteItem.conversations(in: found, open: { _ in }).isEmpty)
-        try desktop.movePin(home.sidebarID, onto: remoteID, in: .custom(space.id))
+        try await desktop.movePin(home.sidebarID, onto: remoteID, in: .custom(space.id))
         #expect(list.space(space.id)?.pins == [home.pin, member])
         remote.spaceHubs[0].bots = [:]
         #expect(desktop.shownSpace.pins == [remoteID])
         remote.spaceHubs[0].bots = [conversation: [bot]]
         #expect(desktop.shownSpace.pins == [home.sidebarID, remoteID])
         desktop.choose(.all)
-        try desktop.movePin(remoteID, onto: home.sidebarID, in: .custom(space.id))
+        try await desktop.movePin(remoteID, onto: home.sidebarID, in: .custom(space.id))
         #expect(list.space(space.id)?.pins == [home.pin, member])
         #expect(list.space(CustomSpace.allID)?.pins == [])
     }

@@ -9,15 +9,16 @@ import WinUI
 /// The picker, the sidebar's More menu and each conversation's Spaces menu.
 @MainActor final class SpaceMenu {
     private let desktop: DesktopSource
-    private let list: SpaceList
+    private let edits: SpaceEdits
+    private var list: SpaceList { edits.list }
     private let root: Grid
     private let picker = MenuFlyout()
     private let pickerKey = "sidebarSpacePicker"
     private var showsPicker: Bool { desktop.defaults.bool(forKey: pickerKey) }
 
-    init(desktop: DesktopSource, list: SpaceList, root: Grid) {
+    init(desktop: DesktopSource, edits: SpaceEdits, root: Grid) {
         self.desktop = desktop
-        self.list = list
+        self.edits = edits
         self.root = root
         let button: Button = Xaml.find(root, "SpacePicker")
         button.flyout = picker
@@ -75,7 +76,7 @@ import WinUI
                     Task { @MainActor in
                         guard let self else { return }
                         do {
-                            try self.list.setMember(held == nil, held ?? member, of: space.id)
+                            try await self.edits.edit { try $0.setMember(held == nil, held ?? member, of: space.id) }
                             self.desktop.changed?()
                         } catch { await self.problem(error) }
                     }
@@ -136,9 +137,12 @@ import WinUI
     private func create(adding member: CustomSpace.Member?) async {
         guard let name = await name() else { return }
         do {
-            let space = try list.add(named: name)
-            defer { desktop.choose(.custom(space.id)) }
-            if let member { try list.setMember(true, member, of: space.id) }
+            let space = try await edits.edit { list in
+                let space = try list.add(named: name)
+                if let member { try list.setMember(true, member, of: space.id) }
+                return space
+            }
+            desktop.choose(.custom(space.id))
         } catch { await problem(error) }
     }
 
@@ -156,7 +160,7 @@ import WinUI
             """, over: root)
             let rows: StackPanel = Xaml.find(dialog, "Rows")
             var next: (@MainActor () async throws -> Void)?
-            func row(_ title: String, index: Int, count: Int, custom: CustomSpace? = nil, move: @escaping @MainActor (Int) throws -> Void) {
+            func row(_ title: String, index: Int, count: Int, custom: CustomSpace? = nil, move: @escaping @MainActor (Int) async throws -> Void) {
                 let grid = Xaml.load("""
                 <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" ColumnSpacing="8">
@@ -181,16 +185,16 @@ import WinUI
                     }
                     actions.children.append(button)
                 }
-                button("↑", "Move up", enabled: index > 0) { try move(-1) }
-                button("↓", "Move down", enabled: index + 1 < count) { try move(1) }
+                button("↑", "Move up", enabled: index > 0) { try await move(-1) }
+                button("↓", "Move down", enabled: index + 1 < count) { try await move(1) }
                 if let custom {
                     button("✎", "Rename") { [self] in
-                        if let name = await name(custom.name) { try list.rename(custom.id, to: name) }
+                        if let name = await name(custom.name) { try await edits.edit { try $0.rename(custom.id, to: name) } }
                     }
                     button("×", "Delete") { [self] in
                         guard await Dialog.ask("Delete “\(custom.name)”?", "Only the space is deleted. Its bots and groups stay in All.",
                                                confirm: "Delete", over: root) == .primary else { return }
-                        try list.delete(custom.id)
+                        try await edits.edit { try $0.delete(custom.id) }
                         if desktop.shownSpace.spaces.shown == .all { desktop.choose(.all) }
                     }
                 }
@@ -203,8 +207,12 @@ import WinUI
                 }
             }
             for (index, space) in list.spaces.enumerated() {
-                row(space.name, index: index, count: list.spaces.count, custom: space) { [list] step in
-                    try list.move(fromOffsets: IndexSet(integer: index), toOffset: index + (step > 0 ? 2 : -1))
+                row(space.name, index: index, count: list.spaces.count, custom: space) { [edits] step in
+                    try await edits.edit { list in
+                        guard let at = list.spaces.firstIndex(where: { $0.id == space.id }),
+                              list.spaces.indices.contains(at + step) else { return }
+                        try list.move(fromOffsets: IndexSet(integer: at), toOffset: at + (step > 0 ? 2 : -1))
+                    }
                 }
             }
             _ = await Dialog.show(dialog)

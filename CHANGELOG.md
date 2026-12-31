@@ -24,6 +24,7 @@ All notable changes to Noodle are documented here, following
 - On Windows, clicking a pinned conversation opens it again. Dragging a pin still changes its place in the sidebar.
 - On Windows, Ctrl+K shows the full height of both lines in each result when you increase the text size.
 - On Mac, Play and the Library show the picture that came with a local noodlet when Applet has no saved preview. Conversation cards can still ask Quick Look for a thumbnail if both pictures are missing.
+- On Windows, changes to spaces and pins now retry in order if Windows briefly denies access to the file. The window stays responsive while saving.
 
 ## [0.119.0] - 2026-12-31
 
