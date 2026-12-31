@@ -129,7 +129,7 @@ final class WebRunner: NSObject, NoodletEnginePage, NoodletPageHost, NSWindowDel
     keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
       guard let self, event.window === self.window else { return event }
       if self.returnToPlay != nil, event.keyCode == 53 {
-        if !event.isARepeat { self.gamepad.playEscape(event.type == .keyDown) }
+        if !event.isARepeat { self.gamepad.playEscape(event.type == .keyDown, at: event.timestamp) }
         return nil
       }
       guard event.type == .keyDown, !event.isARepeat, self.annotate?(event) == true else { return event }

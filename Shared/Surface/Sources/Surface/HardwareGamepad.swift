@@ -37,7 +37,7 @@ import Observation
     /// Only Play repeats directions. Other menus still move once per tilt.
     @ObservationIgnored public var repeatsDirections = false
     @ObservationIgnored private var repeating: Task<Void, Never>?
-    @ObservationIgnored private var menuHolds: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var menuDown: [String: TimeInterval] = [:]
     public private(set) var usesEscape = false
     public private(set) var category: String?
     public private(set) var hasView = false
@@ -113,8 +113,7 @@ import Observation
     func offer(_ next: GamepadController?) {
         set([:])
         resetDirections()
-        menuHolds.values.forEach { $0.cancel() }
-        menuHolds.removeAll()
+        menuDown.removeAll()
         category = connected?.productCategory
         hasView = connected?.extendedGamepad?.buttonOptions != nil
         connectedController = next
@@ -149,11 +148,24 @@ import Observation
                     guard let self else { return }
                     if let menu = self.menu {
                         if pressed, let input { menu(input) }
-                    } else if source == "menu", !self.hasView, self.onView != nil {
-                        self.menuButton(pressed, key: key)
                     } else if let key {
                         self.set(source, pressed ? [key] : [])
                     }
+                }
+            }
+        }
+        func watchMenu(_ button: GCControllerButtonInput) {
+            // Use the timestamp of the button edge, not the time the main queue runs its handler.
+            if let input = next.input.buttons[GCInputButtonMenu]?.pressedInput {
+                input.pressedDidChangeHandler = { [weak self] _, input, pressed in
+                    let time = input.lastPressedStateTimestamp
+                    MainActor.assumeIsolated { self?.menuButton(pressed, key: gamepad.menu, at: time) }
+                }
+            } else {
+                // Virtual and older profiles may expose Menu only on the gamepad.
+                button.pressedChangedHandler = { [weak self, weak next] _, _, pressed in
+                    guard let time = next?.physicalInputProfile.lastEventTimestamp else { return }
+                    MainActor.assumeIsolated { self?.menuButton(pressed, key: gamepad.menu, at: time) }
                 }
             }
         }
@@ -164,7 +176,7 @@ import Observation
             full.rightThumbstick.valueChangedHandler = steer("right stick", pad: 1)
             buttons = [full.buttonA, full.buttonB, full.buttonX, full.buttonY, full.leftShoulder, full.rightShoulder,
                        full.leftTrigger, full.rightTrigger]
-            full.buttonMenu.valueChangedHandler = press("menu", gamepad.menu, menu: .back)
+            watchMenu(full.buttonMenu)
             full.buttonOptions?.pressedChangedHandler = { [weak self] _, _, pressed in
                 MainActor.assumeIsolated { if pressed { self?.onView?() } }
             }
@@ -172,7 +184,7 @@ import Observation
         } else if let remote = next.microGamepad {
             remote.dpad.valueChangedHandler = steer("dpad", pad: 0)
             buttons = [remote.buttonA, remote.buttonX]
-            remote.buttonMenu.valueChangedHandler = press("menu", gamepad.menu, menu: .back)
+            watchMenu(remote.buttonMenu)
             offer(GamepadController(pads: 1, buttons: buttons.indices.map(String.init), menu: true))
         } else {
             offer(nil)
@@ -186,32 +198,34 @@ import Observation
     }
 
     /// A controller without View can hold Menu to return. A tap still belongs to the game.
-    func menuButton(_ pressed: Bool, key: String?) {
-        menuPress("menu", pressed, key: key)
+    func menuButton(_ pressed: Bool, key: String?, at time: TimeInterval) {
+        if let menu {
+            if pressed { menu(.back) }
+        } else if !hasView, onView != nil {
+            menuPress("menu", pressed, key: key, at: time)
+        } else if let key {
+            set("menu", pressed ? [key] : [])
+        }
     }
 
-    /// Keep the keyboard separate from a held controller button. The game receives
-    /// its Escape key only on release, once we know the person did not hold it.
-    public func playEscape(_ pressed: Bool) {
-        if usesEscape { menuPress("keyboard", pressed, key: "escape") }
+    public func playEscape(_ pressed: Bool, at time: TimeInterval) {
+        if usesEscape { menuPress("keyboard", pressed, key: "escape", at: time) }
         else if pressed { onView?() }
     }
 
-    private func menuPress(_ source: String, _ pressed: Bool, key: String?) {
+    /// Only the release can tell a hold from a tap whose release was queued during a stall.
+    /// Keep the two input clocks separate and ignore repeats and unmatched releases.
+    private func menuPress(_ source: String, _ pressed: Bool, key: String?, at time: TimeInterval) {
         if pressed {
-            guard menuHolds[source] == nil else { return }
-            menuHolds[source] = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled else { return }
-                self?.menuHolds[source] = nil
-                self?.onView?()
-            }
-        } else if let hold = menuHolds.removeValue(forKey: source) {
-            hold.cancel()
-            if let key {
-                set(source, [key])
-                set(source, [])
-            }
+            if menuDown[source] == nil { menuDown[source] = time }
+            return
+        }
+        guard let down = menuDown.removeValue(forKey: source), time >= down else { return }
+        if time - down >= 1 {
+            onView?()
+        } else if let key {
+            set(source, [key])
+            set(source, [])
         }
     }
 
@@ -247,16 +261,17 @@ import Observation
     private func release(_ old: GCController) {
         guard Self.players[ObjectIdentifier(old)]?.gamepad === self else { return }
         Self.players[ObjectIdentifier(old)] = nil
+        old.input.buttons[GCInputButtonMenu]?.pressedInput.pressedDidChangeHandler = nil
         if let full = old.extendedGamepad {
             [full.dpad, full.leftThumbstick, full.rightThumbstick].forEach { $0.valueChangedHandler = nil }
             [full.buttonA, full.buttonB, full.buttonX, full.buttonY, full.leftShoulder, full.rightShoulder, full.leftTrigger,
              full.rightTrigger].forEach { $0.pressedChangedHandler = nil }
-            full.buttonMenu.valueChangedHandler = nil
+            full.buttonMenu.pressedChangedHandler = nil
             full.buttonOptions?.pressedChangedHandler = nil
         } else if let remote = old.microGamepad {
             remote.dpad.valueChangedHandler = nil
             [remote.buttonA, remote.buttonX].forEach { $0.pressedChangedHandler = nil }
-            remote.buttonMenu.valueChangedHandler = nil
+            remote.buttonMenu.pressedChangedHandler = nil
         }
     }
 
