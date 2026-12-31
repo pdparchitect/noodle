@@ -50,7 +50,10 @@ let package = Package(
                                                 .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows])),
                                                 .target(name: "CNoodleQUIC", condition: .when(platforms: [.linux, .windows]))]),
         // Written for the Swift 6 language mode, as the apps that show it are.
-        .target(name: "HubClient", dependencies: ["HubLink"], swiftSettings: [.swiftLanguageMode(.v6)]),
+        .target(name: "HubClient", dependencies: ["HubLink"], swiftSettings: [.swiftLanguageMode(.v6)],
+                linkerSettings: [.linkedLibrary("windowscodecs", .when(platforms: [.windows])),
+                                 .linkedLibrary("ole32", .when(platforms: [.windows])),
+                                 .linkedLibrary("user32", .when(platforms: [.windows]))]),
         .testTarget(name: "HubLinkTests", dependencies: ["HubLink", "HubWire", .product(name: "X509", package: "swift-certificates")]),
         // The link on Linux and Windows, over msquic, and what all platforms share of it.
         .testTarget(name: "HubLinkQUICTests", dependencies: ["HubLink", "HubWire", .product(name: "X509", package: "swift-certificates"),
