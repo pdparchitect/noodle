@@ -53,6 +53,17 @@ import XCTest
         XCTAssertNil(LibraryWindow.step(from: at(.browsers, computer), .up, in: shelves), "A card that has gone")
     }
 
+    func testSubtitleCountsVisibleItemsOnceAcrossShelvesPagesAndSearch() {
+        let game = LibraryListing(id: UUID(), kind: .noodlet, title: "Chess", category: "games",
+                                  isPrivate: true, openedAt: Date())
+        let other = LibraryListing(id: game.id, kind: .noodlet, title: "Go", hub: "work")
+        let shelves = LibrarySection.shelves([game, other], categories: ["games"])
+        XCTAssertEqual(LibraryWindow.subtitle(shelves.map { (.section($0.section), $0.items) }), "2 items")
+        XCTAssertEqual(LibraryWindow.subtitle([(.section(.privates), [game])]), "1 item")
+        XCTAssertEqual(LibraryWindow.subtitle([(.results("Noodlets"), [other])]), "1 item")
+        XCTAssertEqual(LibraryWindow.subtitle([]), "0 items")
+    }
+
     func testGridArrowsFollowTheWidthAndEachKindStartsANewRow() {
         let games = (0..<5).map { LibraryListing(id: UUID(), kind: .noodlet, title: "Game \($0)") }
         let browser = LibraryListing(id: UUID(), kind: .browser, title: "Work")

@@ -10,6 +10,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
+- On Mac, the Library shows how many items you’re viewing. Switch spaces beside Search, even inside a category.
 - On Windows, choose the microphone beside the message box to record, listen back and send a voice message to a local or Hub conversation. Your typed draft stays in the message box. If the microphone disconnects, you can still review and send what was recorded.
 - On Windows, right-click the icon in New Bot or Edit Bot to copy it, save it as a PNG, or paste a picture.
 - Run `messenger --version` to see the version and build that came with the app.
