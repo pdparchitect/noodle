@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
+import HubLink
 import ProductIdentity
 import WinSDK
 
@@ -20,6 +21,9 @@ import WinSDK
     /// The menu last shown, whose item Windows names by its place once one is chosen.
     private var shownMenu: [MenuItem] = []
     private var data = NOTIFYICONDATAW()
+    private(set) var network: HubNetworkMonitor?
+    fileprivate var foreground: (@MainActor (Bool) -> Void)?
+
     /// Whether the icon is in the notification area: without it, nothing could bring the window back or quit.
     private(set) var isShown = false
     /// The conversation of the latest notification, which a click on it opens.
@@ -58,6 +62,16 @@ import WinSDK
         data.hIcon = Self.appIcon(small: true)
         Self.copy("Noodle", into: &data.szTip)
         addIcon()
+    }
+
+    func watchNetwork(foreground: @escaping @MainActor (Bool) -> Void,
+                      changed: @escaping @MainActor (HubRouteHistory.Network, Bool) -> Void) {
+        guard let window = data.hWnd, network == nil else { return }
+        self.foreground = foreground
+        var process: DWORD = 0
+        if let active = GetForegroundWindow() { _ = GetWindowThreadProcessId(active, &process) }
+        foreground(process == GetCurrentProcessId())
+        network = HubNetworkMonitor(window: window, changed: changed)
     }
 
     /// Windows' Shell_NotifyIconW, which tests replace.
@@ -130,6 +144,10 @@ import WinSDK
 
     /// Takes the icon out of the notification area, as the app quits.
     func remove() {
+        foreground?(false)
+        foreground = nil
+        network?.stop()
+        network = nil
         if isShown {
             _ = Self.shell(DWORD(NIM_DELETE), &data)
             isShown = false
@@ -276,6 +294,20 @@ import WinSDK
 
 /// The icon window's procedure: the notification area's messages go to the notifier, the rest to Windows.
 private let notifierProcedure: WNDPROC = { window, message, wParam, lParam in
+    // Switching between Noodle windows keeps the app active. Returning to the app alone
+    // never resets a working connection.
+    if message == UINT(WM_ACTIVATEAPP) {
+        MainActor.assumeIsolated { Notifier.current?.foreground?(wParam != 0) }
+    }
+    if message == HubNetworkMonitor.message {
+        MainActor.assumeIsolated { Notifier.current?.network?.signal() }
+        return 0
+    }
+    // Windows delivers this on every resume, even unattended. Ignore the second, user-present message.
+    if message == UINT(WM_POWERBROADCAST), wParam == WPARAM(PBT_APMRESUMEAUTOMATIC) {
+        MainActor.assumeIsolated { Notifier.current?.network?.signal(resumed: true) }
+        return 1
+    }
     if message == Notifier.callbackMessage {
         // With version 4 the event is the low word of lParam.
         let event = UINT(truncatingIfNeeded: lParam & 0xFFFF)
