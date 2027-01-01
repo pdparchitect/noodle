@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- If a reply stalls while using the terminal, check the current route alongside other Hub addresses. Keep it if it answers (#912).
+
 ## [0.9.1] - 2027-01-01
 
 ### Changed

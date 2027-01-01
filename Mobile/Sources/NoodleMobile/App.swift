@@ -85,6 +85,10 @@ struct NoodleMobileApp: App {
                 Text("Hub key \(invitation.hubKey.fingerprint)")
             }
             .task { await hubs.stayConnected() }
+            .onChange(of: phase, initial: true) { old, next in
+                hubs.setForeground(next == .active)
+                if old == .background { for hub in hubs.hubs { hub.resume() } }
+            }
             .task { await CallPushes.shared.keepGrants(hubs) }
             .task(id: NotificationKey(hubs: hubs.hubs.map(CurrentHub.name), active: phase == .active)) {
                 guard phase == .active, let shelf = BotWidgetShelf.configured() else { return }

@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### What to Test
+
+- Switch away for two seconds and return. A healthy Hub should stay connected. While a long operation runs, check that a quick answer from the same Hub keeps the original route (#912).
+
+- Slow the current Hub route with another address available. Check that chats catch up, sends arrive once and no alternate checks start while the app is in the background (#912).
+
+- With two Hubs joined, take one offline. Switch between Wi-Fi and mobile data, then lock and unlock the phone. Check that the reachable Hub catches up without waiting for the other (#912).
+
 ## [0.75.0] - 2027-01-01
 
 ### Added

@@ -124,9 +124,13 @@ enum LinkQUIC {
 
     static func send(_ data: Data, on connection: NWConnection) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            connection.send(content: data, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { error in
-                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
-            })
+            do {
+                try HubOpening.beginWrite {
+                    connection.send(content: data, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { error in
+                        if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                    })
+                }
+            } catch { continuation.resume(throwing: error) }
         }
     }
 }
@@ -408,6 +412,7 @@ public final class LinkSubscription: Sendable {
                             if case .failure(let message) = response { throw LinkError(message) }
                             throw LinkError("The Hub sent an unexpected answer.")
                         }
+                        HubRouteHistory.current?.heard()
                         firstWord.resolve(.success(()))
                         let length = Int(header.withUnsafeBytes { UInt32(bigEndian: $0.loadUnaligned(as: UInt32.self)) })
                         guard length <= LinkQUIC.answerLimit else { throw LinkError("The message is too large.") }
@@ -457,6 +462,7 @@ final class LinkSilence: @unchecked Sendable {
     private let timer = DispatchSource.makeTimerSource(queue: LinkQUIC.queue)
 
     init(limit: Duration, connection: NWConnection) {
+        let abandonOnSilence = !HubOpening.existingOnly
         let check = min(limit / 4, .seconds(1))
         let interval = Double(check.components.seconds) + Double(check.components.attoseconds) / 1e18
         timer.schedule(deadline: .now() + interval, repeating: interval)
@@ -467,7 +473,7 @@ final class LinkSilence: @unchecked Sendable {
                 return true
             }) else { return }
             timer.cancel()
-            LinkSessions.abandon(connection)
+            if abandonOnSilence { LinkSessions.abandon(connection) }
             connection.cancel()
         }
         timer.resume()
@@ -548,12 +554,22 @@ public enum LinkClient {
                                ownConnection: Bool = false) async throws -> LinkChannel {
         try checkSize(request)
         guard !endpoints.isEmpty else { throw LinkError("The Hub has no addresses to try.", isUnreachable: true) }
-        let (connection, endpoint) = ownConnection
-            ? try await firstReady(endpoints, identity: identity, hubKey: hubKey, timeout: timeout)
-            : try await LinkSessions.stream(identity: identity, hubKey: hubKey, endpoints: endpoints, timeout: timeout)
-        let channel = LinkChannel(connection: connection, endpoint: endpoint)
-        channel.send(request)
-        return channel
+        let ready: (NWConnection, LinkEndpoint)
+        if ownConnection {
+            ready = try await HubOpening.handshake {
+                try await firstReady(endpoints, identity: identity, hubKey: hubKey, timeout: timeout)
+            }
+        } else {
+            ready = try await LinkSessions.stream(identity: identity, hubKey: hubKey, endpoints: endpoints, timeout: timeout)
+        }
+        let channel = LinkChannel(connection: ready.0, endpoint: ready.1)
+        do {
+            try HubOpening.beginWrite { channel.send(request) }
+            return channel
+        } catch {
+            channel.cancel()
+            throw error
+        }
     }
 
     /// Opens a stream the Hub keeps pushing frames down. It fails once the Hub says nothing for `silenceLimit`.
@@ -583,16 +599,23 @@ public enum LinkClient {
         guard !endpoints.isEmpty else { throw LinkError("The Hub has no addresses to try.", isUnreachable: true) }
         let (connection, endpoint) = try await LinkSessions.stream(identity: identity, hubKey: hubKey, endpoints: endpoints, timeout: timeout)
         defer { connection.cancel() }
+        let timer = HubRouteHistory.current?.begin(endpoint, .reply)
+        defer { timer?.finish(Task.isCancelled ? .cancelled : .interrupted) }
         let silence = LinkSilence(limit: answerWait, connection: connection)
         defer { silence.stop() }
         do {
             // Cancelling ends the stream, which is what ends a wait on the network.
             return try await withTaskCancellationHandler {
                 try await LinkQUIC.send(request, on: connection)
-                let answer = try await LinkQUIC.receive(connection, limit: LinkQUIC.answerLimit, heard: { silence.heard() })
+                let history = HubRouteTrial.current == nil ? HubRouteHistory.current : nil
+                let answer = try await LinkQUIC.receive(connection, limit: LinkQUIC.answerLimit, heard: {
+                    silence.heard()
+                    history?.heard()
+                })
                 // A stream cancelled for its silence reads as one the Hub finished.
                 try Task.checkCancellation()
                 if silence.hasEnded { throw LinkError("The Hub did not answer in time.", isUnreachable: true) }
+                timer?.finish(.answered)
                 return (answer, endpoint)
             } onCancel: {
                 connection.cancel()
@@ -680,11 +703,18 @@ public enum LinkClient {
         let parameters = try LinkQUIC.parameters(identity: identity) { $0 == hubKey }
         let deadline = ContinuousClock.now + timeout
         return try await withThrowingTaskGroup(of: (NWConnectionGroup, LinkEndpoint)?.self) { attempts in
+            let preferred = HubRouteHistory.current?.preferred(in: endpoints)
             for endpoint in endpoints {
                 attempts.addTask {
-                    do { return try await group(to: endpoint, using: parameters, until: deadline).map { ($0, endpoint) } }
-                    catch is CancellationError { throw CancellationError() }
-                    catch { return nil }
+                    if let preferred, preferred != endpoint { try await Task.sleep(for: .milliseconds(35)) }
+                    let timer = HubRouteHistory.current?.begin(endpoint, .handshake)
+                    do {
+                        let ready = try await group(to: endpoint, using: parameters, until: deadline)
+                        timer?.finish(ready != nil ? .connected : ContinuousClock.now >= deadline ? .unanswered : .refused)
+                        return ready.map { ($0, endpoint) }
+                    }
+                    catch is CancellationError { timer?.finish(.cancelled); throw CancellationError() }
+                    catch { timer?.finish(.interrupted); return nil }
                 }
             }
             var timedOut = false
@@ -775,16 +805,21 @@ public enum LinkClient {
         try await withCheckedThrowingContinuation { continuation in
             let once = Once()
             let failures = Counter()
+            let timers = connections.map { HubRouteHistory.current?.begin($0.1, .handshake) }
             @Sendable func finish(_ result: Result<(NWConnection, LinkEndpoint), Error>) {
                 once.run {
-                    for (connection, _) in connections {
-                        if case .success(let winner) = result, winner.0 === connection { continue }
+                    for (index, (connection, _)) in connections.enumerated() {
+                        if case .success(let winner) = result, winner.0 === connection {
+                            timers[index]?.finish(.connected)
+                            continue
+                        }
+                        timers[index]?.finish(.cancelled)
                         connection.cancel()
                     }
                     continuation.resume(with: result)
                 }
             }
-            for (connection, endpoint) in connections {
+            for (index, (connection, endpoint)) in connections.enumerated() {
                 connection.stateUpdateHandler = { state in
                     switch state {
                     case .ready: finish(.success((connection, endpoint)))
@@ -796,6 +831,7 @@ public enum LinkClient {
                         }
                     case .failed, .waiting:
                         connection.stateUpdateHandler = nil
+                        timers[index]?.finish(.interrupted)
                         if failures.increment() == connections.count {
                             finish(.failure(LinkError("The Hub could not be reached.", isUnreachable: true)))
                         }
@@ -807,6 +843,7 @@ public enum LinkClient {
                 connection.start(queue: LinkQUIC.queue)
             }
             LinkQUIC.queue.asyncAfter(deadline: .now() + .milliseconds(Int(timeout.components.seconds * 1000))) {
+                timers.forEach { $0?.finish(.unanswered) }
                 finish(.failure(LinkError("The Hub did not answer in time.", isUnreachable: true)))
             }
         }
@@ -904,6 +941,7 @@ enum LinkSessions {
 
     private static let lock = NSLock()
     nonisolated(unsafe) private static var sessions: [Key: LinkSession] = [:]
+    nonisolated(unsafe) private static var revisions: [Key: UInt] = [:]
     nonisolated(unsafe) private static var streams: [ObjectIdentifier: LinkSession] = [:]
     nonisolated(unsafe) private static var connected: [LinkPublicKey: Int] = [:]
 
@@ -917,8 +955,13 @@ enum LinkSessions {
                        timeout: Duration) async throws -> (NWConnection, LinkEndpoint) {
         let key = Key(device: identity.publicKey, hub: hubKey)
         for _ in 0..<2 {
+            let revision = lock.withLock { revisions[key] }
             let session = try await session(for: key, identity: identity, endpoints: endpoints, timeout: timeout)
             if let stream = await session.stream() {
+                guard lock.withLock({ revisions[key] == revision }) else {
+                    stream.cancel()
+                    throw HubOpening.Moved()
+                }
                 try LinkQUIC.checkStream(stream, peer: hubKey, trust: identity.peerTrust)
                 return (stream, session.endpoint)
             }
@@ -932,10 +975,18 @@ enum LinkSessions {
         lock.withLock { streams[ObjectIdentifier(stream)] }?.heard()
     }
 
-    /// Forgets the connection to `hub`; it closes after the last stream open on it.
-    static func drop(device: LinkPublicKey, hub: LinkPublicKey) {
+    static func current(device: LinkPublicKey, hub: LinkPublicKey) -> LinkEndpoint? {
+        lock.withLock { sessions[Key(device: device, hub: hub)]?.endpoint }
+    }
+
+    /// Forgets the connection to `hub`. It closes after the last stream open on it.
+    static func drop(device: LinkPublicKey, hub: LinkPublicKey, invalidatePending: Bool = true) {
         let key = Key(device: device, hub: hub)
-        replace(lock.withLock { sessions[key] }, for: key, with: nil)
+        let old = lock.withLock {
+            if invalidatePending { revisions[key, default: 0] &+= 1 }
+            return sessions.removeValue(forKey: key)
+        }
+        old?.retire()
     }
 
     /// Forgets the connection `stream` is on, which went quiet.
@@ -959,8 +1010,13 @@ enum LinkSessions {
 
     private static func session(for key: Key, identity: LinkIdentity, endpoints: [LinkEndpoint],
                                 timeout: Duration) async throws -> LinkSession {
-        if let kept = lock.withLock({ sessions[key] }), kept.isTrusted, endpoints.contains(kept.endpoint) { return kept }
-        let (group, endpoint) = try await LinkClient.firstReadyGroup(endpoints, identity: identity, hubKey: key.hub, timeout: timeout)
+        try Task.checkCancellation()
+        let (cached, revision) = lock.withLock { (sessions[key], revisions[key]) }
+        if HubRouteTrial.current == nil, let kept = cached, kept.isTrusted, endpoints.contains(kept.endpoint) { return kept }
+        guard !HubOpening.existingOnly else { throw CancellationError() }
+        let (group, endpoint) = try await HubOpening.handshake {
+            try await LinkClient.firstReadyGroup(endpoints, identity: identity, hubKey: key.hub, timeout: timeout)
+        }
         let session = LinkSession(group: group, endpoint: endpoint)
         group.stateUpdateHandler = { state in
             switch state {
@@ -970,8 +1026,31 @@ enum LinkSessions {
             default: break
             }
         }
-        lock.withLock { connected[key.hub, default: 0] += 1 }
-        replace(lock.withLock { sessions[key] }, for: key, with: session)
+        if let trial = HubRouteTrial.current {
+            trial.stage { accept in
+                let switched = lock.withLock {
+                    guard accept, revisions[key] == revision, sessions[key] === cached, session.isTrusted else { return false }
+                    sessions[key] = session
+                    connected[key.hub, default: 0] += 1
+                    return true
+                }
+                if switched { cached?.retire() } else { session.retire() }
+                return switched
+            }
+            return session
+        }
+        do {
+            let old = try lock.withLock { () throws -> LinkSession? in
+                try Task.checkCancellation()
+                guard revisions[key] == revision else { throw HubOpening.Moved() }
+                connected[key.hub, default: 0] += 1
+                return sessions.updateValue(session, forKey: key)
+            }
+            old?.retire()
+        } catch {
+            session.retire()
+            throw error
+        }
         return session
     }
 

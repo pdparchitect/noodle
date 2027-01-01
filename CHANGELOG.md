@@ -6,6 +6,18 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- Hub clients can show recent connection attempts and share their timings and outcomes with address labels (#912).
+
+### Changed
+
+- Prefer recently responsive Hub addresses and check alternatives during a stalled foreground reply before switching connections (#912).
+
+### Fixed
+
+- After sleep or a network change, reconnect to each Hub independently on Mac, Windows and Linux. Retry sends, live views and subscriptions interrupted before writing, keeping channels already in use open. Returning briefly to the app keeps a healthy connection (#912).
+
 ## [0.122.0] - 2027-01-01
 
 ### Added

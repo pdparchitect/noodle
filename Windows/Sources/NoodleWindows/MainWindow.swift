@@ -134,6 +134,12 @@ import WinUI
             // One sound at a time: a voice message playing is not cut off.
             if !VoicePlayback.isPlaying { Sound.reply() }
         }
+        if let memberships = hubs?.hubs.memberships {
+            notifier.watchNetwork(foreground: memberships.setForeground) { kind, refresh in
+                memberships.setNetwork(kind)
+                if refresh { memberships.networkChanged() }
+            }
+        }
         notifier.opened = { [weak self] chat in self?.open(chat) }
         if let approvals = local.runtime?.approvals {
             // A call this PC's bot holds notifies even with the window in front, as the bot waits on it, as on a Mac.

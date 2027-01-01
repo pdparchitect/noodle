@@ -329,6 +329,8 @@ final class NoodleStore {
     private var agentsStarted = false
     private var harnessUpdateTask: Task<Void, Never>?
     @ObservationIgnored private var wakeObserver: NSObjectProtocol?
+    @ObservationIgnored private var hubActivityObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private var hubWakeObserver: NSObjectProtocol?
     private var hubCheckInTask: Task<Void, Never>?
     @ObservationIgnored private var organisationObserver: NSObjectProtocol?
     @ObservationIgnored private var transcriptGeneration: UInt = 0
@@ -3415,6 +3417,16 @@ final class NoodleStore {
         }
         harnessUpdateTask = harnessSetup.keepUpdated(runtime)
         wakeObserver = runtime.reconcileOnWake(agents: { [weak self] in self?.agents ?? [] }, repository: repository)
+        hubWakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
+                                                                           object: nil, queue: .main) { [weak hubs] _ in
+            Task { @MainActor in hubs?.networkChanged() }
+        }
+        hubs.setForeground(NSApplication.shared.isActive)
+        hubActivityObservers = [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak hubs] _ in
+                Task { @MainActor in hubs?.setForeground(NSApplication.shared.isActive) }
+            }
+        }
         hubCheckInTask = Task { [hubs] in await hubs.stayConnected() }
         refreshHubMirrors()
         if connectsServices { giveFaces() }
@@ -3426,6 +3438,11 @@ final class NoodleStore {
         harnessUpdateTask?.cancel()
         harnessUpdateTask = nil
         if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
+        if let hubWakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(hubWakeObserver) }
+        hubWakeObserver = nil
+        for observer in hubActivityObservers { NotificationCenter.default.removeObserver(observer) }
+        hubActivityObservers.removeAll()
+        hubs.setForeground(false)
         wakeObserver = nil
         hubCheckInTask?.cancel()
         hubCheckInTask = nil
