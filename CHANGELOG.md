@@ -20,6 +20,7 @@ All notable changes to Noodle are documented here, following
 
 - In Play, the Noodle logo sits beside the tabs. Press the controller’s shoulder buttons to switch categories and return to the last card you chose in each.
 - New games use standard controller labels by default. On iPhone and iPad the buttons follow a controller’s layout where space allows.
+- On iPhone and iPad, Chats briefly shows up to two notices for Hubs that just went offline. Swipe to dismiss. Brief drops leave the message field and bot dots alone. Hubs shows when a connection was lost if known, and lets you retry.
 
 ### Fixed
 

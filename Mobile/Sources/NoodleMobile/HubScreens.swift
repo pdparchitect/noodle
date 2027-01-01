@@ -574,8 +574,13 @@ struct HubsView: View {
                                 .contentShape(.rect)
                             }
                             .buttonStyle(.plain)
-                            let connection = HubConnection(pairing)
-                            Text(connection.title).font(.subheadline).foregroundStyle(connection.color)
+                            if let hub = chats.first(where: { $0.pairing === pairing }), hub.outage.isOffline {
+                                OfflineHubStatus(since: hub.outage.offlineSince, reason: hub.connectionProblem,
+                                                 retrying: hub.isConnecting, retry: hub.tryAgain)
+                            } else {
+                                let connection = HubConnection(pairing)
+                                Text(connection.title).font(.subheadline).foregroundStyle(connection.color)
+                            }
                             Button { details = pairing.directory } label: { Image(systemName: "info.circle") }
                                 .buttonStyle(.borderless)
                                 .accessibilityLabel("Details")
@@ -613,6 +618,33 @@ struct HubsView: View {
             .wordmarkRefreshable { await hubs.refreshAll() }
             .pairing(isPresented: $adding, problem: $problem)
         }
+    }
+}
+
+private struct OfflineHubStatus: View {
+    let since: Date?
+    let reason: String?
+    let retrying: Bool
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            Group {
+                if let since {
+                    Text("Offline since \(since.formatted(date: Calendar.current.isDateInToday(since) ? .omitted : .abbreviated, time: .shortened))")
+                } else {
+                    Text("Offline")
+                }
+            }
+            .font(.subheadline).foregroundStyle(.orange)
+            if let reason {
+                Text(reason).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Button("Try Again", action: retry)
+                .buttonStyle(.borderless)
+                .disabled(retrying)
+        }
+        .multilineTextAlignment(.trailing)
     }
 }
 
