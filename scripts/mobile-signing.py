@@ -26,19 +26,21 @@ def security(*args):
 
 @contextmanager
 def signing_keychain():
-    # The hosted Mac belongs to this job. Only inspect identities in our fresh default keychain.
+    # The hosted Mac must belong to this job. Never import other identities into the temporary
+    # keychain. Existing keychains remain searchable for signing but are never inspected here.
     previous, = shlex.split(security('default-keychain', '-d', 'user'))
     search = shlex.split(security('list-keychains', '-d', 'user'))
     with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as folder, ExitStack() as restore:
         path = str(Path(folder) / 'mobile.keychain-db')
         password = secrets.token_urlsafe(32)
-        security('create-keychain', '-p', password, path)
         restore.callback(security, 'delete-keychain', path)
         restore.callback(security, 'list-keychains', '-d', 'user', '-s', *search)
         restore.callback(security, 'default-keychain', '-d', 'user', '-s', previous)
+        # Creating a keychain can change the search list even if the command fails.
+        security('create-keychain', '-p', password, path)
         security('set-keychain-settings', '-lut', '7200', path)
         security('unlock-keychain', '-p', password, path)
-        security('list-keychains', '-d', 'user', '-s', path)
+        security('list-keychains', '-d', 'user', '-s', path, *search)
         security('default-keychain', '-d', 'user', '-s', path)
         yield path
 
@@ -110,11 +112,12 @@ def snapshot(connect):
 def revoke_created(connect, before, path):
     identity = local_identity(path)
     if identity is None:
-        print('No signing identity in the job keychain. No certificates revoked.')
+        warn('No identity in the job keychain')
         return
     number, der = identity
     old_ids, old_numbers = before
     if number in old_numbers:
+        warn('The signing certificate already existed')
         return
     rows, _ = snapshot(connect)
     item, = [row for row in rows.values() if record(row)[1] == number]
@@ -131,28 +134,41 @@ def revoke_created(connect, before, path):
     print(f'Revoked the development certificate created for this build ({key}).')
 
 
-def package(connect, args):
-    status = None
+def warn(reason):
+    # Keep API replies and security command lines out of the workflow log.
+    print(f'::warning::{reason}. A certificate may have been left behind.', file=sys.stderr)
+
+
+def finish(stack):
     try:
-        with signing_keychain() as path:
-            if local_identity(path) is not None:
-                raise RuntimeError('Expected an empty job keychain')
-            before = snapshot(connect)
-            try:
-                status = subprocess.run(['zsh', *args], env=dict(os.environ, NOODLE_SIGNING_JOB='1')).returncode
-            finally:
-                revoke_created(connect, before, path)
-    except (StopIteration, ValueError, KeyError, TypeError) as error:
-        print(f'Cannot verify Mobile signing evidence ({type(error).__name__}). No further cleanup.', file=sys.stderr)
-        return status or 1
+        stack.close()
     except Exception as error:
-        print(f'Mobile signing or cleanup failed: {error}', file=sys.stderr)
-        return status or 1
-    return status
+        warn(f'Mobile signing cleanup or keychain restoration failed ({type(error).__name__})')
+
+
+def package(connect, args):
+    cleanup = ExitStack()
+    try:
+        path = cleanup.enter_context(signing_keychain())
+        if local_identity(path) is not None:
+            raise RuntimeError('Expected an empty job keychain')
+        before = snapshot(connect)
+        # Only register revocation after all evidence is available. It runs before restoration.
+        cleanup.callback(revoke_created, connect, before, path)
+    except Exception as error:
+        warn(f'Mobile signing cleanup unavailable ({type(error).__name__})')
+        finish(cleanup)
+
+    # A single launch site, outside the setup handler. Closing an already drained stack is safe.
+    try:
+        return subprocess.run(['zsh', *args], env=dict(os.environ, NOODLE_SIGNING_JOB='1')).returncode
+    finally:
+        finish(cleanup)
 
 
 if __name__ == '__main__':
     if os.environ.get('GITHUB_ACTIONS') != 'true' or sys.argv[2] not in ('package', 'package-keyboard'):
         sys.exit('This wrapper is for Mobile packaging on GitHub Actions only.')
     api = Connect(os.environ['APPLE_API_KEY_PATH'], os.environ['APPLE_API_KEY_ID'], os.environ['APPLE_API_ISSUER_ID'])
-    sys.exit(package(api, sys.argv[1:]))
+    result = package(api, sys.argv[1:])
+    sys.exit(result if result >= 0 else 128 - result)
