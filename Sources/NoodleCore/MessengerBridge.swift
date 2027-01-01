@@ -176,6 +176,7 @@ public final class MessengerBroker: @unchecked Sendable {
 
     private func perform(_ request: MessengerBridgeRequest, for agent: AgentRecord) -> MessengerCommandResult {
         let posting: UUID? = switch request.action {
+        case .requestTool(_, _, let id, _): id
         case .send(let id, _, _), .react(let id, _, _, _), .effect(let id, _, _),
              .addParticipant(let id, _), .removeParticipant(let id, _): id
         default: nil

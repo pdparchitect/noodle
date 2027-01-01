@@ -895,7 +895,7 @@ import ProductIdentity
             case .connections where !devicesManageTools: return .connections([])
             case .computers where !devicesManageTools: return .computers([])
             case .browsers where !devicesManageTools: return .browsers([])
-            case .saveConnection, .deleteConnection, .assignConnections, .signIn, .finishSignIn,
+            case .toolRequestOptions, .answerToolRequest, .saveConnection, .deleteConnection, .assignConnections, .signIn, .finishSignIn,
                  .createComputer, .updateComputer, .deleteComputer, .assignComputers,
                  .computerFiles, .changeComputerFile, .downloadComputerFile, .uploadComputerFile, .computerFileCopy,
                  .createBrowser, .updateBrowser, .deleteBrowser, .assignBrowsers:
@@ -1173,6 +1173,11 @@ import ProductIdentity
         case .deleteConnection(let id):
             let user = try user(key)
             try hubConnections().remove(id, for: user)
+            return .done
+        case .toolRequestOptions(let botID, let requestID):
+            return .toolRequestOptions(try hubBots().toolRequestOptions(botID: botID, requestID: requestID, for: user(key)))
+        case .answerToolRequest(let botID, let requestID, let connectionID):
+            try hubBots().answerToolRequest(botID: botID, requestID: requestID, connectionID: connectionID, for: user(key))
             return .done
         case .assignConnections(let botID, let connectionIDs):
             let user = try user(key)

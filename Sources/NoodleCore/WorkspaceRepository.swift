@@ -2094,12 +2094,25 @@ public struct WorkspaceRepository: Sendable {
         })
     }
 
+    func updateToolRequestCard(_ request: ToolRequest, in conversationID: UUID) throws {
+        guard FileManager.default.fileExists(atPath: conversationDirectory(id: conversationID).path) else { return }
+        try withConversationLock(conversationID) {
+            var messages = try loadMessages(conversationID: conversationID)
+            guard let index = messages.firstIndex(where: {
+                $0.id == request.id && $0.author == .agent(request.botID) && $0.toolRequest?.id == request.id
+            }) else { return }
+            messages[index].toolRequest = request
+            try write(messages, to: conversationDirectory(id: conversationID).appendingPathComponent("messages.json"))
+        }
+    }
+
     public func sendAgentMessage(
         agentID: UUID,
         conversationID: UUID,
         body: String,
         attachmentIDs: [UUID] = [],
         share: UUID? = nil,
+        toolRequest: ToolRequest? = nil,
         id: UUID = UUID(),
         now: Date = Date()
     ) throws -> ChatMessage {
@@ -2128,6 +2141,7 @@ public struct WorkspaceRepository: Sendable {
             attachmentIDs: attachmentIDs
         )
         message.share = share
+        message.toolRequest = toolRequest
         try append(message, updatingActivity: true)
         return message
     }
@@ -2286,6 +2300,10 @@ public struct WorkspaceRepository: Sendable {
 
     private func withConversationLock<Value>(_ id: UUID, operation: () throws -> Value) throws -> Value {
         let lockURL = conversationDirectory(id: id).appendingPathComponent(".messages.lock")
+        return try withRepositoryLock(lockURL, operation: operation)
+    }
+
+    func withRepositoryLock<Value>(_ lockURL: URL, operation: () throws -> Value) throws -> Value {
         let descriptor = systemOpen(lockURL.path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
         guard descriptor >= 0 else { throw POSIXError(.EIO) }
         defer { systemClose(descriptor) }

@@ -15,6 +15,7 @@
 - Opening a noodlet while another device checks for updates no longer causes an unnecessary full download.
 
 - A noodlet that stores nothing under a name with `noodle.storage.set` can read that name again, as `null`, instead of failing each time.
+- Bots can ask their owner for a tool when a task needs it. Only the owner can choose a connection or decline.
 
 ## [0.27.0] - 2027-01-01
 

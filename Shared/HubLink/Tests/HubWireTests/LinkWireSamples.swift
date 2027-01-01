@@ -355,6 +355,8 @@ enum LinkWireSamples {
             S.request("saveConnection", .saveConnection(connectionDraft)),
             S.request("toolCatalog", .toolCatalog),
             S.request("deleteConnection", .deleteConnection(id: id(0x90))),
+            S.request("toolRequestOptions", .toolRequestOptions(botID: id(1), requestID: id(2))),
+            S.request("answerToolRequest", .answerToolRequest(botID: id(1), requestID: id(2), connectionID: id(3))),
             S.request("assignConnections", .assignConnections(botID: id(0x01), connectionIDs: [id(0x90), id(0x91)])),
             S.request("signIn", .signIn(connectionID: id(0x90), redirect: URL(string: "noodle://sign-in")!)),
             S.request("finishSignIn", .finishSignIn(connectionID: id(0x90),
@@ -498,6 +500,7 @@ enum LinkWireSamples {
             S.response("messageMatches", .messageMatches([LinkMessageMatch(conversationID: id(0x11), messageID: id(0x80),
                                                                            createdAt: date(), snippet: "…said hello…")])),
             S.response("message", .message(fullMessage)),
+            S.response("toolRequestOptions", .toolRequestOptions(.init(choices: [.init(id: id(3), name: "Work")]))),
             S.response("connections", .connections([fullConnection, minimalConnection])),
             S.response("connection", .connection(fullConnection)),
             S.response("toolCatalog", .toolCatalog([
