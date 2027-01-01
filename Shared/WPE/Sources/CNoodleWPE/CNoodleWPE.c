@@ -579,10 +579,41 @@ static GCond launch_changed;
 static GQueue launching = G_QUEUE_INIT;
 static guint64 last_launch;
 
+typedef struct {
+    guint64 serial;
+    gint64 started;
+} Launch;
+
+// A process that exits before loading the extension never replies. Its mounts are made at
+// launch, so it may hold up deletion for at most 30 seconds, including the time between retries.
+static void expire_launches(GQueue *queue, gint64 now) {
+    Launch *launch;
+    while ((launch = g_queue_peek_head(queue)) && now - launch->started > 30 * G_TIME_SPAN_SECOND)
+        g_free(g_queue_pop_head(queue));
+}
+
+static void record_launch(GQueue *queue, guint64 serial, gint64 now) {
+    expire_launches(queue, now);
+    Launch *launch = g_new(Launch, 1);
+    *launch = (Launch){.serial = serial, .started = now};
+    g_queue_push_tail(queue, launch);
+}
+
+static void acknowledge_launch(GQueue *queue, guint64 serial) {
+    for (GList *item = queue->head; item; item = item->next) {
+        Launch *launch = item->data;
+        if (launch->serial == serial) {
+            g_queue_delete_link(queue, item);
+            g_free(launch);
+            break;
+        }
+    }
+}
+
 static void process_starting(WebKitWebContext *context, gpointer unused) {
     g_mutex_lock(&launch_lock);
     guint64 serial = ++last_launch;
-    g_queue_push_tail(&launching, GSIZE_TO_POINTER(serial));
+    record_launch(&launching, serial, g_get_monotonic_time());
     g_mutex_unlock(&launch_lock);
     webkit_web_context_set_web_process_extensions_initialization_user_data(context, g_variant_new_uint64(serial));
 }
@@ -592,7 +623,7 @@ static gboolean process_ready(WebKitWebContext *context, WebKitUserMessage *mess
     GVariant *value = webkit_user_message_get_parameters(message);
     if (!value || !g_variant_is_of_type(value, G_VARIANT_TYPE_UINT64)) return FALSE;
     g_mutex_lock(&launch_lock);
-    g_queue_remove(&launching, GSIZE_TO_POINTER(g_variant_get_uint64(value)));
+    acknowledge_launch(&launching, g_variant_get_uint64(value));
     g_cond_broadcast(&launch_changed);
     g_mutex_unlock(&launch_lock);
     return TRUE;
@@ -606,10 +637,11 @@ uint64_t nw_launch_sequence(void) {
 }
 
 // Only launches overlapping this session matter. Later starts must not extend an existing wait.
-static bool pending_launch(guint64 after, guint64 through) {
-    for (GList *item = launching.head; item; item = item->next) {
-        guint64 serial = GPOINTER_TO_SIZE(item->data);
-        if (serial > after && serial <= through) return true;
+static bool pending_launch(GQueue *queue, guint64 after, guint64 through, gint64 now) {
+    expire_launches(queue, now);
+    for (GList *item = queue->head; item; item = item->next) {
+        Launch *launch = item->data;
+        if (launch->serial > after && launch->serial <= through) return true;
     }
     return false;
 }
@@ -617,10 +649,10 @@ static bool pending_launch(guint64 after, guint64 through) {
 bool nw_wait_for_launches(uint64_t after, uint64_t through) {
     gint64 deadline = g_get_monotonic_time() + 5 * G_TIME_SPAN_SECOND;
     g_mutex_lock(&launch_lock);
-    while (pending_launch(after, through)) {
+    while (pending_launch(&launching, after, through, g_get_monotonic_time())) {
         if (!g_cond_wait_until(&launch_changed, &launch_lock, deadline)) break;
     }
-    bool ready = !pending_launch(after, through);
+    bool ready = !pending_launch(&launching, after, through, g_get_monotonic_time());
     g_mutex_unlock(&launch_lock);
     return ready;
 }

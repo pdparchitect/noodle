@@ -75,7 +75,7 @@ import SurfaceEncoding
             let through = nw_launch_sequence()
             guard await waitForLaunches(before, through) else {
                 sessions[browserID] = session
-                throw BrowserError("WebKit has not confirmed startup. Try again or restart the browser service.")
+                throw BrowserError("WebKit has not confirmed startup. Try deleting this browser again in 30 seconds.")
             }
             await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
                 let call = Unmanaged.passRetained(WPECall(done)).toOpaque()
