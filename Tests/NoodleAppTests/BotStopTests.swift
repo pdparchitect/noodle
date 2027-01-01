@@ -39,6 +39,8 @@ import XCTest
         let direct = try XCTUnwrap(f.repository.loadConversations().first { $0.participantIDs == [agent.id] })
         _ = try f.repository.sendUserMessage(conversationID: direct.id, body: "One more thing")
 
+        var withdrawn: [UUID] = []
+        f.runtime.onStopTurn = { withdrawn.append($0) }
         XCTAssertTrue(f.runtime.canStopTurn(agent.id))
         XCTAssertTrue(f.runtime.stopTurn(agent: agent, repository: f.repository))
         XCTAssertEqual(turn.cancels, 1)
@@ -46,6 +48,7 @@ import XCTest
         XCTAssertFalse(f.runtime.canStopTurn(agent.id), "Stop is not offered twice")
         XCTAssertFalse(f.runtime.stopTurn(agent: agent, repository: f.repository))
         XCTAssertEqual(turn.cancels, 1)
+        XCTAssertEqual(withdrawn, [agent.id])
 
         // The turn ends; the harness restarts so nothing it started keeps running.
         turn.transition(.ready)

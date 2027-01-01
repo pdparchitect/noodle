@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Fixed
+
+- Bots can keep working while a noodlet waits for permission. They hear the answer later, and Stop withdraws the question.
+
 ## [0.121.0] - 2027-01-01
 
 ### Added

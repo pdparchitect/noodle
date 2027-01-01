@@ -4,10 +4,44 @@
 import Foundation
 import NoodletWeb
 
+/// A single permission decision can outlive the command that opened this session.
+@MainActor final class PermissionQuestion {
+    let agent: UUID
+    let caller: String
+    var ask: Task<Void, Never>?
+    var deadline: Task<Void, Never>?
+    var reply: CheckedContinuation<AppletResponse, Never>?
+    var notify = false
+    var retirePrevious: (() -> Void)?
+
+    init(agent: UUID, caller: String) {
+        self.agent = agent
+        self.caller = caller
+    }
+
+    func respond(_ response: AppletResponse) {
+        reply?.resume(returning: response)
+        reply = nil
+    }
+
+    func finish(_ response: AppletResponse) {
+        retirePrevious?()
+        retirePrevious = nil
+        respond(response)
+    }
+
+    func cancel() {
+        deadline?.cancel()
+        ask?.cancel()
+        finish(AppletResponse(error: "Session closed before permission was given.", errorCode: "session-not-running"))
+    }
+}
+
 /// One run of a noodlet: its page in the host's engine, its log, and whose it is.
 @MainActor public final class NoodletSession {
     public let id = UUID(), package: NoodletPackage, owner: String, log: AppletLog, dataRoot: URL
     var lock: InstanceLock?
+    var question: PermissionQuestion?
     public internal(set) var state = "starting"
     public internal(set) var mode: String
     /// Read from every file off the main thread, so a big noodlet comes up at once.
@@ -196,6 +230,8 @@ import NoodletWeb
         liveView = nil
         lock = nil
         state = "stopped"
+        question?.cancel()
+        question = nil
         log.append("lifecycle", "Stopped.")
     }
 }

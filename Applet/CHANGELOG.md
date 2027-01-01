@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- If you need time to answer a permission request, the bot can continue other work. Allow opens the noodlet automatically. Closing the session withdraws the request.
+
 ## [0.42.0] - 2027-01-01
 
 ### Added

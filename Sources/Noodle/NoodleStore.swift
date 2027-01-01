@@ -461,6 +461,7 @@ final class NoodleStore {
             tools.synchronizeSkills()
         }
         try? toolProviders.register(AppletToolProvider { [applets] in try await applets.tool($0) })
+        self.runtime.onStopTurn = { [weak applets] in applets?.cancelPermissions(for: $0) }
         applets.onIdle = { [runtime = self.runtime, repository = self.repository] notices in
             for notice in notices { runtime.wake(notice.agentID, note: notice.note, repository: repository) }
         }

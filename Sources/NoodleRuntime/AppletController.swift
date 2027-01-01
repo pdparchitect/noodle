@@ -191,6 +191,14 @@ import ProductIdentity
         request.cancelPlay = id
         _ = await answer(request)
     }
+
+    /// Stop withdraws permission questions without launching Applet or closing any running pages.
+    public func cancelPermissions(for agent: UUID) {
+        var request = AppletRequest(.close)
+        request.cancelPermissionsFor = agent
+        Task { _ = await answer(request) }
+    }
+
     /// A request of the app itself, trusted by Applet as a local caller. Never on a bot's behalf.
     public func companion(_ request: AppletRequest) async throws -> AppletResponse {
         try await call(request).checked()

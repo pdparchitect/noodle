@@ -440,7 +440,11 @@ public enum AppletGuidance {
         "permissions":["microphone","camera","speech-recognition","screen-capture","local-network","bluetooth"]
         (only those needed) in noodlet.json. The user is asked once per noodlet on the
         device that runs it, before it starts, then macOS asks for Noodle Applet.
-        A refusal fails open with permission-denied; tell the user what to allow.
+        If open or restart returns permission-pending, the question is still open.
+        Keep the sessionID, carry on with other work and wait for the answer in a wake
+        notice. Do not poll, retry or ask again. Allow opens the session automatically.
+        Close the session to withdraw a question you no longer need.
+        A refusal fails open with permission-denied. Respect the answer.
         Use getUserMedia, getDisplayMedia and MediaRecorder. A new screen recording grant
         applies after Applet restarts. getDisplayMedia needs a visible, focused window and
         shows macOS's picker.

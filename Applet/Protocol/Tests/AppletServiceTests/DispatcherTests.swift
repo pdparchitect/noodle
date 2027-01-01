@@ -364,6 +364,235 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
         XCTAssertEqual(stored.stored, .bool(true))
     }
 
+    /// The dialog and deadline advance independently. The dialog can still reply after Close.
+    @MainActor private final class PermissionPrompt {
+        var asks = 0
+        var answer: CheckedContinuation<String?, Never>?
+        let alarm = AsyncStream<Void>.makeStream()
+        let ready = AsyncStream<Void>.makeStream()
+
+        init(_ dispatcher: AppletDispatcher) {
+            dispatcher.permissionSleep = { [self] duration in
+                XCTAssertEqual(duration, .seconds(15))
+                for await _ in alarm.stream { return }
+            }
+            dispatcher.authorize = { [self] _ in
+                XCTAssertTrue(AppletDispatcher.askingForBot)
+                asks += 1
+                return await withCheckedContinuation {
+                    answer = $0
+                    ready.continuation.yield()
+                }
+            }
+        }
+
+        func waitForQuestion() async {
+            for await _ in ready.stream { return }
+        }
+    }
+
+    private func cameraRequest() throws -> AppletRequest {
+        var request = AppletRequest(.open)
+        request.path = try noodlet(manifest: #"{"version":1,"title":"Photo","runtime":"html","entry":"index.html","permissions":["camera"]}"#).path
+        request.owner = bot
+        request.agentID = UUID(uuidString: bot)
+        return request
+    }
+
+    func testPermissionAnsweredBeforeDeadlineAndPersonOpening() async throws {
+        let dispatcher = try dispatcher()
+        let request = try cameraRequest()
+        let prompt = PermissionPrompt(dispatcher)
+        let opening = Task { await dispatcher.perform(request, caller: hub) }
+        await prompt.waitForQuestion()
+        prompt.answer?.resume(returning: nil)
+        let opened = await opening.value
+        XCTAssertNil(opened.error)
+        XCTAssertEqual(opened.state, "running")
+        prompt.alarm.continuation.yield()
+        let idle = await dispatcher.perform(AppletRequest(.idle), caller: hub)
+        XCTAssertNil(idle.idle)
+        dispatcher.shutdown()
+
+        // The person can still open a bot's package without the bot's deadline.
+        var person = request
+        person.agentID = nil
+        person.mode = "foreground"
+        dispatcher.permissionSleep = { _ in XCTFail("Timed the person’s question") }
+        dispatcher.authorize = { _ in
+            XCTAssertFalse(AppletDispatcher.askingForBot)
+            return nil
+        }
+        let foreground = await dispatcher.perform(person, caller: hub)
+        XCTAssertEqual(foreground.state, "running")
+        XCTAssertTrue(engine.pages.last?.isShown == true)
+    }
+
+    func testPendingPermissionOpensOnceAndWakesOnlyItsBot() async throws {
+        let dispatcher = try dispatcher()
+        let request = try cameraRequest()
+        let prompt = PermissionPrompt(dispatcher)
+        let opening = Task { await dispatcher.perform(request, caller: hub) }
+        await prompt.waitForQuestion()
+        prompt.alarm.continuation.yield()
+        let pending = await opening.value
+        XCTAssertEqual(pending.errorCode, "permission-pending")
+        XCTAssertTrue(pending.error?.contains("Photo") == true)
+        XCTAssertTrue(pending.error?.contains("camera") == true)
+        XCTAssertEqual(pending.viewAvailable, false)
+        let session = try XCTUnwrap(dispatcher.sessions[XCTUnwrap(pending.sessionID)])
+        XCTAssertNotNil(session.lock)
+        XCTAssertTrue(engine.pages.isEmpty)
+        let ask = try XCTUnwrap(session.question?.ask)
+        let joined = await dispatcher.perform(request, caller: hub)
+        XCTAssertEqual(joined.sessionID, session.id)
+        XCTAssertEqual(joined.errorCode, pending.errorCode)
+        var restart = AppletRequest(.restart, sessionID: session.id)
+        restart.owner = bot
+        restart.agentID = request.agentID
+        let again = await dispatcher.perform(restart, caller: hub)
+        XCTAssertEqual(again.errorCode, pending.errorCode)
+        XCTAssertEqual(prompt.asks, 1)
+        XCTAssertEqual(dispatcher.sessions.count, 1)
+        var list = AppletRequest(.list)
+        list.owner = bot
+        let waiting = await dispatcher.perform(list, caller: hub)
+        XCTAssertEqual(waiting.items?.map(\.sessionID), [session.id])
+        XCTAssertEqual(waiting.items?.first?.state, "starting")
+        let early = await dispatcher.perform(AppletRequest(.idle), caller: hub)
+        XCTAssertNil(early.idle)
+
+        prompt.answer?.resume(returning: nil)
+        await ask.value
+        XCTAssertEqual(engine.pages.count, 1)
+        XCTAssertNil(session.question)
+        XCTAssertNotNil(session.lock)
+        XCTAssertEqual(session.state, "running")
+        let wrong = await dispatcher.perform(AppletRequest(.idle), caller: "another")
+        XCTAssertNil(wrong.idle)
+        let answer = await dispatcher.perform(AppletRequest(.idle), caller: hub)
+        XCTAssertEqual(answer.idle?.map(\.agentID), [request.agentID!])
+        XCTAssertEqual(answer.idle?.first?.sessionID, session.id)
+        XCTAssertTrue(answer.idle?.first?.note.contains("opened") == true)
+        let repeatCheck = await dispatcher.perform(AppletRequest(.idle), caller: hub)
+        XCTAssertNil(repeatCheck.idle)
+    }
+
+    func testRestartKeepsTheWindowUntilPermissionIsAnswered() async throws {
+        let dispatcher = try dispatcher()
+        let request = try cameraRequest()
+        var person = request
+        person.mode = "foreground"
+        person.agentID = nil
+        dispatcher.authorize = { _ in nil }
+        let foreground = await dispatcher.perform(person, caller: hub)
+        let old = try XCTUnwrap(engine.pages.first)
+        let prompt = PermissionPrompt(dispatcher)
+        var restart = AppletRequest(.restart, sessionID: foreground.sessionID)
+        restart.owner = bot
+        restart.agentID = request.agentID
+        let opening = Task { await dispatcher.perform(restart, caller: hub) }
+        await prompt.waitForQuestion()
+        prompt.alarm.continuation.yield()
+        let pending = await opening.value
+        XCTAssertEqual(pending.errorCode, "permission-pending")
+        XCTAssertFalse(old.stopped)
+        let joined = await dispatcher.perform(request, caller: hub)
+        XCTAssertEqual(joined.sessionID, pending.sessionID)
+        let session = try XCTUnwrap(dispatcher.sessions[XCTUnwrap(pending.sessionID)])
+        let ask = try XCTUnwrap(session.question?.ask)
+        prompt.answer?.resume(returning: nil)
+        await ask.value
+        XCTAssertEqual(engine.pages.last?.replaced?.stopped, false)
+        XCTAssertTrue(old.stopped)
+        XCTAssertEqual(session.state, "running")
+    }
+
+    func testLatePermissionRefusalReleasesTheLockAndWakesOnce() async throws {
+        let dispatcher = try dispatcher()
+        let request = try cameraRequest()
+        let prompt = PermissionPrompt(dispatcher)
+        let opening = Task { await dispatcher.perform(request, caller: hub) }
+        await prompt.waitForQuestion()
+        prompt.alarm.continuation.yield()
+        let pending = await opening.value
+        let session = try XCTUnwrap(dispatcher.sessions[XCTUnwrap(pending.sessionID)])
+        let ask = try XCTUnwrap(session.question?.ask)
+        prompt.answer?.resume(returning: "Camera permission refused.")
+        await ask.value
+        XCTAssertEqual(session.state, "failed")
+        XCTAssertNil(session.lock)
+        XCTAssertNil(session.question)
+        XCTAssertTrue(engine.pages.isEmpty)
+        XCTAssertFalse(dispatcher.isRunning(session.package.key))
+        let answer = await dispatcher.perform(AppletRequest(.idle), caller: hub)
+        XCTAssertTrue(answer.idle?.first?.note.contains("Camera permission refused.") == true)
+        let next = await dispatcher.perform(AppletRequest(.idle), caller: hub)
+        XCTAssertNil(next.idle)
+        dispatcher.authorize = { _ in "Still refused." }
+        let immediate = await dispatcher.perform(request, caller: hub)
+        XCTAssertEqual(immediate.errorCode, "permission-denied")
+        XCTAssertNotEqual(immediate.sessionID, session.id)
+    }
+
+    func testClosingAPendingSessionDiscardsEvenALateGrant() async throws {
+        let dispatcher = try dispatcher()
+        let request = try cameraRequest()
+        let prompt = PermissionPrompt(dispatcher)
+        let opening = Task { await dispatcher.perform(request, caller: hub) }
+        await prompt.waitForQuestion()
+        prompt.alarm.continuation.yield()
+        let pending = await opening.value
+        let session = try XCTUnwrap(dispatcher.sessions[XCTUnwrap(pending.sessionID)])
+        let ask = try XCTUnwrap(session.question?.ask)
+        var close = AppletRequest(.close, sessionID: session.id)
+        close.owner = bot
+        let closed = await dispatcher.perform(close, caller: hub)
+        XCTAssertEqual(closed.state, "stopped")
+        XCTAssertNil(session.lock)
+        XCTAssertTrue(ask.isCancelled)
+        dispatcher.authorize = { _ in nil }
+        let next = await dispatcher.perform(request, caller: hub)
+        XCTAssertEqual(next.state, "running")
+        prompt.answer?.resume(returning: nil)
+        await ask.value
+        XCTAssertEqual(session.state, "stopped")
+        XCTAssertEqual(engine.pages.count, 1)
+        XCTAssertEqual(dispatcher.sessions.values.filter(\.isActive).map(\.id), [next.sessionID!])
+        let idle = await dispatcher.perform(AppletRequest(.idle), caller: hub)
+        XCTAssertNil(idle.idle)
+    }
+
+    func testOnlyTheRightHostCanWithdrawItsStoppedBotsQuestion() async throws {
+        let dispatcher = try dispatcher()
+        let request = try cameraRequest()
+        let prompt = PermissionPrompt(dispatcher)
+        let opening = Task { await dispatcher.perform(request, caller: hub) }
+        await prompt.waitForQuestion()
+        let session = try XCTUnwrap(dispatcher.sessions.values.first)
+        let ask = try XCTUnwrap(session.question?.ask)
+        var withdraw = AppletRequest(.close)
+        withdraw.cancelPermissionsFor = request.agentID
+        withdraw.owner = bot
+        XCTAssertThrowsError(try withdraw.validate())
+        withdraw.owner = nil
+        let wrong = await dispatcher.perform(withdraw, caller: "another")
+        XCTAssertNotNil(wrong.error)
+        withdraw.cancelPermissionsFor = UUID(uuidString: other)
+        _ = await dispatcher.perform(withdraw, caller: hub)
+        XCTAssertNotNil(session.lock)
+        withdraw.cancelPermissionsFor = request.agentID
+        _ = await dispatcher.perform(withdraw, caller: hub)
+        let ended = await opening.value
+        XCTAssertEqual(ended.errorCode, "session-not-running")
+        XCTAssertNil(session.lock)
+        XCTAssertTrue(ask.isCancelled)
+        prompt.answer?.resume(returning: nil)
+        await ask.value
+        XCTAssertTrue(engine.pages.isEmpty)
+        XCTAssertFalse(session.isActive)
+    }
+
     func testANoodletAskingForPermissionsIsRefused() async throws {
         let dispatcher = try dispatcher()
         let url = try noodlet(manifest: #"{"version":1,"title":"Cam","runtime":"html","entry":"index.html","permissions":["camera"]}"#)

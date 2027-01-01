@@ -24,6 +24,10 @@ import NoodletWeb
     public var revision: @Sendable (NoodletPackage) -> String = { $0.revision }
     /// Why a noodlet may not use the permissions it declares; nil when it may.
     public var authorize: (NoodletPackage) async -> String?
+    /// A bot's consent prompt must leave the main actor free to answer the command and handle Close.
+    @TaskLocal public static var askingForBot = false
+    var permissionSleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    private var answers: [String: [AppletIdleNotice]] = [:]
     /// Whether an owner that is no bot may use the noodlet with that link, as a noodlet's own app does.
     public var allows: (_ owner: String, _ noodlet: UUID) -> Bool = { _, _ in false }
     /// Told of a session whose page is made and not yet loaded, for what the host adds to it.
@@ -90,9 +94,22 @@ import NoodletWeb
             try request.validate()
             if request.operation == .idle {
                 var response = AppletResponse()
-                let due = idleNotices(for: identity)
+                let results = answers.removeValue(forKey: identity) ?? []
+                let due = results.filter { sessions[$0.sessionID]?.state != "stopped" } + idleNotices(for: identity)
                 if !due.isEmpty { response.idle = due }
                 return response
+            }
+            if let agent = request.cancelPermissionsFor {
+                guard identity == callers.noodle || identity == callers.hub else {
+                    throw AppletError("Only the bot’s host can withdraw its questions.")
+                }
+                for session in sessions.values where session.question?.agent == agent && session.question?.caller == identity {
+                    session.stop()
+                    status(session)
+                    changed?()
+                }
+                answers[identity]?.removeAll { $0.agentID == agent }
+                return AppletResponse()
             }
             // Noodle and Noodle Hub each pass a bot's request on for that bot; asking for nobody,
             // they act for their own person.
@@ -292,7 +309,7 @@ import NoodletWeb
                     _ = status(test)
                     changed?()
                 }
-                if let existing = sessions.values.first(where: { $0.package.key == package.key && $0.isActive }) {
+                if let existing = preferredSession(sessions.values.filter { $0.package.key == package.key && $0.isActive }) {
                     guard owner == "local" || existing.owner == owner else {
                         throw AppletError("This package is already running for another caller.")
                     }
@@ -301,6 +318,9 @@ import NoodletWeb
                     if request.operation == .open,
                        (request.testClock ?? false) != existing.testClock || (request.mode == "headless") != existing.isTest {
                         throw AppletError("The live session uses different test data or clock settings. Close it before opening another mode.", code: "session-mode-conflict")
+                    }
+                    if request.operation == .open, existing.question != nil, request.agentID != nil {
+                        return pending(existing, for: request, caller: identity)
                     }
                     if request.mode == "foreground" { try show(existing) }
                     if let annotation = request.annotation { existing.annotation = annotation }
@@ -311,7 +331,7 @@ import NoodletWeb
                     return response
                 }
                 return watched(try await launch(
-                    package, request: request,
+                    package, request: request, caller: identity,
                     owner: owner == "local" ? (library.owner(of: package.url) ?? owner) : owner), for: request, from: identity)
             }
             guard let session = find(request, owner: owner) else {
@@ -362,6 +382,9 @@ import NoodletWeb
                 changed?()
                 return status(session)
             case .restart:
+                if let waiting = sessions.values.first(where: { $0.package.key == session.package.key && $0.question != nil }) {
+                    return pending(waiting, for: request, caller: identity)
+                }
                 var start = request
                 start.mode = request.mode ?? (session.isTest ? "headless" : session.mode)
                 start.testClock = request.testClock ?? (start.mode == "headless" && session.testClock)
@@ -378,18 +401,31 @@ import NoodletWeb
                     session.lock = nil
                     replaced.makeWay()
                 } else { retire() }
+                var waiting: PermissionQuestion?
                 defer {
                     if replaced != nil {
-                        retire()
-                        changed?()
+                        // The command can return before the replacement is ready to take over.
+                        if let waiting {
+                            waiting.retirePrevious = { [weak self] in
+                                session.stop()
+                                self?.status(session)
+                                self?.changed?()
+                            }
+                        } else {
+                            retire()
+                            changed?()
+                        }
                     }
                 }
                 start.width = request.width ?? Int(session.size.width)
                 start.height = request.height ?? Int(session.size.height)
                 let restarted = watched(try await launch(
-                    NoodletPackage(url: session.package.url), request: start, owner: session.owner, replacing: replaced),
+                    NoodletPackage(url: session.package.url), request: start, caller: identity, owner: session.owner, replacing: replaced),
                     for: request, from: identity)
-                restarted.sessionID.flatMap { sessions[$0] }?.annotation = session.annotation
+                if let next = restarted.sessionID.flatMap({ sessions[$0] }) {
+                    next.annotation = session.annotation
+                    waiting = next.question
+                }
                 return restarted
             case .show:
                 try show(session)
@@ -530,14 +566,16 @@ import NoodletWeb
 
     /// A session a bot started, watched so the bot is asked to close it once left unused.
     private func watched(_ response: AppletResponse, for request: AppletRequest, from caller: String) -> AppletResponse {
-        if let agent = request.agentID, let id = response.sessionID { idle.started(id, caller: caller, agentID: agent, at: now()) }
+        if let agent = request.agentID, let id = response.sessionID, response.state == "running" {
+            idle.started(id, caller: caller, agentID: agent, at: now())
+        }
         return response
     }
 
     /// What the app at `caller` is told once: sessions its bots opened and then left unused.
     private func idleNotices(for caller: String) -> [AppletIdleNotice] {
         idle.due(for: caller, at: now()) { id in
-            guard let session = sessions[id], session.isActive else { return nil }
+            guard let session = sessions[id], session.state == "running" else { return nil }
             return .init(name: session.package.manifest.title,
                          watched: session.page?.isShown == true || session.liveView?.isWatched == true)
         }
@@ -607,6 +645,7 @@ import NoodletWeb
     private func preferredSession(_ candidates: [NoodletSession]) -> NoodletSession? {
         candidates.sorted {
             if $0.isActive != $1.isActive { return $0.isActive }
+            if ($0.question != nil) != ($1.question != nil) { return $0.question != nil }
             if $0.createdAt != $1.createdAt { return $0.createdAt > $1.createdAt }
             return $0.id.uuidString > $1.id.uuidString
         }.first
@@ -618,7 +657,20 @@ import NoodletWeb
         }
     }
 
-    private func launch(_ package: NoodletPackage, request: AppletRequest, owner: String,
+    private func pending(_ session: NoodletSession, for request: AppletRequest, caller: String) -> AppletResponse {
+        guard let question = session.question, question.agent == request.agentID, question.caller == caller else {
+            return AppletResponse(error: "A permission question is already open.", errorCode: "session-busy")
+        }
+        question.notify = true
+        var response = status(session)
+        let manifest = session.package.manifest
+        let names = (manifest.permissions ?? []).compactMap { NoodletManifest.permissionNames[$0] }.joined(separator: " and ")
+        response.errorCode = "permission-pending"
+        response.error = "“\(manifest.title)” is waiting for the person to allow access to \(names). Continue other work. Don’t retry. You’ll be notified when it opens or fails."
+        return response
+    }
+
+    private func launch(_ package: NoodletPackage, request: AppletRequest, caller: String, owner: String,
                         replacing old: (any NoodletEnginePage)? = nil) async throws -> AppletResponse {
         try validateClock(request)
         let session = try NoodletSession(
@@ -629,10 +681,46 @@ import NoodletWeb
         changed?()
         session.annotation = request.annotation
         session.log.append("lifecycle", "Opening \(package.manifest.title) (\(package.manifest.runtime), \(session.mode)).")
-        do {
-            if request.operation != .build, let refusal = await authorize(package) {
-                throw AppletError(refusal, code: "permission-denied")
+        guard request.operation != .build, let agent = request.agentID, package.manifest.permissions?.isEmpty == false else {
+            let refusal: String? = request.operation == .build ? nil : await authorize(package)
+            return await finishLaunch(session, request: request, replacing: old, refusal: refusal)
+        }
+
+        // Only the reply has a deadline. The session owns the single question and the lock until
+        // the person answers or the session stops. A task group would wait for the dialog on exit.
+        let question = PermissionQuestion(agent: agent, caller: caller)
+        session.question = question
+        return await withCheckedContinuation { reply in
+            question.reply = reply
+            question.deadline = Task { [weak self, weak session, permissionSleep] in
+                do { try await permissionSleep(.seconds(15)) } catch { return }
+                guard let self, let session, session.question === question, !Task.isCancelled else { return }
+                question.respond(self.pending(session, for: request, caller: caller))
             }
+            question.ask = Task { [weak self, weak session, weak question, authorize] in
+                guard !Task.isCancelled else { return }
+                let refusal = await Self.$askingForBot.withValue(true) { await authorize(package) }
+                guard let self, let session, let question, session.question === question, !Task.isCancelled else { return }
+                question.deadline?.cancel()
+                session.question = nil
+                let response = await self.finishLaunch(session, request: request, replacing: old, refusal: refusal)
+                question.finish(response)
+                if question.notify, session.state != "stopped" {
+                    let outcome = response.failure.map { "could not open. \($0)" } ?? "opened. Continue with this session."
+                    let note = "“\(package.manifest.title)” (session \(session.id)) \(outcome)"
+                    if session.state == "running" { self.idle.started(session.id, caller: caller, agentID: agent, at: self.now()) }
+                    self.answers[caller, default: []].append(.init(sessionID: session.id, agentID: agent, note: note))
+                }
+            }
+        }
+    }
+
+    private func finishLaunch(_ session: NoodletSession, request: AppletRequest,
+                              replacing old: (any NoodletEnginePage)?, refusal: String?) async -> AppletResponse {
+        let package = session.package
+        do {
+            guard session.state == "starting" else { throw session.notRunning }
+            if let refusal { throw AppletError(refusal, code: "permission-denied") }
             if request.operation == .build {
                 session.state = "built"
                 session.lock = nil
@@ -675,6 +763,7 @@ import NoodletWeb
             page.setMuted(!foreground)
             if !foreground { log.append("audio", "Muted: \(AppletFormat.indefinite) makes sound only while it is in the foreground.") }
             try await page.load(replacing: old)
+            guard session.state == "starting" else { throw session.notRunning }
             session.state = "running"
             log.append("lifecycle", "Ready.")
             session.watchForFreezes()
@@ -689,6 +778,7 @@ import NoodletWeb
             if !cancelled { session.failure = error.localizedDescription }
             changed?()
             var response = status(session)
+            response.errorCode = (error as? AppletError)?.code
             response.error = "\(error.localizedDescription) Session: \(session.id.uuidString)."
             return response
         }
