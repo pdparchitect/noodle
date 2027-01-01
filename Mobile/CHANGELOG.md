@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Changed
+
+- In Play, the Noodle logo sits beside the tabs. Press the controller’s shoulder buttons to switch categories and return to the last card you chose in each.
+
+### Fixed
+
+- Moving back up to the first row or the tabs in Play brings the whole top row into view.
+
+### What to Test
+
+- On iPhone, iPad and TV, switch Play categories with L1 and R1 or LB and RB. Check that each remembers your card and the buttons work in a game. On the grid, hold Up to reach the tabs and check the first row is fully visible.
+
 ## [0.75.0] - 2027-01-01
 
 ### Added

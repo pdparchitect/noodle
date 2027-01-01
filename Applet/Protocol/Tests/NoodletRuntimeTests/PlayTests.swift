@@ -118,6 +118,28 @@ import Testing
         #expect(board.current?.still != nil)
     }
 
+    @Test func shouldersRestoreEachCategoryFromTheGridAndTabsWithoutWrapping() {
+        let board = PlayBoard()
+        let games = (1...8).map { title("\($0)", "Game \($0)") }
+        board.update(games)
+        board.focus("8")
+        board.move(.rightShoulder)
+        #expect(board.current?.id == "8")
+        board.update(games + [title("a", "A", category: "media"), title("b", "B", category: "media")])
+        board.move(.leftShoulder)
+        #expect(board.current?.id == "8")
+        board.move(.rightShoulder)
+        board.move(.right)
+        board.move(.rightShoulder)
+        #expect(board.current?.id == "b" && !board.onTabs)
+        board.move(.up)
+        board.move(.leftShoulder)
+        #expect(board.onTabs && board.current?.id == "8")
+        board.move(.down)
+        board.move(.rightShoulder)
+        #expect(board.current?.id == "b" && !board.onTabs)
+    }
+
     @Test func tabsComeAndGoWhileTheSameTitleStaysSelected() {
         let board = PlayBoard()
         let player = title("radio", "Radio", category: "media")

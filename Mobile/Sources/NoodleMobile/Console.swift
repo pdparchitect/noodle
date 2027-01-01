@@ -211,8 +211,17 @@ enum ConsolePad {
             if let selected { play(selected) }
             else if !isLoading && hubs.allSatisfy(\.isLoaded) { board.openLibrary() }
         case .back: board.exit()
+        case .leftShoulder, .rightShoulder: switchCategory(input, in: shelves)
         default: move(input)
         }
+    }
+
+    /// The stack uses the grid’s remembered title IDs, even after a rotation or a reorder.
+    func switchCategory(_ input: HardwareGamepad.MenuInput, in shelves: [ConsoleShelf]) {
+        guard shelves.count > 1, let title = selection.title(in: shelves) else { return }
+        board.focus(title.gridID)
+        board.move(input)
+        if let id = board.current?.id { selection.select(id, in: shelves) }
     }
 
     /// The noodlet takes the controller in hand while it plays.
@@ -402,7 +411,8 @@ private struct ConsoleHome: View {
         return ZStack(alignment: .top) {
             ConsoleBackdrop(image: console.selected.flatMap { console.shown($0).image })
             VStack(spacing: 0) {
-                ConsoleTopBar(shelves: shelves.count > 1 ? shelves.map(\.name) : [], shelf: at.shelf, exit: exit) { console.show(shelf: $0) }
+                ConsoleTopBar(pad: console.hardware, shelves: shelves.count > 1 ? shelves.map(\.name) : [],
+                              shelf: at.shelf, exit: exit) { console.show(shelf: $0) }
                 Spacer(minLength: 0)
                 if shelves.indices.contains(at.shelf) {
                     let titles = shelves[at.shelf].titles
@@ -443,10 +453,14 @@ private struct ConsoleHome: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .onChange(of: shelves) { old, new in
+        .onChange(of: console.selection.title(in: shelves)?.gridID) { _, id in
+            if let id { console.board.focus(id) }
+        }
+        .onChange(of: shelves, initial: true) { old, new in
             let id = console.selection.title(in: old)?.gridID
             console.selection = console.selection.clamped(new.map(\.titles.count))
             if let id { console.selection.select(id, in: new) }
+            console.updateGrid(new.flatMap(\.titles), restoring: true)
         }
         // The backdrop's picture fills the screen without making it any larger.
         .frame(width: size.width, height: size.height)
@@ -755,6 +769,7 @@ private struct ConsoleSymbolCard: View {
 
 /// The shelves as tabs, the time and the controllers connected, as a console shows them, and the way out on the phone.
 private struct ConsoleTopBar: View {
+    let pad: HardwareGamepad
     let shelves: [String]
     let shelf: Int
     let exit: () -> Void
@@ -763,30 +778,25 @@ private struct ConsoleTopBar: View {
     @State private var changes = 0
 
     var body: some View {
-        HStack(spacing: 18) {
+        HStack(spacing: pad.shoulderSymbols == nil ? 18 : 8) {
             Button("Done", action: exit).buttonStyle(.glass)
             if shelves.isEmpty {
                 Spacer()
             } else {
-                ScrollViewReader { reader in
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 18) {
-                            ForEach(Array(shelves.enumerated()), id: \.element) { index, name in
-                                Button { choose(index) } label: {
-                                    Text(name).font(.headline).fixedSize()
-                                        .foregroundStyle(.white.opacity(index == shelf ? 1 : 0.55))
-                                        .frame(minHeight: 44).contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityAddTraits(index == shelf ? .isSelected : [])
-                                .id(index)
+                PlayTabs(pad, selection: shelf, scale: 0.8) {
+                    HStack(spacing: 18) {
+                        ForEach(Array(shelves.enumerated()), id: \.element) { index, name in
+                            Button { choose(index) } label: {
+                                Text(name).font(.headline).fixedSize()
+                                    .foregroundStyle(.white.opacity(index == shelf ? 1 : 0.55))
+                                    .frame(minHeight: 44).contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(index == shelf ? .isSelected : [])
+                            .id(index)
                         }
                     }
-                    .scrollIndicators(.never)
-                    .onChange(of: shelf, initial: true) { reader.scrollTo(shelf, anchor: .center) }
                 }
-                .fixedSize(horizontal: false, vertical: true)
             }
             let _ = changes
             ForEach(ConnectedController.list(GCController.controllers())) { controller in
@@ -794,7 +804,7 @@ private struct ConsoleTopBar: View {
             }
             TimelineView(.everyMinute) { context in
                 Text(context.date, style: .time).monospacedDigit()
-            }
+            }.fixedSize()
         }
         .font(.subheadline.weight(.medium))
         .padding(.horizontal, 16)

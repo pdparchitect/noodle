@@ -29,7 +29,7 @@ import Observation
     private static var players: [ObjectIdentifier: Player] = [:]
     private struct Player { weak var gamepad: HardwareGamepad? }
 
-    public enum MenuInput: Equatable, Sendable { case up, down, left, right, choose, back }
+    public enum MenuInput: Equatable, Sendable { case up, down, left, right, choose, back, leftShoulder, rightShoulder }
 
     /// What the View button does (Create on PlayStation, − on Switch), which games played with
     /// keys leave free. The home button is no use: the system always takes it.
@@ -76,6 +76,8 @@ import Observation
     public private(set) var usesEscape = false
     public private(set) var category: String?
     public private(set) var hasView = false
+    /// The device supplies the button glyphs, including its own naming and remapping.
+    public private(set) var shoulderSymbols: (left: String, right: String)?
 
     /// While set, the controller steers this menu instead of the game, whose keys are let go.
     @ObservationIgnored public var menu: ((MenuInput) -> Void)? {
@@ -152,6 +154,11 @@ import Observation
         menuDown.removeAll()
         category = connected?.productCategory
         hasView = connected?.extendedGamepad?.buttonOptions != nil
+        shoulderSymbols = connected?.extendedGamepad.map { pad in
+            let xbox = category == GCProductCategoryXboxOne
+            return (pad.leftShoulder.sfSymbolsName ?? (xbox ? "lb.rectangle.roundedbottom" : "l1.rectangle.roundedbottom"),
+                    pad.rightShoulder.sfSymbolsName ?? (xbox ? "rb.rectangle.roundedbottom" : "r1.rectangle.roundedbottom"))
+        }
         connectedController = next
         controller = nil
         hasController = next != nil
@@ -235,7 +242,13 @@ import Observation
             return
         }
         for (index, button) in buttons.enumerated() {
-            let input: MenuInput? = index == 0 ? .choose : index == 1 ? .back : nil
+            let input: MenuInput? = switch index {
+            case 0: .choose
+            case 1: .back
+            case 4: .leftShoulder
+            case 5: .rightShoulder
+            default: nil
+            }
             button.pressedChangedHandler = press("button \(index)", index < gamepad.buttons.count ? gamepad.buttons[index].key : nil,
                                                  menu: input)
         }
