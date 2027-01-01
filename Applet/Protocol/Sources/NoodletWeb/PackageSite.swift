@@ -75,6 +75,9 @@ public enum NoodletPackageSite {
         return Reply(status: 200, headers: headers, file: handle, length: Int(size))
     }
 
+    #if !os(Windows)
+    // Windows serves verified package bytes from memory. Only Unix hosts have
+    // NoodletPath.open for serving from a directory without following links.
     /// The package's file at `url`. `method` and `range` are the request's, as its HTTP method and
     /// `Range` header give them.
     public static func reply(to url: URL?, method: String?, range: String?, root: URL, offline: Bool,
@@ -120,6 +123,7 @@ public enum NoodletPackageSite {
         try? file.seek(toOffset: start)
         return Reply(status: code, headers: headers, file: head ? nil : file, length: head ? 0 : Int(length))
     }
+    #endif
 
     /// The single range a `Range` header asks for, as offsets into `size` bytes; nil when it
     /// asks for none of them. Several ranges get the whole file.

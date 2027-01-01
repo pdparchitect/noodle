@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- Open shared noodlets in a Windows window and save progress on the Hub. Choose whether each shared copy can use the internet and change your choice in Settings under Permissions.
+
 ## [0.124.0] - 2027-01-02
 
 ### Added

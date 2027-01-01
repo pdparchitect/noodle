@@ -526,10 +526,21 @@ extension HubPlayTests {
         try NoodletArchive.extract(packed, to: unpacked)
         let index = try NoodletIndex(files: ["index.html", "noodlet.json"].map { try NoodletIndex.file($0, in: unpacked) })
         XCTAssertEqual(index.revision, old.revision)
+        let page = LinkRequest.noodletIndex(.init(grant: old.grant, offset: 0))
+        let html = LinkNoodletPart(id: NoodletIndex.sha256(Data("first".utf8)))
+        let parts = LinkRequest.noodletParts(.init(grant: old.grant, parts: [html]))
+        for request in [page, parts] { await rejects(owner, request) }
+        guard case .chunk(let encoded, let total) = try await guest.request(page) else { return XCTFail() }
+        XCTAssertEqual(total, encoded.count)
+        XCTAssertEqual(try NoodletIndex.verified(encoded, digest: XCTUnwrap(old.indexDigest),
+                                                 revision: old.revision, byteCount: old.byteCount), index)
+        let slices = try await guest.request(parts)
+        XCTAssertEqual(slices, .noodletSlices([.init(id: html.id, offset: 0, data: Data("first".utf8))]))
         await rejects(owner, upload(try payload(source, hidden: true)))
         _ = try await owner.request(upload(payload(source, people: [], version: "second")))
         let after = try await guest.request(archive)
         XCTAssertEqual(after, before)
+        for request in [page, parts] { await rejects(guest, request) }
         guard case .noodlet(let updated) = try await guest.request(open),
               case .noodlets(let all, _, _) = try await owner.request(.noodlets) else { return XCTFail() }
         XCTAssertEqual(all.count, 1)
@@ -541,7 +552,13 @@ extension HubPlayTests {
         let personal = try await ask(guest, updated, "personalRead")
         XCTAssertEqual(shared, .text(Data("edit".utf8).base64EncodedString()))
         XCTAssertEqual(personal, .text(Data("mine".utf8).base64EncodedString()))
+        let newPage = LinkRequest.noodletIndex(.init(grant: updated.grant, offset: 0))
+        let newParts = LinkRequest.noodletParts(.init(grant: updated.grant, parts: [.init(id: NoodletIndex.sha256(Data("second".utf8)))]))
+        _ = try await guest.request(newPage)
+        _ = try await guest.request(newParts)
+        await rejects(guest, .noodletParts(.init(grant: updated.grant, parts: [html])))
         _ = try await owner.request(.setNoodletPeople(id: item.id, people: [sam.id]))
+        for request in [newPage, newParts] { await rejects(guest, request) }
         await rejects(guest, archive)
         await rejects(guest, open)
         _ = try await owner.request(.setNoodletPeople(id: item.id, people: nil))
@@ -571,7 +588,11 @@ extension HubPlayTests {
         let update = try payload(source, people: [], version: "third")
         let transfer = UUID()
         _ = try await owner.request(.shareNoodlet(.init(id: transfer, offset: 0, total: update.count, data: update.prefix(8))))
+        guard case .noodlet(let current) = try await guest.request(open) else { return XCTFail() }
         _ = try await admin.request(.withdrawNoodlet(id: item.id))
+        await rejects(guest, .noodletIndex(.init(grant: current.grant, offset: 0)))
+        await rejects(guest, .noodletParts(.init(grant: current.grant, parts: [.init(id: NoodletIndex.sha256(Data("second".utf8)))])))
+        XCTAssertEqual(runner.updateCalls, 0)
         do {
             _ = try await owner.request(.shareNoodlet(.init(id: transfer, offset: 8, total: update.count, data: update.dropFirst(8))))
             XCTFail("Update recreated a withdrawn copy")
@@ -712,6 +733,126 @@ extension HubPlayTests {
             return XCTFail("The same copy should download for on-device use")
         }
         XCTAssertEqual(opened.noodletID, copy)
+    }
+
+    func testSharedIndexSurvivesRestartAndServesPartialAndBatchedSlices() async throws {
+        let runner = Runner(), hub = try TestHub(self, applets: runner)
+        let owner = try hub.access.addUser(named: "Ada")
+        let guest = try hub.access.addUser(named: "Lee")
+        hub.access.setAcceptsNoodlets(true)
+        let shares = HubNoodletShares(directory: hub.root, access: hub.access, now: Date.init)
+        let upload = UUID(), key = LinkIdentity().publicKey
+        let bytes = Data(repeating: 42, count: LinkProtocol.chunkSize + 17)
+        let data = try payload(UUID(), extra: ["assets/tile": bytes])
+        for offset in stride(from: 0, to: data.count, by: LinkProtocol.chunkSize) {
+            let part = data.subdata(in: offset..<min(offset + LinkProtocol.chunkSize, data.count))
+            let piece = LinkNoodletUpload(id: upload, offset: offset, total: data.count, data: part)
+            _ = try await shares.receive(piece, user: owner.id, device: key)
+        }
+        let copy = try XCTUnwrap(shares.copies.first)
+        let restored = HubNoodlets(applets: runner, access: hub.access, directory: hub.root, shared: { _ in [:] }, now: Date.init)
+        let opened = try XCTUnwrap(restored.openCopy(copy.id, for: guest))
+        XCTAssertEqual(opened.shareOwnerID, owner.id)
+        let record = hub.root.appendingPathComponent("SharedNoodlets/\(copy.id.uuidString)/\(copy.revision).files/Index")
+        let aside = record.appendingPathExtension("aside")
+        try FileManager.default.moveItem(at: record, to: aside)
+        let request = LinkNoodletIndexRequest(grant: opened.grant, offset: 0)
+        do {
+            _ = try await restored.index(request, for: guest.id)
+            XCTFail("An unavailable index must fail the read")
+        } catch {}
+        try FileManager.default.moveItem(at: aside, to: record)
+        // Retry on the same Hub and grant without changing the package revision.
+        let page = try await restored.index(request, for: guest.id)
+        guard case .chunk(let encoded, _) = page else { return XCTFail("Missing file index") }
+        let index = try NoodletIndex.verified(encoded, digest: XCTUnwrap(opened.indexDigest),
+                                              revision: opened.revision, byteCount: opened.byteCount)
+        XCTAssertEqual(index.files.map(\.path), ["assets/tile", "index.html", "noodlet.json"])
+        let tile = NoodletIndex.sha256(bytes), html = NoodletIndex.sha256(Data("first".utf8))
+        func read(_ parts: [LinkNoodletPart]) async throws -> LinkResponse {
+            try await restored.parts(.init(grant: opened.grant, parts: parts), for: guest.id)
+        }
+        let initial = try await read([.init(id: tile), .init(id: html)])
+        XCTAssertEqual(initial, .noodletSlices([.init(id: tile, offset: 0, data: bytes.prefix(LinkProtocol.chunkSize))]))
+        let rest = try await read([.init(id: tile, offset: LinkProtocol.chunkSize), .init(id: html)])
+        XCTAssertEqual(rest, .noodletSlices([.init(id: tile, offset: LinkProtocol.chunkSize, data: bytes.suffix(17)),
+                                            .init(id: html, offset: 0, data: Data("first".utf8))]))
+        for bad in [LinkNoodletPart(id: tile, offset: bytes.count), .init(id: String(repeating: "a", count: 64))] {
+            do { _ = try await read([.init(id: html), bad]); XCTFail("Accepted invalid part") } catch {}
+        }
+        XCTAssertEqual(runner.updateCalls, 0)
+    }
+
+    func testSharedIndexRevocationAndReplacementLeaveTheOriginalArchiveIntact() async throws {
+        let runner = Runner(), hub = try TestHub(self, applets: runner)
+        let owner = try hub.access.addUser(named: "Ada"), guest = try hub.access.addUser(named: "Lee")
+        hub.access.setAcceptsNoodlets(true)
+        let source = UUID(), key = LinkIdentity().publicKey
+        let service = HubNoodlets(applets: runner, access: hub.access, directory: hub.root, shared: { _ in [:] }, now: Date.init)
+        func publish(_ version: String) async throws {
+            let data = try payload(source, version: version)
+            _ = try await service.shares.receive(.init(id: UUID(), offset: 0, total: data.count, data: data),
+                                                 user: owner.id, device: key)
+        }
+        func refused(_ opened: LinkNoodlet, _ version: String, as user: UUID) async {
+            let part = LinkNoodletPart(id: NoodletIndex.sha256(Data(version.utf8)))
+            do {
+                _ = try await service.index(.init(grant: opened.grant, offset: 0), for: user)
+                XCTFail("Served a stale or unauthorized index")
+            } catch { XCTAssertEqual(error as? LinkError, LinkError(LinkProtocol.noodletForgotten)) }
+            do {
+                _ = try await service.parts(.init(grant: opened.grant, parts: [part]), for: user)
+                XCTFail("Served a stale or unauthorized part")
+            } catch { XCTAssertEqual(error as? LinkError, LinkError(LinkProtocol.noodletForgotten)) }
+        }
+        try await publish("first")
+        let id = try XCTUnwrap(service.shares.copies.first?.id)
+        let initial = try XCTUnwrap(service.openCopy(id, for: guest))
+        await refused(initial, "first", as: owner.id)
+        _ = try await service.index(.init(grant: initial.grant, offset: 0), for: guest.id)
+        let before = try await service.archive(initial.grant, from: 0, for: guest.id)
+        try await publish("second")
+        await refused(initial, "first", as: guest.id)
+        let after = try await service.archive(initial.grant, from: 0, for: guest.id)
+        XCTAssertEqual(after.0, before.0)
+        XCTAssertEqual(after.1, before.1)
+        let next = try XCTUnwrap(service.openCopy(id, for: guest))
+        _ = try await service.index(.init(grant: next.grant, offset: 0), for: guest.id)
+        try service.shares.withdraw(id, user: owner)
+        await refused(next, "second", as: guest.id)
+        XCTAssertEqual(runner.updateCalls, 0)
+    }
+
+    func testSharingTheSameRevisionBackfillsAnArchiveOnlyCopy() async throws {
+        let runner = Runner(), hub = try TestHub(self, applets: runner)
+        let owner = try hub.access.addUser(named: "Ada")
+        hub.access.setAcceptsNoodlets(true)
+        let data = try payload(UUID()), key = LinkIdentity().publicKey
+        func publish(to shares: HubNoodletShares) async throws {
+            let upload = LinkNoodletUpload(id: UUID(), offset: 0, total: data.count, data: data)
+            _ = try await shares.receive(upload, user: owner.id, device: key)
+        }
+        let shares = HubNoodletShares(directory: hub.root, access: hub.access, now: Date.init)
+        try await publish(to: shares)
+        let copy = try XCTUnwrap(shares.copies.first)
+        // Recreate the earlier catalog, which kept only the compressed archive and saves.
+        let folder = hub.root.appendingPathComponent("SharedNoodlets")
+        let catalog = folder.appendingPathComponent("Copies.json")
+        var records = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: catalog)) as? [[String: Any]])
+        records[0]["indexDigest"] = nil
+        try JSONSerialization.data(withJSONObject: records).write(to: catalog)
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("\(copy.id)/\(copy.revision).files"))
+        let service = HubNoodlets(applets: runner, access: hub.access, directory: hub.root, shared: { _ in [:] }, now: Date.init)
+        let old = try XCTUnwrap(service.openCopy(copy.id, for: owner))
+        XCTAssertNil(old.indexDigest)
+        let before = try await service.archive(old.grant, from: 0, for: owner.id)
+        try await publish(to: service.shares)
+        let updated = try XCTUnwrap(service.openCopy(copy.id, for: owner))
+        XCTAssertEqual(updated.indexDigest, copy.indexDigest)
+        _ = try await service.index(.init(grant: updated.grant, offset: 0), for: owner.id)
+        let after = try await service.archive(updated.grant, from: 0, for: owner.id)
+        XCTAssertEqual(after.0, before.0)
+        XCTAssertEqual(after.1, before.1)
     }
 
     func testNoodletSharingStagingLimitsAndRestart() async throws {

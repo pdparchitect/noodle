@@ -44,6 +44,7 @@ try {
     # The Brand package's resources, the bots' faces, which the app finds beside it; without them it stops when it
     # first shows one.
     Copy-Item -Recurse "$appBin/Brand_NoodleBrand.bundle" $folder
+    Copy-Item -Recurse "$appBin/AppletProtocol_NoodletWeb.bundle" $folder
     Copy-Item -Recurse "$appBin/ToolIcons" $folder
     $faces = @(Get-ChildItem "$folder/Brand_NoodleBrand.bundle/Faces" -Filter *.jpg)
     $sources = @(Get-ChildItem "$root/Shared/Brand/Sources/NoodleBrand/Faces" -Filter *.jpg)

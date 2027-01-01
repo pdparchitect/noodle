@@ -1,7 +1,9 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+#if canImport(CoreFoundation)
 import CoreFoundation
+#endif
 import Foundation
 
 /// One output per player. The host chooses the device and replaces the previous effect on each call.
@@ -95,8 +97,12 @@ import Foundation
     }
 
     private static func number(_ value: Any?, upTo limit: Double) -> Double? {
-        guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
-              (0...limit).contains(n.doubleValue) else { return nil }
+        guard let n = value as? NSNumber, (0...limit).contains(n.doubleValue) else { return nil }
+        #if canImport(CoreFoundation)
+        guard CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
+        #else
+        guard String(cString: n.objCType) != "c" else { return nil }
+        #endif
         return n.doubleValue
     }
 }

@@ -33,6 +33,7 @@ struct HubSharedNoodlet {
         let byteCount: Int
         var used: Date
         var copy: FileHandle?
+        var copyRevision: String?
     }
 
     /// How long a grant lasts unused.
@@ -327,10 +328,10 @@ struct HubSharedNoodlet {
         grants = grants.filter { now().timeIntervalSince($0.value.used) < Self.lifetime }
         grants[grant] = Grant(user: person, noodlet: id, bot: nil, mayOpen: { [weak shares] in
             shares?.visible(id, to: person) != nil
-        }, archive: grant, indexed: false, personal: true, replay: true, byteCount: copy.packed,
-           used: now(), copy: try shares.open(copy))
+        }, archive: grant, indexed: copy.indexDigest != nil, personal: true, replay: true, byteCount: copy.packed,
+           used: now(), copy: try shares.open(copy), copyRevision: copy.revision)
         var opened = LinkNoodlet(grant: grant, noodletID: id, revision: copy.revision, byteCount: copy.bytes,
-                                 manifest: copy.manifest, archiveBytes: copy.packed)
+                                 manifest: copy.manifest, indexDigest: copy.indexDigest, archiveBytes: copy.packed)
         opened.shareOwnerID = copy.owner
         opened.personalStore = true
         opened.replaySafeWrites = true
@@ -517,6 +518,21 @@ struct HubSharedNoodlet {
         request.owner = grant.bot
         request.offset = offset
         request.partRequests = parts
+        #if os(macOS) || os(Linux)
+        if let revision = grant.copyRevision {
+            guard let copy = shares.visible(grant.noodlet, to: user), copy.revision == revision else {
+                throw LinkError(LinkProtocol.noodletForgotten)
+            }
+            let answer: Result<AppletResponse, Error>
+            do { answer = .success(try await shares.update(request, of: copy)) }
+            catch { answer = .failure(error) }
+            _ = try granted(id, to: user)
+            guard shares.visible(grant.noodlet, to: user)?.revision == revision else {
+                throw LinkError(LinkProtocol.noodletForgotten)
+            }
+            return try answer.get()
+        }
+        #endif
         let result = try await applets.companion(request)
         _ = try granted(id, to: user)
         return result

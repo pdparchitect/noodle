@@ -21,6 +21,8 @@ import NoodleCore
         let hasControls: Bool
         let bytes: Int
         let packed: Int
+        /// Earlier copies have only their archive. Sharing the original again adds the index.
+        let indexDigest: String?
 
         func permits(_ person: UUID) -> Bool {
             owner == person || people?.contains(person) != false
@@ -44,6 +46,8 @@ import NoodleCore
     private var catalog: URL { root.appendingPathComponent("Copies.json") }
     private var uploads: [UUID: Upload] = [:]
     private var publishing = Set<UUID>()
+    /// Keep the most recently requested index between batches, never one tree per grant.
+    private var reader: (id: UUID, revision: String, task: Task<NoodletIndexReader, Error>)?
     private var readable = true
     private(set) var copies: [Copy] = []
 
@@ -75,7 +79,45 @@ import NoodleCore
 
     private func folder(_ id: UUID) -> URL { root.appendingPathComponent(id.uuidString) }
     private func archive(_ copy: Copy) -> URL { folder(copy.id).appendingPathComponent(copy.revision) }
+    private func indexed(_ copy: Copy) -> URL { folder(copy.id).appendingPathComponent(copy.revision + ".files") }
     func open(_ copy: Copy) throws -> FileHandle { try FileHandle(forReadingFrom: archive(copy)) }
+
+    func update(_ request: AppletRequest, of copy: Copy) async throws -> AppletResponse {
+        guard let digest = copy.indexDigest else { throw LinkError(LinkProtocol.unknownRequest) }
+        let loading: Task<NoodletIndexReader, Error>
+        if let reader, reader.id == copy.id, reader.revision == copy.revision {
+            loading = reader.task
+        } else {
+            let directory = indexed(copy)
+            loading = Task.detached {
+                let bytes = try Data(contentsOf: directory.appendingPathComponent("Index"))
+                return try NoodletIndexReader(root: directory.appendingPathComponent("Package"), bytes: bytes,
+                                              digest: digest, revision: copy.revision, byteCount: copy.bytes)
+            }
+            reader = (copy.id, copy.revision, loading)
+        }
+        let loaded: NoodletIndexReader
+        do {
+            loaded = try await loading.value
+        } catch {
+            // Another request may have started a new load while this one was suspended.
+            if reader?.task == loading { reader = nil }
+            throw error
+        }
+        return try await loaded.answer(request)
+    }
+
+    /// Detach the directory atomically so later uploads may reuse a revision while its files are deleted.
+    private func discardTree(_ url: URL) {
+        let removed = root.appendingPathComponent("Incoming/\(UUID().uuidString)")
+        do {
+            try files.createDirectory(at: removed.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try files.moveItem(at: url, to: removed)
+            Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: removed) }
+        } catch {
+            try? files.removeItem(at: url)
+        }
+    }
 
     func visible(_ id: UUID, to user: UUID) -> Copy? {
         copies.first { $0.id == id && $0.permits(user) }
@@ -112,7 +154,8 @@ import NoodleCore
             throw LinkError("You cannot withdraw this noodlet.")
         }
         try save(copies.filter { $0.id != id })
-        try? files.removeItem(at: folder(id))
+        if reader?.id == id { reader = nil }
+        discardTree(folder(id))
     }
 
     private func discard(_ user: UUID) {
@@ -185,7 +228,10 @@ import NoodleCore
         uploads[user] = nil
         publishing.insert(user)
         let stage = upload.folder
-        defer { publishing.remove(user); try? files.removeItem(at: stage) }
+        defer {
+            publishing.remove(user)
+            Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: stage) }
+        }
         let existing = copies.filter { $0.owner == user }
         let ready = try await Task.detached {
             try Self.prepare(url, in: stage, existing: existing)
@@ -208,6 +254,7 @@ import NoodleCore
         let bytes: Int
         let packed: Int
         let seed: Int
+        let indexDigest: String
     }
 
     nonisolated private static func prepare(_ file: URL, in stage: URL, existing: [Copy]) throws -> Prepared {
@@ -233,13 +280,18 @@ import NoodleCore
         try NoodletArchive.write(names, from: checked.url, to: archive)
         try materialize(seed, in: stage.appendingPathComponent("Data/Shared"))
         // Devices verify the unpacked file index, independent of the host's compression.
-        let revision = try NoodletIndex(files: names.map { try NoodletIndex.file($0, in: checked.url) }).revision
+        let index = try NoodletIndex(files: names.map { try NoodletIndex.file($0, in: checked.url) })
+        let encoded = try index.encoded()
+        let indexed = stage.appendingPathComponent("Indexed")
+        try FileManager.default.createDirectory(at: indexed, withIntermediateDirectories: true)
+        try encoded.write(to: indexed.appendingPathComponent("Index"))
+        try FileManager.default.moveItem(at: package, to: indexed.appendingPathComponent("Package"))
         guard let packed = try archive.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
             throw LinkError("The archive is incomplete.")
         }
         return Prepared(source: incoming.sourceID, people: incoming.people, manifest: try JSONEncoder().encode(checked.manifest),
-                        controls: checked.manifest.controls != nil, revision: revision,
-                        bytes: bytes, packed: packed, seed: saved)
+                        controls: checked.manifest.controls != nil, revision: index.revision,
+                        bytes: bytes, packed: packed, seed: saved, indexDigest: NoodletIndex.sha256(encoded))
     }
 
     /// The wire carries only bytes. Build both trees in a fresh private directory and reject
@@ -282,23 +334,34 @@ import NoodleCore
         let people: [UUID]?
         if let old { people = old.people }
         else { people = try audience(ready.people, owner: owner.id) }
+        let existingArchive = old.flatMap { $0.revision == ready.revision ? $0 : nil }
+        if existingArchive?.indexDigest != nil { return }
         let item = Copy(id: old?.id ?? UUID(), owner: owner.id, ownerName: owner.name, source: ready.source,
                         people: people, revision: ready.revision, manifest: ready.manifest,
-                        hasControls: ready.controls, bytes: ready.bytes, packed: ready.packed)
-        if old?.revision == item.revision { return }
+                        hasControls: ready.controls, bytes: ready.bytes, packed: existingArchive?.packed ?? ready.packed,
+                        indexDigest: ready.indexDigest)
         try files.createDirectory(at: folder(item.id), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         do {
             if old == nil { try files.moveItem(at: stage.appendingPathComponent("Data"), to: data(item.id)) }
-            let target = archive(item)
-            if files.fileExists(atPath: target.path) { try files.removeItem(at: target) }
-            try files.moveItem(at: stage.appendingPathComponent("Archive"), to: target)
+            if existingArchive == nil {
+                let target = archive(item)
+                if files.fileExists(atPath: target.path) { try files.removeItem(at: target) }
+                try files.moveItem(at: stage.appendingPathComponent("Archive"), to: target)
+            }
+            if files.fileExists(atPath: indexed(item).path) { discardTree(indexed(item)) }
+            try files.moveItem(at: stage.appendingPathComponent("Indexed"), to: indexed(item))
             try save(copies.filter { $0.id != item.id } + [item])
         } catch {
-            try? files.removeItem(at: old == nil ? folder(item.id) : archive(item))
+            discardTree(old == nil ? folder(item.id) : indexed(item))
+            if existingArchive == nil { try? files.removeItem(at: archive(item)) }
             throw error
         }
-        // Open grants retain a file descriptor for their own revision.
-        if let old { try? files.removeItem(at: archive(old)) }
+        if reader?.id == item.id { reader = nil }
+        // Open grants retain their original archive handle. Indexed reads require the current revision.
+        if let old, existingArchive == nil {
+            try? files.removeItem(at: archive(old))
+            if old.indexDigest != nil { discardTree(indexed(old)) }
+        }
     }
 
     /// Secrets are entered afresh at the destination, reachable only by its owner.

@@ -7,6 +7,7 @@ import HubCore
 import HubLink
 import NoodleBrand
 import NoodleCore
+import NoodletFormat
 import Observation
 import WindowsFoundation
 import WinUI
@@ -39,7 +40,7 @@ import WinUI
             case .groups: ("E902", "Open a group or change its archive status")
             case .tools: ("E90F", "Add tools and manage connections")
             case .keybindings: ("E765", "Keyboard shortcuts")
-            case .permissions: ("E72E", "Windows notification permissions")
+            case .permissions: ("E72E", "Notifications and shared noodlet permissions")
             case .companions: ("E74C", "Applet, Computer, Browser and Mobile")
             case .hub: ("E968", "Join and manage Noodle Hubs")
             case .update: ("E895", "Get the latest version of Noodle")
@@ -158,6 +159,7 @@ import WinUI
         case .permissions:
             content.children.append(Self.card("Notifications", "Choose how Windows shows alerts for new replies.",
                 icon: "EA8F", control: button("Open Settings") { Browser.openNotificationSettings() }))
+            noodletPermissions()
         case .companions: companions()
         case .update: updates()
         case .hub: hubSections()
@@ -343,6 +345,44 @@ import WinUI
 
     /// As the Mac's Update tab: the installed version with Check for Updates, then whether Noodle checks by itself.
     /// Without WinSparkle, as in a development build, the latest release's download instead.
+    private func noodletPermissions() {
+        var rows: [(label: String, id: String, render: (String) -> Void)] = []
+        for chats in hubs.hubs.chats {
+            guard let key = chats.pairing.hub?.key, let user = chats.pairing.status?.userID else { continue }
+            for item in hubs.library(on: chats).cache.noodlets {
+                guard let share = item.share, !share.isOwner,
+                      let allowed = NoodletPlayer.internet(key, user, item.id),
+                      let manifest = try? JSONDecoder().decode(NoodletManifest.self, from: item.manifest) else { continue }
+                let label = "\(manifest.title) from \(share.ownerName) · \(chats.hubName)"
+                let copy = item.id
+                let id = key.x963.base64EncodedString() + user.uuidString + copy.uuidString
+                rows.append((label, id, { [weak self] title in
+                    guard let self else { return }
+                    let change = self.button(allowed ? "Don’t Allow" : "Allow") { [weak self] in
+                        guard let self else { return }
+                        defer { self.show() }
+                        guard self.hubs.hubs.chats.contains(where: { $0 === chats }),
+                              chats.pairing.hub?.key == key, chats.pairing.status?.userID == user,
+                              self.hubs.library(on: chats).cache.noodlets.contains(where: { $0.id == copy && $0.share == share }),
+                              NoodletPlayer.internet(key, user, copy) == allowed else { return }
+                        NoodletPlayer.setInternet(!allowed, key: key, user: user, copy: copy)
+                    }
+                    self.content.children.append(Self.card(title, allowed ? "Internet: Allowed" : "Internet: Not allowed", control: change))
+                }))
+            }
+        }
+        guard !rows.isEmpty else { return }
+        heading("Shared noodlets")
+        line("Changing internet access closes that copy on this PC. An allowed noodlet can send what you enter to other sites.")
+        let grouped = Dictionary(grouping: rows, by: { $0.label })
+        for label in grouped.keys.sorted() {
+            guard let copies = grouped[label] else { continue }
+            for (index, row) in copies.sorted(by: { $0.id < $1.id }).enumerated() {
+                row.render(copies.count == 1 ? label : "\(label) · Copy \(index + 1)")
+            }
+        }
+    }
+
     private func updates() {
         let updater = Updater.shared
         let check = button("Check for Updates") { updater.checkForUpdates() }

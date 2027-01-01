@@ -9,7 +9,7 @@ import Testing
 
 struct NoodletExportTests {
     private actor Hub {
-        enum Mode { case pending, privateOpening, privateFile, oversized, old, corrupt, changed, badOffset, badIndex }
+        enum Mode { case pending, privateOpening, privateFile, oversized, old, corrupt, changed, badOffset, badIndex, wrongID, wrongOwner }
 
         let mode: Mode
         let index: Data
@@ -43,10 +43,18 @@ struct NoodletExportTests {
                                  indexDigest: mode == .old ? nil : NoodletIndex.sha256(index))
         }
 
+        nonisolated var shared: LinkKeptNoodlet {
+            var copy = item
+            copy.share = .init(ownerID: UUID(), ownerName: "Someone", sourceID: UUID(), isOwner: false)
+            return copy
+        }
+
         func answer(_ request: LinkRequest) throws -> LinkResponse {
             switch request {
             case .ownNoodlet(let id) where id == item.id:
                 opens += 1
+                if mode == .wrongOwner { opening.shareOwnerID = UUID() }
+                if mode == .wrongID { opening.noodletID = UUID() }
                 if mode == .pending && opens == 1 {
                     var building = opening
                     building.indexDigest = nil
@@ -87,26 +95,54 @@ struct NoodletExportTests {
         #expect(await hub.reads > 2)
     }
 
+    @Test func opensCopyWithItsOwnSessionAndCurrentManifest() async throws {
+        let hub = try Hub(.pending)
+        var copy = hub.shared
+        copy.manifest = try JSONEncoder().encode(NoodletManifest(title: "Earlier title"))
+        let result = try await NoodletExport.openShared(copy) { try await hub.answer($0) }
+        #expect(result.files == hub.files)
+        #expect(result.manifest == NoodletManifest(title: "Piano"))
+        let opened = await result.session.noodlet
+        #expect(opened == (await hub.opening))
+        #expect(opened.noodletID == copy.id)
+        #expect(await hub.opens == 2)
+    }
+
+    @Test func sharedPlayerRejectsOriginalsAndLiveStreamsBeforeOpening() async throws {
+        let hub = try Hub(.pending)
+        var live = hub.shared
+        live.streamOnly = true
+        for item in [hub.item, live] {
+            await #expect(throws: LinkError.self) { try await NoodletExport.openShared(item) { try await hub.answer($0) } }
+        }
+        #expect(await hub.opens == 0)
+    }
+
     @Test func privateLiveAndAlreadySharedItemsNeverOpen() async throws {
         let hub = try Hub(.pending)
-        var hidden = hub.item, live = hub.item, copy = hub.item
+        var hidden = hub.item, live = hub.item
         var manifest = NoodletManifest(title: "Private")
         manifest.isPrivate = true
         hidden.manifest = try JSONEncoder().encode(manifest)
         live.streamOnly = true
-        copy.share = .init(ownerID: UUID(), ownerName: "Someone", sourceID: UUID(), isOwner: false)
-        for item in [hidden, live, copy] {
+        for item in [hidden, live, hub.shared] {
             await #expect(throws: LinkError.self) { try await NoodletExport.files(item) { try await hub.answer($0) } }
         }
         #expect(await hub.opens == 0)
     }
 
     @Test func refusesChangedDamagedOrUnavailableFiles() async throws {
-        for mode in [Hub.Mode.privateOpening, .privateFile, .oversized, .old, .corrupt, .changed, .badOffset, .badIndex] {
-            let hub = try Hub(mode)
-            await #expect(throws: LinkError.self) { try await NoodletExport.files(hub.item) { try await hub.answer($0) } }
-            if [.privateOpening, .oversized, .old].contains(mode) { #expect(await hub.pages == 0) }
-            if mode == .badIndex { #expect(await hub.reads == 0) }
+        for mode in [Hub.Mode.privateOpening, .privateFile, .oversized, .old, .corrupt, .changed, .badOffset, .badIndex, .wrongID, .wrongOwner] {
+            for shared in [false, true] {
+                let hub = try Hub(mode)
+                if shared {
+                    await #expect(throws: LinkError.self) { try await NoodletExport.openShared(hub.shared) { try await hub.answer($0) } }
+                } else {
+                    await #expect(throws: LinkError.self) { try await NoodletExport.files(hub.item) { try await hub.answer($0) } }
+                }
+                if [.privateOpening, .oversized, .old, .wrongID, .wrongOwner].contains(mode) { #expect(await hub.pages == 0) }
+                if mode == .badIndex { #expect(await hub.reads == 0) }
+            }
         }
     }
 }

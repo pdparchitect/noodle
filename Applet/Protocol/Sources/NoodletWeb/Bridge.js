@@ -38,7 +38,7 @@
   const browserFetch = window.fetch.bind(window);
   const nativeFetch = async (input, init) => {
     const request = new Request(input, init);
-    if (!/^https?:$/.test(new URL(request.url).protocol)) return browserFetch(request);
+    if (features.includes('browser-fetch') || !/^https?:$/.test(new URL(request.url).protocol)) return browserFetch(request);
     if (request.signal.aborted) throw new DOMException('Request aborted', 'AbortError');
     const id = crypto.randomUUID();
     const bytes = request.body ? new Uint8Array(await request.arrayBuffer()) : null;

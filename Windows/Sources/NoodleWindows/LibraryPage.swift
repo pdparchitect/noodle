@@ -89,6 +89,9 @@ extension HubChats {
         self.chats = chats
         cache = HubLibrary(pairing: chats.pairing)
         screens = LibraryScreens(directory: chats.pairing.directory)
+        cache.onShareRevoked = { [weak pairing = chats.pairing] id in
+            NoodletPlayer.reconcile { $0 !== pairing || $1 != id }
+        }
     }
 
     func followChanges(force: Bool = false) {
@@ -137,22 +140,32 @@ extension HubChats {
             case manage = "Manage sharing"
             case details = "Details"
         }
-        let canOpen: Bool
+        enum Opening { case stream, sharedCopy }
+        let opening: Opening?
+        var canOpen: Bool { opening != nil }
         let sharing: Sharing?
         let credit: String?
         var primary: String { canOpen ? "Open" : sharing?.rawValue ?? "Details" }
-        static let deviceHint = "Open on Mac, iPhone or iPad"
     }
 
     func actions(for listing: LibraryListing, kept: LinkKeptNoodlet) -> Actions? {
         guard let status = chats.pairing.status, status.hasLibrary, status.offersNoodlets else { return nil }
         if let share = kept.share {
-            return Actions(canOpen: false, sharing: share.isOwner ? .manage : .details,
+            let playable = !listing.isPrivate && kept.streamOnly != true && status.userID != nil && cache.disabled != true
+            return Actions(opening: playable ? .sharedCopy : nil, sharing: share.isOwner ? .manage : .details,
                            credit: listing.detail)
         }
         let shareable = !listing.isPrivate && kept.streamOnly != true
         guard status.streamsNoodlets || shareable else { return nil }
-        return Actions(canOpen: status.streamsNoodlets, sharing: shareable ? .share : nil, credit: nil)
+        return Actions(opening: status.streamsNoodlets ? .stream : nil, sharing: shareable ? .share : nil, credit: nil)
+    }
+
+    /// A disconnect alone preserves the last listing. Losing access or leaving the
+    /// account ends the page, even when the Library window isn't visible.
+    func permitsSharedCopy(_ id: UUID) -> Bool {
+        guard let status = chats.pairing.status, status.userID != nil, status.hasLibrary,
+              status.offersNoodlets, chats.pairing.hub != nil, cache.disabled != true else { return false }
+        return cache.noodlets.contains { $0.id == id && $0.share != nil && $0.streamOnly != true }
     }
 
     func isShared(_ item: LinkItem) -> Bool {
@@ -162,6 +175,11 @@ extension HubChats {
 }
 
 extension HubSource {
+    func permitsSharedCopy(_ id: UUID, on pairing: HubPairing) -> Bool {
+        guard let chats = hubs.chats.first(where: { $0.pairing === pairing }) else { return false }
+        return library(on: chats).permitsSharedCopy(id)
+    }
+
     func refreshLibrary(on chats: HubChats) {
         guard hubs.chats.contains(where: { $0 === chats }) else { return }
         library(on: chats).followChanges(force: true)
@@ -512,7 +530,6 @@ extension LibrarySection {
         let pinned = pins?.contains(item.sidebarID) == true
         let pinAction = pinned ? "Unpin" : "Pin"
         let action = actions[item.pin]
-        let hint = action?.credit == nil ? nil : JoinedLibrary.Actions.deviceHint
         let tile = Xaml.load("""
         <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
               xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
@@ -526,8 +543,6 @@ extension LibrarySection {
                 <TextBlock x:Name="Detail" TextWrapping="NoWrap" MaxLines="1" TextTrimming="CharacterEllipsis" Style="{StaticResource CaptionTextBlockStyle}"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
               </StackPanel>
-              <TextBlock x:Name="Hint" Margin="12,0,48,10" TextWrapping="Wrap" Visibility="Collapsed"
-                         Style="{StaticResource CaptionTextBlockStyle}"/>
             </StackPanel>
           </Button>
           <Button x:Name="Share" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8" Padding="8,4" Visibility="Collapsed"
@@ -541,14 +556,9 @@ extension LibrarySection {
         (Xaml.find(tile, "Name") as TextBlock).text = item.title
         (Xaml.find(tile, "Detail") as TextBlock).text = detail
         let button: Button = Xaml.find(tile, "Primary")
-        if let hint {
-            let text: TextBlock = Xaml.find(tile, "Hint")
-            text.text = hint
-            text.visibility = .visible
-        }
         let assigned = assignments[item.pin]
-        let label = [action?.primary ?? "Open", item.title, item.kindName.lowercased(), detail, hint].compactMap { $0 }.joined(separator: ", ")
-        try? ToolTipService.setToolTip(button, [item.title, detail, hint, assigned?.users.usage].compactMap { $0 }.joined(separator: "\n"))
+        let label = [action?.primary ?? "Open", item.title, item.kindName.lowercased(), detail].joined(separator: ", ")
+        try? ToolTipService.setToolTip(button, [item.title, detail, assigned?.users.usage].compactMap { $0 }.joined(separator: "\n"))
         try? AutomationProperties.setName(button, assigned?.label(label) ?? label)
         if let assigned {
             let badge = Xaml.load("""
@@ -561,7 +571,7 @@ extension LibrarySection {
         }
         let pin: Button = Xaml.find(tile, "Pin")
         let share: Button = Xaml.find(tile, "Share")
-        if let sharing = action?.sharing, sharing != .details {
+        if let sharing = action?.sharing, sharing != .details || action?.canOpen == true {
             let title = sharing.rawValue
             share.visibility = .visible
             share.content = title

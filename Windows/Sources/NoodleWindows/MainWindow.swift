@@ -47,6 +47,7 @@ import WinUI
     private var tasks: TasksPage?
     private var computers: ComputersPage?
     private var libraryWindow: LibraryWindow?
+    private var openingCopies: [String: Task<Void, Never>] = [:]
     private var library: LibraryPage?
     private var showsLibrary: Bool { desktop?.defaults.bool(forKey: "sidebarShowsLibrary") == true }
     private var previousChat: String?
@@ -344,6 +345,8 @@ import WinUI
         }
         window.closed.addHandler { [weak self, notifier] _, _ in
             MainActor.assumeIsolated {
+                self?.openingCopies.values.forEach { $0.cancel() }
+                NoodletPlayer.reconcile { _, _ in false }
                 self?.conversation.savePosition()
                 self?.conversation.cancelReveal()
                 notifier.remove()
@@ -1041,6 +1044,7 @@ import WinUI
         }
         if let tasks, page === tasks.root { tasks.refresh() }
         ComputerWindow.closeExcept(hubs?.hubs.chats ?? [])
+        NoodletPlayer.reconcile { pairing, id in hubs?.permitsSharedCopy(id, on: pairing) == true }
         if let library, page === library.root {
             if let space, showsLibrary { library.refresh(in: space) } else { returnToChat() }
         }
@@ -1130,12 +1134,42 @@ import WinUI
               let chats = hubs.hubs.chats.first(where: { $0.spaceKey == item.hub }) else { return }
         if item.kind == .noodlet {
             guard let (_, kept, actions) = hubs.noodlet(for: item) else { return }
-            guard actions.canOpen else {
+            switch actions.opening {
+            case nil:
                 NoodletSharing.show(kept, on: chats, hubs: hubs, root: root)
                 return
+            case .sharedCopy:
+                openShared(kept, on: chats, sidebarID: id)
+                return
+            case .stream: break
             }
         }
         ComputerWindow.show(on: chats, item: item.linkItem, title: item.title)
+    }
+
+    private func openShared(_ item: LinkKeptNoodlet, on chats: HubChats, sidebarID: String) {
+        let pairing = chats.pairing
+        guard openingCopies[sidebarID] == nil, let hubs, let key = pairing.hub?.key,
+              let user = pairing.status?.userID else { return }
+        openingCopies[sidebarID] = Task { [weak self] in
+            defer { self?.openingCopies[sidebarID] = nil }
+            do {
+                guard chats.isConnected else { throw LinkError("Reconnect to \(chats.hubName) to open this noodlet.") }
+                let opened = try await NoodletExport.openShared(item, on: pairing)
+                try Task.checkCancellation()
+                guard let self, pairing.hub?.key == key, pairing.status?.userID == user,
+                      hubs.permitsSharedCopy(item.id, on: pairing) else {
+                    throw LinkError("Access to this noodlet ended.")
+                }
+                try await NoodletPlayer.open(item: item, pairing: pairing, package: opened, root: self.root)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                hubs.refreshLibrary(on: chats)
+                await Dialog.tell("Couldn’t open noodlet", error.localizedDescription, over: self.root)
+            }
+        }
     }
 
     private static func opensOnItsOwn(_ id: String) -> Bool {

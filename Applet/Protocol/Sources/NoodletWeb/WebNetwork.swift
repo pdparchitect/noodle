@@ -3,6 +3,8 @@
 
 #if canImport(Darwin)
 import Darwin
+#elseif os(Windows)
+import WinSDK
 #else
 import Glibc
 #endif
@@ -165,6 +167,19 @@ import NoodletFormat
   /// The connection resolves it again, so a name that changes its answer in between still gets
   /// through; this keeps out plain local addresses and names for them.
   nonisolated static func isPublic(host: String) -> Bool? {
+    let name = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+    #if os(Windows)
+    // A page can be the first user of Winsock, before URLSession starts.
+    var sockets = WSADATA()
+    guard WSAStartup(0x0202, &sockets) == 0 else { return nil }
+    defer { _ = WSACleanup() }
+    var hints = ADDRINFOW()
+    hints.ai_socktype = SOCK_STREAM
+    var list: UnsafeMutablePointer<ADDRINFOW>?
+    let status = name.withCString(encodedAs: UTF16.self) { GetAddrInfoW($0, nil, &hints, &list) }
+    guard status == 0, let list else { return nil }
+    defer { FreeAddrInfoW(list) }
+    #else
     var hints = addrinfo()
     #if canImport(Darwin)
     hints.ai_socktype = SOCK_STREAM
@@ -172,14 +187,20 @@ import NoodletFormat
     hints.ai_socktype = Int32(SOCK_STREAM.rawValue)
     #endif
     var list: UnsafeMutablePointer<addrinfo>?
-    let name = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
     guard getaddrinfo(name, nil, &hints, &list) == 0, let list else { return nil }
     defer { freeaddrinfo(list) }
+    #endif
     var addresses: [String] = []
     for entry in sequence(first: list, next: { $0.pointee.ai_next }) {
       var text = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-      guard getnameinfo(entry.pointee.ai_addr, entry.pointee.ai_addrlen, &text, socklen_t(text.count), nil, 0, NI_NUMERICHOST) == 0
-      else { return nil }
+      #if os(Windows)
+      // Winsock stores a size_t in addrinfo but takes an int and a DWORD here.
+      guard let length = Int32(exactly: entry.pointee.ai_addrlen) else { return nil }
+      let result = getnameinfo(entry.pointee.ai_addr, length, &text, DWORD(text.count), nil, 0, NI_NUMERICHOST)
+      #else
+      let result = getnameinfo(entry.pointee.ai_addr, entry.pointee.ai_addrlen, &text, socklen_t(text.count), nil, 0, NI_NUMERICHOST)
+      #endif
+      guard result == 0 else { return nil }
       addresses.append(String(cString: text).split(separator: "%").first.map(String.init) ?? "")
     }
     return addresses.isEmpty ? nil : addresses.allSatisfy(isPublic(address:))
@@ -216,7 +237,7 @@ import NoodletFormat
     configuration.urlCredentialStorage = nil
     configuration.urlCache = cache
     configuration.timeoutIntervalForResource = 600
-    let file = FileManager.default.temporaryDirectory.appendingPathComponent("NoodletResponse-\(UUID().uuidString)")
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("NoodletResponse-\(Foundation.UUID().uuidString)")
     let download = ResponseFile(file, redirect: policy)
     // The session's own delegate, as Linux's Foundation has no delegate for each task.
     let session = URLSession(configuration: configuration, delegate: download, delegateQueue: nil)

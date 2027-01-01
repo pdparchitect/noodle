@@ -13,14 +13,26 @@ import WinUI
             do {
                 let manifest = try JSONDecoder().decode(NoodletManifest.self, from: item.manifest)
                 if let share = item.share {
+                    if let permissions = NoodletPlayer.permissions(item.id, pairing: chats.pairing) {
+                        let key = chats.pairing.hub?.key, person = chats.pairing.status?.userID
+                        let choice = await Dialog.ask(manifest.title,
+                            "Shared by \(share.ownerName).\n\n\(permissions)\n\nResetting closes this copy on this PC and asks again the next time it needs access.",
+                            confirm: "Reset permissions", other: share.isOwner ? "Manage sharing" : nil, over: root)
+                        guard chats.pairing.hub?.key == key, chats.pairing.status?.userID == person else { return }
+                        if choice == .primary {
+                            NoodletPlayer.resetPermissions(item.id, pairing: chats.pairing)
+                            return
+                        }
+                        guard choice == .secondary, share.isOwner else { return }
+                    }
                     if !share.isOwner {
-                        await Dialog.tell(manifest.title, "Shared by \(share.ownerName). Open this noodlet on Mac, iPhone or iPad.", over: root)
+                        await Dialog.tell(manifest.title, "Shared by \(share.ownerName).", over: root)
                         return
                     }
                     guard chats.isConnected, chats.pairing.status?.userID == share.ownerID else {
                         throw LinkError("Reconnect to \(chats.hubName) as the owner to manage this copy.")
                     }
-                    let action = await Dialog.ask(manifest.title, "You shared this copy on \(chats.hubName). To update it, share the original again. Open this copy on Mac, iPhone or iPad.",
+                    let action = await Dialog.ask(manifest.title, "You shared this copy on \(chats.hubName). To update it, share the original again.",
                                                   confirm: "Change people", other: "Stop sharing", over: root)
                     switch action {
                     case .secondary:
