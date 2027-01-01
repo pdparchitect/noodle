@@ -484,6 +484,18 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.answerToolRequest" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "answerToolRequest" : {
+        "botID" : "00000000-0000-0000-0000-000000000001",
+        "connectionID" : "00000000-0000-0000-0000-000000000003",
+        "requestID" : "00000000-0000-0000-0000-000000000002"
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.archive" : {
     "fetchesPictures" : true,
     "request" : {
@@ -2301,6 +2313,17 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.toolRequestOptions" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "toolRequestOptions" : {
+        "botID" : "00000000-0000-0000-0000-000000000001",
+        "requestID" : "00000000-0000-0000-0000-000000000002"
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.updateBot" : {
     "fetchesPictures" : true,
     "request" : {
@@ -4075,6 +4098,18 @@
           "summary" : ""
         }
       ]
+    }
+  },
+  "response.toolRequestOptions" : {
+    "toolRequestOptions" : {
+      "_0" : {
+        "choices" : [
+          {
+            "id" : "00000000-0000-0000-0000-000000000003",
+            "name" : "Work"
+          }
+        ]
+      }
     }
   },
   "response.user" : {

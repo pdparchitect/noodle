@@ -220,6 +220,8 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     case widgetAccess(key: LinkPublicKey?, proof: Data?, grant: CallGrant?)
     case widgetBots
     /// This user's tool connections on the Hub.
+    case toolRequestOptions(botID: UUID, requestID: UUID)
+    case answerToolRequest(botID: UUID, requestID: UUID, connectionID: UUID?)
     case connections
     /// Adds a connection, or changes one of this user's. It reaches no bot until assigned.
     case saveConnection(LinkConnectionDraft)
@@ -946,6 +948,7 @@ public enum LinkResponse: Codable, Equatable, Sendable {
     case messages(LinkMessages)
     case messageMatches([LinkMessageMatch])
     case message(LinkMessage)
+    case toolRequestOptions(LinkToolRequestOptions)
     case connections([LinkConnection])
     case connection(LinkConnection)
     case toolCatalog([LinkToolPreset])
@@ -2704,12 +2707,14 @@ public struct LinkMessage: Codable, Equatable, Identifiable, Sendable {
     public var task: LinkTaskReference?
     /// The private share its card shows, one of its bot's `shares`; one no longer there has ended.
     public var share: UUID?
+    public var toolRequest: LinkToolRequest?
 
     public init(id: UUID, conversationID: UUID, author: Author, body: String, createdAt: Date, delivered: Bool,
                 attachments: [LinkAttachment] = [], reactions: [LinkReaction] = [], call: LinkCallRecord? = nil,
-                task: LinkTaskReference? = nil, share: UUID? = nil) {
+                task: LinkTaskReference? = nil, share: UUID? = nil, toolRequest: LinkToolRequest? = nil) {
         self.task = task
         self.share = share
+        self.toolRequest = toolRequest
         self.attachments = attachments
         self.reactions = reactions
         self.call = call
@@ -2721,7 +2726,7 @@ public struct LinkMessage: Codable, Equatable, Identifiable, Sendable {
         self.delivered = delivered
     }
 
-    private enum CodingKeys: String, CodingKey { case id, conversationID, author, body, createdAt, delivered, attachments, reactions, call, task, share }
+    private enum CodingKeys: String, CodingKey { case id, conversationID, author, body, createdAt, delivered, attachments, reactions, call, task, share, toolRequest }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -2736,6 +2741,7 @@ public struct LinkMessage: Codable, Equatable, Identifiable, Sendable {
         call = try c.decodeIfPresent(LinkCallRecord.self, forKey: .call)
         task = try c.decodeIfPresent(LinkTaskReference.self, forKey: .task)
         share = try c.decodeIfPresent(UUID.self, forKey: .share)
+        toolRequest = try c.decodeIfPresent(LinkToolRequest.self, forKey: .toolRequest)
     }
 }
 

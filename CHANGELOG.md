@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- Bots can ask their owner for a tool when a task needs it. Only the owner can choose a connection or decline.
+
 ## [0.122.0] - 2027-01-01
 
 ### Added

@@ -327,6 +327,7 @@ public struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
     public var imported: Bool?
     /// The `PrivateShare` its card shows; what was shared is never in the message.
     public var share: UUID?
+    public var toolRequest: ToolRequest?
 
     public init(
         id: UUID = UUID(),
