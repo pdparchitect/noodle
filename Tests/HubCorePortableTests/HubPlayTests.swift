@@ -14,6 +14,8 @@ import XCTest
         var capabilities: [String]?
         var repeated = false, overtaken = false
         var saves: [AppletRequest] = []
+        var starts: [AppletRequest] = []
+        var closed: [UUID] = []
         var revision: String?
         let artifact = UUID()
         var indexDigest: String?
@@ -30,6 +32,12 @@ import XCTest
         func companion(_ request: AppletRequest) async throws -> AppletResponse {
             var response = AppletResponse()
             response.title = item.title
+            if request.operation == .open {
+                starts.append(request)
+                response.features = [AppletResponse.viewerFeature]
+                response.sessionID = artifact
+            }
+            if request.operation == .close, let id = request.sessionID { closed.append(id) }
             if request.operation == .archive {
                 response.features = capabilities
                 response.artifactID = artifact
@@ -158,6 +166,21 @@ import XCTest
         XCTAssertEqual(recipients, [owner.id, guest.id])
         XCTAssertNotNil(first)
         XCTAssertNotEqual(owned, first)
+        for (viewer, slot) in [(owner, owned), (guest, first)] {
+            do {
+                _ = try await stores.liveView(id, of: bot, for: viewer, supportsViewer: true, mayOpen: { true })
+                XCTFail("The stand-in has no video")
+            } catch {}
+            XCTAssertEqual(runner.starts.last?.viewer?.storeID, slot)
+            XCTAssertEqual(runner.starts.last?.streamed, viewer.id == guest.id)
+            XCTAssertEqual(runner.starts.last?.owner, bot.uuidString.lowercased())
+            XCTAssertEqual(runner.closed.last, runner.artifact)
+        }
+        let personal = HubAccess(url: hub.root.appendingPathComponent("personal.json"), personal: true)
+        let mac = HubNoodlets(applets: runner, access: personal, directory: hub.root, shared: { _ in [:] }, now: Date.init)
+        _ = try? await mac.liveView(id, of: bot, for: guest, supportsViewer: true, mayOpen: { true })
+        XCTAssertEqual(runner.starts.last?.owner, bot.uuidString.lowercased())
+        XCTAssertEqual(runner.starts.last?.streamed, true)
         let second = try await ask(laptop, guest, "personalRead")
         XCTAssertEqual(first, second)
         do { _ = try await ask(phone, owner); XCTFail("Owner used guest grant") } catch {}

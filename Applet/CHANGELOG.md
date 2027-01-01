@@ -4,6 +4,8 @@
 
 ### Added
 
+- A live viewer on a shared Hub gets a separate session with the same personal saves as their phone.
+
 - Open noodlets can refresh shared data when another device saves a change and catch up after reconnecting.
 
 - Noodlets can save personal data separately from shared data. A bot testing a noodlet gets its own test saves.

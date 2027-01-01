@@ -9,6 +9,7 @@ import NoodletWeb
 /// nappletd on a server both answer with it.
 @MainActor public final class AppletDispatcher {
     public let library: any NoodletLibrary
+    private var viewers: [UUID: NoodletSession] = [:]
     public internal(set) var sessions: [UUID: NoodletSession] = [:]
     /// Told whenever a session starts, changes or stops.
     public var changed: (() -> Void)?
@@ -124,11 +125,24 @@ import NoodletWeb
 
     /// Answers `input` from `caller`. A live view's request comes with its connection, `socket`.
     public func perform(_ input: AppletRequest, caller identity: String, surface socket: SurfaceSocket? = nil) async -> AppletResponse {
+        let result = await dispatch(input, caller: identity, surface: socket)
+        if let owner = input.owner, owner != "local", let id = result.sessionID ?? input.sessionID,
+           let session = sessions[id], session.openedLocally, session.usedPersonal,
+           ![.status, .restart, .close, .terminate, .info, .open].contains(input.operation) {
+            return AppletResponse(error: "Open a separate test session to work with this noodlet.")
+        }
+        return result
+    }
+
+    private func dispatch(_ input: AppletRequest, caller identity: String, surface socket: SurfaceSocket?) async -> AppletResponse {
         var resolvedSession: NoodletSession?
         var archivedResponse: AppletResponse?
         do {
             var request = input
             try request.validate()
+            if request.viewer != nil && identity != callers.hub && identity != callers.noodle {
+                throw AppletError("Only the host may open a viewer.")
+            }
             if request.operation == .permissionQuestions {
                 guard identity == callers.noodle || identity == callers.hub else {
                     throw AppletError("Only the host can answer permission questions.")
@@ -226,15 +240,7 @@ import NoodletWeb
                     let store = AppletDataStore(
                         dataRoot: data, account: AppletSecrets.account(package, dataRoot: data), secrets: library.secrets,
                         personalRoot: personal)
-                    var roots = [URL]()
-                    if context?.limit != nil {
-                        let owned = (context?.bots ?? []).flatMap { library.packages(madeBy: $0.uuidString.lowercased()) }
-                        for key in Set(owned.map(\.key) + [package.key]) {
-                            for scope in ["User", "People", "Local"] {
-                                roots.append(library.root.appendingPathComponent("Data/\(key)/\(scope)"))
-                            }
-                        }
-                    }
+                    let roots = usageRoots(for: package, context: context)
                     let result = try await store.answer(edit, context: context, now: now(), usage: roots)
                     response.stored = result.value
                     if result.repeated { response.repeatedWrite = true }
@@ -278,6 +284,7 @@ import NoodletWeb
                 if request.previewRevision == nil {
                     response = try packageInfo(package)
                     if let session = find(request, owner: owner) { response = status(session) }
+                    if named != nil { response.features = [AppletResponse.viewerFeature] }
                 }
                 if request.includePreview == true {
                     let hub = identity == callers.hub
@@ -408,6 +415,9 @@ import NoodletWeb
                     var response = try packageInfo(package)
                     response.state = "valid"
                     return response
+                }
+                if request.viewer != nil {
+                    return try await launch(package, request: request, caller: identity, owner: owner)
                 }
                 // Only the user opens a noodlet in the foreground. A test session cannot become the one they
                 // see and hear, and its bot may still be using it, so it makes way only once they agree.
@@ -672,12 +682,12 @@ import NoodletWeb
 
     /// Whether any session of the noodlet is up.
     public func isRunning(_ key: String) -> Bool {
-        sessions.values.contains { $0.package.key == key && $0.isActive }
+        (Array(sessions.values) + viewers.values).contains { $0.package.key == key && $0.isActive }
     }
 
     /// Ends the noodlet, wherever it is seen.
     public func stop(_ key: String) {
-        for session in sessions.values where session.package.key == key && session.isActive {
+        for session in Array(sessions.values) + viewers.values where session.package.key == key && session.isActive {
             session.stop()
             _ = status(session)
         }
@@ -686,7 +696,7 @@ import NoodletWeb
 
     /// Ends every session, as the host stops.
     public func shutdown() {
-        for session in sessions.values {
+        for session in Array(sessions.values) + viewers.values {
             session.stop()
             _ = status(session)
         }
@@ -717,6 +727,19 @@ import NoodletWeb
     private func savedRecord(_ id: UUID) -> SessionRecord? {
         guard let data = try? Data(contentsOf: library.root.appendingPathComponent("Sessions/\(id.uuidString).json")) else { return nil }
         return try? JSONDecoder().decode(SessionRecord.self, from: data)
+    }
+
+    private func usageRoots(for package: NoodletPackage, context: AppletStoreContext?) -> [URL] {
+        var roots = [URL]()
+        if context?.limit != nil {
+            let owned = (context?.bots ?? []).flatMap { library.packages(madeBy: $0.uuidString.lowercased()) }
+            for key in Set(owned.map(\.key) + [package.key]) {
+                for scope in ["User", "People", "Local"] {
+                    roots.append(library.root.appendingPathComponent("Data/\(key)/\(scope)"))
+                }
+            }
+        }
+        return roots
     }
 
     private func packageInfo(_ package: NoodletPackage) throws -> AppletResponse {
@@ -766,6 +789,9 @@ import NoodletWeb
 
     private func find(_ request: AppletRequest, owner: String) -> NoodletSession? {
         if let id = request.sessionID {
+            if owner == "local", [.surfaceStream, .close].contains(request.operation), let viewer = viewers[id] {
+                return viewer
+            }
             return sessions[id].flatMap { owner == "local" || $0.owner == owner ? $0 : nil }
         }
         if let path = request.path {
@@ -809,10 +835,19 @@ import NoodletWeb
         let session = try NoodletSession(
             package: package, owner: owner, mode: request.mode ?? "background",
             size: (package.manifest.window ?? NoodletWindowOptions()).size(width: request.width, height: request.height),
-            root: library.root, testClock: request.testClock ?? false, revision: revision)
+            root: library.root, testClock: request.testClock ?? false, viewer: request.viewer, revision: revision)
         session.streamed = request.streamed == true
         session.openedLocally = request.owner == "local"
-        sessions[session.id] = session
+        if let viewer = request.viewer {
+            let id = session.id
+            viewers[id] = session
+            session.usageRoots = usageRoots(for: package, context: viewer)
+            let website = library.root.appendingPathComponent("Viewers/\(id)")
+            session.ended = { [weak self] in
+                self?.viewers[id] = nil
+                Task { try? await AppletDataStore.remove([website]) }
+            }
+        } else { sessions[session.id] = session }
         changed?()
         session.annotation = request.annotation
         session.log.append("lifecycle", "Opening \(package.manifest.title) (\(package.manifest.runtime), \(session.mode)).")
@@ -878,9 +913,9 @@ import NoodletWeb
             let foreground = session.mode == "foreground"
             let page = try engine.page(NoodletPageSetup(
                 package: package, bridge: bridge, size: session.size,
-                websiteData: NoodletSession.websiteData(of: package, test: session.isTest, root: library.root),
+                websiteData: session.viewer != nil ? library.root.appendingPathComponent("Viewers/\(session.id)") : NoodletSession.websiteData(of: package, test: session.isTest, root: library.root),
                 foreground: foreground, testClock: session.testClock,
-                scripts: bridge.recordingScripts(testClock: session.testClock), log: log, isTest: session.isTest,
+                scripts: bridge.recordingScripts(testClock: session.testClock), log: log, isTest: session.isTest, isViewer: session.viewer != nil,
                 remembersPlace: !session.isTest && request.width == nil && request.height == nil))
             page.failed = { [weak self, weak session] message in
                 guard let session else { return }
@@ -903,6 +938,12 @@ import NoodletWeb
             try await page.load(replacing: old)
             guard session.state == "starting" else { throw session.notRunning }
             session.state = "running"
+            if session.viewer != nil {
+                session.attachmentDeadline = Task { [weak session] in
+                    do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                    if session?.liveView?.isWatched != true { session?.stop() }
+                }
+            }
             log.append("lifecycle", "Ready.")
             session.watchForFreezes()
             if foreground { library.remember(package, at: now()) }
@@ -964,6 +1005,10 @@ import NoodletWeb
         response.path = session.package.url.path
         response.capabilities = capabilities
         if session.testClock { response.capabilities?.append("step") }
+        if session.viewer != nil {
+            response.features = [AppletResponse.viewerFeature]
+            return response
+        }
         let directory = library.root.appendingPathComponent("Sessions")
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         if let data = try? JSONEncoder().encode(SessionRecord(owner: session.owner, response: response)) {

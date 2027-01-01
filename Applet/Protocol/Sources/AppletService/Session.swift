@@ -69,6 +69,10 @@ import NoodletWeb
 @MainActor public final class NoodletSession {
     public let id = UUID(), package: NoodletPackage, owner: String, log: AppletLog, dataRoot: URL
     var streamed = false
+    let viewer: AppletStoreContext?
+    var usageRoots = [URL]()
+    var ended: (() -> Void)?
+    var attachmentDeadline: Task<Void, Never>?
     var openedLocally = false
     var usedPersonal = false
     var lock: InstanceLock?
@@ -101,16 +105,17 @@ import NoodletWeb
     public var annotation: AppletAnnotation?
 
     init(package: NoodletPackage, owner: String, mode: String, size: CGSize, root: URL,
-         testClock: Bool = false, revision: @escaping @Sendable (NoodletPackage) async -> String = { $0.revision }) throws {
+         testClock: Bool = false, viewer: AppletStoreContext? = nil, revision: @escaping @Sendable (NoodletPackage) async -> String = { $0.revision }) throws {
         self.package = package
         self.owner = owner
         self.mode = mode
         self.testClock = testClock
+        self.viewer = viewer
         self.size = size
         self.revision = Task.detached { await revision(package) }
         dataRoot = try Self.dataRoot(of: package, test: mode == "headless", root: root)
         log = AppletLog(url: root.appendingPathComponent("Logs/\(id.uuidString).jsonl"))
-        lock = try InstanceLock(location: package.url, directory: root.appendingPathComponent("Locks"))
+        if viewer == nil { lock = try InstanceLock(location: package.url, directory: root.appendingPathComponent("Locks")) }
     }
 
     /// Where a noodlet keeps its data: its test runs apart from everything else.
@@ -172,7 +177,13 @@ import NoodletWeb
     }
 
     /// A live view's viewers came or went.
-    public func watchingChanged() { updateWatched() }
+    public func watchingChanged() {
+        updateWatched()
+        if viewer != nil && isActive {
+            attachmentDeadline?.cancel()
+            if liveView?.isWatched != true { stop() }
+        }
+    }
 
     /// What the noodlet shows, with its latest changes drawn, `width` pixels wide or at its own size.
     public func picture(width: Int? = nil) async throws -> NoodletPicture {
@@ -251,6 +262,8 @@ import NoodletWeb
     }
 
     func stop() {
+        if viewer != nil { state = "stopped" }
+        attachmentDeadline?.cancel()
         watching?.cancel()
         previewing?.cancel()
         recording?.cancel()
@@ -264,6 +277,8 @@ import NoodletWeb
         question?.cancel()
         question = nil
         log.append("lifecycle", "Stopped.")
+        ended?()
+        ended = nil
     }
 }
 
@@ -316,18 +331,18 @@ public struct NoodletFilm {
     init(session: NoodletSession, secrets: AppletSecrets) {
         self.session = session
         self.secrets = secrets
-        supportsPersonalStore = !session.streamed
+        supportsPersonalStore = session.viewer != nil || !session.streamed
     }
 
     func perform(_ call: NoodletStoreCall) async throws -> NoodletValue {
         guard let session, session.isActive else { throw AppletError("Session ended.") }
         if call.isPersonal && supportsPersonalStore { session.usedPersonal = true }
-        let slot = session.openedLocally ? "Local" : "Bots/" + NoodletPackage.digest(Data(session.owner.utf8))
+        let slot = session.viewer.map { "People/\($0.storeID)" } ?? (session.openedLocally ? "Local" : "Bots/" + NoodletPackage.digest(Data(session.owner.utf8)))
         let base = session.dataRoot.deletingLastPathComponent()
         let store = AppletDataStore(dataRoot: session.dataRoot,
             account: AppletSecrets.account(session.package, dataRoot: session.dataRoot), secrets: secrets,
             personalRoot: supportsPersonalStore ? base.appendingPathComponent(slot) : nil,
             allowsSecrets: !session.streamed)
-        return try await store.perform(call)
+        return try await store.answer(call, context: session.viewer, usage: session.usageRoots).value
     }
 }

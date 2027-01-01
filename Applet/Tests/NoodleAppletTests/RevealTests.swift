@@ -18,7 +18,7 @@ import XCTest
         addTeardownBlock { await MainActor.run { NoodletFiles.select = select } }
     }
 
-    private func makeRunner() throws -> (WebRunner, URL) {
+    private func makeRunner(viewer: Bool = false) throws -> (WebRunner, URL) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let data = root.appendingPathComponent("Data")
         try FileManager.default.createDirectory(at: data.appendingPathComponent("A"), withIntermediateDirectories: true)
@@ -26,7 +26,7 @@ import XCTest
         let package = try NoodletPackage.install(htmlNoodlet("Disk"), to: root.appendingPathComponent("Disk.noodlet"))
         let runner = WebRunner(
             package: package, dataRoot: data, log: AppletLog(url: root.appendingPathComponent("log.txt")),
-            size: CGSize(width: 300, height: 200), storeID: UUID(), rememberFrame: false)
+            size: CGSize(width: 300, height: 200), storeID: UUID(), rememberFrame: false, isViewer: viewer)
         addTeardownBlock {
             await MainActor.run { runner.stop() }
             try? FileManager.default.removeItem(at: root)
@@ -43,6 +43,15 @@ import XCTest
 
     private func reveal(_ path: String, in runner: WebRunner) async -> (Any?, String?) {
         await runner.handleBridge(operation: "reveal", body: ["operation": "reveal", "path": path])
+    }
+
+    func testViewerHasNoFinderAccessEvenWithAClick() async throws {
+        let (runner, _) = try makeRunner(viewer: true)
+        XCTAssertFalse(runner.page.features.contains("reveal"))
+        try click(runner)
+        let result = await reveal("A", in: runner)
+        XCTAssertNotNil(result.1)
+        XCTAssertTrue(shown.isEmpty)
     }
 
     func testEachClickShowsOneItem() async throws {

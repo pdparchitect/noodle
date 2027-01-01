@@ -22,6 +22,10 @@ import WebKit
     self.offline = offline
   }
   func page(_ setup: NoodletPageSetup) throws -> any NoodletEnginePage {
+    if setup.isViewer {
+      return WebRunner(setup, storeID: UUID(), offline: offline,
+        cache: URLCache(memoryCapacity: 4 * 1024 * 1024, diskCapacity: 0, diskPath: nil))
+    }
     // WebKit keeps a page's web storage by an ID, made the first time it opens.
     let key = "store.\(setup.package.key).\(setup.isTest ? "test" : "user")"
     let id = defaults.string(forKey: key).flatMap(UUID.init(uuidString:)) ?? UUID()
@@ -79,8 +83,8 @@ final class WebRunner: NSObject, NoodletEnginePage, NoodletPageHost, NSWindowDel
     dataRoot = offline ? nil : (setup.bridge.store as? AppletDataStore)?.dataRoot
     page = NoodletPage(
       root: package.url, manifest: package.manifest, store: setup.bridge.store,
-      dataStore: WKWebsiteDataStore(forIdentifier: storeID), frame: CGRect(origin: .zero, size: setup.size),
-      features: (offline ? ["window"] : ["files", "window", "reveal"]) + (AppletFormat.embeddedScheme == nil ? ["menu"] : []),
+      dataStore: setup.isViewer ? .nonPersistent() : WKWebsiteDataStore(forIdentifier: storeID), frame: CGRect(origin: .zero, size: setup.size),
+      features: setup.isViewer ? [] : (offline ? ["window"] : ["files", "window", "reveal"]) + (AppletFormat.embeddedScheme == nil ? ["menu"] : []),
       // The person agreed to what the manifest declares before this page loaded.
       localNetwork: package.manifest.permissions?.contains("local-network") == true, offline: offline, cache: cache,
       log: { [log] in log.append($0, $1) }
@@ -369,7 +373,7 @@ final class WebRunner: NSObject, NoodletEnginePage, NoodletPageHost, NSWindowDel
   /// What the page asks of its session and its window.
   func perform(_ operation: String, body: [String: Any]) async throws -> Any {
     if ["rendering", "sound"].contains(operation), let answer = session.host { return try await answer(operation, body) }
-    if operation == "reveal", let dataRoot {
+    if operation == "reveal", page.features.contains("reveal"), let dataRoot {
       try actions.takeClick()
       return try NoodletFiles.reveal(body["path"] as? String ?? "", in: dataRoot)
     }

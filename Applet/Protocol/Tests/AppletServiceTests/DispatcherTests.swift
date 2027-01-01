@@ -13,6 +13,7 @@ import XCTest
     var watched = false
     var muted: Bool?
     var evaluated: [String] = []
+    var beforeReturning: (() async -> Void)?
     var delivered: [SurfaceInput] = []
     var stopped = false
     var closed: (() -> Void)?
@@ -36,6 +37,7 @@ import XCTest
     private var waiting: [CheckedContinuation<Void, Never>] = []
     func evaluate(_ source: String) async throws -> String {
         evaluated.append(source)
+        await beforeReturning?()
         if frozen { await withCheckedContinuation { waiting.append($0) } }
         return "42"
     }
@@ -426,6 +428,78 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
         phone.store = .init(operation: "personalRead", path: "book")
         let onPhone = await service.perform(phone, caller: hub)
         XCTAssertEqual(onPhone.stored, .text("Yg=="))
+    }
+
+    func testFirstBotEvaluationUsingThePersonsStoreReturnsNoAnswer() async throws {
+        let service = try dispatcher()
+        var start = AppletRequest(.open)
+        start.path = try noodlet().path
+        start.mode = "foreground"
+        let opened = await service.perform(start, caller: "library")
+        let page = try XCTUnwrap(engine.pages.last)
+        let bridge = page.setup.bridge
+        page.beforeReturning = {
+            let answer = await bridge.handle(operation: "personalRead", body: ["path": "book"])
+            XCTAssertNil(answer.1)
+        }
+        var evaluate = AppletRequest(.eval, sessionID: opened.sessionID)
+        evaluate.owner = bot
+        evaluate.text = "return 42"
+        let blocked = await service.perform(evaluate, caller: hub)
+        XCTAssertEqual(page.evaluated, ["return 42"])
+        XCTAssertNil(blocked.value)
+        XCTAssertNotNil(blocked.error)
+    }
+
+    func testViewerSavesAreOnPhoneAndIndependentOfOtherViewersAndBot() async throws {
+        let service = try dispatcher()
+        let package = try NoodletPackage(url: noodlet())
+        let id = try service.library.linkID(for: package)
+        let test = await open(service, package.url)
+        let botPage = try XCTUnwrap(engine.pages.last)
+        var start = AppletRequest(.open)
+        start.noodletID = id
+        start.owner = bot
+        start.mode = "background"
+        start.viewer = .init(storeID: UUID())
+        start.streamed = false
+        XCTAssertThrowsError(try start.checkedForBot())
+        let owner = await service.perform(start, caller: hub)
+        XCTAssertNil(owner.error)
+        XCTAssertEqual(owner.features, [AppletResponse.viewerFeature])
+        let page = try XCTUnwrap(engine.pages.last)
+        XCTAssertTrue(page.setup.isViewer)
+        let bridge = page.setup.bridge
+        let result = await bridge.handle(operation: "personalWrite", body: ["path": "book", "data": "YQ=="])
+        XCTAssertNil(result.1)
+        var phone = AppletRequest(.store)
+        phone.noodletID = id
+        phone.owner = bot
+        phone.storeContext = start.viewer
+        phone.store = .init(operation: "personalRead", path: "book")
+        let read = await service.perform(phone, caller: hub)
+        XCTAssertEqual(read.stored, .text("YQ=="))
+        start.viewer = .init(storeID: UUID())
+        start.streamed = true
+        let guest = await service.perform(start, caller: hub)
+        let other = try XCTUnwrap(engine.pages.last)
+        XCTAssertNil(guest.error)
+        XCTAssertNotEqual(guest.sessionID, owner.sessionID)
+        XCTAssertNotEqual(page.setup.websiteData, other.setup.websiteData)
+        XCTAssertFalse(botPage.stopped)
+        XCTAssertEqual(service.sessions.count, 1)
+        XCTAssertNotNil(service.sessions[try XCTUnwrap(test.sessionID)])
+        let empty = await other.setup.bridge.handle(operation: "personalRead", body: ["path": "book"])
+        XCTAssertTrue(empty.0 is NSNull)
+        var evaluate = AppletRequest(.eval, sessionID: owner.sessionID)
+        evaluate.owner = bot
+        let blocked = await service.perform(evaluate, caller: hub)
+        XCTAssertNotNil(blocked.error)
+        _ = await service.perform(AppletRequest(.close, sessionID: guest.sessionID), caller: hub)
+        XCTAssertTrue(other.stopped)
+        XCTAssertFalse(page.stopped)
+        service.shutdown()
+        XCTAssertTrue(page.stopped)
     }
 
     func testReceiptsExpireAndOldWritesCannotReturn() async throws {

@@ -4,6 +4,8 @@
 
 ### Added
 
+- A live viewer on a shared Hub gets a separate session with the same personal saves as their phone.
+
 - Library keeps the previous list while Applet restarts and clears it after confirmed removal.
 
 - Open noodlets can refresh shared data when another device saves a change and catch up after reconnecting.

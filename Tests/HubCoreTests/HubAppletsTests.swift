@@ -78,7 +78,7 @@ import XCTest
                     calls.append((request.noodletID, request.store!))
                     response.stored = .text("kept")
                 case .open:
-                    if request.streamed == true { response.features = [AppletResponse.sharedStreamFeature] }
+                    if request.viewer != nil { response.features = [AppletResponse.viewerFeature] }
                     opened.append(request.noodletID ?? UUID())
                     response.sessionID = session
                     response.controls = controls
@@ -86,6 +86,7 @@ import XCTest
                     response.features = [SurfaceSocket.feature]
                     response.items = items
                 case .info:
+                    response.features = [AppletResponse.viewerFeature]
                     // As Noodle Applet: pictures are for the Hub itself, never a request made for a bot.
                     if request.includePreview == true, request.owner != nil {
                         return AppletResponse(error: "Preview access is reserved for the Noodle interface.")

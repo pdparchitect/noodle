@@ -142,17 +142,16 @@ struct HubSharedNoodlet {
         }
     }
 
-    private func storeID(for grant: Grant) throws -> UUID {
+    private func storeID(for user: UUID, bot: UUID?, noodlet: UUID) throws -> UUID {
         guard var next = stores else { throw LinkError("The Hub could not read its personal store index.") }
-        let bot = grant.bot.flatMap(UUID.init(uuidString:))
         if let i = next.firstIndex(where: {
-            $0.user == grant.user && $0.noodlet == grant.noodlet && $0.bot == bot && ($0.expires ?? .distantFuture) > now()
+            $0.user == user && $0.noodlet == noodlet && $0.bot == bot && ($0.expires ?? .distantFuture) > now()
         }) {
             if next[i].expires != nil { next[i].expires = nil; try save(next) }
             return next[i].id
         }
         let id = UUID()
-        next.append(Store(id: id, user: grant.user, bot: bot, noodlet: grant.noodlet))
+        next.append(Store(id: id, user: user, bot: bot, noodlet: noodlet))
         try save(next)
         return id
     }
@@ -176,7 +175,7 @@ struct HubSharedNoodlet {
 
     private func owns(_ bot: UUID, _ user: HubUser) -> Bool { access.owner(ofBot: bot) == user.id && !access.isHidden(bot) }
 
-    func keeps(noodletOf bot: UUID?, for user: HubUser) -> Bool { bot.map { owns($0, user) } ?? access.isPersonal }
+    func keeps(noodletOf bot: UUID?, for user: HubUser) -> Bool { bot.map { owns($0, user) } ?? (access.isPersonal && access.users.first?.id == user.id) }
 
     func list(for user: HubUser) async throws -> [LinkKeptNoodlet] {
         try await items(of: user).compactMap { item in
@@ -224,24 +223,48 @@ struct HubSharedNoodlet {
     }
 
     /// Starts a noodlet for the user to watch live, with the keys it plays with.
-    func liveView(_ noodlet: UUID, of bot: UUID?, for user: HubUser) async throws -> (any HubLiveView, Gamepad?) {
+    func liveView(_ noodlet: UUID, of bot: UUID?, for user: HubUser, supportsViewer: Bool,
+                  mayOpen: @MainActor () -> Bool) async throws -> (any HubLiveView, Gamepad?) {
+        guard mayOpen() else { throw LinkError("This noodlet is no longer available.") }
         var start = request(.open, noodlet, of: bot, by: user)
         start.mode = "background"
-        if access.isPersonal { start.owner = nil }
-        if !keeps(noodletOf: bot, for: user) { start.streamed = true }
+        let ownsPage = keeps(noodletOf: bot, for: user)
+        if access.isPersonal && ownsPage {
+            start.owner = nil
+        } else if supportsViewer {
+            let owner = bot.flatMap(access.owner(ofBot:))
+            let plan = access.users.first { $0.id == owner }?.plan
+            let limit = access.plans.first { $0.id == plan }?.noodletByteLimit
+            let bots = limit == nil ? [] : access.botOwners.compactMap { $0.value == owner ? $0.key : nil }
+            start.viewer = try .init(storeID: storeID(for: user.id, bot: bot, noodlet: noodlet), limit: limit, bots: bots)
+            start.streamed = !ownsPage
+        } else {
+            start.streamed = true
+        }
         let started = try await applets.companion(start)
-        guard keeps(noodletOf: bot, for: user) || started.features?.contains(AppletResponse.sharedStreamFeature) == true else {
+        guard let session = started.sessionID else { throw LinkError("Noodle Applet did not start the noodlet.") }
+        let isolated = started.features?.contains(AppletResponse.viewerFeature) == true
+        if start.viewer != nil && !isolated || !ownsPage && !isolated && started.features?.contains(AppletResponse.sharedStreamFeature) != true {
             throw LinkError("Update Applet on this Hub to open a shared stream.")
         }
-        guard let session = started.sessionID else { throw LinkError("Noodle Applet did not start the noodlet.") }
-        return (try await applets.liveView(AppletRequest(.surfaceStream, sessionID: session)), started.controls)
+        do {
+            guard mayOpen() else { throw LinkError("This noodlet is no longer available.") }
+            let view = try await applets.liveView(AppletRequest(.surfaceStream, sessionID: session))
+            guard mayOpen() else { throw LinkError("This noodlet is no longer available.") }
+            return (view, started.controls)
+        } catch {
+            if isolated { _ = try? await applets.companion(AppletRequest(.close, sessionID: session)) }
+            throw error
+        }
     }
 
     /// Refuses a noodlet that needs what only the device in the person's hands has.
-    func checkRunsHere(_ noodlet: UUID, of bot: UUID?, for user: HubUser) async throws {
-        guard try await applets.companion(request(.info, noodlet, of: bot, by: user)).permissions?.isEmpty != false else {
+    func checkRunsHere(_ noodlet: UUID, of bot: UUID?, for user: HubUser) async throws -> Bool {
+        let info = try await applets.companion(request(.info, noodlet, of: bot, by: user))
+        guard info.permissions?.isEmpty != false else {
             throw LinkError("This noodlet uses the camera, microphone or screen, so it runs on your device. Update Noodle to open it.")
         }
+        return info.features?.contains(AppletResponse.viewerFeature) == true
     }
 
     /// Answered at once with the size of its files, or when `packed`, for a device from before
@@ -369,7 +392,7 @@ struct HubSharedNoodlet {
         if call.isPersonal || call.writeID != nil || limit != nil {
             guard grant.personal else { throw LinkError("Update Applet to store this edit.") }
             let bots = limit == nil ? [] : access.botOwners.compactMap { $0.value == owner ? $0.key : nil }
-            request.storeContext = try AppletStoreContext(storeID: storeID(for: grant), limit: limit, bots: bots, localOwner: access.isPersonal && user == owner)
+            request.storeContext = try AppletStoreContext(storeID: storeID(for: user, bot: bot, noodlet: grant.noodlet), limit: limit, bots: bots, localOwner: access.isPersonal && user == owner)
         }
         let writing = call.isWrite
         // Older companions must reject retryable writes rather than commit them without a receipt.

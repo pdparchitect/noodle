@@ -171,6 +171,7 @@ public struct AppletRequest: Codable, Sendable {
     public var forPerson: Bool?
     /// A stream can have multiple viewers. It cannot expose one viewer's or a bot's private store.
     public var streamed: Bool?
+    public var viewer: AppletStoreContext?
     public init(_ operation: AppletOperation, sessionID: UUID? = nil) {
         self.operation = operation
         self.sessionID = sessionID
@@ -185,7 +186,7 @@ public struct AppletRequest: Codable, Sendable {
     /// A bot's request, as the applet tool sends it, checked as every Hub checks one before passing it on: never an
     /// operation only the app itself sends, always for a bot, and kept out of sight.
     public func checkedForBot() throws {
-        guard !operation.isAppOnly, owner != nil, streamed == nil else { throw AppletError("Unknown command.") }
+        guard !operation.isAppOnly, owner != nil, streamed == nil, viewer == nil, storeContext == nil else { throw AppletError("Unknown command.") }
         try keepOutOfSight()
     }
     /// What asks for the preview of the noodlet `link` names, which only a bot's `present` sets.
@@ -209,6 +210,9 @@ public struct AppletRequest: Codable, Sendable {
         if operation.isSurface, sessionID == nil { throw AppletError("Specify --session.") }
         if [.archive, .store, .reveal].contains(operation), noodletID == nil { throw AppletError("Name the \(AppletFormat.noun) by its id.") }
         if (operation == .store) != (store != nil) { throw AppletError("Only a store request carries a store call.") }
+        if viewer != nil && (operation != .open || mode != "background" || noodletID == nil || streamed == nil || agentID != nil) {
+            throw AppletError("Unexpected viewer.")
+        }
         if storeContext != nil && operation != .store { throw AppletError("Unexpected store context.") }
         if sessionID != nil, [.open, .build, .validate, .list].contains(operation) {
             throw AppletError("This command does not accept --session.")
@@ -350,6 +354,7 @@ public struct AppletResponse: Codable, Sendable {
     /// What a `store` call answered.
     public var stored: NoodletValue?
     public var repeatedWrite: Bool?
+    public static let viewerFeature = "viewerStore"
     public static let sharedStreamFeature = "sharedStream"
     public static let personalFeature = "personalStore"
     public static let replayFeature = "replaySafeWrites"
