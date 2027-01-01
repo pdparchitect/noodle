@@ -12,6 +12,24 @@ import XCTest
 @testable import NoodleMobile
 
 @MainActor final class NoodletScreenTests: XCTestCase {
+    func testFloatingButtonsInsetWebContentAndReleaseItOnAnotherScreen() {
+        for scrolling in [true, false] {
+            let web = WKWebView()
+            web.scrollView.isScrollEnabled = scrolling
+            let holder = MovableView.Holder(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+            holder.hold(web)
+            for top: CGFloat in [44, 48, 0] {
+                holder.coveredTop = top
+                holder.layoutIfNeeded()
+                XCTAssertEqual(web.frame, holder.bounds)
+                XCTAssertEqual(web.obscuredContentInsets.top, top)
+                XCTAssertEqual(web.scrollView.contentInset.top, top)
+                XCTAssertEqual(web.scrollView.verticalScrollIndicatorInsets.top, top)
+                XCTAssertEqual(web.scrollView.contentOffset.y, -web.scrollView.adjustedContentInset.top, accuracy: 0.5)
+            }
+        }
+    }
+
     func testNoodletFeedbackRequiresAVisiblePlayer() {
         let visible = PlayerFeedback.Visibility(active: true, ready: true, small: false, separate: false, call: false, menu: false)
         XCTAssertTrue(visible.inFront)

@@ -280,6 +280,7 @@ struct ConsoleView: View {
             if let playing = console.playing {
                 NoodletScreen(chats: playing.hub, item: console.shown(playing))
                     .id(playing.gridID)
+                    .environment(\.openedInPlay, true)
                     .environment(\.noodletMenu, { console.menu(for: playing) })
                     .environment(\.closeNoodlet) { console.leave() }
             } else {

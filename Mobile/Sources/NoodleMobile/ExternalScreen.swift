@@ -44,19 +44,25 @@ extension View {
 /// shows it last takes it, and the one it left going away does not take it along.
 struct MovableView: UIViewRepresentable {
     let view: UIView
+    var coveredTop: CGFloat = 0
 
     func makeUIView(context: Context) -> Holder {
         let holder = Holder()
+        holder.coveredTop = coveredTop
         holder.hold(view)
         return holder
     }
 
     func updateUIView(_ holder: Holder, context: Context) {
+        holder.coveredTop = coveredTop
         if holder.held !== view { holder.hold(view) }
     }
 
     final class Holder: UIView {
         private(set) weak var held: UIView?
+        var coveredTop: CGFloat = 0 {
+            didSet { if oldValue != coveredTop { setNeedsLayout() } }
+        }
 
         func hold(_ view: UIView) {
             held = view
@@ -66,7 +72,17 @@ struct MovableView: UIViewRepresentable {
 
         override func layoutSubviews() {
             super.layoutSubviews()
-            if let held, held.superview === self { held.frame = bounds }
+            guard let held, held.superview === self else { return }
+            held.frame = bounds
+            guard let web = held as? WKWebView, web.obscuredContentInsets.top != coveredTop else { return }
+            // WebKit lays fixed and sticky content out against the unobscured viewport. Give
+            // ordinary content matching scroll room, including the first line of a short page.
+            let scroll = web.scrollView
+            let atTop = scroll.contentOffset.y <= -scroll.adjustedContentInset.top + 0.5
+            web.obscuredContentInsets.top = coveredTop
+            scroll.contentInset.top = coveredTop
+            scroll.verticalScrollIndicatorInsets.top = coveredTop
+            if atTop || !scroll.isScrollEnabled { scroll.contentOffset.y = -scroll.adjustedContentInset.top }
         }
     }
 }

@@ -227,3 +227,71 @@ extension FloatingPlayerTests {
         #expect(!player.canMinimize)
     }
 }
+
+extension FloatingPlayerTests {
+    @Test func gameControlsShareOneRowWithOnlyLandscapeClearance() {
+        let player = FloatingPlayer()
+        player.open(nil, nil) { Text("Play") }
+        let item = LiveItem(source: .own(.noodlet(UUID())), kind: .noodlet, title: "Game", symbol: "gamecontroller")
+        player.changed(to: item, on: nil)
+        let bar = NoodletPlayerBar(mode: .constant(.over), close: {}, title: "Game", options: [NoodletOption("Play on TV", "tv") {}])
+        .environment(\.floatingPlayer, player)
+        .dynamicTypeSize(.large)
+
+        for width: CGFloat in [320, 390, 568, 750] {
+            let upright = width < 500
+            let host = UIHostingController(rootView: bar.environment(\.verticalSizeClass, upright ? .regular : .compact))
+            host.safeAreaRegions = []
+            let size = host.sizeThatFits(in: CGSize(width: width, height: 200))
+            #expect(size.height == (upright ? 44 : 48))
+            #expect(size.width <= width)
+            #expect(size.width >= 3 * 44)
+        }
+    }
+}
+
+extension FloatingPlayerTests {
+    @Test func connectedControllersRemoveOnlyTheTouchControlsOption() {
+        func labels(_ connected: Bool, tv: Bool = false) -> [String] {
+            NoodletOption.play(hasControls: true, controller: connected, controls: .constant(true), onTV: tv,
+                               available: true, onPhone: .constant(false), connecting: .constant(false)).map(\.title)
+        }
+        #expect(labels(false).first == "Hide Controls")
+        #expect(labels(true) == Array(labels(false).dropFirst()))
+        #expect(!labels(false, tv: true).contains("Hide Controls"))
+    }
+
+    @Test func noodletsAlwaysHaveAnExit() {
+        var state = NoodletBarVisibility(mode: .hidden, playing: true, onTV: false,
+                                      voiceOver: false, switchControl: false, keyboard: false,
+                                      size: CGSize(width: 734, height: 372))
+        func check(_ expected: NoodletBarVisibility.Phase, after: Duration = .seconds(60), learned: Bool = true) {
+            let phase = state.phase(after: after, learned: learned)
+            #expect(phase == expected)
+            #expect(phase.showsBar != phase.showsHandle)
+        }
+        check(.visible, after: .milliseconds(2999))
+        check(.hint, after: .seconds(3), learned: false)
+        check(.hint, learned: false)
+        check(.handle)
+        check(.visible, after: .zero)
+        state.mode = .over
+        check(.visible)
+        state.mode = .above
+        check(.visible)
+        state.mode = .hidden
+        // Losing readiness includes loading, a call, the game menu, a stalled page or an error.
+        for flag in [\NoodletBarVisibility.playing, \.onTV, \.menuOpen, \.voiceOver, \.switchControl, \.keyboard] {
+            state[keyPath: flag].toggle()
+            check(.visible)
+            state[keyPath: flag].toggle()
+            check(.visible, after: .zero)
+            check(.handle)
+        }
+        state.size = .zero
+        check(.visible)
+        state.size = CGSize(width: 393, height: 759)
+        check(.visible, after: .zero)
+        check(.handle)
+    }
+}

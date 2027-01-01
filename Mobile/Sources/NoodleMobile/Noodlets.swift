@@ -74,6 +74,12 @@ struct NoodletScreen: View {
 
     private var streamOnly: Bool { item.streamsOnly(in: chats.library) }
 
+    private var gameManifest: Bool {
+        if let readied { return readied.manifest.isGame }
+        guard let id = item.cacheHint, let record = chats.library.noodlets.first(where: { $0.id == id }) else { return false }
+        return (try? JSONDecoder().decode(NoodletManifest.self, from: record.manifest))?.isGame == true
+    }
+
     var body: some View {
         switch streamOnly ? .hub : place {
         case .hub?:
@@ -90,7 +96,8 @@ struct NoodletScreen: View {
                 }
             } else {
                 LiveSurfaceScreen(chats: chats, item: item,
-                                  runHere: streamOnly ? nil : readied.map { _ in { choose(.device) } })
+                                  runHere: streamOnly ? nil : readied.map { _ in { choose(.device) } },
+                                  gameManifest: gameManifest)
             }
         case .device?:
             if let readied {
@@ -234,6 +241,7 @@ struct NoodletDeviceScreen: View {
     @State private var packageReady = false
     @State private var attempt = 0
     @State private var pageStopped = false
+    @State private var reloading = false
     /// Shown for a few seconds once the new revision is in while the previous one plays.
     @State private var newVersionReady = false
     @State private var personalReady = false
@@ -266,6 +274,10 @@ struct NoodletDeviceScreen: View {
     /// Sideways, or for a noodlet that asks for the whole screen, the page gets it and the
     /// buttons float over its corners.
     private var fullScreen: Bool { verticalSize == .compact || manifest.display == .fullscreen || onTV }
+
+    private var gameWindow = PlayerWindowAction()
+    private var placement = NoodletButtonPreferences()
+    @State private var barHeight: CGFloat = 44
 
     /// A game plays on a connected TV, and the phone is its controller.
     private var showingTV: Bool { !small && !separate && ExternalScreen.plays(manifest.controls, available: tvAvailable, onPhone: onPhone) }
@@ -343,18 +355,14 @@ struct NoodletDeviceScreen: View {
         return controls.onScreen(with: controller)
     }
 
-    @ViewBuilder private var buttons: some View {
-        if manifest.controls != nil {
-            TVButton(onTV: showingTV, available: tvAvailable, onPhone: $onPhone, connecting: $connectingTV)
-        }
-        if !onTV {
-            if manifest.controls != nil {
-                Button("Controls", systemImage: showsControls ? "gamecontroller.fill" : "gamecontroller") { showsControls.toggle() }
-            }
-            Button("Keyboard", systemImage: "keyboard") { host?.toggleKeyboard() }
-            PlayerWindowButton()
-        }
-        if let runOnHub { Button("Run on Hub", systemImage: "play.display", action: runOnHub) }
+    private func noodletOptions() -> [NoodletOption] {
+        var options = NoodletOption.play(hasControls: manifest.controls != nil, controller: hardware.hasController,
+                                      controls: $showsControls, onTV: onTV, available: tvAvailable,
+                                      onPhone: $onPhone, connecting: $connectingTV)
+        if !onTV { options.insert(NoodletOption("Keyboard", "keyboard") { host?.toggleKeyboard() }, at: 0) }
+        if let runOnHub { options.append(NoodletOption("Run on Hub", "play.display", action: runOnHub)) }
+        if !onTV, let window = gameWindow.option { options.append(window) }
+        return options
     }
 
     var body: some View {
@@ -365,7 +373,8 @@ struct NoodletDeviceScreen: View {
                     Color.black.ignoresSafeArea()
                     if screenControls == nil && gameMenu.selected == nil { ConnectedControllersView() }
                 } else if let page, !separate {
-                    MovableView(view: page.web).ignoresSafeArea(edges: fullScreen ? .all : .bottom)
+                    MovableView(view: page.web, coveredTop: manifest.isGame || placement.above ? 0 : barHeight)
+                        .ignoresSafeArea(edges: manifest.isGame && !placement.above ? .all : .bottom)
                 }
                 if page != nil, !small {
                     PlayerControls(controls: screenControls, menu: gameMenu, onTV: onTV, haptics: haptics) { change in
@@ -395,7 +404,7 @@ struct NoodletDeviceScreen: View {
             // The whole screen even while loading, so the buttons over it start in its corners.
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             // Under the buttons that float over the top corners of a full-screen page.
-            .overlay(alignment: .topTrailing) { SurfaceNoticeView(onTV || !revealed ? nil : page?.activity.notice).padding(.top, fullScreen ? 44 : 0) }
+            .overlay(alignment: .topTrailing) { SurfaceNoticeView(onTV || !revealed ? nil : page?.activity.notice).padding(.top, placement.above ? 0 : barHeight) }
             .overlay(alignment: .top) {
                 if let notice = chats.saveNotice(opening.id), !onTV {
                     newVersionNotice { Label(notice, systemImage: "icloud.slash") }
@@ -406,19 +415,20 @@ struct NoodletDeviceScreen: View {
                 }
             }
             .animation(.default, value: newVersionReady)
-            .overlay(alignment: .top) {
-                if fullScreen && !small {
-                    PlayerBar(close: close) { buttons }
-                }
-            }
+            .modifier(NoodletButtonsOverlay(mode: placement.selection, visible: !small && !separate,
+                                         playing: feedbackVisibility.inFront && failure == nil && !pageStopped &&
+                                            !reloading && page?.activity.notice == nil,
+                                         onTV: onTV, controller: hardware.hasController, title: title,
+                                         height: $barHeight, close: close, options: noodletOptions))
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar(fullScreen || small ? .hidden : .visible, for: .navigationBar)
-            .statusBarHidden(fullScreen && !small && !separate)
+            .toolbar(placement.above && !small ? .visible : .hidden, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done", action: close).modifier(PlayerActions()) }
-                ToolbarItemGroup(placement: .primaryAction) { buttons }
+                if placement.above && !small {
+                    NoodletToolbar(mode: placement.selection, close: close, options: noodletOptions())
+                }
             }
+            .statusBarHidden((fullScreen || manifest.isGame) && !placement.above && !small && !separate)
         }
         .background(backdrop)
         .alert(asking.map { NoodletGrants.question($0.manifest) } ?? "", isPresented: .constant(asking != nil)) {
@@ -437,6 +447,14 @@ struct NoodletDeviceScreen: View {
         .onChange(of: feedbackVisibility, initial: true) { feedback.update(enabled: haptics, visibility: feedbackVisibility) }
         .onChange(of: haptics) { feedback.update(enabled: haptics, visibility: feedbackVisibility) }
         .task(id: attempt) { await start() }
+        .task(id: page.map(ObjectIdentifier.init)) {
+            reloading = false
+            guard let page else { return }
+            for await loading in page.web.publisher(for: \.isLoading, options: [.initial, .new]).values {
+                guard !Task.isCancelled else { return }
+                reloading = loading
+            }
+        }
         .onChange(of: small) {
             ScreenOrientation.hold(small ? nil : manifest.orientation)
             if small { hardware.detach() }
@@ -501,7 +519,7 @@ struct NoodletDeviceScreen: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .glassEffect()
-            .padding(.top, fullScreen ? 56 : 12)
+            .padding(.top, placement.above ? 12 : barHeight + 12)
             .transition(.move(edge: .top).combined(with: .opacity))
             .allowsHitTesting(false)
     }

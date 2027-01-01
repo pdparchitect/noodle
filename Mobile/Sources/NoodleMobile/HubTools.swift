@@ -1074,6 +1074,7 @@ struct LiveSurfaceScreen: View {
     var annotating: Annotating?
     /// For a noodlet this phone can run itself, switches to running it here.
     var runHere: (() -> Void)?
+    var gameManifest = false
     /// In place of the title, the switch to the computer's other parts.
     var partSwitch: ComputerPartSwitch?
     @Environment(\.dismiss) private var dismiss
@@ -1136,6 +1137,18 @@ struct LiveSurfaceScreen: View {
     /// Sideways, the picture gets the whole screen and the buttons float over its corners.
     private var fullScreen: Bool { !small && (verticalSize == .compact || onTV) }
 
+    private var placement = NoodletButtonPreferences()
+    @State private var barHeight: CGFloat = 44
+    private var noodletBar: Bool { item.kind == .noodlet && !small && still == nil }
+    private var abovePage: Bool { noodletBar && placement.above }
+    private var streamedPage: Bool { item.kind == .noodlet && !gameManifest && controls == nil }
+
+
+    private var playingGame: Bool {
+        showing && channel != nil && failure == nil && notice == nil && scenePhase == .active && gameMenu.selected == nil &&
+            !connectingTV && player?.call != true && player?.systemPicture != true && !pip.failed && feed.paste.problem == nil
+    }
+
     /// A game plays on a connected TV, and the phone is its controller.
     private var onTV: Bool { !small && ExternalScreen.plays(controls, available: tvAvailable, onPhone: onPhone) }
 
@@ -1151,6 +1164,33 @@ struct LiveSurfaceScreen: View {
 
     private func hold(_ change: GamepadKeyChange) {
         channel?.send(LinkSurface.control(.input(.hold(key: change.key, pressed: change.pressed))))
+    }
+
+    private func noodletOptions() -> [NoodletOption] {
+        var options = NoodletOption.play(hasControls: controls != nil, controller: hardware.hasController,
+                                      controls: $showsControls, onTV: onTV, available: tvAvailable,
+                                      onPhone: $onPhone, connecting: $connectingTV)
+        if !onTV { options.insert(NoodletOption("Keyboard", "keyboard") { feed.toggleKeyboard() }, at: 0) }
+        if let runHere { options.append(NoodletOption("Run on \(UIDevice.current.model)", ThisDevice.symbol(), action: runHere)) }
+        if !onTV, showing {
+            if streamOnly, channel != nil {
+                options.append(NoodletOption(wide ? "Phone View" : "Wide View", wide ? "iphone" : "rectangle.expand.diagonal") {
+                    wide.toggle()
+                    layoutApplet()
+                })
+            }
+            if channel != nil && feed.paste.available && !feed.paste.pending {
+                options.append(NoodletOption("Paste", "doc.on.clipboard", action: paste))
+            }
+            if annotating != nil, case .card(_, let card) = item.source, !freezing {
+                options.append(NoodletOption("Mark Up", "pencil.tip.crop.circle", action: toggleMarkUp))
+                options.append(NoodletOption("Comment…", "text.bubble") { comment(on: card) })
+            }
+            if pip.available && player?.call != true {
+                options.append(NoodletOption("Picture in Picture", "pip.enter") { pip.start() })
+            }
+        }
+        return options
     }
 
     /// A game shows its controller from the start; the keyboard stays beside it for typing a name or a word.
@@ -1169,14 +1209,8 @@ struct LiveSurfaceScreen: View {
             if controls != nil {
                 Button("Controls", systemImage: showsControls ? "gamecontroller.fill" : "gamecontroller") { showsControls.toggle() }
             }
-            Button("Paste", systemImage: "doc.on.clipboard") {
-                feed.paste.paste(focused: {
-                    scenePhase == .active && showing && channel != nil && !small && !onTV && still == nil && signInForm == nil
-                }, read: { UIPasteboard.general.string }, send: { text in
-                    channel?.send(LinkSurface.control(.input(.paste(text))))
-                })
-            }
-            .disabled(!showing || channel == nil || feed.paste.pending)
+            Button("Paste", systemImage: "doc.on.clipboard", action: paste)
+                .disabled(!showing || channel == nil || feed.paste.pending)
             Button("Keyboard", systemImage: "keyboard") { feed.toggleKeyboard() }
         }
         if item.kind == .browser, chats.signsInToBrowsers, showing {
@@ -1185,13 +1219,25 @@ struct LiveSurfaceScreen: View {
         if let runHere { Button("Run on \(UIDevice.current.model)", systemImage: ThisDevice.symbol(), action: runHere) }
     }
 
+    private func paste() {
+        feed.paste.paste(focused: {
+            scenePhase == .active && showing && channel != nil && !small && !onTV && still == nil && signInForm == nil
+        }, read: { UIPasteboard.general.string }, send: { text in
+            channel?.send(LinkSurface.control(.input(.paste(text))))
+        })
+    }
+
+    private func comment(on card: UUID) {
+        still = nil
+        commented = false
+        commenting = AnnotationRequest(sourceAttachmentID: card, sourceFilename: item.title)
+    }
+
     /// As in a file's preview: it freezes what shows to drag a box on, and its menu comments on the whole.
     @ViewBuilder private var markUp: some View {
         if annotating != nil, case .card(_, let card) = item.source, showing, !onTV {
             MarkUpMenu(isOn: still != nil) {
-                still = nil
-                commented = false
-                commenting = AnnotationRequest(sourceAttachmentID: card, sourceFilename: item.title)
+                comment(on: card)
             } toggle: {
                 toggleMarkUp()
             }
@@ -1249,7 +1295,9 @@ struct LiveSurfaceScreen: View {
                             viewSize = size
                             layoutApplet()
                         }
-                        .ignoresSafeArea(edges: fullScreen ? .all : .bottom)
+                        .ignoresSafeArea(edges: !abovePage && !streamedPage && (fullScreen || noodletBar) ? .all : .bottom)
+                        // Pixels have no web insets. Keep the entire interactive surface below the buttons.
+                        .padding(.top, streamedPage && noodletBar && !abovePage ? barHeight : 0)
                 }
                 if showing, !small {
                     PlayerControls(controls: screenControls, menu: gameMenu, onTV: onTV, haptics: haptics, send: hold)
@@ -1279,12 +1327,12 @@ struct LiveSurfaceScreen: View {
             }
             .background(.black)
             // Under the buttons that float over the top corners of a full-screen view.
-            .overlay(alignment: .topTrailing) { SurfaceNoticeView(showing && !onTV ? notice : nil).padding(.top, fullScreen ? 44 : 0) }
+            .overlay(alignment: .topTrailing) { SurfaceNoticeView(showing && !onTV ? notice : nil).padding(.top, abovePage ? 0 : (noodletBar ? barHeight : (fullScreen ? 44 : 0))) }
             .overlay(alignment: .top) {
                 if fullScreen {
                     if let partSwitch, still == nil {
                         ComputerBar(selection: partSwitch) { buttons }
-                    } else {
+                    } else if !noodletBar {
                         PlayerBar(close: close) { buttons }
                     }
                 }
@@ -1294,13 +1342,20 @@ struct LiveSurfaceScreen: View {
                     ComputerBar(selection: partSwitch) { buttons }.background(.bar)
                 }
             }
+            .modifier(NoodletButtonsOverlay(mode: placement.selection, visible: noodletBar, playing: playingGame,
+                                         onTV: onTV, controller: hardware.hasController, title: item.title,
+                                         height: $barHeight, close: close, options: noodletOptions))
             .navigationTitle(item.title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar(fullScreen || (partSwitch != nil && still == nil) ? .hidden : .visible, for: .navigationBar)
-            .statusBarHidden(fullScreen)
+            .toolbar(!abovePage && (fullScreen || noodletBar || (partSwitch != nil && still == nil)) ? .hidden : .visible, for: .navigationBar)
+            .statusBarHidden(!abovePage && (fullScreen || (noodletBar && !streamedPage)))
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done", action: close).modifier(PlayerActions()) }
-                ToolbarItemGroup(placement: .primaryAction) { buttons }
+                if abovePage {
+                    NoodletToolbar(mode: placement.selection, close: close, options: noodletOptions())
+                } else if !noodletBar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Done", action: close).modifier(PlayerActions()) }
+                    ToolbarItemGroup(placement: .primaryAction) { buttons }
+                }
             }
         }
         .toolbar(small ? .hidden : .automatic, for: .navigationBar)

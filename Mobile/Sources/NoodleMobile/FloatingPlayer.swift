@@ -420,21 +420,21 @@ struct PlayerBar<Actions: View>: View {
     }
 }
 
-struct PlayerWindowButton: View {
+@MainActor struct PlayerWindowAction: DynamicProperty {
     @Environment(\.floatingPlayer) private var player
     @Environment(\.floatingSession) private var id
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var windows
     @Environment(FloatingWindow.self) private var window
 
-    var body: some View {
+    var option: NoodletOption? {
         if windows, let player, let id, player.active?.id == id, player.canMinimize, player.page != nil {
-            Button("Open in New Window", systemImage: "macwindow.badge.plus") {
+            return NoodletOption("Open in New Window", "macwindow.badge.plus") {
                 window.player = player
                 openWindow(id: "noodlet", value: id)
             }
-            .help("Open in New Window")
         }
+        return nil
     }
 }
 
@@ -464,5 +464,340 @@ struct NoodletWindow: View {
                 Color.clear.onAppear { dismissWindow() }
             }
         }
+    }
+}
+
+struct NoodletOption {
+    let title, symbol: String
+    let action: () -> Void
+
+    init(_ title: String, _ symbol: String, action: @escaping () -> Void) {
+        self.title = title
+        self.symbol = symbol
+        self.action = action
+    }
+
+    @MainActor static func play(hasControls: Bool, controller: Bool, controls: Binding<Bool>,
+                                onTV: Bool, available: Bool, onPhone: Binding<Bool>, connecting: Binding<Bool>) -> [Self] {
+        guard hasControls else { return [] }
+        var result = [Self]()
+        if !controller && !onTV {
+            result.append(Self(controls.wrappedValue ? "Hide Controls" : "Show Controls", "gamecontroller") {
+                controls.wrappedValue.toggle()
+            })
+        }
+        if #available(iOS 27, *) {
+            if onTV {
+                result.append(Self("Show on \(UIDevice.current.model)", ThisDevice.symbol()) { onPhone.wrappedValue = true })
+            } else {
+                result.append(Self("Play on TV", "tv") {
+                    if available { onPhone.wrappedValue = false } else { connecting.wrappedValue = true }
+                })
+            }
+        }
+        return result
+    }
+}
+
+/// A system menu can remain open long after the finger lifts. Use the display and dismissal
+/// callbacks so tapping outside the menu restarts the same timer as choosing an item.
+struct NoodletMoreButton: UIViewRepresentable {
+    @Binding var mode: NoodletButtons
+    let options: [NoodletOption]
+    let presented: (Bool) -> Void
+
+    final class More: UIButton {
+        var presented: ((Bool) -> Void)?
+        var displaying = false
+
+        override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                             willDisplayMenuFor configuration: UIContextMenuConfiguration,
+                                             animator: UIContextMenuInteractionAnimating?) {
+            super.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: animator)
+            displaying = true
+            presented?(true)
+        }
+
+        override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                             willEndFor configuration: UIContextMenuConfiguration,
+                                             animator: UIContextMenuInteractionAnimating?) {
+            super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
+            displaying = false
+            presented?(false)
+        }
+    }
+
+    func makeUIView(context: Context) -> More {
+        let button = More(type: .system)
+        button.showsMenuAsPrimaryAction = true
+        button.setImage(UIImage(systemName: "ellipsis"), for: .normal)
+        button.accessibilityLabel = "More"
+        button.tintColor = .label
+        return button
+    }
+
+    func updateUIView(_ button: More, context: Context) {
+        button.presented = presented
+        guard !button.displaying else { return }
+        let actions: [UIMenuElement] = options.map { option in
+            UIAction(title: option.title, image: UIImage(systemName: option.symbol)) { _ in option.action() }
+        }
+        let choices = NoodletButtons.allCases.map { choice in
+            UIAction(title: choice.rawValue, state: choice == mode ? .on : .off) { _ in mode = choice }
+        }
+        let placement = UIMenu(title: "Buttons", image: UIImage(systemName: "rectangle.topthird.inset.filled"),
+                               options: .singleSelection, children: choices)
+        button.menu = UIMenu(children: actions + [placement])
+    }
+}
+
+/// Keep the game's score reachable in the middle. Only the glass groups handle swipes.
+struct NoodletPlayerBar: View {
+    @Binding var mode: NoodletButtons
+    let close: () -> Void
+    let title: String
+    let options: [NoodletOption]
+    var presented: (Bool) -> Void = { _ in }
+    @Environment(\.floatingPlayer) private var player
+    var pressed: (Bool) -> Void = { _ in }
+    @Environment(\.verticalSizeClass) private var verticalSize
+
+    private var done: some View {
+        Button("Done", action: close)
+            .accessibilityLabel("Done, \(title)")
+            .modifier(PlayerActions())
+    }
+
+    private var tools: some View {
+        HStack(spacing: 0) {
+            Button("Minimize", systemImage: "arrow.down.right.and.arrow.up.left") { player?.minimize() }
+                .disabled(player?.canMinimize != true)
+                .opacity(player?.canMinimize == true ? 1 : 0.4)
+            NoodletMoreButton(mode: $mode, options: options, presented: presented)
+                .frame(width: 44, height: 44)
+        }
+        .labelStyle(.iconOnly)
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            done.fixedSize().modifier(BarGlass())
+            Spacer(minLength: 0)
+            tools.modifier(BarGlass())
+        }
+        .padding(.top, verticalSize == .compact ? 4 : 0)
+        .font(.body.weight(.medium))
+        .buttonStyle(BarButton(pressed: pressed))
+        .padding(.horizontal, 8)
+    }
+
+    private struct BarGlass: ViewModifier {
+        func body(content: Content) -> some View {
+            content
+                .padding(.horizontal, 4)
+                .glassEffect(.regular, in: Capsule())
+                .modifier(PlayerBarSwipe())
+        }
+    }
+
+    private struct BarButton: ButtonStyle {
+        let pressed: (Bool) -> Void
+
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .padding(.horizontal, 5)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+                .opacity(configuration.isPressed ? 0.45 : 1)
+                .onChange(of: configuration.isPressed) { _, down in pressed(down) }
+        }
+    }
+}
+
+extension EnvironmentValues {
+    // The console owns this value throughout the session, including while minimized.
+    @Entry var openedInPlay = false
+}
+
+enum NoodletButtons: String, CaseIterable {
+    case above = "Above the Page"
+    case over = "Over the Page"
+    case hidden = "Hidden"
+}
+
+/// Both the menu and Settings use these keys. The view that launched the player keeps its
+/// environment when the player is restored or moves between a local page and a Hub stream.
+struct NoodletButtonPreferences: DynamicProperty {
+    @AppStorage("buttonsInPlay") var play = NoodletButtons.hidden
+    @AppStorage("buttonsInOtherNoodlets") var other = NoodletButtons.over
+    @Environment(\.openedInPlay) private var inPlay
+
+    var selection: Binding<NoodletButtons> { inPlay ? $play : $other }
+    var above: Bool { selection.wrappedValue == .above }
+}
+
+struct NoodletToolbar: ToolbarContent {
+    @Binding var mode: NoodletButtons
+    let close: () -> Void
+    let options: [NoodletOption]
+    @Environment(\.floatingPlayer) private var player
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) { Button("Done", action: close).modifier(PlayerActions()) }
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button("Minimize", systemImage: "arrow.down.right.and.arrow.up.left") { player?.minimize() }
+                .disabled(player?.canMinimize != true)
+            NoodletMoreButton(mode: $mode, options: options, presented: { _ in }).frame(width: 44, height: 44)
+        }
+    }
+}
+
+struct NoodletBarVisibility: Equatable {
+    enum Phase: Equatable {
+        case visible, hint, handle
+        var showsBar: Bool { self == .visible }
+        var showsHandle: Bool { self == .handle || self == .hint }
+    }
+    var mode: NoodletButtons
+    var playing, onTV, voiceOver, switchControl, keyboard: Bool
+    var menuOpen = false
+    var size: CGSize
+
+    var automatic: Bool {
+        mode == .hidden && !onTV && !voiceOver && !switchControl
+    }
+
+    static let delay = Duration.seconds(3)
+
+    func phase(after elapsed: Duration, learned: Bool) -> Phase {
+        guard automatic, playing, !menuOpen, !keyboard, size.width >= 320, size.height >= 88, elapsed >= Self.delay else {
+            return .visible
+        }
+        return learned ? .handle : .hint
+    }
+}
+
+struct NoodletBarHandle: View {
+    let hint: Bool
+    let reveal: () -> Void
+
+    var body: some View {
+        Button(action: reveal) {
+            HStack(spacing: 0) {
+                if hint {
+                    Text("Tap for buttons").font(.caption).lineLimit(1)
+                        .padding(.leading, 10)
+                }
+                Capsule().fill(.primary.opacity(0.55))
+                    .frame(width: 28, height: 4)
+                    .frame(width: 44, height: 44)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background { if hint { Capsule().fill(.thinMaterial) } }
+        .accessibilityLabel("Show buttons")
+        .padding(.horizontal, 8)
+        .padding(.top, 4)
+    }
+}
+
+struct NoodletButtonsOverlay: ViewModifier {
+    @Binding var mode: NoodletButtons
+    let visible, playing, onTV, controller: Bool
+    let title: String
+    @Binding var height: CGFloat
+    let close: () -> Void
+    let options: () -> [NoodletOption]
+    @State private var menuOpen = false
+    @AppStorage("noodletButtonsRevealed") private var learned = false
+    @State private var size: CGSize = .zero
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var keyboard = false
+    @State private var held = false
+    @State private var interaction = 0
+    @State private var expired: TimerID?
+
+    private struct TimerID: Equatable {
+        var visibility: NoodletBarVisibility
+        var interaction: Int
+    }
+
+    private var bar: some View {
+        NoodletPlayerBar(mode: $mode, close: close, title: title, options: options(), presented: { open in
+            menuOpen = open
+            interaction += 1
+        }, pressed: { down in
+            held = down
+            interaction += 1
+        })
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height = $0 }
+        .onDisappear { held = false; menuOpen = false }
+    }
+
+    private func reveal() {
+        learned = true
+        interaction += 1
+    }
+
+    func body(content: Content) -> some View {
+        let visibility = NoodletBarVisibility(mode: mode, playing: visible && playing, onTV: onTV,
+                                           voiceOver: voiceOver, switchControl: switchControl, keyboard: keyboard, menuOpen: menuOpen, size: size)
+        let timer = TimerID(visibility: visibility, interaction: interaction)
+        let phase = visibility.phase(after: expired == timer ? NoodletBarVisibility.delay : .zero, learned: learned)
+        let shown = phase.showsBar
+        content
+            .onChange(of: controller) { wasConnected, connected in
+                if wasConnected && !connected { interaction += 1 }
+            }
+            .onGeometryChange(for: CGSize.self, of: { $0.size }) { size = $0 }
+            .overlay(alignment: .top) {
+                if visible && mode != .above && shown { bar.transition(.opacity) }
+            }
+            .overlay(alignment: .topTrailing) {
+                if phase.showsHandle { NoodletBarHandle(hint: phase == .hint, reveal: reveal) }
+            }
+            .gesture(NoodletBarEdge(enabled: !shown, reveal: reveal))
+            .defersSystemGestures(on: visible && visibility.automatic ? .top : [])
+            .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
+                if visible && UIDevice.current.orientation.isValidInterfaceOrientation { interaction += 1 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboard = true }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in keyboard = false }
+            .task(id: timer) {
+                expired = nil
+                guard !held, visibility.phase(after: NoodletBarVisibility.delay, learned: learned) != .visible else { return }
+                do {
+                    try await Task.sleep(for: NoodletBarVisibility.delay)
+                    try Task.checkCancellation()
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { expired = timer }
+                } catch { return }
+            }
+    }
+}
+
+/// Let UIKit decide which touches start at the screen edge. Hold the initial touch until
+/// the recognizer fails so a successful reveal cannot also click the underlying game.
+private struct NoodletBarEdge: UIGestureRecognizerRepresentable {
+    let enabled: Bool
+    let reveal: () -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> UIScreenEdgePanGestureRecognizer {
+        let pan = UIScreenEdgePanGestureRecognizer()
+        pan.isEnabled = enabled
+        pan.edges = .top
+        pan.delaysTouchesBegan = true
+        pan.cancelsTouchesInView = true
+        return pan
+    }
+
+    func updateUIGestureRecognizer(_ pan: UIScreenEdgePanGestureRecognizer, context: Context) {
+        pan.isEnabled = enabled
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIScreenEdgePanGestureRecognizer, context: Context) {
+        if pan.state == .ended && pan.translation(in: pan.view).y > 0 { reveal() }
     }
 }

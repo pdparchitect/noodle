@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Done sits on the left of a noodlet, with Minimize and More on the right. Open More for Keyboard and other actions.
+- Choose More → Buttons to put the buttons above the page, float them over it or hide them. Settings keeps separate choices for Play (Hidden by default) and Other Noodlets (Over the Page by default).
+
+### What to Test
+
+- Start a game in Play. After three seconds, look for “Tap for buttons” at the top right. Tap it. Next time only the handle should remain. Swipe down from the top edge and check the game gets no tap. Swipe down from the visible bar to minimize and restore the game. Touch a button to restart the timer.
+- Open a game from chat and Library. Choose Above the Page in More → Buttons and check the game fits below the bar. Check the mark in the submenu and Other Noodlets in Settings. Play should still use Hidden. Try Hidden on an ordinary page, then restore Over the Page. Check computers and browsers keep their own bars.
+- Rotate the phone, return from another app or a call, disconnect a controller and reload the game. Check the buttons return each time. Check they stay up for loading, errors, a stalled page, More, the game menu, keyboard, TV, VoiceOver and Switch Control. With a controller connected they can hide. Try Reduce Motion.
+- Play a game on iPhone in both orientations. In full screen, check that the clock and battery stay hidden. In portrait, the buttons sit below the camera. In landscape, look for a small gap above the buttons and a clear view of the score. Tap the inward arrows, restore the game and swipe down from either group. Check that the score area still responds to the game.
+- Open a scrolling page and a fixed page. Check that the first line and top controls are reachable, also after rotating. Try a stream and check that the top row accepts taps. With VoiceOver, listen for the title on Done.
+- Open More. Try Keyboard and Run on Hub. With a controller connected the controls toggle should disappear. On a TV check that Minimize stays disabled until Show on iPhone.
+
 ## [0.76.0] - 2027-01-01
 
 ### Added
