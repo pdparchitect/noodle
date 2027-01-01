@@ -16,8 +16,50 @@ public enum SurfaceInput: Codable, Equatable, Sendable {
     case scroll(x: Double, y: Double, dx: Double, dy: Double)
     case key(Key)
     case text(String)
+    /// An explicit paste into this live session. Never replay it on another connection.
+    case paste(String)
     /// A key held down or let go, as a game reads it: a named key, a lowercase letter or a digit.
     case hold(key: String, pressed: Bool)
+}
+
+extension SurfaceInput: CustomStringConvertible, CustomDebugStringConvertible {
+    public var description: String {
+        switch self {
+        case .pointer: "pointer"
+        case .secondary: "secondary"
+        case .scroll: "scroll"
+        case .key: "key"
+        case .hold: "hold"
+        case .text: "text"
+        case .paste: "paste"
+        }
+    }
+    public var debugDescription: String { description }
+}
+
+/// Sent down a live view only to its own viewer. Start unavailable on every connection.
+/// One paste at a time. Failures describe the operation without echoing clipboard contents.
+public enum SurfacePaste: Codable, Equatable, Sendable {
+    case available(Bool)
+    case accepted
+    case failed(String)
+
+    // A control byte can expand to six bytes in JSON. Leave room for the envelope in a 1 MiB Hub request.
+    public static let maximumBytes = 160 * 1024
+    public static func rejection(for text: String) -> String? {
+        if text.isEmpty { return "There’s no text to paste." }
+        if text.utf8.count > maximumBytes { return "Paste up to 160 KiB of text at a time." }
+        if text.utf8.contains(0) { return "The text contains a null character." }
+        return nil
+    }
+
+    private struct Frame: Codable { var surfacePaste: SurfacePaste }
+    public init?(_ data: Data) {
+        guard data.first == UInt8(ascii: "{"),
+              let frame = try? JSONDecoder().decode(Frame.self, from: data) else { return nil }
+        self = frame.surfacePaste
+    }
+    public var encoded: Data { (try? JSONEncoder().encode(Frame(surfacePaste: self))) ?? Data() }
 }
 
 /// What travels up a live view, from the viewer to the surface: what the person does, how many

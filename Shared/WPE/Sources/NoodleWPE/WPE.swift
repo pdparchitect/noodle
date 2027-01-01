@@ -113,6 +113,26 @@ public enum WPEWebKit {
         }
     }
 
+    /// Run in an isolated world. Restrict insertion to the current editor and do not use the system clipboard.
+    public static func paste(_ text: String, into page: OpaquePointer) async throws {
+        let encoded = try JSONEncoder().encode(text)
+        let body = """
+            let target = document.activeElement;
+            while (target?.shadowRoot?.activeElement) target = target.shadowRoot.activeElement;
+            if (!target || target.disabled || target.readOnly) return false;
+            const field = target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement &&
+                ['text', 'search', 'url', 'tel', 'password', 'email'].includes(target.type));
+            if (!field && !target.isContentEditable) return false;
+            const text = \(String(decoding: encoded, as: UTF8.self));
+            if (field && target.maxLength >= 0 &&
+                target.value.length - (target.selectionEnd - target.selectionStart) + text.length > target.maxLength) return false;
+            return document.execCommand('insertText', false, text);
+            """
+        guard (try? await evaluate(page, body, world: "noodle-paste")) == "true" else {
+            throw WPEError("Paste needs a focused editable field.")
+        }
+    }
+
     /// What `page` shows, as WebKit pictures it: premultiplied BGRA rows of `stride` bytes.
     public static func picture(_ page: OpaquePointer) async throws -> WPEPicture {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<WPEPicture, Error>) in

@@ -24,6 +24,7 @@ public final class WindowsAgent: @unchecked Sendable {
         public let home: String
         /// Why the agent last lost its connection, if it did.
         public let reason: String?
+        public let canPaste: Bool?
     }
     private let lock = NSLock()
     /// One frame at a time: a large frame goes out in pieces, which another thread's frame must not split.
@@ -97,6 +98,20 @@ public final class WindowsAgent: @unchecked Sendable {
     }
 
     public var hello: Hello? { lock.withLock { greeting } }
+
+    /// Only the installed agent can say whether this session can paste into its focused application.
+    public var canPaste: Bool { hello?.canPaste == true }
+
+    public func paste(_ text: String) async throws {
+        if let why = SurfacePaste.rejection(for: text) { throw ComputerError(why) }
+        try Task.checkCancellation()
+        guard canPaste else { throw ComputerError("This computer does not support Paste.") }
+        // A guest failure can include its input. Never pass it to the log or the viewer.
+        guard let data = try? await call(25, Data(text.utf8)),
+              (try? JSONDecoder().decode(Bool.self, from: data)) == true else {
+            throw ComputerError("The computer could not paste the text.")
+        }
+    }
 
     private func receive(_ data: Data) {
         let frames: [WindowsAgentFrame]
@@ -189,6 +204,9 @@ public final class WindowsAgent: @unchecked Sendable {
             return channel
         }
     }
+
+    /// A fresh hello or disconnect invalidates every channel from the previous agent.
+    public func isOpen(_ channel: UInt32) -> Bool { lock.withLock { handlers[channel] != nil } }
 
     public func close(_ channel: UInt32) { _ = lock.withLock { handlers.removeValue(forKey: channel) } }
 

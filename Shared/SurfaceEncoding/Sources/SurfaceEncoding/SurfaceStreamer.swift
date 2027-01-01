@@ -4,6 +4,11 @@
 import Foundation
 import SurfaceWire
 
+/// Only fixed, user-facing refusals cross the socket. Guest error bodies are never trusted.
+public enum SurfacePasteFailure: Error {
+    case clipboardTool
+}
+
 /// A surface's live views, a computer's or a noodlet's, as Noodle Computer's `SurfaceStreamer` serves them on the Mac:
 /// while anyone watches, it
 /// takes the picture on a steady beat, encodes each new one once and pushes it to every viewer. A viewer that joins
@@ -32,6 +37,8 @@ import SurfaceWire
     private let capture: @MainActor () async throws -> SurfaceFrame?
     /// A picture's size in points, which viewers give their input in.
     private let points: (SurfaceFrame) -> (Double, Double)
+    private let canPaste: @MainActor () -> Bool
+    private var pasting = false
     private let apply: @MainActor (SurfaceInput) async throws -> Void
     private var viewers: [ObjectIdentifier: Viewer] = [:]
     private var loop: Task<Void, Never>?
@@ -44,9 +51,11 @@ import SurfaceWire
     /// `capture` takes the picture, `apply` does what a viewer did.
     public init(capture: @escaping @MainActor () async throws -> SurfaceFrame?,
                 points: @escaping (SurfaceFrame) -> (Double, Double) = { (Double($0.width), Double($0.height)) },
+                canPaste: @escaping @MainActor () -> Bool = { false },
                 apply: @escaping @MainActor (SurfaceInput) async throws -> Void) {
         self.capture = capture
         self.points = points
+        self.canPaste = canPaste
         self.apply = apply
     }
 
@@ -60,6 +69,7 @@ import SurfaceWire
         let id = ObjectIdentifier(socket)
         let first = viewers.isEmpty
         viewers[id] = Viewer(socket: socket)
+        if canPaste() { socket.send(SurfacePaste.available(true).encoded) }
         if first { watchingChanged?(true) }
         wantsKeyFrame = true
         wake()
@@ -90,6 +100,28 @@ import SurfaceWire
 
     private func handle(_ control: SurfaceControl, from id: ObjectIdentifier) async {
         switch control {
+        case .input(.paste(let text)):
+            guard let socket = viewers[id]?.socket, !socket.isClosed else { return }
+            if let reason = SurfacePaste.rejection(for: text) {
+                socket.send(SurfacePaste.failed(reason).encoded)
+                return
+            }
+            guard canPaste(), !pasting else {
+                socket.send(SurfacePaste.failed("Paste is unavailable right now.").encoded)
+                return
+            }
+            pasting = true
+            defer { pasting = false }
+            do {
+                try await apply(.paste(text))
+                wake()
+                socket.send(SurfacePaste.accepted.encoded)
+            } catch SurfacePasteFailure.clipboardTool {
+                socket.send(SurfacePaste.failed("Paste on Ubuntu needs wl-copy (wl-clipboard) on Wayland or xclip on X11.").encoded)
+            } catch {
+                // Page and guest errors can contain the input. Never relay or log them.
+                socket.send(SurfacePaste.failed("Could not paste. Check the focused field and try again.").encoded)
+            }
         case .input(let input):
             wake()
             try? await apply(input)

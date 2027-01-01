@@ -4,6 +4,48 @@
 import AVFoundation
 import SwiftUI
 
+/// Only tracks the current stream's readiness. Clipboard text never becomes view state.
+@MainActor @Observable public final class SurfacePasteSession {
+    public private(set) var available = false
+    public private(set) var pending = false
+    public var problem: String?
+    private var generation = 0
+
+    public init() {}
+
+    public func disconnect() {
+        generation += 1
+        available = false
+        if pending { problem = "Paste became unavailable before it was confirmed." }
+        pending = false
+    }
+
+    public func receive(_ reply: SurfacePaste) {
+        switch reply {
+        case .available(let enabled):
+            if enabled { available = true } else { disconnect() }
+        case .accepted: pending = false
+        case .failed(let reason):
+            if pending { problem = reason }
+            pending = false
+        }
+    }
+
+    public func paste(focused: () -> Bool, read: () -> String?, send: (String) -> Void) {
+        guard !pending else { return }
+        guard available else { problem = "Paste is unavailable in this live view right now."; return }
+        guard focused() else { return }
+        let session = generation
+        pending = true
+        let text = read() ?? ""
+        guard generation == session else { return }
+        guard focused() else { pending = false; return }
+        if let reason = SurfacePaste.rejection(for: text) { receive(.failed(reason)); return }
+        problem = nil
+        send(text)
+    }
+}
+
 /// Where a live view's packets arrive. The view hands them straight to the display layer,
 /// without redrawing SwiftUI for every frame.
 @MainActor public final class SurfaceFeed {
@@ -15,6 +57,7 @@ import SwiftUI
     fileprivate var askForKeyFrame: (() -> Void)?
     fileprivate var part: (() -> CGRect)?
     private var stills: [UUID: CheckedContinuation<SurfacePacket?, Never>] = [:]
+    public let paste = SurfacePasteSession()
     public var onFirstPicture: (() -> Void)?
     #if os(iOS)
     /// The layer already decoding the live video, for a viewer offering Picture in Picture.
@@ -44,6 +87,11 @@ import SwiftUI
         }
         guard let packet else { return nil }
         return await Task.detached(priority: .userInitiated) { SurfaceSamples.picture(packet) }.value
+    }
+
+    /// A reconnect needs a fresh key frame before it can take a paste.
+    public func resetPicture() {
+        hasPicture = false
     }
 
     public func receive(_ packets: [SurfacePacket]) {
@@ -123,6 +171,13 @@ private struct SurfaceCanvas: NSViewRepresentable {
     func makeNSView(context: Context) -> SurfaceNSView { SurfaceNSView(feed: feed) }
 
     func updateNSView(_ view: SurfaceNSView, context: Context) { view.control = send }
+}
+
+public extension NSEvent {
+    var isSurfacePaste: Bool {
+        type == .keyDown && modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
+            && charactersIgnoringModifiers?.lowercased() == "v"
+    }
 }
 
 final class SurfaceNSView: NSView {
@@ -214,7 +269,22 @@ final class SurfaceNSView: NSView {
         send(.scroll(x: target.x, y: target.y, dx: -event.scrollingDeltaX * scale, dy: -event.scrollingDeltaY * scale))
     }
 
+    var clipboardText: () -> String? = { NSPasteboard.general.string(forType: .string) }
+
+    @objc func paste(_ sender: Any?) {
+        feed.paste.paste(focused: {
+            self.feed.hasPicture && self.window?.isKeyWindow == true && self.window?.firstResponder === self
+        }, read: clipboardText, send: { self.send(.paste($0)) })
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard window?.firstResponder === self, event.isSurfacePaste else { return super.performKeyEquivalent(with: event) }
+        if !event.isARepeat { paste(nil) }
+        return true
+    }
+
     override func keyDown(with event: NSEvent) {
+        if event.isSurfacePaste { if !event.isARepeat { paste(nil) }; return }
         let keys: [UInt16: SurfaceInput.Key] = [36: .enter, 76: .enter, 48: .tab, 53: .escape, 51: .backspace, 49: .space,
                                                 123: .left, 124: .right, 126: .up, 125: .down]
         if let key = keys[event.keyCode] { send(.key(key)) }

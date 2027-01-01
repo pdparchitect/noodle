@@ -1042,6 +1042,8 @@ struct LiveSurfaceScreen: View {
     @Environment(\.floatingSession) private var owner
     private var small: Bool { player?.small == true }
     @State private var pip = StreamPicture()
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var streamID: UUID?
     @State private var feed = SurfaceFeed()
     @State private var channel: LinkChannel?
     @State private var showing = false
@@ -1100,6 +1102,14 @@ struct LiveSurfaceScreen: View {
             if controls != nil {
                 Button("Controls", systemImage: showsControls ? "gamecontroller.fill" : "gamecontroller") { showsControls.toggle() }
             }
+            Button("Paste", systemImage: "doc.on.clipboard") {
+                feed.paste.paste(focused: {
+                    scenePhase == .active && showing && channel != nil && !small && !onTV && still == nil && signInForm == nil
+                }, read: { UIPasteboard.general.string }, send: { text in
+                    channel?.send(LinkSurface.control(.input(.paste(text))))
+                })
+            }
+            .disabled(!showing || channel == nil || feed.paste.pending)
             Button("Keyboard", systemImage: "keyboard") { feed.toggleKeyboard() }
         }
         if item.kind == .browser, chats.signsInToBrowsers, showing {
@@ -1245,6 +1255,9 @@ struct LiveSurfaceScreen: View {
         .alert("Can't Mark Up", isPresented: $cannotFreeze) {
             Button("OK") {}
         } message: { Text("The picture didn't arrive in time. Try again.") }
+        .alert("Can’t Paste", isPresented: Binding(get: { feed.paste.problem != nil }, set: { if !$0 { feed.paste.problem = nil } })) {
+            Button("OK") {}
+        } message: { Text(feed.paste.problem ?? "") }
         .task { await follow() }
         // The phone turns sideways as a controller does.
         .onChange(of: small) {
@@ -1259,6 +1272,8 @@ struct LiveSurfaceScreen: View {
             KeepAwake.set(awake)
         }
         .onDisappear {
+            streamID = nil
+            feed.paste.disconnect()
             pip.stop()
             feed.onFirstPicture = nil
             hardware.detach()
@@ -1282,6 +1297,21 @@ struct LiveSurfaceScreen: View {
     }
 
     private func follow() async {
+        let id = UUID()
+        streamID = id
+        feed.paste.disconnect()
+        showing = false
+        defer {
+            if streamID == id {
+                feed.paste.disconnect()
+                channel = nil
+                if !Task.isCancelled {
+                    showing = false
+                    pip.stop()
+                }
+            }
+        }
+        feed.resetPicture()
         feed.onFirstPicture = { [weak feed] in
             guard let feed else { return }
             showing = true
@@ -1289,20 +1319,23 @@ struct LiveSurfaceScreen: View {
         }
         do {
             let channel = try await chats.pairing.open(item.source)
-            self.channel = channel
             defer { channel.cancel() }
+            guard !Task.isCancelled, streamID == id else { return }
             // A noodlet with no keys still gets the View button's menu.
             if item.kind == .noodlet {
                 if !small { hardware.attach(Gamepad(), onKey: hold) }
                 gameMenu.follow(hardware: hardware, menu: noodletMenu, close: close)
             }
+            self.channel = channel
             for try await frame in channel.frames {
+                guard !Task.isCancelled, streamID == id else { return }
                 switch LinkSurface.message(frame) {
+                case .paste(let reply)?: feed.paste.receive(reply)
                 case .packets(let packets)?:
                     let previous = feed.size
                     feed.receive(packets)
                     if previous != feed.size && player?.owns(owner) == true { player?.picture = feed.size }
-                case .failed(let reason)?: failure = reason; showing = false
+                case .failed(let reason)?: failure = reason; showing = false; return
                 case .controls(let gamepad)?:
                     controls = gamepad
                     if !small { hardware.attach(gamepad, onKey: hold) }
@@ -1310,13 +1343,11 @@ struct LiveSurfaceScreen: View {
                 default: break
                 }
             }
+            guard streamID == id else { return }
             failure = LinkSurface.ending(reason: failure, showing: showing) ?? "The live view ended."
         } catch {
+            guard streamID == id else { return }
             failure = error.localizedDescription
-        }
-        if !Task.isCancelled {
-            showing = false
-            pip.stop()
         }
     }
 }

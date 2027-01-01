@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
+import ComputerBridge
 import Darwin
 import LocalMacPrivate
 
@@ -186,7 +187,7 @@ public struct LocalMacRequest: Codable, Sendable {
     }
 }
 public struct LocalMacInput: Codable, Sendable {
-    public enum Kind: String, Codable, Sendable { case move, down, up, scroll, keyDown, keyUp, flagsChanged, text, reset, activate }
+    public enum Kind: String, Codable, Sendable { case move, down, up, scroll, keyDown, keyUp, flagsChanged, text, paste, reset, activate }
     public var kind: Kind
     public var x: Double = 0
     public var y: Double = 0
@@ -201,7 +202,8 @@ public struct LocalMacInput: Codable, Sendable {
     public init(_ kind: Kind) { self.kind = kind }
     public func validate() throws {
         guard x.isFinite, y.isFinite, scroll.isFinite, abs(scroll) <= 10_000, (0...2).contains(button), key < 256,
-              (text?.utf16.count ?? 0) <= 4096, (0...10).contains(clickCount) else { throw LocalMacError("Invalid input event.") }
+              kind == .paste || (text?.utf16.count ?? 0) <= 4096, (0...10).contains(clickCount) else { throw LocalMacError("Invalid input event.") }
+        if kind == .paste, let why = SurfacePaste.rejection(for: text ?? "") { throw LocalMacError(why) }
         if kind == .reset {
             guard geometryID == nil else { throw LocalMacError("Invalid input reset.") }
         } else {
@@ -256,6 +258,7 @@ public struct LocalMacStatus: Codable, Sendable {
     public var setupRunning: Bool
     public var detail: String?
     public var focusedWindow: LocalMacWindow?
+    public var canPaste: Bool?
     public var canControl: Bool { accessibility && postEvents }
     public init(screenCapture: Bool, accessibility: Bool, postEvents: Bool, display: LocalMacDisplay,
                 setupRunning: Bool = false, detail: String? = nil) {

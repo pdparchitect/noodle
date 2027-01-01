@@ -368,9 +368,15 @@ import SurfaceEncoding
         nw_page_key(pointer, value, false)
     }
 
+    func paste(_ text: String) async throws {
+        guard let pointer, !isStopped else { throw BrowserError("Tab is closed.") }
+        try await WPEWebKit.paste(text, into: pointer)
+    }
+
     func apply(_ input: SurfaceInput) throws {
         guard let pointer else { return }
         switch input {
+        case .paste: throw BrowserError("Paste needs the active tab.")
         case .pointer(let phase, let x, let y, let count): point(pointer, phase, button: 1, x: x, y: y, count: count)
         case .secondary(let phase, let x, let y): point(pointer, phase, button: 3, x: x, y: y, count: 1)
         // Content moves by `dx`, `dy` as the live view sends them; WPE's deltas point the other way.

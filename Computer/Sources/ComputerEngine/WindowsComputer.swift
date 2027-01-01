@@ -691,13 +691,24 @@ public class WindowsScreenView: NSView {
     public override func scrollWheel(with event: NSEvent) {
         if let machine = computer?.machine, machine.state == .running { WindowsPrivateVirtualization.scroll(machine, event) }
     }
+    private let pasteAction = DesktopPaste()
+    @objc func paste(_ sender: Any?) {
+        guard let computer else { return }
+        let agent = computer.agent
+        pasteAction.perform(in: self, ready: {
+            self.computer === computer && computer.machine?.state == .running && computer.lastFrame != nil
+                && computer.agent === agent && agent.canPaste
+        }, write: { try await agent.paste($0) })
+    }
+
     private func key(_ event: NSEvent) {
+        if event.isSurfacePaste { if !event.isARepeat { paste(nil) }; return }
         if let machine = computer?.machine, machine.state == .running { WindowsPrivateVirtualization.key(machine, event) }
     }
     public override func keyDown(with event: NSEvent) { key(event) }
     public override func keyUp(with event: NSEvent) { key(event) }
     public override func flagsChanged(with event: NSEvent) { key(event) }
-    // ⌘-shortcuts go to Windows while it has focus, rather than to the Mac's menus.
+    // Paste is handled above. Other shortcuts still go to Windows.
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard window?.firstResponder === self, event.type == .keyDown else { return false }
         key(event)

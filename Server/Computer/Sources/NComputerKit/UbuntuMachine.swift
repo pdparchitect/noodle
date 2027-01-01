@@ -34,7 +34,7 @@ enum UbuntuRelease {
 /// TODO: Remove a base no computer is made over any more, once a newer one is current.
 struct UbuntuBase: Equatable, Sendable {
     /// Raised when what a base holds changes, as its setup or agent.
-    static let version = 1
+    static let version = 2
     /// Its disk's size: room for the desktop. Each computer's disk is larger.
     static let diskGiB = 32
     /// The free space making one takes: the image, the base as the desktop fills it, and some to spare.
@@ -159,7 +159,7 @@ enum UbuntuSetup {
               type: text
         package_update: true
         package_upgrade: true
-        packages: [ubuntu-desktop-minimal]
+        packages: [ubuntu-desktop-minimal, wl-clipboard, xclip]
         # Restarted only once the setup worked: cloud-init restarting regardless would win over turning it off.
         runcmd:
           - [sh, -c, "mkdir -p /run/noodle && mount -o ro /dev/disk/by-label/cidata /run/noodle && sh /run/noodle/setup.sh && touch /run/noodle-ready || poweroff"]

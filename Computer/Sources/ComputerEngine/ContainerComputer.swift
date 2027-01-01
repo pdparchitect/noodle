@@ -563,7 +563,7 @@ extension ContainerComputer: ComputerRuntime {
             try await display.surface.frame()
         }, apply: { input in
             try await display.surface.send(input)
-        })
+        }, canPaste: { true })
     }
 }
 

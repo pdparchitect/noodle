@@ -36,6 +36,24 @@ import XCTest
         status.displayID = displayID; reply.status = status
         return reply
     }
+    func testPasteRequiresTheSameLiveHelperAndKeepsTheWholeText() async throws {
+        let input = Pipe(), output = Pipe()
+        let helper = peer(input, output, count: 3) { request in
+            var reply = Self.reply(request, displayID: request.operation == .status ? nil : 99)
+            reply.status?.canPaste = true
+            return reply
+        }
+        let runtime = LocalMacComputer(displayIDs: { [2] })
+        XCTAssertFalse(runtime.canPaste)
+        try await runtime.connect(input: output.fileHandleForReading, output: input.fileHandleForWriting, protectedDisplays: [2])
+        let text = String(repeating: "é🙂", count: 2000) + "\nNext"
+        try await runtime.paste(text)
+        let requests = try await helper.value
+        XCTAssertEqual(requests.map(\.operation), [.status, .stream, .input])
+        XCTAssertEqual(requests.last?.input?.kind, .paste)
+        XCTAssertTrue(requests.last?.input?.text == text)
+    }
+
     func testHandshakePrecedesCaptureAndTerminalRoundTrip() async throws {
         let input = Pipe(), output = Pipe()
         let terminal = UUID()
@@ -46,6 +64,7 @@ import XCTest
         }
         let runtime = LocalMacComputer(displayIDs: { [2] })
         try await runtime.connect(input: output.fileHandleForReading, output: input.fileHandleForWriting, protectedDisplays: [2])
+        XCTAssertFalse(runtime.canPaste, "Older helpers must not receive clipboard data")
         var read = LocalMacRequest(.terminalRead); read.terminalID = terminal
         let reply = try await runtime.call(read)
         XCTAssertEqual(reply.terminalID, terminal)

@@ -8,6 +8,30 @@ import LocalMacCore
 @testable import NoodleComputer
 
 @MainActor final class LocalMacPointerTests: XCTestCase {
+    func testPasteWaitsForMotionButStopsAtTimeoutOrTargetChange() async throws {
+        var queue = LocalMacInputQueue()
+        _ = queue.append(LocalMacInput(.move))
+        let target = queue.pasteTarget
+        let draining = Task { @MainActor in
+            _ = queue.append(LocalMacInput(.move))
+            _ = queue.next()
+        }
+        try await LocalMacInputQueue.waitForPaste(valid: { queue.pasteTarget == target }, empty: { queue.isEmpty })
+        await draining.value
+        XCTAssertTrue(queue.isEmpty)
+        _ = queue.append(LocalMacInput(.move))
+        do {
+            try await LocalMacInputQueue.waitForPaste(timeout: .milliseconds(10), valid: { true }, empty: { queue.isEmpty })
+            XCTFail("A busy queue must time out")
+        } catch {}
+        _ = queue.append(LocalMacInput(.down))
+        while queue.next() != nil {}
+        do {
+            try await LocalMacInputQueue.waitForPaste(valid: { queue.pasteTarget == target }, empty: { queue.isEmpty })
+            XCTFail("A click during the wait invalidates the old target")
+        } catch {}
+    }
+
     func testOrdinaryMouseEventsDoNotReadScrollOnlyProperties() throws {
         let types: [(NSEvent.EventType, LocalMacInput.Kind)] = [
             (.leftMouseDown, .down), (.leftMouseUp, .up), (.rightMouseDown, .down),

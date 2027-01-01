@@ -86,15 +86,14 @@ public final class DesktopSurface: @unchecked Sendable {
     public func send(_ input: SurfaceInput) async throws {
         // The desktop takes whole key presses, so a held key is pressed once and its release dropped.
         if case .hold(_, pressed: false) = input { return }
+        if case .paste(let text) = input, let why = SurfacePaste.rejection(for: text) { throw ComputerError(why) }
         let request = Self.request(for: input)
         try await perform { try Self.write(request, to: $0) }
     }
 
     /// Puts text on the guest's clipboard and pastes it into the focused app.
     func paste(_ text: String) async throws {
-        let bytes = Data(text.utf8.prefix(Self.clipboardLimit))
-        let request = Data([6]) + withUnsafeBytes(of: UInt32(bytes.count).littleEndian) { Data($0) } + bytes
-        try await perform { try Self.write(request, to: $0) }
+        try await send(.paste(text))
     }
 
     /// Copies in the focused guest app, or takes a terminal's selection, and returns the text.
@@ -176,6 +175,10 @@ public final class DesktopSurface: @unchecked Sendable {
             return Data([4]) + withUnsafeBytes(of: (keysyms[key] ?? 0).littleEndian) { Data($0) }
         case .hold(let key, _):
             return request(for: SurfaceInput.Key(rawValue: key).map(SurfaceInput.key) ?? .text(key))
+        case .paste(let text):
+            guard SurfacePaste.rejection(for: text) == nil else { return Data() }
+            let bytes = Data(text.utf8)
+            return Data([6]) + withUnsafeBytes(of: UInt32(bytes.count).littleEndian) { Data($0) } + bytes
         case .text(let text):
             let bytes = Data(text.utf8.prefix(65_536))
             return Data([5]) + withUnsafeBytes(of: UInt32(bytes.count).littleEndian) { Data($0) } + bytes

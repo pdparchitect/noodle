@@ -767,7 +767,18 @@ import SurfaceWire
                 throw ComputerBridgeError("\(Self.system(computer.kind))\(computer.kind == .windows ? "'" : "'s") screen cannot be shown. Try again in a minute.")
             }
             return streamer("screen:\(id)", computer: id) {
-                SurfaceStreamer(capture: { try await screen.capture() }, apply: { try await screen.apply($0) })
+                let agent = (run as? AgentRun)?.agent
+                return SurfaceStreamer(capture: { try await screen.capture() }, canPaste: {
+                    computer.kind == .windows ? agent?.canPaste == true : agent?.hello != nil
+                }, apply: { [weak self] input in
+                    guard case .paste(let text) = input else { return try await screen.apply(input) }
+                    guard let agent, self?.runs[id] === run else { throw ComputerError("Paste is unavailable.") }
+                    if computer.kind == .windows { return try await agent.paste(text) }
+                    try await GuestClipboard.write(text, to: agent, macOS: computer.kind == .macOS)
+                    try Task.checkCancellation()
+                    guard self?.runs[id] === run, agent.hello != nil else { throw ComputerError("The computer changed.") }
+                    try await screen.pasteShortcut(command: computer.kind == .macOS)
+                })
             }
         }
         guard let surface = run.surface else { throw ComputerBridgeError("The desktop is still starting. Try again in a minute.") }
@@ -874,6 +885,7 @@ import SurfaceWire
 @MainActor public protocol MachineScreen: AnyObject {
     func capture() async throws -> DesktopSurfaceConnection.Frame?
     func apply(_ input: SurfaceInput) async throws
+    func pasteShortcut(command: Bool) async throws
 }
 
 /// What updating a container's image did.

@@ -172,6 +172,8 @@ import XCTest
         companion.start(with: try JSONEncoder().encode(opened))
         var frames = viewer.frames.makeAsyncIterator()
         _ = await frames.next()  // The answer.
+        let capability = await frames.next()
+        XCTAssertEqual(capability.flatMap(SurfacePaste.init), .available(true))
         let next = await frames.next()
         let video = try XCTUnwrap(next)
         let packet = try XCTUnwrap(SurfacePacket.decode(video)?.first)
@@ -183,6 +185,9 @@ import XCTest
         // What the person types reaches the desktop.
         viewer.send(SurfaceControl.input(.text("hi")).encoded)
         try await waitUntil { StandInDesktop.typed.withLock { $0 } == ["hi"] }
+        let long = String(repeating: "é🙂\n", count: 1024)
+        viewer.send(SurfaceControl.input(.paste(long)).encoded)
+        try await waitUntil { StandInDesktop.pasted.withLock { $0 } == [long] }
 
         var open = start
         open.operation = .terminalOpen
@@ -563,6 +568,7 @@ private final class StandInDesktop: @unchecked Sendable {
     let connection: DesktopSurfaceConnection
     /// Text typed into any stand-in desktop.
     static let typed = Mutex<[String]>([])
+    static let pasted = Mutex<[String]>([])
 
     init() {
         var fds: [Int32] = [0, 0]
@@ -589,6 +595,7 @@ private final class StandInDesktop: @unchecked Sendable {
                 case 4: _ = take(4)
                 default:
                     guard let length = take(4), let text = take(Int(length.withUnsafeBytes { $0.load(as: UInt32.self) })) else { return }
+                    if request == 6 { StandInDesktop.pasted.withLock { $0.append(String(decoding: text, as: UTF8.self)) } }
                     if request == 5 { StandInDesktop.typed.withLock { $0.append(String(decoding: text, as: UTF8.self)) } }
                 }
             }

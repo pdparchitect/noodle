@@ -392,6 +392,11 @@ private final class Once<T>: @unchecked Sendable {
         }
         if reply.id == nil, let error = reply.error { disconnect(error); return }
         if let status = reply.status {
+            let oldFocus = self.status?.focusedWindow
+            if !status.canControl || status.canPaste != true
+                || oldFocus?.id != status.focusedWindow?.id || oldFocus?.pid != status.focusedWindow?.pid {
+                inputQueue.invalidatePaste()
+            }
             self.status = status
             // A paused capture still answers the request below; only a
             // disconnect has already failed every pending request.
@@ -452,6 +457,29 @@ private final class Once<T>: @unchecked Sendable {
             catch { DispatchQueue.main.async { [weak self] in self?.disconnect(error.localizedDescription) } }
         }
     }
+    var canPaste: Bool { isConnected && !disconnectExpected && status?.canControl == true && status?.canPaste == true }
+    private var pasting = false
+
+    /// Acknowledge this exact input. Never leave clipboard data waiting in the motion queue.
+    func paste(_ text: String, previewID: UUID? = nil, geometryID: UUID? = nil,
+               focused: () -> Bool = { true }) async throws {
+        guard !pasting else { throw ComputerError("Paste is unavailable right now.") }
+        pasting = true
+        defer { pasting = false }
+        let target = inputQueue.pasteTarget
+        try await LocalMacInputQueue.waitForPaste(valid: {
+            canPaste && target == inputQueue.pasteTarget && focused() && SurfaceStreamer.pasteViewerConnected
+                && (previewID.map { windowPreviews[$0] != nil } ?? true)
+        }, empty: { inputQueue.isEmpty })
+        var event = LocalMacInput(.paste)
+        event.previewID = previewID
+        event.geometryID = geometryID
+        event.text = text
+        var request = LocalMacRequest(.input)
+        request.input = event
+        _ = try await call(request)
+    }
+
     func send(_ event: LocalMacInput) {
         guard !closed else { return }
         if !inputQueue.append(event) { recordInputFailure("Desktop input fell behind and was released. Try again.") }
@@ -649,9 +677,10 @@ extension LocalMacComputer: ComputerRuntime {
         ComputerLiveScreen(key: "desktop:\(session.id):\(ObjectIdentifier(self).hashValue)", capture: { [weak self] in
             self?.image.flatMap(LocalMacLiveView.picture)
         }, apply: { [weak self] input in
-            guard let self, let size = image?.size else { return }
+            guard let self, let size = image?.size else { throw ComputerError("Desktop closed.") }
+            if case .paste(let text) = input { return try await paste(text) }
             LocalMacLiveView.events(for: input, size: size).forEach(send)
-        }, shown: { [weak self] stream, pixels in self?.showDesktop(in: stream, pixels: pixels) })
+        }, canPaste: { [weak self] in self?.canPaste == true }, shown: { [weak self] stream, pixels in self?.showDesktop(in: stream, pixels: pixels) })
     }
 }
 
@@ -745,6 +774,7 @@ enum LocalMacLiveView {
             return event
         }
         switch input {
+        case .paste: return []
         case .pointer(let phase, let x, let y, let clickCount):
             // The helper turns a move with the button held into a drag.
             let kinds: [SurfaceInput.Phase: LocalMacInput.Kind] = [.move: .move, .drag: .move, .down: .down, .up: .up]

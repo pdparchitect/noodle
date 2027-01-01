@@ -5,6 +5,7 @@
 ### Added
 
 - Noodlets can request a light tap, a confirmation or a short pattern of vibrations on devices that support haptics.
+- Paste plain text into a focused field while watching a noodlet live.
 
 ### Changed
 

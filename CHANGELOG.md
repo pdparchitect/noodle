@@ -11,6 +11,9 @@ All notable changes to Noodle are documented here, following
 - A paired iPhone can refresh the Bots widget from its Hubs when a bot starts or stops waiting for you.
 - See which bots use a computer or browser in Hub settings and when choosing one for a bot. The first three pictures appear together, with a count for the rest.
 - On Windows, computers and browsers show pictures of the bots that use them. Narrator reads their names.
+- Use ⌘V or Edit → Paste to send plain text to a focused live computer, browser or noodlet. The clipboard is read only when you paste.
+- Noodle Server can paste text into live computers, browser fields and noodlets. It sends text only when you choose Paste.
+- Live computer views can report whether Paste is available and tell you when a paste fails. Each paste accepts up to 160 KiB of UTF-8 text.
 
 ### Changed
 

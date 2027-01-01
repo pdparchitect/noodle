@@ -15,12 +15,14 @@ public enum LinkSurface {
         case controls(Gamepad)
         /// Why the surface shows nothing new, or nil once it does again.
         case notice(SurfaceNotice?)
+        case paste(SurfacePaste)
     }
 
     /// Packets start with their format byte, never "{" as a JSON event does.
     public static func message(_ frame: Data) -> Message? {
         if frame.first == SurfacePacket.formatByte { return SurfacePacket.decode(frame).map(Message.packets) }
         if let status = SurfaceStatus(frame) { return .notice(status.notice) }
+        if let paste = SurfacePaste(frame) { return .paste(paste) }
         switch LinkProtocol.decodeEvent(frame) {
         case .surfaceOpened(let session)?: return .opened(session: session)
         case .surfaceFailed(let reason)?: return .failed(reason)
@@ -52,6 +54,12 @@ public enum LinkSurface {
                 // The companion builds recovery frames on what the device has shown.
                 delivery.shown(sequence)
                 companion.send(data)
+            case .input(.paste(let text))?:
+                if let reason = SurfacePaste.rejection(for: text) {
+                    stream.send(SurfacePaste.failed(reason).encoded)
+                } else {
+                    companion.send(data)
+                }
             case .rate?, nil: break
             case _?: companion.send(data)
             }

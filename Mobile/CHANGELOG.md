@@ -10,6 +10,7 @@
 - Launch noodlets from a single icon, an icon grid or a full-width preview. Choose a category, a space, pins, recent items or your own selection.
 - Bot widgets show who’s working. Bots can put requests first, show status and count who’s waiting on the Lock Screen.
 - Computers and browsers show the pictures of the bots that use them, with a count for any others.
+- Tap Paste beside the keyboard control to send text to a live computer, browser or noodlet. Only the text you choose to paste is sent.
 
 ### Changed
 

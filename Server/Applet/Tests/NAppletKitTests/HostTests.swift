@@ -116,6 +116,8 @@ import XCTest
         let viewer = try await AppletConnection.openSurface(watch, socket: socket, authenticate: authenticate)
         defer { viewer.close() }
         var frames = viewer.frames.makeAsyncIterator()
+        let capability = await frames.next()
+        XCTAssertEqual(capability.flatMap(SurfacePaste.init), .available(true))
         let next = await frames.next()
         let packet = try XCTUnwrap(SurfacePacket.decode(try XCTUnwrap(next))?.first)
         XCTAssertTrue(packet.keyFrame)
