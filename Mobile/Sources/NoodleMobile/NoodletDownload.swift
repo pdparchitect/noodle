@@ -13,6 +13,21 @@ struct NoodletDownload: Sendable {
     let opening: LinkNoodlet
 
     private static let active = Mutex<Set<String>>([])
+
+    /// A cancelled predecessor may still be unwinding an awaited Hub request. It owns
+    /// the checkpoint until its file handles and temporary directory have been closed.
+    static func acquire(_ key: String, pause: @Sendable () async throws -> Void = {
+        try await Task.sleep(for: .milliseconds(50))
+    }) async throws {
+        while true {
+            try Task.checkCancellation()
+            if active.withLock({ $0.insert(key).inserted }) { return }
+            try await pause()
+        }
+    }
+
+    static func release(_ key: String) { _ = active.withLock { $0.remove(key) } }
+
     private static let indexLimit = 16 << 20
     private static let damaged = AppletError("The noodlet download was incomplete or damaged.")
     private var folder: URL { cache.root.appendingPathComponent(opening.noodletID.uuidString.lowercased()) }
@@ -33,10 +48,9 @@ struct NoodletDownload: Sendable {
         guard !revision.isEmpty, revision.allSatisfy({ $0.isASCII && ($0.isNumber || $0.isLetter) }) else { throw Self.damaged }
         _ = try NoodletPath.child(id.uuidString.lowercased(), in: cache.root)
         let target = try NoodletPath.child(revision, in: folder)
-        guard Self.active.withLock({ $0.insert(folder.path).inserted }) else {
-            throw AppletError("This noodlet is already downloading.")
-        }
-        defer { _ = Self.active.withLock { $0.remove(folder.path) } }
+        try await Self.acquire(folder.path)
+        defer { Self.release(folder.path) }
+        try await check()
         if fm.fileExists(atPath: try NoodletPath.child("noodlet.json", in: target).path) {
             return try await cache.package(id, revision: revision) { _ in throw Self.damaged }
         }

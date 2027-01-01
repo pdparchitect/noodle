@@ -69,6 +69,23 @@ import Testing
         }
     }
 
+    @Test func reopenWaitsForThePreviousWriterAndCancellationDoesNotTakeItsSlot() async throws {
+        let key = UUID().uuidString
+        try await NoodletDownload.acquire(key)
+        defer { NoodletDownload.release(key) }
+        var cancelled = false
+        do { try await NoodletDownload.acquire(key) { throw CancellationError() } }
+        catch is CancellationError { cancelled = true }
+        #expect(cancelled)
+        let waited = Mutex(false)
+        try await NoodletDownload.acquire(key) {
+            waited.withLock { $0 = true }
+            NoodletDownload.release(key)
+        }
+        let didWait = waited.withLock { $0 }
+        #expect(didWait)
+    }
+
     private struct Fixture {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let id = UUID()

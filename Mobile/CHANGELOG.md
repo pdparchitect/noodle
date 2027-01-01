@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Large noodlet updates reuse files and parts already on your device, even after a rename. Verified parts survive closing the app. Progress and the choice to play the previous version use the remaining download size.
+- Large noodlet updates reuse files and parts already on your device, even after a rename. When you reopen the game, the update picks up after the last verified part. Progress and the choice to play the previous version use the remaining download size.
 
 ### What to Test
 
