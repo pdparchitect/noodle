@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.85.0] - 2027-01-02
+
 ### Added
 
 - Paired devices can catch up on reactions to older messages after reconnecting without downloading chat history again.

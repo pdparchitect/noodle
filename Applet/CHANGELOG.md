@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.44.1] - 2027-01-02
+
+### Fixed
+
+- In longer noodlet recordings, sound no longer drifts out of sync with the picture after the page freezes.
+
 ## [0.44.0] - 2027-01-01
 
 ### Added

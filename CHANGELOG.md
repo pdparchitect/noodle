@@ -6,6 +6,8 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.124.0] - 2027-01-02
+
 ### Added
 
 - React to separate parts of a message on Mac and Windows. Bots receive the words or attachment you reacted to, and can react to individual parts too. Existing reactions stay on the whole message.
@@ -14,13 +16,12 @@ All notable changes to Noodle are documented here, following
 
 ### Changed
 
-- On Mac, creating a bot or group opens its chat with the message field ready. If the Hub can’t assign a tool, the new chat shows the error.
+- Creating a bot or group opens its chat with the message field ready. On Mac, if the Hub can’t assign a tool, the new chat shows the error.
 
 ### Fixed
 
 - On Windows, reactions on older messages now catch up when you reconnect to your Hub.
 - Reactions you add on Mac now reach bots on a paired Hub, including reactions you made while offline.
-- In longer noodlet recordings, sound no longer drifts out of sync with the picture after the page freezes.
 
 ## [0.123.0] - 2027-01-01
 
