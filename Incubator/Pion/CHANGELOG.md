@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Messenger only offers bots the option to request a tool when their host can handle the request.
+
 ## [0.33.0] - 2027-01-01
 
 ### Added

@@ -18,12 +18,52 @@ import XCTest
         var rules: [OrganisationRule] { [] }
     }
 
+    func testOnlyOptedInHostsAdvertiseAndAcceptToolRequests() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let local = WorkspaceRepository(rootURL: root)
+        let hub = WorkspaceRepository(rootURL: root, handlesToolRequests: true)
+        let bot = try local.createAgent(named: "Ada").agent
+        let workspace = local.directory(for: bot)
+        let prefix = ["messenger", "--agent-directory", workspace.path]
+        let commands = [["--request-tool", "Airtable", "--reason", "Read"], ["--list-tool-requests"],
+                        ["--withdraw-tool-request", UUID().uuidString]]
+        for repo in [local, hub, local] {
+            _ = try repo.synchronizeAgentWorkspace(bot)
+            let broker = MessengerBroker(repository: repo)
+            broker.refusingPosts = { _ in "No posting in this conversation." }
+            try broker.start(agents: [bot])
+            defer { broker.stop() }
+            let guide = try String(contentsOf: workspace.appendingPathComponent(".agents/skills/messenger/SKILL.md"), encoding: .utf8)
+            let help = MessengerCLI.run(arguments: prefix + ["--help"]).standardOutput
+            for text in [guide, help] {
+                XCTAssertTrue(text.contains("--list-tool-catalogue"))
+                XCTAssertEqual(text.contains("suggest the person turn it on if it is available or give it to you otherwise"), !repo.handlesToolRequests)
+                XCTAssertEqual(text.contains("or use --request-tool"), repo.handlesToolRequests)
+                for command in commands { XCTAssertEqual(text.contains(command[0]), repo.handlesToolRequests) }
+            }
+            if repo.handlesToolRequests {
+                XCTAssertEqual(MessengerCLI.run(arguments: prefix + commands[1]).exitCode, 0)
+            } else {
+                for command in commands + [commands[0] + ["--conversation", UUID().uuidString]] {
+                    let result = MessengerCLI.run(arguments: prefix + command)
+                    XCTAssertEqual(result.exitCode, 2)
+                    XCTAssertEqual(result.standardError, "messenger: Tool requests are not available here.\n")
+                }
+                XCTAssertTrue(try repo.toolRequests(agentID: bot.id).isEmpty)
+            }
+        }
+    }
+
     func testCommandsExpiryWithdrawalAndCooldown() throws {
         let hub = try TestHub(self), repo = hub.repository
         let bot = try repo.createAgent(named: "Ada").agent
         let other = try repo.createAgent(named: "Grace").agent
+        let broker = MessengerBroker(repository: repo)
+        try broker.start(agents: [bot])
+        defer { broker.stop() }
         func run(_ args: [String]) -> MessengerCommandResult {
-            MessengerCLI.runDirect(arguments: ["messenger", "--agent-directory", repo.directory(for: bot).path] + args)
+            MessengerCLI.run(arguments: ["messenger", "--agent-directory", repo.directory(for: bot).path] + args)
         }
         let args = ["--request-tool", "Airtable", "--reason", "Read\nthe table"]
         XCTAssertEqual(run(args).exitCode, 0)

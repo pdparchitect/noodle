@@ -47,6 +47,8 @@ public struct MCPBridgeSession: Codable, Sendable {
     /// The process IDs `processID` belongs to, where the system keeps more than one set: on Linux, bubblewrap
     /// gives each bot its own, where the app's process is not there to see. Nil from an app that did not say.
     public let processNamespace: String?
+    /// For local Messenger help only. The broker checks its own host configuration.
+    public var handlesToolRequests: Bool?
     public init(token: String, processID: Int32, processNamespace: String? = MCPBridgeSession.currentProcessNamespace()) {
         self.token = token; self.processID = processID; self.processNamespace = processNamespace
     }

@@ -44,7 +44,7 @@ import NoodleVoicePeer
                 computer: ComputerToolProvider.Transport? = nil, browser: BrowserToolProvider.Transport? = nil,
                 applet: (@Sendable (AppletRequest) async throws -> AppletResponse)? = nil, surfaces: SurfaceOpeners = SurfaceOpeners(),
                 runtime: AgentRuntimeCoordinator? = nil, shareKey: @escaping @Sendable () throws -> Data = PrivateShares.keychainKey()) {
-        repository = WorkspaceRepository(rootURL: root, launcherExecutableURL: messenger)
+        repository = WorkspaceRepository(rootURL: root, launcherExecutableURL: messenger, handlesToolRequests: true)
         // Only the Hub's own storage holds harnesses its Agent Host will trust.
         if let runtime {
             self.runtime = runtime
