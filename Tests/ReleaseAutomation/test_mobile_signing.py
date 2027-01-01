@@ -1,7 +1,7 @@
 """Use synthetic certificate bytes, a fake runner and fake App Store Connect. Never contact Apple."""
 import base64
 from contextlib import nullcontext, redirect_stderr, redirect_stdout
-from io import StringIO
+from io import BytesIO, StringIO
 import hashlib
 import importlib.util
 import os
@@ -297,7 +297,7 @@ class SigningTests(unittest.TestCase):
 
     def test_delete_is_never_retried(self):
         client = signing.Connect('fake', 'fake', 'fake')
-        error = urllib.error.HTTPError(ITEM, 500, 'failure', {}, None)
+        error = urllib.error.HTTPError(ITEM, 500, 'failure', {}, BytesIO(b''))
         self.addCleanup(error.close)
         with patch.object(sys.modules[signing.Connect.__module__], 'token', return_value='fake'), \
              patch('urllib.request.urlopen', side_effect=error) as http:
