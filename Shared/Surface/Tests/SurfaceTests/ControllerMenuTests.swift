@@ -10,6 +10,35 @@ import Testing
 @MainActor struct ControllerMenuTests {
     private let game = Gamepad(pads: [Gamepad.Pad(left: "left", right: "right")], buttons: [Gamepad.Button(key: "space")])
 
+    @Test func shouldersSteerShelvesAndReturnToTheGame() async throws {
+        let controller = GCController.withExtendedGamepad()
+        let pad = try #require(controller.extendedGamepad)
+        let hardware = HardwareGamepad()
+        hardware.available = { controller }
+        var inputs: [HardwareGamepad.MenuInput] = [], keys: [GamepadKeyChange] = []
+        hardware.attach(Gamepad(buttons: ["a", "b", "x", "y", "l", "r"].map { Gamepad.Button(key: $0) })) { keys.append($0) }
+        #expect(hardware.shoulderSymbols?.left == pad.leftShoulder.sfSymbolsName)
+        #expect(hardware.shoulderSymbols?.right == pad.rightShoulder.sfSymbolsName)
+        hardware.menu = { inputs.append($0) }
+        for button in [pad.leftShoulder, pad.rightShoulder] {
+            button.setValue(1)
+            button.setValue(0)
+        }
+        await Self.settle { inputs.count == 2 }
+        #expect(inputs == [.leftShoulder, .rightShoulder] && keys.isEmpty)
+        hardware.menu = nil
+        for button in [pad.leftShoulder, pad.rightShoulder] {
+            button.setValue(1)
+            button.setValue(0)
+        }
+        await Self.settle { keys.count == 4 }
+        #expect(keys.map(\.key) == ["l", "l", "r", "r"])
+        #expect(keys.map(\.pressed) == [true, false, true, false])
+        #expect(inputs.count == 2)
+        hardware.detach()
+        #expect(hardware.shoulderSymbols == nil)
+    }
+
     @Test func theViewButtonAsksForTheMenu() async throws {
         let controller = GCController.withExtendedGamepad()
         let view = try #require(controller.extendedGamepad?.buttonOptions)

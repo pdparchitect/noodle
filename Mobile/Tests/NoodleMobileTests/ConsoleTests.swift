@@ -115,6 +115,24 @@ import Testing
         #expect(console.board.current?.id == a.gridID)
     }
 
+    @Test func phoneShouldersRememberTitlesAfterReordering() {
+        let console = Console()
+        let game = title("A", category: "games"), other = title("B", category: "games")
+        let notes = title("Notes"), paint = title("Paint")
+        let titles = [game, other, notes, paint]
+        console.selection = ConsoleSelection(shelf: 0, item: 1)
+        console.updateGrid(titles, restoring: true)
+        console.switchCategory(.rightShoulder, in: Console.shelves(titles))
+        #expect(console.selection.title(in: Console.shelves(titles))?.gridID == notes.gridID)
+        console.selection = ConsoleSelection(shelf: 1, item: 1)
+        let reordered = [other, game, notes, paint]
+        console.updateGrid(reordered, restoring: true)
+        console.switchCategory(.leftShoulder, in: Console.shelves(reordered))
+        #expect(console.selection.title(in: Console.shelves(reordered))?.gridID == other.gridID)
+        console.switchCategory(.rightShoulder, in: Console.shelves(reordered))
+        #expect(console.selection.title(in: Console.shelves(reordered))?.gridID == paint.gridID)
+    }
+
     @Test func phoneRemoteUsesGridMovesAndKeepsSteeringWhenDisplaysChange() {
         let console = Console()
         console.board.intro.skip()

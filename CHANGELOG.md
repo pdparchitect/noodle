@@ -10,6 +10,14 @@ All notable changes to Noodle are documented here, following
 
 - A paired iPhone can refresh the Bots widget from its Hubs when a bot starts or stops waiting for you.
 
+### Changed
+
+- In Play, the Noodle logo sits beside the tabs. Press the controller’s shoulder buttons to switch categories and return to the last card you chose in each.
+
+### Fixed
+
+- Moving back up to the first row or the tabs in Play brings the whole top row into view.
+
 ## [0.122.0] - 2027-01-01
 
 ### Added

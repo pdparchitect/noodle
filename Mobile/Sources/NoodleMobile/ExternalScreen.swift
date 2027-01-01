@@ -179,7 +179,7 @@ struct NoodletMenu {
         switch input {
         case .left: return .move(max(index - 1, 0))
         case .right: return .move(min(index + 1, items.count - 1))
-        case .up, .down: return .move(index)
+        case .up, .down, .leftShoulder, .rightShoulder: return .move(index)
         case .back: return .resume
         case .choose:
             switch items[index] {
