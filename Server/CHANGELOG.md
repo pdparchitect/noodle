@@ -8,6 +8,10 @@
 - The Hub passes reactions on individual message bubbles to paired devices and hosted bots.
 - Admins can let people share a noodlet with everyone on the Hub or selected people, without a chat. Updates keep the Hub’s data and each person’s saves.
 
+### Fixed
+
+- On macOS, the Server can start with a fixed port on a specific address, including the default local-only setup.
+
 ## [0.28.0] - 2027-01-01
 
 ### Added
