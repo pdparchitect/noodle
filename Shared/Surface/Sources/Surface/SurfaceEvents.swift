@@ -15,7 +15,16 @@ import WebKit
             if (!field || field.disabled || field.readOnly) return false;
             if (!(field.isContentEditable || field.matches("textarea") ||
                   (field.matches("input") && ["text","email","tel","url","search","password"].includes(field.type)))) return false;
-            return document.execCommand("insertText", false, text);
+
+            // WebKit types insertText a line at a time and can stall for seconds on a large paste.
+            // Let it insert one undoable fragment. Only the DOM serializer produces markup.
+            const span = document.createElement("span");
+            span.style.whiteSpace = "pre-wrap";
+            span.textContent = text;
+            // WebKit drops the final break when converting the fragment to a plain-text edit.
+            if ((field.matches("textarea") || field.contentEditable === "plaintext-only") && /[\\r\\n]$/.test(text))
+                span.append(document.createElement("br"));
+            return document.execCommand("insertHTML", false, span.outerHTML);
             """, arguments: ["text": text], in: nil, contentWorld: .defaultClient)
         guard inserted as? Bool == true else { throw CocoaError(.featureUnsupported) }
     }

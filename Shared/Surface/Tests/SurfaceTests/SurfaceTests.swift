@@ -147,18 +147,52 @@ final class SurfaceTests: XCTestCase {
     }
 
     @MainActor func testPasteIntoFocusedEditorOnly() async throws {
-        let web = WKWebView()
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
         let text = String(repeating: "🌊 é' <b>", count: 600) + "\nSecond line"
         _ = try await web.evaluateJavaScript("document.body.innerHTML='<textarea></textarea><div contenteditable></div><input readonly>'")
         for selector in ["textarea", "div"] {
             _ = try await web.evaluateJavaScript("document.querySelector('\(selector)').focus()")
             try await SurfaceEditor.paste(text, in: web)
             let result = try await web.evaluateJavaScript("document.activeElement.value ?? document.activeElement.innerText")
-            XCTAssertTrue(result as? String == text, selector)
+            try checkPaste(result, expected: text, editor: selector)
         }
         for action in ["document.querySelector('input').focus()", "document.activeElement.blur()"] {
             _ = try await web.evaluateJavaScript(action)
             do { try await SurfaceEditor.paste(text, in: web); XCTFail("No editable focus") } catch {}
+        }
+    }
+
+    @MainActor func testLargePastePreservesWhitespaceAndLiteralMarkup() async throws {
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+        let text = String(repeating: "a  b\t<em>&amp;</em>\n", count: 1024)
+        for editor in ["textarea", "div contenteditable"] {
+            let tag = editor == "textarea" ? "textarea" : "div"
+            _ = try await web.evaluateJavaScript("""
+                document.body.innerHTML = '<\(editor)></\(tag)>';
+                document.body.firstChild.focus();
+                window.edits = 0;
+                document.body.oninput = () => window.edits++;
+                true
+                """)
+            try await SurfaceEditor.paste(text, in: web)
+            let result = try await web.evaluateJavaScript("document.activeElement.value ?? document.activeElement.innerText")
+            try checkPaste(result, expected: text, editor: editor)
+            let edits = try await web.evaluateJavaScript("window.edits")
+            XCTAssertEqual(edits as? Int, 1, editor)
+        }
+    }
+
+    private func checkPaste(_ result: Any?, expected: String, editor: String,
+                            file: StaticString = #filePath, line: UInt = #line) throws {
+        let actual = try XCTUnwrap(result as? String, editor, file: file, line: line)
+        let offset = zip(expected.unicodeScalars, actual.unicodeScalars).prefix(while: ==).count
+        let wanted = expected.unicodeScalars.dropFirst(offset).first
+        let received = actual.unicodeScalars.dropFirst(offset).first
+        func code(_ scalar: Unicode.Scalar?) -> String {
+            scalar.map { String(format: "U+%04X", $0.value) } ?? "end of text"
+        }
+        if wanted != received {
+            XCTFail("\(editor) at scalar \(offset): expected \(code(wanted)), got \(code(received))", file: file, line: line)
         }
     }
 
