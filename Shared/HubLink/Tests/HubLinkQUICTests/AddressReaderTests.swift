@@ -73,6 +73,45 @@ import XCTest
         XCTAssertEqual(count, 1)
     }
 
+    #if os(Linux) || os(Windows)
+    func testMissingSlotAsksRestoredHubForNewReaderOnDirectCheckIn() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let hub = LinkIdentity(), replacement = LinkAddressPublisher()
+        let reader = try replacement.reader
+        let lookup = try HubAddressLookup(directory: directory, transport: Service(nil))
+        lookup.install(try LinkAddressPublisher().reader, for: hub.publicKey)
+        _ = await lookup.hints(for: hub.publicKey)
+        XCTAssertTrue(lookup.missed)
+
+        let listen = QUICListener.listen(certificates: directory.appendingPathComponent("Certificates"))
+        let listener = try listen(hub, 0, { _ in true }) { _, data in
+            if case .success(.addressReader) = LinkProtocol.decode(data) {
+                return .response(LinkProtocol.encode(LinkResponse.addressReader(reader)))
+            }
+            var status = LinkStatus(hubName: "Studio", userName: "Ada", planName: "", harnesses: [], endpoints: [])
+            status.addressLookup = true
+            return .response(LinkProtocol.encode(LinkResponse.status(status)))
+        }
+        try listener.bind(to: "127.0.0.1")
+        try await listener.start()
+        defer { listener.stop() }
+        let direct = LinkEndpoint(host: "127.0.0.1", port: try XCTUnwrap(listener.port))
+        let saved = HubPairing.Hub(name: "Studio", key: hub.publicKey, endpoints: [], userName: "Ada", deviceEndpoints: [direct])
+        try JSONEncoder().encode(saved).write(to: directory.appendingPathComponent("hub.json"))
+        let phone = try HubPairing(directory: directory, deviceName: "Phone", addressTransport: Service(nil))
+        await phone.refresh()
+        XCTAssertNil(phone.error)
+        let newAddress = LinkEndpoint(host: "192.0.2.2", port: 45000)
+        let record = try replacement.publish([newAddress], issued: Int64(Date().timeIntervalSince1970 * 1000), hub: hub)
+        let recovered = try HubAddressLookup(directory: directory, transport: Service(record))
+        XCTAssertFalse(recovered.missed)
+        let hints = await recovered.hints(for: hub.publicKey)
+        XCTAssertEqual(hints, [newAddress])
+    }
+    #endif
+
     func testOldAndNewStatusDecodeAndNoReaderTravelsInStatus() throws {
         struct PreviousStatus: Codable { let hubName: String }
         var status = LinkStatus(hubName: "Studio", userName: "Ada", planName: "", harnesses: [], endpoints: [])

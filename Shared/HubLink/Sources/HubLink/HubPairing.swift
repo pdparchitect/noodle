@@ -773,7 +773,7 @@ import Observation
 
     private func prepareLookup() async {
         guard let hub, status?.addressLookup == true else { lookup.forget(); return }
-        guard !lookup.enabled(for: hub.key),
+        guard !lookup.enabled(for: hub.key) || lookup.missed,
               case .addressReader(let reader) = try? await request(.addressReader),
               self.hub?.key == hub.key, status?.addressLookup == true else { return }
         lookup.install(reader, for: hub.key)

@@ -11,12 +11,14 @@ import HubWire
         let hub: LinkPublicKey
         let reader: LinkAddressReader
         var latest: PushAddress?
+        var missed: Bool?
     }
 
     private let file: URL
     private let transport: any LinkPushTransport
     private var access: Access?
     private var pending: Task<Void, Never>?
+    var missed: Bool { access?.missed == true }
     private var retry = ContinuousClock.now
 
     init(directory: URL, transport: any LinkPushTransport) {
@@ -36,6 +38,11 @@ import HubWire
     }
 
     func install(_ reader: LinkAddressReader, for hub: LinkPublicKey) {
+        if access?.reader == reader, access?.hub == hub {
+            access?.missed = nil
+            save()
+            return
+        }
         forget()
         access = Access(hub: hub, reader: reader)
         save()
@@ -66,10 +73,20 @@ import HubWire
                 defer { if !Task.isCancelled { self?.pending = nil } }
                 guard let body = try? JSONEncoder().encode(PushAddressLookup(slot: current.reader.slot)),
                       let answer = try? await transport.post(body, to: LinkCallPush.service.appendingPathComponent("v1/address/lookup"), timeout: 2),
-                      answer.status == 200, answer.body.count <= 8192,
-                      let record = try? JSONDecoder().decode(PushAddress.self, from: answer.body),
-                      (try? current.reader.open(record, from: hub, now: Date(), after: current.latest?.issued ?? 0)) != nil,
                       !Task.isCancelled, let self, self.access?.reader == current.reader else { return }
+                if answer.status == 404 {
+                    // A restored Hub may have forgotten this slot. Ask it directly
+                    // after the next successful check-in, even if we have a reader.
+                    if !self.missed {
+                        self.access?.missed = true
+                        self.save()
+                    }
+                    return
+                }
+                guard answer.status == 200, answer.body.count <= 8192,
+                      let record = try? JSONDecoder().decode(PushAddress.self, from: answer.body),
+                      (try? current.reader.open(record, from: hub, now: Date(), after: current.latest?.issued ?? 0)) != nil else { return }
+                self.access?.missed = nil
                 self.access?.latest = record
                 self.save()
             }

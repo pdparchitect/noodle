@@ -34,6 +34,7 @@ import ProductIdentity
     public var addressLookup: Bool {
         didSet {
             guard addressLookup != oldValue else { return }
+            routerLeases.forEach { $0.useAddressLookup(addressLookup && addressTransport != nil) }
             saveSettings()
             publishAddresses()
         }
@@ -42,6 +43,8 @@ import ProductIdentity
     @ObservationIgnored private var renewal: Task<Void, Never>?
     @ObservationIgnored private var published: [LinkAddressPublisher: [LinkEndpoint]] = [:]
     @ObservationIgnored private var lastIssued: Int64 = 0
+    @ObservationIgnored private var publishing: [LinkAddressPublisher: (target: [LinkEndpoint], task: Task<Void, Never>)] = [:]
+    @ObservationIgnored private var nextRouterCheck = ContinuousClock.now
 
     /// Whether the Hub asks the router to forward its port, for devices away from home.
     public var opensRouterPort: Bool {
@@ -648,6 +651,9 @@ import ProductIdentity
         stream.onClose { [weak self] in
             Task { @MainActor in
                 self?.streams[id] = nil
+                // The shared subscription reports a device key, not where the device was.
+                // Check on every drop so we also catch a lost outside route.
+                self?.checkRouterSoon()
                 self?.bots?.hostsChanged()
                 HubLog.link.notice("\(who, privacy: .public) disconnected")
             }
@@ -1593,10 +1599,19 @@ import ProductIdentity
         } else if opensRouterPort, let routerMapper { requests.append((port, routerMapper)) }
         for (port, mapper) in requests {
             let lease = RouterPortLease(port: port, mapper: mapper, checks: routerChecks) { [weak self] in self?.routerChanged() }
+            lease.useAddressLookup(addressLookup && addressTransport != nil)
             routerLeases.append(lease)
             await lease.open()
             guard ticket == listenerGeneration, case .listening = state else { lease.close(); return }
         }
+    }
+
+    /// A burst of failed uploads or disconnected subscriptions needs one router check.
+    private func checkRouterSoon() {
+        guard addressLookup, addressTransport != nil, !routerLeases.isEmpty,
+              ContinuousClock.now >= nextRouterCheck else { return }
+        nextRouterCheck = .now + .seconds(1)
+        routerLeases.forEach { $0.checkSoon() }
     }
 
     private func routerChanged() {
@@ -1617,7 +1632,7 @@ import ProductIdentity
     /// takes effect immediately. Regular check-ins never postpone the renewal timer.
     private func publishAddresses(renew: Bool = false) {
         guard let addressTransport, let hub = try? identity.get(),
-              !published.isEmpty || access.devices.contains(where: { $0.addressPublisher != nil }) else { return }
+              !published.isEmpty || !publishing.isEmpty || access.devices.contains(where: { $0.addressPublisher != nil }) else { return }
         var next: [LinkAddressPublisher: [LinkEndpoint]] = [:]
         if addressLookup, case .listening = state {
             let candidates = LinkAddressReader.candidates(endpoints)
@@ -1627,15 +1642,47 @@ import ProductIdentity
                 }
             }
         }
-        for publisher in Set(next.keys).union(published.keys) where renew || next[publisher] != published[publisher] {
-            lastIssued = max(lastIssued + 1, Int64(now().timeIntervalSince1970 * 1000))
-            guard let record = try? publisher.publish(next[publisher] ?? [], issued: lastIssued, hub: hub),
-                  let body = try? JSONEncoder().encode(record) else { continue }
-            Task {
-                _ = try? await addressTransport.post(body, to: LinkCallPush.service.appendingPathComponent("v1/address/publish"), timeout: 2)
+        for publisher in Set(next.keys).union(published.keys).union(publishing.keys) {
+            let target = next[publisher] ?? []
+            if let waiting = publishing[publisher] {
+                guard waiting.target != target else { continue }
+                // Even a return to the last confirmed address needs a newer signature.
+                // A cancelled request may already have reached Push.
+                waiting.task.cancel()
+            } else if !renew, published[publisher] == target { continue }
+
+            let task = Task { [weak self] in
+                let deadline = ContinuousClock.now + .seconds(600)
+                var delay = 300
+                while !Task.isCancelled, let self {
+                    self.lastIssued = max(self.lastIssued + 1, Int64(self.now().timeIntervalSince1970 * 1000))
+                    guard let record = try? publisher.publish(target, issued: self.lastIssued, hub: hub),
+                          let body = try? JSONEncoder().encode(record) else {
+                        self.publishing[publisher] = nil
+                        return
+                    }
+                    let url = LinkCallPush.service.appendingPathComponent("v1/address/publish")
+                    let answer = try? await addressTransport.post(body, to: url, timeout: 2)
+                    guard !Task.isCancelled else { return }
+                    if answer?.status == 200 {
+                        self.published[publisher] = target.isEmpty ? nil : target
+                        self.publishing[publisher] = nil
+                        return
+                    }
+                    // A withdrawal needs no further attempts after expiry. On stop or
+                    // opt-out, send only the final withdrawal and leave Push alone.
+                    if target.isEmpty, !self.addressLookup || self.state == .stopped || ContinuousClock.now >= deadline {
+                        self.published[publisher] = nil
+                        self.publishing[publisher] = nil
+                        return
+                    }
+                    self.checkRouterSoon()
+                    do { try await Task.sleep(for: .milliseconds(Int.random(in: delay...delay * 3 / 2))) } catch { return }
+                    delay = min(30_000, delay * 2)
+                }
             }
+            publishing[publisher] = (target, task)
         }
-        published = next
         if next.isEmpty {
             renewal?.cancel()
             renewal = nil
