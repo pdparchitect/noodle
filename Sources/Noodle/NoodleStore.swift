@@ -3224,17 +3224,26 @@ final class NoodleStore {
         conversation.participants(among: agents)
     }
 
-    func toggleReaction(_ emoji: String, on message: ChatMessage) {
+    /// Queue only local edits, after saving. A replacement reaches the Hub before the removal.
+    private func relayReactions(_ emojis: [String], on message: ChatMessage, part: ReactionPart?) throws {
+        refreshTranscripts()
+        for mirror in hubMirrors where mirror.relays(conversation: message.conversationID) {
+            for emoji in emojis { try mirror.queueReaction(emoji, on: message, part: part) }
+            Task { await mirror.pushPending() }
+        }
+    }
+
+    func toggleReaction(_ emoji: String, on message: ChatMessage, part: ReactionPart? = nil) {
         do {
-            try repository.togglePersonReaction(emoji, on: message)
-            refreshTranscripts()
+            try repository.togglePersonReaction(emoji, on: message, part: part)
+            try relayReactions([emoji], on: message, part: part)
         } catch { errorMessage = error.localizedDescription }
     }
 
-    func removeReaction(_ emoji: String, on message: ChatMessage) {
+    func removeReaction(_ emoji: String, on message: ChatMessage, part: ReactionPart? = nil) {
         do {
-            try repository.removePersonReaction(emoji, on: message)
-            refreshTranscripts()
+            try repository.removePersonReaction(emoji, on: message, part: part)
+            try relayReactions([emoji], on: message, part: part)
         } catch { errorMessage = error.localizedDescription }
     }
 
@@ -3325,10 +3334,10 @@ final class NoodleStore {
         } catch { errorMessage = error.localizedDescription }
     }
 
-    func changeReaction(_ emoji: String, to replacement: String, on message: ChatMessage) {
+    func changeReaction(_ emoji: String, to replacement: String, on message: ChatMessage, part: ReactionPart? = nil) {
         do {
-            try repository.changePersonReaction(emoji, to: replacement, on: message)
-            refreshTranscripts()
+            try repository.changePersonReaction(emoji, to: replacement, on: message, part: part)
+            try relayReactions([replacement, emoji], on: message, part: part)
         } catch { errorMessage = error.localizedDescription }
     }
 

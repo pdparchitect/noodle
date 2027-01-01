@@ -110,15 +110,28 @@ struct MessageDeliveryLabel: View {
 /// The reactions on a message, in the corner of its bubble: each emoji once, with how many, the person's own marked.
 /// Clicking one shows who reacted, and lets the person change or remove theirs.
 struct MessageReactionBadges: View {
-    let message: ChatMessage
+    let groups: [ReactionGroup]
     let name: (MessageAuthor) -> String
-    let change: (_ emoji: String, _ replacement: String) -> Void
-    let remove: (_ emoji: String) -> Void
-    @State private var inspectedReaction: String?
+    let change: (ReactionGroup, String) -> Void
+    let remove: (ReactionGroup) -> Void
+    @State private var inspectedReaction: UUID?
     @State private var changingReaction = false
 
+    init(groups: [ReactionGroup], name: @escaping (MessageAuthor) -> String,
+         change: @escaping (ReactionGroup, String) -> Void, remove: @escaping (ReactionGroup) -> Void) {
+        self.groups = groups
+        self.name = name
+        self.change = change
+        self.remove = remove
+    }
+
+    /// Incubator apps still present a single set of badges for the whole message.
+    init(message: ChatMessage, name: @escaping (MessageAuthor) -> String,
+         change: @escaping (String, String) -> Void, remove: @escaping (String) -> Void) {
+        self.init(groups: message.reactionGroups, name: name, change: { change($0.emoji, $1) }, remove: { remove($0.emoji) })
+    }
+
     var body: some View {
-        let groups = message.reactionGroups
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: -6) { badges(groups) }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 48))], alignment: .leading, spacing: 4) {
@@ -129,14 +142,14 @@ struct MessageReactionBadges: View {
     }
 
     @ViewBuilder private func badges(_ groups: [ReactionGroup]) -> some View {
-        ForEach(groups, id: \.emoji) { group in
+        ForEach(groups, id: \.reactions.first?.id) { group in
             let emoji = group.emoji
             let reactions = group.reactions
             let isMine = group.isMine
             let names = reactions.map { name($0.author) }.joined(separator: ", ")
             Button {
                 changingReaction = false
-                inspectedReaction = emoji
+                inspectedReaction = reactions.first?.id
             } label: {
                 HStack(spacing: 4) {
                     Text(emoji).font(.system(size: 14))
@@ -156,7 +169,7 @@ struct MessageReactionBadges: View {
             }
             .buttonStyle(.plain)
             .popover(isPresented: Binding(
-                get: { inspectedReaction == emoji },
+                get: { inspectedReaction == reactions.first?.id },
                 set: { if !$0 { inspectedReaction = nil } }
             ), arrowEdge: .bottom) {
                 VStack(spacing: 16) {
@@ -171,7 +184,7 @@ struct MessageReactionBadges: View {
                                 ForEach(ReactionGroup.choices.flatMap { $0 }, id: \.self) { replacement in
                                     Button {
                                         inspectedReaction = nil
-                                        change(emoji, replacement)
+                                        change(group, replacement)
                                     } label: {
                                         Text(replacement).font(.system(size: 22)).frame(width: 36, height: 36)
                                     }
@@ -184,7 +197,7 @@ struct MessageReactionBadges: View {
                         }
                         Button("Remove My Reaction") {
                             inspectedReaction = nil
-                            remove(emoji)
+                            remove(group)
                         }
                     }
                 }

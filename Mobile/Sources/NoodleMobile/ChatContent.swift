@@ -38,6 +38,7 @@ struct AttachmentView: View {
     /// Who sent the message and when, under the file's name in its preview.
     var sentBy: String?
     var sentAt: Date?
+    var reactionMenu: AttachmentReactionMenu?
     @Environment(\.displayScale) private var displayScale
     @State private var url: URL?
     @State private var image: UIImage?
@@ -68,10 +69,11 @@ struct AttachmentView: View {
         if attachment.isLive {
             live
         } else if let voice = attachment.voice {
-            VoiceMessagePlayer(voice: voice) { [chats, attachment, thread] in try await chats.file(for: attachment, in: thread) }
+            VoiceMessagePlayer(voice: voice, reactionMenu: reactionMenu) { [chats, attachment, thread] in try await chats.file(for: attachment, in: thread) }
                 .id(attachment.id)
         } else if let webLink = attachment.webLink {
             LinkPreviewCard(url: webLink, previews: chats.linkPreviews, conversationID: thread.conversationID)
+                .contextMenu { reactionMenu }
         } else {
             file
         }
@@ -94,6 +96,7 @@ struct AttachmentView: View {
         .overlay { if opening { ProgressView() } }
         .quickLookPreview($previewing, in: gallery)
         .contextMenu {
+            reactionMenu
             if let url {
                 ShareLink(item: url)
             } else {
@@ -194,6 +197,7 @@ struct AttachmentView: View {
     }
 
     @ViewBuilder private var liveActions: some View {
+        reactionMenu
         if attachment.liveKind == .noodlet, chats.offersNoodlets, !streamOnly {
             Button("Open on \(UIDevice.current.model)", systemImage: ThisDevice.symbol()) { watchLive(attachment, .device) }
             if chats.streamsNoodlets {
