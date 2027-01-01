@@ -13,10 +13,15 @@
 
 ### Changed
 
+- Virtual machines can no longer reach services that listen only on the server’s loopback interface. After updating, stop each running virtual machine and start it again.
+- New Linux computers check Ubuntu’s signed download list when preparing a base. Before downloading, the service checks for gpgv and the cloud image keyring and names the packages to install if either is missing.
 - Library keeps its last list while Applet restarts.
 
 ### Fixed
 
+- Interrupted commands name the guest operating system that stopped or restarted.
+- Removing a virtual machine or container with ncomputerctl now goes through the running service. It stops the computer before removing its files. If the service is stopped, the command tells you to start it first.
+- Restarting the service reconnects to the right virtual machine when a process number has been reused.
 - Opening a noodlet while another device checks for updates no longer causes an unnecessary full download.
 - A noodlet that stores nothing under a name with `noodle.storage.set` can read that name again, as `null`, instead of failing each time.
 
