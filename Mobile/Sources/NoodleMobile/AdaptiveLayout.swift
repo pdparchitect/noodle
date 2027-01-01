@@ -234,6 +234,13 @@ extension View {
     /// Holds a screen's column of text and buttons to a readable width on a wide screen.
     func readableColumn() -> some View { modifier(ReadableColumn()) }
 
+    /// Changing Hub can leave too few rows to scroll. Let a drag dismiss the keyboard
+    /// even then, leaving the form's safe areas and scroll edges to the system.
+    func editingForm() -> some View {
+        scrollDismissesKeyboard(.immediately)
+            .scrollBounceBehavior(.always, axes: .vertical)
+    }
+
     /// A form, list or editor in a sheet: on iPad as wide as a form, rather than as large as a page, which
     /// stretches its rows. A phone's sheet always spans its screen, so it is unchanged there.
     func formSheetSizing() -> some View { presentationSizing(.form) }

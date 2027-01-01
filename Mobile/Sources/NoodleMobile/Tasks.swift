@@ -132,6 +132,7 @@ struct TaskFeedbackSheet: View {
                     }
                 }
             }
+            .editingForm()
             .navigationTitle(entry.task.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

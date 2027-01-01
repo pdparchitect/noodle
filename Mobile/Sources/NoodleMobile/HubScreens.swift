@@ -1302,6 +1302,7 @@ struct SettingsView: View {
                     }
                 }
             }
+            .editingForm()
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

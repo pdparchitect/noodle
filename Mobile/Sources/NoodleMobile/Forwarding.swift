@@ -102,6 +102,7 @@ struct ForwardSheet: View {
                     }
                 }
             }
+            .editingForm()
             .searchField(text: $search, placement: .navigationBarDrawer(displayMode: .always))
             .disabled(sending)
             .navigationTitle(choosesSeveral ? "Use as Background" : "Forward")

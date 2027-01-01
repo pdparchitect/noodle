@@ -50,6 +50,7 @@ struct BrowserSignInSheet: View {
                 }
                 if let problem { Text(problem).foregroundStyle(.red) }
             }
+            .editingForm()
             .privacySensitive()
             // Closing it while the values are on their way would lose what the Hub says about them.
             .interactiveDismissDisabled(working)

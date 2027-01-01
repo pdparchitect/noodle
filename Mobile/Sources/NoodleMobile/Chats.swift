@@ -5480,6 +5480,7 @@ struct AgentEditor: View {
                     }
                 }
             }
+            .editingForm()
             .navigationDestination(isPresented: $editingPicture) { BotPictureEditor(draft: $draft) }
             .confirmationDialog("Delete \(agent?.draft.name ?? "")?", isPresented: $confirmingDelete, titleVisibility: .visible) {
                 Button("Delete", role: .destructive, action: delete)
@@ -5738,6 +5739,7 @@ struct GroupEditor: View {
                     }
                 }
             }
+            .editingForm()
             .navigationTitle(group == nil ? "New Group" : "Group Info")
             .navigationBarTitleDisplayMode(.inline)
             .confirmationDialog("Delete \(group?.draft.name ?? "")?", isPresented: $confirmingDelete, titleVisibility: .visible) {

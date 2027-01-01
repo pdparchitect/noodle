@@ -97,6 +97,51 @@ import Testing
         editor.resignFirstResponder()
     }
 
+    /// Model a keyboard shortening the available height and a Hub dropping its model rows.
+    /// The keyboard itself need not be enabled on the CI simulator.
+    @Test func shorterFormStillScrollsAfterChangingHub() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let fixture = FormFixtureState()
+        let host = UIHostingController(rootView: FormFixture(state: fixture))
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        func scroller(_ view: UIView) -> UIScrollView? {
+            if let scroll = view as? UIScrollView { return scroll }
+            for child in view.subviews {
+                if let scroll = scroller(child) { return scroll }
+            }
+            return nil
+        }
+        func layout(until ready: () -> Bool) async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+            repeat {
+                await withCheckedContinuation { continuation in
+                    DispatchQueue.main.async { continuation.resume() }
+                }
+                window.layoutIfNeeded()
+                if ready() { return }
+            } while ContinuousClock.now < deadline
+            try #require(ready())
+        }
+
+        try await layout { (scroller(host.view)?.bounds.height ?? 0) > 240 }
+        fixture.height = 240
+        fixture.hasModels = false
+        try await layout {
+            guard let scroll = scroller(host.view) else { return false }
+            return abs(scroll.bounds.height - fixture.height) < 1 && scroll.contentSize.height > fixture.height
+        }
+        let scroll = try #require(scroller(host.view))
+        #expect(scroll.keyboardDismissMode == .onDrag || scroll.keyboardDismissMode == .onDragWithAccessory)
+        func end() -> CGFloat { scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height }
+        try #require(end() > 0)
+        scroll.setContentOffset(CGPoint(x: 0, y: end()), animated: false)
+        try await layout { abs(scroll.contentOffset.y - end()) < 1 }
+        #expect(scroll.contentOffset.y > 0)
+    }
+
     private static func editor(in view: UIView) -> PastingTextView? {
         if let editor = view as? PastingTextView { return editor }
         return view.subviews.lazy.compactMap { editor(in: $0) }.first
@@ -348,5 +393,29 @@ private struct HomeViewportFixture: View {
 
     private var field: some View {
         ComposerField(text: $text, caret: $caret, placeholder: "Message", pasted: { _ in })
+    }
+}
+
+@MainActor @Observable private final class FormFixtureState {
+    var height: CGFloat = 600
+    var hasModels = true
+}
+
+private struct FormFixture: View {
+    let state: FormFixtureState
+
+    var body: some View {
+        Form {
+            TextField("Description", text: .constant("Hello"), axis: .vertical)
+            Text("Backstory").frame(height: 180)
+            Text("Hub")
+            Text("Harness")
+            if state.hasModels {
+                Text("Model")
+                Text("Voice")
+            }
+        }
+        .editingForm()
+        .frame(height: state.height)
     }
 }
