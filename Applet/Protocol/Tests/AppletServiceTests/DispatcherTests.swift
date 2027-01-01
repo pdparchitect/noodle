@@ -333,6 +333,35 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
     }
 
     /// A device running the noodlet itself gets its files as an archive, and keeps its data here.
+    func testUpdateRequiresTheIndexedArtifactAndItsOwner() async throws {
+        let dispatcher = try dispatcher()
+        let opened = await open(dispatcher, try noodlet())
+        var archive = AppletRequest(.archive)
+        archive.noodletID = opened.noodletID
+        archive.owner = bot
+        var packed = await dispatcher.perform(archive, caller: hub)
+        for _ in 0..<200 where packed.indexDigest == nil || packed.archiveBytes == nil {
+            try await Task.sleep(for: .milliseconds(10))
+            packed = await dispatcher.perform(archive, caller: hub)
+        }
+        XCTAssertNotNil(packed.indexDigest)
+        XCTAssertGreaterThan(try XCTUnwrap(packed.archiveBytes), 0)
+        var update = AppletRequest(.noodletUpdate)
+        update.owner = bot
+        update.artifactID = packed.artifactID
+        XCTAssertThrowsError(try update.checkedForBot())
+        update.offset = 0
+        let page = await dispatcher.perform(update, caller: hub)
+        XCTAssertNotNil(page.data)
+        update.owner = other
+        let denied = await dispatcher.perform(update, caller: hub)
+        XCTAssertNotNil(denied.error)
+        update.owner = bot
+        update.artifactID = UUID()
+        let missing = await dispatcher.perform(update, caller: hub)
+        XCTAssertNotNil(missing.error)
+    }
+
     func testADeviceGetsTheArchiveAndKeepsItsDataOnTheHost() async throws {
         let dispatcher = try dispatcher()
         let opened = await open(dispatcher, try noodlet())

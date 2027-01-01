@@ -21,6 +21,7 @@ import NoodletWeb
         try FileManager.default.moveItem(at: partial, to: destination)
     }
     private let checksums: NoodletChecksums
+    private let indexes: NoodletIndexes
     /// A session’s source revision is prepared off the main actor. Replaced in tests.
     public var revision: @Sendable (NoodletPackage) async -> String
     /// Why a noodlet may not use the permissions it declares; nil when it may.
@@ -43,7 +44,7 @@ import NoodletWeb
     private let recorder: ((URL, CGSize, NoodletFilm?) throws -> any NoodletRecording)?
     private let liveView: ((NoodletSession, AppletDispatcher) -> any NoodletLiveView)?
     private let capabilities: [String]
-    private var artifacts: [UUID: (owner: String, url: URL)] = [:]
+    private var artifacts: [UUID: (owner: String, url: URL, index: NoodletIndexes.Reference?)] = [:]
     private var idle = AppletIdleWatch()
     /// Archives still being written, by where they go, and the error of one that could not be.
     private var packing: [URL: Error?] = [:]
@@ -67,7 +68,8 @@ import NoodletWeb
                 recorder: ((URL, CGSize, NoodletFilm?) throws -> any NoodletRecording)? = nil,
                 liveView: ((NoodletSession, AppletDispatcher) -> any NoodletLiveView)? = nil,
                 capabilities: [String]) {
-        let checksums = NoodletChecksums(root: library.root)
+        indexes = NoodletIndexes(root: library.root)
+        let checksums = NoodletChecksums(root: library.root, indexes: indexes)
         self.checksums = checksums
         self.revision = { (try? await checksums.snapshot($0).revision) ?? "unreadable" }
         self.library = library
@@ -134,10 +136,14 @@ import NoodletWeb
                 } else {
                     // Answered before the archive is written, so a device knows at once whether it has
                     // this revision already; it asks for the archive's pieces once it is.
-                    let (url, revision, size) = try await archive(package)
-                    response.artifactID = register(url, owner: owner)
-                    response.revision = revision
-                    response.byteCount = size
+                    let checked = try await checksums.snapshot(package)
+                    let url = try archive(package, revision: checked.revision)
+                    let index = await indexes.reference(checked)
+                    response.artifactID = register(url, owner: owner, index: index)
+                    response.indexDigest = index?.digest
+                    response.archiveBytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+                    response.revision = checked.revision
+                    response.byteCount = checked.byteCount
                     response.manifest = package.manifest
                 }
                 return response
@@ -205,6 +211,11 @@ import NoodletWeb
                     }
                 }
                 return response
+            }
+            if request.operation == .noodletUpdate {
+                guard let id = request.artifactID, let artifact = artifacts[id], artifact.owner == owner,
+                      let index = artifact.index else { throw AppletError("Update unavailable to this caller.") }
+                return try await indexes.answer(request, for: index)
             }
             if request.operation == .artifact {
                 guard let id = request.artifactID, let artifact = artifacts[id], owner == "local" || artifact.owner == owner
@@ -763,11 +774,8 @@ import NoodletWeb
         return url
     }
 
-    /// Where the noodlet's files are archived, kept once for each revision, that revision, and the
-    /// size of its files. A new revision's archive is written meanwhile, in the background.
-    private func archive(_ package: NoodletPackage) async throws -> (URL, String, Int) {
-        let checked = try await checksums.snapshot(package)
-        let revision = checked.revision, size = checked.byteCount
+    /// The archive remains available to older clients and while the index is being built.
+    private func archive(_ package: NoodletPackage, revision: String) throws -> URL {
         let directory = library.root.appendingPathComponent("Archives")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         // Named for the archive's format too, so one written in an earlier format is never sent for this one.
@@ -787,12 +795,12 @@ import NoodletWeb
                 } catch { packing[url] = error }
             }
         }
-        return (url, revision, size)
+        return url
     }
 
-    private func register(_ url: URL, owner: String) -> UUID {
+    private func register(_ url: URL, owner: String, index: NoodletIndexes.Reference? = nil) -> UUID {
         let id = UUID()
-        artifacts[id] = (owner, url)
+        artifacts[id] = (owner, url, index)
         return id
     }
 }

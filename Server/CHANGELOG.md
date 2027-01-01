@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Supported devices can update a downloaded noodlet by fetching only the files and parts that changed.
+
 ### Changed
 
 - Reopening large noodlets is faster. The Hub remembers unchanged files’ checksums, even after a restart.

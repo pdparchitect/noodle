@@ -23,6 +23,8 @@ public enum AppletOperation: String, Codable, CaseIterable, Sendable {
     case surfaceStream = "surface-stream"
     /// A noodlet's files as one archive, read with `artifact`, for a person's device to run it itself.
     case archive
+    /// An index page or verified slices from an archive granted to this device.
+    case noodletUpdate = "noodlet-update"
     /// One call of a noodlet's page on another device on the data and secrets it keeps here.
     case store
     /// Shows the item `text` names in the noodlet's data in this Mac's Finder. Only the noodlet's own app asks.
@@ -31,7 +33,7 @@ public enum AppletOperation: String, Codable, CaseIterable, Sendable {
     case idle
     public var isSurface: Bool { self == .surfaceStream }
     /// Asked by Noodle and Noodle Hub for a person, never by a bot or the command.
-    public var isAppOnly: Bool { [.surfaceStream, .archive, .store, .reveal, .idle].contains(self) }
+    public var isAppOnly: Bool { [.surfaceStream, .archive, .noodletUpdate, .store, .reveal, .idle].contains(self) }
     public var timeout: Int {
         switch self {
         case .build, .open, .restart, .archive: return 180
@@ -84,7 +86,21 @@ public struct AppletAnnotation: Codable, Sendable, Equatable {
     }
 }
 
+public struct AppletPartRequest: Codable, Sendable {
+    public let id: String
+    public let offset: Int
+    public init(id: String, offset: Int) { self.id = id; self.offset = offset }
+}
+
+public struct AppletPartSlice: Codable, Sendable {
+    public let id: String
+    public let offset: Int
+    public let data: Data
+    public init(id: String, offset: Int, data: Data) { self.id = id; self.offset = offset; self.data = data }
+}
+
 public struct AppletRequest: Codable, Sendable {
+    public var partRequests: [AppletPartRequest]?
     public var id = UUID()
     public var version = 1
     public var operation: AppletOperation
@@ -235,6 +251,9 @@ public struct AppletRequest: Codable, Sendable {
 }
 
 public struct AppletResponse: Codable, Sendable {
+    public var indexDigest: String?
+    public var archiveBytes: Int?
+    public var partSlices: [AppletPartSlice]?
     public var version = 1
     public var error: String?
     public var errorCode: String?

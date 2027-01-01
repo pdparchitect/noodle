@@ -75,6 +75,7 @@ actor NoodletChecksums {
         return device
     }
 
+    private let indexes: NoodletIndexes?
     private let directory: URL
     private let reliable: @Sendable (URL) -> UInt64?
     private let now: @Sendable () -> Date
@@ -83,10 +84,11 @@ actor NoodletChecksums {
     private var active: [String: Task<Snapshot, Error>] = [:]
     private var pending: [String: Task<Void, Never>] = [:]
 
-    init(root: URL, now: @escaping @Sendable () -> Date = { Date() },
+    init(root: URL, indexes: NoodletIndexes? = nil, now: @escaping @Sendable () -> Date = { Date() },
          reliable: @escaping @Sendable (URL) -> UInt64? = { NoodletChecksums.reliableDevice($0) },
          reading: @escaping @Sendable (String) -> Void = { _ in }) {
         directory = root.appendingPathComponent("Checksums")
+        self.indexes = indexes
         self.now = now
         self.reliable = reliable
         self.reading = reading
@@ -115,6 +117,7 @@ actor NoodletChecksums {
         defer { active[package.key] = nil }
         let result = try await task.value
         latest = result
+        await indexes?.prepare(package, result)
         let end = now()
         if allowRefresh, result.files.contains(where: { !$0.reusable && !$0.stamp.settled(at: end) }) {
             prepare(package)
