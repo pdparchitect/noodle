@@ -36,13 +36,18 @@ try {
             [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process')
         }
     }
-    & $tools -S "$root/Windows/Speech" -B $build -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninja" "-DWHISPER_SOURCE=$source" `
-        "-DCMAKE_C_COMPILER=$clang" "-DCMAKE_CXX_COMPILER=$clang" -DCMAKE_BUILD_TYPE=Release
-    if ($LASTEXITCODE) { throw 'Could not configure NoodleSpeech.' }
-    & $tools --build $build --target NoodleSpeech --parallel 4
-    if ($LASTEXITCODE) { throw 'Could not build NoodleSpeech.' }
+    $variants = @('')
+    if ($Architecture -eq 'x86_64') { $variants += 'AVX2' }
+    foreach ($suffix in $variants) {
+        $optimized = if ($suffix) { 'ON' } else { 'OFF' }
+        & $tools -S "$root/Windows/Speech" -B "$build$suffix" "-DSPEECH_AVX2=$optimized" -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninja" "-DWHISPER_SOURCE=$source" `
+            "-DCMAKE_C_COMPILER=$clang" "-DCMAKE_CXX_COMPILER=$clang" -DCMAKE_BUILD_TYPE=Release
+        if ($LASTEXITCODE) { throw 'Could not configure NoodleSpeech.' }
+        & $tools --build "$build$suffix" --target NoodleSpeech --parallel 4
+        if ($LASTEXITCODE) { throw 'Could not build NoodleSpeech.' }
+        Copy-Item "$build$suffix/NoodleSpeech$suffix.dll" $Destination -Force
+    }
 } finally {
     foreach ($key in $old.Keys) { [Environment]::SetEnvironmentVariable($key, $old[$key], 'Process') }
 }
-Copy-Item "$build/NoodleSpeech.dll" $Destination -Force
 Copy-Item "$source/LICENSE" "$Destination/whisper-LICENSE.txt" -Force

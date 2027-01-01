@@ -8,6 +8,24 @@
 #include <string>
 #include <vector>
 
+#if defined(_M_X64) && !defined(SPEECH_AVX2)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <intrin.h>
+
+// Windows checks that the OS saves YMM registers. Check the other features used by /arch:AVX2 too.
+extern "C" __declspec(dllexport) bool NoodleSupportsAVX2() noexcept {
+    if (!IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE)) return false;
+    int cpu[4];
+    __cpuid(cpu, 1);
+    constexpr int required = (1 << 12) | (1 << 20) | (1 << 23) | (1 << 29); // FMA, SSE4.2, POPCNT, F16C
+    if ((cpu[2] & required) != required) return false;
+    __cpuidex(cpu, 7, 0);
+    return (cpu[1] & 0x128) == 0x128; // BMI1, AVX2 and BMI2
+}
+#endif
+
 // The app has already verified the model bytes. No paths or audio files cross this boundary.
 extern "C" __declspec(dllexport) bool NoodleTranscribe(void *model, size_t length, const int16_t *pcm, int count,
     int threads, bool (*cancel)(void *), void (*result)(void *, const char *, const char *), void *context) noexcept {

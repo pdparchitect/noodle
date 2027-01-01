@@ -1,0 +1,39 @@
+name: Speech x64 timing
+on:
+  push:
+    branches: [james/speech-x64-benchmark]
+permissions:
+  contents: read
+jobs:
+  timing:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $bin=(New-Item -ItemType Directory bench).FullName
+          ./scripts/build-speech-windows.ps1 -Destination $bin -Architecture x86_64
+          $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+          $vcvars = & $vswhere -latest -products * -find 'VC/Auxiliary/Build/vcvarsall.bat' | Select-Object -First 1
+          & cmd.exe /d /c ('call "'+$vcvars+'" x64 >nul && cl /EHsc /O2 meter.cpp Psapi.lib')
+          if ($LASTEXITCODE) {throw 'compile'}
+          curl.exe -fsSL --retry 3 -o base.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin
+          if ((Get-FileHash base.bin).Hash -ne '60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe') {throw 'checksum'}
+          $wave=[IO.File]::ReadAllBytes((Get-Item .build/speech/whisper.cpp-*/samples/jfk.wav).FullName)
+          $clip=[byte[]]::new(352000)
+          [Array]::Copy($wave, $wave.Length-$clip.Length, $clip, 0, $clip.Length)
+          [IO.File]::WriteAllBytes("$pwd/short.pcm",$clip)
+          $minute=[byte[]]::new(1920000)
+          for($i=0;$i -lt $minute.Length;$i+=$clip.Length){[Array]::Copy($clip,0,$minute,$i,[Math]::Min($clip.Length,$minute.Length-$i))}
+          [IO.File]::WriteAllBytes("$pwd/minute.pcm",$minute)
+          foreach($variant in 'NoodleSpeech','NoodleSpeechAVX2'){
+            Write-Host $variant
+            foreach($sample in 'short.pcm','minute.pcm'){
+              ./meter.exe $sample base.bin "$bin/$variant.dll"
+              if($LASTEXITCODE){throw "Failed $variant $LASTEXITCODE"}
+            }
+          }
