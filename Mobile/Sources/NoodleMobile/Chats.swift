@@ -391,16 +391,20 @@ enum WidgetLibraryState {
 
     /// An interrupted refresh keeps the last list and its downloads. Only the
     /// Hub's answer can retire an item, including one removed while we were away.
-    func refreshNoodlets() async throws {
+    func refreshNoodlets(reconnecting: Bool = false) async throws {
         guard offersNoodlets, pairing.status?.hasLibrary == true else { return }
         let known = Set(library.noodlets.map(\.id))
+        let resuming = library.unavailable == true
         try await library.refresh()
-        // An empty answer can mean that the Hub's runner is temporarily unavailable.
-        // The empty listing still blocks offline opening, but proves no removal.
-        guard offersNoodlets, !library.noodlets.isEmpty else { return }
-        Task { await recoverSaves(reconnected: true) }
+        let listed = Set(library.noodlets.map(\.id))
+        guard offersNoodlets, NoodletSaves.authoritative(unavailable: library.unavailable, empty: listed.isEmpty) else { return }
+        // Opening a grant also sends noodletsChanged. Do not let it trigger an
+        // endless cycle of grant requests if a save was refused for quota.
+        if reconnecting || resuming || known != listed {
+            Task { await recoverSaves(reconnected: true) }
+        }
         let cache = NoodletCache(root: noodletCache)
-        for id in known.subtracting(library.noodlets.map(\.id)) {
+        for id in known.subtracting(listed) {
             Task { try? await NoodletDownload.discard(id, from: cache) }
         }
     }
@@ -1450,7 +1454,7 @@ enum WidgetLibraryState {
         // Chats work even when the Hub cannot list tools.
         try? await loadTools()
         do {
-            try await refreshNoodlets()
+            try await refreshNoodlets(reconnecting: true)
             libraryState = .loaded
         } catch {
             if !Task.isCancelled { libraryState = .unreachable }

@@ -54,6 +54,19 @@ struct PhoneNoodletStore: NoodletStore {
     let link: NoodletDataLink
     let saves: NoodletSaves?
 
+    /// Let the page know only after its next read can see the change. A nil
+    /// path is also sent when reconnecting or after the stream drops events.
+    func prepareChange(_ change: HubPairing.NoodletChange) async -> Bool {
+        guard change.personal != true || supportsPersonalStore,
+              (try? await link.connected()) == true else { return false }
+        if let saves {
+            if change.path == nil { await saves.resume(using: link) }
+            let changed = await saves.refresh(path: change.path, personal: change.personal, using: link)
+            if change.path != nil && !changed { return false }
+        }
+        return (try? await link.connected()) == true
+    }
+
     func perform(_ call: NoodletStoreCall) async throws -> NoodletValue {
         guard !call.isPersonal || supportsPersonalStore else { throw AppletError("Personal storage is unavailable.") }
         if let saves, call.operation != "secret" { return try await saves.perform(call, using: link) }
@@ -66,6 +79,13 @@ struct PhoneNoodletStore: NoodletStore {
 /// on disk and is the Hub's receipt key. Only the small index needs atomic replacement.
 actor NoodletSaves {
     static let lifetime: TimeInterval = 30 * 24 * 3600
+
+    /// During a runner restart HubLibrary keeps the last successful list. A
+    /// legacy empty reply is ambiguous, so do not delete any downloads for it.
+    static func authoritative(unavailable: Bool?, empty: Bool) -> Bool {
+        unavailable == false || (unavailable == nil && !empty)
+    }
+
     struct Status: Equatable, Sendable {
         var problem: String?
         var waiting = false
@@ -75,10 +95,15 @@ actor NoodletSaves {
         var entry: NoodletEntry
         var bytes: UUID?
         var edited: Date?
+        var onlineOnly: Bool?
     }
     private struct Index: Codable {
         var personal = false
         var safe = false
+        // Missing on phones with an older download. A read miss can mean
+        // "does not exist" only after an unfiltered list from this store.
+        var listed: Set<String>?
+        var prepared: Set<String>?
         var expired = false
         var files: [String: File] = [:]
     }
@@ -86,6 +111,7 @@ actor NoodletSaves {
     private var index: Index?
     private var revoked = false
     private var draining = false
+    private var waitingForDrain: [CheckedContinuation<Void, Never>] = []
     private var problem: String?
     private var next: NoodletDataLink?
     private let changed: @Sendable (Status) -> Void
@@ -125,7 +151,14 @@ actor NoodletSaves {
         changed(Status(problem: problem, waiting: pending, expired: state.expired))
     }
 
-    private func commit(_ state: Index, writing: (UUID, Data)? = nil) throws {
+    private func commit(_ updated: Index, writing: (UUID, Data)? = nil) throws {
+        var state = updated
+        for scope in state.listed ?? [] where state.prepared?.contains(scope) != true {
+            let missing = state.files.contains {
+                $0.key.hasPrefix(scope) && $0.value.bytes == nil && $0.value.onlineOnly != true
+            }
+            if !missing { state.prepared = (state.prepared ?? []).union([scope]) }
+        }
         guard !revoked else { throw AppletError("Access to this noodlet ended.") }
         let fm = FileManager.default
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -151,6 +184,8 @@ actor NoodletSaves {
     func hide() throws {
         try expire()
         var state = try load()
+        state.listed = nil
+        state.prepared = nil
         state.files = state.files.filter { $0.value.edited != nil }
         if state.files.isEmpty && !state.expired { revoke(); return }
         try commit(state)
@@ -172,6 +207,9 @@ actor NoodletSaves {
         let cutoff = now().addingTimeInterval(-Self.lifetime)
         let remaining = state.files.filter { ($0.value.edited ?? .distantFuture) >= cutoff }
         guard remaining.count != state.files.count else { return }
+        for (key, _) in state.files where remaining[key] == nil {
+            state.listed?.remove(String(key.prefix(1)))
+        }
         state.files = remaining
         state.expired = true
         try commit(state)
@@ -188,6 +226,27 @@ actor NoodletSaves {
         return try load().personal
     }
 
+    static let needsConnection = AppletError("Open it once with a connection to use it offline.")
+
+    func readyOffline() throws -> Bool {
+        try expire()
+        let current = try load()
+        let ready = (current.listed ?? []).intersection(current.prepared ?? [])
+        return ready.contains("s") && (!current.personal || ready.contains("p"))
+    }
+
+    /// Before the first offline opening, including older package-only downloads,
+    /// require a real inventory for each store. Read bytes in the background.
+    func prepare(using link: NoodletDataLink) async throws {
+        guard try !readyOffline() else { return }
+        do {
+            guard try await link.connected() else { throw Self.needsConnection }
+            for own in try load().personal ? [false, true] : [false] {
+                _ = try await listing(personal: own, using: link)
+            }
+        } catch { throw Self.needsConnection }
+    }
+
     func granted(_ item: LinkNoodlet) throws {
         var state = try load()
         let personal = item.personalStore == true, safe = item.replaySafeWrites == true
@@ -198,31 +257,58 @@ actor NoodletSaves {
         }
     }
 
+    private static let maxFiles = 1024
+    private static let maxBytes = 64 * 1_048_576
+
+    private func bytes(_ data: String?) throws -> Data {
+        let limit = NoodletStoreCall.fileLimit
+        guard let data, data.utf8.count <= (limit / 3 + 1) * 4, let bytes = Data(base64Encoded: data), bytes.count <= limit
+        else { throw AppletError("Data must be base64 within 16 MiB.") }
+        return bytes
+    }
+
+    /// Count only actual downloads. Even an oversized shared store keeps its
+    /// directory so that uncached files are distinguished from new paths.
+    private func fits(_ state: Index, key: String, size: Int) -> Bool {
+        if state.files[key]?.onlineOnly == true { return false }
+        var count = 1, total = size
+        for (name, file) in state.files where name.first == key.first && name != key && file.onlineOnly != true {
+            count += 1
+            total += file.entry.size
+        }
+        return count <= Self.maxFiles && total <= Self.maxBytes
+    }
+
     private func replace(_ key: String, path: String, data: String?, edit: Bool) throws {
         var state = try load()
         guard let data else {
             if state.files.removeValue(forKey: key) != nil { try commit(state) }
             return
         }
-        let limit = NoodletStoreCall.fileLimit
-        guard data.utf8.count <= (limit / 3 + 1) * 4, let bytes = Data(base64Encoded: data), bytes.count <= limit
-        else { throw AppletError("Data must be base64 within 16 MiB.") }
+        let content = try bytes(data)
         let date = now(), id = UUID()
-        let entry = NoodletEntry(path: path, size: bytes.count, modified: date.ISO8601Format())
-        state.files[key] = File(entry: entry, bytes: id, edited: edit ? date : nil)
-        let scope = state.files.filter { $0.key.first == key.first }
-        guard scope.count <= 1024, scope.values.reduce(0, { $0 + $1.entry.size }) <= 64 * 1_048_576
-        else { throw AppletError("Offline storage holds up to 1,024 files and 64 MiB.") }
-        try commit(state, writing: (id, bytes))
+        let entry = NoodletEntry(path: path, size: content.count, modified: date.ISO8601Format())
+        if !fits(state, key: key, size: content.count) {
+            guard !edit else { throw AppletError("Offline storage holds up to 1,024 files and 64 MiB.") }
+            state.files[key] = File(entry: entry, bytes: nil, edited: nil, onlineOnly: true)
+            try commit(state)
+        } else {
+            state.files[key] = File(entry: entry, bytes: id, edited: edit ? date : nil)
+            try commit(state, writing: (id, content))
+        }
     }
 
     private func cached(_ call: NoodletStoreCall) throws -> NoodletValue {
         let state = try load(), path = call.path ?? "", key = call.isPersonal ? "p" : "s"
         if call.operation == "list" || call.operation == "personalList" {
+            guard state.listed?.contains(key) == true else { throw Self.needsConnection }
             return .entries(state.files.filter { $0.key.hasPrefix(key + path) }.values.map(\.entry).sorted { $0.path < $1.path })
         }
-        guard let file = state.files[key + path] else { return .null }
-        guard let id = file.bytes else { throw AppletError("This file has not downloaded yet.") }
+        guard let file = state.files[key + path] else {
+            guard state.listed?.contains(key) == true else { throw Self.needsConnection }
+            return .null
+        }
+        guard let id = file.bytes else { throw AppletError("This file needs a connection.") }
         return .text(try Data(contentsOf: blob(id)).base64EncodedString())
     }
 
@@ -234,72 +320,139 @@ actor NoodletSaves {
         let path = call.path ?? "", scope = call.isPersonal ? "p" : "s", key = scope + path
         let list = call.operation == "list" || call.operation == "personalList"
         if !list { try NoodletPath.validate(path) }
-        if call.isWrite, state.safe {
-            guard let data = call.data else { throw AppletError("Missing file data.") }
-            try replace(key, path: path, data: data, edit: true)
-            if online { Task { await resume(using: link) } }
-            return .bool(true)
-        }
+        let known = state.listed?.contains(scope) == true
+        let available = state.files[key].map { $0.bytes != nil } ?? known
         if call.isWrite {
-            guard online, state.files[key]?.edited == nil else { throw AppletError("Connect to an updated Hub to save.") }
+            guard known || state.files[key]?.bytes != nil else { throw Self.needsConnection }
+            let data = try bytes(call.data)
+            if state.safe && available && fits(state, key: key, size: data.count) {
+                try replace(key, path: path, data: call.data, edit: true)
+                if online { Task { await resume(using: link) } }
+                return .bool(true)
+            }
+            // Never queue a blind overwrite. Legacy Hubs and files outside
+            // the offline budget require a successful direct write.
+            guard online, state.files[key]?.edited == nil else {
+                throw known ? AppletError("This save needs a connection.") : Self.needsConnection
+            }
             let result = try await link.send(call)
             if result == .bool(true), try load().files[key] == state.files[key] {
-                try? replace(key, path: path, data: call.data, edit: false)
+                try replace(key, path: path, data: call.data, edit: false)
             }
             return result
         }
-        if !online || (!list && state.files[key]?.edited != nil) { return try cached(call) }
-        let answer: NoodletValue
-        do { answer = try await link.send(call) }
-        catch let error as LinkError where error.isUnreachable { return try cached(call) }
-        var current = try load()
-        if list {
-            let entries: [NoodletEntry]
-            switch answer {
-            case .entries(let files): entries = files
-            case .names([]): entries = []
-            default: throw AppletError("Unexpected file list.")
-            }
-            let names = Set(entries.map { scope + $0.path })
-            for (name, file) in current.files where name.hasPrefix(key) && !names.contains(name) &&
-                file.edited == nil && state.files[name] == file { current.files.removeValue(forKey: name) }
-            for entry in entries {
-                let name = scope + entry.path
-                guard current.files[name]?.edited == nil, current.files[name] == state.files[name] else { continue }
-                current.files[name] = File(entry: entry, bytes: current.files[name]?.bytes, edited: nil)
-            }
-            if current.files != index?.files { try commit(current) }
-            return try cached(call)
+        // Only openings, reconnects and real Hub events refresh hits. A page
+        // re-reading in response to a notice cannot start a notification loop.
+        if !online || (list ? known : available) { return try cached(call) }
+        if list || (state.files[key] == nil && !known) {
+            _ = try await listing(personal: call.isPersonal, using: link)
+            let updated = try load()
+            if list || updated.files[key] == nil { return try cached(call) }
         }
-        guard current.files[key] == state.files[key] else { return try cached(call) }
-        switch answer {
-        case .text(let data): try? replace(key, path: path, data: data, edit: false)
-        case .null: try replace(key, path: path, data: nil, edit: false)
-        default: throw AppletError("Unexpected file data.")
-        }
-        return answer
+        return try await read(path, personal: call.isPersonal, using: link).value
     }
 
-    /// Re-read files the page used before going offline. A remote notification
-    /// can also narrow this to one path. perform checks for newer local edits
-    /// both before issuing each read and when its answer arrives.
-    func refresh(path: String? = nil, personal: Bool? = nil, using link: NoodletDataLink) async {
-        guard let state = try? load() else { return }
-        for (key, file) in state.files where file.edited == nil && file.bytes != nil {
-            let own = key.hasPrefix("p")
-            guard personal == nil || personal == own, path == nil || path == file.entry.path else { continue }
-            guard !Task.isCancelled, (try? await link.connected()) == true else { return }
-            _ = try? await perform(.init(operation: own ? "personalRead" : "read", path: file.entry.path), using: link)
+    private func read(_ path: String, personal: Bool, using link: NoodletDataLink) async throws -> (value: NoodletValue, changed: Bool) {
+        try NoodletPath.validate(path)
+        let key = (personal ? "p" : "s") + path
+        let call = NoodletStoreCall(operation: personal ? "personalRead" : "read", path: path)
+        let previous = try load().files[key]
+        if previous?.edited != nil { return (try cached(call), false) }
+        let answer = try await link.send(call)
+        guard try load().files[key] == previous else { return (try cached(call), false) }
+        switch answer {
+        case .text(let data):
+            if let id = previous?.bytes, try Data(contentsOf: blob(id)).base64EncodedString() == data { return (answer, false) }
+            try replace(key, path: path, data: data, edit: false)
+        case .null:
+            try replace(key, path: path, data: nil, edit: false)
+        default: throw AppletError("Unexpected file data.")
         }
+        return (answer, previous != nil || answer != .null)
+    }
+
+    /// Always request the whole list. A prefix, a timeout or a transport error
+    /// can never make a missing file safe to initialise.
+    private func listing(personal: Bool, using link: NoodletDataLink) async throws -> Bool {
+        let scope = personal ? "p" : "s"
+        let state = try load()
+        let answer = try await link.send(.init(operation: personal ? "personalList" : "list"))
+        let entries: [NoodletEntry]
+        switch answer {
+        case .entries(let files): entries = files
+        case .names([]): entries = []
+        default: throw AppletError("Unexpected file list.")
+        }
+        var current = try load()
+        let names = Set(entries.map { scope + $0.path })
+        for (name, file) in current.files where name.hasPrefix(scope) && !names.contains(name) &&
+            file.edited == nil && state.files[name] == file { current.files.removeValue(forKey: name) }
+        // Reserve space for downloaded files first. The stable path order
+        // makes the same selection if a large directory is listed again.
+        let retained = current.files.filter { $0.key.hasPrefix(scope) && $0.value.bytes != nil }
+        var count = retained.count
+        var total = retained.values.reduce(0) { $0 + $1.entry.size }
+        for entry in entries.sorted(by: { $0.path < $1.path }) {
+            try NoodletPath.validate(entry.path)
+            guard entry.size >= 0 else { throw AppletError("Unexpected file size.") }
+            let name = scope + entry.path
+            guard current.files[name]?.edited == nil, current.files[name] == state.files[name] else { continue }
+            // Keep the last actual bytes until a new read succeeds. Their size
+            // is what counts against the download budget.
+            if current.files[name]?.bytes == nil {
+                let fits = count < Self.maxFiles && entry.size <= Self.maxBytes - total && entry.size <= NoodletStoreCall.fileLimit
+                if fits { count += 1; total += entry.size }
+                current.files[name] = File(entry: entry, bytes: nil, edited: nil, onlineOnly: !fits)
+            }
+        }
+        let changed = current.files != index?.files
+        if changed || current.listed?.contains(scope) != true {
+            current.listed = (current.listed ?? []).union([scope])
+            try commit(current)
+        }
+        return changed
+    }
+
+    /// Warm both stores on every opening and reconnect. A notice can narrow
+    /// this to a single path, including a file that did not previously exist.
+    @discardableResult
+    func refresh(path: String? = nil, personal: Bool? = nil, using link: NoodletDataLink) async -> Bool {
+        guard let state = try? load(), (try? await link.connected()) == true else { return false }
+        if let path, let personal {
+            return (try? await read(path, personal: personal, using: link).changed) == true
+        }
+        var changed = false
+        for own in state.personal ? [false, true] : [false] {
+            guard !Task.isCancelled, (try? await link.connected()) == true else { return changed }
+            do {
+                if try await listing(personal: own, using: link) { changed = true }
+                let scope = own ? "p" : "s"
+                let files = try load().files.filter { $0.key.hasPrefix(scope) }
+                for (key, file) in files.sorted(by: { $0.key < $1.key }) where file.edited == nil {
+                    guard !Task.isCancelled else { return changed }
+                    guard file.entry.size >= 0, file.entry.size <= NoodletStoreCall.fileLimit,
+                          try fits(load(), key: key, size: file.entry.size) else { continue }
+                    if try await read(file.entry.path, personal: own, using: link).changed { changed = true }
+                }
+            } catch { continue }
+        }
+        return changed
     }
 
     /// One drain per item. A failed path stays queued without blocking unrelated files.
     /// New writes and reconnects during a drain request one more pass.
     func resume(using link: NoodletDataLink) async {
         next = link
-        guard !draining else { return }
+        if draining {
+            await withCheckedContinuation { waitingForDrain.append($0) }
+            return
+        }
         draining = true
-        defer { draining = false }
+        defer {
+            draining = false
+            for waiter in waitingForDrain { waiter.resume() }
+            waitingForDrain.removeAll()
+        }
         while let link = next {
             next = nil
             do {

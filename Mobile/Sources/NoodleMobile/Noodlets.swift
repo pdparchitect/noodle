@@ -94,7 +94,7 @@ struct NoodletScreen: View {
             if let readied {
                 NoodletDeviceScreen(chats: chats, item: item, opening: readied,
                                     runOnHub: readied.manifest.streams && chats.streamsNoodlets ? { choose(.hub) } : nil)
-                    .onChange(of: chats.library.noodlets.contains { $0.id == readied.id }) { _, available in
+                    .onChange(of: chats.offersNoodlets && chats.library.noodlets.contains { $0.id == readied.id }) { _, available in
                         if !available { close() }
                     }
             }
@@ -234,7 +234,6 @@ struct NoodletDeviceScreen: View {
     /// Shown for a few seconds once the new revision is in while the previous one plays.
     @State private var newVersionReady = false
     @State private var personalReady = false
-    @State private var phoneStore: PhoneNoodletStore?
     private var launch: NoodletLaunch {
         NoodletLaunch(arrival: arrival, packageReady: packageReady,
                       drawn: page?.activity.drawn, failure: failure)
@@ -439,11 +438,6 @@ struct NoodletDeviceScreen: View {
         .onChange(of: feedbackVisibility, initial: true) { feedback.update(enabled: haptics, visibility: feedbackVisibility) }
         .onChange(of: haptics) { feedback.update(enabled: haptics, visibility: feedbackVisibility) }
         .task(id: attempt) { await start() }
-        .task(id: chats.isConnected) {
-            guard chats.isConnected, let phoneStore, let local = phoneStore.saves else { return }
-            await local.resume(using: phoneStore.link)
-            await local.refresh(using: phoneStore.link)
-        }
         .onChange(of: small) {
             ScreenOrientation.hold(small ? nil : manifest.orientation)
             if small { hardware.detach() }
@@ -528,7 +522,6 @@ struct NoodletDeviceScreen: View {
             let cache = NoodletCache(root: chats.noodletCache)
             let opening = opening
             let store = try await chats.phoneStore(opening)
-            phoneStore = store
             let root: URL
             if let installed = opening.installed {
                 root = installed.folder
@@ -588,10 +581,24 @@ struct NoodletDeviceScreen: View {
             NoodletSound.start()
             // A noodlet with no keys still gets the View button's menu; its other buttons stay its own.
             if !small { hardware.attach(page.manifest.controls ?? Gamepad(), onKey: { if !readsControllers { press($0) } }) }
+            // Subscribe before loading so even changes during startup are buffered.
+            let changes = chats.pairing.noodletChanges(for: opening.id)
             try await page.load()
             // WebKit gives the Gamepad API controllers only while its view is the first responder.
             if !small { page.web.becomeFirstResponder() }
             await NoodletDownload.cleanup(cache, id: opening.id, playing: root, before: opened)
+            if let saves = store.saves, (try? await store.link.connected()) == true {
+                await saves.resume(using: store.link)
+                if await saves.refresh(using: store.link), !Task.isCancelled {
+                    await page.dataChanged(path: nil, personal: nil)
+                }
+            }
+            // This task belongs to the opening. Closing or restarting cancels the stream.
+            for await change in changes {
+                guard !Task.isCancelled, !page.stopped else { return }
+                guard await store.prepareChange(change), !Task.isCancelled else { continue }
+                await page.dataChanged(path: change.path, personal: change.personal)
+            }
         } catch {
             download?.cancel()
             lease = nil

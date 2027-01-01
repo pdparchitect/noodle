@@ -56,7 +56,7 @@ extension HubChats {
                   !listed || self.library.noodlets.contains(where: { $0.id == id }) else {
                 throw AppletError("Access to this noodlet ended.")
             }
-            return self.isConnected || !listed
+            return !listed || (self.isConnected && self.library.unavailable != true)
         }, session: session)
     }
 
@@ -66,9 +66,14 @@ extension HubChats {
         let link = link(id, root: root, listed: listed) { try await opening.session() }
         let local = listed ? root.map { saves(at: $0.appendingPathComponent(id.uuidString, isDirectory: true)) } : nil
         let personal: Bool
-        if opening.installed == nil {
-            let grant = try await opening.session().noodlet
+        let ready = try await local?.readyOffline() == true
+        if opening.installed == nil || !ready {
+            if !isConnected && opening.installed != nil { throw NoodletSaves.needsConnection }
+            let grant: LinkNoodlet
+            do { grant = try await opening.session().noodlet }
+            catch let error as LinkError where error.isUnreachable { throw NoodletSaves.needsConnection }
             try await local?.granted(grant)
+            try await local?.prepare(using: link)
             personal = grant.personalStore == true
             Task { await local?.resume(using: link) }
         } else {
@@ -88,7 +93,8 @@ extension HubChats {
             let folder = root.appendingPathComponent(id.uuidString, isDirectory: true)
             let local = saves(at: folder)
             try? await local.expire()
-            guard reconnected, offersNoodlets, !library.noodlets.isEmpty, root == saveRoot else { continue }
+            guard reconnected, offersNoodlets, root == saveRoot,
+                  NoodletSaves.authoritative(unavailable: library.unavailable, empty: library.noodlets.isEmpty) else { continue }
             guard library.noodlets.contains(where: { $0.id == id }) else {
                 localStores.removeValue(forKey: folder)
                 try? await local.hide()
