@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
+import struct HubWire.ReactionPart
 import ProductIdentity
 
 public struct MessengerCommandResult: Codable, Sendable {
@@ -138,10 +139,10 @@ public enum MessengerCLI {
                 let deliveries = Array(all[max(0, end - messagePageSize)..<end])
                 return .json(try brokered ? project(deliveries, repository: repository, agentID: agentID) : deliveries)
 
-            case .react(let conversationID, let messageID, let emoji, let present):
+            case .react(let conversationID, let messageID, let emoji, let present, let part):
                 return .json(try repository.setReaction(
                     conversationID: conversationID, messageID: messageID,
-                    author: .agent(agentID), emoji: emoji, present: present
+                    author: .agent(agentID), emoji: emoji, present: present, part: part
                 ))
 
             case .send(let conversationID, let body, let attachmentURLs):
@@ -343,6 +344,15 @@ public enum MessengerCLI {
                 values.removeSubrange(end...)
             }
 
+            // A quoted bubble can itself be a command such as "--get-latest". Keep it out of option lookup.
+            var partText: String?
+            let first = values.dropFirst(values.first == "--agent-directory" ? 2 : 0).first
+            if first == "--react" || first == "--unreact", let index = values.firstIndex(of: "--part") {
+                guard values.indices.contains(index + 1) else { throw MessengerCLIError.invalidArguments }
+                partText = values[index + 1]
+                values.removeSubrange(index...index + 1)
+            }
+
             let explicitDirectory = Self.option("--agent-directory", in: values).map {
                 URL(fileURLWithPath: $0, isDirectory: true)
             }
@@ -383,7 +393,7 @@ public enum MessengerCLI {
             case .tool:
                 action = .tool(arguments: Array(toolValues.dropFirst()))
             case .effect:
-                let options = try Self.effectOptions(values)
+                let options = try Self.pairs(values, allowed: ["--effect", "--conversation", "--request-id", "--agent-directory"])
                 guard let rawConversation = options["--conversation"],
                       let conversationID = UUID(uuidString: rawConversation),
                       let kind = options["--effect"] else { throw MessengerCLIError.invalidArguments }
@@ -419,16 +429,29 @@ public enum MessengerCLI {
                 }
                 action = .listMessages(conversationID: id, before: before)
             case .react, .unreact:
-                guard values.contains("--react") != values.contains("--unreact"),
-                      let rawConversation = Self.option("--conversation", in: values),
-                      let conversationID = UUID(uuidString: rawConversation),
-                      let rawMessage = Self.option("--message", in: values),
-                      let messageID = UUID(uuidString: rawMessage),
-                      let emoji = Self.option("--emoji", in: values) else {
-                    throw MessengerCLIError.invalidArguments
+                guard let index = values.firstIndex(of: command.rawValue) else { throw MessengerCLIError.invalidArguments }
+                values.remove(at: index)
+                let options = try Self.pairs(values, allowed: ["--agent-directory", "--conversation", "--message", "--emoji",
+                                                              "--occurrence", "--attachment"])
+                guard let rawConversation = options["--conversation"], let conversationID = UUID(uuidString: rawConversation),
+                      let rawMessage = options["--message"], let messageID = UUID(uuidString: rawMessage),
+                      let emoji = options["--emoji"] else { throw MessengerCLIError.invalidArguments }
+                let part: ReactionPart?
+                if let partText {
+                    guard options["--attachment"] == nil, partText.count <= ReactionPart.maximumTextLength,
+                          let occurrence = Int(options["--occurrence"] ?? "1"), occurrence > 0 else {
+                        throw MessengerCLIError.invalidArguments
+                    }
+                    part = ReactionPart(text: partText, occurrence: occurrence)
+                } else {
+                    guard options["--occurrence"] == nil else { throw MessengerCLIError.invalidArguments }
+                    part = try options["--attachment"].map {
+                        guard let id = UUID(uuidString: $0) else { throw MessengerCLIError.invalidArguments }
+                        return ReactionPart(attachmentID: id)
+                    }
                 }
                 action = .react(conversationID: conversationID, messageID: messageID,
-                                emoji: emoji, present: values.contains("--react"))
+                                emoji: emoji, present: command == .react, part: part)
             case .setStatus:
                 guard let status = Self.option("--set-status", in: values) else { throw MessengerCLIError.invalidArguments }
                 action = .setStatus(status)
@@ -596,8 +619,7 @@ public enum MessengerCLI {
                 .deletingLastPathComponent() // opaque agent workspace
         }
 
-        private static func effectOptions(_ arguments: [String]) throws -> [String: String] {
-            let allowed: Set<String> = ["--effect", "--conversation", "--request-id", "--agent-directory"]
+        private static func pairs(_ arguments: [String], allowed: Set<String>) throws -> [String: String] {
             guard arguments.count.isMultiple(of: 2) else { throw MessengerCLIError.invalidArguments }
             var options: [String: String] = [:]
             for index in stride(from: 0, to: arguments.count, by: 2) {
@@ -772,7 +794,7 @@ public enum MessengerAction: Codable, Sendable {
         case listParticipants(conversationID: UUID)
         /// Nil `before` reads the newest page.
         case listMessages(conversationID: UUID, before: UUID? = nil)
-        case react(conversationID: UUID, messageID: UUID, emoji: String, present: Bool)
+        case react(conversationID: UUID, messageID: UUID, emoji: String, present: Bool, part: ReactionPart? = nil)
         case send(conversationID: UUID, body: String, attachmentURLs: [URL])
         /// Nil clears it.
         case setStatus(String?)

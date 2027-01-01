@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Reactions keep the words or file they belong to across paired devices and hosted bots.
+
 ## [0.84.0] - 2027-01-01
 
 ### Added

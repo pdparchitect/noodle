@@ -4,6 +4,7 @@
 import BrowserBridge
 import ComputerBridge
 import Foundation
+import struct HubWire.ReactionPart
 
 public struct AgentRecord: Identifiable, Codable, Hashable, Sendable {
     public let id: UUID
@@ -355,6 +356,15 @@ public struct MessageReaction: Identifiable, Codable, Hashable, Sendable {
     public let author: MessageAuthor
     public let emoji: String
     public let createdAt: Date
+    public let part: ReactionPart?
+
+    public init(id: UUID, author: MessageAuthor, emoji: String, createdAt: Date, part: ReactionPart? = nil) {
+        self.id = id
+        self.author = author
+        self.emoji = emoji
+        self.createdAt = createdAt
+        self.part = part
+    }
 
     public static func isValidEmoji(_ value: String) -> Bool {
         value.count == 1 && value.unicodeScalars.contains {
@@ -372,11 +382,14 @@ public struct MessageReactionChange: Identifiable, Codable, Hashable, Sendable {
     public let emoji: String
     public let removed: Bool
     public let createdAt: Date
+    public var part: ReactionPart?
 }
 
 public struct MessengerReaction: Codable, Hashable, Sendable {
     public let emoji: String
     public let sender: MessengerIdentity
+    public var part: ReactionPart?
+    public var quote: String?
 }
 
 public struct MessengerReactionChange: Codable, Hashable, Sendable {
@@ -385,6 +398,8 @@ public struct MessengerReactionChange: Codable, Hashable, Sendable {
     public let removed: Bool
     public let sender: MessengerIdentity
     public let createdAt: Date
+    public var part: ReactionPart?
+    public var quote: String?
 }
 
 public struct ConversationAttachment: Identifiable, Codable, Hashable, Sendable {

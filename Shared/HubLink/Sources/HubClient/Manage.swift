@@ -73,10 +73,10 @@ extension HubChats {
     public var archivedThreads: [HubThread] { threads.filter(\.isArchived) }
 
     /// Adds your reaction, or takes it back if it is there.
-    public func toggleReaction(_ emoji: String, on message: LinkMessage) async throws {
-        let present = !message.reactions.contains(LinkReaction(author: .you, emoji: emoji))
+    public func toggleReaction(_ emoji: String, on message: LinkMessage, part: ReactionPart? = nil) async throws {
+        let present = !message.reactions.contains(LinkReaction(author: .you, emoji: emoji, part: part))
         guard case .message(let changed) = try await pairing.request(.react(LinkReactionChange(
-            conversationID: message.conversationID, messageID: message.id, emoji: emoji, present: present))) else {
+            conversationID: message.conversationID, messageID: message.id, emoji: emoji, present: present, part: part))) else {
             throw LinkError("The Hub sent an unexpected answer.")
         }
         merge([changed], into: message.conversationID)

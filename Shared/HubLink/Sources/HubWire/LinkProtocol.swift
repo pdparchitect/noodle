@@ -2676,10 +2676,13 @@ public struct LinkBotPause: Codable, Equatable, Sendable {
 public struct LinkReaction: Codable, Hashable, Sendable {
     public var author: LinkMessage.Author
     public var emoji: String
+    /// Absent on older messages and reactions to the whole message.
+    public var part: ReactionPart?
 
-    public init(author: LinkMessage.Author, emoji: String) {
+    public init(author: LinkMessage.Author, emoji: String, part: ReactionPart? = nil) {
         self.author = author
         self.emoji = emoji
+        self.part = part
     }
 }
 
@@ -2692,13 +2695,16 @@ public struct LinkReactionChange: Codable, Equatable, Sendable {
     /// Which of a device's bots reacted, in a group that may hold several. Nil for the person, or for the
     /// conversation's only bot the device runs.
     public var botID: UUID?
+    public var part: ReactionPart?
 
-    public init(conversationID: UUID, messageID: UUID, emoji: String, present: Bool, botID: UUID? = nil) {
+    public init(conversationID: UUID, messageID: UUID, emoji: String, present: Bool, botID: UUID? = nil,
+                part: ReactionPart? = nil) {
         self.conversationID = conversationID
         self.messageID = messageID
         self.emoji = emoji
         self.present = present
         self.botID = botID
+        self.part = part
     }
 }
 

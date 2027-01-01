@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- The Hub passes reactions on individual message bubbles to paired devices and hosted bots.
+
 ## [0.28.0] - 2027-01-01
 
 ### Added

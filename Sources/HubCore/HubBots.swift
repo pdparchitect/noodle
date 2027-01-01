@@ -1720,17 +1720,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     public func hostedReact(_ change: LinkReactionChange, on device: HubDevice) throws -> LinkMessage {
         // In a group, the device names which of its bots reacted, unless it runs only one there.
         let agent = try hostedConversation(change.conversationID, bot: change.botID, replying: true, on: device)
-        let message: ChatMessage
-        do {
-            message = try repository.setReaction(conversationID: change.conversationID, messageID: change.messageID,
-                                                 author: .agent(agent.id), emoji: change.emoji, present: change.present)
-        } catch WorkspaceError.invalidReaction {
-            throw LinkError("Reactions are a single emoji.")
-        } catch WorkspaceError.missingMessage(_) {
-            throw LinkError("There is no such message.")
-        }
-        checkForChanges()
-        return linkMessage(message, files: try attachments(in: change.conversationID))
+        return try applyReaction(change, author: .agent(agent.id))
     }
 
     /// A chat effect the bot sent on the Mac, kept once however often it comes, to wait for the person to see it.
@@ -2261,12 +2251,20 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// Adds or removes the owner's reaction to a message in one of their bots' conversations.
     public func react(_ change: LinkReactionChange, for user: HubUser) throws -> LinkMessage {
         _ = try ownedConversation(change.conversationID, by: user)
+        return try applyReaction(change, author: .user)
+    }
+
+    private func applyReaction(_ change: LinkReactionChange, author: MessageAuthor) throws -> LinkMessage {
         let message: ChatMessage
         do {
             message = try repository.setReaction(conversationID: change.conversationID, messageID: change.messageID,
-                                                 author: .user, emoji: change.emoji, present: change.present)
+                                                 author: author, emoji: change.emoji, present: change.present, part: change.part)
         } catch WorkspaceError.invalidReaction {
             throw LinkError("Reactions are a single emoji.")
+        } catch WorkspaceError.invalidReactionPart {
+            throw LinkError(WorkspaceError.invalidReactionPart.localizedDescription)
+        } catch WorkspaceError.missingMessage(_) {
+            throw LinkError("There is no such message.")
         }
         checkForChanges()
         return linkMessage(message, files: try attachments(in: change.conversationID))
@@ -3029,8 +3027,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         }
         let reactions = (message.reactions ?? []).compactMap { reaction -> LinkReaction? in
             switch reaction.author {
-            case .user: LinkReaction(author: .you, emoji: reaction.emoji)
-            case .agent(let id): LinkReaction(author: .bot(id), emoji: reaction.emoji)
+            case .user: LinkReaction(author: .you, emoji: reaction.emoji, part: reaction.part)
+            case .agent(let id): LinkReaction(author: .bot(id), emoji: reaction.emoji, part: reaction.part)
             case .system: nil
             }
         }

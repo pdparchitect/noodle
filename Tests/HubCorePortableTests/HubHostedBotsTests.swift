@@ -311,6 +311,38 @@ import XCTest
         } catch {}
     }
 
+    func testAHostedBotsReactionsKeepRepeatedTextAndFilesSeparate() async throws {
+        let f = try await fixture()
+        let bot = try await host(f)
+        let conversation = try await bots(of: f.gracesPhone).first?.conversationID
+        let id = try XCTUnwrap(conversation)
+        let file = LinkAttachment(id: UUID(), filename: "cat.txt", mediaType: "text/plain", byteCount: 3)
+        _ = try await f.gracesPhone.request(.upload(conversationID: id, attachment: file, offset: 0, data: Data("cat".utf8)))
+        let message = UUID()
+        _ = try await f.gracesPhone.request(.send(LinkOutgoingMessage(conversationID: id, id: message, body: "Ready?\n\nReady?",
+                                                                      attachmentIDs: [file.id])))
+        let second = ReactionPart(text: "Ready?", occurrence: 2)
+        let image = ReactionPart(attachmentID: file.id)
+        let targets: [ReactionPart?] = [nil, .init(text: "Ready?"), second, image]
+        for part in targets {
+            let reaction = LinkReactionChange(conversationID: id, messageID: message, emoji: "👍", present: true, part: part)
+            _ = try await f.mac.request(.host(.react(reaction)))
+        }
+        let reaction = LinkReactionChange(conversationID: id, messageID: message, emoji: "👍", present: false, part: second)
+        _ = try await f.mac.request(.host(.react(reaction)))
+        let seen = try await messages(in: id, of: f.gracesPhone)
+        XCTAssertEqual(seen.first?.reactions, targets.filter { $0 != second }.map { LinkReaction(author: .bot(bot), emoji: "👍", part: $0) })
+        for part in [ReactionPart(text: "Ready?", occurrence: 3), .init(attachmentID: UUID())] {
+            let invalid = LinkReactionChange(conversationID: id, messageID: message, emoji: "👍", present: true, part: part)
+            do {
+                _ = try await f.gracesPhone.request(.react(invalid))
+                XCTFail("Accepted a reaction outside this message")
+            } catch let error as LinkError {
+                XCTAssertEqual(error.message, WorkspaceError.invalidReactionPart.localizedDescription)
+            }
+        }
+    }
+
     /// A chat effect the bot sends from the Mac waits on the Hub for Grace to see her conversation.
     func testAChatEffectFromTheMacWaitsForThePerson() async throws {
         let f = try await fixture()
