@@ -83,6 +83,7 @@ import WinUI
     private let notice: TextBlock
     private let message: TextBlock
     private let retry: Button
+    private let pasteButton: Button
     private let item: LinkItem
     private var computer: Foundation.UUID? { if case .computer(let id) = item { return id }; return nil }
     private var card: LinkRequest?
@@ -108,13 +109,16 @@ import WinUI
               xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
           <Grid x:Name="Header" Padding="12,0" ColumnSpacing="12">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
             <SelectorBar x:Name="Mode" AutomationProperties.Name="Show">
               <SelectorBarItem x:Name="DesktopItem" Text="Desktop"/>
               <SelectorBarItem x:Name="TerminalItem" Text="Terminal"/>
               <SelectorBarItem x:Name="FilesItem" Text="Files"/>
             </SelectorBar>
             <TextBlock Grid.Column="1" x:Name="Notice" VerticalAlignment="Center" TextAlignment="Right" TextTrimming="CharacterEllipsis"/>
+            <Button Grid.Column="2" x:Name="Paste" Content="Paste" ToolTipService.ToolTip="Paste text (Ctrl+V)" Visibility="Collapsed"/>
           </Grid>
           <Grid x:Name="Shell" Grid.Row="1" Visibility="Collapsed"/>
           <Grid x:Name="Browser" Grid.Row="1" Visibility="Collapsed"/>
@@ -135,6 +139,13 @@ import WinUI
         notice = Xaml.find(root, "Notice")
         message = Xaml.find(root, "Message")
         retry = Xaml.find(root, "Retry")
+        pasteButton = Xaml.find(root, "Paste")
+        pasteButton.click.addHandler { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, let canvas = self.canvas, (try? canvas.root.focus(.programmatic)) == true else { return }
+                self.paste()
+            }
+        }
         window.content = root
         MainWindow.setIcon(of: window)
         try? window.appWindow?.resize(.init(width: 1100, height: 760))
@@ -221,6 +232,7 @@ import WinUI
         }
         let session = LiveSession()
         let canvas = DesktopCanvas(session: session)
+        canvas.paste = { [weak self] in self?.paste() }
         viewport.children.append(canvas.root)
         self.session = session
         if let handle = MainWindow.handle(of: window) { session.gamepad.active = GetForegroundWindow() == handle }
@@ -231,9 +243,19 @@ import WinUI
         session.start(on: chats.pairing, request: request)
     }
 
+    private func paste() {
+        guard let session, let canvas, let handle = MainWindow.handle(of: window) else { return }
+        session.paste(focused: {
+            self.session === session && canvas.root.focusState != .unfocused &&
+                handle == GetForegroundWindow()
+        }, read: Clipboard.text)
+    }
+
     private func update() {
         guard let session else { return }
-        notice.text = session.notice?.title ?? ""
+        pasteButton.visibility = session.picture != nil && session.pasteAvailable ? .visible : .collapsed
+        pasteButton.isEnabled = !session.pastePending
+        notice.text = session.pasteProblem ?? session.notice?.title ?? ""
         message.text = session.failure ?? (session.picture == nil ? "Connecting…" : "")
         retry.visibility = session.failure == nil ? .collapsed : .visible
         viewport.visibility = session.failure == nil ? .visible : .collapsed
@@ -247,6 +269,7 @@ import WinUI
     }
 
     private func stopDesktop() {
+        pasteButton.visibility = .collapsed
         session?.close()
         session = nil
         viewport.children.clear()

@@ -10,9 +10,9 @@
 //   1 exec {cmd, pty, cols, rows, cwd}   2 stdin   3 resize (u16 cols, u16 rows)   4 close stdin   5 kill
 //   10 list path   11 read {path, version}   12 write begin path   14 write data   15 write end   23 write cancel
 //   16 delete path   17 mkdir path   18 stat path   19 rename {path, destination}   22 copy {path, version, destination}
-//   20 shut down   24 restart   21 ping
+//   20 shut down   24 restart   21 ping   25 paste (UTF-8)
 // Windows -> Mac:
-//   100 hello {agent, computer, user, home}   101 stdout   103 stderr   102 exit (i32)
+//   100 hello {agent, computer, user, home, canPaste}   101 stdout   103 stderr   102 exit (i32)
 //   110 result (JSON)   111 error (text)   112 data   113 end of data
 // Paths are Windows paths in UTF-8. An empty list path lists the drives.
 using System;
@@ -29,7 +29,7 @@ using Microsoft.Win32.SafeHandles;
 namespace Noodle {
     static class Agent {
         const string PortPath = @"\\.\Global\org.noodle.agent";
-        const string Version = "7";
+        const string Version = "8";
         // Windows' serial driver refuses large single reads and writes ("Insufficient system resources"), so the
         // port is read and written a page at a time, whatever the size of a frame.
         const int PortChunk = 4096;
@@ -43,6 +43,7 @@ namespace Noodle {
 
         sealed class Upload { public string Path, Temporary; public FileStream Stream; }
 
+        [STAThread]
         static void Main() {
             AppDomain.CurrentDomain.UnhandledException += (sender, e) => Log("crashed: " + e.ExceptionObject);
             // Windows PowerShell's first start after boot takes about a minute; doing it now makes the first
@@ -82,7 +83,7 @@ namespace Noodle {
             Send(100, 0, Encoding.UTF8.GetBytes(json.Serialize(new Dictionary<string, object> {
                 { "agent", Version }, { "computer", Environment.MachineName }, { "user", Environment.UserName },
                 { "home", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) },
-                { "reason", lastReason }
+                { "reason", lastReason }, { "canPaste", true }
             })));
         }
 
@@ -234,6 +235,10 @@ namespace Noodle {
                 case 20: Process.Start("shutdown.exe", "/s /t 0"); SendResult(ch, true); break;
                 case 24: Process.Start("shutdown.exe", "/r /t 0"); SendResult(ch, true); break;
                 case 21: Hello(); break;
+                case 25:
+                    Paste.Apply(p, Paste.Focus, Paste.SetText, Paste.SendKeys);
+                    SendResult(ch, true);
+                    break;
                 default: throw new InvalidDataException("unknown frame type " + type);
             }
         }
@@ -384,6 +389,72 @@ namespace Noodle {
         public void Kill() {
             if (process != null) { try { process.Kill(); } catch { } }
             else if (hProcess != IntPtr.Zero) Native.TerminateProcess(hProcess, 1);
+        }
+    }
+
+    // Only an explicit paste request reaches this path. Stay on the STA reader thread so that a paste
+    // cannot outlive the connection in a work queue. No clipboard contents go into a reply or log.
+    static class Paste {
+        const int MaximumBytes = 160 * 1024; // SurfacePaste.maximumBytes, before UTF-16 conversion.
+        internal static void Apply(byte[] bytes, Func<IntPtr> focus, Action<string> setText, Action sendKeys) {
+            if (bytes.Length == 0 || bytes.Length > MaximumBytes || Array.IndexOf(bytes, (byte)0) >= 0)
+                throw new InvalidDataException("Paste needs text of up to 160 KiB without null characters.");
+            try {
+                var text = new UTF8Encoding(false, true).GetString(bytes);
+                var target = focus();
+                if (target == IntPtr.Zero) throw new InvalidOperationException();
+                setText(text);
+                if (focus() != target) throw new InvalidOperationException();
+                sendKeys();
+            } catch {
+                // Decoder and clipboard exceptions can include the supplied bytes.
+                throw new IOException("Windows could not paste. Focus the destination and try again.");
+            }
+        }
+
+        [StructLayout(LayoutKind.Sequential)] struct GuiThreadInfo {
+            public int size, flags;
+            public IntPtr active, focus, capture, menu, move, caret;
+            public int left, top, right, bottom;
+        }
+        [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
+        internal static IntPtr Focus() {
+            var info = new GuiThreadInfo { size = Marshal.SizeOf(typeof(GuiThreadInfo)) };
+            return GetGUIThreadInfo(0, ref info) ? info.focus : IntPtr.Zero;
+        }
+
+        internal static void SetText(string text) {
+            var data = new System.Windows.Forms.DataObject();
+            data.SetText(text, System.Windows.Forms.TextDataFormat.UnicodeText);
+            // Keep a pasted secret out of Windows clipboard history and cloud sync.
+            data.SetData("ExcludeClipboardContentFromMonitorProcessing", false, new MemoryStream(new byte[4]));
+            System.Windows.Forms.Clipboard.SetDataObject(data, true, 0, 0);
+        }
+
+        // INPUT's union is the size of MOUSEINPUT, also for a KEYBDINPUT.
+        [StructLayout(LayoutKind.Sequential)] struct Input {
+            public uint type;
+            public Keyboard keyboard;
+            public Input(ushort key, bool up) {
+                type = 1;
+                keyboard = new Keyboard { key = key, flags = up ? 2u : 0u };
+            }
+        }
+        [StructLayout(LayoutKind.Sequential)] struct Keyboard {
+            public ushort key, scan;
+            public uint flags, time;
+            public IntPtr extra;
+            public uint padding1, padding2;
+        }
+        [DllImport("user32.dll")] static extern uint SendInput(uint count, Input[] input, int size);
+        internal static void SendKeys() {
+            const ushort control = 0x11, v = 0x56;
+            var keys = new[] { new Input(control, false), new Input(v, false), new Input(v, true), new Input(control, true) };
+            int size = Marshal.SizeOf(typeof(Input));
+            uint sent = SendInput(4, keys, size);
+            if (sent == 4) return;
+            if (sent != 0) SendInput(2, new Input[] { keys[2], keys[3] }, size);
+            throw new IOException();
         }
     }
 
