@@ -55,6 +55,8 @@ void nq_stream_release(nq_stream *stream);
 // MARK: The client
 
 typedef struct nq_client nq_client;
+/// Synchronously visits the numeric UDP addresses for a hostname (or literal).
+void nq_resolve(const char *host, void *context, void (*visit)(void *, const char *, int ipv6));
 /// Says whether the server's certificate, as DER, is the one wanted; nonzero lets the handshake go on.
 typedef int (*nq_verify)(void *context, const uint8_t *certificate, size_t length);
 /// Connects with the device's certificate and key, as PEM, to a server `verify` accepts, waiting up
