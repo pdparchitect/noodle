@@ -1106,7 +1106,7 @@ import Observation
             await dropOldFiles()
             try await sendPending()
             try await sendOwnReplies()
-            try await sendPersonReactions(using: pairing.request)
+            try await sendPersonReactions(using: pairing.response(to:))
             try await sendOwnReactionsAndEffects()
             try await sendOwnDeliveries()
             error = nil
@@ -1127,7 +1127,7 @@ import Observation
         do {
             try await sendPending()
             try await sendOwnReplies()
-            try await sendPersonReactions(using: pairing.request)
+            try await sendPersonReactions(using: pairing.response(to:))
             try await sendOwnReactionsAndEffects()
             try await sendOwnDeliveries()
             error = nil
@@ -1429,11 +1429,12 @@ import Observation
     }
 
     private func syncPage(_ thread: Thread, revisitCards: Bool) async throws -> LinkMessages {
-        // Revisit the latest page on reconnect for reactions changed while away. If it
-        // cannot reach the cursor, fall back to normal paging without skipping a message.
+        // Limit the look back for offline reactions. Even an unchanged conversation
+        // sends the full text of every message we revisit. Catch up in normal pages
+        // if the newest ten messages do not reach the saved cursor.
         let revisit = revisitCards && thread.synced > 0
         guard case .messages(var page) = try await pairing.request(.messagePage(LinkMessagePage(
-            conversationID: thread.remote, after: revisit ? nil : thread.synced, limit: 100))) else {
+            conversationID: thread.remote, after: revisit ? nil : thread.synced, limit: revisit ? 10 : 100))) else {
             throw LinkError("The Hub sent an unexpected answer.")
         }
         if revisit, (page.start ?? Int.max) > thread.synced {
@@ -1650,14 +1651,12 @@ import Observation
         while let change = pendingReactions.first {
             var reply: LinkMessage?
             if thread(remote: change.conversationID) != nil {
-                do {
-                    guard case .message(let updated) = try await request(.react(change)) else {
-                        throw LinkError("The Hub sent an unexpected answer.")
-                    }
-                    reply = updated
-                } catch let failure as LinkError where failure.message == "There is no such message."
-                    || failure.message == WorkspaceError.invalidReactionPart.localizedDescription {
-                    // A group kept here may include earlier messages or live links that never went to the Hub.
+                // No reply leaves the change on disk. A refusal is final, including for
+                // a group we no longer belong to, and must not block later deliveries.
+                switch try await request(.react(change)) {
+                case .message(let updated): reply = updated
+                case .failure: break
+                default: throw LinkError("The Hub sent an unexpected answer.")
                 }
             }
             // The person can change their mind while the previous request is in flight.

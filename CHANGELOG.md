@@ -14,6 +14,10 @@ All notable changes to Noodle are documented here, following
 
 - On Mac, creating a bot or group opens its chat with the message field ready. If the Hub can’t assign a tool, the new chat shows the error.
 
+### Fixed
+
+- Reactions you add on Mac now reach bots on a paired Hub, including reactions you made while offline.
+
 ## [0.123.0] - 2027-01-01
 
 ### Added
