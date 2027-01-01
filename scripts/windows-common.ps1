@@ -40,10 +40,14 @@ function Invoke-WindowsCppBuild {
     } finally {
         $after = [Environment]::GetEnvironmentVariables('Process')
         foreach ($name in $after.Keys) {
-            if (-not $before.ContainsKey($name)) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
+            # PowerShell converts $null to an empty string for a string parameter. On .NET 9+
+            # that leaves an empty variable, which Swift can mistake for a toolchain path.
+            if (-not $before.ContainsKey($name)) {
+                [Environment]::SetEnvironmentVariable($name, [NullString]::Value, 'Process')
+            }
         }
         foreach ($name in $before.Keys) {
-            if ($before[$name] -cne $after[$name]) {
+            if (-not $after.ContainsKey($name) -or $before[$name] -cne $after[$name]) {
                 [Environment]::SetEnvironmentVariable($name, $before[$name], 'Process')
             }
         }
