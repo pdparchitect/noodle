@@ -69,6 +69,11 @@ extension WidgetChoice: AppEnum {
     ]
 }
 
+/// Keep the original raw value and display name for existing widget configurations.
+struct WidgetOrders: DynamicOptionsProvider {
+    func results() async throws -> [WidgetChoice] { [.space, .latest, .pinned] }
+}
+
 struct BotsWidgetIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Bots"
     static let description = IntentDescription("Choose the space whose bots to show.")
@@ -76,7 +81,7 @@ struct BotsWidgetIntent: WidgetConfigurationIntent {
     @Parameter(title: "Space")
     var space: SpaceEntity?
 
-    @Parameter(title: "Order", default: .space)
+    @Parameter(title: "Order", default: .space, optionsProvider: WidgetOrders())
     var order: WidgetChoice
 
     @Parameter(title: "Picked Bots")
@@ -132,13 +137,21 @@ struct Categories: DynamicOptionsProvider {
 
 struct NoodletsIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Noodlets"
-    static let description = IntentDescription("Pick a space or choose your own noodlets. Private noodlets appear only in Picked.")
+    static let description = IntentDescription("Pick a space or choose your own noodlets. Picked noodlets override the other filters and can be private.")
     @Parameter(title: "Space") var space: SpaceEntity?
-    @Parameter(title: "Show", default: .latest) var order: WidgetChoice
+    @Parameter(title: "Show", default: .latest, optionsProvider: WidgetOrders()) var order: WidgetChoice
     @Parameter(title: "Picked Noodlets") var picks: [NoodletWidgetEntity]?
     @Parameter(title: "Category", default: "All", optionsProvider: Categories()) var category: String
     @Parameter(title: "Look", default: .icons) var look: NoodletLook
     @Parameter(title: "Show Name", default: true) var names: Bool
     @Parameter(title: "Show Description", default: true) var details: Bool
+    init() {}
+}
+
+struct NoodletWidgetIntent: WidgetConfigurationIntent {
+    static let title: LocalizedStringResource = "Noodlet"
+    static let description = IntentDescription("Choose one noodlet to open.")
+    @Parameter(title: "Noodlet") var noodlet: NoodletWidgetEntity?
+    @Parameter(title: "Show Name", default: true) var showName: Bool
     init() {}
 }

@@ -31,13 +31,41 @@ struct NoodletsProvider: AppIntentTimelineProvider {
     private func entry(_ configuration: NoodletsIntent) -> NoodletsEntry {
         let shelf = Shelf.load()
         let space = configuration.space?.id ?? WidgetSpace.allID
-        let games = (shelf.games ?? []).filter {
-            $0.spaces.contains(space) && (configuration.category == "All" || $0.category?.capitalized == configuration.category)
-        }
-        let items = configuration.order.items(games, id: \.id, pins: shelf.pins?[space] ?? [],
-                                              picks: configuration.picks?.map(\.id) ?? [], isPrivate: { $0.isPrivate })
+        let items = shelf.noodlets(in: space, category: configuration.category, order: configuration.order,
+                                   picks: configuration.picks?.map(\.id) ?? [])
         return NoodletsEntry(items: Array(items.prefix(16)), preview: configuration.look == .preview,
                              names: configuration.names, details: configuration.details)
+    }
+}
+
+struct NoodletProvider: AppIntentTimelineProvider {
+    func placeholder(in context: Context) -> NoodletsEntry {
+        NoodletsEntry(items: [], preview: true, details: false)
+    }
+
+    func snapshot(for configuration: NoodletWidgetIntent, in context: Context) async -> NoodletsEntry {
+        entry(configuration)
+    }
+
+    func timeline(for configuration: NoodletWidgetIntent, in context: Context) async -> Timeline<NoodletsEntry> {
+        Timeline(entries: [entry(configuration)], policy: .never)
+    }
+
+    private func entry(_ configuration: NoodletWidgetIntent) -> NoodletsEntry {
+        let item = Shelf.load().selectedNoodlet(configuration.noodlet?.id)
+        return NoodletsEntry(items: item.map { [$0] } ?? [], preview: true, names: configuration.showName, details: false)
+    }
+}
+
+struct NoodletWidget: Widget {
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: "Noodlet", intent: NoodletWidgetIntent.self, provider: NoodletProvider()) { entry in
+            NoodletsView(entry: entry).containerBackground(.background, for: .widget)
+        }
+        .configurationDisplayName("Noodlet")
+        .description("Open one noodlet with a tap.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .contentMarginsDisabled()
     }
 }
 

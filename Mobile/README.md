@@ -59,9 +59,12 @@ needs you. Latest First puts those requests first even when the mark is off. The
 Screen can show how many bots are waiting. Updates depend on iOS and your Hub.
 A working ring disappears after 15 minutes without an update.
 
-Add Noodlets for one icon, a grid or a picture you can tap to play. Edit the widget
-to choose a category or space, show your pins or latest items, or choose Picked and
-select individual noodlets. Private noodlets appear only when you pick them.
+Add Noodlet to open one noodlet with a tap. Choose its icon in the small size
+or its preview in medium and large. Show Name turns the title on or off.
+
+Add Noodlets for a grid or preview. In Noodlets and Bots, picks take priority
+over the order, space and category. Clear the picks to use those settings again.
+Private noodlets appear only when you choose them explicitly.
 
 A game noodlet plays on a TV while Screen Mirroring is on, or while a TV is connected by
 cable, and the phone becomes its controller. To minimize the game, first bring it back

@@ -172,7 +172,7 @@ extension BotWidgetsTests {
         let a = game("one/+"), b = game("two"), c = game("three", secret: true)
         let all = [a, b, c]
         func choose(_ mode: WidgetChoice, _ ids: [String]) -> [WidgetNoodlet] {
-            mode.items(all, id: \.id, pins: ids, picks: ids, isPrivate: { $0.isPrivate })
+            mode.items(all, id: \.id, pins: ids, picks: mode == .picked ? ids : [], isPrivate: { $0.isPrivate })
         }
         #expect(choose(.latest, []) == [a, b])
         #expect(choose(.space, []) == [a, b])
@@ -182,6 +182,33 @@ extension BotWidgetsTests {
         #expect(WidgetNoodlet.target(a.url)?.hub == a.hub)
         #expect(WidgetNoodlet.target(a.url)?.id == a.uuid)
         #expect(WidgetLink(url: a.url) == nil)
+    }
+
+    @Test func explicitPicksOverrideSpaceCategoryAndOrderUntilCleared() throws {
+        let a = Self.bot("Scout"), b = Self.bot("Nova", hub: "two")
+        let first = WidgetNoodlet(hub: a.hub, uuid: UUID(), title: "A", category: "games",
+                                  isPrivate: false, spaces: ["one"], artwork: "a")
+        let second = WidgetNoodlet(hub: b.hub, uuid: first.uuid, title: "B", category: "tools",
+                                   isPrivate: true, spaces: ["two"], artwork: "b")
+        let shelf = WidgetShelf(bots: [a, b], spaces: [WidgetSpace(id: "one", name: "One", bots: [a.id])],
+                                pins: ["one": [first.id, a.id]], games: [first, second])
+        for mode in WidgetChoice.allCases {
+            let picked = shelf.noodlets(in: "one", category: "Games", order: mode, picks: [second.id, "gone", first.id, second.id])
+            #expect(picked == [second, first])
+            let bots = shelf.selectedBots(in: "one", snapshots: [:], now: Date(), order: mode, picks: [b.id, a.id, b.id])
+            #expect(bots?.map(\.bot.id) == [b.id, a.id])
+            if mode != .picked {
+                #expect(shelf.noodlets(in: "one", category: "Games", order: mode, picks: []) == [first])
+                #expect(shelf.selectedBots(in: "one", snapshots: [:], now: Date(), order: mode, picks: [])?.map(\.bot.id) == [a.id])
+            }
+        }
+        #expect(shelf.noodlets(in: "one", category: "Tools", order: .latest, picks: []).isEmpty)
+        #expect(shelf.noodlets(in: "two", category: "All", order: .space, picks: []).isEmpty)
+        #expect(shelf.noodlets(in: "one", category: "All", order: .latest, picks: ["gone"]).isEmpty)
+        #expect(shelf.selectedNoodlet(nil) == nil)
+        #expect(shelf.selectedNoodlet("gone") == nil)
+        #expect(shelf.selectedNoodlet(second.id) == second)
+        #expect(WidgetNoodlet.target(second.url)?.hub == b.hub)
     }
 
     @Test func waitingIsOptInAfterSortingAndIndependentOfStatus() throws {

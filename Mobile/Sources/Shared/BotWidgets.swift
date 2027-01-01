@@ -288,11 +288,36 @@ enum WidgetChoice: String, Sendable, CaseIterable {
 
     func items<T>(_ entries: [T], id: KeyPath<T, String>, pins: [String], picks: [String],
                   isPrivate: (T) -> Bool = { _ in false }) -> [T] {
-        let available = entries.filter { self == .picked || !isPrivate($0) }
-        guard self == .pinned || self == .picked else { return available }
+        let picking = !picks.isEmpty || self == .picked
+        let available = entries.filter { picking || !isPrivate($0) }
+        guard self == .pinned || picking else { return available }
         let keyed = Dictionary(available.map { ($0[keyPath: id], $0) }) { first, _ in first }
         var seen = Set<String>()
-        return (self == .picked ? picks : pins).compactMap { seen.insert($0).inserted ? keyed[$0] : nil }
+        return (picking ? picks : pins).compactMap { seen.insert($0).inserted ? keyed[$0] : nil }
+    }
+}
+
+extension WidgetShelf {
+    /// Choose from the entire shelf before narrowing by space or category.
+    func noodlets(in space: String, category: String, order: WidgetChoice, picks: [String]) -> [WidgetNoodlet] {
+        let source = games ?? []
+        let candidates = picks.isEmpty ? source.filter {
+            $0.spaces.contains(space) && (category == "All" || $0.category?.capitalized == category)
+        } : source
+        return order.items(candidates, id: \.id, pins: pins?[space] ?? [], picks: picks, isPrivate: { $0.isPrivate })
+    }
+
+    func selectedNoodlet(_ id: String?) -> WidgetNoodlet? {
+        guard let id else { return nil }
+        return games?.first { $0.id == id }
+    }
+
+    func selectedBots(in space: String, snapshots: [String: WidgetSnapshot], now: Date,
+                      order: WidgetChoice, picks: [String]) -> [WidgetActivity]? {
+        let source = picks.isEmpty ? space : WidgetSpace.allID
+        return activity(in: source, snapshots: snapshots, now: now, latest: picks.isEmpty && order == .latest).map {
+            order.items($0, id: \.bot.id, pins: pins?[space] ?? [], picks: picks)
+        }
     }
 }
 

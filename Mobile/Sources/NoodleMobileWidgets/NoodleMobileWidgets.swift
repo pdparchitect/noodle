@@ -11,6 +11,7 @@ struct NoodleMobileWidgets: WidgetBundle {
     var body: some Widget {
         BotWidget()
         BotsWidget()
+        NoodletWidget()
         NoodletsWidget()
         AgentControl()
     }
@@ -158,7 +159,7 @@ struct BotsProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> BotsEntry { Self.sample }
 
     func snapshot(for configuration: BotsWidgetIntent, in context: Context) async -> BotsEntry {
-        if context.isPreview { return Self.sample }
+        if context.isPreview && (configuration.picks ?? []).isEmpty { return Self.sample }
         return await entries(for: configuration, refresh: false)[0]
     }
 
@@ -170,15 +171,14 @@ struct BotsProvider: AppIntentTimelineProvider {
 
     private func entries(for configuration: BotsWidgetIntent, refresh: Bool) async -> [BotsEntry] {
         let shelf = Shelf.load()
-        let space = configuration.space ?? .all
-        let name = shelf.spaces.first { $0.id == space.id }?.name ?? space.name
+        let picks = configuration.picks?.map(\.id) ?? []
+        let space = picks.isEmpty ? (configuration.space ?? .all) : SpaceEntity.all
+        let name = picks.isEmpty ? (shelf.spaces.first { $0.id == space.id }?.name ?? space.name) : "Picked Bots"
         let snapshots = await BotWidgetShelf.configured()?.snapshots(for: shelf, space: space.id, refresh: refresh) ?? [:]
         let now = Date()
         let dates = Set(snapshots.values.map { $0.heardAt.addingTimeInterval(LinkWidgetBot.workingLifetime) }.filter { $0 > now })
         return ([now] + dates.sorted()).map { date in
-            let bots = shelf.activity(in: space.id, snapshots: snapshots, now: date, latest: configuration.order == .latest).map {
-                configuration.order.items($0, id: \.bot.id, pins: shelf.pins?[space.id] ?? [], picks: configuration.picks?.map(\.id) ?? [])
-            }
+            let bots = shelf.selectedBots(in: space.id, snapshots: snapshots, now: date, order: configuration.order, picks: picks)
             let last = bots?.compactMap(\.heardAt).min()
             let stale = last.flatMap { date.timeIntervalSince($0) >= LinkWidgetBot.workingLifetime ? $0 : nil }
             return BotsEntry(date: date, spaceName: name, bots: bots, hasBots: !shelf.bots.isEmpty,
