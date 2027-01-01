@@ -50,6 +50,8 @@ private extension LinkNoodletSession {
 }
 
 struct PhoneNoodletStore: NoodletStore {
+    /// New for every page, even if this window restarts the same game.
+    let pageID = UUID()
     let supportsPersonalStore: Bool
     let link: NoodletDataLink
     let saves: NoodletSaves?
@@ -57,11 +59,11 @@ struct PhoneNoodletStore: NoodletStore {
     /// Let the page know only after its next read can see the change. A nil
     /// path is also sent when reconnecting or after the stream drops events.
     func prepareChange(_ change: HubPairing.NoodletChange) async -> Bool {
-        guard change.personal != true || supportsPersonalStore,
+        guard change.pageID != pageID, change.personal != true || supportsPersonalStore,
               (try? await link.connected()) == true else { return false }
         if let saves {
             if change.path == nil { await saves.resume(using: link) }
-            let changed = await saves.refresh(path: change.path, personal: change.personal, using: link)
+            let changed = await saves.refresh(path: change.path, personal: change.personal, writer: change.pageID, using: link)
             if change.path != nil && !changed { return false }
         }
         return (try? await link.connected()) == true
@@ -69,6 +71,8 @@ struct PhoneNoodletStore: NoodletStore {
 
     func perform(_ call: NoodletStoreCall) async throws -> NoodletValue {
         guard !call.isPersonal || supportsPersonalStore else { throw AppletError("Personal storage is unavailable.") }
+        var call = call
+        if call.isWrite { call.pageID = pageID }
         if let saves, call.operation != "secret" { return try await saves.perform(call, using: link) }
         return try await link.send(call)
     }
@@ -82,8 +86,8 @@ actor NoodletSaves {
 
     /// During a runner restart HubLibrary keeps the last successful list. A
     /// legacy empty reply is ambiguous, so do not delete any downloads for it.
-    static func authoritative(unavailable: Bool?, empty: Bool) -> Bool {
-        unavailable == false || (unavailable == nil && !empty)
+    static func authoritative(unavailable: Bool?, disabled: Bool? = nil, empty: Bool) -> Bool {
+        disabled != true && (unavailable == false || (unavailable == nil && !empty))
     }
 
     struct Status: Equatable, Sendable {
@@ -96,6 +100,8 @@ actor NoodletSaves {
         var bytes: UUID?
         var edited: Date?
         var onlineOnly: Bool?
+        // A different opening may deliver this edit, even after relaunch.
+        var pageID: UUID?
     }
     private struct Index: Codable {
         var personal = false
@@ -279,7 +285,7 @@ actor NoodletSaves {
         return count <= Self.maxFiles && total <= Self.maxBytes
     }
 
-    private func replace(_ key: String, path: String, data: String?, edit: Bool) throws {
+    private func replace(_ key: String, path: String, data: String?, edit: Bool, pageID: UUID? = nil) throws {
         var state = try load()
         guard let data else {
             if state.files.removeValue(forKey: key) != nil { try commit(state) }
@@ -293,7 +299,7 @@ actor NoodletSaves {
             state.files[key] = File(entry: entry, bytes: nil, edited: nil, onlineOnly: true)
             try commit(state)
         } else {
-            state.files[key] = File(entry: entry, bytes: id, edited: edit ? date : nil)
+            state.files[key] = File(entry: entry, bytes: id, edited: edit ? date : nil, pageID: pageID)
             try commit(state, writing: (id, content))
         }
     }
@@ -326,7 +332,7 @@ actor NoodletSaves {
             guard known || state.files[key]?.bytes != nil else { throw Self.needsConnection }
             let data = try bytes(call.data)
             if state.safe && available && fits(state, key: key, size: data.count) {
-                try replace(key, path: path, data: call.data, edit: true)
+                try replace(key, path: path, data: call.data, edit: true, pageID: call.pageID)
                 if online { Task { await resume(using: link) } }
                 return .bool(true)
             }
@@ -416,10 +422,16 @@ actor NoodletSaves {
     /// Warm both stores on every opening and reconnect. A notice can narrow
     /// this to a single path, including a file that did not previously exist.
     @discardableResult
-    func refresh(path: String? = nil, personal: Bool? = nil, using link: NoodletDataLink) async -> Bool {
+    func refresh(path: String? = nil, personal: Bool? = nil, writer: UUID? = nil, using link: NoodletDataLink) async -> Bool {
         guard let state = try? load(), (try? await link.connected()) == true else { return false }
         if let path, let personal {
-            return (try? await read(path, personal: personal, using: link).changed) == true
+            // Each window gets its own event even if a sibling already updated
+            // the shared cache. An event can also arrive before the save reply.
+            let key = (personal ? "p" : "s") + path
+            if let file = state.files[key], file.edited != nil { return writer != nil && file.pageID == writer }
+            guard (try? await read(path, personal: personal, using: link)) != nil,
+                  let current = try? load() else { return false }
+            return current.files[key]?.edited == nil
         }
         var changed = false
         for own in state.personal ? [false, true] : [false] {
@@ -482,13 +494,15 @@ actor NoodletSaves {
         try expire()
         guard let id = file.bytes, let edited = file.edited, try load().files[key] == file else { return }
         let personal = key.hasPrefix("p"), path = file.entry.path
-        let write = NoodletStoreCall(operation: personal ? "personalWrite" : "write", path: path,
+        var write = NoodletStoreCall(operation: personal ? "personalWrite" : "write", path: path,
                                      data: try Data(contentsOf: blob(id)).base64EncodedString(), writeID: id)
+        write.pageID = file.pageID
         let result = try await link.send(write, edited: edited, now: now)
         var state = try load()
         guard state.files[key] == file else { return }
         if result == .bool(true) {
             state.files[key]?.edited = nil
+            state.files[key]?.pageID = nil
             try commit(state)
         } else if result == .text("overtaken") {
             let winner = try await link.send(.init(operation: personal ? "personalRead" : "read", path: path))

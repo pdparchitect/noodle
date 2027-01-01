@@ -284,7 +284,7 @@ import Testing
         await hub.changed()
         await hub.delay()
         let page = PhoneNoodletStore(supportsPersonalStore: true, link: try await online(hub), saves: local)
-        async let refreshed = page.prepareChange((path: "progress", personal: false))
+        async let refreshed = page.prepareChange((path: "progress", personal: false, pageID: nil))
         try await Task.sleep(for: .milliseconds(100))
         let start = ContinuousClock.now
         let hit = try await page.perform(call)
@@ -322,8 +322,8 @@ import Testing
         let hub = Hub(grant)
         let page = PhoneNoodletStore(supportsPersonalStore: true, link: try await online(hub), saves: local)
         _ = try await offline(local).perform(.init(operation: "personalWrite", path: "x", data: "YQ=="))
-        let notice = await page.prepareChange((path: "x", personal: true))
-        let shared = await page.prepareChange((path: "x", personal: false))
+        let notice = await page.prepareChange((path: "x", personal: true, pageID: nil))
+        let shared = await page.prepareChange((path: "x", personal: false, pageID: nil))
         let own = try await page.perform(.init(operation: "personalRead", path: "x"))
         let other = try await page.perform(.init(operation: "read", path: "x"))
         #expect(!notice && shared && own == .text("YQ==") && other == .text("bmV3"))
@@ -344,5 +344,61 @@ import Testing
         if NoodletSaves.authoritative(unavailable: false, empty: true) { try await local.hide() }
         let hidden = try? await page.perform(read)
         #expect(hidden == nil)
+    }
+
+    @Test func originSurvivesRelaunchAndRenewalForBothStores() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let local = NoodletSaves(folder: folder)
+        try await prepare(local)
+        let first = offline(local), second = offline(local)
+        var shared = NoodletStoreCall(operation: "write", path: "x", data: "YQ==")
+        shared.pageID = second.pageID // Only the host can supply the writer.
+        _ = try await first.perform(shared)
+        _ = try await second.perform(.init(operation: "personalWrite", path: "x", data: "Yg=="))
+        let hub = Hub(grant)
+        await hub.configure(forget: true)
+        let reopened = NoodletSaves(folder: folder)
+        await reopened.resume(using: try await online(hub))
+        let calls = await hub.received.map(\.1)
+        #expect(calls.count == 3)
+        #expect(first.pageID != second.pageID)
+        #expect(calls.allSatisfy { $0.pageID == ($0.isPersonal ? second.pageID : first.pageID) })
+    }
+
+    @Test func otherWindowReceivesTheEventBeforeAndAfterTheReplyEvenOnACacheHit() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let local = NoodletSaves(folder: folder)
+        try await prepare(local)
+        let hub = Hub(grant)
+        let link = try await online(hub)
+        let first = PhoneNoodletStore(supportsPersonalStore: true, link: link, saves: local)
+        let second = PhoneNoodletStore(supportsPersonalStore: true, link: link, saves: local)
+        let event: HubPairing.NoodletChange = (path: "x", personal: false, pageID: first.pageID)
+        let early = Mutex(false)
+        await hub.configure {
+            let received = await second.prepareChange(event)
+            early.withLock { $0 = received }
+        }
+        _ = try await first.perform(.init(operation: "write", path: "x", data: "bmV3"))
+        await local.resume(using: link)
+        let suppressed = await first.prepareChange(event)
+        let delivered = await second.prepareChange(event)
+        let value = try await second.perform(.init(operation: "read", path: "x"))
+        #expect(early.withLock { $0 })
+        #expect(!suppressed && delivered && value == .text("bmV3"))
+    }
+
+    @Test func disablingWhileAccountStatusLagsPreservesUnsentEdits() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let local = NoodletSaves(folder: folder)
+        try await prepare(local)
+        _ = try await offline(local).perform(.init(operation: "write", path: "x", data: "YQ=="))
+        let retire = NoodletSaves.authoritative(unavailable: false, disabled: true, empty: true)
+        #expect(!retire)
+        if retire { try await local.hide() }
+        let hub = Hub(grant)
+        await local.resume(using: try await online(hub))
+        let calls = await hub.received
+        #expect(calls.count == 1 && calls.first?.1.data == "YQ==")
     }
 }

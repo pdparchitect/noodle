@@ -582,12 +582,12 @@ struct NoodletDeviceScreen: View {
             // A noodlet with no keys still gets the View button's menu; its other buttons stay its own.
             if !small { hardware.attach(page.manifest.controls ?? Gamepad(), onKey: { if !readsControllers { press($0) } }) }
             // Subscribe before loading so even changes during startup are buffered.
-            let changes = chats.pairing.noodletChanges(for: opening.id)
+            let changes = chats.pairing.noodletChanges(for: opening.id, excluding: store.pageID)
             try await page.load()
             // WebKit gives the Gamepad API controllers only while its view is the first responder.
             if !small { page.web.becomeFirstResponder() }
             await NoodletDownload.cleanup(cache, id: opening.id, playing: root, before: opened)
-            if let saves = store.saves, (try? await store.link.connected()) == true {
+            if let saves = store.saves, (try? store.link.connected()) == true {
                 await saves.resume(using: store.link)
                 if await saves.refresh(using: store.link), !Task.isCancelled {
                     await page.dataChanged(path: nil, personal: nil)

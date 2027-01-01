@@ -94,7 +94,7 @@ extension HubChats {
             let local = saves(at: folder)
             try? await local.expire()
             guard reconnected, offersNoodlets, root == saveRoot,
-                  NoodletSaves.authoritative(unavailable: library.unavailable, empty: library.noodlets.isEmpty) else { continue }
+                  NoodletSaves.authoritative(unavailable: library.unavailable, disabled: library.disabled, empty: library.noodlets.isEmpty) else { continue }
             guard library.noodlets.contains(where: { $0.id == id }) else {
                 localStores.removeValue(forKey: folder)
                 try? await local.hide()

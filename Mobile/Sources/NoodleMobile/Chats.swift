@@ -312,7 +312,7 @@ enum WidgetLibraryState {
     /// Whether the Hub and the person's plan include browsers; a Hub from before it could say includes them.
     var offersBrowsers: Bool { pairing.status?.offersBrowsers != false }
     /// Whether the Hub and the person's plan include noodlets; a Hub from before it could say includes them.
-    var offersNoodlets: Bool { pairing.status?.offersNoodlets != false }
+    var offersNoodlets: Bool { pairing.status?.offersNoodlets != false && library.disabled != true }
 
     /// Whether the live stream from the Hub is open.
     private(set) var isConnected = false
@@ -392,12 +392,12 @@ enum WidgetLibraryState {
     /// An interrupted refresh keeps the last list and its downloads. Only the
     /// Hub's answer can retire an item, including one removed while we were away.
     func refreshNoodlets(reconnecting: Bool = false) async throws {
-        guard offersNoodlets, pairing.status?.hasLibrary == true else { return }
+        guard pairing.status?.hasLibrary == true else { return }
         let known = Set(library.noodlets.map(\.id))
-        let resuming = library.unavailable == true
+        let resuming = library.unavailable == true || library.disabled == true
         try await library.refresh()
         let listed = Set(library.noodlets.map(\.id))
-        guard offersNoodlets, NoodletSaves.authoritative(unavailable: library.unavailable, empty: listed.isEmpty) else { return }
+        guard offersNoodlets, NoodletSaves.authoritative(unavailable: library.unavailable, disabled: library.disabled, empty: listed.isEmpty) else { return }
         // Opening a grant also sends noodletsChanged. Do not let it trigger an
         // endless cycle of grant requests if a save was refused for quota.
         if reconnecting || resuming || known != listed {

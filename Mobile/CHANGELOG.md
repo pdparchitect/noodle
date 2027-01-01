@@ -5,7 +5,7 @@
 ### Added
 
 - Library keeps the previous list while Applet restarts and clears it after confirmed removal.
-- Open noodlets can pick up changes you make on another device.
+- Open noodlets can pick up changes you make in another window or on another device.
 - Shared noodlets can keep your own favourites and progress on the Hub.
 - With an updated Hub, open a noodlet once online to prepare its offline saves. Each store keeps up to 1,024 files and 64 MiB offline. Additional files need a connection. Unsent changes expire after 30 days. Chats tells you if any expired.
 
@@ -15,6 +15,7 @@
 
 ### What to Test
 
+- Save in one of two windows showing the same noodlet. Only the other window should receive the change notification. Disable noodlets on the Hub with an unsent save, then re-enable them and check that it syncs.
 - Leave a game running while Applet restarts. Confirm its local progress stays available. Try a game downloaded before this update while offline, then open it online to prepare its saves.
 - Open the same noodlet on two devices. Check that it can see changes to shared files on both devices and personal changes only for the same person. Disconnect and reconnect one device while the noodlet stays open.
 - Open a downloaded game in Airplane Mode. Reconnect, change the game on the Hub and open it again. Keep playing until the update notice appears, then reopen it to see the new version. Check that removing access blocks the next offline opening after Library refreshes.
