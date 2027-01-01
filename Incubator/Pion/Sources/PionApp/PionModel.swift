@@ -147,21 +147,19 @@ import UniformTypeIdentifiers
          }, browserStagingRoot: URL? = nil,
          browserConnection: @escaping @Sendable (BrowserRequest) async throws -> BrowserResponse = { _ in
              throw BrowserError("Pion’s browser library is unavailable.")
-         }, appletConnection: AppletToolProvider.Transport? = nil, appletHost: EmbeddedAppletHost? = nil) {
+         }, appletConnection: AppletToolProvider.Transport? = nil, embeddedApplets: AppletController? = nil) {
         repository = WorkspaceRepository(rootURL: root, launcherExecutableURL: launcher)
         computers = ComputerController(repository: repository, embedded: true, connection: computerConnection)
         browsers = BrowserController(repository: repository, embedded: true, connection: browserConnection)
         // Always provide a transport, including in scenarios. A missing host must never
         // fall back to launching the standalone companion or resolving its links.
-        applets = AppletController(connection: { request in
+        applets = embeddedApplets ?? AppletController(connection: { request in
             guard let appletConnection else { throw AppletError("Pion’s applet library is unavailable.") }
             return try await appletConnection(request)
-        }, surface: { request in
-            guard let appletHost else { throw AppletError("Pion’s applet library is unavailable.") }
-            return try await appletHost.surface(request)
-        }, liveHub: { request in
-            guard let appletHost else { throw AppletError("Pion’s applet library is unavailable.") }
-            return try await appletHost.hub(request)
+        }, surface: { _ in
+            throw AppletError("Pion’s applet library is unavailable.")
+        }, liveHub: { _ in
+            throw AppletError("Pion’s applet library is unavailable.")
         }, isInstalled: { appletConnection != nil })
         connectionsController = ToolConnectionsController(repository: repository)
         transcriptPositions = TranscriptPositionStore(fileURL: root.appendingPathComponent("scroll-positions.json"))
