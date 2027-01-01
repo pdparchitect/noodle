@@ -11,7 +11,7 @@ All notable changes to Noodle are documented here, following
 ### Added
 
 - On Windows, Noodle can add the text of your voice messages, turned into words on your own PC. It asks first and downloads a 148 MB speech model once. Change it any time in Settings > Conversation.
-- On Windows, a bot can ask to use a tool in chat. Choose an existing connection, sign in to another account or select Not Now. Only the bot’s owner sees the choices.
+- A bot can ask to use a tool in chat. Choose an existing connection, sign in to another account or select Not Now. Only the bot’s owner sees the choices.
 - A shared noodlet can keep your own settings and progress alongside data everyone can change.
 - Someone watching a noodlet live through a shared Hub gets their own page, with the same personal saves as on their phone. After a dropped connection the page stays ready for two minutes.
 - Open noodlets can refresh when their data changes on the Hub or another device, and catch up after reconnecting.
