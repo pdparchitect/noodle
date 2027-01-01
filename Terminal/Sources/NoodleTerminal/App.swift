@@ -188,7 +188,7 @@ struct Command {
     private var onScreen: [String] = []
     private var cursorAt = (row: 1, column: 1)
     private var redrawScheduled = false
-    private var bodies: [UUID: (width: Int, body: String, lines: [String])] = [:]
+    private var bodies: [UUID: (width: Int, body: String, files: [UUID], reactions: [LinkReaction], lines: MessageLines)] = [:]
     private var lastTranscript: (key: HubList.Row.Key?, count: Int) = (nil, 0)
     private var clearing: Task<Void, Never>?
     private var flushing: Task<Void, Never>?
@@ -523,7 +523,8 @@ struct Command {
                 lines.append(" " + author.styled([.bold, message.author == .you ? .person : .bot]) + "  "
                              + fitted(about, to: max(0, width - columns(of: author) - 3)).styled(.dim))
             }
-            if !message.body.isEmpty { lines += body(of: message, width: bodyWidth).map { "   " + $0 } }
+            let content = body(of: message, width: bodyWidth)
+            lines += content.body.map { "   " + $0 }
             if let reason = chats.unsent[message.id] ?? nil {
                 lines += wrapped(reason, width: bodyWidth).map { "   " + $0.styled(.red) }
             }
@@ -537,20 +538,21 @@ struct Command {
                 let text = attachment.url.map { "🔗 " + (attachment.card?.title ?? $0.absoluteString) }
                     ?? "📎 \(attachment.filename) · \(ByteCountFormatter.string(fromByteCount: Int64(attachment.byteCount), countStyle: .file))"
                 lines.append("   " + fitted(text, to: bodyWidth).styled(.dim))
+                if let badges = content.files[attachment.id] { lines.append("   " + badges) }
             }
-            if !message.reactions.isEmpty {
-                lines.append("   " + fitted(message.reactions.map(\.emoji).joined(separator: " "), to: bodyWidth))
-            }
+            if !content.whole.isEmpty { lines.append("   " + content.whole) }
             spans[message.id] = start..<lines.count
         }
         return (lines, spans)
     }
 
-    /// A message's words as drawn, worked out once for each width and wording.
-    private func body(of message: LinkMessage, width: Int) -> [String] {
-        if let kept = bodies[message.id], kept.width == width, kept.body == message.body { return kept.lines }
-        let lines = MarkdownText.lines(message.body, width: width)
-        bodies[message.id] = (width, message.body, lines)
+    /// Keep wrapped text and the reactions on each part until one of them changes.
+    private func body(of message: LinkMessage, width: Int) -> MessageLines {
+        let files = message.attachments.map(\.id)
+        if let kept = bodies[message.id], kept.width == width, kept.body == message.body,
+           kept.files == files, kept.reactions == message.reactions { return kept.lines }
+        let lines = MessageLines(message, width: width)
+        bodies[message.id] = (width, message.body, files, message.reactions, lines)
         return lines
     }
 

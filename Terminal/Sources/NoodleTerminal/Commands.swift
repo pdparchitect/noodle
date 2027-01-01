@@ -56,7 +56,7 @@ extension App {
                 [unowned self] _ in chooseNotifications()
             },
             Command(name: "copy", summary: "Copy the chosen message, or the newest", isAvailable: hasMessages) { [unowned self] _ in copyMessage() },
-            Command(name: "react", argument: "emoji", summary: "React to the chosen message, or the newest", isAvailable: hasMessages,
+            Command(name: "react", argument: "emoji", summary: "React to a message, paragraph or file", isAvailable: hasMessages,
                     options: { HubChats.reactions.map { Picker.Item(id: $0, label: $0) } }) {
                 [unowned self] in react($0)
             },
@@ -352,17 +352,33 @@ extension App {
     private func react(_ emoji: String) {
         guard let (row, message) = target({ row?.chats.unsent[$0.id] == nil }) else { return }
         guard row.chats.unsent[message.id] == nil else { return tell("A message that wasn't delivered can't have reactions.") }
-        if !emoji.isEmpty { return perform { try await row.chats.toggleReaction(emoji, on: message) } }
-        Task {
-            guard let item = await choose("reactions", filterable: false, {
-                let current = row.chats.messages(of: row.thread).first { $0.id == message.id } ?? message
-                return HubChats.reactions.map { emoji in
-                    let mine = current.reactions.contains(LinkReaction(author: .you, emoji: emoji))
-                    return Picker.Item(id: emoji, label: emoji, detail: mine ? "Take back" : "React", current: mine)
+        perform { [self] in
+            let parts = MessageLines.reactionParts(of: message)
+            var target: ReactionPart?
+            if !parts.isEmpty {
+                let choices = [Picker.Item(id: "all", label: "Whole message")] + parts.enumerated().map { index, part in
+                    let file = message.attachments.first { $0.id == part.attachmentID }
+                    let label = part.text ?? file?.card?.title ?? file?.filename ?? "Attachment"
+                    let mine = message.reactions.filter { $0.part == part && $0.author == .you }.map(\.emoji)
+                    return Picker.Item(id: String(index), label: "\(index + 1). \(printable(label))", detail: mine.joined(separator: " "))
                 }
-            }) else { return }
+                guard let choice = await choose("part to react to", { choices }) else { return }
+                if let index = Int(choice.id) { target = parts[index] }
+            }
+            let part = target
+            var picked = emoji
+            if emoji.isEmpty {
+                guard let item = await choose("reactions", filterable: false, {
+                    let current = row.chats.messages(of: row.thread).first { $0.id == message.id } ?? message
+                    return HubChats.reactions.map { emoji in
+                        let mine = current.reactions.contains(LinkReaction(author: .you, emoji: emoji, part: part))
+                        return Picker.Item(id: emoji, label: emoji, detail: mine ? "Take back" : "React", current: mine)
+                    }
+                }) else { return }
+                picked = item.id
+            }
             let latest = row.chats.messages(of: row.thread).first { $0.id == message.id } ?? message
-            do { try await row.chats.toggleReaction(item.id, on: latest) } catch { tell(error.localizedDescription) }
+            try await row.chats.toggleReaction(picked, on: latest, part: part)
         }
     }
 

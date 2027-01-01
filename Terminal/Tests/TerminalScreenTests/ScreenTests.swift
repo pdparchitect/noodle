@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
+import HubLink
 @testable import TerminalScreen
 import XCTest
 
@@ -212,5 +213,41 @@ extension SlashCommand {
         self.init("/x")!
         self.name = name
         self.rest = rest
+    }
+}
+
+final class MessageLinesTests: XCTestCase {
+    func testRepeatedWordsAttachmentsAndLegacyReactionsKeepTheirPlaces() {
+        let file = LinkAttachment(id: UUID(), filename: "report.txt", mediaType: "text/plain", byteCount: 4)
+        let repeated = ReactionPart(text: "Ready?", occurrence: 2)
+        let attachment = ReactionPart(attachmentID: file.id)
+        let message = LinkMessage(id: UUID(), conversationID: UUID(), author: .bot(UUID()), body: "Ready?\n\nReady?",
+                                  createdAt: Date(), delivered: true, attachments: [file],
+                                  reactions: [.init(author: .you, emoji: "👍", part: repeated),
+                                              .init(author: .you, emoji: "👍", part: attachment),
+                                              .init(author: .you, emoji: "✅"),
+                                              .init(author: .bot(UUID()), emoji: "❓", part: .init(text: "gone"))])
+        let lines = MessageLines(message, width: 50)
+        XCTAssertEqual(lines.body, ["Ready?", "", "Ready?", "👍"])
+        XCTAssertEqual(lines.files, [file.id: "👍"])
+        XCTAssertEqual(lines.whole, "✅ ❓")
+        XCTAssertEqual(MessageLines.reactionParts(of: message), [.init(text: "Ready?"), repeated, attachment])
+    }
+
+    func testLongParagraphDisplaysBeyondTheQuotedWords() {
+        let paragraph = String(repeating: "x", count: 600)
+        let message = LinkMessage(id: UUID(), conversationID: UUID(), author: .you, body: paragraph + "\n\nNext",
+                                  createdAt: Date(), delivered: true, reactions: [.init(author: .you, emoji: "👍", part: .init(text: "xxx"))])
+        XCTAssertEqual(MessageLines(message, width: 700).body, [paragraph, "👍", "", "Next"])
+    }
+
+    func testTakingBackAReactionFromADifferentLayout() {
+        var message = LinkMessage(id: UUID(), conversationID: UUID(), author: .you, body: "Hello", createdAt: Date(), delivered: true)
+        XCTAssertEqual(MessageLines.reactionParts(of: message), [])
+        message.body = "One\n\nTwo\n\nThree"
+        let chunk = ReactionPart(text: "Two\n\nThree")
+        message.reactions = [.init(author: .you, emoji: "👍", part: chunk)]
+        XCTAssertEqual(MessageLines.reactionParts(of: message).last, chunk)
+        XCTAssertEqual(MessageLines(message, width: 50).body, ["One", "", "Two", "👍", "", "Three"])
     }
 }
