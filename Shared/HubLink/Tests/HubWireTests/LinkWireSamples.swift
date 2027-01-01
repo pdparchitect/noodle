@@ -575,6 +575,7 @@ enum LinkWireSamples {
             S.event("computerCreated", .computerCreated(requestID: id(0xA9), computer: fullComputer, error: nil)),
             S.event("computerCreated.failed", .computerCreated(requestID: id(0xA9), computer: nil, error: "No space left.")),
             S.event("browsersChanged", .browsersChanged),
+            S.event("noodletDataChanged", .noodletDataChanged(noodletID: id(0x11), path: "book", personal: false)),
             S.event("noodletsChanged", .noodletsChanged),
             S.event("surfaceOpened", .surfaceOpened(sessionID: id(0x99))),
             S.event("surfaceFailed", .surfaceFailed(reason: "The noodlet stopped.")),

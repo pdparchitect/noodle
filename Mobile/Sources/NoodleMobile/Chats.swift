@@ -1270,6 +1270,7 @@ enum WidgetLibraryState {
         var opened = false
         do {
             let events = try await pairing.subscribe()
+            pairing.refreshOpenNoodlets()
             opened = true
             isConnected = true
             isConnecting = false
@@ -1355,6 +1356,9 @@ enum WidgetLibraryState {
             else { making.removeValue(forKey: id)?.resume(throwing: LinkError(error ?? "The Hub could not make the computer.")) }
         // Live views have their own channels.
         case .surfaceOpened, .surfaceFailed, .surfaceControls:
+            return
+        case .noodletDataChanged(let id, let path, let personal):
+            pairing.noodletDataChanged(id, path: path, personal: personal)
             return
         case .noodletsChanged:
             try await library.refresh()

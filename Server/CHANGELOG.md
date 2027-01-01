@@ -4,6 +4,8 @@
 
 ### Added
 
+- Open noodlets can refresh shared data when another device saves a change and catch up after reconnecting.
+
 - Secrets stay with the owner.
 - A shared noodlet can keep personal saves for each person on the Hub. Retrying a save keeps newer edits intact.
 

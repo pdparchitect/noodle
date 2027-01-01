@@ -9,6 +9,28 @@ import Observation
     /// The private share last sent that the Hub has not confirmed: what was in it, as a hash, and its message.
     @ObservationIgnored var unansweredShare: (content: Int, messageID: UUID)?
 
+    public typealias NoodletChange = (path: String?, personal: Bool?)
+    @ObservationIgnored private var notices: [UUID: (id: UUID, sink: AsyncStream<NoodletChange>.Continuation)] = [:]
+
+    /// Each running copy gets its own stream. A nil path asks it to refresh both stores.
+    public func noodletChanges(for id: UUID) -> AsyncStream<NoodletChange> {
+        let key = UUID()
+        let (stream, sink) = AsyncStream<NoodletChange>.makeStream(bufferingPolicy: .bufferingNewest(64))
+        sink.onTermination = { [weak self] _ in Task { @MainActor in self?.notices[key] = nil } }
+        notices[key] = (id, sink)
+        return stream
+    }
+
+    public func noodletDataChanged(_ id: UUID, path: String, personal: Bool) {
+        for notice in notices.values where notice.id == id {
+            if case .dropped = notice.sink.yield((path, personal)) { notice.sink.yield((nil, nil)) }
+        }
+    }
+
+    public func refreshOpenNoodlets() {
+        for notice in notices.values { notice.sink.yield((nil, nil)) }
+    }
+
     @ObservationIgnored private var pathRevision = 0
     @ObservationIgnored private var foreground = false
     @ObservationIgnored private var openings: [UUID: HubOpening] = [:]
@@ -277,6 +299,8 @@ import Observation
 
     /// Forgets the Hub at once, keeping only what telling it takes until `sendLeave` has.
     public func leave() {
+        for notice in notices.values { notice.sink.finish() }
+        notices.removeAll()
         returning?.cancel()
         for opening in openings.values { opening.invalidate() }
         trial?.cancel()

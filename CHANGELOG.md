@@ -8,6 +8,8 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
+- Open noodlets can refresh shared data when another device saves a change and catch up after reconnecting.
+
 - A shared noodlet can keep your own settings and progress alongside data everyone can change.
 
 ## [0.122.0] - 2027-01-01

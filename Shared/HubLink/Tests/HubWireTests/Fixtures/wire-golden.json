@@ -313,6 +313,13 @@
       }
     }
   },
+  "event.noodletDataChanged" : {
+    "noodletDataChanged" : {
+      "noodletID" : "00000000-0000-0000-0000-000000000011",
+      "path" : "book",
+      "personal" : false
+    }
+  },
   "event.noodletsChanged" : {
     "noodletsChanged" : {
 

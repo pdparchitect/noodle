@@ -11,6 +11,20 @@ import NoodletFormat
 /// to what it asks through `noodle`. Its data and secrets go to a `NoodletStore`, its web requests
 /// through `WebNetwork`, and what depends on the app running it to `host`.
 @MainActor public final class NoodletBridge {
+    public nonisolated static func dataChangeScript(path: String?, personal: Bool?) throws -> String {
+        var detail: [String: Any] = ["path": NSNull(), "key": NSNull(), "personal": NSNull()]
+        if let path, let personal {
+            detail["path"] = path
+            detail["personal"] = personal
+            if path.hasPrefix("storage/"), path.hasSuffix(".json"),
+               let key = path.dropFirst(8).dropLast(5).removingPercentEncoding {
+                detail["key"] = key
+            }
+        }
+        let json = try JSONSerialization.data(withJSONObject: detail)
+        return "window.dispatchEvent(new CustomEvent('noodledatachange', {detail: \(String(decoding: json, as: UTF8.self))}))"
+    }
+
     public static let unknownOperation = AppletError("Unknown bridge operation.")
     /// What every page may use; an app adds its own, such as "files" or "window".
     public static let commonFeatures = ["storage", "data", "secrets", "network"]

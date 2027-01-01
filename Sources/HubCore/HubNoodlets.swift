@@ -41,6 +41,7 @@ struct HubSharedNoodlet {
     /// What bots shared with a user posted in their conversations with them.
     private let shared: (HubUser) -> [UUID: HubSharedNoodlet]
     private let now: () -> Date
+    var changed: ((UUID, LinkEvent) -> Void)?
     private var grants: [UUID: Grant] = [:]
     /// Calls arriving in pieces, by their id, until the last piece.
     private var pending: [UUID: (grant: UUID, total: Int, data: Data, started: Date)] = [:]
@@ -367,6 +368,7 @@ struct HubSharedNoodlet {
             let bots = limit == nil ? [] : access.botOwners.compactMap { $0.value == owner ? $0.key : nil }
             request.storeContext = try AppletStoreContext(storeID: storeID(for: grant), limit: limit, bots: bots, localOwner: access.isPersonal && user == owner)
         }
+        let writing = call.isWrite
         // Older companions must reject retryable writes rather than commit them without a receipt.
         if call.writeID != nil && call.operation == "write" { call.operation = "writeOnce" }
         request.store = call
@@ -374,6 +376,17 @@ struct HubSharedNoodlet {
         _ = try granted(piece.grant, to: user)
         if call.operation == "secret", let bot, access.owner(ofBot: bot) != user {
             return try JSONEncoder().encode(call.withoutSecrets())
+        }
+        if writing, reply.stored == .bool(true), reply.repeatedWrite != true, let path = call.path {
+            var sent = Set<UUID>()
+            for target in grants.values where target.noodlet == grant.noodlet && target.bot == grant.bot {
+                guard !call.isPersonal || target.user == user, !sent.contains(target.user),
+                      now().timeIntervalSince(target.used) < Self.lifetime,
+                      let person = access.users.first(where: { $0.id == target.user }), !person.isSuspended,
+                      access.offers(.noodlets, to: person), target.mayOpen() else { continue }
+                sent.insert(target.user)
+                changed?(target.user, .noodletDataChanged(noodletID: grant.noodlet, path: path, personal: call.isPersonal))
+            }
         }
         return try JSONEncoder().encode(reply.stored ?? .null)
     }

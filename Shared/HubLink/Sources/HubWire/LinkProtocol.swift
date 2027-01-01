@@ -1019,6 +1019,7 @@ public enum LinkEvent: Codable, Equatable, Sendable {
     case browsersChanged
     /// This user's noodlets changed, or one was opened.
     case noodletsChanged
+    case noodletDataChanged(noodletID: UUID, path: String, personal: Bool)
     /// A surface channel is ready; video follows as `LinkSurface` packets.
     case surfaceOpened(sessionID: UUID)
     /// What a surface channel was opened for could not be shown, and why; the channel ends.

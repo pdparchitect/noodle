@@ -12,6 +12,7 @@ import XCTest
 @MainActor final class HubPlayTests: XCTestCase {
     private final class Runner: HubNoodletRunning {
         var capabilities: [String]?
+        var repeated = false, overtaken = false
         var saves: [AppletRequest] = []
         var revision: String?
         let artifact = UUID()
@@ -37,7 +38,8 @@ import XCTest
             }
             if request.operation == .store {
                 saves.append(request)
-                response.stored = .bool(true)
+                response.repeatedWrite = repeated
+                response.stored = overtaken ? .text("overtaken") : .bool(true)
             }
             if request.operation == .noodletUpdate {
                 guard request.artifactID == artifact, request.owner == item.bot?.lowercased() else {
@@ -124,9 +126,32 @@ import XCTest
             _ = try await secret(one, owner, action)
             XCTAssertEqual(runner.saves.last?.store?.action, action)
         }
+        var recipients = [UUID]()
+        var events = [LinkEvent]()
+        stores.changed = { recipients.append($0); events.append($1) }
+        _ = try await ask(one, owner, "write")
+        XCTAssertEqual(Set(recipients), [owner.id, guest.id])
+        XCTAssertEqual(events, Array(repeating: .noodletDataChanged(noodletID: id, path: "book", personal: false), count: 2))
+        recipients.removeAll()
+        events.removeAll()
+        runner.repeated = true
+        _ = try await ask(one, owner, "write")
+        runner.repeated = false
+        runner.overtaken = true
+        _ = try await ask(one, owner, "write")
+        runner.overtaken = false
+        shared = false
+        _ = try await ask(one, owner, "write")
+        XCTAssertEqual(recipients, [owner.id])
+        shared = true
+        recipients.removeAll()
+        events.removeAll()
         let owned = try await ask(one, owner)
+        XCTAssertEqual(recipients, [owner.id])
+        XCTAssertEqual(events, [.noodletDataChanged(noodletID: id, path: "book", personal: true)])
         let first = try await ask(phone, guest)
         XCTAssertEqual(runner.saves.last?.storeContext?.limit, 12345)
+        XCTAssertEqual(recipients, [owner.id, guest.id])
         XCTAssertNotNil(first)
         XCTAssertNotEqual(owned, first)
         let second = try await ask(laptop, guest, "personalRead")

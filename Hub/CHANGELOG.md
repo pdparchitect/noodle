@@ -4,6 +4,8 @@
 
 ### Added
 
+- Open noodlets can refresh shared data when another device saves a change and catch up after reconnecting.
+
 - Secrets stay with the owner.
 - Shared noodlets can save settings and progress separately for each person. Sharing again within 30 days restores their saves.
 

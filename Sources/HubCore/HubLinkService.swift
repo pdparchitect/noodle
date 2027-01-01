@@ -181,6 +181,7 @@ import ProductIdentity
         customName = settings?.name ?? ""
         alternatePort = settings?.alternatePort
         bots?.placeName = hubName
+        noodlets?.changed = { [weak self] user, event in self?.push(event, to: user) }
         bots?.onChange = { [weak self] user, event in
             self?.push(event, to: user)
             if case .botsChanged = event { self?.noodlets?.botsChanged() }

@@ -4,6 +4,8 @@
 
 ### Added
 
+- Open noodlets can refresh shared data when another device saves a change and catch up after reconnecting.
+
 - Noodlets can save personal data separately from shared data. A bot testing a noodlet gets its own test saves.
 
 ## [0.43.0] - 2027-01-01

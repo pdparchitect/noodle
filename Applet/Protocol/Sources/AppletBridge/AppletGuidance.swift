@@ -204,6 +204,8 @@ public enum AppletGuidance {
         They have the same get/set/list and read/write/list methods. Never fall back to shared storage or
         copy personal values there unless that person asks. Bots get their own test store. A noodlet can read
         what you keep in it. Only open noodlets from people you trust.
+        Listen for "noodledatachange" on window to re-read a saved value. Event detail has path, key
+        (null for a data file), and personal. All three are null after reconnect, so refresh both stores.
         `await noodle.storage.set(key, JSON_value)` / `get(key)` / `list()` persist small values
         and name them. `await noodle.data.write(relativePath, data)` takes a string, Blob,
         ArrayBuffer or typed array; `read(relativePath)` returns a Blob; `list(prefix)` returns
