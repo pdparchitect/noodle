@@ -92,7 +92,8 @@
       }),
       storage:Object.freeze({
         get:async name => { const bytes = await readBytes(key(name)); return bytes === null ? null : JSON.parse(new TextDecoder().decode(bytes)); },
-        set:(name, value) => writeBytes(key(name), JSON.stringify(value)),
+        // JSON has no undefined: kept as text it could never be read back.
+        set:(name, value) => writeBytes(key(name), JSON.stringify(value) ?? 'null'),
         list:async () => (await list(STORAGE)).map(entry => entry.path.slice(STORAGE.length))
           .filter(name => name.endsWith('.json') && !name.includes('/')).map(name => decodeURIComponent(name.slice(0, -5)))
       }),

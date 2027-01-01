@@ -13,6 +13,8 @@
 - Opening a noodlet while another device checks for updates no longer causes an unnecessary full download.
 - A click in a noodlet can still show its shared files in Finder when personal saves are available.
 
+- A noodlet that stores nothing under a name with `noodle.storage.set` can read that name again, as `null`, instead of failing each time.
+
 ## [0.43.0] - 2027-01-01
 
 ### Added
