@@ -23,6 +23,14 @@ struct FloatingCorner: Equatable {
         return result
     }
 
+    /// Keep a return target on the visible edge even when the composer fills the chat.
+    func tabFrame(for picture: CGRect, in area: CGRect, size: CGSize) -> CGRect {
+        let width = min(44, size.width), height = min(picture.isEmpty ? 44 : 60, size.height)
+        let center = picture.isEmpty ? area.midY : picture.midY
+        return CGRect(x: left ? 0 : size.width - width,
+                      y: min(max(0, center - height / 2), size.height - height), width: width, height: height)
+    }
+
     func frame(for size: CGSize, in area: CGRect, drag: CGSize = .zero, typing: Bool = false) -> CGRect {
         guard size.width > 0, size.height > 0, area.width >= 112, area.height >= 68 else { return .zero }
         let bounds = area.insetBy(dx: 12, dy: 12)
@@ -81,7 +89,9 @@ struct FloatingStage<Content: View>: View {
         let viewport = small ? (nativeSize ?? size) : size
         let frame = small ? corner.frame(for: viewport, in: area, drag: drag, typing: typing) : CGRect(origin: .zero, size: size)
         let scale = min(frame.width / max(viewport.width, 1), frame.height / max(viewport.height, 1))
-        let tucked = small && corner.tucked
+        let needsTab = small && frame.isEmpty
+        let tab = small && (corner.tucked || needsTab)
+        let target = tab ? corner.tabFrame(for: frame, in: area, size: size) : frame
         content()
             .frame(width: viewport.width, height: viewport.height)
             .scaleEffect(scale)
@@ -93,19 +103,22 @@ struct FloatingStage<Content: View>: View {
             .clipShape(RoundedRectangle(cornerRadius: small ? 16 : 0)
                 .inset(by: small ? 0 : -max(size.width, size.height)))
             .shadow(color: .black.opacity(small ? 0.25 : 0), radius: 7, y: 3)
-            .opacity(tucked || frame == .zero ? 0 : 1)
-            .frame(width: tucked ? 44 : frame.width, height: tucked ? 60 : frame.height)
+            .opacity(tab || frame.isEmpty ? 0 : 1)
+            .frame(width: target.width, height: target.height)
             .overlay {
-                if tucked && frame != .zero {
-                    Button { corner.tucked = false } label: {
+                if tab {
+                    Button {
+                        corner.tucked = false
+                        if needsTab { restore() }
+                    } label: {
                         Image(systemName: corner.left ? "chevron.right" : "chevron.left")
-                            .font(.headline).frame(width: 44, height: 60)
+                            .font(.headline).frame(width: target.width, height: target.height)
                             .background(.regularMaterial, in: .capsule)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Show \(title)")
-                    .highPriorityGesture(DragGesture().onEnded { _ in corner.tucked = false })
-                } else if small && frame != .zero {
+                    .accessibilityLabel(needsTab ? "Expand \(title)" : "Show \(title)")
+                    .highPriorityGesture(DragGesture().onEnded { _ in corner.tucked = false }, isEnabled: !needsTab)
+                } else if small {
                     FloatingButtons(title: title, restore: restore, close: close, move: { corner = $0 })
                         .highPriorityGesture(DragGesture(coordinateSpace: .global)
                             .updating($drag) { value, drag, _ in drag = value.translation }
@@ -115,7 +128,7 @@ struct FloatingStage<Content: View>: View {
                             })
                 }
             }
-            .position(x: tucked ? (corner.left ? area.minX + 22 : area.maxX - 22) : frame.midX, y: frame.midY)
+            .position(x: target.midX, y: target.midY)
             .animation(reduceMotion ? nil : .snappy, value: corner)
             .animation(reduceMotion ? nil : .snappy, value: small)
     }
@@ -143,11 +156,17 @@ struct FloatingStage<Content: View>: View {
     var picture: CGSize?
     weak var page: UIView?
     var separate = false
-    var systemPicture = false
+    var stopSystemPicture: (() -> Void)?
+    var systemPicture: Bool { stopSystemPicture != nil }
+    var visible: Bool { active != nil && !separate && !systemPicture }
+    var coversChat: Bool { visible && !small }
 
     func open(_ hub: AnyObject?, _ item: LiveItem?, @ViewBuilder view: () -> some View) {
         let owner = hub.map(ObjectIdentifier.init)
         if let active, active.source == item?.id, active.hub == owner {
+            // The system can finish dismissing PiP after we have already reopened the stream.
+            stopSystemPicture?()
+            stopSystemPicture = nil
             separate = false
             restore()
             return
@@ -197,7 +216,7 @@ struct FloatingStage<Content: View>: View {
         small = false
         separate = false
         onTV = false
-        systemPicture = false
+        stopSystemPicture = nil
         page = nil
         picture = nil
     }
@@ -209,7 +228,7 @@ struct FloatingStage<Content: View>: View {
     }
 
     var canMinimize: Bool {
-        active?.source != nil && !small && !onTV && !separate && !systemPicture
+        coversChat && active?.source != nil && !onTV
     }
 
     func minimize() {
@@ -261,7 +280,7 @@ struct PlayerLayer: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        let covered = player.active != nil && !player.small && !player.separate
+        let covered = player.coversChat
         content
             .accessibilityHidden(covered)
             .allowsHitTesting(!covered)
@@ -286,9 +305,9 @@ struct PlayerLayer: ViewModifier {
                         .onAppear { player.mounted(active.id) }
                         .onDisappear { Task { @MainActor in player.ended(active.id) } }
                         .id(active.id)
-                        .opacity(player.separate || player.systemPicture ? 0 : 1)
-                        .allowsHitTesting(!player.separate && !player.systemPicture)
-                        .accessibilityHidden(player.separate || player.systemPicture)
+                        .opacity(player.visible ? 1 : 0)
+                        .allowsHitTesting(player.visible)
+                        .accessibilityHidden(!player.visible)
                         .onChange(of: size, initial: true) { if !player.small { lastSize = size } }
                         .onChange(of: player.small) { if !player.small { lastSize = size } }
                     }

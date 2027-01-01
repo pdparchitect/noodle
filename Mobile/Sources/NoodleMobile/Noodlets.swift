@@ -363,12 +363,12 @@ struct NoodletDeviceScreen: View {
             ZStack {
                 if onTV {
                     Color.black.ignoresSafeArea()
-                    if screenControls == nil { ConnectedControllersView() }
+                    if screenControls == nil && gameMenu.selected == nil { ConnectedControllersView() }
                 } else if let page, !separate {
                     MovableView(view: page.web).ignoresSafeArea(edges: fullScreen ? .all : .bottom)
                 }
-                if let screenControls, page != nil, !small {
-                    GamepadOverlay(gamepad: screenControls, haptics: haptics) { change in
+                if page != nil, !small {
+                    PlayerControls(controls: screenControls, menu: gameMenu, onTV: onTV, haptics: haptics) { change in
                         feedback.touched()
                         press(change)
                     }

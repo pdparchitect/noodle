@@ -99,6 +99,32 @@ import XCTest
         return NoodletMenu(choices: games, current: games.last?.id, fromPlay: true)
     }
 
+    func testPhoneSteersTVMenuWithoutAConnectedController() {
+        let hardware = HardwareGamepad(), menu = GameMenu()
+        var exits = 0
+        func press(_ key: String) { menu.phoneKey(.init(key: key, pressed: true)) }
+        menu.present(playMenu(3), hardware: hardware) { exits += 1 }
+        press("left")
+        menu.phoneKey(.init(key: "left", pressed: false))
+        XCTAssertEqual(menu.selected, 1)
+        press("up")
+        XCTAssertTrue(menu.homeFocused)
+        press("down")
+        press("right")
+        press("enter")
+        XCTAssertNil(menu.selected)
+        XCTAssertEqual(exits, 0)
+        menu.present(playMenu(3), hardware: hardware) { exits += 1 }
+        press("escape")
+        XCTAssertNil(menu.selected)
+        XCTAssertEqual(exits, 0)
+        menu.present(playMenu(3), hardware: hardware) { exits += 1 }
+        press("up")
+        press("enter")
+        XCTAssertEqual(exits, 1)
+        XCTAssertNil(hardware.menu)
+    }
+
     func testPlayHomeIsTwoPressesAwayWithOneOrTwentyGames() {
         for count in [1, 20] {
             let hardware = HardwareGamepad(), gameMenu = GameMenu(), menu = playMenu(count)

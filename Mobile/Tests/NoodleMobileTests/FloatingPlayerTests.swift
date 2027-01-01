@@ -40,6 +40,62 @@ import Testing
 }
 
 extension FloatingPlayerTests {
+    @Test func reopeningTheSameStreamStopsSystemPictureBeforeRestoring() {
+        let player = FloatingPlayer()
+        let hub = NSObject()
+        let item = LiveItem(source: .own(.noodlet(UUID())), kind: .noodlet, title: "Game", symbol: "gamecontroller")
+        player.open(hub, item) { Text("Game") }
+        let id = player.active?.id
+        player.minimize()
+        var stops = 0
+        player.stopSystemPicture = {
+            #expect(player.small)
+            stops += 1
+        }
+        #expect(!player.visible && !player.coversChat && !player.canMinimize)
+        player.open(hub, item) { Text("Game") }
+        #expect(stops == 1 && player.active?.id == id && player.pending == nil)
+        #expect(player.visible && player.coversChat && player.canMinimize)
+        player.open(hub, item) { Text("Game") }
+        #expect(stops == 1)
+    }
+
+    @Test func invisiblePlayerNeverCoversChatDuringSystemRestore() {
+        let player = FloatingPlayer()
+        let item = LiveItem(source: .own(.computer(UUID())), kind: .computer, title: "Mac", symbol: "desktopcomputer")
+        player.open(nil, item) { Text("Mac") }
+        player.minimize()
+        player.stopSystemPicture = {}
+        player.restore() // The system may ask to restore before reporting that PiP stopped.
+        #expect(!player.small && !player.visible && !player.coversChat && !player.canMinimize)
+        player.stopSystemPicture = nil
+        #expect(player.visible && player.coversChat)
+        player.separate = true
+        #expect(!player.visible && !player.coversChat)
+        player.close()
+        #expect(!player.visible && !player.coversChat)
+    }
+
+    @Test func returnTabStaysInTheWindowWhenKeyboardAndDraftFillChat() {
+        for size in [CGSize(width: 852, height: 150), CGSize(width: 375, height: 400),
+                     CGSize(width: 100, height: 200), CGSize(width: 32, height: 24)] {
+            for area in [CGRect.zero, CGRect(x: 0, y: 60, width: size.width, height: 52),
+                         CGRect(x: 0, y: size.height + 8, width: size.width, height: 0)] {
+                for left in [true, false] {
+                    let corner = FloatingCorner(left: left)
+                    let picture = corner.frame(for: size, in: area, typing: true)
+                    #expect(picture.isEmpty)
+                    let tab = corner.tabFrame(for: picture, in: area, size: size)
+                    #expect(CGRect(origin: .zero, size: size).contains(tab))
+                    #expect(tab.width == min(44, size.width) && tab.height == min(44, size.height))
+                    #expect(left ? tab.minX == 0 : tab.maxX == size.width)
+                }
+            }
+        }
+    }
+}
+
+extension FloatingPlayerTests {
     @Test func onlyTheSmallPictureClipsOverflow() throws {
         for small in [true, false] {
             let size = CGSize(width: 160, height: 160)
@@ -156,7 +212,7 @@ extension FloatingPlayerTests {
         let item = LiveItem(source: .own(.noodlet(UUID())), kind: .noodlet, title: "Game", symbol: "gamecontroller")
         player.changed(to: item, on: nil)
         #expect(player.canMinimize)
-        for state in [\FloatingPlayer.separate, \FloatingPlayer.systemPicture, \FloatingPlayer.onTV] {
+        for state in [\FloatingPlayer.separate, \FloatingPlayer.onTV] {
             player[keyPath: state] = true
             #expect(!player.canMinimize)
             player.minimize()

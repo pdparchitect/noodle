@@ -263,6 +263,16 @@ struct NoodletMenuView: View {
     private(set) var snapshot: NoodletMenu?
     @ObservationIgnored private weak var controller: HardwareGamepad?
 
+    /// Give the phone the console controls even if the physical controller disappears.
+    static let phonePad = Gamepad(pads: ConsolePad.gamepad.pads,
+                                  buttons: ConsolePad.gamepad.buttons + [.init(key: "escape", label: "B")])
+
+    func phoneKey(_ change: GamepadKeyChange) {
+        guard change.pressed, selected != nil else { return }
+        if change.key == "escape" { controller?.menu?(.back) }
+        else if let input = ConsolePad.input(for: change) { controller?.menu?(input) }
+    }
+
     func select(_ index: Int) {
         guard snapshot?.items.indices.contains(index) == true else { return }
         homeFocused = false
@@ -342,6 +352,30 @@ struct NoodletMenuView: View {
         snapshot = nil
         controller = nil
         hardware.menu = nil
+    }
+}
+
+/// Keep menu presses separate from game keys, including a thumb held across the switch.
+struct PlayerControls: View {
+    let controls: Gamepad?
+    let menu: GameMenu
+    let onTV, haptics: Bool
+    let send: (GamepadKeyChange) -> Void
+    @State private var held = Set<String>()
+
+    var body: some View {
+        if onTV && menu.selected != nil {
+            GamepadOverlay(gamepad: GameMenu.phonePad, haptics: haptics, onKey: menu.phoneKey)
+        } else if let controls {
+            GamepadOverlay(gamepad: controls, haptics: haptics) { change in
+                if change.pressed { held.insert(change.key) } else { held.remove(change.key) }
+                send(change)
+            }
+            .onDisappear {
+                GamepadKeyChange.changes(from: held, to: []).forEach(send)
+                held.removeAll()
+            }
+        }
     }
 }
 

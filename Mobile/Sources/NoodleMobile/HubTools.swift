@@ -1240,7 +1240,7 @@ struct LiveSurfaceScreen: View {
             ZStack {
                 if onTV {
                     Color.black.ignoresSafeArea()
-                    if screenControls == nil, showing { ConnectedControllersView() }
+                    if screenControls == nil, showing, gameMenu.selected == nil { ConnectedControllersView() }
                 } else {
                     SurfaceView(feed: feed, send: send)
                         .allowsHitTesting(!streamOnly || viewport.ready)
@@ -1251,7 +1251,9 @@ struct LiveSurfaceScreen: View {
                         }
                         .ignoresSafeArea(edges: fullScreen ? .all : .bottom)
                 }
-                if let screenControls, showing, !small { GamepadOverlay(gamepad: screenControls, haptics: haptics, onKey: hold) }
+                if showing, !small {
+                    PlayerControls(controls: screenControls, menu: gameMenu, onTV: onTV, haptics: haptics, send: hold)
+                }
                 if !onTV { GameMenuOverlay(gameMenu: gameMenu, onTV: false).ignoresSafeArea() }
                 if !hinted, showing, streamOnly, viewport.wide, !small, !onTV, verticalSize == .regular {
                     VStack {
@@ -1555,8 +1557,8 @@ extension LinkAttachment {
     }
 
     func stop() {
-        if player?.owns(owner) != false && (controller?.isPictureInPictureActive == true || player?.systemPicture == true) {
-            player?.systemPicture = false
+        if player?.owns(owner) != false && (controller?.isPictureInPictureActive == true || player?.stopSystemPicture != nil) {
+            player?.stopSystemPicture = nil
             controller?.stopPictureInPicture()
             NoodletSound.stop()
         }
@@ -1565,8 +1567,9 @@ extension LinkAttachment {
     }
 
     func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        guard player?.active?.id == owner else { controller.stopPictureInPicture(); return }
         player?.minimize()
-        player?.systemPicture = true
+        player?.stopSystemPicture = { [weak controller] in controller?.stopPictureInPicture() }
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
@@ -1576,10 +1579,11 @@ extension LinkAttachment {
 
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
         NoodletSound.stop()
-        player?.systemPicture = false
+        if player?.active?.id == owner { player?.stopSystemPicture = nil }
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler complete: @escaping (Bool) -> Void) {
+        guard player?.active?.id == owner else { complete(false); return }
         player?.restore()
         complete(true)
     }
