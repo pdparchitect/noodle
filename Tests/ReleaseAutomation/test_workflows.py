@@ -920,6 +920,7 @@ class ScopeGateTests(unittest.TestCase):
         for app in self.scope.PR_APPS:
             name = 'compile-' + app
             job = self.jobs[name]
+            self.assertEqual(job['timeout-minutes'], 75)
             self.assertEqual(job['needs'], ['versions'])
             self.assertEqual(suite_gate(job['if'], [app]), (True, "github.event_name == 'pull_request'"))
             self.assertFalse(suite_gate(job['if'], [other for other in self.scope.PR_APPS if other != app])[0])
