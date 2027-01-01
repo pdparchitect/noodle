@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- On iPhone, Done and Keyboard no longer cover the switch between Desktop, Terminal and Files. The switch shows icons when space is tight.
+
+### What to Test
+
+- Open a computer from a card. Tap the display, terminal and folder, then try Keyboard and Mark Up on Desktop. Turn the phone sideways and try again with the largest text size. Check that the switch stays in place and VoiceOver reads each name.
+
 ## [0.75.0] - 2027-01-01
 
 ### Added

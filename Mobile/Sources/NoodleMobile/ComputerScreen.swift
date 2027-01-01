@@ -64,7 +64,7 @@ struct ComputerScreen: View {
 
     private var partSwitch: ComputerPartSwitch? {
         guard parts.count > 1 else { return nil }
-        return ComputerPartSwitch(parts: parts, shown: Binding(get: { shown }, set: { chosen = $0 }))
+        return ComputerPartSwitch(parts: parts, shown: Binding(get: { shown }, set: { chosen = $0 }), close: { dismiss() })
     }
 
     var body: some View {
@@ -75,9 +75,14 @@ struct ComputerScreen: View {
                 LiveSurfaceScreen(chats: chats, item: card ?? LiveItem(source: .own(.computer(id)), kind: .computer, title: open.name, symbol: "desktopcomputer"),
                                   annotating: annotating, partSwitch: partSwitch)
             case .files:
-                part { ComputerFilesScreen(open: open) }
+                part { ComputerFilesScreen(open: open, partSwitch: partSwitch) }
             case .terminal:
-                part { ComputerTerminalScreen(open: open) }
+                part {
+                    ComputerTerminalScreen(open: open)
+                        .safeAreaInset(edge: .top, spacing: 0) {
+                            if let partSwitch { ComputerBar(selection: partSwitch) {}.background(.bar) }
+                        }
+                }
             }
         }
         // The first part stays the first shown when what the Hub offers changes.
@@ -91,25 +96,126 @@ struct ComputerScreen: View {
         NavigationStack {
             content()
                 .navigationBarTitleDisplayMode(.inline)
+                .toolbar(partSwitch == nil ? .visible : .hidden, for: .navigationBar)
                 .toolbar {
                     // No shortcut: Escape is the shell's.
                     ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
-                    if let partSwitch { ToolbarItem(placement: .principal) { partSwitch } }
                 }
         }
     }
 }
 
 /// The switch between a computer's parts.
-struct ComputerPartSwitch: View {
+struct ComputerPartSwitch {
     let parts: [HubComputerPart]
     @Binding var shown: HubComputerPart
+    let close: () -> Void
+
+    func symbol(for part: HubComputerPart) -> String {
+        switch part {
+        case .live: "display"
+        case .terminal: "terminal"
+        case .files: "folder"
+        }
+    }
+}
+
+/// Reserve the same room for Keyboard, Paste and Mark Up on every part, even when none are showing.
+/// A navigation bar's principal item can otherwise run under the buttons at either end.
+struct LiveBarLayout {
+    let done: CGRect
+    let segments: [CGRect]
+    let buttons: [CGRect]
+    let overflow: Bool
+
+    init(width: CGFloat, size: DynamicTypeSize, parts: Int, actions: Int) {
+        let margin: CGFloat = width >= 375 ? 12 : 3
+        let words = width >= 600 && size <= .large
+        let segment: CGFloat = words ? 96 : 44
+        let switchWidth = segment * CGFloat(parts)
+        let doneWidth: CGFloat = width >= 375 && size <= .large ? 68 : 44
+        let end = width - margin
+        let centered = floor((width - switchWidth) / 2)
+        let start = max(margin + doneWidth + 3, min(centered, end - 3 * 44 - margin - switchWidth))
+        done = CGRect(x: margin, y: 0, width: doneWidth, height: 44)
+        segments = (0..<parts).map { CGRect(x: start + CGFloat($0) * segment, y: 0, width: segment, height: 44) }
+        let count = min(actions, max(0, Int((end - start - switchWidth - margin) / 44)))
+        buttons = (0..<count).map { CGRect(x: end - CGFloat(count - $0) * 44, y: 0, width: 44, height: 44) }
+        overflow = actions > count
+    }
+}
+
+struct ComputerBar<Actions: View>: View {
+    let selection: ComputerPartSwitch
+    @ViewBuilder let actions: Actions
+    @Environment(\.dynamicTypeSize) private var size
+
+    private struct ActionStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+                .opacity(configuration.isPressed ? 0.5 : 1)
+        }
+    }
 
     var body: some View {
-        Picker("Show", selection: $shown) {
-            ForEach(parts, id: \.self) { Text($0.title).tag($0) }
+        GeometryReader { proxy in
+            Group(subviews: actions) { items in
+                let bar = LiveBarLayout(width: proxy.size.width, size: size, parts: selection.parts.count, actions: items.count)
+                Button(action: selection.close) {
+                    Group {
+                        if bar.done.width == 44 { Label("Done", systemImage: "checkmark").labelStyle(.iconOnly) }
+                        else { Text("Done") }
+                    }
+                    .frame(width: bar.done.width, height: 44)
+                    .contentShape(Rectangle())
+                }
+                .background(.regularMaterial, in: .capsule)
+                .position(x: bar.done.midX, y: 22)
+
+                HStack(spacing: 0) {
+                    ForEach(selection.parts.indices, id: \.self) { index in
+                        let part = selection.parts[index]
+                        let selected = selection.shown == part
+                        Button { selection.shown = part } label: {
+                            Group {
+                                if bar.segments[index].width == 44 { Image(systemName: selection.symbol(for: part)) }
+                                else { Text(part.title) }
+                            }
+                            .frame(width: bar.segments[index].width, height: 44)
+                            .background {
+                                if selected { Capsule().fill(.primary.opacity(0.2)).padding(3) }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(part.title)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .accessibilityShowsLargeContentViewer { Label(part.title, systemImage: selection.symbol(for: part)) }
+                    }
+                }
+                .background(.regularMaterial, in: .capsule)
+                .offset(x: bar.segments.first?.minX ?? 0)
+
+                HStack(spacing: 0) {
+                    let visible = bar.overflow ? max(0, bar.buttons.count - 1) : items.count
+                    ForEach(items.prefix(visible)) { item in item.frame(width: 44, height: 44) }
+                    if bar.overflow {
+                        Menu("More", systemImage: "ellipsis") {
+                            ForEach(items.dropFirst(visible)) { item in item }
+                        }
+                        .frame(width: 44, height: 44)
+                    }
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(ActionStyle())
+                .background(.regularMaterial, in: .capsule)
+                .offset(x: bar.buttons.first?.minX ?? 0)
+            }
+            .buttonStyle(.plain)
+            .font(.body)
+            .dynamicTypeSize(...DynamicTypeSize.large)
         }
-        .pickerStyle(.segmented)
-        .fixedSize()
+        .frame(height: 44)
     }
 }
