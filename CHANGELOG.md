@@ -13,6 +13,10 @@ All notable changes to Noodle are documented here, following
 - Library keeps its last list while Applet restarts and clears it after confirmed removal.
 - A shared noodlet can keep your own settings and progress alongside data everyone can change.
 
+### Fixed
+
+- Opening a noodlet while another device checks for updates no longer causes an unnecessary full download.
+
 ## [0.122.0] - 2027-01-01
 
 ### Added
