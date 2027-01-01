@@ -13,11 +13,7 @@ extension HubChats {
     /// Each list loads whether or not the others do, so a Hub that cannot say one still shows the rest. Throws the first
     /// failure, once all were tried.
     func loadTools() async throws {
-        var failure: Error?
-        for load in [loadConnections, loadComputers, loadBrowsers] {
-            do { try await load() } catch { failure = failure ?? error }
-        }
-        if let failure { throw failure }
+        try await LibrarySync.together([loadConnections, loadComputers, loadBrowsers])
     }
 
     func loadConnections() async throws {

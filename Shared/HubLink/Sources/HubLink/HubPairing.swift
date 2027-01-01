@@ -790,10 +790,14 @@ import Observation
         return response
     }
 
+    /// Lets a device yield bandwidth used for optional previews when a request starts.
+    @ObservationIgnored public var requestStarting: (() -> Void)?
+
     /// Requests, subscriptions and channels all retry at the same boundary. Only the transport
     /// knows that no bytes were handed to QUIC, and only then can it throw HubOpening.Moved.
     private func opening<Value: Sendable>(key: LinkPublicKey, endpoints: [LinkEndpoint],
                                          _ start: ([LinkEndpoint]) async throws -> Value) async throws -> (Value, Int) {
+        requestStarting?()
         var addresses = endpoints
         while true {
             try Task.checkCancellation()

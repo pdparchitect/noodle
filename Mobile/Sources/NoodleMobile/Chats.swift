@@ -244,6 +244,12 @@ enum WidgetLibraryState {
     private(set) var isLoaded = false
     // Cached chats can be loaded before the first Library response, even when both lists are empty.
     private(set) var libraryState = WidgetLibraryState.loading
+    private var toolsArrived = false
+    @ObservationIgnored private var fetchingList: Task<Void, Error>?
+    var loadingGames: Bool { libraryState == .loading && library.noodlets.isEmpty }
+    var loadingLibrary: Bool {
+        loadingGames || (!isLoaded && !toolsArrived && libraryState != .unreachable)
+    }
     /// Keeps All's pins; those of the Hub's own space are its bots' and groups' `pinnedAt`.
     @ObservationIgnored private let spaceList: SpaceList
     /// When each conversation was last read on this phone. Nil until the first sync after installing, which
@@ -363,6 +369,7 @@ enum WidgetLibraryState {
          backoff: HubBackoff = HubBackoff(), spaceList: SpaceList = .phone) {
         self.pairing = pairing
         library = HubLibrary(pairing: pairing)
+        pairing.requestStarting = { LibraryPictures.shared.interrupt() }
         self.spaceList = spaceList
         self.networkChanges = networkChanges
         self.pause = pause
@@ -389,13 +396,45 @@ enum WidgetLibraryState {
         Task { [weak self] in await self?.recoverSaves(reconnected: false) }
     }
 
+    /// The live subscription refreshes each Hub on connection and on changes.
+    /// Opening another surface joins the initial request, never a second pass.
+    func ensureLibrary() async {
+        guard libraryState == .loading, !isConnected, !isConnecting else { return }
+        await loadLibrary()
+    }
+
+    private func loadLibrary(reconnecting: Bool = false) async {
+        do {
+            try await refreshNoodlets(reconnecting: reconnecting)
+            libraryState = .loaded
+        } catch {
+            if !Task.isCancelled { libraryState = .unreachable }
+        }
+    }
+
+    private func loadListings() async {
+        async let games: Void = loadLibrary(reconnecting: true)
+        try? await loadTools()
+        toolsArrived = true
+        await games
+    }
+
     /// An interrupted refresh keeps the last list and its downloads. Only the
     /// Hub's answer can retire an item, including one removed while we were away.
-    func refreshNoodlets(reconnecting: Bool = false) async throws {
+    func refreshNoodlets(reconnecting: Bool = false, force: Bool = false) async throws {
         guard pairing.status?.hasLibrary == true else { return }
         let known = Set(library.noodlets.map(\.id))
         let resuming = library.unavailable == true || library.disabled == true
-        try await library.refresh()
+        if force {
+            try await library.refresh()
+        } else if let fetchingList {
+            try await fetchingList.value
+        } else {
+            let request = Task { [library] in try await library.refresh() }
+            fetchingList = request
+            defer { fetchingList = nil }
+            try await request.value
+        }
         let listed = Set(library.noodlets.map(\.id))
         guard offersNoodlets, NoodletSaves.authoritative(unavailable: library.unavailable, disabled: library.disabled, empty: listed.isEmpty) else { return }
         // Opening a grant also sends noodletsChanged. Do not let it trigger an
@@ -1384,7 +1423,9 @@ enum WidgetLibraryState {
             pairing.noodletDataChanged(id, path: path, personal: personal, pageID: pageID)
             return
         case .noodletsChanged:
-            try await refreshNoodlets()
+            // A change can arrive after a list request has already left.
+            if let fetchingList { _ = try? await fetchingList.value }
+            try await refreshNoodlets(force: true)
             libraryState = .loaded
             return
         case .usersChanged:
@@ -1435,12 +1476,14 @@ enum WidgetLibraryState {
     /// Loads the bots and groups and what is new in their conversations. One conversation that does
     /// not load is left as it was, to load next time, and says why in `error`; the rest still load.
     func reload() async throws {
+        async let listings: Void = loadListings()
         guard case .bots(let bots) = try await pairing.request(.bots) else { throw LinkError("The Hub sent an unexpected answer.") }
         setAgents(pairing.keptPictures(bots))
         // As the Hub lists them now, not as kept from before.
         ApprovalNotifications.sync(self)
         // A Hub from before groups does not know the request; it has none to show.
         let listed = (try? await listGroups()) ?? []
+        async let faces: Void = fillPictures()
         let failure = await loadConversations(bots.map(\.conversationID) + listed.map(\.id))
         for group in listed { if let upTo = group.readUpTo { noteRead(group.id, upTo: upTo) } }
         try Task.checkCancellation()
@@ -1451,24 +1494,22 @@ enum WidgetLibraryState {
             saveSeen()
         }
         for thread in threads { if let upTo = thread.readUpTo { noteRead(thread.conversationID, upTo: upTo) } }
-        // Chats work even when the Hub cannot list tools.
-        try? await loadTools()
-        do {
-            try await refreshNoodlets(reconnecting: true)
-            libraryState = .loaded
-        } catch {
-            if !Task.isCancelled { libraryState = .unreachable }
-        }
         if !isLoaded { isLoaded = true }
         if error != failure?.localizedDescription { error = failure?.localizedDescription }
         saveCache()
         // The Hub answers again: a message that did not go through goes now, if nothing newer has come.
         for id in unsent.keys { await deliver(id, pauses: [.zero]) }
+        await listings
+        await faces
+        try Task.checkCancellation()
         // Pictures come after the chats show, each fetched once.
         await fetchBackgrounds()
         await pairing.fetchPictures(bots)
         guard agents.map(\.id) == bots.map(\.id) else { return }
         if setAgents(pairing.keptPictures(agents)) { saveCache() }
+        if isConnected && offersNoodlets && library.unavailable != true && !Task.isCancelled {
+            LibraryPictures.shared.prepare(library)
+        }
     }
 
     /// Only a list that changed is set, so a sync that brings nothing new draws nothing again.
@@ -1481,7 +1522,9 @@ enum WidgetLibraryState {
     /// Throws if the groups cannot be listed; returns why the first conversation that did not load failed.
     private func loadGroups() async throws -> Error? {
         let listed = try await listGroups()
+        async let faces: Void = fillPictures()
         let failure = await loadConversations(listed.map(\.id))
+        await faces
         for group in listed { if let upTo = group.readUpTo { noteRead(group.id, upTo: upTo) } }
         return failure
     }
@@ -1496,14 +1539,17 @@ enum WidgetLibraryState {
             let offered = pairing.keptPictures(members)
             if hostedMembers != offered { hostedMembers = offered }
         }
-        // Their pictures come apart from the lists, each fetched once. A group may still hold one no longer offered,
-        // such as an archived one, so its pictures are kept too.
-        await pairing.fetchPictures(hostedMembers + listed.flatMap { $0.hostedMembers ?? [] })
+        return listed
+    }
+
+    /// Fetch group faces alongside messages. Keep the ones still in a group
+    /// even when the bot itself is archived.
+    private func fillPictures() async {
+        await pairing.fetchPictures(hostedMembers + groups.flatMap { $0.hostedMembers ?? [] })
         let filled = groups.map(withKeptPictures)
         if groups != filled { groups = filled }
         let pictured = pairing.keptPictures(hostedMembers)
         if hostedMembers != pictured { hostedMembers = pictured }
-        return listed
     }
 
     /// `group` with the pictures this phone keeps of its bots the user's devices run.
@@ -2047,29 +2093,18 @@ enum WidgetLibraryState {
     /// not to crowd a slow link.
     static let loadingWidth = 4
 
-    /// Loads what is new in each conversation: the one on screen first, then the rest a few at a time, shown together
-    /// once they are all in, so the list is drawn again once rather than once for each. Why the first that did not
-    /// load failed; the others still load.
+    /// Publish the open conversation immediately and the first few recent
+    /// ones together, without redrawing for each of the remaining pages.
     private func loadConversations(_ ids: [UUID]) async -> Error? {
         var failure: Error?
-        var rest = ids[...]
+        var rest = LibrarySync.recent(ids) { id in
+            conversations[id]?.last?.createdAt ?? thread(of: id)?.createdAt ?? .distantPast
+        }[...]
         if let shown = shownConversation, let index = rest.firstIndex(of: shown) {
             rest.remove(at: index)
             do { try await load(shown) } catch { failure = error }
         }
-        let results = await withTaskGroup(of: Result<Fetched, any Error>.self) { group in
-            var results: [Result<Fetched, any Error>] = []
-            for _ in 0..<Self.loadingWidth {
-                guard let id = rest.popFirst() else { break }
-                group.addTask { await self.fetchResult(id) }
-            }
-            while let result = await group.next() {
-                results.append(result)
-                if let id = rest.popFirst() { group.addTask { await self.fetchResult(id) } }
-            }
-            return results
-        }
-        for result in results {
+        func show(_ result: Result<Fetched, any Error>) {
             switch result {
             case .success(let fetched):
                 apply(fetched)
@@ -2078,6 +2113,23 @@ enum WidgetLibraryState {
                 failure = failure ?? error
             }
         }
+        let first = Set(rest.prefix(Self.loadingWidth))
+        let results = await withTaskGroup(of: Result<Fetched, any Error>.self) { group in
+            var results: [Result<Fetched, any Error>] = []
+            for _ in 0..<Self.loadingWidth {
+                guard let id = rest.popFirst() else { break }
+                group.addTask { await self.fetchResult(id) }
+            }
+            while let result = await group.next() {
+                if case .success(let page) = result, first.contains(page.conversationID) { show(result) }
+                else { results.append(result) }
+                if !Task.isCancelled, let id = rest.popFirst() {
+                    group.addTask(priority: .utility) { await self.fetchResult(id) }
+                }
+            }
+            return results
+        }
+        results.forEach(show)
         return failure
     }
 
@@ -2245,6 +2297,7 @@ struct AgentsView: View {
     private var spaces: Spaces { HubChats.spaces(space, of: chats, custom: spaceList.spaces, order: hubOrder) }
     private var customSpace: CustomSpace? { spaces.shownCustom }
     private var spaceChats: HubChats? { spaces.selectedHub(in: chats) }
+    private var libraryHubs: [HubChats] { spaceChats.map { [$0] } ?? chats }
 
     /// The joined Hubs in the order the person put their spaces in.
     private var spaceHubs: [HubChats] { HubSpaceOrder(stored: hubOrder).sorted(chats) { CurrentHub.space(of: $0.pairing) } }
@@ -2299,10 +2352,16 @@ struct AgentsView: View {
         }
         // The icon's number follows replies as they come and are read, here or on another device.
         .onChange(of: chats.map(\.badgedConversations), initial: true) { AppBadge.publish(chats) }
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+            LibraryPictures.shared.checkConditions()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in
+            LibraryPictures.shared.checkConditions()
+        }
         // Back in front, as after switching airplane mode off in Control Center, a Hub not connected is tried at once.
         .onChange(of: phase) {
             // Going away, what was last synced is written now rather than a moment later, which may not come.
-            if phase == .background { for hub in chats { hub.flushCache() } }
+            if phase == .background { LibraryPictures.shared.interrupt(); for hub in chats { hub.flushCache() } }
             guard phase == .active else { return }
             for hub in chats { hub.resume() }
         }
@@ -2485,6 +2544,7 @@ struct AgentsView: View {
         let grants = ApprovalGrantEntry.running(in: chats, threads: showsAllSpaces ? nil : shownThreads)
         let showsApprovals = !approvals.isEmpty || elsewhere > 0 || !grants.isEmpty
         let libraryShelves = showsLibrary ? LibraryItem.shelves(libraryItems) : []
+        let waiting = showsLibrary ? libraryHubs.filter(\.loadingLibrary) : []
         return Group {
             if ConversationListStyle(rawValue: listStyle) == .icons {
                 // As on the Mac: each section a grid of pictures, with what each bot is doing under its name. Not a
@@ -2517,8 +2577,9 @@ struct AgentsView: View {
                             iconSection("Unread", unread)
                             iconSection("Others", rest)
                         }
-                        if !libraryShelves.isEmpty {
+                        if !libraryShelves.isEmpty || !waiting.isEmpty {
                             iconTitle("Library")
+                            LibraryProgress(hubs: waiting)
                             ConversationIconGrid {
                                 ForEach(libraryShelves, id: \.section) { shelf in
                                     Button { openLibrary(at: shelf.section) } label: { LibrarySectionTile(section: shelf.section, count: shelf.items.count) }
@@ -2570,8 +2631,9 @@ struct AgentsView: View {
                         Section("Unread") { agentRows(unread) }
                         if !rest.isEmpty { Section("Others") { agentRows(rest) } }
                     }
-                    if !libraryShelves.isEmpty {
+                    if !libraryShelves.isEmpty || !waiting.isEmpty {
                         Section("Library") {
+                            LibraryProgress(hubs: waiting)
                             ForEach(libraryShelves, id: \.section) { shelf in
                                 Button { openLibrary(at: shelf.section) } label: { LibrarySectionRow(section: shelf.section, items: shelf.items) }
                                     .buttonStyle(.plain)
@@ -2624,10 +2686,9 @@ struct AgentsView: View {
         .readingVerticalBar($verticalBar)
         // The saved chats still show while a Hub cannot be reached, so this says so above them.
         .wordmarkRefreshable {
-            for hub in chats {
-                if !hub.isConnected { hub.reconnect() }
-                try? await hub.reload()
-            }
+            try? await LibrarySync.together(chats.map { hub in
+                { if hub.isConnected { try await hub.reload() } else { hub.reconnect() } }
+            })
         } banners: {
             ConnectionBanners(visible: banners) { showingProfile = true }
             ForEach(chats.filter { $0.hasExpiredSaves }, id: \.pairing.directory) { hub in
@@ -2754,14 +2815,7 @@ struct AgentsView: View {
             .onChange(of: player.pending?.id) { if player.pending != nil { showingProfile = false } }
             .sheet(isPresented: $showingLibrary, onDismiss: { librarySection = nil }) {
                 LibraryScreen(title: spaces.shown == .all ? "Library" : "\(spaceTitle) Library", items: libraryItems,
-                              isLoaded: chats.allSatisfy(\.isLoaded), actions: libraryActions, section: librarySection) {
-                    for hub in chats { try? await hub.refreshNoodlets() }
-                }
-            }
-            // Its rows in the list are current without the Library ever opened.
-            .task(id: showsLibrary && chats.allSatisfy(\.isLoaded)) {
-                guard showsLibrary else { return }
-                for hub in chats { try? await hub.refreshNoodlets() }
+                              hubs: libraryHubs, actions: libraryActions, section: librarySection)
             }
             .sheet(isPresented: $arrangingPins) {
                 PinArranger(pins: pinned(rows).map { pin in

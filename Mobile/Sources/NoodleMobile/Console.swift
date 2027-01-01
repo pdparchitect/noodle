@@ -109,20 +109,19 @@ enum ConsolePad {
     var selection = ConsoleSelection()
     /// The noodlet playing, in place of the shelves.
     private(set) var playing: ConsoleTitle?
-    private(set) var isLoading = false
+    var waiting: [HubChats] { hubs.filter(\.loadingGames) }
+    var isLoading: Bool { !waiting.isEmpty }
     private var pictures: [String: Data] = [:]
     /// A controller in hand steers the shelves.
     let board = PlayBoard()
     var hardware: HardwareGamepad { board.pad }
     @ObservationIgnored var grid: PlayScreen.Display?
 
-    /// Shows what this phone knows of each Hub's noodlets, then asks for them again and for their pictures.
+    /// Show cached shelves immediately. Each live Hub owns its refresh,
+    /// and only cards on screen ask for a picture.
     func show(_ hubs: [HubChats]) async {
         self.hubs = hubs
-        isLoading = true
-        for hub in hubs { try? await hub.refreshNoodlets() }
-        isLoading = false
-        for title in titles { await fetchPicture(title) }
+        try? await LibrarySync.together(hubs.map { hub in { await hub.ensureLibrary() } })
     }
 
     var shelves: [ConsoleShelf] {
@@ -209,7 +208,7 @@ enum ConsolePad {
         switch input {
         case .choose:
             if let selected { play(selected) }
-            else if !isLoading && hubs.allSatisfy(\.isLoaded) { board.openLibrary() }
+            else if !isLoading { board.openLibrary() }
         case .back: board.exit()
         case .leftShoulder, .rightShoulder: switchCategory(input, in: shelves)
         default: move(input)
@@ -355,7 +354,7 @@ private struct ConsoleGrid: View {
     var body: some View {
         let board = console.board
         let titles = console.titles
-        let loading = titles.isEmpty && (console.isLoading || console.hubs.contains { !$0.isLoaded })
+        let loading = titles.isEmpty && console.isLoading
         PlayScreen(board: board, display: display) { item in
             guard previews, let title = titles.first(where: { $0.gridID == item.id }),
                   let clip = ConsolePreview(library: title.hub.library, source: title.id, isGame: title.isGame, chosen: true) else { return nil }
@@ -396,6 +395,13 @@ private struct ConsoleHome: View {
                 ConsoleGrid(console: console, display: onTV ? .television : .tablet, previews: previews, download: download)
             } else {
                 carousel(proxy.size)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if console.isLoading {
+                VStack(alignment: .leading) { LibraryProgress(hubs: console.waiting) }
+                    .padding(10).background(.thinMaterial, in: .rect(cornerRadius: 12)).padding()
+                    .allowsHitTesting(false)
             }
         }
         .foregroundStyle(.white)
@@ -451,7 +457,7 @@ private struct ConsoleHome: View {
             .animation(.easeOut(duration: 0.25), value: at.shelf)
             if shelves.isEmpty {
                 Group {
-                    if console.isLoading || console.hubs.contains(where: { !$0.isLoaded }) {
+                    if console.isLoading {
                         ProgressView().tint(.white)
                     } else {
                         ContentUnavailableView {
