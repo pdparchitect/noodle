@@ -32,11 +32,12 @@ import WinUI
     /// Opens the editor for `group` in its one place, or for a new group in any of `places`; nothing while one is
     /// already open, as for New Group asked for twice. Returns the group as it was saved and where.
     static func run(_ group: LinkGroup?, in places: [CreationPlace], over root: UIElement,
-                    pickPicture: @escaping () async -> URL?) async -> (group: LinkGroup, place: CreationPlace)? {
+                    pickPicture: @escaping () async -> URL?,
+                    created: (@MainActor (LinkGroup, CreationPlace) async -> Void)? = nil) async -> (group: LinkGroup, place: CreationPlace)? {
         guard !isOpen, !places.isEmpty else { return nil }
         isOpen = true
         defer { isOpen = false }
-        return await GroupEditor(group, in: places, over: root, pickPicture: pickPicture).run()
+        return await GroupEditor(group, in: places, over: root, pickPicture: pickPicture).run(created: created)
     }
 
     private init(_ group: LinkGroup?, in places: [CreationPlace], over root: UIElement, pickPicture: @escaping () async -> URL?) {
@@ -132,7 +133,7 @@ import WinUI
             && !background.isPreparing
     }
 
-    private func run() async -> (group: LinkGroup, place: CreationPlace)? {
+    private func run(created: (@MainActor (LinkGroup, CreationPlace) async -> Void)?) async -> (group: LinkGroup, place: CreationPlace)? {
         defer { background.finish() }
         while await Dialog.show(dialog) == .primary {
             let chats = places[place].chats
@@ -148,6 +149,7 @@ import WinUI
                     return chats.groups.first { $0.id == group.id }.map { ($0, places[place]) }
                 }
                 let made = try await chats.createGroup(draft)
+                await created?(made, places[place])
                 await background.apply(to: .group(made), on: chats, over: root)
                 return (made, places[place])
             } catch {

@@ -67,7 +67,7 @@ import WinUI
     }
     private let root: Grid
     /// A conversation to open once the Hub lists it, such as a bot just made.
-    private var pending: String?
+    private var pending: (id: String, focusComposer: Bool)?
     private var welcome: WelcomePage?
     private var firstBotPrompt: Grid?
     /// Set as Quit closes the window, which otherwise only hides in the notification area while the bots keep working.
@@ -517,15 +517,16 @@ import WinUI
         switch shortcut {
         case .newBot:
             Task { @MainActor in
-                guard let made = await BotEditor.run(nil, in: places, over: root, pickPicture: { [window] in await Self.pickPicture(for: window) })
-                else { return }
-                await open(.bot(made.bot), in: made.place)
+                _ = await BotEditor.run(nil, in: places, over: root,
+                    pickPicture: { [window] in await Self.pickPicture(for: window) },
+                    created: { [weak self] bot, place in await self?.open(.bot(bot), in: place) })
             }
         case .newGroup:
             guard GroupEditor.canStart(in: places) else { return }
             Task { @MainActor in
-                guard let made = await GroupEditor.run(nil, in: places, over: root, pickPicture: { [window] in await Self.pickPicture(for: window) }) else { return }
-                await open(.group(made.group), in: made.place)
+                _ = await GroupEditor.run(nil, in: places, over: root,
+                    pickPicture: { [window] in await Self.pickPicture(for: window) },
+                    created: { [weak self] group, place in await self?.open(.group(group), in: place) })
             }
         case .searchConversations:
             if let library, page === library.root { return library.focusSearch() }
@@ -653,7 +654,16 @@ import WinUI
                 Task { @MainActor in await Dialog.tell("Couldn’t Save Spaces", error.localizedDescription, over: root) }
             }
         }
-        open(hub.map { HubSource.id(HubList.Row(chats: $0, thread: thread).id) } ?? thread.conversationID.uuidString)
+        let id = hub.map { HubSource.id(HubList.Row(chats: $0, thread: thread).id) } ?? thread.conversationID.uuidString
+        open(id, focusComposer: true)
+    }
+
+    /// Let the dialog close and the sidebar finish selecting the new chat before moving keyboard focus.
+    private func focusCreatedChat(_ id: String) {
+        Task { @MainActor [weak self] in
+            guard let self, self.selection == id, self.page == nil else { return }
+            _ = try? (Xaml.find(self.conversation.root, "Composer") as TextBox).focus(.programmatic)
+        }
     }
 
     private func fillSidebarMenu() {
@@ -841,23 +851,29 @@ import WinUI
     }
 
     /// Brings the window forward, back from the taskbar if need be, on the conversation a notification was about.
-    private func open(_ chat: String?) {
+    private func open(_ chat: String?, focusComposer: Bool = false) {
         try? window.appWindow?.show()
         if let handle {
             if IsIconic(handle) { ShowWindow(handle, SW_RESTORE) }
             SetForegroundWindow(handle)
         }
         try? window.activate()
-        guard let chat, chat != selection else { return }
+        guard let chat else { return }
+        if focusComposer { pending = nil }
+        guard chat != selection else {
+            if focusComposer { focusCreatedChat(chat) }
+            return
+        }
         // A held call opens on its own, while it still waits.
         if Self.opensOnItsOwn(chat) { return select(chat) }
         if isSearching { search.text = "" }
         guard source.chat(chat) != nil else {
-            pending = chat
+            pending = (chat, focusComposer)
             return
         }
         selection = nil
         select(chat)
+        if focusComposer { focusCreatedChat(chat) }
         // The command palette and notifications open an existing row. Keep its loaded picture.
         if let item = sidebarItems[chat], selection == chat {
             if archived.contains(where: { $0.id == chat }) { archivedItem?.isExpanded = true }
@@ -985,9 +1001,10 @@ import WinUI
         }
         let sections = shownSections(in: space)
         let archived = isSearching ? [] : source.archived.filter { space?.ids?.contains($0.id) != false }
-        if let pending, source.chat(pending) != nil {
+        if let pending, source.chat(pending.id) != nil {
             self.pending = nil
-            select(pending)
+            select(pending.id)
+            if pending.focusComposer { focusCreatedChat(pending.id) }
         }
         // A conversation deleted, here or elsewhere, gives way to the first.
         if let selection, source.chat(selection) == nil, pending == nil {
