@@ -2555,7 +2555,12 @@ struct AgentsView: View {
         }
         .readingVerticalBar($verticalBar)
         // The saved chats still show while a Hub cannot be reached, so this says so above them.
-        .safeAreaInset(edge: .top, spacing: 0) {
+        .wordmarkRefreshable {
+            for hub in chats {
+                if !hub.isConnected { hub.reconnect() }
+                try? await hub.reload()
+            }
+        } banners: {
             if !rows.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(chats.filter { $0.connectionProblem != nil }, id: \.pairing.directory) { hub in
@@ -2640,12 +2645,6 @@ struct AgentsView: View {
                     }
                     .axisBehavior(.verticalPreferred)
                 }
-            }
-        }
-        .wordmarkRefreshable {
-            for hub in chats {
-                if !hub.isConnected { hub.reconnect() }
-                try? await hub.reload()
             }
         }
     }

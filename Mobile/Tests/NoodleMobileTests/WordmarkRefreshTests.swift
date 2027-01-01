@@ -73,6 +73,44 @@ import UIKit
 
 /// The word on a real list, pulled and let go.
 @Suite(.serialized) struct WordmarkPullTests {
+    @Observable final class Offline { var count = 0 }
+
+    /// A reconnect may add or remove banners while the word is showing.
+    @MainActor @Test func theWordStaysBetweenTheBannersAndTheFirstRow() async throws {
+        struct Banners: View {
+            let offline: Offline
+            var body: some View { Color.white.frame(height: CGFloat(offline.count * 40)) }
+        }
+        let offline = Offline()
+        let list = List(0..<20, id: \.self) { _ in
+            Color.gray.frame(height: 60).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
+        }
+        .listStyle(.plain)
+        .wordmarkRefreshable {} banners: {
+            Banners(offline: offline)
+        }
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.overrideUserInterfaceStyle = .light
+        window.rootViewController = UIHostingController(rootView: list)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        await Self.layout(window)
+        let scroll = try #require(Self.scrollView(in: window))
+        let top = Int(scroll.convert(CGPoint(x: 0, y: scroll.contentOffset.y + scroll.adjustedContentInset.top), to: window).y)
+        for count in [0, 1, 2, 1, 0] {
+            offline.count = count
+            await Self.layout(window)
+            scroll.contentOffset.y = -scroll.adjustedContentInset.top - 80
+            await Self.layout(window)
+            let image = try Self.render(window)
+            let start = top + count * 40
+            #expect(Self.darkPixels(in: image, rows: top..<start) == 0)
+            #expect(Self.darkPixels(in: image, rows: start..<(start + 80)) > 0)
+            #expect(Self.darkPixels(in: image, rows: (start + 80)..<(start + 140)) == 0)
+        }
+    }
+
     /// Let go after a long pull, the list goes back up, and the word with it: none of it is left over the first
     /// rows, as deep as the pull was.
     @MainActor @Test func theWordGoesBackUpWithTheList() async throws {

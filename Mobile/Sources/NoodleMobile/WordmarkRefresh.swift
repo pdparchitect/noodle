@@ -10,6 +10,16 @@ extension View {
     func wordmarkRefreshable(_ action: @escaping @MainActor () async -> Void) -> some View {
         modifier(WordmarkRefresh(action: action))
     }
+
+    /// Keep the banners outside both the word and the scroll view. Reconnecting can change
+    /// their height while the refresh is holding the list open at its original inset.
+    func wordmarkRefreshable(_ action: @escaping @MainActor () async -> Void,
+                             @ViewBuilder banners: () -> some View) -> some View {
+        VStack(spacing: 0) {
+            banners()
+            wordmarkRefreshable(action)
+        }
+    }
 }
 
 /// The word is written as far as the list is pulled, whole from `threshold` on, and stays whole in
