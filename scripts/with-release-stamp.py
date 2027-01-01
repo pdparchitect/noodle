@@ -37,7 +37,7 @@ def stamp():
     return "\n".join(lines + ["}", "#endif", ""]).encode()
 
 
-def main(command):
+def main(command, runner=None):
     if command[0] == "swift":
         command.extend(["-Xswiftc", "-DNOODLE_RELEASE_STAMP"])
     elif command[0] == "xcodebuild":
@@ -51,7 +51,7 @@ def main(command):
     try:
         with output:
             output.write(content)
-        return subprocess.run(command).returncode
+        return runner(command) if runner else subprocess.run(command).returncode
     finally:
         if SOURCE.exists() and SOURCE.read_bytes() == content:
             SOURCE.unlink()
