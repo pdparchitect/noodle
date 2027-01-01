@@ -14,6 +14,51 @@ import XCTest
 
 /// Noodle's copy of the bots it keeps on a Hub, against a real Hub over QUIC on this Mac.
 @MainActor final class HubMirrorTests: XCTestCase {
+    func testLeavingWithPendingDraftsPreservesTheGroupKeptOnThisMac() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let local = WorkspaceRepository(rootURL: root)
+        let here = try local.createAgent(named: "Here", harnessIdentifier: "claude-code").agent
+        let away = try local.createAgent(named: "Away", harnessIdentifier: "claude-code").agent
+        let direct = try XCTUnwrap(local.loadConversations().first { $0.kind == .direct && $0.participantIDs == [away.id] })
+        let kept = try local.createGroup(named: "Kept", participantIDs: [here.id, away.id], existingAgents: [here, away])
+        let remote = try local.createGroup(named: "Remote", participantIDs: [away.id], existingAgents: [here, away])
+        let folder = root.appendingPathComponent("Mirror")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let bot: [String: Any] = ["remote": UUID().uuidString, "remoteConversation": UUID().uuidString,
+                                  "agent": away.id.uuidString, "conversation": direct.id.uuidString, "synced": 0]
+        let groups: [[String: Any]] = [
+            ["remote": UUID().uuidString, "conversation": kept.id.uuidString, "synced": 0, "keptHere": true],
+            ["remote": UUID().uuidString, "conversation": remote.id.uuidString, "synced": 0]
+        ]
+        try JSONSerialization.data(withJSONObject: [bot]).write(to: folder.appendingPathComponent("mirror.json"))
+        try JSONSerialization.data(withJSONObject: groups).write(to: folder.appendingPathComponent("groups.json"))
+        let pairing = HubPairing(directory: folder, deviceName: "Test")
+        let mirror = HubMirror(pairing: pairing, repository: local, directory: folder)
+        XCTAssertTrue(mirror.relays(conversation: kept.id))
+        XCTAssertFalse(mirror.owns(conversation: kept.id))
+        XCTAssertEqual(Set(mirror.localConversationIDs), [direct.id, remote.id])
+
+        let writer = ConversationDrafts.Writer()
+        var drafts = ConversationDrafts(repository: local, writer: writer)
+        drafts[remote.id].text = "Previously saved"
+        writer.flush()
+        drafts[remote.id].text = "Pending on Hub"
+        drafts[direct.id].text = "Also leaving"
+        drafts[kept.id].text = "Keep this edit"
+        XCTAssertTrue(ConversationDrafts(repository: local)[kept.id].isEmpty)
+        drafts.forget(Set(mirror.localConversationIDs))
+        mirror.forgetLocalCopies()
+        writer.flush()
+        let remaining = try local.loadConversations()
+        XCTAssertEqual(remaining.first { $0.id == kept.id }?.participantIDs, [here.id])
+        XCTAssertFalse(remaining.contains { $0.id == remote.id || $0.id == direct.id })
+        let reopened = ConversationDrafts(repository: local)
+        XCTAssertEqual(reopened[kept.id].text, "Keep this edit")
+        XCTAssertTrue(reopened[remote.id].isEmpty)
+        XCTAssertTrue(reopened[direct.id].isEmpty)
+    }
+
     private struct Fixture {
         let hub: Hub
         let ada: HubUser

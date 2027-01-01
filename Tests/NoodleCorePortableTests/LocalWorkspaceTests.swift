@@ -6,6 +6,49 @@ import NoodleCore
 import XCTest
 
 final class LocalWorkspaceTests: XCTestCase {
+    @MainActor func testDelayedDraftFlushAndLeave() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = WorkspaceRepository(rootURL: root)
+        let writer = ConversationDrafts.Writer()
+        var drafts = ConversationDrafts(repository: repository, writer: writer)
+        let local = UUID(), remote = UUID()
+        drafts[local].text = "one"
+        drafts[local].text = "two"
+        XCTAssertTrue(ConversationDrafts(repository: repository)[local].isEmpty)
+        writer.flush()
+        XCTAssertEqual(ConversationDrafts(repository: repository)[local].text, "two")
+        drafts[remote].text = "leaving"
+        drafts.forget([remote])
+        drafts[local].text = "three"
+        try await Task.sleep(for: .milliseconds(500))
+        let restored = ConversationDrafts(repository: repository)
+        XCTAssertEqual(restored[local].text, "three")
+        XCTAssertTrue(restored[remote].isEmpty)
+        drafts[local].text = "pending"
+        drafts.clear(local)
+        writer.flush()
+        XCTAssertTrue(ConversationDrafts(repository: repository)[local].isEmpty)
+    }
+
+    func testDraftAbsenceRestartsAfterChatReturns() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = WorkspaceRepository(rootURL: root)
+        let first = UUID(), second = UUID(), now = Date()
+        var drafts = ConversationDrafts(repository: repository)
+        drafts[first].text = "again"
+        drafts[second].text = "gone"
+        try drafts.prune(present: [], now: now)
+        try drafts.prune(present: [first], now: now.addingTimeInterval(89 * 86400))
+        XCTAssertTrue(drafts.hasContent)
+        try drafts.prune(present: [], now: now.addingTimeInterval(90 * 86400))
+        let restored = ConversationDrafts(repository: repository)
+        XCTAssertEqual(restored[first].text, "again")
+        XCTAssertTrue(restored[second].isEmpty)
+        XCTAssertTrue(drafts[second].isEmpty)
+    }
+
     func testDraftRestartMissingAttachmentAndClear() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

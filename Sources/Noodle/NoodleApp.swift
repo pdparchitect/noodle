@@ -310,6 +310,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return .terminateNow
     }
 
+    func applicationWillHide(_ notification: Notification) {
+        NoodleStore.active?.flushDrafts()
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         NoodleStore.active?.stopMonitoring()
     }

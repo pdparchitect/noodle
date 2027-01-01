@@ -14,6 +14,7 @@ import ProductIdentity
 @MainActor final class HubSource: ChatSource {
     let hubs = HubList(directory: HubSource.directory, deviceName: HubSource.deviceName, save: AtomicFile.write)
     var changed: (() -> Void)?
+    let leftDrafts = LeftHubDrafts(root: HubSource.directory)
     private var positions: [URL: TranscriptPositionStore] = [:]
     func readingPosition(_ id: String) -> (TranscriptPositionStore, UUID)? {
         guard let row = row(id) else { return nil }
@@ -67,6 +68,7 @@ import ProductIdentity
     /// Checks in with every Hub and follows each one's changes for as long as the app runs.
     func start() {
         guard running == nil else { return }
+        leftDrafts.retryNow()
         let hubs = hubs
         running = Task { await hubs.run() }
         announceReplies()
@@ -100,6 +102,7 @@ import ProductIdentity
             }
             libraries = libraries.filter { joined.contains($0.key) }
             for chats in hubs.chats {
+                _ = chats.completeConversationIDs
                 _ = (chats.isLoaded, chats.error, chats.computers, chats.browsers, chats.pairing.status)
                 let joined = library(on: chats)
                 _ = joined.cache.noodlets

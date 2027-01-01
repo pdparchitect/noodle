@@ -233,6 +233,52 @@ struct DesktopSourceTests {
         #expect(failed[id].files == [kept])
     }
 
+    @Test func lockedDraftFolderRetriesAfterRestartWithoutTouchingRejoinedHub() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let suite = "NoodleWindowsTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let old = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let next = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        for pairing in [old, next] {
+            try FileManager.default.createDirectory(at: pairing.appendingPathComponent("Drafts"), withIntermediateDirectories: true)
+        }
+        let blocked = LeftHubDrafts(root: root, defaults: defaults) { _ in throw CocoaError(.fileWriteNoPermission) }
+        blocked.remember(old)
+        blocked.retryNow()
+        #expect(FileManager.default.fileExists(atPath: old.appendingPathComponent("Drafts").path))
+        let restarted = LeftHubDrafts(root: root, defaults: defaults)
+        restarted.retryNow()
+        #expect(!FileManager.default.fileExists(atPath: old.appendingPathComponent("Drafts").path))
+        #expect(FileManager.default.fileExists(atPath: next.appendingPathComponent("Drafts").path))
+    }
+
+    @Test func leaveDiscardsOnlyThatHubsQueuedWritesAndLateSendFailure() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let hub = root.appendingPathComponent("hub/Drafts", isDirectory: true)
+        let remote = hub.appendingPathComponent("\(id).json")
+        let local = root.appendingPathComponent("local/Drafts/\(id).json")
+        let key = id
+        let drafts = WindowDrafts { $0 == key ? local : remote }
+        drafts[remoteID].draft.text = "sending"
+        let token = drafts.beginSend(drafts[remoteID], in: remoteID)
+        let taken = try #require(drafts.take(remoteID))
+        drafts[remoteID].draft.text = "pending"
+        drafts[key].draft.text = "local"
+        try drafts.forget(in: hub)
+        drafts.restore(taken, in: remoteID, ifSending: token)
+        drafts.finishSend(token, in: remoteID)
+        drafts.flush()
+        #expect(!drafts[remoteID].canSend)
+        #expect(!FileManager.default.fileExists(atPath: remote.path))
+        let loaded = try ConversationDrafts.Saved.load(from: local)
+        #expect(loaded.saved.draft.text == "local")
+    }
+
     @Test func sharedDraftCanOnlyBeTakenOnceAndKeepsHubSeparate() throws {
         let drafts = WindowDrafts()
         let note = URL(fileURLWithPath: "C:/fixture/blue-lantern.txt")

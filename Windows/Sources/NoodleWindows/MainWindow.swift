@@ -170,6 +170,7 @@ import WinUI
             let settings = SettingsPage(hubs: hubs, source: source, runtime: runtime, work: work, over: root) { [window] in
                 await Self.pickPicture(for: window)
             }
+            settings.forgetDrafts = { [weak drafts] in try drafts?.forget(in: $0) }
             settings.opened = { [weak self] in self?.open($0) }
             navigation.isSettingsVisible = true
             self.settings = settings
@@ -381,6 +382,7 @@ import WinUI
 
     /// Hides the window while the bots keep working. The first time, a notification says where Noodle went.
     private func hideToNotificationArea() {
+        conversation.drafts.flush()
         conversation.savePosition()
         try? window.appWindow?.hide()
         let told = "Noodle.toldKeepsRunning"
@@ -1003,7 +1005,27 @@ import WinUI
     }
 
     /// Draws what changed: the sidebar when its rows did, and the conversation on screen.
+    private var checkedDrafts: [URL: (ids: Set<Foundation.UUID>, date: Date)] = [:]
+    private var nextLocalCheck = Date.distantPast
+
+    private func checkDrafts() {
+        let now = Date()
+        func check(_ root: URL, _ ids: Set<Foundation.UUID>) {
+            if let last = checkedDrafts[root], last.ids == ids, now.timeIntervalSince(last.date) < 86400 { return }
+            checkedDrafts[root] = (ids, now)
+            conversation.drafts.prune(in: root.appendingPathComponent("Drafts", isDirectory: true), present: ids)
+        }
+        if let repository = local.runtime?.repository, now >= nextLocalCheck {
+            nextLocalCheck = now.addingTimeInterval(86400)
+            if let all = try? repository.loadConversations() { check(repository.rootURL, Set(all.map(\.id))) }
+        }
+        for chats in hubs?.hubs.chats ?? [] where chats.isConnected {
+            if let ids = chats.completeConversationIDs { check(chats.pairing.directory, ids) }
+        }
+    }
+
     private func refresh() {
+        checkDrafts()
         // Windows does not always say when the window goes to the background, such as when it is minimized.
         source.isOnScreen = isInFront
         source.pruneMatches(&foundMessages)

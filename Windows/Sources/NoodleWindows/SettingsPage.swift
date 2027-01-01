@@ -57,6 +57,7 @@ import WinUI
     private let runtime: LocalRuntime
     private let work: WorkViews
     private var cards: HarnessCards?
+    var forgetDrafts: ((URL) throws -> Void)?
     var opened: ((String) -> Void)?
     private var backButton: Button?
     private var desktopHub: DesktopHubSection?
@@ -924,8 +925,11 @@ import WinUI
     private func leave(_ chats: HubChats) async {
         guard await Dialog.ask("Leave \(chats.hubName)?", "This PC will forget the connection. You’ll need another invitation to reconnect.",
                                confirm: "Leave", over: over) == .primary else { return }
+        let pairing = chats.pairing.directory
         hubs.library(on: chats).cache.forgetShares()
         hubs.hubs.leave(chats)
+        do { try forgetDrafts?(pairing.appendingPathComponent("Drafts", isDirectory: true)) }
+        catch { hubs.leftDrafts.remember(pairing) }
         show()
     }
 

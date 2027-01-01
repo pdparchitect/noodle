@@ -176,6 +176,8 @@ final class NoodleStore {
     var showsAllMentions = false
     /// A message revealed from elsewhere, such as from a task, tinted in its conversation for a moment.
     var highlightedMessageID: UUID?
+    private let draftWriter = ConversationDrafts.Writer()
+    func flushDrafts() { draftWriter.flush() }
     private var drafts = ConversationDrafts()
     var draft: String {
         get { selectedConversationID.map { drafts[$0].text } ?? "" }
@@ -476,7 +478,8 @@ final class NoodleStore {
         harnessProfiles.subscriptionUsage = self.runtime.subscriptionUsage
         thisMac = ThisMacHub(repository: self.repository, runtime: self.runtime, applets: applets, profiles: harnessProfiles,
                              service: connectionsController.service)
-        drafts = ConversationDrafts(repository: self.repository)
+        drafts = ConversationDrafts(repository: self.repository, writer: draftWriter)
+        draftWriter.failed = { [weak self] in self?.errorMessage = "A conversation draft could not be saved." }
         if let notice = drafts.notice { errorMessage = notice }
         thisMac.imageGeneration = imageGeneration
         // Before any bot starts, so bots on a Hub never run here.
@@ -1519,6 +1522,7 @@ final class NoodleStore {
         if let hub = pairing.hub?.key.x963, let person = pairing.status?.userID {
             NoodletInternetConsent().revoke(hub: hub, person: person)
         }
+        if let mirror { drafts.forget(Set(mirror.localConversationIDs)) }
         mirror?.library.forgetShares()
         mirror?.forgetLocalCopies()
         hubs.leave(pairing)
@@ -2509,6 +2513,7 @@ final class NoodleStore {
     }
 
     func sendVoiceMessage(from url: URL, voice: VoiceMessage, to conversationID: UUID) throws {
+        flushDrafts()
         guard let conversation = conversations.first(where: { $0.id == conversationID }) else {
             throw WorkspaceError.missingConversation(conversationID)
         }
@@ -2537,6 +2542,7 @@ final class NoodleStore {
     }
 
     func sendDraft(to conversationID: UUID, interrupt: Bool = false) {
+        flushDrafts()
         guard let conversation = conversations.first(where: { $0.id == conversationID }) else { return }
         guard canSendDraft(to: conversationID) else { return }
         let body = draft(for: conversationID).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3464,12 +3470,18 @@ final class NoodleStore {
         if ownerAway?.isActive() == false { setOwnerAway(nil) }
         if startingAgents { startAgents() }
         transcriptRefreshTask = Task { @MainActor [weak self] in
+            var nextDraftCheck = ContinuousClock.now
             var nextToolCheck = ContinuousClock.now
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled else { break }
                 guard let self else { break }
                 await self.refreshTranscriptsInBackground()
+                if ContinuousClock.now >= nextDraftCheck, self.storageReady,
+                   let all = try? self.repository.loadConversations() {
+                    nextDraftCheck = .now + .seconds(86400)
+                    try? self.drafts.prune(present: Set(all.map(\.id)).union(self.hubMirrors.flatMap(\.localConversationIDs)))
+                }
                 await self.processSharedInbox()
                 guard !Task.isCancelled else { break }
                 // Until the bots are started, nothing restarts or wakes one.
@@ -3517,6 +3529,7 @@ final class NoodleStore {
     }
 
     func stopMonitoring() {
+        flushDrafts()
         transcriptRefreshTask?.cancel()
         transcriptRefreshTask = nil
         harnessUpdateTask?.cancel()

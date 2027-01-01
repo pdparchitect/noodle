@@ -124,6 +124,8 @@ public enum HubThread: Equatable, Sendable {
     public private(set) var start: [UUID: Int] = [:]
     /// How far each conversation was read, here or on another device.
     public private(set) var readUpTo: [UUID: Date] = [:]
+    /// A failed group request is not evidence that the groups no longer exist.
+    public private(set) var completeConversationIDs: Set<UUID>?
     public private(set) var isLoaded = false
     public private(set) var isConnected = false
     public private(set) var error: String?
@@ -324,7 +326,10 @@ public enum HubThread: Equatable, Sendable {
         // while this one was away is not new to anyone.
         for bot in listed { if let upTo = bot.readUpTo { noteRead(bot.conversationID, upTo: upTo) } }
         // A Hub from before groups does not know the request; it has none to show.
-        let listedGroups = (try? await listGroups()) ?? []
+        let groupResult = try? await listGroups()
+        let listedGroups = groupResult ?? []
+        let ids = groupResult.map { groups in Set(listed.map(\.conversationID) + groups.map(\.id)) }
+        if completeConversationIDs != ids { completeConversationIDs = ids }
         let failure = await loadChats(bots: listed, groups: listedGroups)
         try Task.checkCancellation()
         let kept = Set(threads.map(\.conversationID))
