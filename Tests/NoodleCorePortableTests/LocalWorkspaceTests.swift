@@ -6,6 +6,33 @@ import NoodleCore
 import XCTest
 
 final class LocalWorkspaceTests: XCTestCase {
+    func testDraftRestartMissingAttachmentAndClear() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = WorkspaceRepository(rootURL: root)
+        let first = UUID(), second = UUID()
+        let file = ConversationAttachment(conversationID: first, originalFilename: "one.txt",
+                                          storedFilename: "one.txt", mediaType: "text/plain", byteCount: 0)
+        let url = repository.attachmentFileURL(file)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: url)
+        var drafts = ConversationDrafts(repository: repository)
+        drafts[first].text = "Keep this\n  text"
+        drafts[first].attachments = [file]
+        drafts[second].text = "Another chat"
+        var next = ConversationDrafts(repository: repository)
+        XCTAssertEqual(next[first].attachments, [file])
+        XCTAssertNil(next.notice)
+        next.clear(second)
+        try FileManager.default.removeItem(at: url)
+        let final = ConversationDrafts(repository: repository)
+        XCTAssertEqual(final[first].text, "Keep this\n  text")
+        XCTAssertTrue(final[first].attachments.isEmpty)
+        XCTAssertTrue(final[second].isEmpty)
+        XCTAssertEqual(final.notice, ConversationDrafts.missingFileNote)
+        XCTAssertNil(ConversationDrafts(repository: repository).notice)
+    }
+
     func testCreatesAndReopensABotAndGroupInProcess() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("NoodleLocal-\(UUID())", isDirectory: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }

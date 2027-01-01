@@ -3,6 +3,7 @@
 
 import Foundation
 import HubLink
+import ProductIdentity
 import NoodleCore
 import NoodleWallpaperCore
 import UWP
@@ -20,15 +21,66 @@ import WinUI
     }
 
     private var entries: [String: Entry] = [:]
+    // A send removes the visible draft immediately, but the saved copy waits for acknowledgement.
+    private var sending: [String: [(Foundation.UUID, Entry)]] = [:]
+    private var missing: Set<String> = []
+    func takeMissingNotice(_ id: String) -> Bool { missing.remove(id) != nil }
+    private let location: (String) -> URL?
+    private var loaded: Set<URL> = []
+    private var dirty: [URL: String] = [:]
+    private var pending: Task<Void, Never>?
     var changed: ((String, Bool) -> Void)?
 
+    init(location: @escaping (String) -> URL? = { _ in nil }) {
+        self.location = location
+    }
+
+    private func read(_ id: String) -> Entry {
+        guard let file = location(id), loaded.insert(file).inserted,
+              let result = try? ConversationDrafts.Saved.load(from: file) else { return entries[id] ?? Entry() }
+        let entry = Entry(draft: result.saved.draft, files: result.saved.files)
+        entries[id] = entry
+        if result.missing { missing.insert(id); dirty[file] = id; flush() }
+        return entry
+    }
+
+    /// Coalesce typing, but commit file changes and clears immediately. Quit and updates flush pending edits.
+    private func save(_ id: String, immediately: Bool) {
+        guard let file = location(id) else { return }
+        dirty[file] = id
+        if immediately { flush(); return }
+        guard pending == nil else { return }
+        pending = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            self?.flush()
+        }
+    }
+
+    func flush() {
+        pending?.cancel()
+        pending = nil
+        for (file, id) in dirty {
+            do {
+                var entry = entries[id] ?? Entry()
+                for (_, earlier) in sending[id, default: []].reversed() {
+                    entry = combined(earlier, with: entry)
+                }
+                try ConversationDrafts.Saved(draft: entry.draft, files: entry.files).write(to: file)
+                dirty[file] = nil
+            } catch {
+                ProductLog(.app, .link).warning("Could not save a conversation draft.")
+            }
+        }
+    }
+
     subscript(id: String) -> Entry {
-        get { entries[id] ?? Entry() }
+        get { read(id) }
         set {
             let old = self[id]
             let filesChanged = old.files != newValue.files
             guard filesChanged || old.draft.text != newValue.draft.text else { return }
             entries[id] = newValue.draft.isEmpty && newValue.files.isEmpty ? nil : newValue
+            save(id, immediately: filesChanged || entries[id] == nil)
             changed?(id, filesChanged)
         }
     }
@@ -39,30 +91,49 @@ import WinUI
             throw LinkError("Your attachments changed in another window. Check the files before recording again.")
         }
         let upload = try recording.upload()
+        let queued = Entry(files: files)
+        let token = beginSend(queued, in: id)
+        defer { finishSend(token, in: id) }
         self[id].files = []
         do {
             try await source.send(VoiceMessage.messageBody, files: files, recording: upload, to: id, interrupt: false)
         } catch {
-            restore(Entry(files: files), in: id)
+            restore(queued, in: id)
             throw error
         }
     }
 
+    func beginSend(_ entry: Entry, in id: String) -> Foundation.UUID {
+        let token = Foundation.UUID()
+        sending[id, default: []].append((token, entry))
+        return token
+    }
+
+    func finishSend(_ token: Foundation.UUID, in id: String) {
+        sending[id]?.removeAll { $0.0 == token }
+        if sending[id]?.isEmpty == true { sending[id] = nil }
+        save(id, immediately: true)
+    }
+
     func take(_ id: String) -> Entry? {
-        guard let entry = entries[id], entry.canSend else { return nil }
+        let entry = self[id]
+        guard entry.canSend else { return nil }
         self[id] = Entry()
         return entry
     }
 
     func restore(_ entry: Entry, in id: String) {
+        self[id] = combined(entry, with: self[id])
+    }
+
+    private func combined(_ entry: Entry, with current: Entry) -> Entry {
         var restored = entry
-        let current = self[id]
         if !current.draft.text.isEmpty {
             if !restored.draft.text.isEmpty { restored.draft.text += "\n" }
             restored.draft.text += current.draft.text
         }
         restored.files += current.files.filter { !entry.files.contains($0) }
-        self[id] = restored
+        return restored
     }
 }
 
@@ -505,6 +576,12 @@ import WinUI
         attach.flyout = shown?.canSharePrivately == true ? attachMenu : nil
         composer.placeholderText = chat.unavailable ?? "Message \(chat.title)"
         let draft = drafts[chat.id].draft.text
+        if drafts.takeMissingNotice(chat.id) {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await Dialog.tell("Missing attachment", ConversationDrafts.missingFileNote, over: self.root)
+            }
+        }
         if isNew, composer.text != draft { composer.text = draft }
         if isNew {
             showFiles()
@@ -1138,11 +1215,15 @@ import WinUI
     /// ends the bot's turn so it reads the message now.
     private func sendDraft(interrupt: Bool) {
         guard let chat = shown else { return }
-        guard let entry = drafts.take(chat.id) else { return }
+        let entry = drafts[chat.id]
+        guard entry.canSend else { return }
+        let token = drafts.beginSend(entry, in: chat.id)
+        _ = drafts.take(chat.id)
         cancelHistoryRestore()
         readingOnLoad = nil
         followsNext = true
         perform { [drafts, source] in
+            defer { drafts.finishSend(token, in: chat.id) }
             do {
                 try await source.send(entry.draft.text, files: entry.files, to: chat.id, interrupt: interrupt)
             } catch {

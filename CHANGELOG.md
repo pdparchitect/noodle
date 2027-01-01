@@ -20,6 +20,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- On Mac and Windows, unsent messages and files still on disk stay with their local or Hub conversation after quitting or updating.
 - On Windows, reactions on older messages now catch up when you reconnect to your Hub.
 - Reactions you add on Mac now reach bots on a paired Hub, including reactions you made while offline.
 

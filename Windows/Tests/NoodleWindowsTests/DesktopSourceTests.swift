@@ -193,6 +193,46 @@ struct DesktopSourceTests {
         #expect(Set(glyphs).count == glyphs.count)
     }
 
+    @Test func draftsSurviveRestartByPairingAndConversation() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let local = root.appendingPathComponent("local/\(id).json")
+        let remote = root.appendingPathComponent("hub/\(id).json")
+        let kept = root.appendingPathComponent("Still here.txt")
+        let lost = root.appendingPathComponent("Gone.txt")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data().write(to: kept)
+        try Data().write(to: lost)
+        let key = id
+        let drafts = WindowDrafts { $0 == key ? local : remote }
+        drafts[id].draft.text = "Local\n  words "
+        drafts[id].files = [kept, lost]
+        drafts[remoteID].draft.text = "Hub"
+        drafts.flush()
+        try FileManager.default.removeItem(at: lost)
+        let next = WindowDrafts { $0 == key ? local : remote }
+        let changedID = "new-process/" + id
+        #expect(next[id].draft.text == "Local\n  words ")
+        #expect(next[id].files == [kept])
+        #expect(next.takeMissingNotice(id))
+        #expect(!next.takeMissingNotice(id))
+        #expect(next[changedID].draft.text == "Hub")
+        next[changedID].draft.text = ""
+        let token = next.beginSend(next[id], in: id)
+        let taken = try #require(next.take(id))
+        let interrupted = WindowDrafts { _ in local }
+        #expect(interrupted[id].draft.text == taken.draft.text)
+        next.finishSend(token, in: id)
+        #expect(taken.files == [kept])
+        let reopened = WindowDrafts { $0 == key ? local : remote }
+        #expect(!reopened[id].canSend)
+        #expect(!reopened[changedID].canSend)
+        next.restore(taken, in: id)
+        let failed = WindowDrafts { _ in local }
+        #expect(failed[id].draft.text == taken.draft.text)
+        #expect(failed[id].files == [kept])
+    }
+
     @Test func sharedDraftCanOnlyBeTakenOnceAndKeepsHubSeparate() throws {
         let drafts = WindowDrafts()
         let note = URL(fileURLWithPath: "C:/fixture/blue-lantern.txt")

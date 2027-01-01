@@ -108,11 +108,12 @@ extension ConversationDrafts {
     /// Annotation files are durable drafts until a message references them.
     /// Recover only annotations; ordinary composer state retains its existing policy.
     public mutating func restoreAnnotations(_ attachments: [ConversationAttachment], messages: [ChatMessage],
-                                           conversationID: UUID) {
+                                           conversationID: UUID,
+                                           available: (ConversationAttachment) -> Bool = { _ in true }) {
         let sent = Set(messages.flatMap(\.attachments))
         let saved = attachments.filter { $0.conversationID == conversationID && $0.annotation != nil && !sent.contains($0.id) }
         let existing = Set(self[conversationID].attachments.map(\.id))
-        self[conversationID].attachments.append(contentsOf: saved.filter { !existing.contains($0.id) })
+        self[conversationID].attachments.append(contentsOf: saved.filter { !existing.contains($0.id) && available($0) })
     }
 }
 

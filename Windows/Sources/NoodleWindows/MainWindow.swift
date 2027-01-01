@@ -88,7 +88,15 @@ import WinUI
         self.root = root
         navigation = Xaml.find(root, "Navigation")
         titleBar = Xaml.find(root, "TitleBar")
-        conversation = ConversationPane(source: source, drafts: WindowDrafts())
+        let drafts = WindowDrafts { [weak local, weak hubs] id in
+            // Hub sidebar IDs contain a per-process hash. Store against the pairing and stable thread instead.
+            if let uuid = Foundation.UUID(uuidString: id) {
+                return local?.runtime?.repository.rootURL.appendingPathComponent("Drafts/\(uuid).json")
+            }
+            guard let row = hubs?.row(id) else { return nil }
+            return row.chats.pairing.directory.appendingPathComponent("Drafts/\(row.thread.conversationID).json")
+        }
+        conversation = ConversationPane(source: source, drafts: drafts)
         navigation.content = conversation.root
         search = Xaml.find(root, "Search")
         conversation.drafts.changed = { [weak self] id, filesChanged in
@@ -348,6 +356,7 @@ import WinUI
         appWindow?.closing.addHandler { [weak self] _, args in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.conversation.drafts.flush()
                 self.savePlacement()
                 guard self.local.runtime != nil, !self.quitting else { return }
                 // Without the icon nothing could bring the window back or quit, so closing quits.
@@ -382,6 +391,7 @@ import WinUI
     /// Closes every window, which stops this PC's bots and leaves the Hubs, and so quits: Quit Noodle in the icon's menu,
     /// and an update about to install.
     func quit() {
+        conversation.drafts.flush()
         quitting = true
         libraryWindow?.close()
         for opened in windows.values { opened.close() }
