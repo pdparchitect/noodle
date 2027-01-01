@@ -135,7 +135,8 @@ import WebKit
     /// The files say how it runs, whatever was said of them before they came.
     public static func page(_ id: UUID, from root: URL, store: any NoodletStore, cached: NoodletCache.Copy? = nil,
                             dataStore: WKWebsiteDataStore = .nonPersistent(),
-                            features: [String] = features, grants: NoodletGrants = NoodletGrants(), log: @escaping (String, String) -> Void,
+                            features: [String] = features, grants: NoodletGrants = NoodletGrants(),
+                            haptics: NoodletHaptics? = nil, log: @escaping (String, String) -> Void,
                             configure: (WKWebViewConfiguration, NoodletManifest) -> Void = { _, _ in },
                             ask: (NoodletManifest) async -> Bool) async throws -> (page: NoodletPage, host: NoodletDeviceHost) {
         let manifest: NoodletManifest
@@ -152,7 +153,8 @@ import WebKit
         let page = NoodletPage(root: root, manifest: manifest, store: store, dataStore: dataStore, features: features,
                                localNetwork: manifest.permissions?.contains("local-network") == true,
                                // Beside the revisions this device keeps, as it outlives each of them.
-                               cache: WebNetwork.cache(at: root.deletingLastPathComponent().appendingPathComponent(".web")), log: log) { configure($0, manifest) }
+                               cache: WebNetwork.cache(at: root.deletingLastPathComponent().appendingPathComponent(".web")),
+                               haptics: haptics, log: log) { configure($0, manifest) }
         page.declaredCapture = .grant
         return (page, NoodletDeviceHost(page))
     }

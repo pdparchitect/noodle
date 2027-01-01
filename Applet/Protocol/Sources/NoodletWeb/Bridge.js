@@ -80,10 +80,34 @@
   const readBytes = async path => { const value = await send({operation:'read', path}); return value === null ? null : decode(value); };
   const writeBytes = async (path, data) => send({operation:'write', path, data:await encode(data)});
   const list = prefix => send({operation:'list', path:prefix});
+  // navigator.vibrate must answer synchronously. A true result means submitted. The host
+  // checks its switch, the foreground player and a shared time budget before playing.
+  const feedback = body => {
+    if (!features.includes('haptics') || (document.hidden && !body.stop)) return false;
+    try {
+      send({operation:'haptics', ...body}).catch(()=>{});
+      return true;
+    } catch { return false; }
+  };
+  const haptics = Object.freeze({
+    tap:tap => typeof tap === 'string' && feedback({tap}),
+    pattern:pattern => Array.isArray(pattern) && pattern.length <= 8 && feedback({pattern}),
+    stop:() => feedback({stop:true})
+  });
+  if (typeof navigator.vibrate !== 'function') {
+    Object.defineProperty(navigator, 'vibrate', {configurable:true, writable:true, value:value => {
+      const vibrate = Array.isArray(value) ? value : [value];
+      if (vibrate.length > 16 || !vibrate.every(n => Number.isFinite(n) && n >= 0)) return false;
+      return vibrate.some((n,i) => !(i % 2) && n > 0) ? feedback({vibrate}) : haptics.stop();
+    }});
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) haptics.stop(); });
+  window.addEventListener('pagehide', haptics.stop);
   Object.defineProperty(window, scriptName, {value:Object.freeze({
     version:1,
     features:Object.freeze([...features]),
     fetch:nativeFetch,
+    haptics,
     data:Object.freeze({
       read:async path => { const bytes = await readBytes(path); return bytes === null ? null : new Blob([bytes]); },
       write:writeBytes,
