@@ -4,6 +4,8 @@
 
 ### Added
 
+- Open bots, groups and noodlets by name from Spotlight. You can turn off Show in Spotlight in Settings.
+- Open a noodlet by name with Siri or Shortcuts.
 - Minimize a noodlet or live view to a floating picture while you chat. Drag it into a corner or tuck it against an edge. On iPad you can also open a local noodlet in a separate window.
 - Games pause by default in the corner. Music can keep playing. Live streams offer Picture in Picture on supported devices.
 - Launch noodlets from a single icon, an icon grid or a full-width preview. Choose a category, a space, pins, recent items or your own selection.
@@ -11,6 +13,7 @@
 
 ### What to Test
 
+- Search from the Home Screen and Lock Screen with Noodle closed. Try two Hubs with the same bot name, a group and a private noodlet. Rename and archive a chat, disconnect or leave a Hub, then turn off Show in Spotlight and check the results disappear.
 - Open a noodlet from a chat or Library. Minimize it during a download, switch chats, send a message and tap the picture. Check that the same page returns.
 - Type a long message, rotate the phone, take a call and try larger text and VoiceOver. Drag the picture from its center and its ×. Neither drag should open or close it. Push it past an edge and pull it back.
 - Try a game and a music player, open another noodlet and cancel the switch. Then confirm a switch and check sound and rotation. On iPad, open a second window and check that chat links reach the main one.

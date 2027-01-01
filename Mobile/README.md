@@ -36,6 +36,11 @@ To send something from another app, such as a screenshot, a photo or a page, tap
 and choose Noodle, then a bot or group. The ones you talk to most also show at the top
 of the share sheet.
 
+Swipe down on the Home Screen and search for a bot, group or noodlet by name.
+Tap the result to open the chat or start the noodlet. Spotlight shows names, pictures
+and the Hub they belong to. Messages stay out of the index. Turn off Show in Spotlight
+in Noodle’s Settings to remove these results.
+
 Noodle's widgets open a chat in one tap. Bot shows one bot on the Home Screen or the
 Lock Screen; Bots shows the bots of All, a Hub or a space you made. Touch and hold a
 widget and choose Edit Widget to pick the bot or space. A short arc means a bot is
