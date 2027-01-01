@@ -34,14 +34,15 @@ import Testing
     }
 
     @Test func slowHubDoesNotHoldTheOtherListOrMaskItsResult() async {
-        var ready = false, seen = false
+        let ready = Event()
+        var seen = false
         try? await LibrarySync.together([
             {
-                try await Task.sleep(for: .milliseconds(100))
-                seen = ready
+                try await ready.wait()
+                seen = true
                 throw CancellationError()
             },
-            { ready = true }
+            { ready.signal() }
         ])
         #expect(seen)
     }
@@ -113,46 +114,49 @@ import Testing
         #expect(completed == Set(0..<30))
     }
 
-    @Test func quietPeriodRestartsAndWaitsForWiFi() async {
+    @Test func quietPeriodRestartsAndWaitsForWiFi() async throws {
         let queue = PreviewLoads(quiet: .milliseconds(100))
+        let running = Event(), done = Event()
         var attempts = 0, finished = 0
         for i in 0..<4 {
             queue.prepare(String(i)) {
                 attempts += 1
                 if attempts <= 2 {
-                    do { try await Task.sleep(for: .seconds(2)) } catch { return nil }
+                    if attempts == 2 { running.signal() }
+                    // Only cancellation should free either slot before the quiet period.
+                    do { try await Task.sleep(for: .seconds(30)) } catch { return nil }
                 }
                 finished += 1
+                if finished == 4 { done.signal() }
                 return nil
             }
         }
-        let initial = ContinuousClock.now + .seconds(2)
-        while attempts < 2 && ContinuousClock.now < initial { await Task.yield() }
+        try await running.wait()
+        // Both requests run on the main actor before either timer can fire.
         queue.requestStarting(.stop(botID: UUID()))
-        try? await Task.sleep(for: .milliseconds(60))
+        let first = try #require(queue.delay)
         queue.requestStarting(.stop(botID: UUID()))
-        try? await Task.sleep(for: .milliseconds(60))
+        let restarted = try #require(queue.delay)
+        #expect(first.isCancelled && !restarted.isCancelled)
         #expect(attempts == 2 && finished == 0)
         queue.setEligible(false)
-        try? await Task.sleep(for: .milliseconds(100))
+        await restarted.value
         #expect(attempts == 2)
         queue.setEligible(true)
-        let deadline = ContinuousClock.now + .seconds(2)
-        while finished < 4 && ContinuousClock.now < deadline { await Task.yield() }
+        try await done.wait()
         #expect(attempts == 6 && finished == 4)
     }
 
-    @Test func visibleCardTakesOverWhenPreparationLosesWiFi() async {
+    @Test func visibleCardTakesOverWhenPreparationLosesWiFi() async throws {
         let queue = PreviewLoads()
         let file = URL(fileURLWithPath: "/visible")
-        var started = false
+        let started = Event()
         queue.prepare("item") {
-            started = true
-            try? await Task.sleep(for: .seconds(1))
+            started.signal()
+            try? await Task.sleep(for: .seconds(30))
             return nil
         }
-        let deadline = ContinuousClock.now + .seconds(2)
-        while !started && ContinuousClock.now < deadline { await Task.yield() }
+        try await started.wait()
         queue.setEligible(false)
         let result = await queue.visible("item") { PreviewLoads.isPreparing ? nil : file }
         #expect(result == file)

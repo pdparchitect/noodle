@@ -859,7 +859,6 @@ private actor RecordedSubscriptions: PushSubscriptions {
         let following = Task { await chats.follow() }
         defer { following.cancel() }
         try await Self.waitUntil { !pauses.all.isEmpty }
-        try await Task.sleep(for: .milliseconds(200))
         #expect(pauses.all.count == 1)
 
         await hub.refuseFollows(false)
@@ -883,8 +882,7 @@ private actor RecordedSubscriptions: PushSubscriptions {
         await hub.refuseFollows(true)
         let following = Task { await chats.follow() }
         defer { following.cancel() }
-        try await Self.waitUntil { !pauses.all.isEmpty }
-        try await Task.sleep(for: .milliseconds(200))
+        try await Self.waitUntil { !pauses.all.isEmpty && chats.connectionProblem != nil }
         #expect(chats.connectionProblem != nil)
 
         await hub.refuseFollows(false)
