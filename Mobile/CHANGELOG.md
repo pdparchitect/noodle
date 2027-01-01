@@ -2,19 +2,12 @@
 
 ## [Unreleased]
 
-### Added
-
-- When a bot asks to use a tool in chat, choose a connection, sign in to another account or tap Not Now. Only the bot’s owner can answer.
-
-### What to Test
-
-- On iPhone and iPad, ask a bot to connect Gmail. Try an existing account, switch chats during sign-in, cancel a new sign-in and choose Not Now. In a shared conversation, check that only the owner sees account names.
-
 ## [0.76.0] - 2027-01-01
 
 ### Added
 
 - Open shared Pion applets live from Library, Play or chat. The applet and its saves stay on the Mac. Use Wide View to switch from the phone layout to the Mac layout.
+- When a bot asks to use a tool in chat, choose a connection, sign in to another account or tap Not Now. Only the bot’s owner can answer.
 - Library keeps the previous list while Applet restarts and clears it after confirmed removal.
 - Open noodlets can pick up changes you make in another window or on another device.
 - Shared noodlets can keep your own favourites and progress on the Hub.
@@ -30,6 +23,7 @@
 ### What to Test
 
 - Open a Pion applet, turn the phone sideways and switch between Wide View and Phone View. Tap a control after each change. Try pinching to zoom on a fixed-width applet. Disconnect and check for a message asking you to reconnect to Pion. Check that no preview appears in widgets or search.
+- On iPhone and iPad, ask a bot to connect Gmail. Try an existing account, switch chats during sign-in, cancel a new sign-in and choose Not Now. In a shared conversation, check that only the owner sees account names.
 - Send a message during preview downloads. Check that they resume on Wi-Fi without reopening Library. Switch to mobile data while scrolling and check that visible pictures still load.
 - Connect to a Hub with many chats and leave a second Hub offline. Reopen the app and check that cached items appear immediately and Library and Play fill in while chats are still updating. Try once on mobile data and once on Wi-Fi with Low Data Mode off.
 - In Play on iPhone, iPad or a connected TV, press View, then Up and A. Check that Home returns to the game list with the game you were playing selected. Try tapping Home on the phone and pressing B to resume instead.
