@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- A shared noodlet can keep personal saves for each person on the Hub. Retrying a save keeps newer edits intact.
+
 ## [0.27.0] - 2027-01-01
 
 ### Added

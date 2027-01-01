@@ -3,7 +3,7 @@
 
 import AppletBridge
 import Foundation
-import HubCore
+@testable import HubCore
 import HubLink
 import NoodleCore
 import XCTest
@@ -11,6 +11,8 @@ import XCTest
 /// The same noodlet as the Library and its conversation card see it, before and after its bot adds controls.
 @MainActor final class HubPlayTests: XCTestCase {
     private final class Runner: HubNoodletRunning {
+        var capabilities: [String]?
+        var saves: [AppletRequest] = []
         var revision: String?
         let artifact = UUID()
         var indexDigest: String?
@@ -24,6 +26,7 @@ import XCTest
             var response = AppletResponse()
             response.title = item.title
             if request.operation == .archive {
+                response.features = capabilities
                 response.artifactID = artifact
                 response.revision = "r1"
                 response.manifest = item.manifest
@@ -31,6 +34,10 @@ import XCTest
                 response.indexDigest = indexDigest
                 response.indexPending = indexDigest == nil ? true : nil
                 response.archiveBytes = 4000
+            }
+            if request.operation == .store {
+                saves.append(request)
+                response.stored = .bool(true)
             }
             if request.operation == .noodletUpdate {
                 guard request.artifactID == artifact, request.owner == item.bot?.lowercased() else {
@@ -62,6 +69,79 @@ import XCTest
             return response
         }
         func liveView(_ request: AppletRequest) async throws -> any HubLiveView { throw LinkError("No live view") }
+    }
+
+    func testPersonalGrantAcrossDevicesRestartAndLossOfAccess() async throws {
+        let runner = Runner(), hub = try TestHub(self, applets: runner)
+        let owner = try hub.access.addUser(named: "Owner"), guest = try hub.access.addUser(named: "Guest")
+        let bot = UUID(), id = UUID()
+        let plan = try hub.access.addPlan(named: "Household")
+        hub.access.setNoodletByteLimit(12345, in: plan)
+        hub.access.move(owner, to: plan)
+        hub.access.setOwner(owner, ofBot: bot)
+        runner.item.noodletID = id
+        runner.item.manifest = NoodletManifest(title: "Books")
+        var now = Date()
+        var shared = true
+        func make() -> HubNoodlets {
+            HubNoodlets(applets: runner, access: hub.access, directory: hub.root, shared: { user in
+                shared && user.id == guest.id ? [id: HubSharedNoodlet(bot: bot, card: .own(.noodlet(id)))] : [:]
+            }, now: { now })
+        }
+        var stores = make()
+        func open(_ who: HubUser) async throws -> LinkNoodlet {
+            try await stores.open(id, of: bot, for: who) { shared || who.id == owner.id }
+        }
+        func ask(_ page: LinkNoodlet, _ who: HubUser, _ operation: String = "personalWrite") async throws -> UUID? {
+            let raw = try JSONSerialization.data(withJSONObject: [
+                "operation": operation, "path": "book", "data": "eA==", "storeID": UUID().uuidString, "user": owner.id.uuidString
+            ])
+            _ = try await stores.call(.init(grant: page.grant, id: UUID(), offset: 0, total: raw.count, data: raw), for: who.id)
+            return runner.saves.last?.storeContext?.storeID
+        }
+        let old = try await open(owner)
+        XCTAssertNil(old.personalStore)
+        XCTAssertNil(old.replaySafeWrites)
+        do { _ = try await ask(old, owner); XCTFail("Fell back to shared") } catch {}
+        runner.capabilities = [AppletResponse.personalFeature, AppletResponse.replayFeature]
+        let one = try await open(owner), phone = try await open(guest), laptop = try await open(guest)
+        XCTAssertEqual(phone.personalStore, true)
+        XCTAssertEqual(phone.replaySafeWrites, true)
+        let owned = try await ask(one, owner)
+        let first = try await ask(phone, guest)
+        XCTAssertEqual(runner.saves.last?.storeContext?.limit, 12345)
+        XCTAssertNotNil(first)
+        XCTAssertNotEqual(owned, first)
+        let second = try await ask(laptop, guest, "personalRead")
+        XCTAssertEqual(first, second)
+        do { _ = try await ask(phone, owner); XCTFail("Owner used guest grant") } catch {}
+        for command in ["forgetPersonal", "secret", "writeOnce"] {
+            do { _ = try await ask(phone, guest, command); XCTFail("Forwarded " + command) } catch {}
+        }
+        let raw = try JSONEncoder().encode(NoodletStoreCall(operation: "personalWrite", path: "key", data: "YQ=="))
+        let transfer = UUID()
+        _ = try await stores.call(.init(grant: phone.grant, id: transfer, offset: 0, total: raw.count, data: raw.prefix(1)), for: guest.id)
+        shared = false
+        stores.accessChanged()
+        shared = true
+        do {
+            _ = try await stores.call(.init(grant: phone.grant, id: transfer, offset: 1, total: raw.count,
+                                            data: raw.dropFirst()), for: guest.id)
+            XCTFail("Resumed a revoked grant")
+        } catch {}
+        now.addTimeInterval(29 * 86400)
+        stores = make()
+        let recovered = try await ask(open(guest), guest)
+        XCTAssertEqual(first, recovered)
+        shared = false
+        stores.accessChanged()
+        now.addTimeInterval(30 * 86400)
+        stores.accessChanged()
+        shared = true
+        let fresh = try await ask(open(guest), guest)
+        XCTAssertNotEqual(first, fresh)
+        for _ in 0..<10 { await Task.yield() }
+        XCTAssertTrue(runner.saves.contains { $0.store?.operation == "forgetPersonal" && $0.storeContext?.storeID == first })
     }
 
     func testIndexAndPartSlicesRequireTheCurrentUsersLiveGrant() async throws {

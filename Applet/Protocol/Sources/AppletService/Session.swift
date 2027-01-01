@@ -68,6 +68,8 @@ import NoodletWeb
 /// One run of a noodlet: its page in the host's engine, its log, and whose it is.
 @MainActor public final class NoodletSession {
     public let id = UUID(), package: NoodletPackage, owner: String, log: AppletLog, dataRoot: URL
+    var streamed = false
+    var openedLocally = false
     var lock: InstanceLock?
     var question: PermissionQuestion?
     public internal(set) var state = "starting"

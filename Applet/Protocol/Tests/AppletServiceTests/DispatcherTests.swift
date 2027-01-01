@@ -309,6 +309,131 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
         XCTAssertEqual(NoodletPicture(width: 4, height: 2, stride: 20, pixels: pixels).scaled(width: 8).height, 4)
     }
 
+    func testSeparateSavesAndReplayAcrossRelaunch() async throws {
+        var service = try dispatcher()
+        let package = try NoodletPackage(url: noodlet())
+        let id = try service.library.linkID(for: package)
+        let a = UUID(), b = UUID()
+        var clock = Date(timeIntervalSince1970: 1_800_000_000)
+        service.now = { clock }
+        func ask(_ operation: String, _ caller: UUID?, _ data: String? = nil, edit: UUID? = nil,
+                 age: Double? = nil, limit: Int? = nil, path: String = "storage/key.json") async -> AppletResponse {
+            var request = AppletRequest(.store)
+            request.noodletID = id
+            request.owner = bot
+            request.storeContext = caller.map { AppletStoreContext(storeID: $0, limit: limit) }
+            request.store = .init(operation: operation, path: path, data: data, writeID: edit, writeAge: age)
+            return await service.perform(request, caller: hub)
+        }
+        let noContext = await ask("personalWrite", nil, "YQ==")
+        XCTAssertNotNil(noContext.error)
+        let oldID = UUID()
+        for personal in [false, true] {
+            let write = personal ? "personalWrite" : "writeOnce"
+            let read = personal ? "personalRead" : "read"
+            let first = await ask(write, a, "YQ==", edit: oldID, age: 100)
+            XCTAssertEqual(first.stored, .bool(true), first.error ?? "")
+            let visible = await ask(read, b)
+            XCTAssertEqual(visible.stored, personal ? .null : .text("YQ=="))
+            let yesterday = UUID()
+            let stale = await ask(write, a, "Yw==", edit: yesterday, age: 86400)
+            XCTAssertEqual(stale.stored, .text("overtaken"))
+            let later = await ask(write, a, "Yg==", edit: UUID(), age: 50)
+            XCTAssertEqual(later.stored, .bool(true))
+            let between = await ask(write, a, "ZA==", edit: UUID(), age: 75)
+            XCTAssertEqual(between.stored, .text("overtaken"))
+            clock.addTimeInterval(100000)
+            service = try dispatcher()
+            service.now = { clock }
+            let replay = await ask(write, a, "YQ==", edit: oldID, age: 100100)
+            XCTAssertEqual(replay.stored, .bool(true))
+            XCTAssertEqual(replay.repeatedWrite, true)
+            let repeated = await ask(write, a, "Yw==", edit: yesterday, age: 0)
+            XCTAssertEqual(repeated.stored, .text("overtaken"))
+            XCTAssertEqual(repeated.repeatedWrite, true)
+            let wrong = await ask(write, a, "ZQ==", edit: oldID)
+            XCTAssertNotNil(wrong.error)
+            let wrongKey = await ask(write, a, "YQ==", edit: oldID, path: "other")
+            XCTAssertNotNil(wrongKey.error)
+            let current = await ask(read, a)
+            XCTAssertEqual(current.stored, .text("Yg=="))
+        }
+        let own = await ask("personalWrite", b, "Yw==", edit: oldID, age: 0)
+        XCTAssertEqual(own.stored, .bool(true))
+        let rejected = await ask("personalWrite", b, "YWJj", limit: 3)
+        XCTAssertEqual(rejected.error, "The owner's storage is full. Your change wasn't saved.")
+        let preserved = await ask("personalRead", b)
+        XCTAssertEqual(preserved.stored, .text("Yw=="))
+        let removed = await ask("forgetPersonal", b)
+        XCTAssertEqual(removed.stored, .bool(true))
+        let empty = await ask("personalRead", b)
+        XCTAssertEqual(empty.stored, .null)
+        let shared = await ask("read", a)
+        XCTAssertEqual(shared.stored, .text("Yg=="))
+        let list = await ask("personalList", a, path: "")
+        guard case .entries(let visible) = list.stored else { return XCTFail("No list") }
+        XCTAssertEqual(visible.map(\.path), ["storage/key.json"])
+        let escape = await ask("personalRead", a, path: "../User/storage/key.json")
+        XCTAssertNotNil(escape.error)
+        let botRun = await open(service, package.url)
+        XCTAssertNil(botRun.error)
+        let bridge = try XCTUnwrap(engine.pages.last?.setup.bridge)
+        XCTAssertTrue(bridge.features.contains("personal"))
+        let saved = await bridge.handle(operation: "personalRead", body: ["path": "storage/key.json", "storeID": a.uuidString])
+        XCTAssertTrue(saved.0 is NSNull)
+    }
+
+    func testConcurrentDuplicateRetriesHaveOneCommitAndASharedStreamHasNoPersonalStore() async throws {
+        let service = try dispatcher()
+        let package = try NoodletPackage(url: noodlet())
+        let id = try service.library.linkID(for: package)
+        var request = AppletRequest(.store)
+        request.noodletID = id
+        request.owner = bot
+        request.storeContext = .init(storeID: UUID())
+        request.store = .init(operation: "writeOnce", path: "book", data: "YQ==", writeID: UUID(), writeAge: 1)
+        let attempts = (0..<12).map { _ in Task { await service.perform(request, caller: hub) } }
+        var committed = 0
+        for task in attempts {
+            let result = await task.value
+            XCTAssertEqual(result.stored, .bool(true))
+            if result.repeatedWrite != true { committed += 1 }
+        }
+        XCTAssertEqual(committed, 1)
+        var view = AppletRequest(.open)
+        view.noodletID = id
+        view.owner = bot
+        view.streamed = true
+        view.mode = "background"
+        let opened = await service.perform(view, caller: hub)
+        XCTAssertNil(opened.error)
+        let bridge = try XCTUnwrap(engine.pages.last?.setup.bridge)
+        XCTAssertFalse(bridge.features.contains("personal"))
+        let answer = await bridge.handle(operation: "personalRead", body: ["path": "book"])
+        XCTAssertNotNil(answer.1)
+        let secrets = await bridge.handle(operation: "secret", body: ["action": "names"])
+        XCTAssertNotNil(secrets.1)
+    }
+
+    func testPersonalEntryAndByteLimitsAllowReplacement() throws {
+        let person = root.appendingPathComponent("Person")
+        try FileManager.default.createDirectory(at: person, withIntermediateDirectories: true)
+        let store = AppletDataStore(dataRoot: root.appendingPathComponent("User"), account: "test",
+                                    secrets: .init(storage: MemorySecrets()), personalRoot: person)
+        for i in 0..<1024 { try Data().write(to: person.appendingPathComponent(String(i))) }
+        let edit = NoodletStoreCall(operation: "personalWrite", path: "0", data: "YQ==")
+        XCTAssertEqual(try store.answer(edit).value, .bool(true))
+        XCTAssertThrowsError(try store.answer(.init(operation: "personalWrite", path: "storage/new", data: "Yg==")))
+        for i in 1...4 {
+            let file = try FileHandle(forWritingTo: person.appendingPathComponent(String(i)))
+            try file.truncate(atOffset: i == 1 ? 16777215 : 16777216)
+            try file.close()
+        }
+        XCTAssertEqual(try store.answer(edit).value, .bool(true))
+        XCTAssertThrowsError(try store.answer(.init(operation: "personalWrite", path: "0", data: "YWI=")))
+        XCTAssertEqual(try store.answer(.init(operation: "personalRead", path: "0")).value, .text("YQ=="))
+    }
+
     func testThePageKeepsItsDataAndSecretsThroughItsBridge() async throws {
         let dispatcher = try dispatcher()
         let opened = await open(dispatcher, try noodlet())

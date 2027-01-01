@@ -150,7 +150,7 @@ import ProductIdentity
         self.computers = computers
         self.browsers = browsers
         noodlets = bots.flatMap { bots in
-            bots.applets.map { HubNoodlets(applets: $0, access: access, shared: bots.sharedNoodlets(with:), now: now) }
+            bots.applets.map { HubNoodlets(applets: $0, access: access, directory: directory, shared: bots.sharedNoodlets(with:), now: now) }
         }
         self.port = port
         self.listen = listen
@@ -183,6 +183,7 @@ import ProductIdentity
         bots?.placeName = hubName
         bots?.onChange = { [weak self] user, event in
             self?.push(event, to: user)
+            if case .botsChanged = event { self?.noodlets?.accessChanged() }
             self?.schedulePushes(for: event, of: user)
             if case .callRinging(let call) = event { self?.ringThroughPush(call, of: user) }
         }
@@ -552,7 +553,9 @@ import ProductIdentity
     /// Tells admins' devices when the users change, however they change, including on the Hub, and people's own when what
     /// they are offered does.
     private func watchUsers() {
+        noodlets?.accessChanged()
         withObservationTracking {
+            _ = (access.botOwners, access.sharing)
             _ = (access.users, access.devices, access.plans, access.streamsNoodlets as Bool, access.offersComputers, access.offersBrowsers, access.offersNoodlets)
         } onChange: { [weak self] in
             Task { @MainActor in
@@ -798,6 +801,7 @@ import ProductIdentity
     /// Someone can no longer open a conversation: what they watch of it live closes, and their
     /// devices away stop showing its unread replies.
     private func close(_ conversation: UUID, for user: UUID) {
+        noodlets?.accessChanged()
         for view in views where view.user == user {
             if case .card(conversation, _) = view.source { view.stream.close() }
         }

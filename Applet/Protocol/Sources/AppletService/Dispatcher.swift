@@ -197,9 +197,41 @@ import NoodletWeb
                 var response = AppletResponse()
                 if let call = request.store {
                     let data = try NoodletSession.dataRoot(of: package, test: false, root: library.root)
-                    response.stored = try await AppletDataStore(
-                        dataRoot: data, account: AppletSecrets.account(package, dataRoot: data), secrets: library.secrets
-                    ).perform(call)
+                    let context = request.storeContext
+                    guard context == nil || identity == callers.hub || identity == callers.noodle else {
+                        throw AppletError("Only the host may choose a personal store.")
+                    }
+                    let base = data.deletingLastPathComponent()
+                    let personal = context.map { base.appendingPathComponent("People/\($0.storeID)") }
+                    if call.operation == "forgetPersonal", let personal, let context {
+                        for folder in [personal, base.appendingPathComponent("Receipts/\(context.storeID)")]
+                        where FileManager.default.fileExists(atPath: folder.path) {
+                            try FileManager.default.removeItem(at: folder)
+                        }
+                        response.stored = .bool(true)
+                        return response
+                    }
+                    var edit = call
+                    if edit.operation == "writeOnce" {
+                        guard edit.writeID != nil else { throw AppletError("Missing edit ID.") }
+                        edit.operation = "write"
+                    }
+                    let store = AppletDataStore(
+                        dataRoot: data, account: AppletSecrets.account(package, dataRoot: data), secrets: library.secrets,
+                        personalRoot: personal)
+                    let result = try store.answer(edit, context: context, now: now()) {
+                        // Count all the owner's noodlets, including saves still in their recovery period.
+                        let owned = (context?.bots ?? []).flatMap { library.packages(madeBy: $0.uuidString.lowercased()) }
+                        var bytes = 0
+                        for key in Set(owned.map(\.key) + [package.key]) {
+                            for scope in ["User", "People"] {
+                                bytes += try AppletDataStore.usage(in: library.root.appendingPathComponent("Data/\(key)/\(scope)")).bytes
+                            }
+                        }
+                        return bytes
+                    }
+                    response.stored = result.value
+                    if result.repeated { response.repeatedWrite = true }
                 } else {
                     // Opening only grants access. The device may already have every file it needs.
                     let checked = try await checksums.snapshot(package)
@@ -213,6 +245,7 @@ import NoodletWeb
                     if packing[url] == nil {
                         response.archiveBytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
                     }
+                    response.features = [AppletResponse.personalFeature, AppletResponse.replayFeature]
                     response.revision = checked.revision
                     response.byteCount = checked.byteCount
                     response.manifest = package.manifest
@@ -387,6 +420,9 @@ import NoodletWeb
                     guard owner == "local" || existing.owner == owner else {
                         throw AppletError("This package is already running for another caller.")
                     }
+                    if request.operation == .open, existing.streamed != (request.streamed == true) {
+                        throw AppletError("Close the existing session before switching to or from a shared stream.")
+                    }
                     resolvedSession = existing
                     idle.used(existing.id, at: now())
                     if request.operation == .open,
@@ -435,6 +471,9 @@ import NoodletWeb
                 }
                 throw AppletError("Session not found. Use list, then --session UUID or --id.", code: "session-not-found")
             }
+            if session.openedLocally && owner != "local" && ![.status, .restart, .close, .terminate].contains(request.operation) {
+                throw AppletError("Open a separate test session to work with this noodlet.")
+            }
             resolvedSession = session
             idle.used(session.id, at: now())
             switch request.operation {
@@ -464,6 +503,7 @@ import NoodletWeb
                     return pending(waiting, for: request, caller: identity)
                 }
                 var start = request
+                start.streamed = session.streamed
                 start.mode = request.mode ?? (session.isTest ? "headless" : session.mode)
                 start.testClock = request.testClock ?? (start.mode == "headless" && session.testClock)
                 try validateClock(start)
@@ -755,6 +795,8 @@ import NoodletWeb
             package: package, owner: owner, mode: request.mode ?? "background",
             size: (package.manifest.window ?? NoodletWindowOptions()).size(width: request.width, height: request.height),
             root: library.root, testClock: request.testClock ?? false, revision: revision)
+        session.streamed = request.streamed == true
+        session.openedLocally = request.owner == "local"
         sessions[session.id] = session
         changed?()
         session.annotation = request.annotation
@@ -809,9 +851,14 @@ import NoodletWeb
                 return status(session)
             }
             let log = session.log
+            // An engine session belongs to a single caller. Bot runs use their own sandbox,
+            // never the personal store of the person who owns the bot.
+            let personal = request.owner == "local" ? "Local" : "Bots/" + NoodletPackage.digest(Data(session.owner.utf8))
             let bridge = NoodletBridge(
                 store: AppletDataStore(dataRoot: session.dataRoot, account: AppletSecrets.account(package, dataRoot: session.dataRoot),
-                                       secrets: library.secrets),
+                                       secrets: library.secrets,
+                                       personalRoot: session.streamed ? nil : session.dataRoot.deletingLastPathComponent().appendingPathComponent(personal),
+                                       allowsSecrets: !session.streamed),
                 localNetwork: package.manifest.permissions?.contains("local-network") == true,
                 // Answered only with the page's own token, as not every engine says which frame asked.
                 tokened: true, log: { log.append($0, $1) })

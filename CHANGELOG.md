@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- A shared noodlet can keep your own settings and progress alongside data everyone can change.
+
 ## [0.122.0] - 2027-01-01
 
 ### Added

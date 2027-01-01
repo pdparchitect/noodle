@@ -19,7 +19,10 @@ public struct RemoteNoodletStore: NoodletStore {
     private let send: Send
     private let renew: Renew
 
-    public init(send: @escaping Send, renew: @escaping Renew = { _ in false }) {
+    public let supportsPersonalStore: Bool
+
+    public init(supportsPersonalStore: Bool = false, send: @escaping Send, renew: @escaping Renew = { _ in false }) {
+        self.supportsPersonalStore = supportsPersonalStore
         self.send = send
         self.renew = renew
     }

@@ -31,6 +31,8 @@ public struct HubPlan: Identifiable, Codable, Hashable, Sendable {
     public var computerLimit: Int?
     /// How many browsers each user on it may keep; nil for any number.
     public var browserLimit: Int?
+    /// Combined shared and personal noodlet data per owner. Nil leaves it unlimited.
+    public var noodletByteLimit: Int?
     /// How many tokens each user's bots on it may use in a period; nil for any number.
     public var tokenLimit: HubTokenLimit?
     /// The kinds of computer each user on it may make, by the template Noodle Computer makes them from; nil for every kind.
@@ -60,7 +62,7 @@ public struct HubPlan: Identifiable, Codable, Hashable, Sendable {
         self.computerTypes = computerTypes
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, harnesses, models, computerLimit, browserLimit, tokenLimit, computerTypes, fallback, streamsNoodlets, offersComputers, offersBrowsers, offersNoodlets }
+    private enum CodingKeys: String, CodingKey { case id, name, harnesses, models, computerLimit, browserLimit, noodletByteLimit, tokenLimit, computerTypes, fallback, streamsNoodlets, offersComputers, offersBrowsers, offersNoodlets }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -70,6 +72,7 @@ public struct HubPlan: Identifiable, Codable, Hashable, Sendable {
         models = try c.decodeIfPresent([HubHarness: Set<String>].self, forKey: .models) ?? [:]
         computerLimit = try c.decodeIfPresent(Int.self, forKey: .computerLimit)
         browserLimit = try c.decodeIfPresent(Int.self, forKey: .browserLimit)
+        noodletByteLimit = try c.decodeIfPresent(Int.self, forKey: .noodletByteLimit)
         // A period a later Hub knows and this one does not must not cost the file its users.
         tokenLimit = try? c.decodeIfPresent(HubTokenLimit.self, forKey: .tokenLimit)
         // Plans saved before computer types let their users make every kind.
@@ -691,6 +694,10 @@ public struct HubSharing: Codable, Equatable, Sendable {
     /// Limits the computers each user on the plan may keep; nil lets them keep any number.
     public func setComputerLimit(_ limit: Int?, in plan: HubPlan) {
         update(plan) { $0.computerLimit = limit.map { max(0, $0) } }
+    }
+
+    public func setNoodletByteLimit(_ limit: Int?, in plan: HubPlan) {
+        update(plan) { $0.noodletByteLimit = limit.map { max(0, $0) } }
     }
 
     /// Limits the kinds of computer each user on the plan may make; nil lets them make every kind.

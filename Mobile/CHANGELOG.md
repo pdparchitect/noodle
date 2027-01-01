@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Shared noodlets can keep your own favourites and progress on the Hub.
+
 ## [0.75.0] - 2027-01-01
 
 ### Added

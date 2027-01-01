@@ -675,6 +675,10 @@ public struct LinkNoodlet: Codable, Equatable, Sendable {
     /// Its noodlet.json, which says how it wants to run before its files are fetched.
     public var manifest: Data
 
+    /// Missing on old Hubs, or while the Applet service needs an update.
+    public var personalStore: Bool?
+    public var replaySafeWrites: Bool?
+
     /// SHA-256 of the paged JSON index, absent while preparing it or on older Hubs.
     public var indexDigest: String?
     /// True only while an index is being built. Reopen the same source for a fresh grant.

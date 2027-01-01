@@ -199,6 +199,11 @@ public enum AppletGuidance {
         export runs as exported: Godot 4, Unity WebGL, Emscripten and Rust (wasm-bindgen, Bevy,
         macroquad), with threaded exports (Emscripten -pthread, threaded Godot) needing macOS 27
         or iOS 27; prefer a single-threaded export where the noodlet must run everywhere. Put its .wasm, .pck and .data files in the package; do not inline them.
+        Shared noodlets keep the same storage and data for everyone. For personal preferences, favourites
+        or progress use noodle.personal.storage or noodle.personal.data when noodle.features includes "personal".
+        They have the same get/set/list and read/write/list methods. Never fall back to shared storage or
+        copy personal values there unless that person asks. Bots get their own test store. A noodlet can read
+        what you keep in it. Only open noodlets from people you trust.
         `await noodle.storage.set(key, JSON_value)` / `get(key)` / `list()` persist small values
         and name them. `await noodle.data.write(relativePath, data)` takes a string, Blob,
         ArrayBuffer or typed array; `read(relativePath)` returns a Blob; `list(prefix)` returns

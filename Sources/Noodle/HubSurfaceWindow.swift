@@ -510,7 +510,8 @@ struct HubNoodletPage: View {
                 noodlet.noodletID, revision: noodlet.revision,
                 progress: { next in Task { @MainActor in arrival = next } }
             ) { try await session.archive(from: $0) }
-            let store = RemoteNoodletStore(send: { try await session.call(id: $0, offset: $1, total: $2, data: $3) },
+            let store = RemoteNoodletStore(supportsPersonalStore: await session.noodlet.personalStore == true,
+                                           send: { try await session.call(id: $0, offset: $1, total: $2, data: $3) },
                                            renew: { try await session.renew(after: $0) })
             let (page, host) = try await NoodletDeviceHost.page(
                 noodlet.noodletID, from: root, store: store,

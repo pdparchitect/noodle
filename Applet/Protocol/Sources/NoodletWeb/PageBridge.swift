@@ -45,7 +45,7 @@ import NoodletFormat
         network = WebNetwork(localNetwork: localNetwork, cache: cache)
         self.haptics = haptics
         let common = offline ? ["storage", "data"] : Self.commonFeatures + (localNetwork ? ["local-network"] : [])
-        self.features = common + features + (haptics == nil ? [] : ["haptics"])
+        self.features = common + (store.supportsPersonalStore ? ["personal"] : []) + features + (haptics == nil ? [] : ["haptics"])
     }
 
     /// Ends the page's web requests and the responses it never read.
@@ -82,7 +82,10 @@ import NoodletFormat
             default:
                 var message = body
                 message["operation"] = operation
-                if let call = NoodletStoreCall(page: message) { return (try await store.perform(call).object, nil) }
+                if let call = NoodletStoreCall(page: message) {
+                    if call.isPersonal && !store.supportsPersonalStore { throw Self.unknownOperation }
+                    return (try await store.perform(call).object, nil)
+                }
                 guard let host else { throw Self.unknownOperation }
                 return (try await host(operation, body), nil)
             }

@@ -4,6 +4,7 @@
 import AppletBridge
 import Foundation
 import HubWire
+import NoodleCore
 import NoodleRuntime
 
 /// A noodlet a bot shared with someone posted to them, and the card it did so with, which opens it.
@@ -26,6 +27,8 @@ struct HubSharedNoodlet {
         let mayOpen: @MainActor () -> Bool
         let archive: UUID
         let indexed: Bool
+        let personal: Bool
+        let replay: Bool
         /// The archive's size, as Applets from before it was packed in the background tell it.
         let byteCount: Int
         var used: Date
@@ -40,13 +43,104 @@ struct HubSharedNoodlet {
     private let now: () -> Date
     private var grants: [UUID: Grant] = [:]
     /// Calls arriving in pieces, by their id, until the last piece.
-    private var pending: [UUID: (grant: UUID, data: Data, started: Date)] = [:]
+    private var pending: [UUID: (grant: UUID, total: Int, data: Data, started: Date)] = [:]
 
-    init(applets: any HubNoodletRunning, access: HubAccess, shared: @escaping (HubUser) -> [UUID: HubSharedNoodlet], now: @escaping () -> Date) {
+    /// Only the Hub knows which person a random store belongs to. Devices never see this index.
+    private struct Store: Codable, Equatable {
+        let id: UUID
+        let user: UUID
+        let bot: UUID?
+        let noodlet: UUID
+        var expires: Date?
+    }
+    private let index: URL
+    private var stores: [Store]?
+    private var maintenance: Task<Void, Never>?
+    private var purging = Set<UUID>()
+
+    init(applets: any HubNoodletRunning, access: HubAccess, directory: URL, shared: @escaping (HubUser) -> [UUID: HubSharedNoodlet], now: @escaping () -> Date) {
         self.applets = applets
         self.access = access
         self.shared = shared
         self.now = now
+        index = directory.appendingPathComponent("NoodletStores.json")
+        if FileManager.default.fileExists(atPath: index.path) {
+            stores = try? JSONDecoder().decode([Store].self, from: Data(contentsOf: index))
+        } else { stores = [] }
+        maintenance = Task { [weak self] in
+            while !Task.isCancelled {
+                self?.accessChanged()
+                do { try await Task.sleep(for: .seconds(3600)) } catch { return }
+            }
+        }
+    }
+
+    deinit { maintenance?.cancel() }
+
+    private func save(_ next: [Store]) throws {
+        try FileManager.default.createDirectory(at: index.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try AtomicFile.write(JSONEncoder().encode(next), to: index)
+        stores = next
+    }
+
+    /// Retain data for 30 days from loss of the last way in, even when nobody has a page open.
+    /// Expired IDs are never issued again, including while Applet is unavailable for cleanup.
+    func accessChanged() {
+        grants = grants.filter { _, grant in
+            guard let user = access.users.first(where: { $0.id == grant.user }), !user.isSuspended,
+                  access.offers(.noodlets, to: user) else { return false }
+            return grant.mayOpen()
+        }
+        pending = pending.filter { grants[$0.value.grant] != nil }
+        guard var next = stores, !next.isEmpty else { return }
+        var cards = [UUID: [UUID: HubSharedNoodlet]]()
+        let date = now()
+        for i in next.indices {
+            let entry = next[i]
+            if let expires = entry.expires, expires <= date {
+                purge(entry)
+                continue
+            }
+            let allowed = access.users.first { $0.id == entry.user }.map { user in
+                guard !user.isSuspended, access.offers(.noodlets, to: user) else { return false }
+                if keeps(noodletOf: entry.bot, for: user) { return true }
+                if cards[user.id] == nil { cards[user.id] = shared(user) }
+                return entry.bot != nil && cards[user.id]?[entry.noodlet]?.bot == entry.bot
+            } ?? false
+            next[i].expires = allowed ? nil : (entry.expires ?? date.addingTimeInterval(30 * 86400))
+        }
+        if next != stores { try? save(next) }
+    }
+
+    private func purge(_ entry: Store) {
+        guard purging.insert(entry.id).inserted else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            defer { purging.remove(entry.id) }
+            var request = AppletRequest(.store)
+            request.noodletID = entry.noodlet
+            request.owner = entry.bot?.uuidString.lowercased()
+            request.storeContext = .init(storeID: entry.id)
+            request.store = .init(operation: "forgetPersonal")
+            guard let response = try? await applets.companion(request), response.stored == .bool(true),
+                  let stores else { return }
+            try? save(stores.filter { $0.id != entry.id })
+        }
+    }
+
+    private func storeID(for grant: Grant) throws -> UUID {
+        guard var next = stores else { throw LinkError("The Hub could not read its personal store index.") }
+        let bot = grant.bot.flatMap(UUID.init(uuidString:))
+        if let i = next.firstIndex(where: {
+            $0.user == grant.user && $0.noodlet == grant.noodlet && $0.bot == bot && ($0.expires ?? .distantFuture) > now()
+        }) {
+            if next[i].expires != nil { next[i].expires = nil; try save(next) }
+            return next[i].id
+        }
+        let id = UUID()
+        next.append(Store(id: id, user: grant.user, bot: bot, noodlet: grant.noodlet))
+        try save(next)
+        return id
     }
 
     /// The user's own: those their bots made. On a person's own Mac also what no bot made, but nothing of a bot their
@@ -119,6 +213,7 @@ struct HubSharedNoodlet {
     func liveView(_ noodlet: UUID, of bot: UUID?, for user: HubUser) async throws -> (any HubLiveView, Gamepad?) {
         var start = request(.open, noodlet, of: bot, by: user)
         start.mode = "background"
+        start.streamed = true
         let started = try await applets.companion(start)
         guard let session = started.sessionID else { throw LinkError("Noodle Applet did not start the noodlet.") }
         return (try await applets.liveView(AppletRequest(.surfaceStream, sessionID: session)), started.controls)
@@ -158,11 +253,17 @@ struct HubSharedNoodlet {
         }
         grants = grants.filter { now().timeIntervalSince($0.value.used) < Self.lifetime }
         let grant = UUID()
+        guard mayOpen() else { throw LinkError(LinkProtocol.noodletForgotten) }
+        let personal = response.features?.contains(AppletResponse.personalFeature) == true
+        let replay = response.features?.contains(AppletResponse.replayFeature) == true
         grants[grant] = Grant(user: user.id, noodlet: noodlet, bot: request.owner, mayOpen: mayOpen,
-                              archive: archive, indexed: response.indexDigest != nil, byteCount: byteCount, used: now())
-        return LinkNoodlet(grant: grant, noodletID: noodlet, revision: revision, byteCount: size,
-                           manifest: try JSONEncoder().encode(manifest), indexDigest: response.indexDigest,
-                           archiveBytes: response.archiveBytes, indexPending: response.indexPending)
+                              archive: archive, indexed: response.indexDigest != nil, personal: personal, replay: replay, byteCount: byteCount, used: now())
+        var opened = LinkNoodlet(grant: grant, noodletID: noodlet, revision: revision, byteCount: size,
+                                 manifest: try JSONEncoder().encode(manifest), indexDigest: response.indexDigest,
+                                 archiveBytes: response.archiveBytes, indexPending: response.indexPending)
+        opened.personalStore = personal ? true : nil
+        opened.replaySafeWrites = replay ? true : nil
+        return opened
     }
 
     /// A piece of the noodlet's archive from `offset`, and the archive's size; nothing and no size
@@ -226,8 +327,8 @@ struct HubSharedNoodlet {
     func call(_ piece: LinkNoodletCall, for user: UUID) async throws -> Data? {
         let grant = try granted(piece.grant, to: user)
         pending = pending.filter { now().timeIntervalSince($0.value.started) < 300 }
-        var sofar = pending.removeValue(forKey: piece.id) ?? (piece.grant, Data(), now())
-        guard sofar.grant == piece.grant, piece.offset == sofar.data.count, piece.total <= AppletConnection.maxFrame,
+        var sofar = pending.removeValue(forKey: piece.id) ?? (piece.grant, piece.total, Data(), now())
+        guard sofar.grant == piece.grant, piece.offset == sofar.data.count, piece.total == sofar.total, piece.total <= AppletConnection.maxFrame, !piece.data.isEmpty,
               piece.offset + piece.data.count <= piece.total else { throw LinkError("The noodlet's call arrived out of order.") }
         sofar.data.append(piece.data)
         guard sofar.data.count == piece.total else {
@@ -237,13 +338,34 @@ struct HubSharedNoodlet {
         var request = AppletRequest(.store)
         request.noodletID = grant.noodlet
         request.owner = grant.bot
-        request.store = try JSONDecoder().decode(NoodletStoreCall.self, from: sofar.data)
-        return try JSONEncoder().encode(try await applets.companion(request).stored ?? .null)
+        var call = try JSONDecoder().decode(NoodletStoreCall.self, from: sofar.data)
+        let bot = grant.bot.flatMap(UUID.init(uuidString:))
+        let owner = bot.flatMap(access.owner(ofBot:)) ?? (access.isPersonal ? user : nil)
+        guard NoodletStoreCall.operations.contains(call.operation),
+              call.operation != "secret" || owner == user else { throw LinkError("This operation is unavailable.") }
+        guard !call.isPersonal || grant.personal else { throw LinkError("Update Applet for personal storage.") }
+        if let age = call.writeAge, call.writeID == nil || !age.isFinite || age < 0 { throw LinkError("Invalid edit age.") }
+        if call.writeID != nil, !call.isWrite || !grant.replay { throw LinkError("This edit cannot be replayed.") }
+        let plan = access.users.first { $0.id == owner }?.plan
+        let limit = call.isWrite ? access.plans.first { $0.id == plan }?.noodletByteLimit : nil
+        if call.isPersonal || call.writeID != nil || limit != nil {
+            guard grant.personal else { throw LinkError("Update Applet to store this edit.") }
+            let bots = limit == nil ? [] : access.botOwners.compactMap { $0.value == owner ? $0.key : nil }
+            request.storeContext = try AppletStoreContext(storeID: storeID(for: grant), limit: limit, bots: bots)
+        }
+        // Older companions must reject retryable writes rather than commit them without a receipt.
+        if call.writeID != nil && call.operation == "write" { call.operation = "writeOnce" }
+        request.store = call
+        let reply = try await applets.companion(request)
+        _ = try granted(piece.grant, to: user)
+        return try JSONEncoder().encode(reply.stored ?? .null)
     }
 
     private func granted(_ id: UUID, to user: UUID) throws -> Grant {
         guard var grant = grants[id], grant.user == user, now().timeIntervalSince(grant.used) < Self.lifetime,
-              grant.mayOpen() else {
+              let person = access.users.first(where: { $0.id == user }), !person.isSuspended,
+              access.offers(.noodlets, to: person), grant.mayOpen() else {
+            if grants[id]?.user == user { grants[id] = nil; pending = pending.filter { $0.value.grant != id } }
             throw LinkError(LinkProtocol.noodletForgotten)
         }
         grant.used = now()

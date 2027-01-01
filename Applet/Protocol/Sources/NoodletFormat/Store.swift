@@ -7,7 +7,12 @@ import Foundation
 /// folder and Keychain item; on a device running a Hub's noodlet they stay on the Hub, which
 /// answers each call.
 public protocol NoodletStore: Sendable {
+    var supportsPersonalStore: Bool { get }
     func perform(_ call: NoodletStoreCall) async throws -> NoodletValue
+}
+
+extension NoodletStore {
+    public var supportsPersonalStore: Bool { false }
 }
 
 /// One call a page makes on what it keeps: `read` or `write` of a data file, whose bytes travel
@@ -15,6 +20,10 @@ public protocol NoodletStore: Sendable {
 /// `action` of get, set, delete or names. It travels unchanged to wherever the noodlet's data lives.
 public struct NoodletStoreCall: Codable, Sendable, Equatable {
     public var operation: String
+    /// Assigned by the device when it saves an edit for later delivery. Never taken from the page.
+    public var writeID: UUID?
+    /// Elapsed seconds since the edit, refreshed by the sending device on each attempt.
+    public var writeAge: TimeInterval?
     public var path: String?
     /// A file's bytes, base64-encoded.
     public var data: String?
@@ -23,7 +32,9 @@ public struct NoodletStoreCall: Codable, Sendable, Equatable {
     public var value: String?
 
     public init(operation: String, path: String? = nil, data: String? = nil, action: String? = nil,
-                name: String? = nil, value: String? = nil) {
+                name: String? = nil, value: String? = nil, writeID: UUID? = nil, writeAge: TimeInterval? = nil) {
+        self.writeAge = writeAge
+        self.writeID = writeID
         self.operation = operation
         self.path = path
         self.data = data
@@ -32,7 +43,11 @@ public struct NoodletStoreCall: Codable, Sendable, Equatable {
         self.value = value
     }
 
-    public static let operations: Set<String> = ["read", "write", "list", "secret"]
+    // Distinct operations keep a private write from turning into a shared one on older versions.
+    public static let personalOperations: Set<String> = ["personalRead", "personalWrite", "personalList"]
+    public static let operations = personalOperations.union(["read", "write", "list", "secret"])
+    public var isPersonal: Bool { Self.personalOperations.contains(operation) }
+    public var isWrite: Bool { operation == "write" || operation == "personalWrite" }
     /// The largest data file a page may keep: 16 MiB, as large as a fetch.
     public static let fileLimit = 16 * 1_048_576
 
