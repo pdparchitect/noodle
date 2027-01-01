@@ -499,6 +499,9 @@ struct ColumnHeader: View {
             ConversationPauseControl(conversation: conversation, kickRequest: $kickRequest)
             Group {
                 VoiceCallToolbarControl(store: store, conversation: conversation)
+                if DesktopCircles.eligible(conversation.id, store: store) {
+                    DesktopCircleControl(store: store, conversationID: conversation.id)
+                }
                 ConversationCompanionsMenu(conversation: conversation)
                 Button(action: close) { Label("Close Column", systemImage: "xmark") }
                     .help("Close Column")

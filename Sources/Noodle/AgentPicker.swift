@@ -93,21 +93,28 @@ enum AgentPickerLayout {
     static let sectionSpacing: CGFloat = 14
     private static let gridInset: CGFloat = 2
 
-    static func gridHeight(items: Int) -> CGFloat {
+    static let circleRowHeight: CGFloat = 44
+    static let circleRows = 6
+
+    static func gridHeight(items: Int, circles: Bool = false) -> CGFloat {
+        if circles {
+            let rows = CGFloat(min(max(items, 1), circleRows))
+            return rows * circleRowHeight + (rows - 1) * spacing + 2 * gridInset
+        }
         let rows = CGFloat(min(max((items + columns - 1) / columns, 1), maximumRows))
         return rows * tileHeight + (rows - 1) * spacing + 2 * gridInset
     }
 
     /// Rows that fit never scroll, so the grid cannot rubber-band as it appears.
-    static func scrolls(items: Int) -> Bool { items > columns * maximumRows }
+    static func scrolls(items: Int, circles: Bool = false) -> Bool { items > (circles ? circleRows : columns * maximumRows) }
 
-    static func height(items: Int) -> CGFloat {
-        padding + searchHeight + sectionSpacing + 1 + sectionSpacing + gridHeight(items: items) + padding
+    static func height(items: Int, circles: Bool = false) -> CGFloat {
+        padding + searchHeight + sectionSpacing + 1 + sectionSpacing + gridHeight(items: items, circles: circles) + padding
     }
 
     /// Hangs from the top edge, so the search field opens in the same place however many rows follow.
-    static func frame(_ frame: NSRect, items: Int) -> NSRect {
-        let height = height(items: items)
+    static func frame(_ frame: NSRect, items: Int, circles: Bool = false) -> NSRect {
+        let height = height(items: items, circles: circles)
         return NSRect(x: frame.minX, y: frame.maxY - height, width: width, height: height)
     }
 }
@@ -115,7 +122,9 @@ enum AgentPickerLayout {
 @MainActor @Observable final class AgentPickerModel {
     /// The app Choose Conversation with Context caught, shown beside the search field.
     struct ContextSource { let name: String; let icon: NSImage? }
-    static let columns = AgentPickerLayout.columns
+    private(set) var circles = false
+    var columns: Int { circles ? 1 : AgentPickerLayout.columns }
+    var scrolls: Bool { AgentPickerLayout.scrolls(items: visible.count, circles: circles) }
     private(set) var items: [AgentPickerItem] = []
     private(set) var context: ContextSource?
     private var namesLeftOut: [CommandPaletteEntry<UUID>] = []
@@ -138,7 +147,7 @@ enum AgentPickerLayout {
 
     var completion: CommandPalette.Completion? {
         let items = visible
-        guard items.indices.contains(selection) else { return nil }
+        guard !circles, items.indices.contains(selection) else { return nil }
         return CommandPalette.completion(in: filter, for: items[selection].entry)
     }
 
@@ -150,6 +159,7 @@ enum AgentPickerLayout {
 
     /// @ and # narrow and send as they do in the command palette; the rest is searched as the sidebar's is.
     private var found: (items: [AgentPickerItem], message: String?) {
+        if circles { return (AgentPickerItem.visible(items, filter: filter), nil) }
         let entries = items.map(\.entry) + namesLeftOut
         if let message = CommandPalette.message(in: filter, to: entries) {
             let recipients = Set(message.recipients.map(\.id))
@@ -162,10 +172,16 @@ enum AgentPickerLayout {
 
     /// Chosen once when the panel opens. Resizing while filtering moves the window
     /// and its content a frame apart, which reads as a wobble.
-    var height: CGFloat { AgentPickerLayout.height(items: items.count) }
-    var gridHeight: CGFloat { AgentPickerLayout.gridHeight(items: items.count) }
+    var height: CGFloat { AgentPickerLayout.height(items: items.count, circles: circles) }
+    var gridHeight: CGFloat { AgentPickerLayout.gridHeight(items: items.count, circles: circles) }
+
+    func presentCircles(in store: NoodleStore) {
+        present(AgentPickerItem.items(in: store, floating: []).filter { DesktopCircles.eligible($0.id, store: store) })
+        circles = true
+    }
 
     func present(_ items: [AgentPickerItem], namesLeftOut: [CommandPaletteEntry<UUID>] = [], context: ContextSource? = nil) {
+        circles = false
         self.items = items
         self.namesLeftOut = namesLeftOut
         self.context = context
@@ -175,7 +191,7 @@ enum AgentPickerLayout {
 
     func move(_ direction: AgentPickerItem.Direction) {
         let items = visible
-        selection = AgentPickerItem.move(selection, by: direction, count: items.count, columns: Self.columns)
+        selection = AgentPickerItem.move(selection, by: direction, count: items.count, columns: columns)
         if accepted != nil, items.indices.contains(selection) { accepted?.id = items[selection].id }
     }
 }
@@ -273,7 +289,7 @@ enum AgentPickerLayout {
     private func install() {
         monitors.forEach(NSEvent.removeMonitor); monitors = []
         let events: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
-        if let global = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] in self?.handle($0) }) {
+        if AXIsProcessTrusted(), let global = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] in self?.handle($0) }) {
             monitors.append(global)
         }
         if let local = NSEvent.addLocalMonitorForEvents(matching: events, handler: { [weak self] in self?.handle($0); return $0 }) {
@@ -336,8 +352,9 @@ enum AgentPickerLayout {
         let bindings = KeyboardBindings.shared
         let chosen = withObservationTracking {
             bindings.recordingAction == nil
-                ? (plain: bindings.binding(for: .chooseConversation), context: bindings.binding(for: .chooseConversationWithContext))
-                : (plain: nil, context: nil)
+                ? (plain: bindings.binding(for: .chooseConversation), context: bindings.binding(for: .chooseConversationWithContext),
+                   circles: bindings.binding(for: .chooseDesktopBot))
+                : (plain: nil, context: nil, circles: nil)
         } onChange: { [weak self] in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.registerHotKeys() } }
         }
@@ -345,6 +362,7 @@ enum AgentPickerLayout {
         let shortcuts: [(KeyBinding?, UInt32, @MainActor () -> Void)] = [
             (chosen.plain, 1, { [weak self] in self?.toggle() }),
             (chosen.context, 2, { [weak self] in self?.toggleWithContext() }),
+            (chosen.circles, 3, { [weak self] in self?.toggle(circles: true) }),
         ]
         for (binding, id, action) in shortcuts {
             guard let binding else { continue }
@@ -393,8 +411,8 @@ enum AgentPickerLayout {
 
     @objc private func showRequested() { show() }
 
-    func toggle() {
-        if panel?.isVisible == true { close() } else { show() }
+    func toggle(circles: Bool = false) {
+        if panel?.isVisible == true { close() } else { show(circles: circles) }
     }
 
     /// The grid opens at once over the app in front. It does not take that app's focus, so the field and window
@@ -412,13 +430,19 @@ enum AgentPickerLayout {
                    Task { await WindowSnapshot.capture(pid: pid) })
     }
 
-    func show(context: AgentPickerModel.ContextSource? = nil) {
+    func show(context: AgentPickerModel.ContextSource? = nil, circles: Bool = false) {
         pending = nil
         guard let store = NoodleStore.active, store.storageReady else { return }
-        FloatingConversations.shared.retain(Set(store.conversations.map(\.id)))
-        let items = AgentPickerItem.items(in: store, floating: FloatingConversationPanels.shared.openIDs)
-        model.present(items, namesLeftOut: AgentPickerItem.namesLeftOut(of: items, in: store), context: context)
+        if circles {
+            model.presentCircles(in: store)
+        } else {
+            FloatingConversations.shared.retain(Set(store.conversations.map(\.id)))
+            let items = AgentPickerItem.items(in: store, floating: FloatingConversationPanels.shared.openIDs)
+            model.present(items, namesLeftOut: AgentPickerItem.namesLeftOut(of: items, in: store), context: context)
+        }
         let panel = self.panel ?? makePanel()
+        panel.circles = circles
+        panel.title = circles ? "Choose Desktop Bot" : "Conversations"
         self.panel = panel
         // A fresh view is laid out for these items before it is shown, so no frame of the previous grid appears.
         let content = NSHostingView(rootView: AgentPickerView(model: model, pick: { [weak self] in self?.pick($0, sending: self?.model.message) })
@@ -431,7 +455,7 @@ enum AgentPickerLayout {
             // Anchor the top edge, so the search field appears in the same place however many rows follow.
             let top = visible.minY + visible.height * 0.72
             panel.setFrame(AgentPickerLayout.frame(NSRect(x: visible.midX - AgentPickerLayout.width / 2, y: top, width: AgentPickerLayout.width, height: 0),
-                items: model.items.count), display: false)
+                items: model.items.count, circles: circles), display: false)
         }
         content.layoutSubtreeIfNeeded()
         panel.makeKeyAndOrderFront(nil)
@@ -446,6 +470,10 @@ enum AgentPickerLayout {
         let pending = self.pending
         close()
         guard let store = NoodleStore.active else { return }
+        if model.circles {
+            DesktopCircles.shared.showFromPicker(id)
+            return
+        }
         if let message {
             if pending == nil, send(message, to: id, in: store) { return }
             // Context is sent only once the person has seen it, so the message waits beside it, as does one that could not go.
@@ -522,6 +550,7 @@ final class AgentPickerPanel: NSPanel {
     var complete: () -> String? = { nil }
     /// A message to one conversation is being written, so left and right move through its text.
     var writesMessage: () -> Bool = { false }
+    var circles = false
     var bindings = KeyboardBindings.shared
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -530,11 +559,11 @@ final class AgentPickerPanel: NSPanel {
     /// The call and voice message shortcuts open the selected conversation and act in it, ahead of the menu.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.type == .keyDown, bindings.matches(.call, event: event) {
-            if !event.isARepeat { onKey?(.call) }
+            if !circles && !event.isARepeat { onKey?(.call) }
             return true
         }
         if event.type == .keyDown, bindings.matches(.recordVoice, event: event) {
-            if !event.isARepeat { onKey?(.record) }
+            if !circles && !event.isARepeat { onKey?(.record) }
             return true
         }
         return super.performKeyEquivalent(with: event)
@@ -553,7 +582,7 @@ final class AgentPickerPanel: NSPanel {
                     field.insertText(replacement, replacementRange: NSRange(location: 0, length: field.string.utf16.count))
                     return
                 }
-            case kVK_LeftArrow where writesMessage(), kVK_RightArrow where writesMessage(): break
+            case kVK_LeftArrow where circles || writesMessage(), kVK_RightArrow where circles || writesMessage(): break
             case kVK_LeftArrow: onKey?(.move(.left)); return
             case kVK_RightArrow: onKey?(.move(.right)); return
             case kVK_UpArrow: onKey?(.move(.up)); return
@@ -583,7 +612,8 @@ private struct AgentPickerView: View {
     var body: some View {
         VStack(spacing: AgentPickerLayout.sectionSpacing) {
             HStack(spacing: 8) {
-                TextField("Search", text: $model.filter, selection: $caret)
+                if model.circles { Image(systemName: "magnifyingglass").foregroundStyle(.secondary) }
+                TextField(model.circles ? "Choose a bot" : "Search", text: $model.filter, selection: $caret)
                     .textFieldStyle(.plain)
                     .autocorrectionDisabled()
                     .font(.system(size: 18))
@@ -627,29 +657,32 @@ private struct AgentPickerView: View {
             Divider()
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: AgentPickerLayout.spacing), count: AgentPickerModel.columns),
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: AgentPickerLayout.spacing), count: model.columns),
                               spacing: AgentPickerLayout.spacing) {
                         ForEach(Array(model.visible.enumerated()), id: \.element.id) { index, item in
-                            tile(item, selected: index == model.selection)
-                                .id(item.id)
-                                .onTapGesture { pick(item.id) }
+                            Group {
+                                if model.circles { circleRow(item, selected: index == model.selection) }
+                                else { tile(item, selected: index == model.selection) }
+                            }
+                            .id(item.id)
+                            .onTapGesture { pick(item.id) }
                         }
                     }
                     .padding(2)
                 }
                 .frame(height: model.gridHeight, alignment: .top)
-                .scrollDisabled(!AgentPickerLayout.scrolls(items: model.visible.count))
+                .scrollDisabled(!model.scrolls)
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollIndicators(.never)
                 .onChange(of: model.selection) { _, selection in
                     let visible = model.visible
-                    guard AgentPickerLayout.scrolls(items: visible.count), visible.indices.contains(selection) else { return }
+                    guard model.scrolls, visible.indices.contains(selection) else { return }
                     proxy.scrollTo(visible[selection].id)
                 }
             }
             .overlay {
                 if model.visible.isEmpty {
-                    Text("No Conversations").foregroundStyle(.secondary)
+                    Text(model.circles ? "No Bots" : "No Conversations").foregroundStyle(.secondary)
                 }
             }
         }
@@ -657,6 +690,27 @@ private struct AgentPickerView: View {
         .frame(width: AgentPickerLayout.width, height: model.height, alignment: .top)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .onAppear { filterFocused = true }
+    }
+
+    @ViewBuilder private func circleRow(_ item: AgentPickerItem, selected: Bool) -> some View {
+        if let conversation = store.conversation(withID: item.id),
+           let agent = store.shownParticipants(for: conversation).first {
+            HStack(spacing: 10) {
+                ConversationAvatar(participants: [agent], isGroup: false, size: 32)
+                Text(item.title).font(.headline)
+                Spacer()
+                Text(store.place(of: agent.id)).font(.callout)
+            }
+            .lineLimit(1)
+            .padding(.horizontal, 10)
+            .frame(height: AgentPickerLayout.circleRowHeight)
+            .foregroundStyle(selected ? Color.white : Color.primary)
+            .background(selected ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
+            .accessibilityHint("Show on Desktop")
+            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        }
     }
 
     @ViewBuilder private func tile(_ item: AgentPickerItem, selected: Bool) -> some View {

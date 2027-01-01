@@ -126,6 +126,7 @@ can add an address of your own.
   If your Mac sidebar shows tools, their icons have the same rounded corners as on their pages.
 - **On-device models**: Apple Intelligence, Qwen3, Llama, Gemma 4.
 - **Native chat**: voice, screen capture, annotations, Quick Look.
+- **Desktop circles** on Mac. [Keep bots nearby](docs/usage.md#keep-bots-on-your-desktop) and reply from any app, even in full screen.
 - **Always on**: heartbeats, notifications, Spotlight, Shortcuts.
 
 ## Documentation

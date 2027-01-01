@@ -102,6 +102,18 @@ final class KeyboardShortcutsTests: XCTestCase {
         XCTAssertEqual(after.binding(for: .newBot), NoodleShortcut.newBot.defaultBinding)
     }
 
+    func testDesktopBotPickerKeepsAnExistingOptionDoubleTapAssignment() throws {
+        var before = KeyboardShortcutPreferences(catalog: NoodleShortcut.catalog.filter { $0 != .chooseDesktopBot })
+        try before.set(.doubleTap(.option), for: .chooseConversation)
+        var after = KeyboardShortcutPreferences(data: try JSONEncoder().encode(before))
+        XCTAssertEqual(after.binding(for: .chooseConversation), .doubleTap(.option))
+        XCTAssertNil(after.binding(for: .chooseDesktopBot))
+        XCTAssertThrowsError(try after.reset(.chooseDesktopBot))
+        let shortcut = KeyBinding("b", modifiers: [.command, .option])
+        try after.set(shortcut, for: .chooseDesktopBot)
+        XCTAssertFalse(ShortcutDefinition.chooseDesktopBot.needsAccessibility(with: after.binding(for: .chooseDesktopBot)))
+    }
+
     func testCaptureCanBeReboundAndCleared() throws {
         var preferences = KeyboardShortcutPreferences()
         let custom = KeyBinding("s", modifiers: [.command, .option])
@@ -146,6 +158,8 @@ final class KeyboardShortcutsTests: XCTestCase {
             XCTAssertEqual(error.localizedDescription,
                 "Already assigned to Choose Conversation with Context. Change or clear that shortcut first.")
         }
+        XCTAssertEqual(preferences.binding(for: .chooseDesktopBot), .doubleTap(.option))
+        try preferences.set(nil, for: .chooseDesktopBot)
         try preferences.set(KeyBinding.doubleTap(.option), for: .chooseConversation)
         try preferences.set(KeyBinding("k", modifiers: [.control, .option]), for: .chooseConversationWithContext)
         let restored = KeyboardShortcutPreferences(data: try JSONEncoder().encode(preferences))

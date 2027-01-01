@@ -17,7 +17,7 @@ struct KeybindingsSection: Identifiable {
     /// Noodle's own.
     static let noodle: [KeybindingsSection] = [
         KeybindingsSection(title: "Conversations", actions: [.newBot, .newGroup, .searchConversations, .commandPalette, .capture, .recordVoice, .call, .stopBot]),
-        KeybindingsSection(title: "Any App", actions: [.chooseConversation, .chooseConversationWithContext]),
+        KeybindingsSection(title: "Any App", actions: [.chooseConversation, .chooseConversationWithContext, .chooseDesktopBot]),
         KeybindingsSection(title: "Annotations", actions: [.annotateSelection, .annotateRegion, .saveAnnotation],
                            footer: "Select conversation text to add an annotation, or annotate a region of the Noodle window. The same shortcuts work in attachment previews. Escape cancels an annotation."),
     ]
@@ -79,14 +79,19 @@ struct KeybindingsSettingsView: View {
                 if let error = errors[action] { Text(error).font(.caption).foregroundStyle(.red) }
                 if !accessibilityAllowed, bindings.binding(for: action) != nil,
                    action.needsAccessibility(with: bindings.binding(for: action)) {
-                    HStack(spacing: 4) {
-                        Text("Needs \(AppPermission.accessibility.name).").foregroundStyle(.orange)
-                        Button("Open System Settings") {
-                            if let url = AppPermission.accessibility.settingsURL { NSWorkspace.shared.open(url) }
+                    if action == .chooseDesktopBot {
+                        Text("Double taps work in Noodle. To use this from other apps, assign a shortcut with a key.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        HStack(spacing: 4) {
+                            Text("Needs \(AppPermission.accessibility.name).").foregroundStyle(.orange)
+                            Button("Open System Settings") {
+                                if let url = AppPermission.accessibility.settingsURL { NSWorkspace.shared.open(url) }
+                            }
+                            .buttonStyle(.accentLink)
                         }
-                        .buttonStyle(.accentLink)
+                        .font(.caption)
                     }
-                    .font(.caption)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

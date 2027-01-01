@@ -49,6 +49,23 @@ dot: blue while it works, green when ready, red after a failure. Click **Show in
 Main Window** in the title bar to close the window and continue the conversation
 in the main window.
 
+## Keep bots on your desktop
+
+On Mac, drag the circle button from a bot’s chat toolbar onto your desktop.
+You can also right-click the bot in the sidebar and choose **Show on Desktop**,
+or choose **Conversation → Choose Desktop Bot…** to pick a bot on your Mac or a Hub.
+New circles from the picker stack along the right edge of the screen under
+your pointer. Circles stay visible over full-screen apps.
+
+Hover over a circle to peek at the latest message while you keep typing in
+another app. Click the circle to type a reply and press Return to send it.
+The exchange appears in your usual chat with the bot.
+
+Drag each circle wherever you want it. Noodle remembers the positions when
+you reopen it. If a display is missing, its circles appear on an available
+display. Click **×** to dismiss a circle. Archiving or removing a bot also
+removes its circle.
+
 ## Float a conversation over other apps
 
 Right-click a bot or group in the sidebar and choose **Float on Top** to open it

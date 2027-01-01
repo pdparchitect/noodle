@@ -2066,7 +2066,7 @@ final class NoodleStore {
         BotOrigins.labels(Dictionary(agents.map { ($0.id, place(of: $0.id)) }) { first, _ in first })
     }
 
-    private func place(of agentID: UUID) -> String {
+    func place(of agentID: UUID) -> String {
         if let hub = hubMirror(forAgent: agentID) { return hub.pairing.hub?.name ?? "Noodle Hub" }
         return hubMirrors.lazy.compactMap { $0.device(running: agentID) }.first ?? "This Mac"
     }

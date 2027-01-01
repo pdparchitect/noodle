@@ -9,6 +9,7 @@ All notable changes to Noodle are documented here, following
 ### Added
 
 - Open shared noodlets in a Windows window and save progress on the Hub. Choose whether each shared copy can use the internet and change your choice in Settings under Permissions.
+- On Mac, drag a bot from its chat onto your desktop or use the picker to line up bots on the right edge of your screen. Hover over its circle to peek at the latest message or click to reply. Noodle remembers where you put each circle.
 
 ## [0.124.0] - 2027-01-02
 

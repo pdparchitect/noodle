@@ -224,6 +224,32 @@ import NoodleCore
         XCTAssertEqual(AgentPickerItem.visible(items, filter: "contracts").map(\.id), [f.directA.id])
     }
 
+    func testDesktopPickerShowsOnlyBotsAndNeverParsesMessagesOrContext() throws {
+        let f = try StoreFixture()
+        addTeardownBlock { @MainActor in f.cleanUp() }
+        _ = try f.group()
+        let model = AgentPickerModel()
+        let items = AgentPickerItem.items(in: f.store, floating: [])
+        model.present(items, context: .init(name: "Editor", icon: nil))
+        model.presentCircles(in: f.store)
+        XCTAssertNil(model.context)
+        XCTAssertEqual(Set(model.visible.map(\.id)), [f.directA.id, f.directB.id])
+        XCTAssertEqual(model.columns, 1)
+        model.move(.down)
+        XCTAssertEqual(model.selection, 1)
+        model.filter = "Ada"
+        XCTAssertEqual(model.visible.map(\.id), [f.directA.id])
+        model.filter = "@Ad"
+        XCTAssertNil(model.acceptCompletion())
+        model.filter = "@Ada send this"
+        XCTAssertNil(model.message)
+        model.present(items)
+        XCTAssertFalse(model.circles)
+        XCTAssertTrue(model.visible.contains(where: \.isGroup))
+        model.filter = "@Ada send this"
+        XCTAssertEqual(model.message, "send this")
+    }
+
     /// As in the command palette: @ lists bots, # groups, and a whole name with more words is a message to it.
     func testPickerReadsPrefixesAndMessagesAsTheCommandPaletteDoes() {
         let ines = AgentPickerItem(id: UUID(), title: "Ines", lastActivity: Date(timeIntervalSince1970: 10), isFloating: false, about: "Legal advice")
@@ -350,6 +376,10 @@ import NoodleCore
         XCTAssertTrue(try press("k", code: 40, flags: [.command, .control]))
         XCTAssertTrue(try press("d", code: 2, flags: [.command, .shift]))
         XCTAssertEqual(keys, ["call", "call", "record"])
+        panel.circles = true
+        XCTAssertTrue(try press("k", code: 40, flags: [.command, .control]))
+        XCTAssertTrue(try press("d", code: 2, flags: [.command, .shift]))
+        XCTAssertEqual(keys, ["call", "call", "record"], "No voice actions from the desktop bot picker")
     }
 
     func testFloatingPanelStartsARequestedVoiceMessageOnceItsChatIsReady() {
