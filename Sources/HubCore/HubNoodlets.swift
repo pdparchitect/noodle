@@ -331,6 +331,7 @@ struct HubSharedNoodlet {
            used: now(), copy: try shares.open(copy))
         var opened = LinkNoodlet(grant: grant, noodletID: id, revision: copy.revision, byteCount: copy.bytes,
                                  manifest: copy.manifest, archiveBytes: copy.packed)
+        opened.shareOwnerID = copy.owner
         opened.personalStore = true
         opened.replaySafeWrites = true
         return opened

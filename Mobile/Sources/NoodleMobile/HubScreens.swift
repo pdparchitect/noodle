@@ -1294,6 +1294,7 @@ struct SettingsView: View {
                         }
                     }
                 }
+                Section("Noodlet Internet Access") { PhoneInternetSettings(chats: chats) }
                 if !noodlets.isEmpty {
                     Section("Noodlet Permissions") {
                         ForEach(noodlets, id: \.scope) { grant in

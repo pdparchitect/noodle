@@ -48,7 +48,8 @@ import NoodletFormat
     /// `localNetwork` is whether the person allowed the noodlet this device and the network it is on,
     /// as it declared; `features` are what the app adds to those every page has; `cache` keeps what its
     /// web requests may use again.
-    public init(store: any NoodletStore, features: [String] = [], localNetwork: Bool = false, offline: Bool = false, cache: URLCache? = nil,
+    public init(store: any NoodletStore, features: [String] = [], localNetwork: Bool = false, offline: Bool = false,
+                onInternetAttempt: (@MainActor @Sendable () -> Void)? = nil, cache: URLCache? = nil,
                 responses: NoodletResponses? = nil, tokened: Bool = false, haptics: NoodletHaptics? = nil,
                 log: @escaping (String, String) -> Void) {
         token = tokened ? UUID().uuidString + UUID().uuidString : nil
@@ -56,7 +57,7 @@ import NoodletFormat
         self.offline = offline
         self.responses = responses ?? NoodletResponses()
         self.log = log
-        network = WebNetwork(localNetwork: localNetwork, cache: cache)
+        network = WebNetwork(localNetwork: localNetwork, cache: cache, onInternetAttempt: onInternetAttempt)
         self.haptics = haptics
         let common = offline ? ["storage", "data"] : Self.commonFeatures + (localNetwork ? ["local-network"] : [])
         self.features = common + (store.supportsPersonalStore ? ["personal"] : []) + features + (haptics == nil ? [] : ["haptics"])

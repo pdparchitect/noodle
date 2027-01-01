@@ -11,6 +11,13 @@ import HubWire
 import Observation
 import SurfaceWire
 
+/// Whether this opening needs a public Internet choice on the receiving device.
+public enum NoodletInternetProvenance: Equatable, Sendable {
+    case unrestricted
+    case received(hub: Data, person: UUID)
+    case unresolved
+}
+
 /// The person's own noodlets on a Hub, as this device last heard of them, kept for when the Hub is out of reach.
 @MainActor @Observable public final class HubLibrary {
     /// True while the Hub cannot list its noodlets. Nil before the first reply or on older Hubs.
@@ -31,6 +38,26 @@ import SurfaceWire
                                               from: Data(contentsOf: pairing.directory.appendingPathComponent("noodlets.json")))) ?? []
         about = Self.about(noodlets)
         keep(noodlets)
+    }
+
+    /// Only the paired Hub can identify a received copy. A cached opening uses its last listing.
+    public func internetProvenance(for id: UUID, source: LinkSource, grant: LinkNoodlet? = nil) -> NoodletInternetProvenance {
+        if let grant, grant.noodletID != id { return .unresolved }
+        if case .own(let item) = source, item != .noodlet(id) { return .unresolved }
+        let listed = noodlets.first { $0.id == id }
+        if let owner = grant?.shareOwnerID ?? listed?.share?.ownerID {
+            guard let hub = pairing.hub?.key.x963, let person = pairing.status?.userID else { return .unresolved }
+            if let share = listed?.share, share.ownerID != owner || share.isOwner != (owner == person) {
+                return .unresolved
+            }
+            return owner == person ? .unrestricted : .received(hub: hub, person: person)
+        }
+        if listed != nil { return .unrestricted }
+        // Older Hubs only issued direct copies through Library, never through a bot card.
+        guard grant != nil else { return .unresolved }
+        if case .card = source { return .unrestricted }
+        if let status = pairing.status, status.acceptsNoodlets == nil { return .unrestricted }
+        return .unresolved
     }
 
     /// Asks the Hub for them again. A Hub from before it listed them has none.

@@ -328,6 +328,10 @@ struct NoodletDownload: Sendable {
     let manifest: NoodletManifest
     let installed: NoodletCache.Copy?
     private let open: @Sendable () async throws -> LinkNoodletSession
+    /// Cached launches can use the Library without waiting for a network round trip.
+    var openingGrant: LinkNoodlet? {
+        get async { await current?.noodlet }
+    }
     private var current: LinkNoodletSession?
     private var pending: Task<LinkNoodletSession, Error>?
 

@@ -41,6 +41,50 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(tabs.map(PlayCategories.title), tabs.map { LibrarySection.category($0).title })
     }
 
+    @MainActor func testInternetChoiceFollowsWhoOwnsTheActualCopy() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let hub = HubPairing.Hub(name: "Studio", key: LinkIdentity().publicKey, endpoints: [], userName: "Ada")
+        try JSONEncoder().encode(hub).write(to: folder.appendingPathComponent("hub.json"))
+        var status = LinkStatus(hubName: "Studio", userName: "Ada", planName: "", harnesses: [], endpoints: [], userID: ada)
+        status.acceptsNoodlets = false // Existing shares remain available.
+        try LinkProtocol.encoder.encode(status).write(to: folder.appendingPathComponent("status.json"))
+        let source = LinkKeptNoodlet(id: UUID(), manifest: Data())
+        var mine = LinkKeptNoodlet(id: UUID(), manifest: Data())
+        mine.share = .init(ownerID: ada, ownerName: "Ada", sourceID: source.id, isOwner: true)
+        var received = LinkKeptNoodlet(id: UUID(), manifest: Data())
+        received.share = .init(ownerID: eli, ownerName: "Eli", sourceID: source.id, isOwner: false)
+        try JSONEncoder().encode([source, mine, received]).write(to: folder.appendingPathComponent("noodlets.json"))
+        func library() -> HubLibrary { HubLibrary(pairing: HubPairing(directory: folder, deviceName: "Laptop")) }
+        let list = library()
+        for item in [source, mine] {
+            XCTAssertEqual(list.internetProvenance(for: item.id, source: .own(.noodlet(item.id))), .unrestricted)
+        }
+        let id = received.id, item = LinkSource.own(.noodlet(id))
+        let expected = NoodletInternetProvenance.received(hub: hub.key.x963, person: ada)
+        XCTAssertEqual(list.internetProvenance(for: id, source: item), expected)
+        let card = LinkSource.card(conversationID: UUID(), attachmentID: UUID())
+        XCTAssertEqual(list.internetProvenance(for: id, source: card), expected)
+        var grant = LinkNoodlet(grant: UUID(), noodletID: id, revision: "r", byteCount: 0, manifest: Data())
+        XCTAssertEqual(list.internetProvenance(for: id, source: item, grant: grant), expected)
+        XCTAssertEqual(list.internetProvenance(for: source.id, source: .own(.noodlet(source.id)), grant: grant), .unresolved)
+        grant.shareOwnerID = ada
+        XCTAssertEqual(list.internetProvenance(for: id, source: item, grant: grant), .unresolved)
+        list.forgetShares()
+        XCTAssertEqual(list.internetProvenance(for: id, source: item), .unresolved)
+        grant.shareOwnerID = nil
+        XCTAssertEqual(list.internetProvenance(for: id, source: item, grant: grant), .unresolved)
+        XCTAssertEqual(list.internetProvenance(for: id, source: card, grant: grant), .unrestricted)
+        status.acceptsNoodlets = nil
+        try LinkProtocol.encoder.encode(status).write(to: folder.appendingPathComponent("status.json"))
+        XCTAssertEqual(library().internetProvenance(for: id, source: item, grant: grant), .unrestricted)
+        grant.shareOwnerID = eli
+        XCTAssertEqual(list.internetProvenance(for: id, source: item, grant: grant), expected)
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("status.json"))
+        XCTAssertEqual(library().internetProvenance(for: id, source: item, grant: grant), .unresolved)
+    }
+
     @MainActor func testSharedCopiesHaveAnOwnerLabelAndLoseAccessOnLeave() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

@@ -77,10 +77,16 @@ public enum NoodletPackageSite {
 
     /// The package's file at `url`. `method` and `range` are the request's, as its HTTP method and
     /// `Range` header give them.
-    public static func reply(to url: URL?, method: String?, range: String?, root: URL, offline: Bool) -> Reply {
+    public static func reply(to url: URL?, method: String?, range: String?, root: URL, offline: Bool,
+                             restrictInternet: Bool = false) -> Reply {
         var isolation = Self.isolation
-        if offline {
+        if offline || restrictInternet {
             isolation["Content-Security-Policy"] = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' data: blob:; form-action 'none'; object-src 'none'; frame-ancestors 'self'; base-uri 'none'"
+            if restrictInternet {
+                // WebKit versions differ on the WebRTC directive. Also restrict
+                // child execution contexts before the first document is parsed.
+                isolation["Content-Security-Policy"]?.append("; frame-src 'none'; worker-src 'none'; webrtc 'block'")
+            }
             isolation["X-DNS-Prefetch-Control"] = "off"
         }
         func status(_ code: Int, _ headers: [String: String] = [:]) -> Reply {

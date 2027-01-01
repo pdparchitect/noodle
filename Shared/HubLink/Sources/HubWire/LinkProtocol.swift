@@ -690,6 +690,9 @@ public struct LinkNoodlet: Codable, Equatable, Sendable {
     public var personalStore: Bool?
     public var replaySafeWrites: Bool?
 
+    /// Assigned by the Hub to a direct copy. Absent for ordinary openings and on older Hubs.
+    public var shareOwnerID: UUID?
+
     /// SHA-256 of the paged JSON index, absent while preparing it or on older Hubs.
     public var indexDigest: String?
     /// True only while an index is being built. Reopen the same source for a fresh grant.

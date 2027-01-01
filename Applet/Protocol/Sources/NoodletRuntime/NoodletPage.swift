@@ -26,7 +26,7 @@ public typealias NoodletColor = UIColor
 }
 
 /// A noodlet's page in a web view confined to it: only its own folder loads, only its main page
-/// reaches the bridge, the public web is open but this device and its network only when allowed,
+/// reaches the bridge, Internet and local network access are separate decisions,
 /// and a camera or microphone is offered only when declared. Its data and secrets go to a `NoodletStore`; what depends on
 /// the app goes to its `host`.
 @MainActor public final class NoodletPage: NSObject, WKNavigationDelegate, WKUIDelegate,
@@ -58,6 +58,10 @@ public typealias NoodletColor = UIColor
     private let log: (String, String) -> Void
     private let localNetwork: Bool
     private let offline: Bool
+    private let internetGate: NoodletInternetGate?
+    private var blocksWeb: Bool { offline || internetGate != nil }
+    private let confirmLinks: Bool
+    private var dismissLink: (() -> Void)?
     private var loadContinuation: CheckedContinuation<Void, Error>?
     private var loadTimer: Task<Void, Never>?
     private var cancellations: [UUID: () -> Void] = [:]
@@ -100,14 +104,18 @@ public typealias NoodletColor = UIColor
     /// keeps what its web requests may use again.
     public init(root: URL, manifest: NoodletManifest, store: any NoodletStore, dataStore: WKWebsiteDataStore,
                 frame: CGRect = .zero, features: [String] = [], localNetwork: Bool = false, offline: Bool = false,
-                cache: URLCache? = nil, haptics: NoodletHaptics? = nil,
+                internet: NoodletInternetAccess? = nil, cache: URLCache? = nil, haptics: NoodletHaptics? = nil,
                 log: @escaping (String, String) -> Void, configure: (WKWebViewConfiguration) -> Void = { _ in }) {
         self.root = root.standardizedFileURL
         served = root.standardizedFileURL.resolvingSymlinksInPath()
         let usesBluetooth = !offline && manifest.permissions?.contains("bluetooth") == true
+        let gate = NoodletInternetGate(offline ? nil : internet)
+        confirmLinks = internet != nil
+        internetGate = gate
         bridge = NoodletBridge(store: store, features: features + (usesBluetooth ? ["bluetooth"] : []), localNetwork: localNetwork, offline: offline,
+                               onInternetAttempt: gate.map { gate in { @MainActor @Sendable in gate.attempted() } },
                                cache: cache, haptics: haptics, log: log)
-        package = NoodletPackageScheme(root: served, offline: offline, responses: bridge.responses)
+        package = NoodletPackageScheme(root: served, offline: offline, restrictInternet: gate != nil, responses: bridge.responses)
         self.offline = offline
         self.manifest = manifest
         #if os(macOS)
@@ -124,7 +132,9 @@ public typealias NoodletColor = UIColor
             configuration.preferences.setValue(true, forKey: "allowsPictureInPictureMediaPlayback")
         }
         #endif
+        gate?.install(in: configuration.userContentController)
         configure(configuration)
+        if gate != nil { configuration.preferences.javaScriptCanOpenWindowsAutomatically = false }
         web = WKWebView(frame: frame, configuration: configuration)
         super.init()
         web.navigationDelegate = self
@@ -214,7 +224,7 @@ public typealias NoodletColor = UIColor
             responsiveness.began = .now
             watch()
         }
-        if offline {
+        if blocksWeb {
             // Also block subresources in frames, including documents that have no package headers.
             guard let list = try await WKContentRuleListStore.default().compileContentRuleList(
                 forIdentifier: "noodlet-offline-v1", encodedContentRuleList: NoodletBridge.offlineRules)
@@ -226,6 +236,7 @@ public typealias NoodletColor = UIColor
             if let list { web.configuration.userContentController.add(list) }
         }
         // A missing entry fails here, rather than loading as a page that says so.
+        guard !stopped else { throw CancellationError() }
         _ = try NoodletPath.open(manifest.entry, in: served)
         let entry = try NoodletPackageSite.url(manifest.entry)
         try await withCheckedThrowingContinuation { continuation in
@@ -278,6 +289,9 @@ public typealias NoodletColor = UIColor
         guard !stopped else { return }
         stopped = true
         changes?.cancel()
+        dismissLink?()
+        dismissLink = nil
+        internetGate?.stop(in: web.configuration.userContentController)
         bridge.stop()
         bluetooth?.stop()
         let pending = cancellations.values
@@ -404,7 +418,28 @@ public typealias NoodletColor = UIColor
     public func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url else { return decisionHandler(.cancel) }
-        if offline && !NoodletPackageSite.contains(url) && !["about", "blob", "data"].contains(url.scheme ?? "") {
+        if confirmLinks && !offline && navigationAction.navigationType == .linkActivated,
+           navigationAction.targetFrame?.isMainFrame != false, !navigationAction.shouldPerformDownload,
+           let source = navigationAction.sourceFrame as WKFrameInfo?,
+           Self.isTrustedBridgeSource(isMainFrame: source.isMainFrame, url: source.request.url),
+           NoodletFiles.canConfirmLink(navigationAction.request) {
+            decisionHandler(.cancel)
+            guard dismissLink == nil, !stopped else { return }
+            dismissLink = NoodletFiles.confirmLink(url, over: web) { [weak self] accepted in
+                guard let self, !self.stopped else { return }
+                self.dismissLink = nil
+                if accepted { self.openExternally(url) }
+            }
+            return
+        }
+        // Restricted shared copies have one document. An external link above can
+        // ask the person to use their browser, but never creates a second view.
+        if let internetGate, navigationAction.targetFrame?.isMainFrame != true {
+            internetGate.attempted(url)
+            return decisionHandler(.cancel)
+        }
+        if blocksWeb && !NoodletPackageSite.contains(url) && !["about", "blob", "data"].contains(url.scheme ?? "") {
+            internetGate?.attempted(url)
             return decisionHandler(.cancel)
         }
         // Keep the privileged page on its package origin. Remote content belongs in a browser, or
@@ -425,7 +460,7 @@ public typealias NoodletColor = UIColor
             }
         case .download: decisionHandler(.download)
         case .openExternally:
-            openExternally(url)
+            if !confirmLinks { openExternally(url) }
             decisionHandler(.cancel)
         case .cancel: decisionHandler(.cancel)
         }
@@ -454,6 +489,7 @@ public typealias NoodletColor = UIColor
     /// The page never opens windows of its own: a new window is a web link for the person's browser.
     public func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                         for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        guard !confirmLinks else { return nil }
         // WebKit only asks for a window after a click, unless the page may open them itself, which it may not.
         if let url = navigationAction.request.url,
            NoodletNavigation.decide(url, shouldPerformDownload: false, linkActivated: true,
@@ -465,7 +501,7 @@ public typealias NoodletColor = UIColor
     }
 
     private func openExternally(_ url: URL) {
-        guard !offline else { return }
+        guard !offline, !stopped else { return }
         if !NoodletFiles.openExternally(url, over: web) {
             log("navigation", "Web links open in the browser only while the \(AppletFormat.noun) is in the foreground.")
         }

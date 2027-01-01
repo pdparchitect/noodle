@@ -12,23 +12,27 @@ import FoundationNetworking
 #endif
 import NoodletFormat
 
-/// Per-noodlet HTTP requests, independent of browser CORS and browser credentials. The public web
-/// is open to every noodlet; this device and the network it is on only with `localNetwork`.
+/// Per-noodlet HTTP requests, independent of browser CORS and browser credentials.
+/// Internet and local network permissions are checked separately.
 @MainActor public final class WebNetwork {
   /// The largest request body.
   public static let limit = 16 * 1_048_576
   /// The largest response, which waits in a file until the page reads it.
   public nonisolated static let responseLimit = 1 << 30
+  private var stopped = false
   private var requests: [String: Task<[String: Any], Error>] = [:]
   private let localNetwork: Bool
   private let cache: URLCache?
+  private let onInternetAttempt: (@MainActor @Sendable () -> Void)?
   public static let localRefusal = "This noodlet reaches only the public web. To reach this device or its network, declare the local-network permission."
 
   /// `localNetwork` is whether the person allowed the noodlet the local network; without it,
   /// requests and the redirects they follow keep to public addresses. `cache` keeps what may be used again.
-  public init(localNetwork: Bool = false, cache: URLCache? = nil) {
+  /// Supplying an attempt handler keeps the Internet closed for the lifetime of this page.
+  public init(localNetwork: Bool = false, cache: URLCache? = nil, onInternetAttempt: (@MainActor @Sendable () -> Void)? = nil) {
     self.localNetwork = localNetwork
     self.cache = cache
+    self.onInternetAttempt = onInternetAttempt
   }
   /// How much each noodlet's cache may hold, unless the person says otherwise.
   public nonisolated static let cacheLimit = 256 << 20
@@ -60,14 +64,24 @@ import NoodletFormat
   }
   public func cancel(_ id: String) { requests[id]?.cancel() }
   public func stop() {
+    stopped = true
     for task in requests.values { task.cancel() }
     requests.removeAll()
   }
   public func fetch(_ body: [String: Any]) async throws -> [String: Any] {
+    guard !stopped else { throw CancellationError() }
     guard let id = body["id"] as? String, id.count <= 100,
       requests[id] == nil, requests.count < 8
     else { throw AppletError("A noodlet supports up to eight concurrent web requests.") }
     var request = try Self.request(body)
+    // Never resolve an Internet name, consult a shared cache or send a body before consent.
+    if let onInternetAttempt, let url = request.url {
+      guard Self.isLocalDestination(url) else {
+        onInternetAttempt()
+        throw AppletError("Internet access is off for this noodlet.")
+      }
+      guard localNetwork else { throw AppletError(Self.localRefusal) }
+    }
     let cache = try cache(for: &request, mode: body["cache"] as? String ?? "default")
     let mode = body["redirect"] as? String ?? "follow"
     guard ["follow", "error", "manual"].contains(mode) else {
@@ -85,8 +99,9 @@ import NoodletFormat
         request.cachePolicy = .returnCacheDataDontLoad
       }
     }
-    let localNetwork = localNetwork
-    let task = Task { [request] in try await Self.perform(request, redirect: mode, localNetwork: localNetwork, cache: cache) }
+    guard !stopped else { throw CancellationError() }
+    let policy = RedirectPolicy(mode: mode, localNetwork: localNetwork, onInternetAttempt: onInternetAttempt)
+    let task = Task { [request] in try await Self.perform(request, policy: policy, cache: cache) }
     requests[id] = task
     defer { requests.removeValue(forKey: id) }
     return try await withTaskCancellationHandler {
@@ -136,6 +151,16 @@ import NoodletFormat
     }
     return request
   }
+  /// Classify without DNS. An unknown name requires Internet permission first.
+  public nonisolated static func isLocalDestination(_ url: URL) -> Bool {
+    guard let host = url.host?.lowercased() else { return false }
+    let name = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+    if name == "localhost" || name == "localhost." { return true }
+    var v4 = in_addr(), v6 = in6_addr()
+    guard inet_pton(AF_INET, name, &v4) == 1 || inet_pton(AF_INET6, name, &v6) == 1 else { return false }
+    return !isPublic(address: name)
+  }
+
   /// Whether every address `host` names is on the public internet, or nil when it names none.
   /// The connection resolves it again, so a name that changes its answer in between still gets
   /// through; this keeps out plain local addresses and names for them.
@@ -184,7 +209,7 @@ import NoodletFormat
     }
   }
 
-  private static func perform(_ request: URLRequest, redirect: String, localNetwork: Bool, cache: URLCache?) async throws -> [String: Any]
+  private static func perform(_ request: URLRequest, policy: RedirectPolicy, cache: URLCache?) async throws -> [String: Any]
   {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.httpCookieStorage = nil
@@ -192,7 +217,7 @@ import NoodletFormat
     configuration.urlCache = cache
     configuration.timeoutIntervalForResource = 600
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("NoodletResponse-\(UUID().uuidString)")
-    let download = ResponseFile(file, redirect: RedirectPolicy(mode: redirect, localNetwork: localNetwork))
+    let download = ResponseFile(file, redirect: policy)
     // The session's own delegate, as Linux's Foundation has no delegate for each task.
     let session = URLSession(configuration: configuration, delegate: download, delegateQueue: nil)
     defer { session.invalidateAndCancel() }
@@ -316,8 +341,10 @@ final class ResponseFile: NSObject, URLSessionDataDelegate, @unchecked Sendable 
 final class RedirectPolicy: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
   let mode: String
   let localNetwork: Bool
-  init(mode: String, localNetwork: Bool) {
+  private let onInternetAttempt: (@MainActor @Sendable () -> Void)?
+  init(mode: String, localNetwork: Bool, onInternetAttempt: (@MainActor @Sendable () -> Void)? = nil) {
     self.mode = mode
+    self.onInternetAttempt = onInternetAttempt
     self.localNetwork = localNetwork
   }
   func urlSession(
@@ -327,8 +354,18 @@ final class RedirectPolicy: NSObject, URLSessionTaskDelegate, @unchecked Sendabl
   ) {
     guard mode == "follow", let url = request.url,
       ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.user == nil,
-      url.password == nil, localNetwork || url.host.flatMap(WebNetwork.isPublic(host:)) == true
+      url.password == nil
     else {
+      completionHandler(nil)
+      return
+    }
+    if let onInternetAttempt {
+      guard localNetwork, WebNetwork.isLocalDestination(url) else {
+        completionHandler(nil)
+        Task { @MainActor in onInternetAttempt() }
+        return
+      }
+    } else if !localNetwork && url.host.flatMap(WebNetwork.isPublic(host:)) != true {
       completionHandler(nil)
       return
     }

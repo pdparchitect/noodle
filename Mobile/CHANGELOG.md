@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Scrolling up a line in a chat no longer pulls you back to the latest message.
+
+### What to Test
+
+- Scroll up a line in a long reply and let go. Try larger text, the keyboard open and a reply still arriving. Scroll to the end and check that new messages appear again.
+
 ## [0.77.0] - 2027-01-02
 
 ### Added

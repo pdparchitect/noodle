@@ -131,6 +131,7 @@ import XCTest
         do { _ = try await ask(old, owner); XCTFail("Fell back to shared") } catch {}
         runner.capabilities = [AppletResponse.personalFeature, AppletResponse.replayFeature]
         let one = try await open(owner), phone = try await open(guest), laptop = try await open(guest)
+        XCTAssertNil(one.shareOwnerID)
         XCTAssertEqual(phone.personalStore, true)
         XCTAssertEqual(phone.replaySafeWrites, true)
         func secret(_ page: LinkNoodlet, _ user: HubUser, _ action: String) async throws -> NoodletValue {
@@ -497,6 +498,8 @@ extension HubPlayTests {
         await rejects(guest, .setNoodletPeople(id: item.id, people: nil))
         guard case .noodlet(let old) = try await guest.request(open),
               case .noodlet(let mine) = try await owner.request(open) else { return XCTFail() }
+        XCTAssertEqual(old.shareOwnerID, ada.id)
+        XCTAssertEqual(mine.shareOwnerID, ada.id)
         func ask(_ device: HubPairing, _ page: LinkNoodlet, _ op: String, _ value: String? = nil) async throws -> NoodletValue {
             let call = NoodletStoreCall(operation: op, path: "book", data: value.map { Data($0.utf8).base64EncodedString() },
                                          action: value == nil ? "get" : "set", name: "key", value: value)
@@ -532,6 +535,8 @@ extension HubPlayTests {
         XCTAssertEqual(all.count, 1)
         XCTAssertEqual(all.first?.share?.people, [lee.id])
         XCTAssertNotEqual(updated.revision, old.revision)
+        XCTAssertEqual(updated.noodletID, item.id)
+        XCTAssertEqual(updated.shareOwnerID, ada.id)
         let shared = try await ask(guest, updated, "read")
         let personal = try await ask(guest, updated, "personalRead")
         XCTAssertEqual(shared, .text(Data("edit".utf8).base64EncodedString()))

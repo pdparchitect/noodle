@@ -174,7 +174,12 @@ extension NoodleStore {
                   mirror.pairing.hub?.key.spaceKey == key else { continue }
             panel.close()
         }
-        if let person = mirror.pairing.status?.userID { NoodletGrants(person: person).revoke(id) }
+        if let person = mirror.pairing.status?.userID {
+            if let hub = mirror.pairing.hub?.key.x963 {
+                NoodletInternetConsent().revoke(.init(hub: hub, person: person, id: id))
+            }
+            NoodletGrants(person: person).revoke(id)
+        }
         try? FileManager.default.removeItem(at: mirror.noodletCache.appendingPathComponent(id.uuidString.lowercased()))
     }
 
@@ -363,6 +368,7 @@ struct HubSurfaceWindow: View {
     let target: HubSurfaceTarget
     private(set) var readied: (session: LinkNoodletSession, noodlet: LinkNoodlet, manifest: NoodletManifest)?
     private(set) var sharedID: UUID?
+    private(set) var internet: NoodletInternetProvenance = .unresolved
     private(set) var place: NoodletManifest.Placement?
     private(set) var failure: String?
     /// Where the person asked for it from its card's menu, until it is readied.
@@ -382,8 +388,20 @@ struct HubSurfaceWindow: View {
             let hub = try store.hub(of: target)
             if case .own(.noodlet(let id)) = hub.source, hub.mirror.library.share(of: id) != nil { sharedID = id }
             let session = try await hub.mirror.pairing.openNoodlet(hub.source)
+            let grant = await session.noodlet
+            let id = grant.noodletID
+            if case .own(.noodlet(let expected)) = hub.source, id != expected {
+                throw LinkError("This noodlet changed. Try again.")
+            }
+            if grant.shareOwnerID != nil, hub.mirror.library.share(of: id) == nil {
+                try? await hub.mirror.library.refresh()
+            }
+            try Task.checkCancellation()
+            internet = hub.mirror.library.internetProvenance(for: id, source: hub.source, grant: grant)
+            if hub.mirror.library.share(of: id) != nil { sharedID = id }
             if let sharedID, hub.mirror.library.share(of: sharedID) == nil { throw LinkError("Access to this noodlet ended.") }
-            try await use(session, hubRuns: sharedID == nil && hub.mirror.pairing.status?.streamsNoodlets != false)
+            let canStream = sharedID == nil && grant.shareOwnerID == nil && internet == .unrestricted
+            try await use(session, hubRuns: canStream && hub.mirror.pairing.status?.streamsNoodlets != false)
         } catch let error as LinkError where error.message == LinkProtocol.unknownRequest && sharedID == nil {
             place = .hub
         } catch {
@@ -451,7 +469,8 @@ struct HubNoodletView: View {
         case .device?:
             if let readied = run.readied {
                 HubNoodletPage(mirror: (try? store.hub(of: run.target))?.mirror,
-                               session: readied.session, noodlet: readied.noodlet, sharedID: run.sharedID).id(readied.noodlet.grant)
+                               session: readied.session, noodlet: readied.noodlet, sharedID: run.sharedID,
+                               internet: run.internet, name: readied.manifest.title).id(readied.noodlet.grant)
             }
         case nil:
             Group {
@@ -476,7 +495,14 @@ struct HubNoodletPage: View {
     let session: LinkNoodletSession
     let noodlet: LinkNoodlet
     var sharedID: UUID?
+    let internet: NoodletInternetProvenance
+    let name: String
+    @State private var prompt = HubInternetPrompt()
+    @State private var generation = UUID()
+    @State private var ended = false
     private var revoked: Bool {
+        if case let .received(hub, person) = internet,
+           mirror?.pairing.hub?.key.x963 != hub || mirror?.pairing.status?.userID != person { return true }
         guard let sharedID else { return false }
         return mirror?.library.share(of: sharedID) == nil
     }
@@ -497,6 +523,7 @@ struct HubNoodletPage: View {
     private static let log = ProductLog(.app, .noodlets)
 
     var body: some View {
+        let token = generation
         ZStack {
             if let page { NoodletPageView(page) }
             // Over the page until it first draws, then fading away to show it.
@@ -517,17 +544,38 @@ struct HubNoodletPage: View {
         .background(manifestBackground ?? .black)
         .background(ControllerInput(controls: controls, loading: !revealed, onKey: press))
         .onChange(of: failure) { if let failure { playGame?.finish(failure) } }
-        .task { await start() }
-        .onChange(of: revoked, initial: true) { _, ended in
-            if ended { page?.stop(); page = nil; playGame?.finish("Access to this noodlet ended.") }
+        .sheet(isPresented: Binding(get: { prompt.title != nil }, set: { if !$0 { prompt.resolve(nil) } })) {
+            HubInternetQuestion(prompt: prompt)
         }
-        .onDisappear { page?.stop() }
+        .task(id: token) { if !ended { await start(token) } }
+        .onChange(of: revoked, initial: true) { _, revoked in
+            if revoked { stop("Access to this noodlet ended.") }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NoodletInternetConsent.changed)) { notice in
+            if HubInternetPrompt.endsOpening(notice, provenance: internet, id: noodlet.noodletID) {
+                stop("Internet access changed. Close this window and open the noodlet again.")
+            }
+        }
+        .onDisappear { stop(nil) }
     }
 
-    private func start() async {
+    private func stop(_ reason: String?, restart: Bool = false) {
+        ended = !restart
+        generation = UUID()
+        prompt.cancel()
+        page?.failed = nil
+        page?.stop()
+        page = nil
+        host = nil
+        revealed = false
+        controls = nil
+        failure = reason
+    }
+
+    private func start(_ token: UUID) async {
         guard let mirror else { return failure = "Join that Noodle Hub again to open this." }
         do {
-            guard !revoked else { return }
+            guard token == generation, !revoked else { return }
             let session = session
             let root = try await NoodletCache(root: mirror.noodletCache).package(
                 noodlet.noodletID, revision: noodlet.revision,
@@ -538,27 +586,35 @@ struct HubNoodletPage: View {
             let store = RemoteNoodletStore(supportsPersonalStore: await session.noodlet.personalStore == true,
                                            send: { try await session.call(id: $0, offset: $1, total: $2, data: $3) },
                                            renew: { try await session.renew(after: $0) })
-            let grants = NoodletGrants(person: sharedID == nil ? nil : mirror.pairing.status?.userID)
+            guard token == generation, !revoked, !Task.isCancelled else { return }
+            let shared = sharedID != nil || noodlet.shareOwnerID != nil
+            let grants = NoodletGrants(person: shared ? mirror.pairing.status?.userID : nil)
+            let policy = prompt.access(internet, id: noodlet.noodletID, name: name,
+                                       sender: mirror.library.share(of: noodlet.noodletID)?.ownerName,
+                                       consent: NoodletInternetConsent()) {
+                // A blocked request is discarded. Only an explicit Allow starts a fresh page.
+                guard generation == token, !revoked else { return }
+                stop(nil, restart: true)
+            }
             let (page, host) = try await NoodletDeviceHost.page(
                 noodlet.noodletID, from: root, store: store,
-                grants: grants,
+                grants: grants, internet: policy,
                 log: { Self.log.notice("\($0, privacy: .public): \($1, privacy: .private)") }, ask: NoodletDeviceHost.ask)
-            if revoked || Task.isCancelled {
+            if revoked || Task.isCancelled || generation != token {
                 page.stop()
                 if revoked { grants.revoke(noodlet.noodletID) }
                 return
             }
             self.host = host
-            page.failed = { failure = $0; self.page = nil }
+            page.failed = { if generation == token { stop($0) } }
             self.page = page
             controls = page.manifest.controls
             let changes = mirror.pairing.noodletChanges(for: noodlet.noodletID, excluding: session.pageID)
             try await page.load()
-            page.followData(changes)
+            if generation == token && !Task.isCancelled { page.followData(changes) }
         } catch {
-            page?.stop()
-            page = nil
-            failure = error.localizedDescription
+            guard generation == token, !Task.isCancelled else { return }
+            stop(error.localizedDescription)
             if sharedID != nil, !Task.isCancelled { try? await mirror.library.refresh() }
         }
     }

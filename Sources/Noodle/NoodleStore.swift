@@ -20,6 +20,7 @@ import NoodleImagesTools
 import NoodleRemindersTools
 import UniformTypeIdentifiers
 import NoodleRuntime
+import NoodletRuntime
 import NoodleVoicePeer
 import NoodleRuntimeSettings
 import NoodleWallpaper
@@ -1515,6 +1516,9 @@ final class NoodleStore {
     /// Forgets the Hub here. Bots kept on it stay there for this user's other devices.
     func leaveHub(_ pairing: HubPairing) {
         let mirror = hubMirrors.first { $0.pairing === pairing }
+        if let hub = pairing.hub?.key.x963, let person = pairing.status?.userID {
+            NoodletInternetConsent().revoke(hub: hub, person: person)
+        }
         mirror?.library.forgetShares()
         mirror?.forgetLocalCopies()
         hubs.leave(pairing)

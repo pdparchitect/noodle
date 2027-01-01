@@ -946,7 +946,11 @@ public actor LinkNoodletSession {
     /// Opens the noodlet again if `error` says the Hub forgot it: whether it did.
     public func renew(after error: Error) async throws -> Bool {
         guard (error as? LinkError)?.message == LinkProtocol.noodletForgotten else { return false }
-        noodlet = try await Self.ready(source, request)
+        let fresh = try await Self.ready(source, request)
+        guard fresh.noodletID == noodlet.noodletID, fresh.shareOwnerID == noodlet.shareOwnerID else {
+            throw LinkError("The noodlet changed. Open it again.")
+        }
+        noodlet = fresh
         return true
     }
 

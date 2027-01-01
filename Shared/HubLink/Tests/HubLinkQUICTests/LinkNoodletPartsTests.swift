@@ -11,11 +11,15 @@ final class LinkNoodletPartsTests: XCTestCase {
         let id = UUID()
         var grant = UUID()
         var digest = "index"
+        var owner: UUID?
+        func changeOwner() { owner = UUID() }
         func restart(_ next: String) { grant = UUID(); digest = next }
         func answer(_ request: LinkRequest) throws -> LinkResponse {
             switch request {
             case .noodlet:
-                return .noodlet(.init(grant: grant, noodletID: id, revision: "r", byteCount: 12, manifest: Data(), indexDigest: digest))
+                var item = LinkNoodlet(grant: grant, noodletID: id, revision: "r", byteCount: 12, manifest: Data(), indexDigest: digest)
+                item.shareOwnerID = owner
+                return .noodlet(item)
             case .noodletIndex(let page):
                 guard page.grant == grant else { throw LinkError(LinkProtocol.noodletForgotten) }
                 return .chunk(data: Data([1]), total: 1)
@@ -42,6 +46,21 @@ final class LinkNoodletPartsTests: XCTestCase {
         catch { XCTAssertEqual((error as? LinkError)?.message, LinkProtocol.noodletForgotten) }
     }
 
+    func testRenewalCannotChangeWhoseCopyIsRunning() async throws {
+        let hub = Hub()
+        await hub.changeOwner()
+        let session = try await LinkNoodletSession.open(.card(conversationID: UUID(), attachmentID: UUID())) { try await hub.answer($0) }
+        let original = await session.noodlet
+        await hub.changeOwner()
+        do {
+            _ = try await session.renew(after: LinkError(LinkProtocol.noodletForgotten))
+            XCTFail("Replaced the owner of a running copy")
+        } catch {
+            let retained = await session.noodlet
+            XCTAssertEqual(retained, original)
+        }
+    }
+
     func testOldOpeningAndNewBatch() throws {
         let old = LinkNoodlet(grant: UUID(), noodletID: UUID(), revision: "r", byteCount: 0, manifest: Data())
         let data = try JSONEncoder().encode(old)
@@ -50,6 +69,9 @@ final class LinkNoodletPartsTests: XCTestCase {
         XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("indexPending"))
         var pending = try JSONDecoder().decode(LinkNoodlet.self, from: data)
         XCTAssertNil(pending.indexPending)
+        XCTAssertNil(pending.shareOwnerID)
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("shareOwnerID"))
+        pending.shareOwnerID = UUID()
         pending.indexPending = true
         XCTAssertEqual(try JSONDecoder().decode(LinkNoodlet.self, from: JSONEncoder().encode(pending)), pending)
         let ask = LinkRequest.noodletParts(.init(grant: old.grant, parts: [.init(id: "abc", offset: 524288)]))
