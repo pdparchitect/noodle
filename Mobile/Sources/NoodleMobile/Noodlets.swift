@@ -233,6 +233,8 @@ struct NoodletDeviceScreen: View {
     @State private var pageStopped = false
     /// Shown for a few seconds once the new revision is in while the previous one plays.
     @State private var newVersionReady = false
+    @State private var personalReady = false
+    @State private var phoneStore: PhoneNoodletStore?
     private var launch: NoodletLaunch {
         NoodletLaunch(arrival: arrival, packageReady: packageReady,
                       drawn: page?.activity.drawn, failure: failure)
@@ -392,7 +394,11 @@ struct NoodletDeviceScreen: View {
             // Under the buttons that float over the top corners of a full-screen page.
             .overlay(alignment: .topTrailing) { SurfaceNoticeView(onTV || !revealed ? nil : page?.activity.notice).padding(.top, fullScreen ? 44 : 0) }
             .overlay(alignment: .top) {
-                if newVersionReady && !onTV {
+                if let notice = chats.saveNotice(opening.id), !onTV {
+                    newVersionNotice { Label(notice, systemImage: "icloud.slash") }
+                } else if personalReady && !onTV {
+                    newVersionNotice { Label("Reopen to use personal saves", systemImage: "person.crop.circle") }
+                } else if newVersionReady && !onTV {
                     newVersionNotice { Label("New version ready for next time", systemImage: "checkmark.circle.fill") }
                 }
             }
@@ -433,6 +439,11 @@ struct NoodletDeviceScreen: View {
         .onChange(of: feedbackVisibility, initial: true) { feedback.update(enabled: haptics, visibility: feedbackVisibility) }
         .onChange(of: haptics) { feedback.update(enabled: haptics, visibility: feedbackVisibility) }
         .task(id: attempt) { await start() }
+        .task(id: chats.isConnected) {
+            guard chats.isConnected, let phoneStore, let local = phoneStore.saves else { return }
+            await local.resume(using: phoneStore.link)
+            await local.refresh(using: phoneStore.link)
+        }
         .onChange(of: small) {
             ScreenOrientation.hold(small ? nil : manifest.orientation)
             if small { hardware.detach() }
@@ -516,11 +527,23 @@ struct NoodletDeviceScreen: View {
             let opened = Date()
             let cache = NoodletCache(root: chats.noodletCache)
             let opening = opening
+            let store = try await chats.phoneStore(opening)
+            phoneStore = store
             let root: URL
             if let installed = opening.installed {
                 root = installed.folder
                 download = Task {
                     do {
+                        let grant = try await opening.session().noodlet
+                        try await store.saves?.granted(grant)
+                        Task { await store.saves?.resume(using: store.link) }
+                        if grant.personalStore == true, !store.supportsPersonalStore, store.saves != nil {
+                            personalReady = true
+                            Task {
+                                try? await Task.sleep(for: .seconds(5))
+                                personalReady = false
+                            }
+                        }
                         let next = try await opening.download(cache: cache, progress: { _ in })
                         guard !Task.isCancelled, next.path != root.path else { return }
                         newVersionReady = true
@@ -541,8 +564,6 @@ struct NoodletDeviceScreen: View {
             try Task.checkCancellation()
             lease = NoodletDownload.Lease(root)
             packageReady = true
-            let store = RemoteNoodletStore(send: { try await opening.session().call(id: $0, offset: $1, total: $2, data: $3) },
-                                           renew: { try await opening.session().renew(after: $0) })
             // What it declares is asked once on this phone, and kept until taken back in Settings.
             let (page, host) = try await NoodletDeviceHost.page(
                 opening.id, from: root, store: store, cached: opening.installed,

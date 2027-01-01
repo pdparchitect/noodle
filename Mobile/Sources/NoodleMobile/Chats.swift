@@ -226,6 +226,8 @@ enum WidgetLibraryState {
     let pairing: HubPairing
     /// The person's own noodlets there.
     let library: HubLibrary
+    @ObservationIgnored var localStores: [URL: NoodletSaves] = [:]
+    var saveStatus: [URL: NoodletSaves.Status] = [:]
     @ObservationIgnored let linkPreviews: LinkPreviews
     private(set) var agents: [LinkBot] = [] { didSet { indexThreads() } }
     private(set) var groups: [LinkGroup] = [] { didSet { indexThreads() } }
@@ -384,13 +386,19 @@ enum WidgetLibraryState {
         try? refreshUnsent()
         indexThreads()
         dropOldFiles()
+        Task { [weak self] in await self?.recoverSaves(reconnected: false) }
     }
 
     /// An interrupted refresh keeps the last list and its downloads. Only the
     /// Hub's answer can retire an item, including one removed while we were away.
     func refreshNoodlets() async throws {
+        guard offersNoodlets, pairing.status?.hasLibrary == true else { return }
         let known = Set(library.noodlets.map(\.id))
         try await library.refresh()
+        // An empty answer can mean that the Hub's runner is temporarily unavailable.
+        // The empty listing still blocks offline opening, but proves no removal.
+        guard offersNoodlets, !library.noodlets.isEmpty else { return }
+        Task { await recoverSaves(reconnected: true) }
         let cache = NoodletCache(root: noodletCache)
         for id in known.subtracting(library.noodlets.map(\.id)) {
             Task { try? await NoodletDownload.discard(id, from: cache) }
@@ -2618,6 +2626,12 @@ struct AgentsView: View {
             }
         } banners: {
             ConnectionBanners(visible: banners) { showingProfile = true }
+            ForEach(chats.filter { $0.hasExpiredSaves }, id: \.pairing.directory) { hub in
+                Button { hub.dismissExpiredSaves() } label: {
+                    Label("Some noodlet changes for \(hub.pairing.hubName) couldn’t sync for 30 days and were discarded. Dismiss",
+                          systemImage: "exclamationmark.triangle")
+                }
+            }
         }
         // Animate both siblings together so that adding a row never snaps the list to its new position.
         .animation(reduceBannerMotion ? nil : .easeInOut(duration: 0.22), value: banners.map(\.pairing.directory))
