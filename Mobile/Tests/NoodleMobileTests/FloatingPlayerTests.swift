@@ -1,0 +1,99 @@
+// Copyright 2027 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+import HubLink
+import NoodletRuntime
+import SwiftUI
+import UIKit
+import Testing
+@testable import NoodleMobile
+
+@MainActor struct FloatingPlayerTests {
+    @Test func staysBetweenCallAndComposer() {
+        for size in [CGSize(width: 375, height: 647), CGSize(width: 852, height: 372), CGSize(width: 1024, height: 1340)] {
+            for height: CGFloat in [0, 52, 135, 380, 800] {
+                let area = CGRect(x: 0, y: 96, width: size.width, height: height)
+                for x: CGFloat in [-600, 0, 600] {
+                    for y: CGFloat in [-900, 0, 900] {
+                        let corner = FloatingCorner(nearest: CGPoint(x: x, y: y), in: area)
+                        let frame = corner.frame(for: size, in: area, drag: CGSize(width: x, height: y))
+                        #expect(frame == .zero || area.contains(frame))
+                        #expect(frame == .zero || (frame.width >= 88 && frame.height >= 44))
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func pausesGamesUnlessOverridden() throws {
+        var manifest = NoodletManifest(title: "Player")
+        #expect(!manifest.pausesWhenSmall)
+        manifest.category = "games"
+        #expect(manifest.pausesWhenSmall)
+        manifest.minimized = .play
+        let copy = try JSONDecoder().decode(NoodletManifest.self, from: JSONEncoder().encode(manifest))
+        #expect(!copy.pausesWhenSmall)
+        manifest.category = "media"
+        manifest.minimized = .pause
+        #expect(manifest.pausesWhenSmall)
+    }
+}
+
+extension FloatingPlayerTests {
+    @Test func keyboardAndTucking() {
+        let size = CGSize(width: 375, height: 647)
+        let area = CGRect(origin: .zero, size: size)
+        let corner = FloatingCorner()
+        let normal = corner.frame(for: size, in: area)
+        let typing = corner.frame(for: size, in: area, typing: true)
+        let ratio = typing.width * typing.height / (normal.width * normal.height)
+        #expect((0.48...0.52).contains(ratio))
+        #expect(corner.released(from: normal, by: CGSize(width: 140, height: 0), in: area).tucked)
+        let wide = corner.frame(for: CGSize(width: 1920, height: 1080), in: area)
+        #expect(abs(wide.width / wide.height - 16.0 / 9) < 0.02)
+    }
+
+    @Test func callAndLostPageKeepTheSession() {
+        let player = FloatingPlayer()
+        let item = LiveItem(source: .card(conversationID: UUID(), attachmentID: UUID()),
+                            kind: .noodlet, title: "Music", symbol: "music.note")
+        let hub = NSObject()
+        player.open(hub, item) { Text("Music") }
+        let id = player.active?.id
+        let page = UIView()
+        player.page = page
+        player.onTV = true
+        player.minimize()
+        #expect(!player.small)
+        player.onTV = false
+        player.call = true
+        #expect(player.small && player.page === page && player.active?.id == id)
+        let music = NoodletManifest(title: "Music")
+        #expect(Playback(small: player.small, call: player.call, ready: true).mutes(music))
+        player.call = false
+        #expect(!Playback(small: player.small, call: player.call, ready: true).mutes(music))
+        player.pageStopped()
+        #expect(player.page == nil && !player.small && player.active?.id == id)
+    }
+
+    @Test func onePlayerUntilConfirmedOrHubLeft() {
+        let player = FloatingPlayer()
+        let hub = NSObject()
+        let first = LiveItem(source: .own(.noodlet(UUID())), kind: .noodlet, title: "Game", symbol: "gamecontroller")
+        let next = LiveItem(source: .own(.computer(UUID())), kind: .computer, title: "Linux", symbol: "desktopcomputer")
+        player.open(hub, first) { Text("Game") }
+        let id = player.active?.id
+        player.minimize()
+        player.open(hub, next) { Text("Linux") }
+        #expect(player.small && player.active?.id == id && player.pending != nil)
+        player.pending = nil
+        player.open(hub, first) { Text("Game") }
+        #expect(!player.small && player.active?.id == id)
+        player.minimize()
+        player.open(hub, next) { Text("Linux") }
+        player.replace()
+        #expect(player.active?.source == next.source && player.pending == nil && !player.small)
+        player.keepJoined([])
+        #expect(player.active == nil)
+    }
+}

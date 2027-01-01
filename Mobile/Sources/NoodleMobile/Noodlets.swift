@@ -24,6 +24,7 @@ struct NoodletPlayer: View {
     @State var requested: NoodletManifest.Placement?
     /// One of them with its picture and name, as its card shows them.
     let fetch: (LiveItem) async -> LiveItem
+    @Environment(\.floatingPlayer) private var player
     @State private var fetched: [LinkSource: LiveItem] = [:]
 
     var body: some View {
@@ -33,6 +34,7 @@ struct NoodletPlayer: View {
                 NoodletMenu(choices: Self.shown(choices, fetched: fetched), current: playing.id) { next in
                     requested = nil
                     playing = next
+                    player?.changed(to: next, on: chats)
                 }
             })
             .task {
@@ -168,6 +170,7 @@ struct NoodletLaunchView<Preview: View, Actions: View>: View {
                                 .padding(20)
                                 .background(.regularMaterial, in: .rect(cornerRadius: 16))
                                 .padding()
+                            actions()
                         case .playing: EmptyView()
                         }
                     }
@@ -202,6 +205,9 @@ struct NoodletDeviceScreen: View {
     @Environment(\.closeNoodlet) private var closeNoodlet
     @Environment(\.verticalSizeClass) private var verticalSize
     @AppStorage(ScreenControlHaptics.key) private var haptics = false
+    @Environment(\.floatingPlayer) private var player
+    private var small: Bool { player?.small == true }
+    private var separate: Bool { player?.separate == true }
     @State private var lease: NoodletDownload.Lease?
     @State private var page: NoodletPage?
     @State private var host: NoodletDeviceHost?
@@ -214,6 +220,7 @@ struct NoodletDeviceScreen: View {
     @State private var playingPrevious = false
     /// Whether the new revision is in, or failed to come, while the previous one plays.
     @State private var downloadEnded = false
+    @State private var attempt = 0
     /// Shown for a few seconds once the new revision is in while the previous one plays.
     @State private var newVersionReady = false
     private var launch: NoodletLaunch {
@@ -245,7 +252,7 @@ struct NoodletDeviceScreen: View {
     private var fullScreen: Bool { verticalSize == .compact || manifest.display == .fullscreen || onTV }
 
     /// A game plays on a connected TV, and the phone is its controller.
-    private var showingTV: Bool { ExternalScreen.plays(manifest.controls, available: tvAvailable, onPhone: onPhone) }
+    private var showingTV: Bool { !small && !separate && ExternalScreen.plays(manifest.controls, available: tvAvailable, onPhone: onPhone) }
     private var onTV: Bool { page != nil && showingTV }
 
     /// A page laid out for a desktop window gets the desktop site, as in Safari, unless it presents
@@ -257,6 +264,11 @@ struct NoodletDeviceScreen: View {
     /// `readsControllers` is called once the page asks for controllers through the Gamepad API.
     static func configure(_ configuration: WKWebViewConfiguration, for manifest: NoodletManifest, readsControllers: @escaping () -> Void = {}) {
         configuration.defaultWebpagePreferences.preferredContentMode = contentMode(for: manifest)
+        if manifest.pausesWhenSmall {
+            let clock = "(() => { const synthetic = false, clockOnly = true;\n\(NoodletBridge.pageScript("Animation"))\n})();"
+            configuration.userContentController.addUserScript(WKUserScript(
+                source: clock, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         // A game played from the on-screen controls never has its page tapped, which iOS otherwise
         // waits for before letting it make a sound.
         configuration.mediaTypesRequiringUserActionForPlayback = []
@@ -335,16 +347,29 @@ struct NoodletDeviceScreen: View {
                 if onTV {
                     Color.black.ignoresSafeArea()
                     if screenControls == nil { ConnectedControllersView() }
-                } else if let page {
+                } else if let page, !separate {
                     MovableView(view: page.web).ignoresSafeArea(edges: fullScreen ? .all : .bottom)
                 }
-                if let screenControls, page != nil { GamepadOverlay(gamepad: screenControls, haptics: haptics, onKey: press) }
+                if let screenControls, page != nil, !small { GamepadOverlay(gamepad: screenControls, haptics: haptics, onKey: press) }
                 if !onTV { GameMenuOverlay(gameMenu: gameMenu, onTV: false).ignoresSafeArea() }
                 NoodletLaunchView(launch: state) {
                     preview
                 } actions: {
+                    if failure != nil {
+                        Button("Restart") {
+                            download?.cancel()
+                            arrival = nil
+                            failure = nil
+                            playingPrevious = false
+                            readsControllers = false
+                            downloadEnded = false
+                            newVersionReady = false
+                            attempt += 1
+                        }
+                        .buttonStyle(.glass)
+                    }
                     // Reserve the button's space so the progress card stays put.
-                    if previous != nil {
+                    if previous != nil && failure == nil {
                         let available = playPrevious != nil && page == nil && arrival != .unpacking
                         Button("Play Previous Version") { playPrevious?() }
                             .buttonStyle(.glass)
@@ -373,7 +398,7 @@ struct NoodletDeviceScreen: View {
             .animation(.default, value: newVersionReady)
             .animation(.default, value: playingPrevious && !downloadEnded && revealed)
             .overlay(alignment: .top) {
-                if fullScreen {
+                if fullScreen && !small {
                     HStack {
                         Button("Done", action: close)
                         Spacer()
@@ -384,8 +409,8 @@ struct NoodletDeviceScreen: View {
             }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar(fullScreen ? .hidden : .visible, for: .navigationBar)
-            .statusBarHidden(fullScreen)
+            .toolbar(fullScreen || small ? .hidden : .visible, for: .navigationBar)
+            .statusBarHidden(fullScreen && !small && !separate)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done", action: close) }
                 ToolbarItemGroup(placement: .primaryAction) { buttons }
@@ -396,7 +421,7 @@ struct NoodletDeviceScreen: View {
             Button("Allow") { answer(true) }
             Button("Don’t Allow", role: .cancel) { answer(false) }
         }
-        .externalScreen(enabled: Binding(get: { manifest.controls != nil && !onPhone }, set: { onPhone = !$0 }),
+        .externalScreen(enabled: Binding(get: { manifest.controls != nil && !onPhone && !small && !separate }, set: { onPhone = !$0 }),
                         available: $tvAvailable) {
             if let page { MovableView(view: page.web) }
             GameMenuOverlay(gameMenu: gameMenu, onTV: true)
@@ -405,11 +430,29 @@ struct NoodletDeviceScreen: View {
             } actions: {}
         }
         .tvConnectionAlert(isPresented: $connectingTV)
-        .task { await start() }
+        .task(id: attempt) { await start() }
+        .onChange(of: small) {
+            ScreenOrientation.hold(small ? nil : manifest.orientation)
+            if small { hardware.detach() }
+            else if let page {
+                hardware.attach(page.manifest.controls ?? Gamepad(), onKey: { if !readsControllers { press($0) } })
+                page.web.becomeFirstResponder()
+            }
+        }
+        .onChange(of: separate) {
+            ScreenOrientation.hold(separate ? nil : manifest.orientation)
+        }
+        .onChange(of: Playback(small: small, call: player?.call == true, ready: revealed), initial: true) { previous, state in
+            guard state.ready, let page else { return }
+            player?.page = page.web
+            if previous.call && !state.call { NoodletSound.start() }
+            state.apply(to: page.web, manifest: page.manifest)
+        }
         .onAppear { gameMenu.follow(hardware: hardware, menu: noodletMenu, close: close) }
         // The phone turns sideways as a controller does.
         .onChange(of: onTV, initial: true) {
-            ScreenOrientation.hold(onTV ? .landscape : manifest.orientation)
+            player?.onTV = onTV
+            ScreenOrientation.hold(small || separate ? nil : onTV ? .landscape : manifest.orientation)
             if let page {
                 Task {
                     _ = try? await page.evaluate(Self.renderSize(onTV: onTV))
@@ -419,12 +462,21 @@ struct NoodletDeviceScreen: View {
                 if onTV { lender.lend(to: page.web) { [gameMenu] in gameMenu.selected == nil } } else { lender.stop() }
             }
         }
-        .onChange(of: NoodletPlayer.keepsAwake(onTV: onTV, controllerConnected: hardware.hasController,
+        .onChange(of: !small && NoodletPlayer.keepsAwake(onTV: onTV, controllerConnected: hardware.hasController,
                                                loading: !revealed && failure == nil), initial: true) { _, awake in
             KeepAwake.set(awake)
         }
         .onDisappear {
-            answer(false); download?.cancel(); hardware.detach(); lender.stop(); page?.stop(); lease = nil; NoodletSound.stop(); ScreenOrientation.hold(nil)
+            if player?.page === page?.web { player?.page = nil; player?.onTV = false }
+            answer(false)
+            download?.cancel()
+            hardware.detach()
+            lender.stop()
+            page?.failed = nil
+            page?.stop()
+            lease = nil
+            NoodletSound.stop()
+            ScreenOrientation.hold(nil)
             KeepAwake.set(false)
         }
     }
@@ -521,14 +573,21 @@ struct NoodletDeviceScreen: View {
             // Safari's Web Inspector on the Mac reaches a development build's noodlets, to profile them.
             page.web.isInspectable = true
             #endif
-            page.failed = { failure = $0; self.page = nil }
+            page.failed = { [weak page] _ in
+                page?.stop()
+                hardware.detach()
+                lender.stop()
+                player?.pageStopped()
+                failure = "The page stopped. Restart to try again."
+                self.page = nil
+            }
             self.page = page
             NoodletSound.start()
             // A noodlet with no keys still gets the View button's menu; its other buttons stay its own.
-            hardware.attach(page.manifest.controls ?? Gamepad(), onKey: { if !readsControllers { press($0) } })
+            if !small { hardware.attach(page.manifest.controls ?? Gamepad(), onKey: { if !readsControllers { press($0) } }) }
             try await page.load()
             // WebKit gives the Gamepad API controllers only while its view is the first responder.
-            page.web.becomeFirstResponder()
+            if !small { page.web.becomeFirstResponder() }
             if !playingPrevious {
                 await NoodletDownload.cleanup(cache, id: noodlet.noodletID, playing: root, before: opened)
             }
@@ -544,6 +603,26 @@ struct NoodletDeviceScreen: View {
     private func press(_ change: GamepadKeyChange) {
         guard let page, let script = PageKeys.script(for: .hold(key: change.key, pressed: change.pressed)) else { return }
         Task { _ = try? await page.evaluate(script) }
+    }
+}
+
+/// The phone's call owns audio, even for a music player that keeps running in the corner.
+struct Playback: Equatable {
+    let small: Bool
+    let call: Bool
+    let ready: Bool
+
+    func mutes(_ manifest: NoodletManifest) -> Bool { call || (small && manifest.pausesWhenSmall) }
+
+    @MainActor func apply(to web: WKWebView, manifest: NoodletManifest) {
+        let pause = small && manifest.pausesWhenSmall
+        web.setAllMediaPlaybackSuspended(mutes(manifest), completionHandler: nil)
+        web.evaluateJavaScript("""
+            window.__noodletAnimation?.minimize(\(pause));
+            window.dispatchEvent(new CustomEvent('noodleminimizechange', {
+                detail: { minimized: \(small), paused: \(pause) }
+            }));
+            """, completionHandler: nil)
     }
 }
 

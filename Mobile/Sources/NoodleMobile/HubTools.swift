@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import AuthenticationServices
+import AVKit
 import HubLink
 import SwiftUI
 
@@ -431,6 +432,7 @@ struct HubCompanionsScreen: View {
     let kind: HubTool
     @State private var editing: HubCompanion?
     @State private var deleting: HubCompanion?
+    @Environment(\.floatingPlayer) private var player
     @State private var opening: HubCompanion?
     @State private var busy: UUID?
     @State private var problem: String?
@@ -474,7 +476,12 @@ struct HubCompanionsScreen: View {
         }
         .navigationTitle(kind == .computer ? "Computers" : "Browsers")
         .sheet(item: $editing) { HubCompanionEditor(chats: chats, kind: kind, item: $0).formSheetSizing() }
-        .fullScreenCover(item: $opening) { ComputerScreen(chats: chats, id: $0.id, name: $0.name) }
+        .onChange(of: opening?.id) {
+            guard let computer = opening else { return }
+            opening = nil
+            let item = LiveItem(source: .own(.computer(computer.id)), kind: .computer, title: computer.name, symbol: "desktopcomputer")
+            player?.open(chats, item) { ComputerScreen(chats: chats, id: computer.id, name: computer.name) }
+        }
         .confirmationDialog("Delete “\(deleting?.name ?? "")”?",
                             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             titleVisibility: .visible, presenting: deleting) { item in
@@ -1006,6 +1013,9 @@ struct LiveSurfaceScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.closeNoodlet) private var closeNoodlet
     @AppStorage(ScreenControlHaptics.key) private var haptics = false
+    @Environment(\.floatingPlayer) private var player
+    private var small: Bool { player?.small == true }
+    @State private var pip = StreamPicture()
     @State private var feed = SurfaceFeed()
     @State private var channel: LinkChannel?
     @State private var showing = false
@@ -1036,10 +1046,10 @@ struct LiveSurfaceScreen: View {
     @Environment(\.verticalSizeClass) private var verticalSize
 
     /// Sideways, the picture gets the whole screen and the buttons float over its corners.
-    private var fullScreen: Bool { verticalSize == .compact || onTV }
+    private var fullScreen: Bool { !small && (verticalSize == .compact || onTV) }
 
     /// A game plays on a connected TV, and the phone is its controller.
-    private var onTV: Bool { ExternalScreen.plays(controls, available: tvAvailable, onPhone: onPhone) }
+    private var onTV: Bool { !small && ExternalScreen.plays(controls, available: tvAvailable, onPhone: onPhone) }
 
     /// What goes on the screen: everything, or with a controller in hand only what it has no room for.
     private var screenControls: Gamepad? {
@@ -1127,7 +1137,7 @@ struct LiveSurfaceScreen: View {
                     SurfaceView(feed: feed) { control in channel?.send(LinkSurface.control(control)) }
                         .ignoresSafeArea(edges: fullScreen ? .all : .bottom)
                 }
-                if let screenControls, showing { GamepadOverlay(gamepad: screenControls, haptics: haptics, onKey: hold) }
+                if let screenControls, showing, !small { GamepadOverlay(gamepad: screenControls, haptics: haptics, onKey: hold) }
                 if !onTV { GameMenuOverlay(gameMenu: gameMenu, onTV: false).ignoresSafeArea() }
                 if !showing {
                     if let failure { Text(failure).foregroundStyle(.secondary).padding() }
@@ -1166,8 +1176,22 @@ struct LiveSurfaceScreen: View {
                 ToolbarItemGroup(placement: .primaryAction) { buttons }
             }
         }
+        .toolbar(small ? .hidden : .automatic, for: .navigationBar)
+        .overlay(alignment: .bottomTrailing) {
+            if !onTV && !small && showing && still == nil && pip.available && player?.call != true {
+                Button { pip.start() } label: {
+                    Image(systemName: "pip.enter").frame(width: 44, height: 44)
+                        .background(.regularMaterial, in: .circle)
+                }
+                .accessibilityLabel("Picture in Picture")
+                .padding(.trailing, 12).padding(.bottom, 4)
+            }
+        }
+        .alert("Picture in Picture Unavailable", isPresented: $pip.failed) {
+            Button("OK") {}
+        }
         // The TV's view tells the Hub its size, so the game is drawn for the TV.
-        .externalScreen(enabled: Binding(get: { controls != nil && !onPhone }, set: { onPhone = !$0 }), available: $tvAvailable) {
+        .externalScreen(enabled: Binding(get: { controls != nil && !onPhone && !small }, set: { onPhone = !$0 }), available: $tvAvailable) {
             SurfaceView(feed: feed) { control in channel?.send(LinkSurface.control(control)) }
             GameMenuOverlay(gameMenu: gameMenu, onTV: true)
         }
@@ -1194,13 +1218,22 @@ struct LiveSurfaceScreen: View {
         } message: { Text("The picture didn't arrive in time. Try again.") }
         .task { await follow() }
         // The phone turns sideways as a controller does.
-        .onChange(of: onTV) {
+        .onChange(of: small) {
+            if small { hardware.detach() }
+            else if item.kind == .noodlet { hardware.attach(controls ?? Gamepad(), onKey: hold) }
+        }
+        .onChange(of: onTV, initial: true) {
+            player?.onTV = onTV
             ScreenOrientation.hold(onTV ? .landscape : nil)
         }
-        .onChange(of: NoodletPlayer.keepsAwake(onTV: onTV, controllerConnected: hardware.hasController), initial: true) { _, awake in
+        .onChange(of: !small && NoodletPlayer.keepsAwake(onTV: onTV, controllerConnected: hardware.hasController), initial: true) { _, awake in
             KeepAwake.set(awake)
         }
         .onDisappear {
+            pip.stop()
+            feed.onFirstPicture = nil
+            player?.picture = nil
+            player?.onTV = false
             hardware.detach(); channel?.cancel(); ScreenOrientation.hold(nil)
             KeepAwake.set(false)
         }
@@ -1217,30 +1250,41 @@ struct LiveSurfaceScreen: View {
     }
 
     private func follow() async {
-        feed.onFirstPicture = { showing = true }
+        feed.onFirstPicture = { [weak feed] in
+            guard let feed else { return }
+            showing = true
+            if let layer = feed.displayLayer { pip.prepare(layer, player: player) }
+        }
         do {
             let channel = try await chats.pairing.open(item.source)
             self.channel = channel
             defer { channel.cancel() }
             // A noodlet with no keys still gets the View button's menu.
             if item.kind == .noodlet {
-                hardware.attach(Gamepad(), onKey: hold)
+                if !small { hardware.attach(Gamepad(), onKey: hold) }
                 gameMenu.follow(hardware: hardware, menu: noodletMenu, close: close)
             }
             for try await frame in channel.frames {
                 switch LinkSurface.message(frame) {
-                case .packets(let packets)?: feed.receive(packets)
+                case .packets(let packets)?:
+                    let previous = feed.size
+                    feed.receive(packets)
+                    if previous != feed.size { player?.picture = feed.size }
                 case .failed(let reason)?: failure = reason; showing = false
                 case .controls(let gamepad)?:
                     controls = gamepad
-                    hardware.attach(gamepad, onKey: hold)
+                    if !small { hardware.attach(gamepad, onKey: hold) }
                 case .notice(let next)?: notice = next
                 default: break
                 }
             }
-            failure = LinkSurface.ending(reason: failure, showing: showing)
+            failure = LinkSurface.ending(reason: failure, showing: showing) ?? "The live view ended."
         } catch {
             failure = error.localizedDescription
+        }
+        if !Task.isCancelled {
+            showing = false
+            pip.stop()
         }
     }
 }
@@ -1321,4 +1365,71 @@ extension LinkAttachment {
     static func arranged(_ attachments: [LinkAttachment]) -> (alone: [LinkAttachment], together: [LinkAttachment]) {
         (attachments.filter { !$0.joinsPreviewGallery }, attachments.filter(\.joinsPreviewGallery))
     }
+}
+
+/// The system's watch-only player consumes the stream's existing video layer. There is no recording or seekable timeline.
+@MainActor @Observable final class StreamPicture: NSObject, @MainActor AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate {
+    private weak var player: FloatingPlayer?
+    private var controller: AVPictureInPictureController?
+    var failed = false
+    var available: Bool { controller != nil }
+
+    func prepare(_ layer: AVSampleBufferDisplayLayer, player: FloatingPlayer?) {
+        guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
+        self.player = player
+        let source = AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer: layer, playbackDelegate: self)
+        let controller = AVPictureInPictureController(contentSource: source)
+        controller.requiresLinearPlayback = true
+        controller.delegate = self
+        self.controller = controller
+    }
+
+    func start() {
+        NoodletSound.start()
+        guard let controller, controller.isPictureInPicturePossible else {
+            NoodletSound.stop()
+            failed = true
+            return
+        }
+        controller.startPictureInPicture()
+    }
+
+    func stop() {
+        if controller?.isPictureInPictureActive == true || player?.systemPicture == true {
+            player?.systemPicture = false
+            controller?.stopPictureInPicture()
+            NoodletSound.stop()
+        }
+        controller?.delegate = nil
+        controller = nil
+    }
+
+    func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        player?.minimize()
+        player?.systemPicture = true
+    }
+
+    func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
+        NoodletSound.stop()
+        failed = true
+    }
+
+    func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
+        NoodletSound.stop()
+        player?.systemPicture = false
+    }
+
+    func pictureInPictureController(_ controller: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler complete: @escaping (Bool) -> Void) {
+        player?.restore()
+        complete(true)
+    }
+
+    nonisolated func pictureInPictureControllerTimeRangeForPlayback(_ controller: AVPictureInPictureController) -> CMTimeRange {
+        CMTimeRange(start: .zero, duration: .positiveInfinity)
+    }
+
+    nonisolated func pictureInPictureControllerIsPlaybackPaused(_ controller: AVPictureInPictureController) -> Bool { false }
+    nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {}
+    nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, didTransitionToRenderSize size: CMVideoDimensions) {}
+    nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, skipByInterval interval: CMTime, completion: @escaping () -> Void) { completion() }
 }

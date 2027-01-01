@@ -10,6 +10,7 @@ import UIKit
 struct NoodleMobileApp: App {
     @UIApplicationDelegateAdaptor private var delegate: AppDelegate
     @Environment(\.scenePhase) private var phase
+    @State private var floatingWindow = FloatingWindow()
     @State private var notifications = HubNotifications()
     @State private var hubs: HubMemberships
     /// The first Hub joined, until its welcome is done.
@@ -41,6 +42,7 @@ struct NoodleMobileApp: App {
                 }
             }
             .environment(hubs)
+            .environment(floatingWindow)
             // Only a phone with no other Hub is welcomed; the welcome makes the team only for someone with no bots there.
             .onChange(of: hubs.hubs.count) { before, after in
                 if before == 0, after == 1 { welcoming = hubs.hubs.first }
@@ -84,6 +86,9 @@ struct NoodleMobileApp: App {
             }
         }
         .commands { NoodleCommands() }
+        WindowGroup("Noodlet", id: "noodlet", for: UUID.self) { $id in
+            NoodletWindow(id: id, window: floatingWindow)
+        }
     }
 }
 

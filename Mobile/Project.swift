@@ -49,6 +49,7 @@ let project = Project(
                 "CFBundleShortVersionString": "$(MARKETING_VERSION)",
                 "CFBundleVersion": "$(CURRENT_PROJECT_VERSION)",
                 "UILaunchScreen": [:],
+                "UIApplicationSceneManifest": ["UIApplicationSupportsMultipleScenes": true],
                 // Only the system's own encryption, so TestFlight asks no export question.
                 "ITSAppUsesNonExemptEncryption": false,
                 // Invitation links and QR codes are noodle://join-hub links, the same as on the Mac.

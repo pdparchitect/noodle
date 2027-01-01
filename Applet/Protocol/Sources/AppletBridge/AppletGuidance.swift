@@ -266,6 +266,12 @@ public enum AppletGuidance {
         leave it out, or use "any", to let the phone turn. Optional backgroundColor, a hex colour
         such as "#1d1d1f", shows until the page paints, so a dark game never flashes white.
 
+        On iPhone or iPad a page running on the device can shrink over a chat. Games pause
+        and other pages keep playing. To choose, set "minimized":"pause" or "minimized":"play".
+        Listen on window for "noodleminimizechange". Its detail has minimized and paused booleans.
+        While paused, the phone holds animation frames, timers, CSS animations and media. Pause
+        any work of your own, such as a game loop in a worker, until the page expands again.
+
         Optional manifest category, for example "category":"games",
         groups the noodlet in the library: games, productivity, utilities, developer,
         data, creativity, media, writing, learning or lifestyle. Leave it out when none fits.

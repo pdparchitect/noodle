@@ -259,7 +259,9 @@ enum ConsolePad {
 struct ConsoleView: View {
     let hubs: [HubChats]
     let openLibrary: () -> Void
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeNoodlet) private var close
+    @Environment(\.floatingPlayer) private var player
+    private func dismiss() { close?() }
     @AppStorage(ScreenControlHaptics.key) private var haptics = false
     @State private var console = Console()
     @State private var tvAvailable = false
@@ -287,6 +289,15 @@ struct ConsoleView: View {
             ScreenOrientation.hold(nil)
             KeepAwake.resting = false
             KeepAwake.set(false)
+        }
+        .onChange(of: console.playing?.gridID) {
+            player?.changed(to: console.playing?.item, on: console.playing?.hub)
+        }
+        .onChange(of: player?.small) {
+            let small = player?.small == true
+            ScreenOrientation.resting = !small && UIDevice.current.userInterfaceIdiom == .phone ? .landscape : nil
+            KeepAwake.resting = !small
+            if small { ScreenOrientation.hold(nil); KeepAwake.set(false) }
         }
         .task { await console.show(hubs) }
     }
