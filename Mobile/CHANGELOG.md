@@ -11,6 +11,8 @@
 - Bot widgets show who’s working. Bots can put requests first, show status and count who’s waiting on the Lock Screen.
 - Computers and browsers show the pictures of the bots that use them, with a count for any others.
 - Tap Paste beside the keyboard control to send text to a live computer, browser or noodlet. Only the text you choose to paste is sent.
+- Open bots, groups and noodlets by name from Spotlight. You can turn off Show in Spotlight in Settings.
+- Open a noodlet by name with Siri or Shortcuts.
 
 ### Changed
 
@@ -35,6 +37,7 @@
 - On iPhone, iPad and TV, switch Play categories with L1 and R1 or LB and RB. Check that each remembers your card and the buttons work in a game. On the grid, hold Up to reach the tabs and check the first row is fully visible.
 - Check Computers and Browsers in Hub details and when editing a bot. Look for the current bot first, try larger text and VoiceOver, and check the names in the Delete prompt before cancelling.
 - Try a game with four buttons upright and sideways. Look for the diamond on the right, shoulder buttons above and rows when a second stick leaves too little room.
+- Search from the Home Screen and Lock Screen with Noodle closed. Try two Hubs with the same bot name, a group and a private noodlet. Rename and archive a chat, disconnect or leave a Hub, then turn off Show in Spotlight and check the results disappear.
 
 ## [0.75.0] - 2027-01-01
 

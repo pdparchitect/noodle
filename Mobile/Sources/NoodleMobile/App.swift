@@ -29,9 +29,11 @@ struct NoodleMobileApp: App {
 
     var body: some Scene {
         WindowGroup {
+            @Bindable var search = PhoneSearch.shared
             Group {
                 if hubs.hubs.isEmpty {
                     JoinView()
+                        .modifier(PhoneSearchSource(chats: [], ready: true) { _ in })
                 } else if let welcoming {
                     HubWelcomeView(pairing: welcoming) { group in
                         if let group { delegate.opening = NotificationRoute(topic: PushTopic.topic(for: welcoming), conversation: group.id) }
@@ -43,6 +45,9 @@ struct NoodleMobileApp: App {
             }
             .environment(hubs)
             .environment(floatingWindow)
+            .alert("This item is no longer available.", isPresented: $search.unavailable) {
+                Button("OK", role: .cancel) {}
+            }
             // Only a phone with no other Hub is welcomed; the welcome makes the team only for someone with no bots there.
             .onChange(of: hubs.hubs.count) { before, after in
                 if before == 0, after == 1 { welcoming = hubs.hubs.first }

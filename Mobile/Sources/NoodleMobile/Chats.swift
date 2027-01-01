@@ -2300,6 +2300,8 @@ struct AgentsView: View {
 
     var body: some View {
         home
+            .modifier(PhoneSearchSource(chats: chats, ready: chats.map { ObjectIdentifier($0.pairing) } == pairings.map(ObjectIdentifier.init),
+                                        open: openResult))
         // Pushes bring changes while the app runs; coming to the front asks as well.
         .task(id: phase == .active) {
             if phase == .active { await spaceSync?.fetch() }
@@ -3189,6 +3191,15 @@ struct AgentsView: View {
             do { try await row.chats.setArchived(true, row.thread) }
             catch { row.chats.error = error.localizedDescription }
         }
+    }
+
+    private func openResult(_ route: NotificationRoute) {
+        searchFocused = false
+        search = ""
+        showingSettings = false
+        showingProfile = false
+        showingLibrary = false
+        opening = route
     }
 
     /// Opens a tapped notification's or widget's conversation once its Hub's bots have loaded, whichever space is shown.

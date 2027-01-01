@@ -1163,6 +1163,7 @@ struct SettingsView: View {
     @AppStorage(TaskListFilter.key) private var tasks = TaskListFilter.standard
     @AppStorage(LibraryInChats.key) private var showsLibrary = false
     @AppStorage(WebLinkPreview.key) private var previewsLinks = true
+    @AppStorage(PhoneSearch.key) private var showsInSpotlight = true
     @AppStorage(ScreenControlHaptics.key) private var haptics = false
     @State private var noodlets = NoodletGrants().all
     @State private var downloaded: Int64?
@@ -1189,6 +1190,7 @@ struct SettingsView: View {
                         ForEach(TaskListFilter.allCases) { Text($0.name).tag($0) }
                     }
                     Toggle("Show Library", isOn: $showsLibrary)
+                    Toggle("Show in Spotlight", isOn: $showsInSpotlight)
                 } header: {
                     Text("Conversation List")
                 } footer: {

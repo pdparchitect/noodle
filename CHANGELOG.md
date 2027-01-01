@@ -15,6 +15,7 @@ All notable changes to Noodle are documented here, following
 - Noodle Server can paste text into live computers, browser fields and noodlets. It sends text only when you choose Paste.
 - Live computer views can report whether Paste is available and tell you when a paste fails. Each paste accepts up to 160 KiB of UTF-8 text.
 - On Windows, press Ctrl+V or choose Paste to send text to a supported live desktop. Your clipboard stays private until you paste.
+- Phone search can use cached names and pictures of bots, groups and noodlets across Hubs. Archived chats and items from a Hub you leave drop out of search.
 
 ### Changed
 
