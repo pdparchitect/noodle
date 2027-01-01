@@ -8,6 +8,7 @@ import ComputerService
 import Foundation
 import Glibc
 import SurfaceWire
+import SurfaceEncoding
 import Synchronization
 import XCTest
 @testable import NComputerKit
@@ -145,6 +146,50 @@ import XCTest
         XCTAssertEqual(try computers.library.load().count, 0)
         let leftovers = try FileManager.default.contentsOfDirectory(atPath: computers.library.root.path).filter { $0.hasPrefix(".") || UUID(uuidString: $0) != nil }
         XCTAssertEqual(leftovers, [])
+    }
+
+    func testDesktopPasteWaitsForAFrameAndTracksTheHelperReturning() async throws {
+        _ = try ciscosOpenH264()
+        let connections = Mutex<[FileHandle]>([])
+        let surface = DesktopSurfaceConnection {
+            try connections.withLock { handles in
+                guard !handles.isEmpty else { throw ComputerError("Desktop starting") }
+                return handles.removeFirst()
+            }
+        }
+        func connect() throws -> FileHandle {
+            var fds = [Int32](repeating: -1, count: 2)
+            XCTAssertEqual(socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0, &fds), 0)
+            let helper = FileHandle(fileDescriptor: fds[1], closeOnDealloc: true)
+            try helper.write(contentsOf: [UInt32(160), 120, 0].withUnsafeBytes { Data($0) })
+            connections.withLock { $0.append(FileHandle(fileDescriptor: fds[0], closeOnDealloc: true)) }
+            return helper
+        }
+        let streamer = SurfaceStreamer(surface: surface)
+        var fds = [Int32](repeating: -1, count: 2)
+        XCTAssertEqual(socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0, &fds), 0)
+        let viewer = SurfaceSocket(fd: fds[0])
+        streamer.attach(SurfaceSocket(fd: fds[1]))
+        var updates = [SurfacePaste]()
+        let reading = Task {
+            for await frame in viewer.frames {
+                if let status = SurfacePaste(frame) { updates.append(status) }
+            }
+        }
+        defer { reading.cancel(); viewer.close(); streamer.stop() }
+        viewer.send(SurfaceControl.input(.paste("discard")).encoded)
+        try await waitUntil { !updates.isEmpty }
+        guard case .failed = updates.first else { return XCTFail("Pasted before the helper connected") }
+        let first = try connect()
+        try await waitUntil { updates.last == .available(true) }
+        // End this helper session with an invalid frame. A new dial cannot succeed until the next connect.
+        try first.write(contentsOf: Data(repeating: 0, count: 12))
+        try await waitUntil { updates.last == .available(false) }
+        let second = try connect()
+        try await waitUntil { updates.last == .available(true) }
+        XCTAssertEqual(Array(updates.dropFirst()), [.available(true), .available(false), .available(true)])
+        streamer.stop()
+        try second.write(contentsOf: Data(repeating: 0, count: 12))
     }
 
     /// A person watching a Desktop sees it live, as H.264 from its surface, while a bot uses its shell.

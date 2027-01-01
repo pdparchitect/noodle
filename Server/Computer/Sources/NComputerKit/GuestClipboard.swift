@@ -16,6 +16,8 @@ enum GuestClipboard {
         printf '+'
         exec /usr/bin/pbcopy >/dev/null 2>&1
         """
+    // These tools fork a clipboard owner which outlives the command. Inheriting the agent's
+    // process descriptors keeps its completion signal open, so isolate the tool's descriptors.
     static let ubuntu = """
         if [ -n "$WAYLAND_DISPLAY" ] && [ -x /usr/bin/wl-copy ]; then
             set -- /usr/bin/wl-copy --type 'text/plain;charset=utf-8'
@@ -24,8 +26,9 @@ enum GuestClipboard {
         else
             exit 127
         fi
+        test -x /usr/bin/python3 || exit 127
         printf '+'
-        exec "$@" >/dev/null 2>&1
+        exec /usr/bin/python3 -I -S -c 'import subprocess,sys; sys.exit(subprocess.call(sys.argv[1:], close_fds=True))' "$@" >/dev/null 2>&1
         """
 
     static func write(_ text: String, to agent: WindowsAgent, macOS: Bool) async throws {

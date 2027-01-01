@@ -144,6 +144,42 @@ import XCTest
         XCTAssertEqual(host.started, 1)
     }
 
+    func testLivePasteTracksLateHelloRestartAndReconnectWithoutReplaying() async throws {
+        let host = StandInAgentHost()
+        let computers = try LinuxComputers(data: data, windows: host, openH264: try ciscosOpenH264())
+        let made = try await create(computers)
+        try await waitUntil { host.isInstalling }
+        host.finish()
+        try await waitUntil { try await computers.handle(ComputerRequest(.list), peer: self.peer).computers?.first?.state == "Running" }
+        var fds = [Int32](repeating: -1, count: 2)
+        XCTAssertEqual(socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0, &fds), 0)
+        let companion = SurfaceSocket(fd: fds[0]), viewer = SurfaceSocket(fd: fds[1])
+        let opened = await computers.surface(ComputerRequest(.surfaceStream, computerID: made.id), peer: peer, socket: companion)
+        XCTAssertNil(opened.error)
+        var updates = [SurfacePaste]()
+        let reading = Task {
+            for await frame in viewer.frames {
+                if let update = SurfacePaste(frame) { updates.append(update) }
+            }
+        }
+        defer { reading.cancel(); viewer.close(); companion.close() }
+        try host.connectPasteAgent()
+        try await waitUntil { updates == [.available(true)] }
+        guard !updates.isEmpty else { return }
+        viewer.send(SurfaceControl.input(.paste("first")).encoded)
+        try await waitUntil { updates.last == .accepted }
+        host.disconnectAgent()
+        try await waitUntil { updates.last == .available(false) }
+        viewer.send(SurfaceControl.input(.paste("discard")).encoded)
+        try await waitUntil { if case .failed = updates.last { return true }; return false }
+        try host.connectPasteAgent()
+        try await waitUntil { updates.last == .available(true) }
+        viewer.send(SurfaceControl.input(.paste("second")).encoded)
+        try await waitUntil { updates.last == .accepted }
+        XCTAssertEqual(updates.count, 6)
+        XCTAssertEqual(host.pasted, [Data("first".utf8), Data("second".utf8)])
+    }
+
     func testLivePasteUsesOnlyTheInstalledAgentAndNeverTypesClipboardText() async throws {
         for template in ["windows", "macos", "ubuntu-24.04"] {
             let host = StandInAgentHost()

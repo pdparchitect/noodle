@@ -39,6 +39,8 @@ public enum SurfacePasteFailure: Error {
     private let points: (SurfaceFrame) -> (Double, Double)
     private let canPaste: @MainActor () -> Bool
     private var pasting = false
+    private var pasteAvailable = false
+    private var pasteMonitor: Task<Void, Never>?
     private let apply: @MainActor (SurfaceInput) async throws -> Void
     private var viewers: [ObjectIdentifier: Viewer] = [:]
     private var loop: Task<Void, Never>?
@@ -68,9 +70,19 @@ public enum SurfacePasteFailure: Error {
     public func attach(_ socket: SurfaceSocket) {
         let id = ObjectIdentifier(socket)
         let first = viewers.isEmpty
+        refreshPaste()
         viewers[id] = Viewer(socket: socket)
-        if canPaste() { socket.send(SurfacePaste.available(true).encoded) }
-        if first { watchingChanged?(true) }
+        if pasteAvailable { socket.send(SurfacePaste.available(true).encoded) }
+        if first {
+            watchingChanged?(true)
+            // The guest can say hello or restart while even the first screen capture is stalled.
+            pasteMonitor = Task { [weak self] in
+                while self != nil {
+                    do { try await Task.sleep(for: Self.settledInterval) } catch { return }
+                    self?.refreshPaste()
+                }
+            }
+        }
         wantsKeyFrame = true
         wake()
         if loop == nil { start() }
@@ -83,7 +95,17 @@ public enum SurfacePasteFailure: Error {
         }
     }
 
+    private func refreshPaste() {
+        let available = canPaste()
+        guard available != pasteAvailable else { return }
+        pasteAvailable = available
+        let frame = SurfacePaste.available(available).encoded
+        for viewer in viewers.values { viewer.socket.send(frame) }
+    }
+
     public func stop() {
+        pasteMonitor?.cancel()
+        pasteMonitor = nil
         loop?.cancel()
         loop = nil
         viewers.values.forEach { $0.socket.close() }
@@ -94,7 +116,11 @@ public enum SurfacePasteFailure: Error {
 
     private func leave(_ id: ObjectIdentifier) {
         guard viewers.removeValue(forKey: id) != nil else { return }
-        if viewers.isEmpty { watchingChanged?(false) }
+        if viewers.isEmpty {
+            pasteMonitor?.cancel()
+            pasteMonitor = nil
+            watchingChanged?(false)
+        }
         encoding.setBitRate(rate)
     }
 
@@ -157,7 +183,9 @@ public enum SurfacePasteFailure: Error {
 
     /// Reads the picture and sends what changed; whether anything did.
     private func step() async -> Bool {
-        guard let frame = (try? await capture()) ?? nil else { return false }
+        let frame = try? await capture()
+        refreshPaste()
+        guard let frame else { return false }
         let keyFrame = wantsKeyFrame
         guard frame.changed || keyFrame else { return false }
         wantsKeyFrame = false
