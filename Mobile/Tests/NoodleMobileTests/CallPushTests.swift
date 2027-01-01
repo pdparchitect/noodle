@@ -75,6 +75,8 @@ private final class FakeRegistrations: Sendable {
     private let token = Data(repeating: 0xAB, count: 32)
 
     private func paired(to hub: GrantingHub) async throws -> (HubPairing, LinkIdentity, LinkServer) {
+        await TestHubPairing.begin()
+        defer { TestHubPairing.end() }
         let identity = LinkIdentity()
         let server = try LinkServer(identity: identity, port: 0, admits: { _ in true }) { _, data in
             .response(LinkProtocol.encode(await hub.reply(to: data)))
