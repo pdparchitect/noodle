@@ -323,6 +323,7 @@ public enum MessengerDocumentation {
         ("reactionChanges", "Optional stored change log with id, conversationID, messageID, sequence, author, emoji, removed and createdAt."),
         ("task", "Optional task the user wrote this message about: id, agentID (the bot that owns it) and title. If you own it, read the message as feedback on that task and move it on with --update-task; otherwise it is context."),
         ("share", "Optional ID of a private share this message brought or asked for. --list-shares says what it holds; the body never does."),
+        ("toolRequest", "Optional request for a tool that this message's card shows: the tool, the reason, when it expires, and state, which is waiting, connected, declined, withdrawn or expired. Only the bot's owner answers it."),
         ("call", "Optional record of a voice call the user had with a bot: agentID, endedAt (absent while the call is on, or if \(ProductIdentity.current.name) quit during it) and lines, each with speaker (person or bot), text and an optional at timestamp of when it was said; messages sent during the call fall between lines by time. A call the bot placed with --call that nobody answered has no lines, unanswered (missed or declined) and reason, why the bot called. Call records are never unread deliveries, because the bot was on the call; they appear in --list-messages as the conversation's history.")
     ]
 
