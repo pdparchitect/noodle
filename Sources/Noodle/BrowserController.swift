@@ -152,6 +152,8 @@ struct BrowserAssignmentPicker: View {
     let controller: BrowserController
     let bot: String
     @Binding var selectedIDs: Set<UUID>
+    var agents: [AgentRecord] = []
+    var editing: UUID?
     var avatar: ((CompanionAssignmentItem, CGFloat) -> AnyView)?
     private var embedded: Bool { controller.embedded }
     @State private var openingLibrary = false
@@ -163,7 +165,8 @@ struct BrowserAssignmentPicker: View {
             items: controller.registry.browsers.map {
                 CompanionAssignmentItem(id: $0.id, name: $0.name,
                     state: controller.available ? ($0.paused ? "Paused" : "Ready") : "Unavailable",
-                    symbol: $0.symbol, colour: $0.colour, icon: $0.icon, detail: $0.description)
+                    symbol: $0.symbol, colour: $0.colour, icon: $0.icon, detail: $0.description,
+                    bots: embedded ? nil : CompanionBots(item: $0.id, assignments: controller.registry.agents, agents: agents, editing: editing))
             }, selectedIDs: $selectedIDs, createPrompt: createPrompt,
             openLibraryButton: Group { if !embedded, controller.installed { openLibraryButton } }, notice: EmptyView(), failure: controller.failure,
             onNew: (embedded ? controller.available : controller.installed) ? { creating = true } : nil,
@@ -285,6 +288,8 @@ struct HubBrowserPicker: View {
     let mirror: HubMirror
     let bot: String
     @Binding var selectedIDs: Set<UUID>
+    var agents: [AgentRecord] = []
+    var editing: UUID?
     @State private var creating = false
     @State private var failure: String?
 
@@ -292,7 +297,8 @@ struct HubBrowserPicker: View {
         CompanionAssignmentPicker(title: "Browsers", noun: "browser", symbol: "globe",
             items: (mirror.offersBrowsers ? mirror.browsers : []).map {
                 CompanionAssignmentItem(id: $0.id, name: $0.name, state: $0.paused ? "Paused" : "Ready", symbol: $0.symbol,
-                                        colour: $0.colour, icon: $0.icon, detail: $0.description)
+                                        colour: $0.colour, icon: $0.icon, detail: $0.description,
+                                        bots: CompanionBots(ids: $0.botIDs, agents: agents, editing: editing, local: mirror.localAgentID(remote:)))
             }, selectedIDs: $selectedIDs,
             createPrompt: VStack(spacing: 10) {
                 Image(systemName: "globe").font(.largeTitle)

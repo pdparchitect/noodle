@@ -2,10 +2,38 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import AppKit
+import HubLink
 import NoodleCore
 import SwiftUI
 import NoodleRuntimeSettings
 import NoodleSettingsUI
+
+/// Map a Hub's IDs to the pictures on this Mac. A missing mirror entry still counts as an assignment.
+struct CompanionBots: View {
+    let users: CompanionUsers
+    private let pictures: [UUID: AgentRecord]
+
+    init(ids: [UUID], agents: [AgentRecord], editing: UUID? = nil, local: (UUID) -> UUID? = { $0 }) {
+        var known: [UUID: AgentRecord] = [:]
+        for id in ids {
+            if let key = local(id) { known[id] = agents.first { $0.id == key } }
+        }
+        let first = editing.flatMap { key in ids.first { known[$0]?.id == key } }
+        users = CompanionUsers(botIDs: ids, editing: first) { known[$0]?.displayName }
+        pictures = known
+    }
+
+    init(item: UUID, assignments: [String: Set<UUID>], agents: [AgentRecord], editing: UUID?) {
+        let ids = assignments.compactMap { $0.value.contains(item) ? UUID(uuidString: $0.key) : nil }
+        self.init(ids: ids.sorted { $0.uuidString < $1.uuidString }, agents: agents, editing: editing)
+    }
+
+    var body: some View {
+        CompanionPictures(users, size: 22) { id, size in
+            if let agent = pictures[id] { BotAvatar(agent: agent, size: size, showsShadow: false) }
+        }
+    }
+}
 
 struct CompanionAssignmentItem: Identifiable {
     let id: UUID
@@ -15,7 +43,8 @@ struct CompanionAssignmentItem: Identifiable {
     let colour: Int
     var icon: Data?
     var detail: String?
-    var tooltip: String { ["\(name) · \(state)", detail].compactMap { $0 }.joined(separator: "\n") }
+    var bots: CompanionBots?
+    var tooltip: String { ["\(name) · \(state)", detail, bots?.users.usage].compactMap { $0 }.joined(separator: "\n") }
 }
 
 /// A new computer or browser is named for its bot, as in "Chloe’s Computer".
@@ -111,6 +140,7 @@ struct CompanionAssignmentPicker<Prompt: View, LibraryButton: View, Notice: View
                                             .accessibilityLabel("Remove \(item.name) from \(owner)")
                                     }
                                 Text(item.name).font(.caption).lineLimit(2).multilineTextAlignment(.center)
+                                item.bots
                             }.frame(maxWidth: .infinity, alignment: .top)
                                 .help(item.tooltip)
                                 .contextMenu {
@@ -142,10 +172,14 @@ struct CompanionAssignmentPicker<Prompt: View, LibraryButton: View, Notice: View
         ), titleVisibility: .visible, presenting: deleting) { item in
             Button("Delete \(noun.capitalized)", role: .destructive) { selectedIDs.remove(item.id); onDelete?(item) }
             Button("Cancel", role: .cancel) {}
-        } message: { _ in
+        } message: { item in
             // A computer can be put back from the Trash; a browser's website data cannot.
-            Text(noun == "browser" ? "Its sign-ins and history are erased for good, and every bot using it loses it."
-                 : "It moves to the Trash, and every \(owner) using it loses it.")
+            if let usage = item.bots?.users.usage {
+                Text("\(usage). " + (noun == "browser" ? "Its sign-ins and history are erased for good." : "It moves to the Trash."))
+            } else {
+                Text(noun == "browser" ? "Its sign-ins and history are erased for good, and every bot using it loses it."
+                     : "It moves to the Trash, and every \(owner) using it loses it.")
+            }
         }
     }
 }
@@ -189,10 +223,12 @@ struct CompanionAssignmentChooser<Prompt: View, LibraryButton: View>: View {
                                         Text(item.state).font(.caption).foregroundStyle(Color.secondary)
                                     }
                                     Spacer()
+                                    item.bots
                                     Image(systemName: "plus.circle.fill").foregroundStyle(Color.accentColor)
                                 }.padding(8).contentShape(Rectangle())
                             }
                             .buttonStyle(.plain).help(item.tooltip).accessibilityLabel("Add \(item.name) to \(owner)")
+                            .accessibilityValue(item.bots?.users.usage ?? "")
                             .contextMenu {
                                 if let deleteTitle { Button(deleteTitle, role: .destructive) { onDelete(item) } }
                             }

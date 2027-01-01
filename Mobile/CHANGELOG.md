@@ -9,6 +9,7 @@
 - Games pause by default in the corner. Music can keep playing. Live streams offer Picture in Picture on supported devices.
 - Launch noodlets from a single icon, an icon grid or a full-width preview. Choose a category, a space, pins, recent items or your own selection.
 - Bot widgets show who’s working. Bots can put requests first, show status and count who’s waiting on the Lock Screen.
+- Computers and browsers show the pictures of the bots that use them, with a count for any others.
 
 ### Changed
 
@@ -29,6 +30,7 @@
 - Edit a Bots widget. Try Latest First and Show Status, answer a request, then leave one Hub offline for 15 minutes. Its working rings should disappear. Check that times show one unit without seconds.
 - Add Noodlets widgets in all three sizes. Try games, a private pick, changing pins and opening a card with another player running. Check light, dark and tinted appearances. Tap a deleted noodlet before the widget updates and check that the notice appears only once.
 - On iPhone, iPad and TV, switch Play categories with L1 and R1 or LB and RB. Check that each remembers your card and the buttons work in a game. On the grid, hold Up to reach the tabs and check the first row is fully visible.
+- Check Computers and Browsers in Hub details and when editing a bot. Look for the current bot first, try larger text and VoiceOver, and check the names in the Delete prompt before cancelling.
 
 ## [0.75.0] - 2027-01-01
 

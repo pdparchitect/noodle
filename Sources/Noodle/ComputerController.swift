@@ -311,6 +311,8 @@ struct ComputerAssignmentPicker: View {
     let controller: ComputerController
     let bot: String
     @Binding var selectedIDs: Set<UUID>
+    var agents: [AgentRecord] = []
+    var editing: UUID?
     var avatar: ((CompanionAssignmentItem, CGFloat) -> AnyView)?
     private var embedded: Bool { controller.embedded }
     @State private var openingLibrary = false
@@ -321,7 +323,8 @@ struct ComputerAssignmentPicker: View {
         CompanionAssignmentPicker(title: "Computers", noun: "computer", symbol: "desktopcomputer",
             items: controller.registry.computers.map {
                 CompanionAssignmentItem(id: $0.id, name: $0.name, state: controller.available ? $0.state : "Unavailable",
-                    symbol: $0.symbol, colour: $0.colour, icon: $0.icon, detail: $0.description)
+                    symbol: $0.symbol, colour: $0.colour, icon: $0.icon, detail: $0.description,
+                    bots: embedded ? nil : CompanionBots(item: $0.id, assignments: controller.registry.agents, agents: agents, editing: editing))
             }, selectedIDs: $selectedIDs, createPrompt: createPrompt,
             openLibraryButton: Group { if !embedded, controller.installed { openLibraryButton(compact: true) } },
             notice: Group { if !embedded { updateNotice } }, failure: controller.failure,
@@ -480,6 +483,8 @@ struct HubComputerPicker: View {
     let mirror: HubMirror
     let bot: String
     @Binding var selectedIDs: Set<UUID>
+    var agents: [AgentRecord] = []
+    var editing: UUID?
     @State private var creating = false
     @State private var failure: String?
 
@@ -487,7 +492,8 @@ struct HubComputerPicker: View {
         CompanionAssignmentPicker(title: "Computers", noun: "computer", symbol: "desktopcomputer",
             items: (mirror.offersComputers ? mirror.computers : []).map {
                 CompanionAssignmentItem(id: $0.id, name: $0.name, state: $0.state, symbol: $0.symbol, colour: $0.colour,
-                                        icon: $0.icon, detail: $0.description)
+                                        icon: $0.icon, detail: $0.description,
+                                        bots: CompanionBots(ids: $0.botIDs, agents: agents, editing: editing, local: mirror.localAgentID(remote:)))
             }, selectedIDs: $selectedIDs,
             createPrompt: VStack(spacing: 10) {
                 Image(systemName: "desktopcomputer").font(.largeTitle)

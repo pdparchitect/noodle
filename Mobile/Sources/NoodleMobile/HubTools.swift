@@ -143,9 +143,13 @@ extension HubChats {
         try await loadBrowsers()
     }
 
+    func users(of ids: [UUID], editing: UUID? = nil) -> CompanionUsers {
+        CompanionUsers(botIDs: ids, editing: editing) { agent($0)?.name }
+    }
+
     /// What deleting one of this user's connections, computers or browsers does, naming the bots that lose it.
     func deletionSummary(_ kind: HubTool, _ id: UUID) -> String {
-        func bots(_ ids: [UUID]?) -> [String] { (ids ?? []).compactMap { agent($0)?.name } }
+        func bots(_ ids: [UUID]?) -> [String] { users(of: ids ?? []).names }
         return switch kind {
         case .connection: LinkConnection.deletionSummary(bots: bots(connections.first { $0.id == id }?.botIDs))
         case .computer: LinkComputer.deletionSummary(bots: bots(computers.first { $0.id == id }?.botIDs))
@@ -294,14 +298,14 @@ struct HubToolsScreen: View {
         }
     }
 
-    private var rows: [(id: UUID, name: String, detail: String?, assigned: Bool, needsSignIn: Bool)] {
+    private var rows: [(id: UUID, name: String, detail: String?, botIDs: [UUID], needsSignIn: Bool)] {
         switch kind {
         case .connection:
-            chats.connections.map { ($0.id, $0.draft.name, $0.problem, $0.botIDs.contains(agent.id), !$0.signedIn) }
+            chats.connections.map { ($0.id, $0.draft.name, $0.problem, $0.botIDs, !$0.signedIn) }
         case .computer:
-            chats.computers.map { ($0.id, $0.name, $0.state, $0.botIDs.contains(agent.id), false) }
+            chats.computers.map { ($0.id, $0.name, $0.state, $0.botIDs, false) }
         case .browser:
-            chats.browsers.map { ($0.id, $0.name, $0.paused ? "Paused" : nil, $0.botIDs.contains(agent.id), false) }
+            chats.browsers.map { ($0.id, $0.name, $0.paused ? "Paused" : nil, $0.botIDs, false) }
         }
     }
 
@@ -318,13 +322,10 @@ struct HubToolsScreen: View {
                         run(row.id) { try await chats.toggle(kind, row.id, for: agent) }
                     } label: {
                         HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(row.name).foregroundStyle(.primary)
-                                if let detail = row.detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
-                            }
-                            Spacer()
+                            HubToolLabel(chats: chats, name: row.name, detail: row.detail,
+                                         botIDs: kind == .connection ? [] : row.botIDs, editing: agent.id)
                             if busy == row.id { ProgressView() }
-                            else if row.assigned { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                            else if row.botIDs.contains(agent.id) { Image(systemName: "checkmark").foregroundStyle(.tint) }
                         }
                     }
                     if row.needsSignIn, let connection = chats.connections.first(where: { $0.id == row.id }) {
@@ -402,17 +403,46 @@ struct HubToolsScreen: View {
     }
 }
 
+private struct HubToolLabel: View {
+    let chats: HubChats
+    let name: String
+    let detail: String?
+    let botIDs: [UUID]
+    var editing: UUID?
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let users = chats.users(of: botIDs, editing: editing)
+        let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5)) : AnyLayout(HStackLayout())
+        layout {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).foregroundStyle(.primary)
+                if let detail {
+                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(editing == nil ? 2 : nil)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            CompanionPictures(users) { id, size in
+                if let bot = chats.agent(id) { AgentAvatar(face: BotFace(bot), size: size) }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// One of this user's computers or browsers on the Hub, as its list and editor show it.
 struct HubCompanion: Identifiable, Hashable {
     let id: UUID
     let name: String
     let description: String?
+    let botIDs: [UUID]
     /// Under its name: its description, or else what it is doing.
     let detail: String?
 
     init(_ computer: LinkComputer) {
         id = computer.id
         name = computer.name
+        botIDs = computer.botIDs
         description = computer.description
         detail = computer.description ?? computer.state
     }
@@ -420,6 +450,7 @@ struct HubCompanion: Identifiable, Hashable {
     init(_ browser: LinkBrowser) {
         id = browser.id
         name = browser.name
+        botIDs = browser.botIDs
         description = browser.description
         detail = browser.description ?? (browser.paused ? "Paused" : nil)
     }
@@ -453,14 +484,8 @@ struct HubCompanionsScreen: View {
             ForEach(items) { item in
                 HStack {
                     Button { editing = item } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.name).foregroundStyle(.primary)
-                            if let detail = item.detail {
-                                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(.rect)
+                        HubToolLabel(chats: chats, name: item.name, detail: item.detail, botIDs: item.botIDs)
+                            .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
                     if busy == item.id { ProgressView() } else if canOpen(item) { menu(for: item) }

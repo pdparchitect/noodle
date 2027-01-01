@@ -9,6 +9,7 @@ All notable changes to Noodle are documented here, following
 ### Added
 
 - A paired iPhone can refresh the Bots widget from its Hubs when a bot starts or stops waiting for you.
+- See which bots use a computer or browser in Hub settings and when choosing one for a bot. The first three pictures appear together, with a count for the rest.
 
 ### Changed
 
