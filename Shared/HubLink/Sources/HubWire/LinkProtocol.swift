@@ -671,11 +671,14 @@ public struct LinkNoodlet: Codable, Equatable, Sendable {
 
     /// SHA-256 of the paged JSON index, absent while preparing it or on older Hubs.
     public var indexDigest: String?
+    /// True only while an index is being built. Reopen the same source for a fresh grant.
+    public var indexPending: Bool?
     public var archiveBytes: Int?
 
     public init(grant: UUID, noodletID: UUID, revision: String, byteCount: Int, manifest: Data,
-                indexDigest: String? = nil, archiveBytes: Int? = nil) {
+                indexDigest: String? = nil, archiveBytes: Int? = nil, indexPending: Bool? = nil) {
         self.indexDigest = indexDigest
+        self.indexPending = indexPending
         self.archiveBytes = archiveBytes
         self.grant = grant
         self.noodletID = noodletID

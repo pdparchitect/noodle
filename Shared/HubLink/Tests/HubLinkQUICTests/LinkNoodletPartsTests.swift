@@ -47,6 +47,11 @@ final class LinkNoodletPartsTests: XCTestCase {
         let data = try JSONEncoder().encode(old)
         XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("indexDigest"))
         XCTAssertNil(try JSONDecoder().decode(LinkNoodlet.self, from: data).indexDigest)
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("indexPending"))
+        var pending = try JSONDecoder().decode(LinkNoodlet.self, from: data)
+        XCTAssertNil(pending.indexPending)
+        pending.indexPending = true
+        XCTAssertEqual(try JSONDecoder().decode(LinkNoodlet.self, from: JSONEncoder().encode(pending)), pending)
         let ask = LinkRequest.noodletParts(.init(grant: old.grant, parts: [.init(id: "abc", offset: 524288)]))
         XCTAssertEqual(try LinkProtocol.decode(LinkProtocol.encode(ask)).get(), ask)
     }
