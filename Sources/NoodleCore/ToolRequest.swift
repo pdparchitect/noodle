@@ -28,7 +28,8 @@ public struct ToolRequest: Codable, Hashable, Sendable, Identifiable {
     public let expiresAt: Date
     public internal(set) var state: State
 
-    public init(id: UUID, botID: UUID, conversationID: UUID, catalogueID: String, name: String, summary: String, iconName: String, reason: String, createdAt: Date, expiresAt: Date, state: State) {
+    public init(id: UUID, botID: UUID, conversationID: UUID, catalogueID: String, name: String, summary: String,
+                iconName: String, reason: String, createdAt: Date, expiresAt: Date, state: State) {
         self.id = id
         self.botID = botID
         self.conversationID = conversationID
@@ -156,6 +157,8 @@ extension WorkspaceRepository {
         try withDecisions(agentID, now: Date()) { $0.first { $0.request.id == requestID }?.connectionID }
     }
 
+    /// Run outside the assignment callback. Returns each automatic change once, including withdrawals
+    /// for refreshing cards. Wake on connection or expiry. An explicit answer is returned to its caller.
     public func reconcileToolRequests(agentID: UUID, now: Date = Date()) throws -> [ToolRequest] {
         guard FileManager.default.fileExists(atPath: decisionsURL(agentID).path) else { return [] }
         return try withDecisions(agentID, now: now) { rows in
@@ -175,6 +178,8 @@ extension WorkspaceRepository {
         }
     }
 
+    /// The owner's assignment callback must check its live sign-in and assign only this bot.
+    /// It runs under the bot's request lock, so defer any reconciliation until after this call.
     @discardableResult
     public func answerToolRequest(agentID: UUID, requestID: UUID, connectionID: UUID?, now: Date = Date(),
                                   assign: (ToolRequest, UUID) throws -> Void) throws -> ToolRequest {

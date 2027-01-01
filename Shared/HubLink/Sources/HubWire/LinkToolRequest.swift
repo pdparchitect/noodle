@@ -17,7 +17,8 @@ public struct LinkToolRequest: Codable, Equatable, Sendable, Identifiable {
     public let expiresAt: Date
     public let state: State
 
-    public init(id: UUID, botID: UUID, conversationID: UUID, catalogueID: String, name: String, summary: String, iconName: String, reason: String, createdAt: Date, expiresAt: Date, state: State) {
+    public init(id: UUID, botID: UUID, conversationID: UUID, catalogueID: String, name: String, summary: String,
+                iconName: String, reason: String, createdAt: Date, expiresAt: Date, state: State) {
         self.id = id
         self.botID = botID
         self.conversationID = conversationID

@@ -83,6 +83,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// Following bots that something else runs, as Noodle does its own.
     private var watching = false
     private var loop: Task<Void, Never>?
+    private var connectionSkills: Task<Void, Never>?
     private var nextToolExpiryCheck = Date.distantPast
     private var nextAwayExpiryCheck = Date.distantPast
     /// Runs after a device made, changed or deleted a bot or group, or bots were given faces, for whatever runs the bots.
@@ -207,7 +208,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             Task { @MainActor in self?.leadChangedMembers(from: before, to: after) }
         }
         connections.onAssignmentsChange = { [weak self] in
-            self?.toolBroker?.synchronizeSkills()
+            self?.connectionSkills = self?.toolBroker?.synchronizeSkills()
             // Assignment can be part of answering a card. Reconcile after the decision has been saved.
             Task { @MainActor [weak self] in
                 guard let self, let agents = try? self.repository.loadAgents() else { return }
@@ -948,7 +949,13 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     }
 
     private func toolRequestChanged(_ request: ToolRequest) {
-        if request.state == .connected || request.state == .declined || request.state == .expired {
+        // Grants are live in the broker. Let the running harness read its updated skill before it resumes.
+        if request.state == .connected, let connectionSkills {
+            Task { [weak self] in
+                await connectionSkills.value
+                self?.tell(request.botID, request.outcomeNote)
+            }
+        } else if request.state != .withdrawn {
             tell(request.botID, request.outcomeNote)
         }
         guard let agents = try? repository.loadAgents(), let conversations = try? repository.loadConversations() else { return }

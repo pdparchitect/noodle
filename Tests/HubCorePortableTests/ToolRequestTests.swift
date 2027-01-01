@@ -4,6 +4,7 @@
 import Foundation
 import HubCore
 import HubWire
+import HubLink
 import NoodleCore
 import XCTest
 
@@ -106,6 +107,81 @@ import XCTest
         let output = MessengerCLI.perform(.listToolRequests, repository: repo, agentID: bot.id).standardOutput
         XCTAssertFalse(output.contains("Private Work"))
         XCTAssertFalse(output.contains(work.uuidString))
+    }
+
+    func testGroupRequestOverHubLinkAndDeclineWake() async throws {
+        let hub = try TestHub(self), repo = hub.repository
+        try await hub.start()
+        let owner = try hub.access.addUser(named: "Owner"), other = try hub.access.addUser(named: "Other")
+        let device = try await hub.device("Phone", of: owner), stranger = try await hub.device("Other", of: other)
+        let bot = try repo.createAgent(named: "Ada").agent
+        let second = try repo.createAgent(named: "Bea").agent
+        hub.access.setOwner(owner, ofBot: bot.id)
+        hub.access.setOwner(owner, ofBot: second.id)
+        let group = try repo.createGroup(named: "Orders", participantIDs: [bot.id, second.id], existingAgents: [bot, second])
+        let original = ToolCatalog.entries
+        let tool = ToolDefinition(id: UUID().uuidString, name: "Orders", summary: "Stock", defaultInstructions: "",
+                                  iconName: "orders", configuration: .connection(.init(endpoint: URL(string: "https://example.org/mcp")!,
+                                                                                       tokenHeader: "Authorization")))
+        ToolCatalog.use(original + [tool])
+        defer { ToolCatalog.use(original) }
+        let request = try repo.requestTool(agentID: bot.id, name: tool.name, reason: "Read", conversationID: group.id)
+        let options = LinkRequest.toolRequestOptions(botID: bot.id, requestID: request.id)
+        let decline = LinkRequest.answerToolRequest(botID: bot.id, requestID: request.id, connectionID: nil)
+        for attempt in [options, decline] {
+            do { _ = try await stranger.request(attempt); XCTFail("Only the owner may choose") }
+            catch { XCTAssertTrue(error.localizedDescription.contains("your bots")) }
+        }
+        guard case .toolRequestOptions(let menu) = try await device.request(options) else { return XCTFail("No menu") }
+        XCTAssertNil(menu.preset)
+        XCTAssertNotNil(menu.setupHint)
+        guard case .done = try await device.request(decline) else { return XCTFail("No answer") }
+        guard case .messages(let page) = try await device.request(.messages(conversationID: group.id, after: 0))
+        else { return XCTFail("No group") }
+        XCTAssertEqual(page.messages.first { $0.id == request.id }?.toolRequest?.state, .declined)
+        for _ in 0..<100 {
+            if try repo.readWakeSchedule(agentID: bot.id).hasUnread { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let decision = try XCTUnwrap(repo.toolRequests(agentID: bot.id).first)
+        XCTAssertEqual(try repo.listWakes(agentID: bot.id).due.map(\.note), [decision.outcomeNote])
+        XCTAssertTrue(try repo.listWakes(agentID: second.id).due.isEmpty)
+    }
+
+    func testCancelledSignInLeavesCardOpenAndSettingsGrantsOnlyOneBot() async throws {
+        let hub = try TestHub(self), repo = hub.repository
+        let owner = try hub.access.addUser(named: "Owner")
+        let id = try repo.createAgent(named: "Ada").agent.id
+        let other = try repo.createAgent(named: "Bea").agent.id
+        hub.access.setOwner(owner, ofBot: id)
+        hub.access.setOwner(owner, ofBot: other)
+        let tool = try XCTUnwrap(ToolCatalog.entries.first { $0.name == "Airtable" })
+        let request = try repo.requestTool(agentID: id, name: tool.name, reason: "Read")
+        let another = try repo.requestTool(agentID: other, name: tool.name, reason: "Review")
+        var connection = try tool.makeConnection(name: "Work")
+        try hub.connections.add(connection, for: owner)
+        hub.connections.signInFlow = { _, _, _ in throw CancellationError() }
+        var ended = false
+        hub.connections.onSignInEnded = { _ in ended = true }
+        try hub.connections.signIn(connection.id, redirect: URL(string: "https://example.org/")!, for: owner) { _ in false }
+        for _ in 0..<100 where !ended { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(try repo.toolRequests(agentID: id).first?.state, .waiting)
+        XCTAssertTrue(hub.connections.assigned(to: id, for: owner).isEmpty)
+        connection.open = true
+        try hub.connections.store.signedIn(connection, icon: nil)
+        try hub.connections.assign([connection.id], to: id, for: owner)
+        for _ in 0..<100 {
+            if try repo.readWakeSchedule(agentID: id).hasUnread { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let messages = try repo.loadMessages(conversationID: request.conversationID)
+        let result = try XCTUnwrap(messages.first { $0.id == request.id }?.toolRequest)
+        XCTAssertEqual(result.state, .connected)
+        XCTAssertEqual(try repo.listWakes(agentID: id).due.map(\.note), [result.outcomeNote])
+        XCTAssertEqual(try repo.toolRequests(agentID: other).first?.id, another.id)
+        XCTAssertEqual(try repo.toolRequests(agentID: other).first?.state, .waiting)
+        XCTAssertTrue(hub.connections.assigned(to: other, for: owner).isEmpty)
     }
 
     func testSettingsGrantAndPolicyChangedWhileOpen() throws {
