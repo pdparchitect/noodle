@@ -42,7 +42,9 @@ struct ComputerScreen: View {
     /// The card it opened from, which it shows live as the conversation does.
     let card: LiveItem?
     let annotating: Annotating?
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeNoodlet) private var close
+    @Environment(\.dismiss) private var dismissSheet
+    private func dismiss() { if let close { close() } else { dismissSheet() } }
     @State private var open: OpenComputer
     @State private var chosen: HubComputerPart?
 

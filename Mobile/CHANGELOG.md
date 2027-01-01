@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- Minimize a noodlet or live view to a floating picture while you chat. Drag it into a corner or tuck it against an edge. On iPad you can also open a local noodlet in a separate window.
+- Games pause by default in the corner. Music can keep playing. Live streams offer Picture in Picture on supported devices.
+
+### What to Test
+
+- Open a noodlet from a chat or Library. Minimize it during a download, switch chats, send a message and tap the picture. Check that the same page returns.
+- Type a long message, rotate the phone, take a call and try larger text and VoiceOver. Drag the picture from its center and its ×. Neither drag should open or close it. Push it past an edge and pull it back.
+- Try a game and a music player, open another noodlet and cancel the switch. Then confirm a switch and check sound and rotation. On iPad, open a second window and check that chat links reach the main one.
+- Minimize a live browser, computer or streamed noodlet. Try Picture in Picture across apps, then disconnect the Hub.
+
 ## [0.75.0] - 2027-01-01
 
 ### Added

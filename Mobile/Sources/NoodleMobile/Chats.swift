@@ -2158,8 +2158,7 @@ struct AgentsView: View {
     @State private var decidingSeveral = false
     @State private var approvalProblem: String?
     @State private var showsAllTasks = false
-    @State private var showingConsole = false
-    @State private var libraryAfterPlay = false
+    @State private var player = FloatingPlayer()
     @State private var showingLibrary = false
     /// The row of the Library tapped in the list, whose page the Library opens on.
     @State private var librarySection: LibrarySection?
@@ -2226,6 +2225,7 @@ struct AgentsView: View {
                 }
             }
         })
+        .modifier(PlayerLayer(player: player, hubs: chats))
         // Choose navigation from the window, not the keyboard-compressed SwiftUI proposal.
         .background { HomeViewportReader(size: $size) }
         // A hardware keyboard's commands, in the menus holding ⌘ lists.
@@ -2689,13 +2689,13 @@ struct AgentsView: View {
                 }
             }
             .approvalProblem($approvalProblem)
-            .fullScreenCover(isPresented: $showingConsole, onDismiss: {
-                if libraryAfterPlay {
-                    libraryAfterPlay = false
-                    showingLibrary = true
-                }
-            }) { ConsoleView(hubs: chats) { libraryAfterPlay = true } }
-            .fullScreenCover(item: $openingItem) { LibraryItemScreen(item: $0, beside: libraryItems) }
+            .onChange(of: openingItem?.id) {
+                guard let item = openingItem else { return }
+                openingItem = nil
+                player.open(item.chats, item.live) { LibraryItemScreen(item: item, beside: libraryItems) }
+            }
+            .onChange(of: player.active?.id) { if player.active != nil { showingProfile = false } }
+            .onChange(of: player.pending?.id) { if player.pending != nil { showingProfile = false } }
             .sheet(isPresented: $showingLibrary, onDismiss: { librarySection = nil }) {
                 LibraryScreen(title: spaces.shown == .all ? "Library" : "\(spaceTitle) Library", items: libraryItems,
                               isLoaded: chats.allSatisfy(\.isLoaded), actions: libraryActions, section: librarySection) {
@@ -3163,7 +3163,8 @@ struct AgentsView: View {
         case .profiles: showingProfile = true
         case .settings: showingSettings = true
         case .library: showingLibrary = true
-        case .console: showingConsole = true
+        case .console:
+            player.open(nil, nil) { ConsoleView(hubs: chats) { showingLibrary = true } }
         case nil: break
         }
         chosen = nil
@@ -3952,11 +3953,7 @@ struct ChatView: View {
     @State private var importing = false
     /// Files and secrets being shared with the bot privately, or its request being answered.
     @State private var sharing: PrivateShareRequest?
-    /// The live link open full screen. Held here, not by its card: the conversation unloads rows it
-    /// lays out again, as on rotating the phone, and a cover presented by a row would close with it.
-    @State private var watching: LinkAttachment?
-    /// Where the person asked to open the noodlet they are watching, from its card's menu.
-    @State private var watchingAt: NoodletManifest.Placement?
+    @Environment(\.floatingPlayer) private var player
     /// The patch open for review, held here for the same reason.
     @State private var reviewing: PatchReviewRequest?
     /// The file being forwarded, held here for the same reason.
@@ -3968,7 +3965,7 @@ struct ChatView: View {
     /// opens once the message has gone back.
     @State private var commenting: AnnotationRequest?
     @State private var commentingNext: AnnotationRequest?
-    /// The files open in the preview that comments on them, held here for the same reason as `watching`.
+    /// The files open in the preview that comments on them, held here while their rows may be unloaded.
     @State private var previewingFiles: AttachmentPreviewRequest?
     /// The note open over the conversation.
     @State private var readingNote: AttachmentPreviewRequest?
@@ -4131,6 +4128,7 @@ struct ChatView: View {
             // Moved down past the safe area's edge rather than ignoring it, which iOS 26 does not let an
             // overlay do.
             composer
+                .anchorPreference(key: ChatBounds.self, value: .top) { .init(bottom: $0, typing: keyboardUp) }
                 .padding(.bottom, composerLift)
                 .background {
                     Color.clear
@@ -4150,6 +4148,7 @@ struct ChatView: View {
                     PauseBar(chats: chats, thread: thread, summary: pause) { problem = $0 }
                 }
             }
+            .anchorPreference(key: ChatBounds.self, value: .bottom) { .init(top: $0) }
         }
         .onChange(of: chats.calls.problem) { _, reason in
             guard let reason else { return }
@@ -4192,8 +4191,7 @@ struct ChatView: View {
         .sheet(isPresented: $showingShared, onDismiss: {
             if let attachment = openingShared {
                 openingShared = nil
-                watchingAt = nil
-                watching = attachment
+                watch(attachment, in: thread)
             }
         }) {
             SharedAttachments(chats: chats, thread: thread,
@@ -4233,7 +4231,7 @@ struct ChatView: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             attach { try result.get().map { try PickedFiles.copy($0) } }
         }
-        .environment(\.watchLive) { watchingAt = $1; watching = $0 }
+        .environment(\.watchLive) { watch($0, in: thread, at: $1) }
         .environment(\.reviewPatch) { reviewing = $0 }
         .environment(\.forwardAttachment) { forwarding = $0 }
         .environment(\.sharePrivately) { sharing = $0 }
@@ -4275,22 +4273,24 @@ struct ChatView: View {
             }
             .presentationBackground(.clear)
         }
-        .fullScreenCover(item: $watching) { attachment in
-            if let item = attachment.live(in: thread) {
-                if item.kind == .noodlet {
-                    let shared = chats.shared(in: messages).filter { $0.liveKind == .noodlet }
-                    NoodletPlayer(chats: chats, choices: shared.compactMap { $0.live(in: thread) }, playing: item, requested: watchingAt) { choice in
-                        guard let card = shared.first(where: { $0.live(in: thread)?.id == choice.id }) else { return choice }
-                        return await chats.sharedAttachment(card, in: thread).live(in: thread) ?? choice
-                    }
-                } else if let computer = attachment.computerID {
-                    ComputerScreen(chats: chats, id: computer, name: attachment.card?.title ?? "Computer", card: item, annotating: annotating(in: thread))
-                } else {
-                    LiveSurfaceScreen(chats: chats, item: item, annotating: annotating(in: thread))
+        return withComments(presenting, in: thread)
+    }
+
+    private func watch(_ attachment: LinkAttachment, in thread: HubThread, at place: NoodletManifest.Placement? = nil) {
+        guard let item = attachment.live(in: thread) else { return }
+        player?.open(chats, item) {
+            if item.kind == .noodlet {
+                let shared = chats.shared(in: chats.messages(of: thread)).filter { $0.liveKind == .noodlet }
+                NoodletPlayer(chats: chats, choices: shared.compactMap { $0.live(in: thread) }, playing: item, requested: place) { [chats] choice in
+                    guard let card = shared.first(where: { $0.live(in: thread)?.id == choice.id }) else { return choice }
+                    return await chats.sharedAttachment(card, in: thread).live(in: thread) ?? choice
                 }
+            } else if let computer = attachment.computerID {
+                ComputerScreen(chats: chats, id: computer, name: attachment.card?.title ?? "Computer", card: item, annotating: annotating(in: thread))
+            } else {
+                LiveSurfaceScreen(chats: chats, item: item, annotating: annotating(in: thread))
             }
         }
-        return withComments(presenting, in: thread)
     }
 
     private func finishProfileChoice() {
