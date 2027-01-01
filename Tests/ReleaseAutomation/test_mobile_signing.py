@@ -1,6 +1,7 @@
 """Use synthetic certificate bytes, a fake runner and fake App Store Connect. Never contact Apple."""
 import base64
-from contextlib import nullcontext
+from contextlib import nullcontext, redirect_stderr
+from io import StringIO
 import hashlib
 import importlib.util
 import os
@@ -58,11 +59,21 @@ class SigningTests(unittest.TestCase):
         self.assertEqual(path, LIST)
         return self.before if len(self.calls) == 1 else self.after
 
-    def run_job(self, result=0, mode='package', initial=None):
+    def assert_warning(self, log):
+        self.assertIn('::warning::', log.getvalue())
+        self.assertIn('A certificate may have been left behind.', log.getvalue())
+
+    def run_job(self, result=0, mode='package', initial=None, warning=True):
         with patch.object(signing, 'signing_keychain', return_value=nullcontext('job')), \
              patch.object(signing, 'local_identity', side_effect=[initial, self.identity]), \
              patch.object(subprocess, 'run', return_value=Mock(returncode=result)) as process:
-            status = signing.package(self.api, ['mobile.sh', mode])
+            with redirect_stderr(StringIO()) as log:
+                status = signing.package(self.api, ['mobile.sh', mode])
+            process.assert_called_once()
+            if warning:
+                self.assert_warning(log)
+            else:
+                self.assertEqual(log.getvalue(), '')
             self.process = process
             return status
 
@@ -75,7 +86,7 @@ class SigningTests(unittest.TestCase):
                 with self.subTest(mode=mode, code=code):
                     self.calls.clear()
                     self.after = page(cert('other', 'CD', der=b'other job'), cert())
-                    self.assertEqual(self.run_job(code, mode), code)
+                    self.assertEqual(self.run_job(code, mode, warning=False), code)
                     self.assertEqual(self.deletes(), [ITEM])
                     self.assertEqual(self.calls[-2], ('GET', ITEM))
                     self.assertEqual(self.process.call_args.args[0], ['zsh', 'mobile.sh', mode])
@@ -88,7 +99,7 @@ class SigningTests(unittest.TestCase):
 
     def test_preexisting_id_cannot_change_serial(self):
         self.before = page(cert(number='bc'))
-        self.assertEqual(self.run_job(), 1)
+        self.assertEqual(self.run_job(), 0)
         self.assertFalse(self.deletes())
 
     def test_no_local_key_no_revocation(self):
@@ -96,13 +107,13 @@ class SigningTests(unittest.TestCase):
         self.assertEqual(self.run_job(), 0)
         self.assertFalse(self.deletes())
 
-    def test_dirty_keychain_or_partial_snapshot_blocks_build(self):
+    def test_dirty_keychain_or_partial_snapshot_runs_once_without_revocation(self):
         for initial, before in [((171, DER), page()), (None, page(total=1)), (None, {}),
                                 (None, page(cert(number='unknown')))]:
             self.calls.clear()
             self.before = before
-            self.assertEqual(self.run_job(initial=initial), 1)
-            self.process.assert_not_called()
+            self.assertEqual(self.run_job(initial=initial), 0)
+            self.assertLessEqual(len(self.calls), 1)
             self.assertFalse(self.deletes())
 
     def test_no_ambiguous_or_missing_matches(self):
@@ -111,7 +122,7 @@ class SigningTests(unittest.TestCase):
                       page(cert(kind='DISTRIBUTION')), page(cert(number='aa'))]:
             self.after = after
             self.calls.clear()
-            self.assertEqual(self.run_job(), 1)
+            self.assertEqual(self.run_job(), 0)
             self.assertFalse(self.deletes())
 
     def test_recheck_fails_closed(self):
@@ -120,14 +131,14 @@ class SigningTests(unittest.TestCase):
                      cert('other'), cert(number='ca'), cert(der=b'other'), {}]:
             self.recheck = item
             self.calls.clear()
-            self.assertEqual(self.run_job(), 1)
+            self.assertEqual(self.run_job(), 0)
             self.assertFalse(self.deletes())
 
     def test_failed_cleanup_preserves_original_failure(self):
         self.failure = True
         for code in (0, 65):
             self.calls.clear()
-            self.assertEqual(self.run_job(code), code or 1)
+            self.assertEqual(self.run_job(code), code)
             self.assertEqual(self.deletes(), [ITEM])
 
     def test_pagination_checks_total_and_origin(self):
@@ -161,6 +172,7 @@ class SigningTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'build failed'):
                 with signing.signing_keychain() as path:
                     self.assertTrue(path.startswith(folder))
+                    security.assert_any_call('list-keychains', '-d', 'user', '-s', path, 'old keychain', 'other')
                     raise RuntimeError('build failed')
             self.assertEqual([call.args for call in security.call_args_list[-3:]], [
                 ('default-keychain', '-d', 'user', '-s', 'old keychain'),
@@ -181,8 +193,9 @@ class SigningTests(unittest.TestCase):
         client = Mock(side_effect=[page(cert('other', 'C0'), total=2, following=following),
                                    page(cert(), total=2)])
         before = signing.snapshot(client)
-        with patch.object(signing, 'local_identity', return_value=self.identity):
+        with patch.object(signing, 'local_identity', return_value=self.identity), redirect_stderr(StringIO()) as log:
             signing.revoke_created(client, before, 'job')
+            self.assert_warning(log)
         self.assertEqual(client.call_count, 2)
 
     def test_ambiguous_local_identities_and_unknown_certificates_fail_closed(self):
@@ -192,10 +205,88 @@ class SigningTests(unittest.TestCase):
                 signing.revoke_created(self.api, ({}, set()), 'job')
         self.assertEqual(self.calls, [])
 
+    def test_setup_and_restoration_failures_cannot_skip_or_repeat_packaging(self):
+        # Two reads, five setup steps and three restoration steps. Each can independently fail.
+        for step in range(10):
+            for result in (0, 65):
+                with self.subTest(step=step, result=result), tempfile.TemporaryDirectory() as folder, \
+                     patch.dict(os.environ, RUNNER_TEMP=folder), redirect_stderr(StringIO()) as log:
+                    self.calls.clear()
+                    events = []
+
+                    def security(*args):
+                        index = len(events)
+                        events.append(args[0])
+                        if index == step:
+                            raise OSError('private diagnostic')
+                        return ['"original"', '"original" "extra"'][index] if index < 2 else ''
+
+                    def launch(*args, **kwargs):
+                        if 2 <= step < 7:
+                            self.assertEqual(events[-3:], ['default-keychain', 'list-keychains', 'delete-keychain'])
+                        return Mock(returncode=result)
+
+                    with patch.object(signing, 'security', side_effect=security), \
+                         patch.object(signing, 'local_identity', side_effect=[None, self.identity]), \
+                         patch.object(subprocess, 'run', side_effect=launch) as process:
+                        self.assertEqual(signing.package(self.api, ['mobile.sh', 'package-keyboard']), result)
+                    self.assert_warning(log)
+                    self.assertNotIn('private diagnostic', log.getvalue())
+                    process.assert_called_once()
+                    self.assertEqual(self.deletes(), [] if step < 7 else [ITEM])
+                    if step >= 2:
+                        self.assertEqual(events[-3:], ['default-keychain', 'list-keychains', 'delete-keychain'])
+
+    def test_unreadable_list_restores_before_launch_even_when_restoration_fails(self):
+        for result in (0, 65):
+            with self.subTest(result=result), tempfile.TemporaryDirectory() as folder, \
+                 patch.dict(os.environ, RUNNER_TEMP=folder), redirect_stderr(StringIO()) as log:
+                responses = ['"original"', '"original" "extra"'] + [''] * 5 + [OSError('restore'), '', '']
+                api = Mock(side_effect=OSError('snapshot'))
+                with patch.object(signing, 'security', side_effect=responses) as security, \
+                     patch.object(signing, 'local_identity', return_value=None) as identity, \
+                     patch.object(subprocess, 'run', return_value=Mock(returncode=result)) as process:
+                    def check_restoration(*args, **kwargs):
+                        self.assertEqual(security.call_count, 10)
+                        return Mock(returncode=result)
+                    process.side_effect = check_restoration
+                    self.assertEqual(signing.package(api, ['mobile.sh', 'package']), result)
+                process.assert_called_once()
+                api.assert_called_once_with('GET', LIST)
+                identity.assert_called_once()
+                self.assertEqual(log.getvalue().count('::warning::'), 2)
+                self.assert_warning(log)
+
+    def test_post_build_read_errors_preserve_status_without_deleting(self):
+        for response in ([page(), OSError('list')], [page(), page(cert()), OSError('detail')]):
+            for result in (0, 65, -15):
+                client = Mock(side_effect=response)
+                with patch.object(signing, 'signing_keychain', return_value=nullcontext('job')), \
+                     patch.object(signing, 'local_identity', side_effect=[None, self.identity]) as identity, \
+                     patch.object(subprocess, 'run', return_value=Mock(returncode=result)) as process, \
+                     redirect_stderr(StringIO()) as log:
+                    self.assertEqual(signing.package(client, ['mobile.sh', 'package']), result)
+                    process.assert_called_once()
+                    self.assertTrue(all(call.args == ('job',) for call in identity.call_args_list))
+                    self.assertTrue(all(call.args[0] == 'GET' for call in client.call_args_list))
+                    self.assert_warning(log)
+
+    def test_launch_exception_is_not_retried_or_masked_by_cleanup(self):
+        with patch.object(signing, 'signing_keychain', return_value=nullcontext('job')), \
+             patch.object(signing, 'local_identity', side_effect=[None, OSError('cleanup')]), \
+             patch.object(subprocess, 'run', side_effect=OSError('launch')) as process, \
+             redirect_stderr(StringIO()) as log:
+            with self.assertRaisesRegex(OSError, 'launch'):
+                signing.package(self.api, ['mobile.sh', 'package'])
+            process.assert_called_once()
+            self.assert_warning(log)
+
     def test_delete_is_never_retried(self):
         client = signing.Connect('fake', 'fake', 'fake')
+        error = urllib.error.HTTPError(ITEM, 500, 'failure', {}, None)
+        self.addCleanup(error.close)
         with patch.object(sys.modules[signing.Connect.__module__], 'token', return_value='fake'), \
-             patch('urllib.request.urlopen', side_effect=urllib.error.HTTPError(ITEM, 500, 'failure', {}, None)) as http:
+             patch('urllib.request.urlopen', side_effect=error) as http:
             with self.assertRaises(RuntimeError):
                 client('DELETE', ITEM)
             self.assertEqual(http.call_count, 1)
