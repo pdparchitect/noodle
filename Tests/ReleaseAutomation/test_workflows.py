@@ -1212,6 +1212,8 @@ class PathScopeTests(unittest.TestCase):
             # Noodle for Windows, and what its release packs beside it.
             (['Windows/Sources/NoodleWindows/MainWindow.swift', 'Windows/generate-bindings.ps1'], ['checks', 'windows']),
             (['scripts/package-windows-release.ps1'], ['checks', 'windows']),
+            (['scripts/build-speech-windows.ps1'], ['checks', 'windows']),
+            (['scripts/build-winsparkle-windows.ps1'], ['checks', 'windows']),
             (['scripts/test-windows.ps1'], ['checks', 'windows']),
             (['Server/Sources/NoodleServer/Server.swift'], ['checks', 'server', 'server-linux', 'server-windows', 'windows']),
             # ncomputerd is a package of its own inside Server's folder: only the Linux suite builds it.
@@ -1347,7 +1349,17 @@ class TestSpeedTests(unittest.TestCase):
 
     def test_windows_checks_both_configurations_with_separate_builds(self):
         job = self.jobs['test-windows']
-        self.assertEqual(job['strategy']['matrix']['configuration'], ['debug', 'release'])
+        self.assertEqual(job['strategy']['matrix'], '${{ fromJSON(needs.versions.outputs.windows_matrix) }}')
+        self.assertEqual(job['runs-on'], '${{ matrix.runner }}')
+        scope = ci_scope()
+        scope.resolves = lambda *args: True
+        base = scope.windows_matrix({'GITHUB_EVENT_NAME': 'push'})['include']
+        self.assertEqual(base, [{'configuration': config, 'runner': 'windows-2025'} for config in ('debug', 'release')])
+        for path in ['Windows/Speech/CMakeLists.txt', *scope.SUITES['windows'][1], 'Server/Package.swift']:
+            scope.changed = lambda *args, **kwargs: [path]
+            jobs = scope.windows_matrix({'GITHUB_EVENT_NAME': 'pull_request'})['include']
+            arm = [{'configuration': 'release', 'runner': 'windows-11-arm'}]
+            self.assertEqual(jobs, base if path == 'Server/Package.swift' else base + arm, path)
         self.assertFalse(job['strategy']['fail-fast'])
         for config, script in [('debug', 'test-windows'), ('release', 'package-windows-release')]:
             active = [step.get('run', '') for step in job['steps']
@@ -1460,7 +1472,8 @@ class QuickTestWorkflowTests(unittest.TestCase):
                     setup['metal'] = str('xcodebuild -downloadComponent MetalToolchain' in runs).lower()
                     setup['fixture'] = str('build-sandbox-cli-fixture.sh' in runs).lower()
                 setups[('linux' if container else 'macos', package[1] if package else '.')] = (name, setup)
-        setups[('windows', 'Windows')] = ('test-windows.ps1', {'runner': self.release['test-windows']['runs-on'],
+        debug = next(job for job in ci_scope().windows_matrix({})['include'] if job['configuration'] == 'debug')
+        setups[('windows', 'Windows')] = ('test-windows.ps1', {'runner': debug['runner'],
                                                               'scratch': 'Windows/.build'})
         runner = self.release['test-server-windows']['runs-on']
         for script in sorted((ROOT / 'scripts').glob('test-*-windows.ps1')):
