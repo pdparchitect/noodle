@@ -79,7 +79,7 @@ the **…** menu. It runs on the phone, or live from the Hub if you choose
 **Run on Hub**. Games that list their buttons show on-screen
 controls over the game; the controller button at the top hides and shows them,
 and the keyboard button beside it still types. To feel the buttons as you
-press them, turn on **Haptics for On-Screen Controls** in Settings.
+press them, turn on **Haptics for Noodlets and On-Screen Controls** in Settings.
 
 With four buttons, **A** sits at the bottom, **B** on the right, **X** on the
 left and **Y** at the top. Shoulder buttons and triggers sit just above

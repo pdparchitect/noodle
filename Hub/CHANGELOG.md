@@ -2,16 +2,13 @@
 
 ## [Unreleased]
 
-### Added
-
-- A paired iPhone can now refresh the Bots widget from a compact, read-only list. Removing the phone also removes its widget access.
-
 ## [0.83.0] - 2027-01-01
 
 ### Added
 
 - A phone updates a noodlet it already has by downloading only what changed, not the whole noodlet again.
 - For bots running on this Mac, only the bot’s owner can see and answer noodlet permission questions on a paired iPhone or iPad.
+- A paired iPhone can now refresh the Bots widget from a compact, read-only list. Removing the phone also removes its widget access.
 
 ## [0.82.0] - 2027-01-01
 

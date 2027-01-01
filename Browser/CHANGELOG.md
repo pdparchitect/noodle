@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.26.0] - 2027-01-01
+
 ### Added
 
 - Paste plain text into the address bar or a focused field while watching a browser live.

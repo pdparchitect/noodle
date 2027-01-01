@@ -2,8 +2,11 @@
 
 ## [Unreleased]
 
+## [0.75.0] - 2027-01-01
+
 ### Added
 
+- When your bot opens a noodlet, a notification and a mark in Chats point to a permission card in your direct chat. Pair your iPhone or iPad directly with the Mac running the bot. A separate Hub that shares the bot doesn’t forward questions. Answer macOS system prompts on the Mac.
 - Noodlets running on your phone can tap back or rumble a game controller. Turn on Haptics for Noodlets and On-Screen Controls in Settings to feel them.
 - Minimize a noodlet or live view to a floating picture while you chat. Drag it into a corner or tuck it against an edge. On iPad you can also open a local noodlet in a separate window.
 - Games pause by default in the corner. Music can keep playing. Live streams offer Picture in Picture on supported devices.
@@ -16,16 +19,23 @@
 
 ### Changed
 
+- Noodlets you already have open faster.
+- If a first download stops, open the noodlet again to continue where it left off.
+- Updating a large noodlet downloads only what changed, and carries on where it stopped if you close it. You can play the previous version meanwhile.
 - In Play, the Noodle logo sits beside the tabs. Press the controller’s shoulder buttons to switch categories and return to the last card you chose in each.
 - On iPhone and iPad, Chats briefly shows up to two notices for Hubs that just went offline. Swipe to dismiss. Brief drops leave the message field and bot dots alone. Hubs shows when a connection was lost if known, and lets you retry.
 
 ### Fixed
 
+- On iPhone, Done and Keyboard no longer cover the switch between Desktop, Terminal and Files. The switch shows icons when space is tight.
 - Moving back up to the first row or the tabs in Play brings the whole top row into view.
 - On iPhone and iPad, the reconnecting indicator now lines up with the end of the banner or the start of the line at accessibility text sizes.
 
 ### What to Test
 
+- Open a noodlet that needs permission through a bot. Answer in the direct chat or on the Mac and check that the question and notification disappear on other devices.
+- Update a large game after a small edit. Close it during the download and reopen it. Check the remaining bytes on the phone and TV, and try playing the previous version during a large update.
+- Open a computer from a card. Tap the display, terminal and folder, then try Keyboard and Mark Up on Desktop. Turn the phone sideways and try again with the largest text size. Check that the switch stays in place and VoiceOver reads each name.
 - Check a haptic game with the setting off and on. Try short taps and longer vibrations. Minimize, take a call or leave the app mid-effect and check that it stops without replaying.
 - Try a controller with rumble, then use the phone’s controls while the game is on TV. Feedback should follow the device in your hands.
 - Open a noodlet from a chat or Library. Minimize it during a download, switch chats, send a message and tap the picture. Check that the same page returns.
@@ -38,28 +48,6 @@
 - Check Computers and Browsers in Hub details and when editing a bot. Look for the current bot first, try larger text and VoiceOver, and check the names in the Delete prompt before cancelling.
 - Try a game with four buttons upright and sideways. Look for the diamond on the right, shoulder buttons above and rows when a second stick leaves too little room.
 - Search from the Home Screen and Lock Screen with Noodle closed. Try two Hubs with the same bot name, a group and a private noodlet. Rename and archive a chat, disconnect or leave a Hub, then turn off Show in Spotlight and check the results disappear.
-
-## [0.75.0] - 2027-01-01
-
-### Added
-
-- When your bot opens a noodlet, a notification and a mark in Chats point to a permission card in your direct chat. Pair your iPhone or iPad directly with the Mac running the bot. A separate Hub that shares the bot doesn’t forward questions. Answer macOS system prompts on the Mac.
-
-### Changed
-
-- Noodlets you already have open faster.
-- If a first download stops, open the noodlet again to continue where it left off.
-- Updating a large noodlet downloads only what changed, and carries on where it stopped if you close it. You can play the previous version meanwhile.
-
-### Fixed
-
-- On iPhone, Done and Keyboard no longer cover the switch between Desktop, Terminal and Files. The switch shows icons when space is tight.
-
-### What to Test
-
-- Open a noodlet that needs permission through a bot. Answer in the direct chat or on the Mac and check that the question and notification disappear on other devices.
-- Update a large game after a small edit. Close it during the download and reopen it. Check the remaining bytes on the phone and TV, and try playing the previous version during a large update.
-- Open a computer from a card. Tap the display, terminal and folder, then try Keyboard and Mark Up on Desktop. Turn the phone sideways and try again with the largest text size. Check that the switch stays in place and VoiceOver reads each name.
 
 ## [0.74.0] - 2027-01-01
 
