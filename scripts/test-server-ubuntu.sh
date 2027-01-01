@@ -11,6 +11,10 @@ check_kvm() {
     python3 -c 'import os; os.close(os.open("/dev/kvm", os.O_RDWR))' || return 1
     echo "KVM opened read/write."
 }
+if [[ ${1:-} == --preflight ]]; then
+    check_kvm "in preflight"
+    exit 0
+fi
 check_kvm "before installation"
 cd "${1:?Pass the folder containing both Server trial archives}"
 for file in Noodle-Server{,-Computer}-linux-x86_64.tar.gz; do
