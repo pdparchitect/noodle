@@ -25,6 +25,7 @@ extension WebRunner {
     self.init(NoodletPageSetup(
       package: package, bridge: bridge, size: size, websiteData: dataRoot, foreground: foreground, testClock: testClock,
       scripts: bridge.recordingScripts(testClock: testClock), log: log, remembersPlace: rememberFrame), storeID: storeID)
+    revealRoot = dataRoot
   }
 }
 

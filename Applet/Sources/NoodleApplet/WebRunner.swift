@@ -67,7 +67,7 @@ final class WebRunner: NSObject, NoodletEnginePage, NoodletPageHost, NSWindowDel
   /// Answers what the page asks of its session, such as the sound a recording hears.
   private let session: NoodletBridge
   /// Its data folder, which it can show in Finder; an embedding app's noodlets cannot.
-  private let dataRoot: URL?
+  var revealRoot: URL?
   /// Where a person watching from another device clicks and scrolls.
   private lazy var injector = SurfaceEventInjector(view: web)
   init(_ setup: NoodletPageSetup, storeID: UUID, offline: Bool = false, cache: URLCache? = nil) {
@@ -76,7 +76,6 @@ final class WebRunner: NSObject, NoodletEnginePage, NoodletPageHost, NSWindowDel
     self.foreground = foreground
     self.log = log
     session = setup.bridge
-    dataRoot = offline ? nil : (setup.bridge.store as? AppletDataStore)?.dataRoot
     page = NoodletPage(
       root: package.url, manifest: package.manifest, store: setup.bridge.store,
       dataStore: WKWebsiteDataStore(forIdentifier: storeID), frame: CGRect(origin: .zero, size: setup.size),
@@ -369,7 +368,7 @@ final class WebRunner: NSObject, NoodletEnginePage, NoodletPageHost, NSWindowDel
   /// What the page asks of its session and its window.
   func perform(_ operation: String, body: [String: Any]) async throws -> Any {
     if ["rendering", "sound"].contains(operation), let answer = session.host { return try await answer(operation, body) }
-    if operation == "reveal", let dataRoot {
+    if operation == "reveal", page.features.contains("reveal"), let dataRoot = revealRoot {
       try actions.takeClick()
       return try NoodletFiles.reveal(body["path"] as? String ?? "", in: dataRoot)
     }
