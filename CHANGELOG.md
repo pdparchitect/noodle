@@ -15,6 +15,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Applet callers now receive the same error reply even when the provider closes immediately after sending it.
 - Opening a noodlet while another device checks for updates no longer causes an unnecessary full download.
 - Paired devices can find a Hub after its router changes address. Turn off encrypted address lookup in Hub settings.
 - Bots can ask their owner for a tool when a task needs it. Only the owner can choose a connection or decline.

@@ -55,6 +55,23 @@ final class ConnectionTests: XCTestCase {
         XCTAssertEqual(plain.error, "No file came.")
     }
 
+    func testProviderErrorAlreadySentBeforeClientWriteSurvivesClose() async throws {
+        let url = try socket()
+        let me = getuid()
+        let server = try AppletConnectionServer(socket: url, authenticate: { try AppletConnection.authenticatePeer($0, users: [me + 1]) },
+                                                handler: { _, _ in XCTFail("No request should reach the handler"); return AppletResponse() })
+        defer { withExtendedLifetime(server) {} }
+        let response = try await AppletConnection.call(AppletRequest(.list), socket: url) { fd in
+            let identity = try AppletConnection.authenticatePeer(fd, users: [me])
+            // Wait for the peer to close without consuming its queued reply. Only then let the client write.
+            var descriptor = pollfd(fd: fd, events: 0, revents: 0)
+            XCTAssertEqual(poll(&descriptor, 1, 5000), 1)
+            XCTAssertNotEqual(descriptor.revents & Int16(POLLHUP), 0)
+            return identity
+        }
+        XCTAssertEqual(response.error, "This account may not use the applet provider.")
+    }
+
     func testAnotherAccountIsRefusedAndRefusesAProviderItDoesNotKnow() async throws {
         let url = try socket()
         let me = getuid()

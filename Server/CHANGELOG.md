@@ -12,6 +12,7 @@
 
 ### Fixed
 
+- Applet callers now receive the same error reply even when the provider closes immediately after sending it.
 - Opening a noodlet while another device checks for updates no longer causes an unnecessary full download.
 
 - A noodlet that stores nothing under a name with `noodle.storage.set` can read that name again, as `null`, instead of failing each time.
