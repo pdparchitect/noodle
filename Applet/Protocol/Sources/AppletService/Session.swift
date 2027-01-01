@@ -12,11 +12,22 @@ import NoodletWeb
     var deadline: Task<Void, Never>?
     var reply: CheckedContinuation<AppletResponse, Never>?
     var notify = false
+    var focus: (@MainActor () -> Void)?
+    private var foregroundReplies: [CheckedContinuation<AppletResponse, Never>] = []
+    var hasForegroundRequest: Bool { !foregroundReplies.isEmpty }
     var retirePrevious: (() -> Void)?
 
     init(agent: UUID, caller: String) {
         self.agent = agent
         self.caller = caller
+    }
+
+    /// Only the bot has a deadline. Every Library open waits for the same final result.
+    func joinFromLibrary() async -> AppletResponse {
+        await withCheckedContinuation {
+            foregroundReplies.append($0)
+            focus?()
+        }
     }
 
     func respond(_ response: AppletResponse) {
@@ -28,6 +39,9 @@ import NoodletWeb
         retirePrevious?()
         retirePrevious = nil
         respond(response)
+        for waiting in foregroundReplies { waiting.resume(returning: response) }
+        foregroundReplies.removeAll()
+        focus = nil
     }
 
     func cancel() {

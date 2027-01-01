@@ -93,7 +93,7 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
     private func dispatcher(permissions: [String]? = nil, recording: StandInRecording? = nil) throws -> AppletDispatcher {
         let library = try BotLibrary(root: root.appendingPathComponent("Applet"), folders: [BotFolder(url: agents, isHub: true)],
                                      secrets: AppletSecrets(storage: MemorySecrets()))
-        return AppletDispatcher(library: library, engine: engine, callers: .init(hub: hub),
+        return AppletDispatcher(library: library, engine: engine, callers: .init(noodle: "library", hub: hub),
                                 authorize: { $0.manifest.permissions?.isEmpty == false ? "Servers give noodlets no permissions." : nil },
                                 permissions: { _ in nil }, recorder: recording.map { recording in { _, _, _ in recording } },
                                 capabilities: ["inspect", "eval"])
@@ -367,6 +367,8 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
     /// The dialog and deadline advance independently. The dialog can still reply after Close.
     @MainActor private final class PermissionPrompt {
         var asks = 0
+        var focuses = 0
+        let raised = AsyncStream<Void>.makeStream()
         var answer: CheckedContinuation<String?, Never>?
         let alarm = AsyncStream<Void>.makeStream()
         let ready = AsyncStream<Void>.makeStream()
@@ -379,6 +381,10 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
             dispatcher.authorize = { [self] _ in
                 XCTAssertTrue(AppletDispatcher.askingForBot)
                 asks += 1
+                AppletDispatcher.onPermissionFocus { [self] in
+                    focuses += 1
+                    raised.continuation.yield()
+                }
                 return await withCheckedContinuation {
                     answer = $0
                     ready.continuation.yield()
@@ -386,16 +392,31 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
             }
         }
 
+        func openFromLibrary(_ request: AppletRequest, on dispatcher: AppletDispatcher) async -> Task<AppletResponse, Never> {
+            var person = request
+            person.agentID = nil
+            person.mode = "foreground"
+            let opening = Task {
+                let result = await dispatcher.perform(person, caller: "library")
+                // Wake the test even on an unexpected immediate error.
+                raised.continuation.yield()
+                return result
+            }
+            for await _ in raised.stream { break }
+            XCTAssertGreaterThan(focuses, 0)
+            return opening
+        }
+
         func waitForQuestion() async {
             for await _ in ready.stream { return }
         }
     }
 
-    private func cameraRequest() throws -> AppletRequest {
+    private func cameraRequest(for owner: String? = nil) throws -> AppletRequest {
         var request = AppletRequest(.open)
-        request.path = try noodlet(manifest: #"{"version":1,"title":"Photo","runtime":"html","entry":"index.html","permissions":["camera"]}"#).path
-        request.owner = bot
-        request.agentID = UUID(uuidString: bot)
+        request.path = try noodlet(of: owner, manifest: #"{"version":1,"title":"Photo","runtime":"html","entry":"index.html","permissions":["camera"]}"#).path
+        request.owner = owner ?? bot
+        request.agentID = UUID(uuidString: owner ?? bot)
         return request
     }
 
@@ -478,6 +499,76 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
         XCTAssertNil(repeatCheck.idle)
     }
 
+    func testLibraryRaisesOnlyItsQuestionAndOpensTheSameSessionInFront() async throws {
+        let dispatcher = try dispatcher()
+        let first = try cameraRequest()
+        let prompt = PermissionPrompt(dispatcher)
+        let botOpen = Task { await dispatcher.perform(first, caller: hub) }
+        await prompt.waitForQuestion()
+        prompt.alarm.continuation.yield()
+        let pending = await botOpen.value
+        XCTAssertEqual(pending.errorCode, "permission-pending")
+
+        let second = try cameraRequest(for: other)
+        let unrelated = PermissionPrompt(dispatcher)
+        let otherOpen = Task { await dispatcher.perform(second, caller: hub) }
+        await unrelated.waitForQuestion()
+        var foreign = first
+        foreign.mode = "foreground"
+        XCTAssertThrowsError(try foreign.checkedForBot())
+        foreign.agentID = nil
+        let untrusted = await dispatcher.perform(foreign, caller: "another")
+        XCTAssertNotNil(untrusted.error)
+        foreign.owner = other
+        let denied = await dispatcher.perform(foreign, caller: "library")
+        XCTAssertNotNil(denied.error)
+        XCTAssertEqual(prompt.focuses, 0)
+        let library = await prompt.openFromLibrary(first, on: dispatcher)
+        let repeated = await prompt.openFromLibrary(first, on: dispatcher)
+        XCTAssertEqual(prompt.asks, 1)
+        XCTAssertEqual(prompt.focuses, 2)
+        XCTAssertEqual(unrelated.focuses, 0)
+        XCTAssertTrue(engine.pages.isEmpty)
+        unrelated.answer?.resume(returning: nil)
+        let background = await otherOpen.value
+        XCTAssertEqual(background.state, "running")
+        XCTAssertEqual(engine.pages.first?.isShown, false)
+        XCTAssertEqual(engine.pages.first?.muted, true)
+
+        prompt.answer?.resume(returning: nil)
+        for opening in [library, repeated] {
+            let result = await opening.value
+            XCTAssertNil(result.error)
+            XCTAssertEqual(result.sessionID, pending.sessionID)
+            XCTAssertEqual(result.mode, "foreground")
+            XCTAssertEqual(result.state, "running")
+        }
+        XCTAssertEqual(engine.pages.count, 2)
+        XCTAssertEqual(engine.pages.last?.isShown, true)
+        XCTAssertEqual(engine.pages.last?.muted, false)
+        let idle = await dispatcher.perform(AppletRequest(.idle), caller: hub)
+        XCTAssertEqual(idle.idle?.map(\.agentID), [first.agentID!])
+    }
+
+    func testLibraryJoiningBeforeDeadlineWaitsForRefusal() async throws {
+        let dispatcher = try dispatcher()
+        let request = try cameraRequest()
+        let prompt = PermissionPrompt(dispatcher)
+        let botOpen = Task { await dispatcher.perform(request, caller: hub) }
+        await prompt.waitForQuestion()
+        let library = await prompt.openFromLibrary(request, on: dispatcher)
+        prompt.alarm.continuation.yield()
+        let pending = await botOpen.value
+        XCTAssertEqual(pending.errorCode, "permission-pending")
+        prompt.answer?.resume(returning: "Camera access refused.")
+        let result = await library.value
+        XCTAssertEqual(result.sessionID, pending.sessionID)
+        XCTAssertEqual(result.errorCode, "permission-denied")
+        XCTAssertEqual(result.state, "failed")
+        XCTAssertNil(dispatcher.sessions[result.sessionID!]?.lock)
+        XCTAssertTrue(engine.pages.isEmpty)
+    }
+
     func testRestartKeepsTheWindowUntilPermissionIsAnswered() async throws {
         let dispatcher = try dispatcher()
         let request = try cameraRequest()
@@ -545,10 +636,13 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
         let pending = await opening.value
         let session = try XCTUnwrap(dispatcher.sessions[XCTUnwrap(pending.sessionID)])
         let ask = try XCTUnwrap(session.question?.ask)
+        let library = await prompt.openFromLibrary(request, on: dispatcher)
         var close = AppletRequest(.close, sessionID: session.id)
         close.owner = bot
         let closed = await dispatcher.perform(close, caller: hub)
         XCTAssertEqual(closed.state, "stopped")
+        let cancelled = await library.value
+        XCTAssertEqual(cancelled.errorCode, "session-not-running")
         XCTAssertNil(session.lock)
         XCTAssertTrue(ask.isCancelled)
         dispatcher.authorize = { _ in nil }
@@ -571,6 +665,7 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
         await prompt.waitForQuestion()
         let session = try XCTUnwrap(dispatcher.sessions.values.first)
         let ask = try XCTUnwrap(session.question?.ask)
+        let library = await prompt.openFromLibrary(request, on: dispatcher)
         var withdraw = AppletRequest(.close)
         withdraw.cancelPermissionsFor = request.agentID
         withdraw.owner = bot
@@ -585,6 +680,8 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
         _ = await dispatcher.perform(withdraw, caller: hub)
         let ended = await opening.value
         XCTAssertEqual(ended.errorCode, "session-not-running")
+        let cancelled = await library.value
+        XCTAssertEqual(cancelled.errorCode, "session-not-running")
         XCTAssertNil(session.lock)
         XCTAssertTrue(ask.isCancelled)
         prompt.answer?.resume(returning: nil)

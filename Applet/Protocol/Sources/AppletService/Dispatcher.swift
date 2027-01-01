@@ -25,7 +25,14 @@ import NoodletWeb
     /// Why a noodlet may not use the permissions it declares; nil when it may.
     public var authorize: (NoodletPackage) async -> String?
     /// A bot's consent prompt must leave the main actor free to answer the command and handle Close.
-    @TaskLocal public static var askingForBot = false
+    @TaskLocal private static var permissionQuestion: PermissionQuestion?
+    public static var askingForBot: Bool { permissionQuestion != nil }
+
+    /// The host can raise this particular question when the person opens its noodlet from Library.
+    public static func onPermissionFocus(_ focus: @escaping @MainActor () -> Void) {
+        permissionQuestion?.focus = focus
+    }
+
     var permissionSleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     private var answers: [String: [AppletIdleNotice]] = [:]
     /// Whether an owner that is no bot may use the noodlet with that link, as a noodlet's own app does.
@@ -319,8 +326,12 @@ import NoodletWeb
                        (request.testClock ?? false) != existing.testClock || (request.mode == "headless") != existing.isTest {
                         throw AppletError("The live session uses different test data or clock settings. Close it before opening another mode.", code: "session-mode-conflict")
                     }
-                    if request.operation == .open, existing.question != nil, request.agentID != nil {
-                        return pending(existing, for: request, caller: identity)
+                    if request.operation == .open, let question = existing.question {
+                        if request.agentID != nil { return pending(existing, for: request, caller: identity) }
+                        if request.mode == "foreground", identity == callers.noodle || identity == callers.hub {
+                            if let annotation = request.annotation { existing.annotation = annotation }
+                            return await question.joinFromLibrary()
+                        }
                     }
                     if request.mode == "foreground" { try show(existing) }
                     if let annotation = request.annotation { existing.annotation = annotation }
@@ -699,10 +710,11 @@ import NoodletWeb
             }
             question.ask = Task { [weak self, weak session, weak question, authorize] in
                 guard !Task.isCancelled else { return }
-                let refusal = await Self.$askingForBot.withValue(true) { await authorize(package) }
+                let refusal = await Self.$permissionQuestion.withValue(question) { await authorize(package) }
                 guard let self, let session, let question, session.question === question, !Task.isCancelled else { return }
                 question.deadline?.cancel()
                 session.question = nil
+                if refusal == nil, question.hasForegroundRequest { session.mode = "foreground" }
                 let response = await self.finishLaunch(session, request: request, replacing: old, refusal: refusal)
                 question.finish(response)
                 if question.notify, session.state != "stopped" {

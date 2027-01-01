@@ -68,6 +68,12 @@ import NoodletRuntime
       alert.messageText = NoodletGrants.question(package.manifest)
       alert.addButton(withTitle: "Allow")
       alert.addButton(withTitle: "Don’t Allow")
+      AppletDispatcher.onPermissionFocus { [weak window = alert.window] in
+        guard let window, let parent = window.sheetParent else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        parent.orderFront(nil)
+        window.makeKeyAndOrderFront(nil)
+      }
       NSApp.activate(ignoringOtherApps: true)
       guard await PlayAlert.ask(alert, permission: true, cancellable: AppletDispatcher.askingForBot),
             !Task.isCancelled else {
