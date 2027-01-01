@@ -837,7 +837,7 @@ final class NoodleStore {
             item.noodletID.map {
                 let bot = item.bot.flatMap(UUID.init(uuidString:))
                 return LibraryListing(id: $0, kind: .noodlet, title: item.title, detail: bot.flatMap { id in agents.first { $0.id == id }?.displayName },
-                                      category: item.manifest?.category, isGame: item.manifest?.isGame == true,
+                                      category: item.manifest?.category, isGame: item.manifest?.legacyIsGame == true,
                                       hasControls: item.manifest?.controls != nil, isPrivate: item.manifest?.isPrivate == true,
                                       bots: bot.map { [$0] } ?? [], openedAt: item.openedAt)
             }

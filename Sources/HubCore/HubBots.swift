@@ -2731,7 +2731,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             let response = try await noodletRunner().companion(info)
             guard let title = response.title else { return nil }
             return LinkCardInfo(title: title, image: live ? nil : response.preview, symbol: "square.grid.2x2",
-                                isGame: Gamepad.isGame(category: response.category, hasControls: response.controls != nil),
+                                isGame: Gamepad.legacyIsGame(category: response.category, hasControls: response.controls != nil),
                                 hasControls: response.controls != nil, previewRevision: live || response.preview == nil ? nil : response.previewRevision,
                                 streamOnly: live ? true : nil)
         }
