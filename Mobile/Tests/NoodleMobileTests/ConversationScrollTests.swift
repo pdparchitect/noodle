@@ -58,6 +58,65 @@ import Testing
         #expect(following.atBottom)
     }
 
+    @Test(arguments: [18, 24, 64, 350])
+    func releaseUsesTheCurrentGapEvenWithoutABottomCallback(_ gap: Int) {
+        var following = ConversationScroll.Following()
+        // A long last message can already measure short of its end at rest.
+        following.phaseChanged(.interacting, distanceFromEnd: gap > 24 ? 38 : 0)
+        following.phaseChanged(.decelerating, distanceFromEnd: CGFloat(gap))
+        following.phaseChanged(.idle, distanceFromEnd: ConversationScroll.distanceFromEnd(geometry(end - CGFloat(gap))))
+        #expect(!following.atBottom)
+        #expect(ConversationScroll.target(for: message(from: .bot(UUID())), wasAtBottom: following.atBottom) == nil)
+        following.bottomChanged(false)
+        #expect(!following.atBottom)
+        following.phaseChanged(.interacting, distanceFromEnd: CGFloat(gap))
+        following.phaseChanged(.idle, distanceFromEnd: 6)
+        #expect(following.atBottom)
+    }
+
+    @Test func returningToTheRestingGapResumesFollowing() {
+        var following = ConversationScroll.Following()
+        following.phaseChanged(.tracking, distanceFromEnd: 38)
+        following.phaseChanged(.interacting, distanceFromEnd: 42)
+        following.phaseChanged(.idle, distanceFromEnd: 64)
+        #expect(!following.atBottom)
+        following.phaseChanged(.interacting, distanceFromEnd: 64)
+        following.phaseChanged(.idle, distanceFromEnd: 38)
+        #expect(following.atBottom)
+        #expect(ConversationScroll.target(for: message(from: .bot(UUID())), wasAtBottom: following.atBottom) == .top)
+    }
+
+    @Test func aGrowingReplyCannotSetAnArbitrarilyLargeRestingGap() {
+        var following = ConversationScroll.Following()
+        following.phaseChanged(.tracking, distanceFromEnd: 480)
+        following.phaseChanged(.interacting, distanceFromEnd: 500)
+        following.phaseChanged(.idle, distanceFromEnd: 90)
+        #expect(following.endThreshold == 68)
+        #expect(!following.atBottom)
+        following.jumpToLatest()
+        following.phaseChanged(.idle, distanceFromEnd: 400)
+        #expect(following.endThreshold == 68)
+        #expect(following.atBottom)
+    }
+
+    @Test func aLayoutUpdateCannotRestartFollowingDuringADrag() {
+        var following = ConversationScroll.Following()
+        following.phaseChanged(.interacting, distanceFromEnd: 0)
+        following.bottomChanged(true)
+        #expect(!following.atBottom)
+        following.phaseChanged(.idle, distanceFromEnd: 60)
+        #expect(!following.atBottom)
+        following.farFromEnd = true
+        #expect(following.awayFromEnd)
+        following.jumpToLatest()
+        #expect(!following.awayFromEnd)
+        following.phaseChanged(.animating, distanceFromEnd: 350)
+        following.bottomChanged(false)
+        following.phaseChanged(.idle, distanceFromEnd: 38)
+        #expect(following.atBottom)
+        #expect(following.endThreshold == 46)
+    }
+
     @Test func aDragThatEndsAtTheBottomResumesFollowing() {
         var following = ConversationScroll.Following()
         following.phaseChanged(.interacting)

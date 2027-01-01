@@ -3938,17 +3938,50 @@ enum ConversationScroll {
         private(set) var scrolling = false
         private var bottom = true
 
-        mutating func phaseChanged(_ phase: ScrollPhase) {
+        // Lazy rows can leave a gap even at rest. Sample before the first movement,
+        // and keep that reference across further drags while reading older messages.
+        // A growing reply can temporarily put the measured end far below the last row.
+        private static let maximumRestingGap: CGFloat = 60
+        private var restingGap: CGFloat = 0
+        private var trackingGap: CGFloat?
+        private var measuringDrag = false
+        private var jumping = false
+        var endThreshold: CGFloat { restingGap + 8 }
+
+        mutating func jumpToLatest() {
+            jumping = true
+            measuringDrag = false
+            trackingGap = nil
+            atBottom = true
+        }
+
+        mutating func phaseChanged(_ phase: ScrollPhase, distanceFromEnd: CGFloat? = nil) {
             scrolling = phase != .idle
-            // A lazy layout may already have reported false, so waiting for another geometry
-            // change can leave following enabled throughout a drag towards older messages.
-            if phase == .interacting { atBottom = false }
-            if phase == .idle { atBottom = bottom }
+            if phase == .tracking { trackingGap = atBottom && !jumping ? distanceFromEnd : nil }
+            if phase == .interacting {
+                if let distanceFromEnd, atBottom && !jumping {
+                    restingGap = min(trackingGap ?? distanceFromEnd, Self.maximumRestingGap)
+                }
+                jumping = false
+                measuringDrag = distanceFromEnd != nil
+                atBottom = false
+            }
+            if phase == .idle {
+                // The Boolean geometry observer may never have fired during this drag.
+                if let distanceFromEnd, measuringDrag || jumping {
+                    if jumping { restingGap = min(distanceFromEnd, Self.maximumRestingGap) }
+                    bottom = jumping || distanceFromEnd <= endThreshold
+                }
+                trackingGap = nil
+                measuringDrag = false
+                jumping = false
+                atBottom = bottom
+            }
         }
 
         mutating func bottomChanged(_ bottom: Bool) {
             self.bottom = bottom
-            if scrolling || bottom { atBottom = bottom }
+            if !measuringDrag && !jumping && (scrolling || bottom) { atBottom = bottom }
         }
 
         /// Whether the end is further below than Scroll to Latest waits for.
@@ -4070,8 +4103,8 @@ struct ConversationScrolling: ViewModifier {
             .scrollPosition($position, anchor: .top)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(following.atBottom ? .bottom : .top, for: .sizeChanges)
-            .onScrollPhaseChange { _, phase in
-                following.phaseChanged(phase)
+            .onScrollPhaseChange { _, phase, context in
+                following.phaseChanged(phase, distanceFromEnd: ConversationScroll.distanceFromEnd(context.geometry))
                 if phase == .interacting {
                     settling = false
                     returning = false
@@ -4099,7 +4132,9 @@ struct ConversationScrolling: ViewModifier {
                     Task { if following.atBottom { scrollToEnd() } }
                 }
             }
-            .onScrollGeometryChange(for: Bool.self) { ConversationScroll.isAtBottom($0) } action: { _, bottom in
+            .onScrollGeometryChange(for: Bool.self) { [threshold = following.endThreshold] in
+                ConversationScroll.distanceFromEnd($0) <= threshold
+            } action: { _, bottom in
                 following.bottomChanged(bottom)
             }
             .onScrollGeometryChange(for: Bool.self) { ConversationScroll.isFarFromEnd($0) } action: { _, far in
@@ -4166,7 +4201,7 @@ struct ConversationScrolling: ViewModifier {
 
     /// Back to the latest message, following new ones again.
     private func jumpToEnd() {
-        following.atBottom = true
+        following.jumpToLatest()
         if #available(iOS 27, *), end != nil {
             withAnimation { scrollToEnd() }
         } else if let latest {
