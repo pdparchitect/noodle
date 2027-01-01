@@ -25,7 +25,7 @@ class QUICPackagingTests(unittest.TestCase):
             for product in ['', 'Server', 'Terminal', 'Computer', 'Browser']:
                 (root / product).mkdir(exist_ok=True)
                 (root / product / 'VERSION').write_text('1.2.3\n')
-            for name in ['noodled.yaml', 'noodled.service', 'README.md']:
+            for name in ['noodled.apparmor', 'noodled.yaml', 'noodled.service', 'README.md']:
                 (root / 'Server' / name).write_text('fixture\n')
             for library in ['wuffs', 'stb']:
                 licence = root / 'Sources/CPictures' / library / 'LICENSE'
