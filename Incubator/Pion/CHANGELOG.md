@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.32.1] - 2027-01-01
+
+### Changed
+
+- Updated the noodlet and Hub code shared with Noodle.
+
 ## [0.32.0] - 2027-01-01
 
 ### Added

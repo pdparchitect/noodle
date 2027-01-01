@@ -2,8 +2,11 @@
 
 ## [Unreleased]
 
+## [0.83.0] - 2027-01-01
+
 ### Added
 
+- A phone updates a noodlet it already has by downloading only what changed, not the whole noodlet again.
 - For bots running on this Mac, only the bot’s owner can see and answer noodlet permission questions on a paired iPhone or iPad.
 
 ## [0.82.0] - 2027-01-01

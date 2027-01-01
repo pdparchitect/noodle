@@ -2,13 +2,15 @@
 
 ## [Unreleased]
 
+## [0.27.0] - 2027-01-01
+
 ### Added
 
-- Supported devices can update a downloaded noodlet by fetching only the files and parts that changed.
+- A phone updates a noodlet it already has by downloading only what changed, not the whole noodlet again.
 
 ### Changed
 
-- Reopening large noodlets is faster. The Hub remembers unchanged files’ checksums, even after a restart.
+- Opening a large noodlet from a phone is much faster when nothing changed, as its files are no longer all read again.
 
 ## [0.26.0] - 2027-01-01
 
