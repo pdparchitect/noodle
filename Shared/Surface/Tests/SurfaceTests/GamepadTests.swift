@@ -310,6 +310,20 @@ final class GamepadLayoutTests: XCTestCase {
 }
 
 extension GamepadLayoutTests {
+    func testClassicButtonOrdersInTheGuide() throws {
+        for (screen, size, insets) in screens {
+            for labels in [["A", "B"], ["B", "A", "Y", "X"]] {
+                let buttons = labels.map { Gamepad.Button(key: $0.lowercased(), label: $0) }
+                let layout = GamepadLayout(Gamepad(pads: [Gamepad.arrows], buttons: buttons), in: size, safeArea: insets)
+                let frames = try labels.indices.map { try XCTUnwrap(layout.frames[.button($0)]) }
+                let right = try XCTUnwrap(frames.indices.max { frames[$0].midX < frames[$1].midX })
+                let bottom = try XCTUnwrap(frames.indices.max { frames[$0].midY < frames[$1].midY })
+                XCTAssertEqual(labels[right], "A", screen)
+                XCTAssertEqual(labels[bottom], "B", screen)
+            }
+        }
+    }
+
     /// Two buttons sit on a slant, as on a Nintendo pad: the main one higher and to the right.
     func testTwoButtonsSitOnASlant() {
         check { name, gamepad, layout, _ in

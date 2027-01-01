@@ -296,8 +296,8 @@ public enum AppletGuidance {
 
         Say in the game what each button does on the start screen, on the pause screen and
         the first time it matters, as in "A Jump". A game in the style of an older system
-        uses that system's own names and places, such as B and A for an 8-bit console,
-        listed in the same order from the bottom.
+        uses that system's own names and places: for two buttons list A, then B; for a
+        16-bit pad with A at the right list B, A, Y, X.
         Use other labels or another arrangement only when a standard controller really
         doesn't fit, such as a piano, a quiz buzzer or a cockpit, or when the person asks for it.
 
