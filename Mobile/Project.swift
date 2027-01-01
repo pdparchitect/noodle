@@ -8,6 +8,41 @@ import ProjectDescription
 let version = (try? String(contentsOfFile: "VERSION", encoding: .utf8))?
     .trimmingCharacters(in: .whitespacesAndNewlines) ?? "0.0.0"
 
+// Only the separate internal TestFlight build includes the keyboard.
+let trial = Environment.keyboardTrial.getBoolean(default: false)
+let keyboard: [Target] = trial ? [
+    // Standalone dictation trial. No shared group, Hub access or field data in the app.
+    .target(
+        name: "NoodleMobileKeyboard",
+        destinations: .iOS,
+        product: .appExtension,
+        productName: "NoodleMobileKeyboard",
+        bundleId: "com.pdparchitect.noodle.mobile.keyboard",
+        deploymentTargets: .iOS("26.0"),
+        infoPlist: .extendingDefault(with: [
+            "CFBundleDisplayName": "$(MOBILE_APP_NAME) Dictation",
+            "CFBundleShortVersionString": "$(MARKETING_VERSION)",
+            "CFBundleVersion": "$(CURRENT_PROJECT_VERSION)",
+            "NSMicrophoneUsageDescription": "Listen while you tap Speak in Noodle Dictation.",
+            "NSSpeechRecognitionUsageDescription": "Transcribe dictation on this device.",
+            "NSExtension": [
+                "NSExtensionPointIdentifier": "com.apple.keyboard-service",
+                "NSExtensionPrincipalClass": "$(PRODUCT_MODULE_NAME).DictationKeyboard",
+                "NSExtensionAttributes": [
+                    "IsASCIICapable": false, "PrefersRightToLeft": false,
+                    "PrimaryLanguage": "en-US", "RequestsOpenAccess": true,
+                ],
+            ],
+        ]),
+        sources: ["Sources/NoodleMobileKeyboard/**"],
+        settings: .settings(base: [
+            "PRODUCT_BUNDLE_IDENTIFIER": "$(MOBILE_APP_BUNDLE_ID).keyboard",
+            "CODE_SIGN_STYLE": "Automatic",
+            "APPLICATION_EXTENSION_API_ONLY": "YES",
+        ])
+    ),
+] : []
+
 let project = Project(
     name: "NoodleMobile",
     packages: [.local(path: "../Shared/HubLink"), .local(path: "../Shared/Wallpaper"), .local(path: "../Shared/Brand"),
@@ -59,7 +94,7 @@ let project = Project(
                 // Without it the share sheet leaves out Save Image.
                 "NSPhotoLibraryAddUsageDescription": "Noodle saves pictures and videos from conversations to your photos when you choose Save.",
                 "NSLocalNetworkUsageDescription": "Noodle connects to your Noodle Hub on this network.",
-                "NSMicrophoneUsageDescription": "Record voice messages you choose to send and comments you dictate, transcribed on this device, talk with bots on calls you start, and let noodlets you open listen when they ask.",
+                "NSMicrophoneUsageDescription": .string((trial ? "Dictate with Noodle Dictation. " : "") + "Record voice messages you choose to send and comments you dictate, transcribed on this device, talk with bots on calls you start, and let noodlets you open listen when they ask."),
                 // A call keeps going with the screen locked or another app in front; CallKit refuses calls without voip.
                 // Replies read on another device reach the app in silence, to take them off its icon.
                 "UIBackgroundModes": ["audio", "voip", "remote-notification"],
@@ -76,7 +111,7 @@ let project = Project(
                     "UTTypeConformsTo": ["public.source-code"],
                     "UTTypeTagSpecification": ["public.filename-extension": ["metal"]],
                 ]],
-            ]),
+            ].merging(trial ? ["NSSpeechRecognitionUsageDescription": "Transcribe dictation on this device."] : [:]) { _, new in new }),
             // The widgets' bot entity too, for the Shortcuts actions that take a bot.
             sources: ["Sources/NoodleMobile/**", "Sources/Shared/**", "Sources/NoodleMobileWidgets/BotEntity.swift"],
             // The Mac's samples of each harness voice, to hear before choosing one.
@@ -86,10 +121,11 @@ let project = Project(
                            .package(product: "NoodletRuntime"), .package(product: "NoodlePatch"), .package(product: "NoodleDocument"),
                            .package(product: "ProductIdentity"), .package(product: "SwiftTerm"),
                            .target(name: "NoodleMobileNotifications"), .target(name: "NoodleMobileShare"),
-                           .target(name: "NoodleMobileWidgets")],
+                           .target(name: "NoodleMobileWidgets")] + (trial ? [.target(name: "NoodleMobileKeyboard")] : []),
             settings: .settings(base: [
                 "PRODUCT_BUNDLE_IDENTIFIER": "$(MOBILE_APP_BUNDLE_ID)",
                 "CODE_SIGN_STYLE": "Automatic",
+                "SWIFT_ACTIVE_COMPILATION_CONDITIONS": .string(trial ? "$(inherited) NOODLE_KEYBOARD_TRIAL" : "$(inherited)"),
                 "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
                 "ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME": "",
             ])
@@ -193,7 +229,7 @@ let project = Project(
             dependencies: [.target(name: "NoodleMobile")],
             settings: .settings(base: ["CODE_SIGN_STYLE": "Automatic"])
         ),
-    ],
+    ] + keyboard,
     schemes: [
         .scheme(
             name: "NoodleMobile",

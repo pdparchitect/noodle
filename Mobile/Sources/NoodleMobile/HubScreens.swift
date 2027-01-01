@@ -1178,6 +1178,9 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                #if NOODLE_KEYBOARD_TRIAL
+                NavigationLink("Dictation Trial") { DictationSetup() }
+                #endif
                 Section {
                     Picker("Layout", selection: $listStyle) {
                         ForEach(ConversationListStyle.allCases) { Text($0.name).tag($0.rawValue) }
