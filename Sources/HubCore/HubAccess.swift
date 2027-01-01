@@ -228,6 +228,8 @@ public struct HubSharing: Codable, Equatable, Sendable {
     public private(set) var browserOwners: [UUID: UUID] = [:]
     /// What devices see; change it through `HubBots.setSharing`, which tells them.
     public private(set) var sharing = HubSharing()
+    /// Allow incoming copies only after an administrator opts in.
+    public private(set) var acceptsNoodlets = false
     /// Whether anyone may run noodlets on the Hub and watch them live. A plan can only narrow it.
     public private(set) var streamsNoodlets = true
     /// Whether anyone keeps computers here; off, nobody does whatever their plan says, and their computers wait.
@@ -261,6 +263,7 @@ public struct HubSharing: Codable, Equatable, Sendable {
         var computerOwners: [UUID: UUID]?
         var browserOwners: [UUID: UUID]?
         var sharing: HubSharing?
+        var acceptsNoodlets: Bool?
         var streamsNoodlets: Bool?
         var offersComputers: Bool?
         var offersBrowsers: Bool?
@@ -286,6 +289,7 @@ public struct HubSharing: Codable, Equatable, Sendable {
             computerOwners = stored.computerOwners ?? [:]
             browserOwners = stored.browserOwners ?? [:]
             if let stored = stored.sharing { self.sharing = stored }
+            acceptsNoodlets = stored.acceptsNoodlets ?? false
             streamsNoodlets = stored.streamsNoodlets ?? true
             offersComputers = stored.offersComputers ?? true
             offersBrowsers = stored.offersBrowsers ?? true
@@ -721,6 +725,12 @@ public struct HubSharing: Codable, Equatable, Sendable {
         update(plan) { $0.streamsNoodlets = allowed }
     }
 
+    public func setAcceptsNoodlets(_ allowed: Bool) {
+        guard acceptsNoodlets != allowed else { return }
+        acceptsNoodlets = allowed
+        save()
+    }
+
     /// Lets people run noodlets on the Hub, as far as their plans do, or keeps everyone to their own devices.
     public func setStreamsNoodlets(_ allowed: Bool) {
         guard streamsNoodlets != allowed else { return }
@@ -813,7 +823,7 @@ public struct HubSharing: Codable, Equatable, Sendable {
         guard let data = try? encoder.encode(Stored(users: users, plans: plans, devices: devices, botOwners: botOwners, botHosts: botHosts,
                                                          connectionOwners: connectionOwners, computerOwners: computerOwners,
                                                          browserOwners: browserOwners,
-                                                         sharing: sharing, streamsNoodlets: streamsNoodlets,
+                                                         sharing: sharing, acceptsNoodlets: acceptsNoodlets, streamsNoodlets: streamsNoodlets,
                                                          offersComputers: offersComputers, offersBrowsers: offersBrowsers,
                                                          offersNoodlets: offersNoodlets)) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

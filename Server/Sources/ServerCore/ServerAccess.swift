@@ -20,6 +20,7 @@ import NoodleCore
         access.setOffers(.computers, configuration.computers?.enabled ?? true)
         access.setOffers(.browsers, configuration.browsers?.enabled ?? true)
         access.setOffers(.noodlets, configuration.applets?.enabled ?? true)
+        access.setAcceptsNoodlets(configuration.applets?.allowSharing ?? false)
         access.setStreamsNoodlets(configuration.applets?.runsOnHub ?? true)
         for plan in configuration.plans {
             let record = try access.plans.first { matches($0, plan.name) } ?? access.addPlan(named: plan.name)

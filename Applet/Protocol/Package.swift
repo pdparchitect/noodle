@@ -8,8 +8,8 @@ let surface = Target.Dependency.product(name: "Surface", package: "Surface")
 // AppletBridge passes on live views only on Apple platforms; elsewhere only what crosses the wire.
 let surfaceWire: [Target.Dependency] = [.product(name: "SurfaceWire", package: "Surface"), .product(name: "Surface", package: "Surface", condition: .when(platforms: [.macOS, .iOS]))]
 
-// Apple platforms hash with CryptoKit; Linux with swift-crypto, declared there only so Apple builds fetch nothing more.
-#if os(Linux)
+// Apple platforms hash with CryptoKit; Linux and Windows use swift-crypto to verify package indexes.
+#if os(Linux) || os(Windows)
 let cryptoPackage: [Package.Dependency] = [.package(url: "https://github.com/apple/swift-crypto.git", "3.0.0" ..< "6.0.0")]
 let crypto: [Target.Dependency] = [.product(name: "Crypto", package: "swift-crypto")]
 #else

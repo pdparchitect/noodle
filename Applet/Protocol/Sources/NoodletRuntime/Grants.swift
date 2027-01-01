@@ -7,16 +7,29 @@ import NoodletFormat
 /// What the person on this device allowed noodlets from a Noodle Hub: asked once per noodlet for
 /// everything its manifest declares, and kept until they take it back.
 public struct NoodletGrants: @unchecked Sendable {
-    public struct Grant: Codable, Equatable, Identifiable, Sendable {
+    public struct Scope: Hashable, Sendable {
+        let id: UUID
+        let person: UUID?
+    }
+
+    public struct Grant: Codable, Equatable, Sendable {
         public let id: UUID
         public var title: String
         public var permissions: [String]
+        public var person: UUID?
+        public var scope: Scope { Scope(id: id, person: person) }
     }
 
     private static let key = "noodletGrants"
     private let defaults: UserDefaults
 
-    public init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+    /// One Hub copy has the same id for every member. Re-pairing must never transfer consent.
+    private let person: UUID?
+
+    public init(defaults: UserDefaults = .standard, person: UUID? = nil) {
+        self.defaults = defaults
+        self.person = person
+    }
 
     /// By title.
     public var all: [Grant] {
@@ -26,15 +39,23 @@ public struct NoodletGrants: @unchecked Sendable {
 
     /// Whether `manifest` declares anything not yet allowed for the noodlet `id`.
     public func needsAsking(_ manifest: NoodletManifest, id: UUID) -> Bool {
-        let allowed = Set(all.first { $0.id == id }?.permissions ?? [])
+        let scope = Scope(id: id, person: person)
+        let allowed = Set(all.first { $0.scope == scope }?.permissions ?? [])
         return !Set(manifest.permissions ?? []).isSubset(of: allowed)
     }
 
     public func allow(_ manifest: NoodletManifest, id: UUID) {
-        save(all.filter { $0.id != id } + [Grant(id: id, title: manifest.title, permissions: (manifest.permissions ?? []).sorted())])
+        let grant = Grant(id: id, title: manifest.title, permissions: (manifest.permissions ?? []).sorted(), person: person)
+        save(all.filter { $0.scope != grant.scope } + [grant])
     }
 
-    public func revoke(_ id: UUID) { save(all.filter { $0.id != id }) }
+    public func revoke(_ id: UUID) {
+        let scope = Scope(id: id, person: person)
+        save(all.filter { $0.scope != scope })
+    }
+
+    /// Only for removing this noodlet from the whole device, across all accounts.
+    public func revokeForEveryone(_ id: UUID) { save(all.filter { $0.id != id }) }
 
     private func save(_ grants: [Grant]) {
         defaults.set(try? JSONEncoder().encode(grants), forKey: Self.key)

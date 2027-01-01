@@ -179,6 +179,7 @@ let package = Package(
                                                 .product(name: "LinkNetworkIO", package: "HubLink"),
                                                 .product(name: "ProductIdentity", package: "Product"),
                                                 .product(name: "AppletBridge", package: "Protocol"),
+                                                .product(name: "AppletService", package: "Protocol", condition: .when(platforms: [.macOS, .linux])),
                                                 .product(name: "HubWire", package: "HubLink"),
                                                 // Names people, bots and computers are found by, one rule everywhere.
                                                 .product(name: "ComputerBridge", package: "Bridge")]),

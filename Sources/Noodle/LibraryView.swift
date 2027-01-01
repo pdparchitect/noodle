@@ -6,6 +6,7 @@ import AppletBridge
 import HubLink
 import NoodleCore
 import NoodleRuntime
+import NoodleHubClient
 import NoodleRuntimeSettings
 import NoodleSettingsUI
 import NoodletRuntime
@@ -214,6 +215,9 @@ struct LibraryMenu: View {
 
     var body: some View {
         Button("Open") { store.openListing(item) }
+        if let action = store.sharingAction(for: item) {
+            Button(action) { store.shareNoodlet(item) }
+        }
         if let chat = store.controllerSupportChat(for: item) {
             Button("Ask for Controller Support") {
                 guard store.prepareControllerSupport(for: item, in: chat) else { return }
@@ -317,7 +321,7 @@ struct LibraryCard: View {
                     Text(item.title).font(.system(size: 13.5, weight: .semibold)).lineLimit(1).help(item.title)
                     Spacer(minLength: 0)
                     // A noodlet's detail is its bot, whose picture says it.
-                    if item.kind != .noodlet, let detail = item.detail {
+                    if item.kind != .noodlet || item.bots.isEmpty, let detail = item.detail {
                         Text(detail).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
                     }
                     // Room for the pictures, which are buttons of their own over the card's.
@@ -374,6 +378,14 @@ struct LibraryCard: View {
             guard hovered, !reduceMotion, item.kind == .noodlet, (try? await Task.sleep(for: .milliseconds(250))) != nil else { return }
             let copy = await store.libraryClip(of: item)
             if !Task.isCancelled { clip = copy }
+        }
+        .overlay(alignment: .topTrailing) {
+            if let action = store.sharingAction(for: item) {
+                Button { store.shareNoodlet(item) } label: {
+                    Label(action, systemImage: "person.2.badge.plus").labelStyle(.iconOnly)
+                }
+                .buttonStyle(.bordered).buttonBorderShape(.circle).help(action).padding(8)
+            }
         }
         .contextMenu { LibraryMenu(item: item) }
         .task(id: item.id) {
@@ -444,5 +456,70 @@ struct LibraryIcon: View {
 
     private func avatar(_ name: String, _ symbol: String, _ colour: Int, _ icon: Data?, _ size: CGFloat) -> some View {
         CompanionAssignmentAvatar(item: CompanionAssignmentItem(id: item.id, name: name, state: "", symbol: symbol, colour: colour, icon: icon), size: size)
+    }
+}
+
+extension NoodleStore {
+    func sharingAction(for item: LibraryListing) -> String? {
+        guard item.kind == .noodlet else { return nil }
+        if let key = item.hub {
+            guard let mirror = mirror(withSpaceKey: key) else { return nil }
+            return mirror.library.sharingAction(for: item.id) { id in
+                guard let local = mirror.localAgentID(remote: id) else { return false }
+                return mirror.owner(ofAgent: local) == nil
+            }
+        }
+        return "Share with People…"
+    }
+
+    func sharingMenu(for attachment: ConversationAttachment) -> MessageContextMenu.Item? {
+        guard attachment.isNoodletLink, let url = attachment.url, let id = NoodletLink.id(in: url) else { return nil }
+        let key = hubMirror(forConversation: attachment.conversationID)?.pairing.hub?.key.spaceKey
+        guard let item = everyLibraryListing.first(where: { $0.kind == .noodlet && $0.id == id && $0.hub == key }),
+              let title = sharingAction(for: item) else { return nil }
+        return .init(title: title, symbol: "person.2.badge.plus", action: { self.shareNoodlet(item) })
+    }
+
+    func shareNoodlet(_ item: LibraryListing) {
+        guard let window = NSApp.keyWindow, sharingAction(for: item) != nil else { return }
+        let source = item.hub.flatMap { mirror(withSpaceKey: $0) }
+        let managing = source?.library.share(of: item.id) != nil
+        let destinations = spaceMirrors.filter { !managing || $0 === source }.map { hub in
+            NoodletDestination(hub.pairing) { try? await hub.library.refresh() }
+        }
+        let panel = NSPanel(contentRect: .init(x: 0, y: 0, width: 460, height: 520), styleMask: [.titled], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.contentView = NSHostingView(rootView: NoodletSharing(item: item, hubs: destinations, managing: managing) {
+            guard self.sharingAction(for: item) != nil else { throw LinkError("This noodlet is no longer available.") }
+            if let source { return try await NoodletTransfer.from(source.pairing, id: item.id) }
+            guard item.hub == nil else { throw LinkError("Join this Hub again.") }
+            return try await self.localTransfer(item.id)
+        } close: { [weak panel] in
+            if let panel { panel.sheetParent?.endSheet(panel) }
+        })
+        window.beginSheet(panel)
+    }
+
+    private func localTransfer(_ id: UUID) async throws -> NoodletTransfer {
+        var request = AppletRequest(.archive)
+        request.noodletID = id
+        let snapshot = try await applets.companion(request)
+        guard let artifact = snapshot.artifactID, let revision = snapshot.revision,
+              let count = snapshot.byteCount, let manifest = snapshot.manifest else {
+            throw LinkError("Open this noodlet in Noodle Applet and try again.")
+        }
+        guard manifest.isPrivate != true else { throw NoodletTransfer.isPrivate }
+        return NoodletTransfer(id: id, revision: revision, byteCount: count, archive: { [applets] offset in
+            var piece = AppletRequest(.artifact)
+            piece.artifactID = artifact
+            piece.offset = offset
+            let reply = try await applets.companion(piece)
+            return (reply.data ?? Data(), reply.byteCount ?? 0)
+        }, read: { [applets] call in
+            var request = AppletRequest(.store)
+            request.noodletID = id
+            request.store = call
+            return try await applets.companion(request).stored ?? .null
+        })
     }
 }

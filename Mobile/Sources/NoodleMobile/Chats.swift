@@ -394,6 +394,7 @@ enum WidgetLibraryState {
         try? refreshUnsent()
         indexThreads()
         dropOldFiles()
+        library.onShareRevoked = { [weak self] id in self?.revokeSharedCopy(id) }
         discardLocalCopies(library.streamedIDs)
         Task { [weak self] in await self?.recoverSaves(reconnected: false) }
     }
@@ -2322,6 +2323,7 @@ struct AgentsView: View {
     @AppStorage(LibraryInChats.key) private var showsLibrary = false
     @State private var arrangingPins = false
     /// Something pinned or found from the Library, open over the whole screen.
+    @State private var sharingItem: LibraryItem?
     @State private var openingItem: LibraryItem?
     @State private var widgetNotice: String?
     @State private var creation = ChatCreation()
@@ -2884,6 +2886,7 @@ struct AgentsView: View {
             }
             .onChange(of: player.active?.id) { if player.active != nil { showingProfile = false } }
             .onChange(of: player.pending?.id) { if player.pending != nil { showingProfile = false } }
+            .sheet(item: $sharingItem) { item in item.sharingSheet(hubs: chats) { sharingItem = nil } }
             .sheet(isPresented: $showingLibrary, onDismiss: { librarySection = nil }) {
                 LibraryScreen(title: spaces.shown == .all ? "Library" : "\(spaceTitle) Library", items: libraryItems,
                               hubs: libraryHubs, actions: libraryActions, section: librarySection)
@@ -3187,7 +3190,7 @@ struct AgentsView: View {
             guard let link = item.prepareControllerSupportRequest(for: conversation, in: libraryItems) else { return }
             showingLibrary = false
             navigation.open(link, in: layout)
-        }, isPinned: pins.contains, setPinned: setPinned)
+        }, destinations: chats, share: { sharingItem = $0 }, isPinned: pins.contains, setPinned: setPinned)
     }
 
     private func open(_ pin: HomePin<Row>) {

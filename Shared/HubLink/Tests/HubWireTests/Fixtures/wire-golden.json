@@ -477,6 +477,16 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.adminNoodlets" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "adminNoodlets" : {
+
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.allowApprovals" : {
     "fetchesPictures" : true,
     "request" : {
@@ -2104,6 +2114,19 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.setNoodletPeople" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "setNoodletPeople" : {
+        "id" : "00000000-0000-0000-0000-000000000001",
+        "people" : [
+          "00000000-0000-0000-0000-000000000002"
+        ]
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.setNotifications" : {
     "fetchesPictures" : true,
     "request" : {
@@ -2139,6 +2162,21 @@
           "00000000-0000-0000-0000-000000000050",
           "00000000-0000-0000-0000-000000000051"
         ]
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.shareNoodlet" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "shareNoodlet" : {
+        "_0" : {
+          "data" : "AA==",
+          "id" : "00000000-0000-0000-0000-000000000001",
+          "offset" : 0,
+          "total" : 1
+        }
       }
     },
     "version" : 1,
@@ -2602,6 +2640,16 @@
           "after" : 7,
           "botID" : "00000000-0000-0000-0000-000000000001"
         }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.withdrawNoodlet" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "withdrawNoodlet" : {
+        "id" : "00000000-0000-0000-0000-000000000001"
       }
     },
     "version" : 1,

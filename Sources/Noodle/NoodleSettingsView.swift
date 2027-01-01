@@ -175,22 +175,23 @@ extension NoodleStore: BotSettingsHost {
 
 /// The device permissions Hub noodlets were granted on this Mac, each removable.
 private struct HubNoodletGrantsSection: View {
+    @Environment(NoodleStore.self) private var store
     @State private var noodlets: [NoodletGrants.Grant] = []
 
     var body: some View {
         Group {
             if !noodlets.isEmpty {
                 Section("Hub Noodlets") {
-                    ForEach(noodlets) { grant in
+                    ForEach(noodlets, id: \.scope) { grant in
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(grant.title)
+                                Text(grant.settingsTitle(on: store.hubs.hubs))
                                 Text(grant.permissions.compactMap { NoodletManifest.permissionTitles[$0] }.joined(separator: ", "))
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
                             Button("Remove") {
-                                NoodletGrants().revoke(grant.id)
+                                NoodletGrants(person: grant.person).revoke(grant.id)
                                 noodlets = NoodletGrants().all
                             }
                             .buttonStyle(.accentLink)

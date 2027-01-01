@@ -39,7 +39,24 @@ extension HubChats {
         return "Saved here. Waiting to sync"
     }
 
+    func revokeSharedCopy(_ id: UUID) {
+        if let person = pairing.status?.userID { NoodletGrants(person: person).revoke(id) }
+        let cache = NoodletCache(root: noodletCache)
+        let local = saveRoot.map { root in
+            let folder = root.appendingPathComponent(id.uuidString, isDirectory: true)
+            let local = saves(at: folder)
+            localStores.removeValue(forKey: folder)
+            saveStatus.removeValue(forKey: folder)
+            return local
+        }
+        Task {
+            await local?.revoke()
+            try? await NoodletDownload.discard(id, from: cache)
+        }
+    }
+
     func forgetSaves() {
+        library.forgetShares()
         let all = localStores.values, directory = pairing.directory.appendingPathComponent("Noodlet Saves")
         localStores.removeAll()
         saveStatus.removeAll()

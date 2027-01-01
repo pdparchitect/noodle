@@ -19,6 +19,8 @@ import SurfaceWire
     public private(set) var disabled: Bool?
     public private(set) var noodlets: [LinkKeptNoodlet]
     /// What each noodlet's manifest says, read once.
+    @ObservationIgnored public var onShareRevoked: ((UUID) -> Void)?
+    @ObservationIgnored private var generation = 0
     @ObservationIgnored private var about: [UUID: NoodletAbout] = [:]
     @ObservationIgnored private let pairing: HubPairing
     private var url: URL { pairing.directory.appendingPathComponent("noodlets.json") }
@@ -34,12 +36,25 @@ import SurfaceWire
     /// Asks the Hub for them again. A Hub from before it listed them has none.
     public func refresh() async throws {
         guard pairing.status?.hasLibrary == true else { return }
+        generation &+= 1
+        let current = generation
         guard case .noodlets(let listed, let unavailable, let disabled) = try await pairing.request(.noodlets) else { throw LinkError("The Hub sent an unexpected answer.") }
+        guard current == generation else { return }
         self.unavailable = unavailable
         if unavailable != true {
             self.disabled = disabled
             keep(listed)
+        } else if pairing.status?.acceptsNoodlets != nil && disabled == false {
+            self.disabled = disabled
+            // The companion's missing list must neither erase local entries nor preserve revoked copies.
+            keep(noodlets.filter { $0.share == nil } + listed.filter { $0.share != nil })
         }
+    }
+
+    /// End access immediately when the device leaves this account.
+    public func forgetShares() {
+        generation &+= 1
+        keep(noodlets.filter { $0.share == nil })
     }
 
     public func setPinnedAt(_ date: Date?, of id: UUID) {
@@ -71,8 +86,11 @@ import SurfaceWire
             if !purge.isEmpty { Self.removePreviews(purge, in: folder) }
         }
         guard listed != noodlets else { return }
+        let stillShared = Set(listed.compactMap { $0.share == nil ? nil : $0.id })
+        let revoked = noodlets.filter { $0.share != nil && !stillShared.contains($0.id) }
         about = Self.about(listed)
         noodlets = listed
+        for item in revoked { onShareRevoked?(item.id) }
         try? JSONEncoder().encode(listed).write(to: url, options: .atomic)
     }
 
@@ -146,7 +164,8 @@ import SurfaceWire
                 let about = about[noodlet.id]
                 // Older Hubs sent the complete manifest without a separate controller flag.
                 let hasControls = noodlet.hasControls ?? (about?.controls != nil)
-                return LibraryListing(id: noodlet.id, kind: .noodlet, title: about?.title ?? "Noodlet", category: about?.category,
+                return LibraryListing(id: noodlet.id, kind: .noodlet, title: about?.title ?? "Noodlet",
+                                      detail: noodlet.share.map { "Shared by \($0.ownerName)" }, category: about?.category,
                                       isGame: about.map { Gamepad.legacyIsGame(category: $0.category, hasControls: $0.controls != nil) } ?? false,
                                       hasControls: hasControls, isPrivate: about?.isPrivate == true, hub: key,
                                       bots: Set([noodlet.botID.flatMap(bots)].compactMap { $0 }), openedAt: noodlet.openedAt)

@@ -675,9 +675,13 @@ import ProductIdentity
         let device = access.device(for: stream.peer)
         let who = device.map { "\(access.user(for: $0)?.name ?? "Someone") on \($0.name)" } ?? "A device"
         HubLog.link.notice("\(who, privacy: .public) connected")
+        let peer = stream.peer
         stream.onClose { [weak self] in
             Task { @MainActor in
                 self?.streams[id] = nil
+                #if os(macOS) || os(Linux)
+                self?.noodlets?.shares.disconnected(peer)
+                #endif
                 // The shared subscription reports a device key, not where the device was.
                 // Check on every drop so we also catch a lost outside route.
                 self?.checkRouterSoon()
@@ -1089,11 +1093,16 @@ import ProductIdentity
             return .done
         case .pin(let pin):
             let user = try user(key)
-            try hubBots().setPinned(pin.pinned, pin.conversationID, library: await libraryItems(among: [pin.conversationID], of: user), for: user)
+            let library = await libraryItems(among: [pin.conversationID], of: user)
+            let pinKey = try noodlets?.pinKey(pin.conversationID, for: user, creating: library.contains(pin.conversationID))
+            try hubBots().setPinned(pin.pinned, pin.conversationID, library: library, for: user, pinKey: pinKey)
             return .done
         case .arrangePins(let order):
             let user = try user(key)
-            try hubBots().arrangePins(order, library: await libraryItems(among: order, of: user), for: user)
+            let library = await libraryItems(among: order, of: user)
+            var keys = [UUID: UUID]()
+            for id in library { keys[id] = try noodlets?.pinKey(id, for: user) }
+            try hubBots().arrangePins(order, library: library, for: user, pinKeys: keys)
             return .done
         case .setNotifications(let change):
             try hubBots().setNotifications(change.notifications, conversation: change.conversationID, for: try user(key))
@@ -1304,8 +1313,34 @@ import ProductIdentity
             }
             push(.noodletsChanged, to: user.id)
             return .noodlet(opened)
+        #if os(macOS) || os(Linux)
+        case .shareNoodlet(let upload):
+            let user = try user(key), store = try hubNoodlets(for: user)
+            if try await store.shares.receive(upload, user: user.id, device: key) { store.sharesChanged() }
+            return .done
+        case .setNoodletPeople(let id, let people):
+            let user = try user(key), store = try hubNoodlets(for: user)
+            try store.shares.setPeople(people, id: id, user: user)
+            store.sharesChanged()
+            return .done
+        case .withdrawNoodlet(let id):
+            let user = try user(key)
+            guard let noodlets else { throw LinkError(LinkProtocol.unknownRequest) }
+            try noodlets.shares.withdraw(id, user: user)
+            noodlets.sharesChanged()
+            return .done
+        case .adminNoodlets:
+            guard let noodlets else { throw LinkError(LinkProtocol.unknownRequest) }
+            return .noodlets(try noodlets.shares.listing(for: user(key), admin: true))
+        #else
+        case .shareNoodlet, .setNoodletPeople, .withdrawNoodlet, .adminNoodlets:
+            throw LinkError(LinkProtocol.unknownRequest)
+        #endif
         case .ownNoodlet(let id):
             let user = try user(key), noodlets = try hubNoodlets(for: user)
+            #if os(macOS) || os(Linux)
+            if let opened = try noodlets.openCopy(id, for: user) { return .noodlet(opened) }
+            #endif
             if case .card(let conversationID, let attachmentID) = card(for: .own(.noodlet(id)), of: user) {
                 return try await handle(.noodlet(conversationID: conversationID, attachmentID: attachmentID), from: key, waitsWhilePacking: waitsWhilePacking)
             }
@@ -1321,12 +1356,21 @@ import ProductIdentity
             guard try self.user(key).id == user.id, access.offers(.noodlets, to: user) else {
                 return .noodlets([], unavailable: false, disabled: true)
             }
-            guard let listed else { return .noodlets([], unavailable: true) }
-            return .noodlets(listed.map { noodlet in
-                var noodlet = noodlet
-                noodlet.pinnedAt = bots?.pinnedAt(noodlet.id)
-                return noodlet
-            }, unavailable: false, disabled: false)
+            func pinned(_ item: LinkKeptNoodlet) throws -> LinkKeptNoodlet {
+                var item = item
+                item.pinnedAt = try bots?.pinnedAt(noodlets?.pinKey(item.id, for: user) ?? item.id)
+                return item
+            }
+            guard let listed else {
+                #if os(macOS) || os(Linux)
+                // Applet may be restarting. The Hub still knows which direct shares were revoked.
+                if let shared = try noodlets?.shares.listing(for: user) {
+                    return .noodlets(try shared.map(pinned), unavailable: true, disabled: false)
+                }
+                #endif
+                return .noodlets([], unavailable: true)
+            }
+            return .noodlets(try listed.map(pinned), unavailable: false, disabled: false)
         case .noodletClip(let id, let offset):
             let user = try user(key)
             let (data, total) = try await hubNoodlets(for: user).clip(of: id, from: offset, for: user)
@@ -1424,6 +1468,12 @@ import ProductIdentity
     private func libraryItems(among ids: [UUID], of user: HubUser) async -> Set<UUID> {
         var found: Set<UUID> = []
         for id in ids {
+            #if os(macOS) || os(Linux)
+            if access.offers(.noodlets, to: user), noodlets?.shares.visible(id, to: user.id) != nil {
+                found.insert(id)
+                continue
+            }
+            #endif
             if computers?.keeps(id, for: user) == true || browsers?.keeps(id, for: user) == true {
                 found.insert(id)
             } else if bots?.keeps(conversation: id, for: user) != true, let noodlets, (try? await noodlets.maker(of: id, for: user)) != nil {
@@ -1617,6 +1667,9 @@ import ProductIdentity
                           offersComputers: user.map { access.offers(.computers, to: $0) } ?? true,
                           offersBrowsers: user.map { access.offers(.browsers, to: $0) } ?? true,
                           offersNoodlets: user.map { access.offers(.noodlets, to: $0) } ?? true)
+        #if os(macOS) || os(Linux)
+        result.acceptsNoodlets = noodlets != nil && access.acceptsNoodlets && result.offersNoodlets
+        #endif
         if addressLookup, addressTransport != nil { result.addressLookup = true }
         result.widgetAccess = bots != nil
         result.widgetPushExpiresAt = device.widgetGrant.map { Date(timeIntervalSince1970: TimeInterval($0.expiresAt)) }

@@ -100,6 +100,8 @@ struct NoodletScreen: View {
 
     private var streamOnly: Bool { item.streamsOnly(in: chats.library) }
 
+    private var shared: Bool { item.cacheHint.flatMap { chats.library.share(of: $0) } != nil }
+
     private var manifest: NoodletManifest? {
         if let readied { return readied.manifest }
         guard let id = item.cacheHint, let record = chats.library.noodlets.first(where: { $0.id == id }) else { return nil }
@@ -145,7 +147,7 @@ struct NoodletScreen: View {
         case .device?:
             if let readied {
                 NoodletDeviceScreen(chats: chats, item: item, opening: readied, showsControls: controls,
-                                    runOnHub: readied.manifest.streams && chats.streamsNoodlets ? { choose(.hub) } : nil)
+                                    runOnHub: !shared && readied.manifest.streams && chats.streamsNoodlets ? { choose(.hub) } : nil)
                     .onChange(of: chats.offersNoodlets && chats.library.noodlets.contains { $0.id == readied.id }) { _, available in
                         if !available { close() }
                     }
@@ -166,6 +168,7 @@ struct NoodletScreen: View {
 
     private func ready() async {
         guard !streamOnly else { return }
+        let directShare = shared
         do {
             let cache = NoodletCache(root: chats.noodletCache)
             let pairing = chats.pairing, source = item.source
@@ -176,15 +179,16 @@ struct NoodletScreen: View {
                 try await pairing.openNoodlet(source)
             }
             try Task.checkCancellation()
-            if opening.installed != nil, !chats.library.noodlets.contains(where: { $0.id == opening.id }) {
+            if opening.installed != nil || directShare, !chats.library.noodlets.contains(where: { $0.id == opening.id }) {
                 throw AppletError("This noodlet is no longer available.")
             }
             readied = opening
             if let requested { places.choose(requested, for: opening.id) }
-            place = opening.manifest.placement(chosen: places.chosen(opening.id), hubRuns: chats.streamsNoodlets)
-        } catch let error as LinkError where error.message == LinkProtocol.unknownRequest {
+            place = opening.manifest.placement(chosen: places.chosen(opening.id), hubRuns: !directShare && chats.streamsNoodlets)
+        } catch let error as LinkError where !directShare && error.message == LinkProtocol.unknownRequest {
             place = .hub
         } catch {
+            if directShare, !Task.isCancelled { try? await chats.refreshNoodlets(force: true) }
             failure = error.localizedDescription
         }
     }
@@ -618,6 +622,7 @@ struct NoodletDeviceScreen: View {
             // What it declares is asked once on this phone, and kept until taken back in Settings.
             let (page, host) = try await NoodletDeviceHost.page(
                 opening.id, from: root, store: store, cached: opening.installed,
+                grants: NoodletGrants(person: chats.library.share(of: opening.id) == nil ? nil : chats.pairing.status?.userID),
                 haptics: feedback.bridge, log: { Self.log.notice("\($0, privacy: .public): \($1, privacy: .private)") },
                 configure: { configuration, manifest in Self.configure(configuration, for: manifest) { readsControllers = true } }
             ) { manifest in await withCheckedContinuation { asking = (manifest, $0) } }

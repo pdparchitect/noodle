@@ -221,6 +221,10 @@ struct HubPlansSettingsView: View {
             Section {
                 Toggle("Allow Noodlets", isOn: Binding(get: { access.offersNoodlets }, set: { access.setOffers(.noodlets, $0) }))
                     .help("People’s bots can make noodlets, and people can open them.")
+                Toggle("Allow Noodlet Sharing", isOn: Binding(get: { access.offersNoodlets && access.acceptsNoodlets },
+                                                              set: { access.setAcceptsNoodlets($0) }))
+                    .help("Let people bring noodlets to this Hub and share them with others.")
+                    .disabled(!access.offersNoodlets)
                 Toggle("Allow Run on Hub", isOn: Binding(get: { access.offersNoodlets && access.streamsNoodlets },
                                                          set: { access.setStreamsNoodlets($0) }))
                     .help("People can run noodlets on this Mac and watch them live.")

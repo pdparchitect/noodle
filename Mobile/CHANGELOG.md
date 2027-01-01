@@ -15,6 +15,10 @@
 
 - Dragging a form dismisses the keyboard, even when changing Hubs leaves only a few rows in New Bot.
 
+### What to Test
+
+- Share a noodlet from Library with people on this Hub or another one. Check who shared it, try an update and make sure access ends when the owner stops sharing.
+
 ## [0.76.0] - 2027-01-01
 
 ### Added

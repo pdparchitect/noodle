@@ -1,7 +1,6 @@
 // Copyright 2027 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-#if !os(Windows)
 #if canImport(CryptoKit)
 import CryptoKit
 #else
@@ -92,6 +91,7 @@ public struct NoodletIndex: Codable, Equatable, Sendable {
         return String(decoding: digest.flatMap { [digits[Int($0 >> 4)], digits[Int($0 & 15)]] }, as: UTF8.self)
     }
 
+    #if !os(Windows)
     /// Gear v1. Reset at each file and part. The table, minimum skip and masks define the recipe.
     private static let gear: [UInt64] = {
         var x: UInt64 = 895
@@ -136,5 +136,5 @@ public struct NoodletIndex: Codable, Equatable, Sendable {
         if length > 0 { parts.append(Part(byteCount: length, sha256: hex(part.finalize()))) }
         return File(path: path, byteCount: read, sha256: hex(whole.finalize()), parts: parts)
     }
+    #endif
 }
-#endif
