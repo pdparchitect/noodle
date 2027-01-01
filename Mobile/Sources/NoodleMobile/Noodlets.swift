@@ -85,7 +85,7 @@ struct NoodletScreen: View {
         case nil:
             NavigationStack {
                 NoodletLaunchView(launch: NoodletLaunch(arrival: nil, failure: failure)) {
-                    ConsoleBackdrop(library: chats.library, item: item, isGame: false, background: Color(.systemBackground))
+                    LaunchBackdrop(library: chats.library, item: item, isGame: false, background: Color(.systemBackground))
                 } actions: {}
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done", action: close) } }
             }
@@ -216,8 +216,8 @@ struct NoodletDeviceScreen: View {
                       drawn: page?.activity.drawn, failure: failure)
     }
     private var revealed: Bool { launch == .playing }
-    private var preview: ConsoleBackdrop {
-        ConsoleBackdrop(library: chats.library, item: item, isGame: manifest.isGame, background: backdrop)
+    private var preview: LaunchBackdrop {
+        LaunchBackdrop(library: chats.library, item: item, isGame: manifest.isGame, background: backdrop)
     }
     @State private var showsControls = true
     @State private var hardware = HardwareGamepad()

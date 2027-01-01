@@ -677,7 +677,7 @@ private struct ConsoleClip: View {
 
 /// Only use the artwork already here. Shared cards carry their own picture and cannot
 /// borrow a Library clip or replay a cached card clip without asking the Hub.
-struct ConsoleBackdrop: View {
+struct LaunchBackdrop: View {
     let library: HubLibrary
     let item: LiveItem
     let isGame: Bool
