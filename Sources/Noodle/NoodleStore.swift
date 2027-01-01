@@ -65,6 +65,10 @@ final class NoodleStore {
             conversationsByID = Dictionary(conversations.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             for id in Set(old.keys).union(conversationsByID.keys) where old[id] != conversationsByID[id] {
                 conversationRevisions[id]?.value &+= 1
+                if old[id]?.archiveAt != conversationsByID[id]?.archiveAt ||
+                    old[id]?.archiveWarningID != conversationsByID[id]?.archiveWarningID {
+                    nextGroupArchiveCheck = .distantPast
+                }
             }
         }
     }
@@ -1308,6 +1312,33 @@ final class NoodleStore {
         self.conversation(withID: conversation.id) ?? conversation
     }
 
+    func canScheduleArchive(of group: BotConversation) -> Bool {
+        guard let current = conversation(withID: group.id), current.kind == .group, current.isShownHere,
+              current.keptOn == nil, current.archivedAt == nil else { return false }
+        return hubMirror(forConversation: current.id)?.schedulesGroupArchive != false
+    }
+
+    func archiveReminder(_ message: ChatMessage) -> BotConversation? {
+        guard message.author == .system, let group = conversation(withID: message.conversationID),
+              group.archiveAt != nil, group.archiveWarningID == message.id, canScheduleArchive(of: group) else { return nil }
+        return group
+    }
+
+    func keepLonger(_ message: ChatMessage, schedule: LinkGroupArchiveSchedule) {
+        guard let group = archiveReminder(message) else { return }
+        if let mirror = hubMirror(forConversation: group.id) {
+            Task {
+                do { try await mirror.keepLonger(group.id, warning: message.id, schedule: schedule) }
+                catch { errorMessage = error.localizedDescription }
+            }
+            return
+        }
+        do {
+            let updated = try repository.setGroupArchiveSchedule(schedule, conversationID: group.id)
+            try groupEdited(from: group, to: updated)
+        } catch { errorMessage = error.localizedDescription }
+    }
+
     /// Archiving keeps the bot's workspace, memory and conversations; it only stops it running.
     @discardableResult
     func setArchived(_ archived: Bool, agentID: UUID) -> Bool {
@@ -1351,16 +1382,51 @@ final class NoodleStore {
             let before = conversations.first { $0.id == conversationID }
             let updated = try repository.setConversationArchived(archived, conversationID: conversationID)
             if let index = conversations.firstIndex(where: { $0.id == conversationID }) { conversations[index] = updated }
-            restartBots(BotConversation.botsWithChangedFolders(from: before, to: updated))
-            if archived {
-                markConversationRead(conversationID)
-                if selectedConversationID == conversationID { selectedConversationID = nil }
-            }
-            refreshAppShortcuts()
+            groupArchiveChanged(from: before, to: updated)
+            relayKeptGroups()
             return true
         } catch {
             errorMessage = error.localizedDescription
             return false
+        }
+    }
+
+    private func groupArchiveChanged(from before: BotConversation?, to group: BotConversation) {
+        if agentsStarted { restartBots(BotConversation.botsWithChangedFolders(from: before, to: group)) }
+        if group.archivedAt != nil {
+            markConversationRead(group.id)
+            if selectedConversationID == group.id { selectedConversationID = nil }
+        }
+        refreshAppShortcuts()
+    }
+
+    @ObservationIgnored private var nextGroupArchiveCheck = Date.distantPast
+
+    /// The Hub decides for its groups. A group this Mac keeps can have Hub bots
+    /// in it too, so use the same local and remote working states as the sidebar.
+    func checkGroupArchives(now: Date = Date()) {
+        guard storageReady, now >= nextGroupArchiveCheck else { return }
+        do {
+            let result = try repository.checkGroupArchives(now: now, keeps: {
+                $0.isShownHere && self.hubMirror(forConversation: $0.id) == nil
+            }, isWorking: { self.runtimeStatus(for: $0) == .working })
+            if !result.changedGroupIDs.isEmpty {
+                let before = conversationsByID
+                refreshTranscripts()
+                for id in result.changedGroupIDs {
+                    guard let group = conversationsByID[id] else { continue }
+                    if group.archivedAt != nil { groupArchiveChanged(from: before[id], to: group) }
+                    // When opening only for export the bots are still held. They
+                    // read the persisted notices when allowed to start.
+                    if agentsStarted, group.archivedAt == nil { runtime.notify(participants(for: group), repository: repository) }
+                }
+                relayKeptGroups()
+                thisMac.hub?.bots.checkForChanges()
+            }
+            nextGroupArchiveCheck = result.nextCheck ?? .distantFuture
+        } catch {
+            errorMessage = error.localizedDescription
+            nextGroupArchiveCheck = now.addingTimeInterval(60)
         }
     }
 
@@ -2099,13 +2165,14 @@ final class NoodleStore {
     }
 
     func createGroup(named name: String, publicDescription: String, participantIDs: Set<UUID>, folders: [AgentFolder] = [],
-                     background: BackgroundSelection? = nil, on hub: HubMirror? = nil) -> Bool {
+                     background: BackgroundSelection? = nil, on hub: HubMirror? = nil,
+                     archiveSchedule: LinkGroupArchiveSchedule? = nil) -> Bool {
         if let hub {
             creationSheet = nil
             Task {
                 do {
                     let conversation = try await hub.createGroup(named: name, publicDescription: publicDescription,
-                                                                 agentIDs: Array(participantIDs))
+                                                                 agentIDs: Array(participantIDs), archiveSchedule: archiveSchedule)
                     openCreatedConversation(conversation, background: background)
                 } catch {
                     errorMessage = error.localizedDescription
@@ -2120,13 +2187,14 @@ final class NoodleStore {
                 publicDescription: publicDescription,
                 participantIDs: Array(participantIDs),
                 existingAgents: agents,
-                folders: folders
+                folders: folders,
+                archiveSchedule: archiveSchedule
             )
             relayKeptGroups()
             conversations.insert(conversation, at: 0)
             restartBots(BotConversation.botsWithChangedFolders(from: nil, to: conversation))
             AccessLog.groupFoldersChanged(from: nil, to: conversation) { id in agents.first { $0.id == id }?.displayName }
-            messagesByConversation[conversation.id] = []
+            messagesByConversation[conversation.id] = try repository.loadMessages(conversationID: conversation.id)
             attachmentsByConversation[conversation.id] = []
             openCreatedConversation(conversation, background: background)
             creationSheet = nil
@@ -2160,7 +2228,8 @@ final class NoodleStore {
         publicDescription: String,
         participantIDs: Set<UUID>,
         lead: UUID?? = nil,
-        folders: [AgentFolder]? = nil
+        folders: [AgentFolder]? = nil,
+        archiveSchedule: LinkGroupArchiveSchedule? = nil
     ) -> Bool {
         // Left out, the lead stays as it is.
         let lead = lead ?? conversation.lead
@@ -2169,7 +2238,7 @@ final class NoodleStore {
             Task {
                 do {
                     try await hub.updateGroup(conversation.id, named: name, publicDescription: publicDescription,
-                                              agentIDs: Array(participantIDs), lead: lead)
+                                              agentIDs: Array(participantIDs), lead: lead, archiveSchedule: archiveSchedule)
                     refreshAppShortcuts()
                 } catch {
                     errorMessage = error.localizedDescription
@@ -2185,7 +2254,8 @@ final class NoodleStore {
                 publicDescription: publicDescription,
                 participantIDs: Array(participantIDs),
                 existingAgents: agents,
-                folders: folders
+                folders: folders,
+                archiveSchedule: archiveSchedule
             )
             try groupEdited(from: conversations.first { $0.id == conversation.id } ?? conversation, to: updated)
             if updated.lead != lead { setLead(lead, of: updated) }
@@ -2206,10 +2276,11 @@ final class NoodleStore {
         restartBots(BotConversation.botsWithChangedFolders(from: before, to: updated))
         AccessLog.groupFoldersChanged(from: before, to: updated) { id in agents.first { $0.id == id }?.displayName }
         relayKeptGroups()
-        if BotConversation.editWakesMembers(from: before, to: updated) {
+        let wake = BotConversation.editWakesMembers(from: before, to: updated)
+        if wake || before.archiveAt != updated.archiveAt {
             messagesByConversation[updated.id] = try repository.loadMessages(conversationID: updated.id)
-            runtime.notify(participants(for: updated), repository: repository)
         }
+        if wake { runtime.notify(participants(for: updated), repository: repository) }
         refreshAppShortcuts()
     }
 
@@ -3469,6 +3540,7 @@ final class NoodleStore {
         catch { errorMessage = error.localizedDescription }
         if ownerAway?.isActive() == false { setOwnerAway(nil) }
         if startingAgents { startAgents() }
+        checkGroupArchives()
         transcriptRefreshTask = Task { @MainActor [weak self] in
             var nextDraftCheck = ContinuousClock.now
             var nextToolCheck = ContinuousClock.now
@@ -3482,6 +3554,7 @@ final class NoodleStore {
                     nextDraftCheck = .now + .seconds(86400)
                     try? self.drafts.prune(present: Set(all.map(\.id)).union(self.hubMirrors.flatMap(\.localConversationIDs)))
                 }
+                self.checkGroupArchives()
                 await self.processSharedInbox()
                 guard !Task.isCancelled else { break }
                 // Until the bots are started, nothing restarts or wakes one.
@@ -3514,8 +3587,11 @@ final class NoodleStore {
         harnessUpdateTask = harnessSetup.keepUpdated(runtime)
         wakeObserver = runtime.reconcileOnWake(agents: { [weak self] in self?.agents ?? [] }, repository: repository)
         hubWakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
-                                                                           object: nil, queue: .main) { [weak hubs] _ in
-            Task { @MainActor in hubs?.networkChanged() }
+                                                                           object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.hubs.networkChanged()
+                self?.checkGroupArchives()
+            }
         }
         hubs.setForeground(NSApplication.shared.isActive)
         hubActivityObservers = [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification].map { name in

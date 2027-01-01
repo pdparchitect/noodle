@@ -18,6 +18,7 @@ import ComputerBridge
 import BrowserBridge
 import Foundation
 import struct HubWire.ReactionPart
+import enum HubWire.LinkGroupArchiveSchedule
 import ProductIdentity
 
 public struct CreatedAgentWorkspace: Sendable {
@@ -66,6 +67,7 @@ public enum WorkspaceError: LocalizedError, Equatable {
     case invalidStatus
     case archivedBot(String)
     case archivedGroup
+    case invalidArchiveDate
     case everyBotArchived
 
     public var errorDescription: String? {
@@ -92,11 +94,68 @@ public enum WorkspaceError: LocalizedError, Equatable {
             return "A status is one line of at most \(AgentRecord.statusLimit) characters. Use --clear-status to remove it."
         case .archivedBot(let name):
             return "\(name) is archived."
+        case .invalidArchiveDate:
+            return "Choose a future date for archiving this group."
         case .archivedGroup:
             return "This group is archived."
         case .everyBotArchived:
             return "Every bot in this group is archived."
         }
+    }
+}
+
+public struct GroupArchiveCheck: Sendable {
+    public fileprivate(set) var nextCheck: Date?
+    public fileprivate(set) var changedGroupIDs: Set<UUID> = []
+
+    fileprivate mutating func check(at date: Date) {
+        nextCheck = min(nextCheck ?? date, date)
+    }
+}
+
+extension BotConversation {
+    public var archiveNotice: String {
+        guard let archiveAt else { return "This group will no longer archive automatically." }
+        return "This group will archive automatically at \(ToolDates.string(archiveAt))."
+    }
+}
+
+private extension BotConversation {
+    /// Resolve a relative choice only on the keeper, once. An omitted choice preserves the deadline.
+    mutating func scheduleArchive(_ schedule: LinkGroupArchiveSchedule?, now: Date) throws -> Bool {
+        guard let schedule else { return false }
+        let date: Date?
+        switch schedule {
+        case .never: date = nil
+        case .oneDay: date = now.addingTimeInterval(86_400)
+        case .oneWeek: date = now.addingTimeInterval(7 * 86_400)
+        case .at(let chosen): date = chosen
+        }
+        // conversation.json stores whole seconds.
+        let deadline = date.map { Date(timeIntervalSince1970: $0.timeIntervalSince1970.rounded(.down)) }
+        guard deadline != archiveAt else { return false }
+        if let deadline {
+            guard archivedAt == nil else { throw WorkspaceError.archivedGroup }
+            guard deadline > now, deadline <= .distantFuture else { throw WorkspaceError.invalidArchiveDate }
+        }
+        archiveAt = deadline
+        archiveWarningID = nil
+        return true
+    }
+
+    var nextArchiveCheck: Date? {
+        guard kind == .group, keptOn == nil, archivedAt == nil, let archiveAt else { return nil }
+        return archiveWarningID == nil ? archiveAt.addingTimeInterval(-3600) : archiveAt
+    }
+
+    /// When a short limit is set, its first notice is also the warning.
+    mutating func groupNotice(_ text: String, now: Date, quiet: Bool = true) -> ChatMessage {
+        let warning = archiveAt.map { $0.timeIntervalSince(now) <= 3600 } == true && archiveWarningID == nil
+        let body = warning ? text + " You can leave a short summary here before then." : text
+        var message = ChatMessage(conversationID: id, author: .system, body: body, createdAt: now, delivery: .delivered)
+        if quiet { message.quietArchiveNotice = true }
+        if warning { archiveWarningID = message.id }
+        return message
     }
 }
 
@@ -785,9 +844,94 @@ public struct WorkspaceRepository: Sendable {
             }
             guard (conversation.archivedAt != nil) != archived else { return conversation }
             conversation.archivedAt = archived ? now : nil
+            conversation.archiveAt = nil
+            conversation.archiveWarningID = nil
             try updateConversation(conversation)
             return conversation
         }
+    }
+
+    /// Only a person changes the schedule. Read the group again so keeping it longer
+    /// never overwrites a newer name, membership change or lead.
+    @discardableResult
+    public func setGroupArchiveSchedule(_ schedule: LinkGroupArchiveSchedule, conversationID: UUID,
+                                        now: Date = Date()) throws -> BotConversation {
+        guard FileManager.default.fileExists(atPath: conversationDirectory(id: conversationID).path) else {
+            throw WorkspaceError.missingConversation(conversationID)
+        }
+        return try withConversationLock(conversationID) {
+            var group = try loadConversation(id: conversationID)
+            guard group.kind == .group else { throw WorkspaceError.missingConversation(conversationID) }
+            guard try group.scheduleArchive(schedule, now: now) else { return group }
+            group.updatedAt = now
+            let notice = group.groupNotice(group.archiveNotice, now: now)
+            try saveGroup(group, with: notice)
+            return group
+        }
+    }
+
+    /// One pass on the computer that keeps the group. A late wake skips a missed warning.
+    /// Recheck under the transcript lock in case another pass, an edit or a restore won the race.
+    public func checkGroupArchives(now: Date = Date(), keeps: (BotConversation) -> Bool,
+                                   isWorking: (BotConversation) -> Bool) throws -> GroupArchiveCheck {
+        var result = GroupArchiveCheck()
+        for candidate in try loadConversations() {
+            guard let due = candidate.nextArchiveCheck, keeps(candidate) else { continue }
+            guard now >= due else { result.check(at: due); continue }
+            try withConversationLock(candidate.id) {
+                var group = try loadConversation(id: candidate.id)
+                guard let due = group.nextArchiveCheck, let deadline = group.archiveAt, keeps(group) else { return }
+                guard now >= due else { result.check(at: due); return }
+                let line: String
+                if now >= deadline {
+                    // Working is per bot. Work in another chat must not keep this group open indefinitely.
+                    let cutoff = deadline.addingTimeInterval(3600)
+                    if now < cutoff, isWorking(group) {
+                        result.check(at: min(now.addingTimeInterval(30), cutoff))
+                        return
+                    }
+                    group.archivedAt = now
+                    group.archiveAt = nil
+                    group.archiveWarningID = nil
+                    line = "Time’s up. This group was archived automatically."
+                } else {
+                    result.check(at: deadline)
+                    line = group.archiveNotice
+                }
+                let notice = group.groupNotice(line, now: now, quiet: group.archivedAt != nil)
+                try saveGroup(group, with: notice)
+                result.changedGroupIDs.insert(group.id)
+            }
+        }
+        return result
+    }
+
+    /// A device keeps the clock. Tell the Hub's bots once when its resolved date changes.
+    public func setKeptGroupArchive(_ date: Date?, conversationID: UUID) throws -> BotConversation {
+        guard FileManager.default.fileExists(atPath: conversationDirectory(id: conversationID).path) else {
+            throw WorkspaceError.missingConversation(conversationID)
+        }
+        return try withConversationLock(conversationID) {
+            var group = try loadConversation(id: conversationID)
+            guard group.kind == .group, group.keptOn != nil else { throw WorkspaceError.missingConversation(conversationID) }
+            let deadline = date.map { Date(timeIntervalSince1970: $0.timeIntervalSince1970.rounded(.down)) }
+            guard deadline != group.archiveAt else { return group }
+            group.archiveAt = deadline
+            group.archiveWarningID = nil
+            group.updatedAt = Date()
+            let notice = ChatMessage(conversationID: group.id, author: .system, body: group.archiveNotice, delivery: .delivered)
+            try saveGroup(group, with: notice)
+            return group
+        }
+    }
+
+    /// Called under the conversation lock. The marker and its notice must be saved together.
+    private func saveGroup(_ group: BotConversation, with notice: ChatMessage) throws {
+        var messages = try loadMessages(conversationID: group.id)
+        messages.append(notice)
+        let directory = conversationDirectory(id: group.id)
+        try saveGroupFiles([(directory.appendingPathComponent("conversation.json"), try Self.encoder.encode(group)),
+                            (directory.appendingPathComponent("messages.json"), try Self.encoder.encode(messages))])
     }
 
     /// Messages never reach an archived group, a bot that is archived, or a group whose bots all are.
@@ -959,6 +1103,7 @@ public struct WorkspaceRepository: Sendable {
         existingAgents: [AgentRecord],
         folders: [AgentFolder] = [],
         leadID: UUID? = nil,
+        archiveSchedule: LinkGroupArchiveSchedule? = nil,
         now: Date = Date()
     ) throws -> BotConversation {
         let name = try ConversationName.validated(rawName)
@@ -971,7 +1116,7 @@ public struct WorkspaceRepository: Sendable {
             throw WorkspaceError.missingAgent(uniqueIDs.first(where: { !knownIDs.contains($0) }) ?? UUID())
         }
 
-        let conversation = BotConversation(
+        var conversation = BotConversation(
             displayName: name,
             publicDescription: Self.normalizedOptionalText(publicDescription),
             kind: .group,
@@ -981,7 +1126,11 @@ public struct WorkspaceRepository: Sendable {
             folders: try validatedGroupFolders(folders),
             leadID: leadID
         )
-        try createConversationFiles(conversation)
+        var messages: [ChatMessage] = []
+        if try conversation.scheduleArchive(archiveSchedule, now: now) {
+            messages.append(conversation.groupNotice(conversation.archiveNotice, now: now))
+        }
+        try createConversationFiles(conversation, messages: messages)
         return conversation
     }
 
@@ -1014,10 +1163,12 @@ public struct WorkspaceRepository: Sendable {
         participantIDs: [UUID],
         existingAgents: [AgentRecord],
         folders: [AgentFolder]? = nil,
+        archiveSchedule: LinkGroupArchiveSchedule? = nil,
         now: Date = Date()
     ) throws -> BotConversation {
         let folders = try folders.map(validatedGroupFolders)
-        return try editGroup(conversationID: conversationID, existingAgents: existingAgents, folders: folders, now: now) { _ in
+        return try editGroup(conversationID: conversationID, existingAgents: existingAgents, folders: folders,
+                             archiveSchedule: archiveSchedule, now: now) { _ in
             (rawName, publicDescription, participantIDs)
         }.after
     }
@@ -1075,6 +1226,7 @@ public struct WorkspaceRepository: Sendable {
         conversationID: UUID,
         existingAgents: [AgentRecord],
         folders: [AgentFolder]??,
+        archiveSchedule: LinkGroupArchiveSchedule? = nil,
         now: Date,
         edit: (BotConversation) throws -> (name: String, description: String?, participants: [UUID])
     ) throws -> (before: BotConversation, after: BotConversation) {
@@ -1108,7 +1260,8 @@ public struct WorkspaceRepository: Sendable {
             let removedIDs = previousIDs.subtracting(uniqueIDs)
             let normalizedDescription = Self.normalizedOptionalText(publicDescription)
             let descriptionChanged = conversation.publicDescription != normalizedDescription
-            let needsNotice = !addedIDs.isEmpty || !removedIDs.isEmpty || descriptionChanged
+            let scheduleChanged = try conversation.scheduleArchive(archiveSchedule, now: now)
+            let needsNotice = !addedIDs.isEmpty || !removedIDs.isEmpty || descriptionChanged || scheduleChanged
             var messages = needsNotice ? try loadMessages(conversationID: conversation.id) : []
             if !addedIDs.isEmpty {
                 let messageCount = messages.count
@@ -1146,46 +1299,51 @@ public struct WorkspaceRepository: Sendable {
                 if descriptionChanged {
                     changes.append(.descriptionChanged(normalizedDescription))
                 }
-                messages.append(ChatMessage(
-                    conversationID: conversation.id,
-                    author: .system,
-                    body: changes.map(\.body).joined(separator: " "),
-                    createdAt: now,
-                    delivery: .delivered
-                ))
+                var lines = changes.map(\.body)
+                if scheduleChanged || (!addedIDs.isEmpty && conversation.archiveAt != nil) {
+                    lines.append(conversation.archiveNotice)
+                    messages.append(conversation.groupNotice(lines.joined(separator: " "), now: now, quiet: changes.isEmpty))
+                } else {
+                    messages.append(ChatMessage(conversationID: conversation.id, author: .system,
+                                                body: lines.joined(separator: " "), createdAt: now, delivery: .delivered))
+                }
             }
             let directory = conversationDirectory(id: conversation.id)
             var writes = [(directory.appendingPathComponent("conversation.json"), try encoder.encode(conversation))]
             writes.append(contentsOf: inboxWrites)
             if needsNotice { writes.append((directory.appendingPathComponent("messages.json"), try encoder.encode(messages))) }
-            // Prepare every destination before publishing anything, then undo only
-            // completed writes if a later atomic replacement fails. The conversation
-            // lock also protects the notice from racing transcript appends.
-            let previous = try writes.map { file, _ in
-                FileManager.default.fileExists(atPath: file.path) ? try Data(contentsOf: file) : nil
-            }
-            var completed = 0
-            do {
-                for (file, data) in writes {
-                    try AtomicFile.write(data, to: file)
-                    completed += 1
-                }
-            } catch {
-                let saveError = error
-                var restoreError: Error?
-                for index in (0..<completed).reversed() {
-                    do {
-                        if let data = previous[index] { try AtomicFile.write(data, to: writes[index].0) }
-                        else { try FileManager.default.removeItem(at: writes[index].0) }
-                    } catch { if restoreError == nil { restoreError = error } }
-                }
-                if let restoreError {
-                    throw NSError(domain: "Noodle.GroupEdit", code: 1, userInfo: [NSLocalizedDescriptionKey:
-                        "\(saveError.localizedDescription) Previous group settings could not be fully restored: \(restoreError.localizedDescription)"])
-                }
-                throw saveError
-            }
+            try saveGroupFiles(writes)
             return (before, conversation)
+        }
+    }
+
+    private func saveGroupFiles(_ writes: [(URL, Data)]) throws {
+        // Prepare every destination before publishing anything, then undo only
+        // completed writes if a later atomic replacement fails. The conversation
+        // lock also protects the notice from racing transcript appends.
+        let previous = try writes.map { file, _ in
+            FileManager.default.fileExists(atPath: file.path) ? try Data(contentsOf: file) : nil
+        }
+        var completed = 0
+        do {
+            for (file, data) in writes {
+                try AtomicFile.write(data, to: file)
+                completed += 1
+            }
+        } catch {
+            let saveError = error
+            var restoreError: Error?
+            for index in (0..<completed).reversed() {
+                do {
+                    if let data = previous[index] { try AtomicFile.write(data, to: writes[index].0) }
+                    else { try FileManager.default.removeItem(at: writes[index].0) }
+                } catch { if restoreError == nil { restoreError = error } }
+            }
+            if let restoreError {
+                throw NSError(domain: "Noodle.GroupEdit", code: 1, userInfo: [NSLocalizedDescriptionKey:
+                    "\(saveError.localizedDescription) Previous group settings could not be fully restored: \(restoreError.localizedDescription)"])
+            }
+            throw saveError
         }
     }
 
@@ -1206,22 +1364,10 @@ public struct WorkspaceRepository: Sendable {
             conversation.leadID = agentID
             conversation.updatedAt = now
             let name = agentID.flatMap { id in existingAgents.first { $0.id == id }?.displayName }
-            var messages = try loadMessages(conversationID: conversation.id)
-            messages.append(ChatMessage(conversationID: conversation.id, author: .system,
-                                        body: GroupNotice.leadChanged(agentID == nil ? nil : name ?? "A bot").body,
-                                        createdAt: now, delivery: .delivered))
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .iso8601
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-            let directory = conversationDirectory(id: conversation.id)
-            let previous = try Data(contentsOf: directory.appendingPathComponent("conversation.json"))
-            try AtomicFile.write(try encoder.encode(conversation), to: directory.appendingPathComponent("conversation.json"))
-            do {
-                try AtomicFile.write(try encoder.encode(messages), to: directory.appendingPathComponent("messages.json"))
-            } catch {
-                try? AtomicFile.write(previous, to: directory.appendingPathComponent("conversation.json"))
-                throw error
-            }
+            let notice = ChatMessage(conversationID: conversation.id, author: .system,
+                                     body: GroupNotice.leadChanged(agentID == nil ? nil : name ?? "A bot").body,
+                                     createdAt: now, delivery: .delivered)
+            try saveGroup(conversation, with: notice)
             return conversation
         }
     }
@@ -1292,16 +1438,19 @@ public struct WorkspaceRepository: Sendable {
         return conversation
     }
 
-    private func createConversationFiles(_ conversation: BotConversation) throws {
+    private func createConversationFiles(_ conversation: BotConversation, messages: [ChatMessage] = []) throws {
         try prepare()
         let directory = conversationDirectory(id: conversation.id)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-        try write(conversation, to: directory.appendingPathComponent("conversation.json"))
-        try write([ChatMessage](), to: directory.appendingPathComponent("messages.json"))
-        try FileManager.default.createDirectory(
-            at: attachmentsDirectory(conversationID: conversation.id),
-            withIntermediateDirectories: true
-        )
+        do {
+            try FileManager.default.createDirectory(at: attachmentsDirectory(conversationID: conversation.id), withIntermediateDirectories: true)
+            try write(messages, to: directory.appendingPathComponent("messages.json"))
+            // Publish the conversation only once its initial notices are ready.
+            try write(conversation, to: directory.appendingPathComponent("conversation.json"))
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
     }
 
     /// `id`, `originalFilename` and `annotation` let a copy from elsewhere, such as a Noodle Hub, keep the original's.

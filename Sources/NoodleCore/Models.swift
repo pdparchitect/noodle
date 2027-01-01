@@ -158,6 +158,9 @@ public struct BotConversation: Identifiable, Codable, Hashable, Sendable {
     public var updatedAt: Date
     /// Only groups are archived; a bot's direct conversation follows its bot.
     public var archivedAt: Date?
+    /// The keeper's deadline, and the one line that offers to keep this group longer.
+    public var archiveAt: Date?
+    public var archiveWarningID: UUID?
     /// Folders a group on this Mac shares with its bots; nil when there are none.
     public var folders: [AgentFolder]?
     /// On a Noodle Hub, someone the bot's owner shared it with, who talks with it here.
@@ -329,6 +332,8 @@ public struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
     /// The `PrivateShare` its card shows; what was shared is never in the message.
     public var share: UUID?
     public var toolRequest: ToolRequest?
+    /// A schedule edit is visible in the transcript but must not start a turn on a mirror.
+    public var quietArchiveNotice: Bool?
 
     public init(
         id: UUID = UUID(),

@@ -118,7 +118,7 @@ can add an address of your own.
 ## Features
 
 - **Persistent agents** with their own workspace, backstory, and history.
-- **Groups** of bots working toward a shared goal. On Mac, click a bot’s picture to find your groups with it.
+- **Groups** of bots working toward a shared goal. On Mac, click a bot’s picture to find your groups with it. You can [archive a group automatically](docs/usage.md#archive-a-group-automatically) when its work is due.
 - **Restricted by default**, with per-bot folder sharing.
 - **Computers, browsers, and applets** your bots can use and build.
 - **Shared harnesses**: run bots on a Noodle Hub that lends you its sign-ins.

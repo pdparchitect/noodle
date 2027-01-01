@@ -14,6 +14,114 @@ import XCTest
         return f
     }
 
+    func testOnlyTheCurrentReminderCanExtendTheDeadline() throws {
+        let f = try fixture()
+        f.store.startAgents()
+        let bot = try XCTUnwrap(f.runtime.factory.processes.first { $0.configuration.id == f.a.id })
+        let before = bot.notifications.count
+        XCTAssertTrue(f.store.createGroup(named: "Trip", publicDescription: "", participantIDs: [f.a.id], archiveSchedule: .oneDay))
+        XCTAssertEqual(bot.notifications.count, before)
+        let group = try XCTUnwrap(f.store.selectedConversation)
+        let deadline = try XCTUnwrap(group.archiveAt)
+        XCTAssertTrue(f.store.canScheduleArchive(of: group))
+        XCTAssertFalse(f.store.canScheduleArchive(of: f.directA))
+        XCTAssertEqual(f.store.messages(for: group).count, 1)
+        XCTAssertNil(f.store.archiveReminder(try XCTUnwrap(f.store.messages(for: group).first)))
+        f.store.checkGroupArchives(now: deadline.addingTimeInterval(-3600))
+        let warning = try XCTUnwrap(f.store.messages(for: group).last)
+        XCTAssertEqual(f.store.archiveReminder(warning)?.id, group.id)
+        XCTAssertEqual(bot.notifications.count, before + 1)
+        f.store.checkGroupArchives(now: deadline.addingTimeInterval(-100))
+        XCTAssertEqual(f.store.messages(for: group).count, 2)
+
+        f.store.keepLonger(warning, schedule: .oneWeek)
+        XCTAssertEqual(bot.notifications.count, before + 1)
+        let extended = try XCTUnwrap(f.store.conversation(withID: group.id)?.archiveAt)
+        XCTAssertGreaterThan(extended, deadline)
+        XCTAssertNil(f.store.archiveReminder(warning))
+        f.store.keepLonger(warning, schedule: .never)
+        XCTAssertEqual(f.store.conversation(withID: group.id)?.archiveAt, extended)
+        f.store.checkGroupArchives(now: extended.addingTimeInterval(-3600))
+        let latest = try XCTUnwrap(f.store.messages(for: group).last)
+        XCTAssertNotEqual(latest.id, warning.id)
+        XCTAssertEqual(f.store.archiveReminder(latest)?.id, group.id)
+        f.store.keepLonger(latest, schedule: .never)
+        XCTAssertNil(f.store.conversation(withID: group.id)?.archiveAt)
+        XCTAssertNil(f.store.archiveReminder(latest))
+        f.store.checkGroupArchives(now: extended)
+        XCTAssertNil(f.store.conversation(withID: group.id)?.archivedAt)
+    }
+
+    func testExpiryWaitsForAWorkingMemberAndKeepsTheDraftAfterRestore() throws {
+        let f = try fixture()
+        let group = try f.group()
+        let worker = try f.runtime.start(f.b)
+        XCTAssertTrue(f.store.updateGroup(group, named: group.displayName, publicDescription: "Shared research",
+                                          participantIDs: [f.a.id, f.b.id], archiveSchedule: .at(Date().addingTimeInterval(300))))
+        let deadline = try XCTUnwrap(f.store.conversation(withID: group.id)?.archiveAt)
+        let warning = try XCTUnwrap(f.store.messages(for: group).last)
+        XCTAssertEqual(f.store.archiveReminder(warning)?.id, group.id)
+        f.store.setDraft("Unsent", for: group.id)
+        worker.transition(.working)
+        f.store.checkGroupArchives(now: deadline)
+        XCTAssertNil(f.store.conversation(withID: group.id)?.archivedAt)
+        worker.transition(.ready)
+        f.store.checkGroupArchives(now: deadline.addingTimeInterval(29))
+        XCTAssertNil(f.store.conversation(withID: group.id)?.archivedAt)
+        f.store.checkGroupArchives(now: deadline.addingTimeInterval(30))
+        XCTAssertNotNil(f.store.conversation(withID: group.id)?.archivedAt)
+        XCTAssertNil(f.store.selectedConversationID)
+        XCTAssertFalse(f.store.canScheduleArchive(of: group))
+        XCTAssertNil(f.store.archiveReminder(warning))
+        let history = f.store.messages(for: group)
+        XCTAssertEqual(history.count, 2)
+        XCTAssertTrue(f.store.setArchived(false, conversationID: group.id))
+        XCTAssertNil(f.store.conversation(withID: group.id)?.archiveAt)
+        XCTAssertEqual(f.store.messages(for: group), history)
+        XCTAssertEqual(f.store.draft(for: group.id), "Unsent")
+    }
+
+    func testBusyBotCannotDelayArchivingPastOneHour() throws {
+        let f = try fixture()
+        let group = try f.group([f.a.id])
+        let worker = try f.runtime.start(f.a)
+        XCTAssertTrue(f.store.updateGroup(group, named: group.displayName, publicDescription: "Shared research",
+                                          participantIDs: [f.a.id], archiveSchedule: .oneDay))
+        let deadline = try XCTUnwrap(f.store.conversation(withID: group.id)?.archiveAt)
+        worker.transition(.working)
+        f.store.checkGroupArchives(now: deadline.addingTimeInterval(3599))
+        XCTAssertNil(f.store.conversation(withID: group.id)?.archivedAt)
+        f.store.checkGroupArchives(now: deadline.addingTimeInterval(3600))
+        XCTAssertNotNil(f.store.conversation(withID: group.id)?.archivedAt)
+    }
+
+    func testStartupWhileBotsAreHeldSkipsExpiredHubMirrorsAndChecksLocalGroups() throws {
+        let f = try fixture()
+        let past = Date().addingTimeInterval(-100_000)
+        func make(_ name: String) throws -> BotConversation {
+            try f.repository.createGroup(named: name, participantIDs: [f.a.id], existingAgents: [f.a],
+                                         archiveSchedule: .oneDay, now: past)
+        }
+        let local = try make("Local"), remote = try make("Remote")
+        let folder = f.repository.rootURL.appendingPathComponent("Hubs/\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let hub: [String: Any] = ["name": "Studio", "key": LinkIdentity().publicKey.x963.base64EncodedString(),
+                                  "endpoints": [], "userName": "Ada"]
+        let entry: [String: Any] = ["remote": UUID().uuidString, "conversation": remote.id.uuidString, "synced": 0]
+        try JSONSerialization.data(withJSONObject: hub).write(to: folder.appendingPathComponent("hub.json"))
+        try JSONSerialization.data(withJSONObject: [entry]).write(to: folder.appendingPathComponent("groups.json"))
+        let store = NoodleStore(repository: f.repository, runtime: f.runtime.runtime, connectsServices: false)
+        defer { store.stopMonitoring() }
+        XCTAssertNotNil(store.hubMirror(forConversation: remote.id))
+        XCTAssertFalse(store.canScheduleArchive(of: remote), "A Hub without the capability cannot edit deadlines")
+        store.startMonitoring(startingAgents: false)
+        XCTAssertNotNil(store.conversation(withID: local.id)?.archivedAt)
+        XCTAssertEqual(store.messages(for: local).count, 2)
+        XCTAssertNil(store.conversation(withID: remote.id)?.archivedAt)
+        XCTAssertEqual(store.conversation(withID: remote.id)?.archiveAt, remote.archiveAt)
+        XCTAssertTrue(f.runtime.factory.processes.isEmpty)
+    }
+
     func testCreateGroupPersistsNormalizedDetailsAndSelectsIt() throws {
         let f = try fixture()
         f.store.creationSheet = .group

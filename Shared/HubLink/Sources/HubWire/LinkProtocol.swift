@@ -1621,6 +1621,8 @@ public struct LinkStatus: Codable, Equatable, Sendable {
     /// Whether the user's groups here may hold bots their devices run, as `hostedMembers` lists them, so a Mac may
     /// offer its own bots for a group here.
     public var hostsGroupMembers: Bool
+    /// Only true authorizes a device to send group archive commands. Older Hubs omit this.
+    public var schedulesGroupArchive: Bool?
     /// Whether the Hub shows its user their own bots' activity, with `activity` and `watchActivity`, so a device may offer
     /// Show Activity for them.
     public var showsActivity: Bool
@@ -1654,7 +1656,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
                 stopsBots: Bool = false, hostsGroupMembers: Bool = false, showsActivity: Bool = false,
                 browsesComputerFiles: Bool = false, opensComputerTerminals: Bool = false,
                 hasLibrary: Bool = false, streamsNoodlets: Bool = true, offersComputers: Bool = true,
-                offersBrowsers: Bool = true, offersNoodlets: Bool = true) {
+                offersBrowsers: Bool = true, offersNoodlets: Bool = true, schedulesGroupArchive: Bool? = nil) {
         self.hubName = hubName
         self.userName = userName
         self.planName = planName
@@ -1678,6 +1680,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         self.suspendsBots = suspendsBots
         self.stopsBots = stopsBots
         self.hostsGroupMembers = hostsGroupMembers
+        self.schedulesGroupArchive = schedulesGroupArchive
         self.showsActivity = showsActivity
         self.browsesComputerFiles = browsesComputerFiles
         self.opensComputerTerminals = opensComputerTerminals
@@ -1691,7 +1694,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case hubName, userName, planName, harnesses, endpoints, protocolVersion, canPairDevices, isAdmin, canShareBots, userID, avatar, imageModel,
              keepsAnnotations, signsInToBrowsers, ringsThroughPush, callPushExpiresAt, addressLookup, widgetAccess, widgetPush, widgetPushExpiresAt, explainsPauses, mutesGroups,
-             notifiesMentions, groupNotifications, suspendsBots, stopsBots, hostsGroupMembers, showsActivity, browsesComputerFiles,
+             notifiesMentions, groupNotifications, suspendsBots, stopsBots, hostsGroupMembers, schedulesGroupArchive, showsActivity, browsesComputerFiles,
              opensComputerTerminals, hasLibrary, acceptsNoodlets, streamsNoodlets, offersComputers, offersBrowsers, offersNoodlets
     }
 
@@ -1724,6 +1727,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         suspendsBots = try c.decode(.suspendsBots, or: false)
         stopsBots = try c.decode(.stopsBots, or: false)
         hostsGroupMembers = try c.decode(.hostsGroupMembers, or: false)
+        schedulesGroupArchive = try c.decodeIfPresent(Bool.self, forKey: .schedulesGroupArchive)
         showsActivity = try c.decode(.showsActivity, or: false)
         browsesComputerFiles = try c.decode(.browsesComputerFiles, or: false)
         opensComputerTerminals = try c.decode(.opensComputerTerminals, or: false)
@@ -2390,6 +2394,14 @@ public struct LinkTaskReference: Codable, Equatable, Sendable {
     public init(id: UUID, botID: UUID, title: String) { self.id = id; self.botID = botID; self.title = title }
 }
 
+/// A one-time instruction to the keeper. Relative durations start when the keeper applies the change.
+public enum LinkGroupArchiveSchedule: Codable, Equatable, Sendable {
+    case never
+    case oneDay
+    case oneWeek
+    case at(Date)
+}
+
 /// What a device sets on a group it makes or edits on the Hub.
 public struct LinkGroupDraft: Codable, Equatable, Sendable {
     public var name: String
@@ -2402,13 +2414,26 @@ public struct LinkGroupDraft: Codable, Equatable, Sendable {
     /// For a group a device keeps itself, its ID on that device: the Hub keeps a copy for its bots in it, which only
     /// that device lists, changes and writes in for the person. Nil for a group kept on the Hub.
     public var keptAs: UUID?
+    /// Hub-kept groups only. Omission preserves the deadline on edits. Send .never to clear it.
+    /// Omit this command in returned drafts so an unrelated edit cannot restart the clock.
+    public var archiveSchedule: LinkGroupArchiveSchedule?
+    /// A device keeping the group supplies its resolved deadline on the copy for the Hub's bots.
+    /// The device alone runs the timer. Returned copies keep this date.
+    public var keptArchiveAt: Date?
+    /// Send true without a date to clear a copy's deadline. Omitting both preserves it.
+    /// Like archiveSchedule, this command is absent from returned drafts.
+    public var keptArchiveCleared: Bool?
 
-    public init(name: String, publicDescription: String = "", botIDs: [UUID], leadID: UUID? = nil, keptAs: UUID? = nil) {
+    public init(name: String, publicDescription: String = "", botIDs: [UUID], leadID: UUID? = nil, keptAs: UUID? = nil,
+                archiveSchedule: LinkGroupArchiveSchedule? = nil, keptArchiveAt: Date? = nil, keptArchiveCleared: Bool? = nil) {
         self.name = name
         self.publicDescription = publicDescription
         self.botIDs = botIDs
         self.leadID = leadID
         self.keptAs = keptAs
+        self.archiveSchedule = archiveSchedule
+        self.keptArchiveAt = keptArchiveAt
+        self.keptArchiveCleared = keptArchiveCleared
     }
 }
 
@@ -2424,6 +2449,10 @@ public struct LinkGroup: Codable, Equatable, Identifiable, Sendable {
     public var readUpTo: Date?
     /// When it was archived: it keeps its messages but takes no new ones. Its bots keep running.
     public var archivedAt: Date?
+    /// The resolved deadline. Work in progress can defer the actual archive.
+    public var archiveAt: Date?
+    /// Only this reminder offers Keep Longer. Earlier reminders remain in the transcript.
+    public var archiveWarningID: UUID?
     /// Its background. Nil from a Hub that does not keep backgrounds.
     public var background: LinkBackground?
     /// When its user pinned it, which orders pins. Nil when not pinned, or from a Hub without pins.
@@ -2437,7 +2466,7 @@ public struct LinkGroup: Codable, Equatable, Identifiable, Sendable {
 
     public init(id: UUID, draft: LinkGroupDraft, createdAt: Date, readUpTo: Date? = nil, archivedAt: Date? = nil,
                 background: LinkBackground? = nil, pinnedAt: Date? = nil, notifications: LinkNotifications? = nil,
-                hostedMembers: [LinkHostedMember]? = nil) {
+                hostedMembers: [LinkHostedMember]? = nil, archiveAt: Date? = nil, archiveWarningID: UUID? = nil) {
         self.id = id
         self.draft = draft
         self.createdAt = createdAt
@@ -2447,6 +2476,8 @@ public struct LinkGroup: Codable, Equatable, Identifiable, Sendable {
         self.pinnedAt = pinnedAt
         self.notifications = notifications
         self.hostedMembers = hostedMembers
+        self.archiveAt = archiveAt
+        self.archiveWarningID = archiveWarningID
     }
 
     /// Whether its replies notify nothing and count as nothing unread.
@@ -2753,6 +2784,7 @@ public struct LinkMessage: Codable, Equatable, Identifiable, Sendable {
     /// The private share its card shows, one of its bot's `shares`; one no longer there has ended.
     public var share: UUID?
     public var toolRequest: LinkToolRequest?
+    public var quietArchiveNotice: Bool?
 
     public init(id: UUID, conversationID: UUID, author: Author, body: String, createdAt: Date, delivered: Bool,
                 attachments: [LinkAttachment] = [], reactions: [LinkReaction] = [], call: LinkCallRecord? = nil,
@@ -2771,7 +2803,7 @@ public struct LinkMessage: Codable, Equatable, Identifiable, Sendable {
         self.delivered = delivered
     }
 
-    private enum CodingKeys: String, CodingKey { case id, conversationID, author, body, createdAt, delivered, attachments, reactions, call, task, share, toolRequest }
+    private enum CodingKeys: String, CodingKey { case id, conversationID, author, body, createdAt, delivered, attachments, reactions, call, task, share, toolRequest, quietArchiveNotice }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -2787,6 +2819,7 @@ public struct LinkMessage: Codable, Equatable, Identifiable, Sendable {
         task = try c.decodeIfPresent(LinkTaskReference.self, forKey: .task)
         share = try c.decodeIfPresent(UUID.self, forKey: .share)
         toolRequest = try c.decodeIfPresent(LinkToolRequest.self, forKey: .toolRequest)
+        quietArchiveNotice = try c.decodeIfPresent(Bool.self, forKey: .quietArchiveNotice)
     }
 }
 

@@ -1160,7 +1160,34 @@ enum WidgetLibraryState {
     }
 
     /// Makes a group of this user's bots on the Hub.
+    var schedulesGroupArchive: Bool { pairing.status?.schedulesGroupArchive == true }
+
+    func canScheduleArchive(_ group: LinkGroup?) -> Bool {
+        schedulesGroupArchive && group?.archivedAt == nil && group?.draft.keptAs == nil
+    }
+
+    func archiveReminder(_ message: LinkMessage) -> LinkGroup? {
+        guard message.author == .system, let group = thread(of: message.conversationID)?.group,
+              canScheduleArchive(group), group.archiveAt != nil, group.archiveWarningID == message.id else { return nil }
+        return group
+    }
+
+    func keepLonger(_ message: LinkMessage, schedule: LinkGroupArchiveSchedule) async throws {
+        guard archiveReminder(message) != nil else { return }
+        // Saving sends the whole draft. Refresh members and name, and recheck the warning
+        // in case another device changed the group while the menu was open.
+        _ = try await listGroups()
+        guard var group = archiveReminder(message) else {
+            throw LinkError("This group’s time limit has changed. Check Group Info.")
+        }
+        group.draft.archiveSchedule = schedule
+        try await updateGroup(group)
+    }
+
     func createGroup(_ draft: LinkGroupDraft) async throws -> LinkGroup {
+        guard draft.archiveSchedule == nil || schedulesGroupArchive else {
+            throw LinkError("This Hub doesn’t support automatic archiving.")
+        }
         guard case .group(let group) = try await pairing.request(.createGroup(draft)) else {
             throw LinkError("The Hub sent an unexpected answer.")
         }
@@ -1170,6 +1197,9 @@ enum WidgetLibraryState {
     }
 
     func updateGroup(_ group: LinkGroup) async throws {
+        guard group.draft.archiveSchedule == nil || canScheduleArchive(thread(group.id)?.group ?? group) else {
+            throw LinkError("Automatic archiving isn’t available for this group.")
+        }
         guard case .group(let updated) = try await pairing.request(.updateGroup(id: group.id, group.draft)) else {
             throw LinkError("The Hub sent an unexpected answer.")
         }
@@ -5360,6 +5390,42 @@ enum AuthorAvatar: Equatable {
     case departed
 }
 
+private struct GroupNotice: View {
+    let chats: HubChats
+    let message: LinkMessage
+    @State private var saving = false
+    @State private var problem: String?
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Text(message.body).foregroundStyle(.secondary)
+            if chats.archiveReminder(message) != nil {
+                Menu("Keep Longer") {
+                    Button("After 1 Day") { keep(.oneDay) }
+                    Button("After 1 Week") { keep(.oneWeek) }
+                    Button("Never Archive Automatically") { keep(.never) }
+                }
+                .disabled(saving)
+                if let problem { Text(problem).foregroundStyle(.red) }
+            }
+        }
+        .font(.footnote)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+    }
+
+    private func keep(_ schedule: LinkGroupArchiveSchedule) {
+        saving = true
+        problem = nil
+        Task {
+            defer { saving = false }
+            do { try await chats.keepLonger(message, schedule: schedule) }
+            catch { problem = error.localizedDescription }
+        }
+    }
+}
+
 private struct Bubble: View {
     let chats: HubChats
     let thread: HubThread
@@ -5394,8 +5460,7 @@ private struct Bubble: View {
     var body: some View {
         switch message.author {
         case .system:
-            Text(message.body).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity).padding(.vertical, 4)
+            GroupNotice(chats: chats, message: message)
         case .you:
             let failed = unsentActions(message)
             HStack {
@@ -5976,6 +6041,7 @@ struct GroupEditor: View {
     private let created: (HubChats, LinkGroup) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var draft: LinkGroupDraft
+    @State private var archive: GroupArchiveChoice
     @State private var saving = false
     @State private var cancelled = false
     @State private var confirmingDelete = false
@@ -5994,6 +6060,7 @@ struct GroupEditor: View {
         self.group = group
         self.hubs = hubs
         self.created = created
+        _archive = State(initialValue: GroupArchiveChoice(group?.archiveAt, restoring: restoredDraft?.archiveSchedule))
         _draft = State(initialValue: restoredDraft ?? group?.draft ?? LinkGroupDraft(name: "", botIDs: []))
         _listedFirst = State(initialValue: Set(group?.draft.botIDs ?? []))
     }
@@ -6005,6 +6072,7 @@ struct GroupEditor: View {
         } set: { name in
             guard let hub = hubs.first(where: { CurrentHub.name(of: $0.pairing) == name }), hub !== chats else { return }
             chats = hub
+            if !hub.schedulesGroupArchive { archive = GroupArchiveChoice() }
             draft.botIDs = []
         }
     }
@@ -6036,6 +6104,10 @@ struct GroupEditor: View {
         return { members.contains(CustomSpace.Member(hub: hub, id: $0.conversationID)) }
     }
 
+    private var currentGroup: LinkGroup? {
+        group.flatMap { chats.thread($0.id)?.group } ?? group
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -6051,6 +6123,18 @@ struct GroupEditor: View {
                                 Text(hub.pairing.hubName).tag(CurrentHub.name(of: hub.pairing))
                             }
                         }
+                    }
+                }
+                if chats.canScheduleArchive(currentGroup) {
+                    Section {
+                        GroupArchivePicker(choice: $archive)
+                    } footer: {
+                        if let date = currentGroup?.archiveAt, archive.schedule == nil {
+                            Text(GroupArchiveChoice.detail(date))
+                        }
+                    }
+                    .onChange(of: currentGroup?.archiveAt) { _, date in
+                        if archive.schedule == nil { archive = GroupArchiveChoice(date) }
                     }
                 }
                 Section("Members") {
@@ -6087,9 +6171,11 @@ struct GroupEditor: View {
             .modifier(AgentProfileSheet(chats: chats, profile: $profile, open: { id in
                 guard let group, let opener else { return }
                 dismiss()
-                if id != group.id || draft != group.draft {
+                var pending = draft
+                pending.archiveSchedule = archive.schedule
+                if id != group.id || pending != group.draft {
                     let origin = ChatLink(hub: CurrentHub.name(of: chats.pairing), thread: group.id)
-                    opener.fromSheet(chats, id, .members(origin, draft == group.draft ? nil : draft))
+                    opener.fromSheet(chats, id, .members(origin, pending == group.draft ? nil : pending))
                 } else {
                     opener.open(chats, id)
                 }
@@ -6207,6 +6293,7 @@ struct GroupEditor: View {
     private func save() {
         draft.name = draft.name.trimmingCharacters(in: .whitespaces)
         draft.botIDs = members
+        draft.archiveSchedule = archive.schedule
         if let lead = draft.leadID, !members.contains(lead) { draft.leadID = nil }
         saving = true
         problem = nil

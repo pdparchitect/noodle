@@ -5,6 +5,7 @@
 ### Added
 
 - Tap a bot’s picture in a chat, Group Info or Library to find your groups with that bot, most recent first.
+- Choose when to archive a group in New Group or Group Info. Tap Keep Longer on the reminder in chat to give the group more time.
 
 ### Changed
 
@@ -18,6 +19,7 @@
 
 - Open chats and scroll during a burst of messages, first without widgets and then with Bots and Noodlets on the Home Screen. Change a pin or space and return to the Home Screen. Check the order, pictures and unread counts.
 - Open a bot’s profile from a chat, Group Info and Library. Check that up to three groups appear on the profile and that Groups opens a longer list. Choose a group and go back. Check that archived groups and groups from other Hubs stay out of the list.
+- On iPhone and iPad, set a group to archive in a day. Rename it and check that the deadline stays the same. Pick a time a few minutes away, tap Keep Longer on the reminder and check that only the latest reminder offers it. Let the group archive, then bring it back and check that its messages remain and the setting reads Never.
 - Tap a large picture or video on a slow connection. Check that the preview shows the thumbnail and progress, and the chat stays free of spinners. Tap Done, reopen it, interrupt the connection and try again. Check that saved files still open offline and that you can swipe between files in the same message.
 
 ## [0.77.0] - 2027-01-02

@@ -157,6 +157,24 @@ private actor FakeHub {
 
     /// Whether the Hub keeps bots the user's Mac runs for their groups.
     var hostsGroupMembers = false
+    var schedulesGroupArchive: Bool?
+    private(set) var archiveCommands: [LinkGroupArchiveSchedule] = []
+
+    func editGroup(_ id: UUID, draft: LinkGroupDraft) {
+        let index = groups.firstIndex { $0.id == id }!
+        groups[index].draft = draft
+    }
+
+    func warnAboutArchive(of id: UUID, at date: Date) -> LinkMessage {
+        schedulesGroupArchive = true
+        let notice = LinkMessage(id: UUID(), conversationID: id, author: .system, body: "Archives soon.",
+                                 createdAt: Date(), delivered: true)
+        let index = groups.firstIndex { $0.id == id }!
+        groups[index].archiveAt = date
+        groups[index].archiveWarningID = notice.id
+        messages.append(notice)
+        return notice
+    }
     /// Bots the user's Mac runs, as the Hub offers them for groups, and their pictures.
     var hosted: [LinkHostedMember] = []
     var hostedPictures: [UUID: Data] = [:]
@@ -275,7 +293,7 @@ private actor FakeHub {
         // Following the event stream checks the Hub status again after enrollment.
         case .success(.enroll), .success(.status):
             return .status(LinkStatus(hubName: "Studio", userName: "Petko", planName: "", harnesses: [], endpoints: endpoints,
-                                      hostsGroupMembers: hostsGroupMembers, hasLibrary: true))
+                                      hostsGroupMembers: hostsGroupMembers, hasLibrary: true, schedulesGroupArchive: schedulesGroupArchive))
         case .success(.toolRequestOptions(let id, _)) where id == bot.id:
             toolLookups += 1
             return .toolRequestOptions(toolOptions)
@@ -326,6 +344,12 @@ private actor FakeHub {
         case .success(.updateGroup(let id, let draft)):
             guard let index = groups.firstIndex(where: { $0.id == id }) else { return .failure("No such group.") }
             groups[index].draft = draft
+            if let command = draft.archiveSchedule {
+                archiveCommands.append(command)
+                groups[index].draft.archiveSchedule = nil
+                groups[index].archiveWarningID = nil
+                groups[index].archiveAt = command == .never ? nil : Date(timeIntervalSince1970: 4_000_000_000)
+            }
             return .group(groups[index])
         case .success(.deleteGroup(let id)):
             groups.removeAll { $0.id == id }
@@ -3600,6 +3624,96 @@ private actor RecordedSubscriptions: PushSubscriptions {
         #expect(chats.sortedThreads.map(\.id) == [group.id, await hub.bot.id])
         #expect(chats.latestMessage(of: group)?.body == "Morning")
         #expect(chats.members(of: group).map(\.draft.name) == ["Scout"])
+    }
+
+    @Test func groupArchiveChoicesSendOnlyChanges() {
+        var choice = GroupArchiveChoice()
+        #expect(choice.schedule == nil)
+        choice.kind = .day
+        #expect(choice.schedule == .oneDay)
+        choice.kind = .week
+        #expect(choice.schedule == .oneWeek)
+        let deadline = Date(timeIntervalSince1970: 2_000_000_000)
+        choice = GroupArchiveChoice(deadline)
+        #expect(choice.schedule == nil)
+        choice.date.addTimeInterval(60)
+        #expect(choice.schedule == .at(deadline.addingTimeInterval(60)))
+        choice.kind = .never
+        #expect(choice.schedule == .never)
+    }
+
+    @Test func onlyTheCurrentWarningCanExtendAGroup() async throws {
+        let hub = FakeHub()
+        let group = await hub.addGroup(named: "Crew", saying: "Morning")
+        // Even if the phone thinks the date passed, only the Hub knows whether the group is done.
+        let deadline = Date(timeIntervalSince1970: 1_000_000)
+        let old = await hub.warnAboutArchive(of: group.id, at: deadline)
+        let current = await hub.warnAboutArchive(of: group.id, at: deadline)
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        try await chats.reload()
+        #expect(chats.canScheduleArchive(nil))
+        #expect(chats.archiveReminder(old) == nil)
+        #expect(chats.archiveReminder(current)?.archiveAt == deadline)
+        try await chats.keepLonger(old, schedule: .never)
+        try await chats.keepLonger(current, schedule: .oneWeek)
+        try await chats.keepLonger(current, schedule: .oneDay)
+        #expect(await hub.archiveCommands == [.oneWeek])
+        #expect(chats.archiveReminder(current) == nil)
+        #expect(chats.thread(group.id)?.group?.archiveAt == Date(timeIntervalSince1970: 4_000_000_000))
+    }
+
+    @Test func keepLongerUsesTheHubsCurrentMembersAndWarning() async throws {
+        let hub = FakeHub()
+        let group = await hub.addGroup(named: "Crew", saying: "Morning")
+        let deadline = Date(timeIntervalSince1970: 2_000_000_000)
+        let first = await hub.warnAboutArchive(of: group.id, at: deadline)
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        try await chats.reload()
+
+        let replacement = await hub.warnAboutArchive(of: group.id, at: deadline)
+        #expect(chats.archiveReminder(first) != nil)
+        await #expect(throws: LinkError.self) { try await chats.keepLonger(first, schedule: .never) }
+        #expect(await hub.archiveCommands.isEmpty)
+        #expect(chats.archiveReminder(replacement) != nil)
+
+        var edited = group.draft
+        edited.name = "Night Crew"
+        edited.botIDs.append(UUID())
+        edited.leadID = edited.botIDs.last
+        await hub.editGroup(group.id, draft: edited)
+        try await chats.keepLonger(replacement, schedule: .oneDay)
+        #expect(await hub.archiveCommands == [.oneDay])
+        #expect(await hub.groups.first?.draft == edited)
+        #expect(chats.thread(group.id)?.group?.draft == edited)
+    }
+
+    @Test func returningFromAMemberRestoresTheUnsavedArchiveChoice() throws {
+        let deadline = Date(timeIntervalSince1970: 2_000_000_000)
+        let link = ChatLink(hub: "Home", thread: UUID())
+        let choices: [LinkGroupArchiveSchedule] = [.oneDay, .oneWeek, .never, .at(deadline.addingTimeInterval(600))]
+        for choice in choices {
+            let pending = LinkGroupDraft(name: "Crew", botIDs: [UUID()], archiveSchedule: choice)
+            let source = ProfileSource.members(link, pending)
+            guard case .members(_, let draft) = source else { Issue.record("Expected a group draft"); return }
+            let restored = GroupArchiveChoice(deadline, restoring: try #require(draft).archiveSchedule)
+            #expect(restored.schedule == choice)
+        }
+    }
+
+    @Test func olderHubsDoNotOfferGroupSchedules() async throws {
+        let hub = FakeHub()
+        let group = await hub.addGroup(named: "Crew", saying: "Morning")
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        try await chats.reload()
+        #expect(!chats.canScheduleArchive(nil))
+        #expect(!chats.canScheduleArchive(group))
+        var draft = group.draft
+        draft.archiveSchedule = .oneDay
+        await #expect(throws: LinkError.self) { try await chats.createGroup(draft) }
+        #expect(await hub.groups.count == 1)
     }
 
     /// A group made, renamed and deleted from the phone reaches the Hub, and leaves no pin or saved copy behind.

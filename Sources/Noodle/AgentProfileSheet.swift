@@ -201,9 +201,11 @@ struct GroupProfileSheet: View {
             }
             actions.append(.button("Edit", systemImage: "pencil", help: "Edit Group", action: edit))
         }
+        let deadline = store.conversation(withID: group.id)?.archiveAt.map(GroupArchiveChoice.detail)
+        let status = store.isArchived(group) ? "Archived" : deadline
         return ProfileCard(picture: AnyView(ConversationAvatar(participants: store.shownParticipants(for: group), isGroup: true, size: 88)),
                            name: store.title(for: group),
-                           status: store.isArchived(group) ? AnyView(ProfileStatusBadge(text: "Archived", faded: true)) : nil,
+                           status: status.map { AnyView(ProfileStatusBadge(text: $0, faded: store.isArchived(group))) },
                            description: ProfileCard.description(store.conversations.first { $0.id == group.id }?.publicDescription),
                            detail: store.participants(for: group).map(\.displayName).joined(separator: ", "),
                            actions: actions, closeLabel: "Close group profile") { dismiss() }

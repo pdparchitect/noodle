@@ -1018,7 +1018,7 @@ import ProductIdentity
             try hubBots().deleteGroup(id, for: try user(key), on: try paired(key))
             return .done
         case .archive(let change):
-            try hubBots().setArchived(change.archived, id: change.id, for: try user(key))
+            try hubBots().setArchived(change.archived, id: change.id, for: try user(key), on: try paired(key))
             return .done
         case .suspend(let change):
             try hubBots().setSuspended(until: change.until, id: change.id, for: try user(key))
@@ -1686,6 +1686,7 @@ import ProductIdentity
         #endif
         if addressLookup, addressTransport != nil { result.addressLookup = true }
         result.widgetAccess = bots != nil
+        result.schedulesGroupArchive = bots != nil
         if result.ringsThroughPush && widgetPusher == nil { result.widgetPush = false }
         result.widgetPushExpiresAt = widgetPusher == nil ? nil : device.widgetGrant.map { Date(timeIntervalSince1970: TimeInterval($0.expiresAt)) }
         return result

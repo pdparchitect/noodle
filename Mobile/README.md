@@ -100,3 +100,11 @@ minimize the game.
 Touch and hold a bot or group in the list to archive it. It keeps everything but stops
 running and leaves the list on all your devices; bring it back from Archived in
 that Hub's details, under Hubs.
+
+In New Group or Group Info, use **Archive Automatically** to choose a day, a week
+or a date and time. The Hub starts the countdown when you save. The default is
+**Never**. If you don’t see this option, check that your Hub is up to date.
+
+An hour before the deadline, tap **Keep Longer** in the chat to extend the time
+or cancel automatic archiving. If a bot is working, the Hub waits up to an hour
+past the deadline, even when your phone or iPad is offline. Bringing the group back clears its deadline.

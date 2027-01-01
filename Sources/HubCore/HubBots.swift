@@ -149,7 +149,23 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     private var backgrounds: [UUID: ConversationBackground] = [:]
     /// Each group as devices were last told of it, so one changed beside the link, such as by Noodle on This Mac as
     /// a Hub, reaches them.
-    private var groupDrafts: [UUID: LinkGroupDraft] = [:]
+    private struct GroupListing: Equatable {
+        let draft: LinkGroupDraft
+        let deadline: Date?
+        let warning: UUID?
+        let archived: Date?
+
+        init(_ group: BotConversation) {
+            draft = HubBots.draft(of: group)
+            deadline = group.archiveAt
+            warning = group.archiveWarningID
+            archived = group.archivedAt
+        }
+    }
+    private var groupListings: [UUID: GroupListing] = [:]
+    private var nextGroupCheck: Date? = .distantPast
+    // Changes and completed work can advance the next check, but cannot bypass a failed read.
+    private var retryGroupCheckAfter: Date = .distantPast
     /// What each bot was last reported doing.
     private var phases: [UUID: AgentRuntimePhase] = [:]
     /// Each bot's status when last checked; an absent bot has not been checked yet.
@@ -309,6 +325,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         // As in Noodle: tools that watch their service wake the bots they are assigned to.
         connections.store.watch { [runtime, repository] id, note in runtime.wake(id, note: note, repository: repository) }
         running = true
+        checkGroupArchivesOnStart()
         loop = Task { [weak self] in
             var round = 0
             while !Task.isCancelled {
@@ -397,6 +414,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     public func watch() {
         guard !running, !watching else { return }
         watching = true
+        checkGroupArchivesOnStart()
         loop = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
@@ -822,20 +840,30 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     public func createGroup(_ draft: LinkGroupDraft, for user: HubUser, on device: HubDevice? = nil) throws -> LinkGroup {
         let bots = try draft.botIDs.map { try owned($0, by: user) }
         try Self.checkLead(of: draft)
+        try Self.checkArchive(draft, keptAs: draft.keptAs)
         var kept: KeptGroup?
         if let keptAs = draft.keptAs {
-            guard !access.isPersonal, let device else { throw LinkError("Only a device can keep a group here.") }
+            guard !access.isPersonal, let device, device.user == user.id else { throw LinkError("Only a device can keep a group here.") }
             kept = KeptGroup(device: device.id, conversation: keptAs)
-            if let existing = try repository.loadConversations().first(where: { $0.keptOn == kept }) {
+            if let existing = try repository.loadConversations().first(where: {
+                $0.keptOn?.device == device.id && $0.keptOn?.conversation == keptAs
+            }) {
                 return try updateGroup(existing.id, with: draft, for: user, on: device)
             }
         }
         var conversation = try repository.createGroup(named: draft.name, publicDescription: draft.publicDescription,
-                                                      participantIDs: bots.map(\.id), existingAgents: bots, leadID: draft.leadID)
+                                                      participantIDs: bots.map(\.id), existingAgents: bots, leadID: draft.leadID,
+                                                      archiveSchedule: draft.archiveSchedule)
         if let kept {
             conversation.keptOn = kept
             try repository.updateConversation(conversation)
+            if let date = draft.keptArchiveAt {
+                conversation = try repository.setKeptGroupArchive(date, conversationID: conversation.id)
+            }
         }
+        if kept == nil, conversation.archiveAt != nil { nextGroupCheck = .distantPast }
+        checks += 1
+        groupListings[conversation.id] = GroupListing(conversation)
         // Made on a device, so that device shows it.
         if access.sharing.onlyChosen {
             var sharing = access.sharing
@@ -848,18 +876,47 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         return group(try repository.loadConversations().first { $0.id == conversation.id } ?? conversation)
     }
 
+    /// A command is for the keeper. A resolved date is only for the keeper's copy.
+    private static func checkArchive(_ draft: LinkGroupDraft, keptAs: UUID?) throws {
+        if let keptAs {
+            guard draft.archiveSchedule == nil, draft.keptAs == nil || draft.keptAs == keptAs,
+                  draft.keptArchiveAt == nil || draft.keptArchiveCleared != true else {
+                throw LinkError("Change the archive schedule on the device that keeps this group.")
+            }
+        } else if draft.keptAs != nil || draft.keptArchiveAt != nil || draft.keptArchiveCleared != nil {
+            throw LinkError("This group is kept on the Hub.")
+        }
+    }
+
     /// Changes a group. One a device keeps changes only from that device, or, with `byAdmin`, when an admin takes a
     /// bot out of it.
     public func updateGroup(_ id: UUID, with draft: LinkGroupDraft, for user: HubUser, on device: HubDevice? = nil,
                             byAdmin: Bool = false) throws -> LinkGroup {
         let before = try ownedGroup(id, by: user)
         if !byAdmin { try checkKeeper(of: before, device) }
+        try Self.checkArchive(draft, keptAs: before.keptOn?.conversation)
+        if byAdmin && (draft.archiveSchedule != nil || draft.keptArchiveCleared == true ||
+                       (draft.keptArchiveAt != nil && draft.keptArchiveAt != before.archiveAt)) {
+            throw LinkError("Only the owner can change the archive schedule.")
+        }
+        let date = draft.keptArchiveAt.map { Date(timeIntervalSince1970: $0.timeIntervalSince1970.rounded(.down)) }
+        let deadline = draft.keptArchiveCleared == true ? nil : date ?? before.archiveAt
+        if before.keptOn != nil, deadline == before.archiveAt {
+            var echo = draft
+            echo.keptArchiveAt = deadline
+            echo.keptArchiveCleared = nil
+            if echo == Self.draft(of: before) { return group(before) }
+        }
         // A bot one of the user's devices runs joins as one the Hub runs; only its owner adds it.
         let bots = try draft.botIDs.map { try owned($0, by: user) }
         try Self.checkLead(of: draft)
         let agents = try repository.loadAgents()
         var updated = try repository.updateGroup(conversationID: id, named: draft.name, publicDescription: draft.publicDescription,
-                                                 participantIDs: bots.map(\.id), existingAgents: agents)
+                                                 participantIDs: bots.map(\.id), existingAgents: agents,
+                                                 archiveSchedule: draft.archiveSchedule)
+        if before.keptOn != nil, deadline != before.archiveAt {
+            updated = try repository.setKeptGroupArchive(deadline, conversationID: id)
+        }
         // The notice of a new lead comes after the one of who joined, as in Group Info.
         if updated.lead != draft.leadID {
             updated = try repository.setGroupLead(conversationID: id, agentID: draft.leadID, existingAgents: agents)
@@ -868,8 +925,10 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         if running || watching, BotConversation.editWakesMembers(from: before, to: updated) || before.lead != updated.lead {
             runtime.notify(bots, repository: repository)
         }
+        if updated.keptOn == nil, updated.archiveAt != before.archiveAt { nextGroupCheck = .distantPast }
         try restartBots(BotConversation.botsWithChangedFolders(from: before, to: updated))
-        groupDrafts[id] = group(updated).draft
+        checks += 1
+        groupListings[id] = GroupListing(updated)
         onChange?(user.id, .groupsChanged)
         onBotsEdited?()
         return group(updated)
@@ -932,7 +991,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             runtime.notify(agents.filter { after.participantIDs.contains($0.id) }, repository: repository)
         }
         try? restartBots(BotConversation.botsWithChangedFolders(from: before, to: after))
-        groupDrafts[after.id] = group(after).draft
+        groupListings[after.id] = GroupListing(after)
         if let owner = owner(of: after, among: agents) { onChange?(owner, .groupsChanged) }
         onBotsEdited?()
     }
@@ -1030,7 +1089,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
 
     /// Archives or brings back one of the user's bots or groups. Everything is kept; an archived bot
     /// stops, whichever runtime runs it, and neither takes messages until brought back.
-    public func setArchived(_ archived: Bool, id: UUID, for user: HubUser) throws {
+    public func setArchived(_ archived: Bool, id: UUID, for user: HubUser, on device: HubDevice? = nil) throws {
         if access.owner(ofBot: id) == user.id {
             _ = try owned(id, by: user)
             try repository.setAgentArchived(archived, agentID: id)
@@ -1042,7 +1101,10 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             }
         } else {
             let before = try ownedGroup(id, by: user)
+            try checkKeeper(of: before, device)
             let after = try repository.setConversationArchived(archived, conversationID: id)
+            checks += 1
+            groupListings[id] = GroupListing(after)
             try restartBots(BotConversation.botsWithChangedFolders(from: before, to: after))
             onChange?(user.id, .groupsChanged)
         }
@@ -2282,9 +2344,13 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         }
         var regrouped: Set<UUID> = [], woken: Set<UUID> = [], availabilityChanged: Set<UUID> = []
         for (conversation, owner, _) in reads where conversation.kind == .group && conversation.guest == nil {
-            let draft = Self.draft(of: conversation)
-            if let known = groupDrafts[conversation.id], known != draft { regrouped.insert(owner) }
-            groupDrafts[conversation.id] = draft
+            let listing = GroupListing(conversation)
+            let known = groupListings[conversation.id]
+            if known != nil, known != listing { regrouped.insert(owner) }
+            if conversation.keptOn == nil, known?.deadline != listing.deadline || known?.warning != listing.warning {
+                nextGroupCheck = .distantPast
+            }
+            groupListings[conversation.id] = listing
         }
         var relistBots: Set<UUID> = []
         for (conversation, owner, read) in reads {
@@ -2350,6 +2416,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                 let guests = conversations.filter { $0.participantIDs == [agent.id] }.compactMap(\.guest?.id)
                 for person in [owner] + guests { onChange?(person, .botPhase(botID: agent.id, phase: link)) }
             }
+            if phases[agent.id] == .working, phase != .working, nextGroupCheck != nil { nextGroupCheck = .distantPast }
             phases[agent.id] = phase
             // A bot sets its status through Messenger; devices list the bots again to see it.
             if let known = statuses[agent.id], known != (agent.status, agent.statusSetAt) { restated.insert(owner) }
@@ -2373,11 +2440,52 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                 hostedAvailability[agent.id] = available
             }
         }
+        if let nextGroupCheck, Date() >= nextGroupCheck, running || watching {
+            checkGroupArchives(agents: agents, conversations: conversations)
+        }
         restated.forEach { onChange?($0, .botsChanged) }
         regrouped.union(availabilityChanged).forEach { onChange?($0, .groupsChanged) }
         wake(woken, among: agents)
         noteUnavailable(among: agents)
         noteLocations(among: agents)
+    }
+
+    private func checkGroupArchivesOnStart() {
+        guard !access.isPersonal, let agents = try? repository.loadAgents(),
+              let conversations = try? repository.loadConversations() else { return }
+        checkGroupArchives(agents: agents, conversations: conversations)
+    }
+
+    /// Use the same wall-clock check on startup, after sleep and as a participant finishes work.
+    /// The personal Mac runs its own check. A device's copy never runs a second clock.
+    private func checkGroupArchives(agents: [AgentRecord], conversations: [BotConversation]) {
+        guard !access.isPersonal, Date() >= retryGroupCheckAfter else { return }
+        do {
+            let result = try repository.checkGroupArchives(keeps: { $0.guest == nil && $0.keptOn == nil }, isWorking: { group in
+                agents.contains { group.participantIDs.contains($0.id) && self.phase(of: $0) == .working }
+            })
+            nextGroupCheck = result.nextCheck
+            guard !result.changedGroupIDs.isEmpty else { return }
+            let saved = try repository.loadConversations()
+            checks += 1
+            var owners: Set<UUID> = [], warned: Set<UUID> = [], restart: Set<UUID> = []
+            for group in saved where result.changedGroupIDs.contains(group.id) {
+                groupListings[group.id] = GroupListing(group)
+                if let owner = owner(of: group, among: agents, conversations: saved) { owners.insert(owner) }
+                if group.archivedAt == nil {
+                    warned.formUnion(group.participantIDs)
+                } else if let before = conversations.first(where: { $0.id == group.id }) {
+                    restart.formUnion(BotConversation.botsWithChangedFolders(from: before, to: group))
+                }
+            }
+            owners.forEach { onChange?($0, .groupsChanged) }
+            onBotsEdited?()
+            wake(warned, among: agents)
+            try restartBots(restart)
+        } catch {
+            retryGroupCheckAfter = Date().addingTimeInterval(60)
+            nextGroupCheck = retryGroupCheckAfter
+        }
     }
 
     /// Wakes the bots the Hub runs among `ids`, for a message in a group of theirs. On the owner's own Mac, Noodle does.
@@ -3011,12 +3119,14 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         return LinkGroup(id: conversation.id, draft: Self.draft(of: conversation),
                          createdAt: conversation.createdAt, readUpTo: readMarks[conversation.id], archivedAt: conversation.archivedAt,
                          background: background(of: conversation.id), pinnedAt: pins[conversation.id],
-                         notifications: notifications[conversation.id], hostedMembers: hosted.isEmpty ? nil : hosted)
+                         notifications: notifications[conversation.id], hostedMembers: hosted.isEmpty ? nil : hosted,
+                         archiveAt: conversation.archiveAt, archiveWarningID: conversation.archiveWarningID)
     }
 
-    private static func draft(of conversation: BotConversation) -> LinkGroupDraft {
+    private nonisolated static func draft(of conversation: BotConversation) -> LinkGroupDraft {
         LinkGroupDraft(name: conversation.displayName, publicDescription: conversation.publicDescription ?? "",
-                       botIDs: conversation.participantIDs, leadID: conversation.lead, keptAs: conversation.keptOn?.conversation)
+                       botIDs: conversation.participantIDs, leadID: conversation.lead, keptAs: conversation.keptOn?.conversation,
+                       keptArchiveAt: conversation.keptOn == nil ? nil : conversation.archiveAt)
     }
 
     /// The files of private shares still arriving, in memory so none is ever written plain. Each is its sender's.
@@ -3211,7 +3321,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                 LinkCallLine(speaker: $0.speaker == .person ? .you : .bot, text: $0.text, at: $0.at)
             }, unanswered: record.unanswered.map { $0 == .declined ? .declined : .missed }, reason: record.reason)
         }
-        return LinkMessage(id: message.id, conversationID: message.conversationID, author: author, body: message.body,
+        var linked = LinkMessage(id: message.id, conversationID: message.conversationID, author: author, body: message.body,
                            createdAt: message.createdAt, delivered: message.delivery == .delivered, attachments: attachments,
                            reactions: reactions, call: call, task: message.task.map { LinkTaskReference(id: $0.id, botID: $0.agentID, title: $0.title) }, share: message.share,
                            toolRequest: message.toolRequest.map { request in
@@ -3220,6 +3330,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                                                iconName: request.iconName, reason: request.reason, createdAt: request.createdAt,
                                                expiresAt: request.expiresAt, state: .init(rawValue: request.state.rawValue) ?? .expired)
                            })
+        linked.quietArchiveNotice = message.quietArchiveNotice
+        return linked
     }
 }
 

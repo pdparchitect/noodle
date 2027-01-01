@@ -282,6 +282,26 @@ Bots and groups on a Noodle Hub are archived there, for all your devices. Archiv
 from the sidebar as any other; bring them back with **Archived** beside that Hub in
 **Settings → Hub**, where clicking **Unarchive** restores one.
 
+### Archive a group automatically
+
+On Mac, open **New Group** or **Group Info** and set **Archive Automatically**.
+Choose **After 1 Day** or **After 1 Week** to count from when you save, or
+**On Date** to pick a date and time. The default is **Never**. The deadline
+appears in the group’s profile and chat. New messages don’t move it.
+
+An hour before the deadline, the group gets a reminder. If you choose a time
+less than an hour away, the first notice doubles as the reminder. Click
+**Keep Longer** on the latest reminder to give the group another day or week
+or turn off automatic archiving. You can also change the date in **Group Info**.
+
+If a bot is busy, the group stays open for up to one extra hour. A group kept
+on this Mac is checked again when Noodle opens or the Mac wakes. A group kept
+on a Hub can archive while your Mac is asleep. If the option is missing for
+a Hub group, check that the Hub is up to date.
+
+Bringing a group back keeps its messages and resets **Archive Automatically**
+to **Never**.
+
 ## Spaces
 
 Once you join a Noodle Hub, the **Spaces** menu shows **All**, with every bot and group,
