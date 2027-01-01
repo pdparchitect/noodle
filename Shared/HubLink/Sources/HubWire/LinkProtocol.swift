@@ -769,6 +769,8 @@ public struct LinkKeptNoodlet: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     /// Controller support, distinct from a games category. Older Hubs omit it.
     public var hasControls: Bool?
+    /// Runs only on the host. Open a live view without downloading the applet or its previews.
+    public var streamOnly: Bool?
     /// Its noodlet.json, which says its title, category and icon.
     public var manifest: Data
     /// The bot that made it; nil on a person's own Mac for one no bot did.
@@ -783,9 +785,10 @@ public struct LinkKeptNoodlet: Codable, Equatable, Identifiable, Sendable {
     public var pinnedAt: Date?
 
     public init(id: UUID, manifest: Data, botID: UUID? = nil, openedAt: Date? = nil, pictureRevision: String? = nil, clipRevision: String? = nil,
-                pinnedAt: Date? = nil, hasControls: Bool? = nil) {
+                pinnedAt: Date? = nil, hasControls: Bool? = nil, streamOnly: Bool? = nil) {
         self.id = id
         self.hasControls = hasControls
+        self.streamOnly = streamOnly
         self.manifest = manifest
         self.botID = botID
         self.openedAt = openedAt
@@ -2853,16 +2856,19 @@ public struct LinkCardInfo: Codable, Equatable, Sendable {
     public var isGame: Bool?
     /// Whether this noodlet declares controller support. Older Hubs and other kinds of cards omit it.
     public var hasControls: Bool?
+    /// Runs only on the host. Open a live view without downloading the applet or its previews.
+    public var streamOnly: Bool?
     /// Unlike Library listings, live cards have no manifest. Older cards only report whether this is a game.
     public var supportsController: Bool { hasControls ?? (isGame == true) }
 
     public init(title: String, detail: String? = nil, image: Data? = nil, symbol: String? = nil, colour: Int? = nil,
                 icon: Data? = nil, capturedAt: Date? = nil, isGame: Bool? = nil, hasControls: Bool? = nil,
-                previewRevision: String? = nil) {
+                previewRevision: String? = nil, streamOnly: Bool? = nil) {
         self.previewRevision = previewRevision
         self.title = title
         self.isGame = isGame
         self.hasControls = hasControls
+        self.streamOnly = streamOnly
         self.detail = detail
         self.image = image
         self.symbol = symbol

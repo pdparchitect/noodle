@@ -4,6 +4,7 @@
 
 ### Added
 
+- An embedded applet can show a paired phone a separate page that fits its screen and shares the Mac owner’s saves.
 - Live viewers on a shared Hub get separate pages and the same personal saves as on their phones. A dropped connection leaves the page ready to resume for two minutes.
 - Open copies can refresh when data changes on the Hub or another device, and catch up after reconnecting.
 - Noodlets can save personal data separately from shared data. A bot testing a noodlet gets its own test saves.

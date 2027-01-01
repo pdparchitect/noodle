@@ -40,6 +40,7 @@ struct HubSharedNoodlet {
     private let access: HubAccess
     /// What bots shared with a user posted in their conversations with them.
     private let shared: (HubUser) throws -> [UUID: HubSharedNoodlet]
+    private let sharedBots: () -> Set<UUID>?
     private let now: () -> Date
     var changed: ((UUID, LinkEvent) -> Void)?
     private var grants: [UUID: Grant] = [:]
@@ -65,10 +66,12 @@ struct HubSharedNoodlet {
     private var viewers: [UUID: Viewer] = [:]
     private var purging = Set<UUID>()
 
-    init(applets: any HubNoodletRunning, access: HubAccess, directory: URL, shared: @escaping (HubUser) throws -> [UUID: HubSharedNoodlet], now: @escaping () -> Date) {
+    init(applets: any HubNoodletRunning, access: HubAccess, directory: URL, shared: @escaping (HubUser) throws -> [UUID: HubSharedNoodlet],
+         sharedBots: @escaping () -> Set<UUID>? = { nil }, now: @escaping () -> Date) {
         self.applets = applets
         self.access = access
         self.shared = shared
+        self.sharedBots = sharedBots
         self.now = now
         index = directory.appendingPathComponent("NoodletStores.json")
         if FileManager.default.fileExists(atPath: index.path) {
@@ -227,7 +230,16 @@ struct HubSharedNoodlet {
     /// The user's own: those their bots made. On a person's own Mac also what no bot made, but nothing of a bot their
     /// devices do not see. Of a bot shared with them, only those it posted to them.
     private func items(of user: HubUser) async throws -> [AppletItem] {
-        let listed = try await applets.currentNoodlets(), shared = try shared(user)
+        let listed = try await applets.currentNoodlets()
+        if applets.streamOnly {
+            guard access.isPersonal else { return [] }
+            let selected = sharedBots()
+            return listed.filter { item in
+                guard let bot = item.bot.flatMap(UUID.init(uuidString:)) else { return false }
+                return owns(bot, user) && selected?.contains(bot) != false
+            }
+        }
+        let shared = try shared(user)
         return listed.filter { item in
             guard let bot = item.bot.flatMap(UUID.init(uuidString:)) else { return keeps(noodletOf: nil, for: user) && item.bot == nil }
             return owns(bot, user) || item.noodletID.flatMap { shared[$0] }?.bot == bot
@@ -243,7 +255,12 @@ struct HubSharedNoodlet {
 
     private func owns(_ bot: UUID, _ user: HubUser) -> Bool { access.owner(ofBot: bot) == user.id && !access.isHidden(bot) }
 
-    func keeps(noodletOf bot: UUID?, for user: HubUser) -> Bool { bot.map { owns($0, user) } ?? (access.isPersonal && access.users.first?.id == user.id) }
+    func keeps(noodletOf bot: UUID?, for user: HubUser) -> Bool {
+        if applets.streamOnly {
+            guard access.isPersonal, let bot, sharedBots()?.contains(bot) != false else { return false }
+        }
+        return bot.map { owns($0, user) } ?? (access.isPersonal && access.users.first?.id == user.id)
+    }
 
     func list(for user: HubUser) async throws -> [LinkKeptNoodlet] {
         try await items(of: user).compactMap { item in
@@ -251,8 +268,10 @@ struct HubSharedNoodlet {
             let bot = item.bot.flatMap(UUID.init(uuidString:))
             // When its owner opened it is not theirs to know.
             return LinkKeptNoodlet(id: id, manifest: try JSONEncoder().encode(manifest), botID: bot,
-                                   openedAt: keeps(noodletOf: bot, for: user) ? item.openedAt : nil, pictureRevision: item.pictureRevision,
-                                   clipRevision: item.clipRevision, hasControls: manifest.controls != nil)
+                                   openedAt: applets.streamOnly || keeps(noodletOf: bot, for: user) ? item.openedAt : nil,
+                                   pictureRevision: applets.streamOnly ? nil : item.pictureRevision,
+                                   clipRevision: applets.streamOnly ? nil : item.clipRevision, hasControls: manifest.controls != nil,
+                                   streamOnly: applets.streamOnly ? true : nil)
         }
     }
 
@@ -262,6 +281,7 @@ struct HubSharedNoodlet {
     }
 
     func picture(of id: UUID, for user: HubUser) async throws -> Data? {
+        guard !applets.streamOnly else { return nil }
         _ = try await item(id, of: user)
         var request = AppletRequest(.info)
         request.noodletID = id
@@ -271,7 +291,7 @@ struct HubSharedNoodlet {
     }
 
     func clip(of id: UUID, from offset: Int, for user: HubUser) async throws -> (Data, Int) {
-        guard let clip = try await item(id, of: user).clipID else { throw LinkError("That noodlet has no preview video.") }
+        guard !applets.streamOnly, let clip = try await item(id, of: user).clipID else { throw LinkError("That noodlet has no preview video.") }
         var request = AppletRequest(.artifact)
         request.artifactID = clip
         request.offset = offset
@@ -297,6 +317,9 @@ struct HubSharedNoodlet {
         var start = request(.open, noodlet, of: bot, by: user)
         start.mode = "background"
         let ownsPage = keeps(noodletOf: bot, for: user)
+        if applets.streamOnly && !ownsPage {
+            throw LinkError("This applet is no longer shared.")
+        }
         if access.isPersonal && ownsPage {
             start.owner = nil
         } else if supportsViewer {
@@ -349,6 +372,9 @@ struct HubSharedNoodlet {
     /// that, once its archive is written, with the archive's size.
     func open(_ noodlet: UUID, of bot: UUID?, for user: HubUser, packed: Bool = false,
               mayOpen: @escaping @MainActor () -> Bool) async throws -> LinkNoodlet {
+        guard !applets.streamOnly else {
+            throw LinkError("This applet runs live on the Mac. Update Noodle on this device to watch it.")
+        }
         let request = request(.archive, noodlet, of: bot, by: user)
         let response = try await applets.companion(request)
         guard let archive = response.artifactID, let revision = response.revision, let byteCount = response.byteCount,

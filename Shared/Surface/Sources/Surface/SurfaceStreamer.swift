@@ -48,6 +48,11 @@ import Foundation
         }
     }
     private var toldFit: CGSize?
+    /// Only an independent page can change its layout. Returns true for the wide layout.
+    public var resizeViewport: ((CGSize?) async -> Bool)?
+    private var layout = 0
+    private var resizing = false
+    private var applied: (viewer: ObjectIdentifier, id: UInt64, wide: Bool)?
     private var sequence: UInt64 = 0
     private var loop: Task<Void, Never>?
     private var wantsKeyFrame = false
@@ -172,6 +177,16 @@ import Foundation
         case .input(let input):
             wake()
             try? await apply(input)
+        case .viewport(let width, let height, let request):
+            guard let resizeViewport, viewers.count == 1, viewers[id] != nil else { return }
+            layout += 1
+            resizing = true
+            let size: CGSize? = if let width, let height { CGSize(width: width, height: height) } else { nil }
+            let wide = await resizeViewport(size)
+            resizing = false
+            applied = (id, request, wide)
+            wantsKeyFrame = true
+            wake()
         case .view(let width, let height):
             viewers[id]?.fit = CGSize(width: width, height: height)
         case .keyFrame:
@@ -234,9 +249,10 @@ import Foundation
         refreshPasteAvailability()
         let now = ContinuousClock.now
         if settled, !wantsKeyFrame, !wantsRecovery, now >= busyUntil, let lastCapture, now - lastCapture < Self.settledInterval { return }
-        guard !encoding else { return }
+        guard !encoding, !resizing else { return }
+        let before = layout
         lastCapture = now
-        guard let picture = try? await capture() else { return }
+        guard let picture = try? await capture(), before == layout else { return }
         let taken = (ContinuousClock.now - began) / .seconds(1)
         let keyFrame = wantsKeyFrame, recover = wantsRecovery && !wantsKeyFrame
         (wantsKeyFrame, wantsRecovery) = (false, false)
@@ -247,6 +263,7 @@ import Foundation
             let (encoded, settled) = await encoder.encode(picture.image, size: picture.size, keyFrame: keyFrame, fitting: fit,
                                                           at: taken, recover: recover)
             encoding = false
+            guard before == layout else { return }
             self.settled = settled
             if let encoded { send(encoded, size: picture.size, base: base) }
             else if keyFrame { wantsKeyFrame = true }
@@ -264,6 +281,10 @@ import Foundation
         packet.recovery = true
         let recovery = SurfacePacket.encode([packet])
         for (id, viewer) in viewers {
+            if applied?.viewer == id, !encoded.keyFrame || viewer.socket.pending >= Self.behind {
+                wantsKeyFrame = true
+                continue
+            }
             let recovers = encoded.recovery && (viewer.shown ?? 0) >= base && viewer.shown != nil
             if viewer.waiting, !encoded.keyFrame, !recovers { continue }
             if viewer.socket.pending >= Self.behind {
@@ -272,6 +293,11 @@ import Foundation
                 continue
             }
             viewers[id]?.waiting = false
+            if let applied, applied.viewer == id, encoded.keyFrame {
+                viewer.socket.send(SurfaceViewportApplied(id: applied.id, sequence: sequence, width: size.width,
+                                                           height: size.height, wide: applied.wide).encoded)
+                self.applied = nil
+            }
             viewer.socket.send(recovers ? recovery : frame)
         }
     }

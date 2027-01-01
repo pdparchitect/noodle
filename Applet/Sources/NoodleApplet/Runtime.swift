@@ -27,7 +27,57 @@ extension SurfaceStreamer: @retroactive NoodletLiveView {}
   }
 
   func call(_ request: AppletRequest) async -> AppletResponse {
-    await runtime.perform(request)
+    guard request.viewer == nil else { return AppletResponse(error: "Only the host may open a viewer.") }
+    return await runtime.perform(request)
+  }
+
+  /// Only the personal Hub holds this connection. Bot tools use call(_:).
+  func hub(_ request: AppletRequest) async throws -> AppletResponse {
+    let refused = AppletError("This operation is unavailable in embedded applets.")
+    guard request.agentID == nil, request.path == nil, request.includePreview != true else { throw refused }
+    // Rebuild each request using only what this host accepts from its own Hub.
+    var local = AppletRequest(request.operation)
+    switch request.operation {
+    case .list: break
+    case .info:
+      guard let id = request.noodletID else { throw refused }
+      local.noodletID = id
+      local.owner = request.owner
+    case .open:
+      guard let id = request.noodletID, request.owner == nil, request.mode == "background",
+            request.forPerson == true, request.viewer == nil, request.streamed == nil else { throw refused }
+      local.noodletID = id
+      local.mode = "background"
+      local.forPerson = true
+      local.viewer = AppletStoreContext(storeID: UUID(), localOwner: true)
+      local.streamed = false
+      // The phone sends its exact layout in points on attaching the surface.
+      local.width = 390
+      local.height = 844
+    case .close:
+      guard request.owner == nil, let id = request.sessionID, runtime.dispatcher.localViewer(id) != nil else { throw refused }
+      local.sessionID = id
+    default: throw refused
+    }
+    return try await runtime.perform(local).checked()
+  }
+
+  func surface(_ request: AppletRequest) async throws -> SurfaceSocket {
+    guard request.operation == .surfaceStream, request.owner == nil, request.agentID == nil,
+          let id = request.sessionID, let session = runtime.dispatcher.localViewer(id), session.liveView == nil else {
+      throw AppletError("Open this applet on the Hub first.")
+    }
+    var ends: [Int32] = [0, 0]
+    guard socketpair(AF_UNIX, SOCK_STREAM, 0, &ends) == 0 else { throw AppletError("Could not open a live view.") }
+    let host = SurfaceSocket(fd: ends[0]), viewer = SurfaceSocket(fd: ends[1])
+    do {
+      _ = try await runtime.perform(AppletRequest(.surfaceStream, sessionID: id), surface: host).checked()
+      return viewer
+    } catch {
+      host.close()
+      viewer.close()
+      throw error
+    }
   }
 
   func shutdown() { runtime.shutdown() }
@@ -153,11 +203,16 @@ extension SurfaceStreamer: @retroactive NoodletLiveView {}
     let streamer = SurfaceStreamer(capture: { [weak session] in
       guard let session else { return nil }
       guard let web = try session.runningPage() as? WebRunner else { return nil }
-      return (try await web.surface(), session.size)
+      return (try await web.surface(), session.isLocalViewer ? web.web.bounds.size : session.size)
     }, canPaste: { true }, apply: { [weak session, weak dispatcher] input in
       guard let session, let dispatcher else { throw CocoaError(.featureUnsupported) }
       try await dispatcher.deliver(input, to: session)
     })
+    if session.isLocalViewer {
+      streamer.resizeViewport = { [weak session] size in
+        await session?.web?.resizeViewport(size) ?? true
+      }
+    }
     streamer.watchingChanged = { [weak session] _ in session?.watchingChanged() }
     passNotices(of: session, to: streamer)
     return streamer
@@ -314,7 +369,7 @@ extension SurfaceStreamer: @retroactive NoodletLiveView {}
   }
 
   fileprivate func perform(_ request: AppletRequest, caller: String? = nil, surface socket: SurfaceSocket? = nil) async -> AppletResponse {
-    if embedded && request.operation.isAppOnly && request.operation != .idle {
+    if embedded && request.operation.isAppOnly && request.operation != .idle && !(request.operation.isSurface && socket != nil) {
       return AppletResponse(error: "This operation is unavailable in embedded applets.")
     }
     if let path = request.path, AppletBuildIdentity.document(URL(fileURLWithPath: path)) != .current {

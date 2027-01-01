@@ -6,6 +6,20 @@ import Foundation
 import XCTest
 
 final class SurfaceWireTests: XCTestCase {
+    func testViewportIsBoundedAndAcknowledgedByFrame() {
+        func resize(_ width: Double?, _ height: Double?) -> SurfaceControl? {
+            SurfaceControl(SurfaceControl.viewport(width: width, height: height, id: 9).encoded)
+        }
+        XCTAssertNil(resize(0, 812))
+        XCTAssertNil(resize(nil, 812))
+        XCTAssertNil(resize(390, -1))
+        XCTAssertEqual(resize(1, 100000), .viewport(width: 200, height: 2048, id: 9))
+        XCTAssertEqual(resize(nil, nil), .viewport(width: nil, height: nil, id: 9))
+        let applied = SurfaceViewportApplied(id: 9, sequence: 24, width: 900, height: 620, wide: true)
+        XCTAssertEqual(SurfaceViewportApplied(applied.encoded), applied)
+        XCTAssertNil(SurfaceStatus(applied.encoded))
+    }
+
     func testExplicitPasteIsWholeAndPrivate() {
         let marker = "private-clipboard-🪴"
         let text = marker + "\n" + String(repeating: "é", count: 6000)

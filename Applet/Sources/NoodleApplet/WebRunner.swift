@@ -411,6 +411,24 @@ final class WebRunner: NSObject, NoodletEnginePage, NoodletPageHost, NSWindowDel
     }
     return try await page.snapshot(width: width)
   }
+  /// Only a device's own hidden page is resized. A desktop layout that still overflows
+  /// after reflow is easier to use at its original width.
+  func resizeViewport(_ size: CGSize?) async -> Bool {
+    // A titled window cannot grow taller than the Mac display. This window stays invisible.
+    window.styleMask = .borderless
+    let options = package.manifest.window ?? NoodletWindowOptions()
+    if let size, options.resizable, CGFloat(options.minWidth ?? 120) <= size.width {
+      window.setContentSize(size)
+      let overflow = try? await page.evaluate("""
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return document.documentElement.scrollWidth > innerWidth + 2;
+        """)
+      if overflow == "false" { return false }
+    }
+    window.setContentSize(options.size())
+    return true
+  }
+
   /// The page as a live view shows it, straight from WebKit.
   func surface() async throws -> CGImage {
     guard let picture = try await frame().cgImage(forProposedRect: nil, context: nil, hints: nil) else {

@@ -143,6 +143,10 @@ struct PionSettingsView: View {
                 .tag(PionSettingsHost.Tab.permissions)
             // The champion's own devices, such as Noodle on their phone or another Mac, and what they see.
             Form {
+                Section {
+                    Text("Your devices show applets from agents you share here. Applets run offline on this Mac and need a live connection to Pion.")
+                        .foregroundStyle(.secondary)
+                }
                 ThisMacHubSections(thisMac: host.model.thisMac, member: "agent",
                                    conversations: host.model.conversations.filter { $0.archivedAt == nil },
                                    look: SharedConversationLook(title: host.model.title(of:), detail: { conversation in

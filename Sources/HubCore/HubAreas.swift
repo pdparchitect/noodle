@@ -92,6 +92,8 @@ extension HubComputing {
 /// Noodle Applet, which runs the noodlets bots share: for the applet tool, for cards and live views,
 /// and for the noodlets people's devices run.
 @MainActor public protocol HubNoodletRunning: AnyObject {
+    /// Embedded hosts keep their files, data and previews on the Mac.
+    var streamOnly: Bool { get }
     /// The bots that may use the applet tool; none stops handing it out.
     func start(agents: [AgentRecord])
     func hasPreview(_ url: URL) async -> Bool
@@ -104,6 +106,7 @@ extension HubComputing {
 }
 
 extension HubNoodletRunning {
+    public var streamOnly: Bool { false }
     public func currentNoodlets() async throws -> [AppletItem] { try await listedNoodlets() }
 
     /// A headless host does not present permission dialogs.

@@ -77,6 +77,9 @@ import NoodletWeb
     var awaitingReturn = false
     var gracePeriod: Duration = .seconds(120)
     var openedLocally = false
+    /// A separate, offline page opened by the embedding app for the Mac owner's device.
+    public var isLocalViewer: Bool { openedLocally && viewer?.localOwner == true }
+    var personalViewer: AppletStoreContext? { isLocalViewer ? nil : viewer }
     var usedPersonal = false
     var lock: InstanceLock?
     var question: PermissionQuestion?
@@ -349,7 +352,7 @@ public struct NoodletFilm {
     func perform(_ call: NoodletStoreCall) async throws -> NoodletValue {
         guard let session, session.isActive else { throw AppletError("Session ended.") }
         if call.isPersonal && supportsPersonalStore { session.usedPersonal = true }
-        let slot = session.viewer.map { "People/\($0.storeID)" } ?? (session.openedLocally ? "Local" : "Bots/" + NoodletPackage.digest(Data(session.owner.utf8)))
+        let slot = session.personalViewer.map { "People/\($0.storeID)" } ?? (session.openedLocally ? "Local" : "Bots/" + NoodletPackage.digest(Data(session.owner.utf8)))
         let base = session.dataRoot.deletingLastPathComponent()
         let store = AppletDataStore(dataRoot: session.dataRoot,
             account: AppletSecrets.account(session.package, dataRoot: session.dataRoot), secrets: secrets,

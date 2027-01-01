@@ -10,6 +10,10 @@ import NoodletWeb
 @MainActor public final class AppletDispatcher {
     public let library: any NoodletLibrary
     private(set) var viewers: [UUID: NoodletSession] = [:]
+    public func localViewer(_ id: UUID) -> NoodletSession? {
+        guard let session = viewers[id], session.isLocalViewer, session.isActive else { return nil }
+        return session
+    }
     public internal(set) var sessions: [UUID: NoodletSession] = [:]
     /// Told whenever a session starts, changes or stops.
     public var changed: (() -> Void)?
@@ -153,7 +157,7 @@ import NoodletWeb
         for target in Array(sessions.values) + viewers.values where target !== source && target.isActive &&
             !target.isTest && target.package.key == package.key {
             if edit.isPersonal {
-                guard local ? target.openedLocally && target.viewer == nil : target.viewer?.storeID == storeID else { continue }
+                guard local ? target.openedLocally && target.personalViewer == nil : target.personalViewer?.storeID == storeID else { continue }
                 target.usedPersonal = true
             }
             Task { [weak target] in _ = try? await target?.evaluate(script) }
@@ -901,7 +905,7 @@ import NoodletWeb
             root: library.root, testClock: request.testClock ?? false, viewer: request.viewer, revision: revision)
         session.saved = { [weak self, weak session] call in
             guard let session else { return }
-            self?.notify(package, edit: call, local: session.openedLocally, storeID: session.viewer?.storeID, source: session)
+            self?.notify(package, edit: call, local: session.openedLocally, storeID: session.personalViewer?.storeID, source: session)
         }
         session.streamed = request.streamed == true
         session.openedLocally = request.owner == "local"

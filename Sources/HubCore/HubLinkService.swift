@@ -167,7 +167,10 @@ import ProductIdentity
         self.computers = computers
         self.browsers = browsers
         noodlets = bots.flatMap { bots in
-            bots.applets.map { HubNoodlets(applets: $0, access: access, directory: directory, shared: bots.currentSharedNoodlets(with:), now: now) }
+            bots.applets.map {
+                HubNoodlets(applets: $0, access: access, directory: directory,
+                            shared: bots.currentSharedNoodlets(with:), sharedBots: bots.sharedBots, now: now)
+            }
         }
         self.port = port
         self.listen = listen
@@ -203,7 +206,10 @@ import ProductIdentity
         noodlets?.changed = { [weak self] user, event in self?.push(event, to: user) }
         bots?.onChange = { [weak self] user, event in
             self?.push(event, to: user)
-            if case .botsChanged = event { self?.noodlets?.botsChanged() }
+            if case .botsChanged = event {
+                self?.noodlets?.botsChanged()
+                if self?.bots?.applets?.streamOnly == true { self?.closeRefused() }
+            }
             self?.schedulePushes(for: event, of: user)
             if case .callRinging(let call) = event { self?.ringThroughPush(call, of: user) }
         }

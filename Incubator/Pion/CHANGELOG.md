@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Applets from agents you share appear on your paired iPhone. They run offline in Pion on your Mac and share its saves. The page fits your phone or switches to a wide view.
+
 ## [0.32.1] - 2027-01-01
 
 ### Changed

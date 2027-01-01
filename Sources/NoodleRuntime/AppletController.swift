@@ -21,6 +21,9 @@ import ProductIdentity
     @ObservationIgnored private let isInstalled: @Sendable () -> Bool
     @ObservationIgnored private let connection:
         (@Sendable (AppletRequest) async throws -> AppletResponse)?
+    /// A host whose applets stay on this Mac grants its personal Hub only a live connection.
+    @ObservationIgnored private let liveHub: (@Sendable (AppletRequest) async throws -> AppletResponse)?
+    public var streamOnly: Bool { liveHub != nil }
     @ObservationIgnored private let surface: (@Sendable (AppletRequest) async throws -> SurfaceSocket)?
     /// The bots granted the applet tool: every one of them while Noodle Applet is installed.
     @ObservationIgnored public var onGrantsChange: (([UUID: Set<String>]) -> Void)?
@@ -66,8 +69,10 @@ import ProductIdentity
     public init(
         connection: (@Sendable (AppletRequest) async throws -> AppletResponse)? = nil,
         surface: (@Sendable (AppletRequest) async throws -> SurfaceSocket)? = nil,
+        liveHub: (@Sendable (AppletRequest) async throws -> AppletResponse)? = nil,
         isInstalled: (@Sendable () -> Bool)? = nil
     ) {
+        self.liveHub = liveHub
         self.connection = connection
         self.surface = surface
         self.isInstalled = isInstalled ?? { connection != nil || AppletApplication.isInstalled(at: AppletApplication.locate()) }
@@ -238,6 +243,7 @@ import ProductIdentity
 
     /// A request of the app itself, trusted by Applet as a local caller. Never on a bot's behalf.
     public func companion(_ request: AppletRequest) async throws -> AppletResponse {
+        if let liveHub { return try await liveHub(request).checked() }
         if request.changesAfter != nil {
             guard let response = await answer(request) else { throw AppletError("Applet is unavailable.") }
             return response
@@ -265,6 +271,10 @@ import ProductIdentity
     /// A live view of a noodlet session for a person, never for a bot: video down the socket,
     /// what the person does up it.
     public func companionSurface(_ request: AppletRequest) async throws -> SurfaceSocket {
+        if streamOnly {
+            guard let surface else { throw AppletError("The live view is unavailable.") }
+            return try await surface(request)
+        }
         do {
             if let surface { return try await surface(request) }
             return try await AppletConnection.openSurface(request, socket: AppletConnection.socketURL(), team: AppletConnection.signingTeam())

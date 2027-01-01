@@ -110,6 +110,8 @@ public enum SurfacePaste: Codable, Equatable, Sendable {
 public enum SurfaceControl: Codable, Equatable, Sendable {
     case input(SurfaceInput)
     case view(width: Double, height: Double)
+    /// A private applet page's layout in points. Omit both dimensions for its desktop layout.
+    case viewport(width: Double?, height: Double?, id: UInt64)
     case keyFrame
     case rate(bitsPerSecond: Double)
     case shown(sequence: UInt64)
@@ -118,12 +120,41 @@ public enum SurfaceControl: Codable, Equatable, Sendable {
 
     public init?(_ data: Data) {
         guard let control = try? JSONDecoder().decode(Self.self, from: data) else { return nil }
+        if case .viewport(let width, let height, let id) = control, width != nil || height != nil {
+            guard let width, let height, width.isFinite, height.isFinite, width > 0, height > 0 else { return nil }
+            self = .viewport(width: min(2048, max(200, width.rounded())), height: min(2048, max(200, height.rounded())), id: id)
+            return
+        }
         // A triple click is the most any surface tells apart; the count reaches the system as a small number.
         if case .input(.pointer(let phase, let x, let y, let count)) = control {
             self = .input(.pointer(phase, x: x, y: y, clickCount: min(max(count, 1), 3)))
         } else {
             self = control
         }
+    }
+
+    public var encoded: Data { (try? JSONEncoder().encode(self)) ?? Data() }
+}
+
+/// Sent immediately before the first key frame laid out for a viewport request.
+public struct SurfaceViewportApplied: Codable, Equatable, Sendable {
+    public let id: UInt64
+    public let sequence: UInt64
+    public let width: Double
+    public let height: Double
+    public let wide: Bool
+
+    public init(id: UInt64, sequence: UInt64, width: Double, height: Double, wide: Bool) {
+        self.id = id
+        self.sequence = sequence
+        self.width = width
+        self.height = height
+        self.wide = wide
+    }
+
+    public init?(_ data: Data) {
+        guard data.first == UInt8(ascii: "{"), let value = try? JSONDecoder().decode(Self.self, from: data) else { return nil }
+        self = value
     }
 
     public var encoded: Data { (try? JSONEncoder().encode(self)) ?? Data() }
