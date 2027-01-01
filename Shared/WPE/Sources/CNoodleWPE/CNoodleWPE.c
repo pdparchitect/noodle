@@ -571,7 +571,63 @@ static void on_close(WebKitWebView *view, NWPage *page) {
     if (page->context && page->callbacks.closed) page->callbacks.closed(page->context);
 }
 
+// A provisional process can still be setting up its mounts after the view stops. Even an answer
+// from the visible page can come from a different process. Count launches in the context itself.
+// Only the Browser installs this extension. The lock also serves waiters outside WebKit's thread.
+static GMutex launch_lock;
+static GCond launch_changed;
+static GQueue launching = G_QUEUE_INIT;
+static guint64 last_launch;
+
+static void process_starting(WebKitWebContext *context, gpointer unused) {
+    g_mutex_lock(&launch_lock);
+    guint64 serial = ++last_launch;
+    g_queue_push_tail(&launching, GSIZE_TO_POINTER(serial));
+    g_mutex_unlock(&launch_lock);
+    webkit_web_context_set_web_process_extensions_initialization_user_data(context, g_variant_new_uint64(serial));
+}
+
+static gboolean process_ready(WebKitWebContext *context, WebKitUserMessage *message, gpointer unused) {
+    if (!g_str_equal(webkit_user_message_get_name(message), "noodle-process-ready")) return FALSE;
+    GVariant *value = webkit_user_message_get_parameters(message);
+    if (!value || !g_variant_is_of_type(value, G_VARIANT_TYPE_UINT64)) return FALSE;
+    g_mutex_lock(&launch_lock);
+    g_queue_remove(&launching, GSIZE_TO_POINTER(g_variant_get_uint64(value)));
+    g_cond_broadcast(&launch_changed);
+    g_mutex_unlock(&launch_lock);
+    return TRUE;
+}
+
+uint64_t nw_launch_sequence(void) {
+    g_mutex_lock(&launch_lock);
+    guint64 serial = last_launch;
+    g_mutex_unlock(&launch_lock);
+    return serial;
+}
+
+// Only launches overlapping this session matter. Later starts must not extend an existing wait.
+static bool pending_launch(guint64 after, guint64 through) {
+    for (GList *item = launching.head; item; item = item->next) {
+        guint64 serial = GPOINTER_TO_SIZE(item->data);
+        if (serial > after && serial <= through) return true;
+    }
+    return false;
+}
+
+bool nw_wait_for_launches(uint64_t after, uint64_t through) {
+    gint64 deadline = g_get_monotonic_time() + 5 * G_TIME_SPAN_SECOND;
+    g_mutex_lock(&launch_lock);
+    while (pending_launch(after, through)) {
+        if (!g_cond_wait_until(&launch_changed, &launch_lock, deadline)) break;
+    }
+    bool ready = !pending_launch(after, through);
+    g_mutex_unlock(&launch_lock);
+    return ready;
+}
+
 static gboolean frame_extension(gpointer directory) {
+    g_signal_connect(web_context, "user-message-received", G_CALLBACK(process_ready), NULL);
+    g_signal_connect(web_context, "initialize-web-process-extensions", G_CALLBACK(process_starting), NULL);
     webkit_web_context_set_web_process_extensions_directory(web_context, directory);
     return G_SOURCE_REMOVE;
 }

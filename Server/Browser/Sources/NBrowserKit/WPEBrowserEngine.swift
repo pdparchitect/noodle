@@ -28,6 +28,7 @@ import SurfaceEncoding
     /// What WebKit's thread reaches a browser's session through.
     final class SessionRelay: @unchecked Sendable {
         let browserID: UUID
+        let beforeLaunch = nw_launch_sequence()
         weak var engine: WPEBrowserEngine?
         init(browserID: UUID, engine: WPEBrowserEngine) { self.browserID = browserID; self.engine = engine }
     }
@@ -57,8 +58,25 @@ import SurfaceEncoding
                    rules: localNetwork ? nil : NoodletManifest.localNetworkRules)
     }
 
+    // Never block the main actor while another browser is handling a request.
+    var waitForLaunches: @Sendable (UInt64, UInt64) async -> Bool = { before, through in
+        await withCheckedContinuation { done in
+            DispatchQueue.global().async {
+                done.resume(returning: nw_wait_for_launches(before, through))
+            }
+        }
+    }
+
     public func removeWebsiteData(of browserID: UUID) async throws {
         if let session = sessions.removeValue(forKey: browserID) {
+            // stop() has detached the tabs. A process starting for an abandoned navigation may
+            // still need this browser's directories. Leave the session intact if it never answers.
+            let before = session.relay.takeUnretainedValue().beforeLaunch
+            let through = nw_launch_sequence()
+            guard await waitForLaunches(before, through) else {
+                sessions[browserID] = session
+                throw BrowserError("WebKit has not confirmed startup. Try again or restart the browser service.")
+            }
             await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
                 let call = Unmanaged.passRetained(WPECall(done)).toOpaque()
                 nw_session_clear(session.pointer, call) { call, _ in
@@ -76,6 +94,9 @@ import SurfaceEncoding
 
     /// Ends every browser's session, as nbrowserd stops.
     public func shutdown() {
+        if let first = sessions.values.map({ $0.relay.takeUnretainedValue().beforeLaunch }).min() {
+            _ = nw_wait_for_launches(first, nw_launch_sequence())
+        }
         for session in sessions.values {
             nw_session_free(session.pointer)
             session.relay.release()

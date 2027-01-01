@@ -113,6 +113,9 @@ void nw_page_go(NWPage *page, int32_t action);
 void nw_page_evaluate(NWPage *page, const char *body, const char *world, void *call, NWResult done);
 // Browser's web process extension, installed once before making any views.
 void nw_frame_extension(const char *directory);
+// Browser only. Wait outside the WebKit thread for the launches in (after, through] to initialize.
+uint64_t nw_launch_sequence(void);
+bool nw_wait_for_launches(uint64_t after, uint64_t through);
 void nw_page_evaluate_frame(NWPage *page, const char *frame, const char *body, const char *world, void *call, NWResult done);
 void nw_page_picture(NWPage *page, void *call, NWPicture done);
 void nw_page_set_muted(NWPage *page, bool muted);

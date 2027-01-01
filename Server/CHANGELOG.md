@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Deleting a browser while a page starts no longer removes its files from under WebKit, which could stop other browsers on the same Linux server.
+
 ## [0.28.0] - 2027-01-01
 
 ### Added
