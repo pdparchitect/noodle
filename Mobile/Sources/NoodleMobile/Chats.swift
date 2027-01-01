@@ -1357,8 +1357,8 @@ enum WidgetLibraryState {
         // Live views have their own channels.
         case .surfaceOpened, .surfaceFailed, .surfaceControls:
             return
-        case .noodletDataChanged(let id, let path, let personal):
-            pairing.noodletDataChanged(id, path: path, personal: personal)
+        case .noodletDataChanged(let id, let path, let personal, let pageID):
+            pairing.noodletDataChanged(id, path: path, personal: personal, pageID: pageID)
             return
         case .noodletsChanged:
             try await library.refresh()

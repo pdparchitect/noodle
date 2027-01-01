@@ -520,7 +520,7 @@ struct HubNoodletPage: View {
             page.failed = { failure = $0; self.page = nil }
             self.page = page
             controls = page.manifest.controls
-            let changes = mirror.pairing.noodletChanges(for: noodlet.noodletID)
+            let changes = mirror.pairing.noodletChanges(for: noodlet.noodletID, excluding: session.pageID)
             try await page.load()
             page.followData(changes)
         } catch {

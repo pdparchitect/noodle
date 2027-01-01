@@ -13,14 +13,20 @@ extension ChatsTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let pairing = HubPairing(directory: folder, deviceName: "Player")
         let id = UUID()
-        let copies = [pairing.noodletChanges(for: id), pairing.noodletChanges(for: id)]
+        let writer = UUID()
+        let origin = pairing.noodletChanges(for: id, excluding: writer)
+        let copies = [pairing.noodletChanges(for: id), pairing.noodletChanges(for: id, excluding: UUID())]
         pairing.noodletDataChanged(UUID(), path: "other", personal: true)
-        pairing.noodletDataChanged(id, path: "book", personal: false)
+        pairing.noodletDataChanged(id, path: "book", personal: false, pageID: writer)
         pairing.refreshOpenNoodlets()
         pairing.leave()
+        var own = [HubPairing.NoodletChange]()
+        for await change in origin { own.append(change) }
+        XCTAssertEqual(own.map(\.path), [nil])
         for copy in copies {
             var seen = [HubPairing.NoodletChange]()
             for await change in copy { seen.append(change) }
+            XCTAssertEqual(seen.map(\.pageID), [writer, nil])
             XCTAssertEqual(seen.map(\.path), ["book", nil])
             XCTAssertEqual(seen.map(\.personal), [false, nil])
         }

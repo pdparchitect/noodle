@@ -22,6 +22,8 @@ public struct NoodletStoreCall: Codable, Sendable, Equatable {
     public var operation: String
     /// Assigned by the device when it saves an edit for later delivery. Never taken from the page.
     public var writeID: UUID?
+    /// An opaque page identifier for suppressing its own notices. Never used for authorization.
+    public var pageID: UUID?
     /// Elapsed seconds since the edit, refreshed by the sending device on each attempt.
     public var writeAge: TimeInterval?
     public var path: String?
@@ -32,7 +34,8 @@ public struct NoodletStoreCall: Codable, Sendable, Equatable {
     public var value: String?
 
     public init(operation: String, path: String? = nil, data: String? = nil, action: String? = nil,
-                name: String? = nil, value: String? = nil, writeID: UUID? = nil, writeAge: TimeInterval? = nil) {
+                name: String? = nil, value: String? = nil, writeID: UUID? = nil, writeAge: TimeInterval? = nil, pageID: UUID? = nil) {
+        self.pageID = pageID
         self.writeAge = writeAge
         self.writeID = writeID
         self.operation = operation

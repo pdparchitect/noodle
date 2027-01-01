@@ -701,6 +701,7 @@ public struct LinkNoodlet: Codable, Equatable, Sendable {
 /// A piece of a call a noodlet's page makes on its data and secrets. A call that does not fit one
 /// request goes in pieces of the same `id`, in order.
 public struct LinkNoodletCall: Codable, Equatable, Sendable {
+    public var pageID: UUID?
     public var grant: UUID
     public var id: UUID
     public var offset: Int
@@ -708,7 +709,8 @@ public struct LinkNoodletCall: Codable, Equatable, Sendable {
     /// This piece of the call, as its app encodes it.
     public var data: Data
 
-    public init(grant: UUID, id: UUID, offset: Int, total: Int, data: Data) {
+    public init(grant: UUID, id: UUID, offset: Int, total: Int, data: Data, pageID: UUID? = nil) {
+        self.pageID = pageID
         self.grant = grant
         self.id = id
         self.offset = offset
@@ -1019,7 +1021,7 @@ public enum LinkEvent: Codable, Equatable, Sendable {
     case browsersChanged
     /// This user's noodlets changed, or one was opened.
     case noodletsChanged
-    case noodletDataChanged(noodletID: UUID, path: String, personal: Bool)
+    case noodletDataChanged(noodletID: UUID, path: String, personal: Bool, pageID: UUID? = nil)
     /// A surface channel is ready; video follows as `LinkSurface` packets.
     case surfaceOpened(sessionID: UUID)
     /// What a surface channel was opened for could not be shown, and why; the channel ends.

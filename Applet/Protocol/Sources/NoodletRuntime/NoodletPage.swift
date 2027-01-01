@@ -66,7 +66,7 @@ public typealias NoodletColor = UIColor
     public private(set) var stopped = false
     private var changes: Task<Void, Never>?
 
-    public func followData(_ stream: AsyncStream<(path: String?, personal: Bool?)>) {
+    public func followData(_ stream: AsyncStream<(path: String?, personal: Bool?, pageID: UUID?)>) {
         changes?.cancel()
         changes = Task { [weak self] in
             for await change in stream {

@@ -404,17 +404,24 @@ struct HubSharedNoodlet {
             return try JSONEncoder().encode(call.withoutSecrets())
         }
         if writing, reply.stored == .bool(true), reply.repeatedWrite != true, let path = call.path {
-            var sent = Set<UUID>()
-            for target in grants.values where target.noodlet == grant.noodlet && target.bot == grant.bot {
-                guard !call.isPersonal || target.user == user, !sent.contains(target.user),
-                      now().timeIntervalSince(target.used) < Self.lifetime,
-                      let person = access.users.first(where: { $0.id == target.user }), !person.isSuspended,
-                      access.offers(.noodlets, to: person), target.mayOpen() else { continue }
-                sent.insert(target.user)
-                changed?(target.user, .noodletDataChanged(noodletID: grant.noodlet, path: path, personal: call.isPersonal))
-            }
+            announce(grant.noodlet, bot: grant.bot, path: path, personalTo: call.isPersonal ? user : nil,
+                     writer: user, pageID: call.pageID ?? piece.pageID)
         }
         return try JSONEncoder().encode(reply.stored ?? .null)
+    }
+
+    private func announce(_ noodlet: UUID, bot: String?, path: String, personalTo: UUID?,
+                          writer: UUID? = nil, pageID: UUID? = nil) {
+        var sent = Set<UUID>()
+        for target in grants.values where target.noodlet == noodlet && target.bot == bot {
+            guard personalTo == nil || target.user == personalTo, !sent.contains(target.user),
+                  now().timeIntervalSince(target.used) < Self.lifetime,
+                  let person = access.users.first(where: { $0.id == target.user }), !person.isSuspended,
+                  access.offers(.noodlets, to: person), target.mayOpen() else { continue }
+            sent.insert(target.user)
+            changed?(target.user, .noodletDataChanged(noodletID: noodlet, path: path, personal: personalTo != nil,
+                                                          pageID: target.user == writer ? pageID : nil))
+        }
     }
 
     private func granted(_ id: UUID, to user: UUID) throws -> Grant {

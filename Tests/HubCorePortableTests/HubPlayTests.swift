@@ -146,6 +146,16 @@ import XCTest
         XCTAssertEqual(events, Array(repeating: .noodletDataChanged(noodletID: id, path: "book", personal: false), count: 2))
         recipients.removeAll()
         events.removeAll()
+        let origin = UUID()
+        let edit = try JSONEncoder().encode(NoodletStoreCall(operation: "write", path: "a", data: "YQ==", pageID: origin))
+        _ = try await stores.call(.init(grant: one.grant, id: UUID(), offset: 0, total: edit.count, data: edit, pageID: UUID()), for: owner.id)
+        XCTAssertEqual(recipients.count, 2)
+        for (person, event) in zip(recipients, events) {
+            XCTAssertEqual(event, .noodletDataChanged(noodletID: id, path: "a", personal: false,
+                                                      pageID: person == owner.id ? origin : nil))
+        }
+        recipients.removeAll()
+        events.removeAll()
         runner.repeated = true
         _ = try await ask(one, owner, "write")
         runner.repeated = false

@@ -9,26 +9,28 @@ import Observation
     /// The private share last sent that the Hub has not confirmed: what was in it, as a hash, and its message.
     @ObservationIgnored var unansweredShare: (content: Int, messageID: UUID)?
 
-    public typealias NoodletChange = (path: String?, personal: Bool?)
-    @ObservationIgnored private var notices: [UUID: (id: UUID, sink: AsyncStream<NoodletChange>.Continuation)] = [:]
+    public typealias NoodletChange = (path: String?, personal: Bool?, pageID: UUID?)
+    @ObservationIgnored private var notices: [UUID: (id: UUID, excluding: UUID?, sink: AsyncStream<NoodletChange>.Continuation)] = [:]
 
     /// Each running copy gets its own stream. A nil path asks it to refresh both stores.
-    public func noodletChanges(for id: UUID) -> AsyncStream<NoodletChange> {
+    public func noodletChanges(for id: UUID, excluding: UUID? = nil) -> AsyncStream<NoodletChange> {
         let key = UUID()
         let (stream, sink) = AsyncStream<NoodletChange>.makeStream(bufferingPolicy: .bufferingNewest(64))
         sink.onTermination = { [weak self] _ in Task { @MainActor in self?.notices[key] = nil } }
-        notices[key] = (id, sink)
+        notices[key] = (id, excluding, sink)
         return stream
     }
 
-    public func noodletDataChanged(_ id: UUID, path: String, personal: Bool) {
+    public func noodletDataChanged(_ id: UUID, path: String, personal: Bool, pageID: UUID? = nil) {
         for notice in notices.values where notice.id == id {
-            if case .dropped = notice.sink.yield((path, personal)) { notice.sink.yield((nil, nil)) }
+            if let pageID, notice.excluding == pageID { continue }
+            let change: NoodletChange = path.isEmpty ? (nil, nil, nil) : (path, personal, pageID)
+            if case .dropped = notice.sink.yield(change) { notice.sink.yield((nil, nil, nil)) }
         }
     }
 
     public func refreshOpenNoodlets() {
-        for notice in notices.values { notice.sink.yield((nil, nil)) }
+        for notice in notices.values { notice.sink.yield((nil, nil, nil)) }
     }
 
     @ObservationIgnored private var pathRevision = 0
@@ -865,6 +867,7 @@ extension HubPairing {
 /// A noodlet a bot shared or one of the person's own, opened to run on this device. The Hub forgets what it opened when it
 /// restarts, so this opens it again when the Hub says so, and the person never sees it.
 public actor LinkNoodletSession {
+    public nonisolated let pageID = UUID()
     public typealias Request = @Sendable (LinkRequest) async throws -> LinkResponse
     private let source: LinkSource
     private let request: Request
@@ -942,8 +945,8 @@ public actor LinkNoodletSession {
     }
 
     /// Sends a piece of the call `id` on the noodlet's data and secrets; the last one answers.
-    public func call(id: UUID, offset: Int, total: Int, data: Data) async throws -> Data? {
-        switch try await request(.noodletCall(LinkNoodletCall(grant: noodlet.grant, id: id, offset: offset, total: total, data: data))) {
+    public func call(id: UUID, offset: Int, total: Int, data: Data, pageID: UUID? = nil) async throws -> Data? {
+        switch try await request(.noodletCall(LinkNoodletCall(grant: noodlet.grant, id: id, offset: offset, total: total, data: data, pageID: pageID ?? self.pageID))) {
         case .done: return nil
         case .noodletAnswer(let answer): return answer
         default: throw LinkError("The Hub sent an unexpected answer.")

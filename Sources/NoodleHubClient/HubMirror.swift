@@ -1067,8 +1067,8 @@ import Observation
                         try await syncComputers()
                     case .browsersChanged:
                         try await syncBrowsers()
-                    case .noodletDataChanged(let id, let path, let personal):
-                        pairing.noodletDataChanged(id, path: path, personal: personal)
+                    case .noodletDataChanged(let id, let path, let personal, let pageID):
+                        pairing.noodletDataChanged(id, path: path, personal: personal, pageID: pageID)
                     case .noodletsChanged:
                         try await library.refresh()
                     // Surfaces have their own streams.
