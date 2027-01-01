@@ -5,7 +5,7 @@ import Foundation
 import Testing
 
 /// Keep both compiler streams inherited so even a recovered failure is visible in CI.
-func compileStandIn(_ source: URL, to program: URL) async throws {
+func compileStandIn(_ source: URL, to program: URL, arguments: [String] = []) async throws {
     func native(_ url: URL) -> String { url.withUnsafeFileSystemRepresentation { String(cString: $0!) } }
     let system = ProcessInfo.processInfo.environment["SystemRoot"] ?? #"C:\Windows"#
     let compiler = try #require([#"\Microsoft.NET\Framework64\v4.0.30319\csc.exe"#, #"\Microsoft.NET\Framework\v4.0.30319\csc.exe"#]
@@ -14,7 +14,7 @@ func compileStandIn(_ source: URL, to program: URL) async throws {
         try Task.checkCancellation()
         let csc = Process()
         csc.executableURL = URL(fileURLWithPath: compiler)
-        csc.arguments = ["/nologo", "/out:" + native(program), native(source)]
+        csc.arguments = ["/nologo", "/out:" + native(program), native(source)] + arguments
         try csc.run()
         await csc.ended()
         let status = csc.terminationStatus

@@ -7,7 +7,7 @@ Start-Sleep -Seconds 1
 $csc = "$env:WINDIR\Microsoft.NET\FrameworkArm64\v4.0.30319\csc.exe"
 if (-not (Test-Path $csc)) { $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" }
 Remove-Item -Force "$n\NoodleAgent.new.exe" -ErrorAction SilentlyContinue
-& $csc /nologo /target:winexe /optimize+ /r:System.Web.Extensions.dll "/out:$n\NoodleAgent.new.exe" "$n\NoodleAgent.cs"
+& $csc /nologo /target:winexe /optimize+ /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll "/out:$n\NoodleAgent.new.exe" "$n\NoodleAgent.cs"
 if ($LASTEXITCODE -eq 0 -and (Test-Path "$n\NoodleAgent.new.exe")) {
     Stop-ScheduledTask -TaskName NoodleAgent
     Get-Process NoodleAgent -ErrorAction SilentlyContinue | Stop-Process -Force

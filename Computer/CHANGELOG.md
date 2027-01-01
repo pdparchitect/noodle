@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Paste text into the focused app on a Windows computer, including long messages and emoji.
+
 ## [0.44.0] - 2027-01-01
 
 ### Changed

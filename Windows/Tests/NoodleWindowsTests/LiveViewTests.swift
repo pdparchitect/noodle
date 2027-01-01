@@ -96,6 +96,83 @@ struct LiveViewTests {
 
 @MainActor
 struct LiveSessionTests {
+    @Test func guestPasteRejectsInvalidTextAndChangedFocus() async throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Computer")
+        let agent = root.appendingPathComponent("Resources/Windows/guest/NoodleAgent.cs")
+        let tests = root.appendingPathComponent("Tests/WindowsGuestTests/PasteTests.cs")
+        let program = FileManager.default.temporaryDirectory.appendingPathComponent("GuestPaste-\(UUID()).exe")
+        defer { try? FileManager.default.removeItem(at: program) }
+        try await compileStandIn(agent, to: program, arguments: [
+            "/r:System.Web.Extensions.dll", "/r:System.Windows.Forms.dll", "/main:Noodle.PasteTests",
+            tests.withUnsafeFileSystemRepresentation { String(cString: $0!) }
+        ])
+        let process = Process()
+        process.executableURL = program
+        process.arguments = [String(SurfacePaste.maximumBytes)]
+        try process.run()
+        await process.ended()
+        #expect(process.terminationStatus == 0)
+    }
+
+    @Test func pastesOnlyOnAnExplicitRequestToTheCurrentDesktop() async {
+        let (frames, sender) = AsyncThrowingStream<Data, Error>.makeStream()
+        let session = LiveSession()
+        let text = String(repeating: "a", count: 4097) + "\r\né🍌"
+        var requests = [String]()
+        var reads = 0
+        var step = 0
+        session.changed = {
+            guard session.picture != nil else { return }
+            @MainActor func paste() { session.paste(focused: { true }, read: { reads += 1; return text }) }
+            switch step {
+            case 0:
+                step = 1
+                paste()
+                #expect(reads == 0)
+                #expect(session.pasteProblem != nil)
+            case 1 where session.pasteAvailable:
+                step = 2
+                session.paste(focused: { false }, read: { reads += 1; return text })
+                var focus = true
+                session.paste(focused: { focus }, read: { focus = false; return text })
+                for invalid in ["", "a\0b", String(repeating: "é", count: SurfacePaste.maximumBytes / 2 + 1)] {
+                    session.paste(focused: { true }, read: { invalid })
+                    #expect(session.pasteProblem != nil)
+                }
+                #expect(requests.isEmpty)
+                paste()
+                paste()
+                #expect(reads == 1)
+                #expect(session.pastePending)
+            case 2 where !session.pastePending && session.pasteProblem == "Denied":
+                step = 3
+                paste()
+            case 3 where !session.pastePending:
+                step = 4
+                #expect(session.pasteProblem == nil)
+                session.paste(focused: { true }, read: { session.close(); return text })
+            default: break
+            }
+        }
+        let first = LiveViewTests.redFrame
+        var second = first
+        second.sequence += 1
+        sender.yield(SurfacePacket.encode([first, second]))
+        sender.yield(SurfacePaste.available(true).encoded)
+        sender.yield(SurfacePaste.failed("Denied").encoded)
+        sender.yield(SurfacePaste.accepted.encoded)
+        sender.finish()
+        await session.follow(LiveStream(frames: frames, send: { data in
+            if case .input(.paste(let value))? = SurfaceControl(data) { requests.append(value) }
+        }, cancel: {}))
+        #expect(step == 4)
+        #expect(reads == 2)
+        #expect(requests == [text, text])
+        #expect(!session.pasteAvailable)
+        #expect(!session.pastePending)
+    }
+
     @Test func joiningMidStreamRequestsOneKeyFrameAndReturnsInput() async {
         let (frames, sender) = AsyncThrowingStream<Data, Error>.makeStream()
         let session = LiveSession()

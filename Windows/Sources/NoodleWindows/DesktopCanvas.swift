@@ -64,6 +64,7 @@ struct DesktopInput {
     private var bitmap: WriteableBitmap?
     private var input = DesktopInput()
     private var shown: UInt64?
+    var paste: (() -> Void)?
 
     init(session: LiveSession) {
         self.session = session
@@ -94,7 +95,14 @@ struct DesktopInput {
         }
         area.previewKeyDown.addHandler { [weak self] _, args in
             MainActor.assumeIsolated {
-                guard let self, let args, let key = DesktopInput.keys[Int32(args.key.rawValue)] else { return }
+                guard let self, let args else { return }
+                let code = Int32(args.key.rawValue)
+                if Shortcuts.pressed(code) == Shortcuts.Key(code: 86, control: true, shift: false, alt: false) {
+                    args.handled = true
+                    if !args.keyStatus.wasKeyDown { self.paste?() }
+                    return
+                }
+                guard let key = DesktopInput.keys[code] else { return }
                 self.session.send(.input(.key(key)))
                 args.handled = true
             }
