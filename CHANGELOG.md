@@ -16,7 +16,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
-- After sleep or a network change, reconnect to each Hub independently. Retry a send interrupted before writing, keeping channels already in use open. Returning briefly to the app keeps a healthy connection (#912).
+- After sleep or a network change, reconnect to each Hub independently. Retry sends, live views and subscriptions interrupted before writing, keeping channels already in use open. Returning briefly to the app keeps a healthy connection (#912).
 
 ## [0.122.0] - 2027-01-01
 

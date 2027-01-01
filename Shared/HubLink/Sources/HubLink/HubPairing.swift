@@ -694,9 +694,10 @@ import Observation
         case .openSurface, .openOwn: true
         default: false
         }
-        let channel = try await HubRouteHistory.$current.withValue(routeHistory) {
-            try await LinkClient.channel(try LinkProtocol.encode(request), identity: try identity(),
-                                         hubKey: hub.key, endpoints: try Self.allowed(hub.reachableEndpoints), ownConnection: video)
+        let bytes = try LinkProtocol.encode(request)
+        let device = try identity()
+        let (channel, _) = try await opening(key: hub.key, endpoints: hub.reachableEndpoints) { addresses in
+            try await LinkClient.channel(bytes, identity: device, hubKey: hub.key, endpoints: addresses, ownConnection: video)
         }
         return channel
     }
@@ -705,21 +706,21 @@ import Observation
     /// it on.
     public func stream(_ request: LinkRequest) async throws -> AsyncThrowingStream<LinkEvent, Error> {
         guard let hub else { throw LinkError("This Mac has not joined a Noodle Hub.") }
-        let revision = pathRevision
-        let subscription = try await HubRouteHistory.$current.withValue(routeHistory) {
-            try await LinkClient.subscribe(try LinkProtocol.encode(request), identity: try identity(),
-                                           hubKey: hub.key, endpoints: try Self.allowed(hub.reachableEndpoints))
+        let bytes = try LinkProtocol.encode(request)
+        let device = try identity()
+        let (subscription, revision) = try await opening(key: hub.key, endpoints: hub.reachableEndpoints) { addresses in
+            try await LinkClient.subscribe(bytes, identity: device, hubKey: hub.key, endpoints: addresses)
         }
         do {
             let pending = watchReply()
             defer { pending?.cancel() }
             try await subscription.heard()
-            guard revision == pathRevision, !Task.isCancelled else { throw CancellationError() }
+            guard self.hub?.key == hub.key, !Task.isCancelled else { throw CancellationError() }
         } catch {
             subscription.cancel()
             throw error
         }
-        if endpoint != subscription.endpoint { endpoint = subscription.endpoint }
+        if revision == pathRevision, endpoint != subscription.endpoint { endpoint = subscription.endpoint }
         return AsyncThrowingStream { continuation in
             let heartbeat = watchReply(keepAlive: true)
             let reader = Task {
@@ -751,29 +752,37 @@ import Observation
 
     private func send(_ request: LinkRequest, as identity: LinkIdentity, key: LinkPublicKey,
                       endpoints: [LinkEndpoint]) async throws -> LinkResponse {
-        var addresses = endpoints
         let bytes = try LinkProtocol.encode(request)
+        let ((data, endpoint), revision) = try await opening(key: key, endpoints: endpoints) { addresses in
+            let pending = watchReply()
+            defer { pending?.cancel() }
+            return try await LinkClient.exchange(bytes, identity: identity, hubKey: key, endpoints: addresses)
+        }
+        if revision == pathRevision, self.endpoint != endpoint { self.endpoint = endpoint }
+        let response = try LinkProtocol.decodeResponse(data)
+        if case .failure(let message) = response { throw LinkError(message) }
+        return response
+    }
+
+    /// Requests, subscriptions and channels all retry at the same boundary. Only the transport
+    /// knows that no bytes were handed to QUIC, and only then can it throw HubOpening.Moved.
+    private func opening<Value: Sendable>(key: LinkPublicKey, endpoints: [LinkEndpoint],
+                                         _ start: ([LinkEndpoint]) async throws -> Value) async throws -> (Value, Int) {
+        var addresses = endpoints
         while true {
             try Task.checkCancellation()
             let revision = pathRevision
-            let pending = watchReply()
             let id = UUID()
             let opening = HubOpening()
             openings[id] = opening
-            defer {
-                pending?.cancel()
-                openings[id] = nil
-            }
+            defer { openings[id] = nil }
             do {
-                let (data, endpoint) = try await HubRouteHistory.$current.withValue(routeHistory) {
+                let value = try await HubRouteHistory.$current.withValue(routeHistory) {
                     try await HubOpening.$current.withValue(opening) {
-                        try await LinkClient.exchange(bytes, identity: identity, hubKey: key, endpoints: Self.allowed(addresses))
+                        try await start(Self.allowed(addresses))
                     }
                 }
-                if revision == pathRevision, self.endpoint != endpoint { self.endpoint = endpoint }
-                let response = try LinkProtocol.decodeResponse(data)
-                if case .failure(let message) = response { throw LinkError(message) }
-                return response
+                return (value, revision)
             } catch is HubOpening.Moved {
                 guard revision != pathRevision, let hub, hub.key == key else { throw CancellationError() }
                 addresses = hub.reachableEndpoints

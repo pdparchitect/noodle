@@ -174,7 +174,7 @@ import Glibc
 
     #if os(Linux)
     /// An open UDP port with no reader keeps QUIC in its handshake until the path changes.
-    func testUnwrittenRequestConnectsAgainOnTheNewPath() async throws {
+    private func changePath(during request: LinkRequest, written: Bool = false) async throws {
         let socket = Glibc.socket(AF_INET, Int32(SOCK_DGRAM.rawValue), 0)
         XCTAssertGreaterThanOrEqual(socket, 0)
         defer { _ = Glibc.close(socket) }
@@ -193,29 +193,91 @@ import Glibc
         let hub = LinkIdentity()
         let serve = QUICListener.listen(certificates: folder.appendingPathComponent("Certificates"))
         let listener = try serve(hub, 0, { _ in true }) { _, data in
-            if case .success(.markRead) = LinkProtocol.decode(data) {
-                await counts.record(write: true, alternative: false)
-                return .response(LinkProtocol.encode(LinkResponse.done))
+            guard case .success(let received) = LinkProtocol.decode(data) else { return .response(Data()) }
+            switch received {
+            case .enroll, .status:
+                return .response(LinkProtocol.encode(LinkResponse.status(LinkStatus(
+                    hubName: "Studio", userName: "Ada", planName: "Default", harnesses: [], endpoints: [silent]))))
+            default: break
             }
-            return .response(LinkProtocol.encode(LinkResponse.status(LinkStatus(
-                hubName: "Studio", userName: "Ada", planName: "Default", harnesses: [], endpoints: [silent]))))
+            await counts.record(write: true, alternative: false)
+            if written { try? await Task.sleep(for: .milliseconds(300)) }
+            switch received {
+            case .markRead, .signIn: return .response(LinkProtocol.encode(LinkResponse.done))
+            default: return .stream { stream in stream.send(LinkProtocol.encode(LinkEvent.botsChanged)) }
+            }
         }
         try await listener.start()
         defer { listener.stop() }
         let real = LinkEndpoint(host: "127.0.0.1", port: try XCTUnwrap(listener.port))
         let pairing = HubPairing(directory: folder.appendingPathComponent("Client"), deviceName: "Laptop")
-        await pairing.join(invitation(to: hub, endpoints: [real]))
-        let write = Task { try await pairing.request(.markRead(LinkReadMark(conversationID: UUID(), messageID: UUID()))) }
-        let end = ContinuousClock.now + .seconds(3)
-        while pairing.routeHistory.attempts.last?.endpoint != silent && ContinuousClock.now < end {
-            try await Task.sleep(for: .milliseconds(10))
+        await pairing.join(invitation(to: hub, endpoints: [real]), deviceEndpoints: written ? [real] : [])
+        let operation = Task {
+            switch request {
+            case .markRead:
+                guard case .done = try await pairing.request(request) else { return XCTFail("lost request") }
+            case .signIn(let id, let redirect):
+                try await pairing.signIn(connectionID: id, redirect: redirect)
+            case .subscribe:
+                let events = try await pairing.subscribe()
+                var iterator = events.makeAsyncIterator()
+                let event = try await iterator.next()
+                XCTAssertEqual(event, .botsChanged)
+            default:
+                let channel = try await pairing.channel(request)
+                defer { channel.cancel() }
+                var iterator = channel.frames.makeAsyncIterator()
+                let frame = try await iterator.next()
+                XCTAssertEqual(frame, LinkProtocol.encode(LinkEvent.botsChanged))
+            }
         }
-        XCTAssertEqual(pairing.routeHistory.attempts.last?.result, .waiting)
-        try pairing.setDeviceEndpoints([real])
-        guard case .done = try await write.value else { return XCTFail("the pending request was lost") }
+        defer { operation.cancel() }
+        let end = ContinuousClock.now + .seconds(4)
+        if written {
+            while await counts.writes == 0 && ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }
+            let delivered = await counts.writes
+            XCTAssertEqual(delivered, 1)
+            pairing.networkChanged()
+        } else {
+            while pairing.routeHistory.attempts.last?.endpoint != silent && ContinuousClock.now < end {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(pairing.routeHistory.attempts.last?.result, .waiting)
+            try pairing.setDeviceEndpoints([real])
+        }
+        try await operation.value
         XCTAssertLessThan(ContinuousClock.now, end)
         let writes = await counts.writes
         XCTAssertEqual(writes, 1)
+    }
+
+    func testUnwrittenRequestConnectsAgainOnTheNewPath() async throws {
+        try await changePath(during: .markRead(LinkReadMark(conversationID: UUID(), messageID: UUID())))
+    }
+
+    func testUnwrittenLiveViewOpensOnNewPath() async throws {
+        try await changePath(during: .openSurface(conversationID: UUID(), attachmentID: UUID()))
+    }
+
+    func testUnwrittenSharedChannelOpensOnNewPath() async throws {
+        try await changePath(during: .openComputerTerminal(LinkComputerTerminal(computerID: UUID(), columns: 80, rows: 24)))
+    }
+
+    func testUnwrittenSignInOpensOnNewPath() async throws {
+        let callback = try XCTUnwrap(URL(string: "noodle://callback"))
+        try await changePath(during: .signIn(connectionID: UUID(), redirect: callback))
+    }
+
+    func testUnwrittenSubscriptionOpensOnNewPath() async throws {
+        try await changePath(during: .subscribe)
+    }
+
+    func testLiveViewAlreadyWrittenContinuesOnce() async throws {
+        try await changePath(during: .openSurface(conversationID: UUID(), attachmentID: UUID()), written: true)
+    }
+
+    func testSubscriptionAlreadyWrittenContinuesOnce() async throws {
+        try await changePath(during: .subscribe, written: true)
     }
     #endif
 

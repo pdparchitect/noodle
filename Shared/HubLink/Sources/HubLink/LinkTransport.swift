@@ -124,9 +124,13 @@ enum LinkQUIC {
 
     static func send(_ data: Data, on connection: NWConnection) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            connection.send(content: data, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { error in
-                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
-            })
+            do {
+                try HubOpening.beginWrite {
+                    connection.send(content: data, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { error in
+                        if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                    })
+                }
+            } catch { continuation.resume(throwing: error) }
         }
     }
 }
@@ -550,12 +554,22 @@ public enum LinkClient {
                                ownConnection: Bool = false) async throws -> LinkChannel {
         try checkSize(request)
         guard !endpoints.isEmpty else { throw LinkError("The Hub has no addresses to try.", isUnreachable: true) }
-        let (connection, endpoint) = ownConnection
-            ? try await firstReady(endpoints, identity: identity, hubKey: hubKey, timeout: timeout)
-            : try await LinkSessions.stream(identity: identity, hubKey: hubKey, endpoints: endpoints, timeout: timeout)
-        let channel = LinkChannel(connection: connection, endpoint: endpoint)
-        channel.send(request)
-        return channel
+        let ready: (NWConnection, LinkEndpoint)
+        if ownConnection {
+            ready = try await HubOpening.handshake {
+                try await firstReady(endpoints, identity: identity, hubKey: hubKey, timeout: timeout)
+            }
+        } else {
+            ready = try await LinkSessions.stream(identity: identity, hubKey: hubKey, endpoints: endpoints, timeout: timeout)
+        }
+        let channel = LinkChannel(connection: ready.0, endpoint: ready.1)
+        do {
+            try HubOpening.beginWrite { channel.send(request) }
+            return channel
+        } catch {
+            channel.cancel()
+            throw error
+        }
     }
 
     /// Opens a stream the Hub keeps pushing frames down. It fails once the Hub says nothing for `silenceLimit`.
@@ -592,7 +606,6 @@ public enum LinkClient {
         do {
             // Cancelling ends the stream, which is what ends a wait on the network.
             return try await withTaskCancellationHandler {
-                try HubOpening.beginWrite {}
                 try await LinkQUIC.send(request, on: connection)
                 let history = HubRouteTrial.current == nil ? HubRouteHistory.current : nil
                 let answer = try await LinkQUIC.receive(connection, limit: LinkQUIC.answerLimit, heard: {
