@@ -9,6 +9,8 @@
 # else open has run this Mac out of memory. Set MOBILE_SIMULATOR=1 to use one anyway.
 #   package VERSION BUILD DIR  archives a release, exports Noodle-Mobile.ipa and its checksum into DIR and
 #                              has App Store Connect validate it
+#   package-keyboard BUILD DIR  internal TestFlight only. Reserve patch 641 in this minor version
+#                              so the external group workflow never selects the keyboard trial.
 #   upload IPA                 sends a packaged app to App Store Connect, where TestFlight picks it up
 # package and upload sign in with the App Store Connect key in APPLE_API_KEY_PATH, APPLE_API_KEY_ID and
 # APPLE_API_ISSUER_ID. The archive is signed for development and the export signs it again for
@@ -18,15 +20,21 @@
 set -euo pipefail
 project_root="${0:A:h:h}"
 folder="$project_root/Mobile"
-command="${1:?Usage: scripts/mobile.sh run | test [ARGUMENT ...] | package VERSION BUILD DIR | upload IPA}"
+command="${1:?Usage: scripts/mobile.sh run | test [ARGUMENT ...] | package VERSION BUILD DIR | package-keyboard BUILD DIR | upload IPA}"
 shift
+
+# Never inherit a trial target in a regular package, even from an earlier local build.
+export TUIST_KEYBOARD_TRIAL=false
+if [[ "$command" == package-keyboard ]]; then
+    export TUIST_KEYBOARD_TRIAL=true
+fi
 
 # Regenerating rewrites the project, which makes Xcode rebuild everything, so it happens only when the
 # project description or the set of files changed.
 generate() {
     local tuist stamp
     tuist="$(zsh "$project_root/scripts/install-tuist.sh")"
-    stamp="$( { print -r -- "$tuist"; cat "$folder/Project.swift" "$folder/Tuist.swift"
+    stamp="$( { print -r -- "$tuist" "$TUIST_KEYBOARD_TRIAL"; cat "$folder/Project.swift" "$folder/Tuist.swift"
                 (cd "$folder" && find Sources Tests Support | sort) } | shasum -a 256)"
     if [[ -d "$folder/NoodleMobile.xcworkspace" && -d "$folder/Derived/Sources" &&
           "$(cat "$folder/Derived/.generated" 2>/dev/null)" == "$stamp" ]]; then
@@ -114,20 +122,32 @@ case "$command" in
             -derivedDataPath "$folder/Derived" -destination "id=$simulator" "${parallel[@]}" \
             -retry-tests-on-failure -test-iterations 2 -collect-test-diagnostics never "$@" test
         ;;
-    package)
-        version="${1:?Missing version}" build="${2:?Missing build number}" output="${3:?Missing output folder}"
-        [[ "$(tr -d '[:space:]' < "$folder/VERSION")" == "$version" ]] || { print -u2 "Mobile/VERSION is not $version."; exit 1; }
+    package|package-keyboard)
+        current="$(tr -d '[:space:]' < "$folder/VERSION")"
+        export_plist="$folder/Support/ExportOptions.plist"
+        if [[ "$command" == package-keyboard ]]; then
+            version="${current%.*}.641"
+            [[ "$version" != "$current" ]] || { print -u2 "Trial version collides with Mobile/VERSION."; exit 1; }
+            build="${1:?Missing build number}" output="${2:?Missing output folder}"
+            trial_options="$(mktemp)"
+            trap 'rm -f "$trial_options"' EXIT
+            plutil -insert testFlightInternalTestingOnly -bool YES -o "$trial_options" "$export_plist"
+            export_plist="$trial_options"
+        else
+            version="${1:?Missing version}" build="${2:?Missing build number}" output="${3:?Missing output folder}"
+            [[ "$current" == "$version" ]] || { print -u2 "Mobile/VERSION is not $version."; exit 1; }
+        fi
         require_key
         generate
         archive="$folder/Derived/NoodleMobile.xcarchive"
         rm -rf "$archive" "$output"
         build -workspace "$folder/NoodleMobile.xcworkspace" -scheme NoodleMobile -configuration Release \
             -derivedDataPath "$folder/Derived" -destination 'generic/platform=iOS' -archivePath "$archive" \
-            CURRENT_PROJECT_VERSION="$build" -allowProvisioningUpdates \
+            MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$build" -allowProvisioningUpdates \
             -authenticationKeyPath "$APPLE_API_KEY_PATH" -authenticationKeyID "$APPLE_API_KEY_ID" \
             -authenticationKeyIssuerID "$APPLE_API_ISSUER_ID" archive
         xcodebuild -exportArchive -archivePath "$archive" -exportPath "$output" \
-            -exportOptionsPlist "$folder/Support/ExportOptions.plist" -allowProvisioningUpdates \
+            -exportOptionsPlist "$export_plist" -allowProvisioningUpdates \
             -authenticationKeyPath "$APPLE_API_KEY_PATH" -authenticationKeyID "$APPLE_API_KEY_ID" \
             -authenticationKeyIssuerID "$APPLE_API_ISSUER_ID"
         ipa=("$output"/*.ipa)
@@ -138,6 +158,18 @@ case "$command" in
         unpacked="$(mktemp -d)"
         ditto -x -k "$output/Noodle-Mobile.ipa" "$unpacked"
         app=("$unpacked"/Payload/*.app)
+        keyboard="$app[1]/PlugIns/NoodleMobileKeyboard.appex"
+        if [[ "$command" == package-keyboard ]]; then
+            [[ -d "$keyboard" ]] || { print -u2 "Missing trial keyboard."; exit 1; }
+            for bundle in "$app[1]" "$keyboard"; do
+                [[ "$(plutil -extract CFBundleShortVersionString raw "$bundle/Info.plist")" == "$version" ]] ||
+                    { print -u2 "Wrong trial version in $bundle."; exit 1; }
+            done
+            codesign --verify --strict "$keyboard"
+        elif [[ -e "$keyboard" ]]; then
+            print -u2 "Unexpected trial keyboard in the regular app."
+            exit 1
+        fi
         codesign -d --entitlements :- "$app[1]" > "$unpacked/app.plist" 2>/dev/null
         codesign -d --entitlements :- "$app[1]/PlugIns/NoodleMobileNotifications.appex" > "$unpacked/notifications.plist" 2>/dev/null
         codesign -d --entitlements :- "$app[1]/PlugIns/NoodleMobileShare.appex" > "$unpacked/share.plist" 2>/dev/null
