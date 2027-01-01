@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### What to Test
+
+- With two Hubs joined, take one offline. Switch between Wi-Fi and mobile data, then lock and unlock the phone. Check that the reachable Hub catches up without waiting for the other (#912).
+
 ## [0.75.0] - 2027-01-01
 
 ### Added

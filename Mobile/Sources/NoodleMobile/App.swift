@@ -74,6 +74,9 @@ struct NoodleMobileApp: App {
                 Text("Hub key \(invitation.hubKey.fingerprint)")
             }
             .task { await hubs.stayConnected() }
+            .onChange(of: phase) { old, _ in
+                if old == .background { hubs.networkChanged() }
+            }
             .task { await CallPushes.shared.keepGrants(hubs) }
             // Again each time the app comes back, since notifications may have been turned off or on in Settings.
             .task(id: NotificationKey(hubs: hubs.hubs.map(CurrentHub.name), active: phase == .active)) {

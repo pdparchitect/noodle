@@ -313,10 +313,7 @@ private extension Spaces {
     /// The message each conversation is to show when it opens, as a task's, until it has. Observed, so a conversation
     /// already open goes there too.
     private var landings: [UUID: UUID] = [:]
-    /// Wakes `follow` to connect at once. Only a wait under way hears it.
-    @ObservationIgnored private let wakes = Wakes()
-
-    init(pairing: HubPairing, networkChanges: @escaping @Sendable () -> AsyncStream<Void> = NetworkChanges.live,
+    init(pairing: HubPairing, networkChanges: @escaping @Sendable () -> AsyncStream<Void> = { AsyncStream { $0.finish() } },
          pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
          backoff: HubBackoff = HubBackoff(), spaceList: SpaceList = .phone) {
         self.pairing = pairing
@@ -1198,26 +1195,18 @@ private extension Spaces {
     /// failure it waits longer each time, and not at all once the network changes or `reconnect`
     /// is called.
     func follow() async {
-        let watching = Task { [networkChanges, pairing, wakes] in
-            for await _ in networkChanges() {
-                // The connection kept may be on the way the phone just left.
-                pairing.reconnect()
-                wakes.wake()
-            }
+        let watching = Task { [networkChanges, pairing] in
+            for await _ in networkChanges() { pairing.networkChanged() }
         }
         defer { watching.cancel() }
-        var backoff = backoff
-        while !Task.isCancelled {
-            if await connect() { backoff.reset() }
-            guard !Task.isCancelled else { return }
-            // The connection kept may be what failed, so the next try races every address afresh.
-            pairing.reconnect()
-            await wait(backoff.next())
+        await pairing.follow(backoff: backoff, pause: pause) {
+            self.isConnecting = true
+            defer { self.isConnecting = false }
+            return await self.listen()
         }
     }
 
-    /// Connects again at once, as when someone taps Try Again or the network changes.
-    func reconnect() { wakes.wake() }
+    func reconnect() { pairing.networkChanged() }
 
     /// Connects at once if the live stream is down and no try is under way, as when the app comes back to the front.
     /// A try under way, such as the one started as the app came back, is left to finish rather than started over.
@@ -1229,27 +1218,6 @@ private extension Spaces {
     /// Connects again if the live stream is down, or else loads everything again.
     func tryAgain() {
         if isConnected { Task { try? await reload() } } else { reconnect() }
-    }
-
-    /// Opens the live stream and applies what comes down it, until it ends or `reconnect` is
-    /// called. Whether it opened.
-    private func connect() async -> Bool {
-        isConnecting = true
-        defer { isConnecting = false }
-        let wakes = wakes
-        return await withTaskGroup(of: Bool?.self) { group in
-            group.addTask { await self.listen() }
-            group.addTask {
-                await wakes.next()
-                return nil
-            }
-            var opened = false
-            while let next = await group.next() {
-                group.cancelAll()
-                if let next { opened = next }
-            }
-            return opened
-        }
     }
 
     private func listen() async -> Bool {
@@ -1300,17 +1268,6 @@ private extension Spaces {
             }
             // Not `wait`: `reconnect` is for the live stream, which is open.
             try? await pause(backoff.next())
-        }
-    }
-
-    /// Waits `delay`, or less if `reconnect` is called first.
-    private func wait(_ delay: Duration) async {
-        let pause = pause, wakes = wakes
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { _ = try? await pause(delay) }
-            group.addTask { await wakes.next() }
-            await group.next()
-            group.cancelAll()
         }
     }
 

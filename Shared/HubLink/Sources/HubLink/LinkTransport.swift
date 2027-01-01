@@ -904,6 +904,7 @@ enum LinkSessions {
 
     private static let lock = NSLock()
     nonisolated(unsafe) private static var sessions: [Key: LinkSession] = [:]
+    nonisolated(unsafe) private static var revisions: [Key: UInt] = [:]
     nonisolated(unsafe) private static var streams: [ObjectIdentifier: LinkSession] = [:]
     nonisolated(unsafe) private static var connected: [LinkPublicKey: Int] = [:]
 
@@ -933,9 +934,13 @@ enum LinkSessions {
     }
 
     /// Forgets the connection to `hub`; it closes after the last stream open on it.
-    static func drop(device: LinkPublicKey, hub: LinkPublicKey) {
+    static func drop(device: LinkPublicKey, hub: LinkPublicKey, invalidatePending: Bool = true) {
         let key = Key(device: device, hub: hub)
-        replace(lock.withLock { sessions[key] }, for: key, with: nil)
+        let old = lock.withLock {
+            if invalidatePending { revisions[key, default: 0] &+= 1 }
+            return sessions.removeValue(forKey: key)
+        }
+        old?.retire()
     }
 
     /// Forgets the connection `stream` is on, which went quiet.
@@ -959,7 +964,9 @@ enum LinkSessions {
 
     private static func session(for key: Key, identity: LinkIdentity, endpoints: [LinkEndpoint],
                                 timeout: Duration) async throws -> LinkSession {
-        if let kept = lock.withLock({ sessions[key] }), kept.isTrusted, endpoints.contains(kept.endpoint) { return kept }
+        try Task.checkCancellation()
+        let (cached, revision) = lock.withLock { (sessions[key], revisions[key]) }
+        if let kept = cached, kept.isTrusted, endpoints.contains(kept.endpoint) { return kept }
         let (group, endpoint) = try await LinkClient.firstReadyGroup(endpoints, identity: identity, hubKey: key.hub, timeout: timeout)
         let session = LinkSession(group: group, endpoint: endpoint)
         group.stateUpdateHandler = { state in
@@ -970,8 +977,17 @@ enum LinkSessions {
             default: break
             }
         }
-        lock.withLock { connected[key.hub, default: 0] += 1 }
-        replace(lock.withLock { sessions[key] }, for: key, with: session)
+        do {
+            let old = try lock.withLock { () throws -> LinkSession? in
+                guard revisions[key] == revision, !Task.isCancelled else { throw CancellationError() }
+                connected[key.hub, default: 0] += 1
+                return sessions.updateValue(session, forKey: key)
+            }
+            old?.retire()
+        } catch {
+            session.retire()
+            throw error
+        }
         return session
     }
 

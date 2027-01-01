@@ -136,6 +136,25 @@ final class LinkClientTests: XCTestCase {
         XCTAssertEqual(asked.all, [Data([1])])
     }
 
+    func testNetworkChangeSeesSameInterfaceRenumberingAndGatewayButIgnoresOrder() {
+        let a = LinkInterfaceAddress(interface: "wifi", address: "192.0.2.1")
+        let b = LinkInterfaceAddress(interface: "wifi", address: "192.0.2.2")
+        let initial = HubNetworkChanges(interfaces: [a, b], routes: ["wifi", "gw"])
+        XCTAssertEqual(initial, HubNetworkChanges(interfaces: [b, a], routes: ["gw", "wifi"]))
+        XCTAssertNotEqual(initial, HubNetworkChanges(interfaces: [b], routes: ["wifi", "gw"]))
+        XCTAssertNotEqual(initial, HubNetworkChanges(interfaces: [a, b], routes: ["wifi", "other"]))
+    }
+
+    func testACachedConnectionIsNotUsedAfterItsEndpointWasRemoved() async throws {
+        let old = try await listen { _, _ in .response(Data([1])) }
+        let current = try await listen { _, _ in .response(Data([2])) }
+        let first = try await exchange(Data([0]), endpoints: [old])
+        XCTAssertEqual(first.response, Data([1]))
+        let next = try await exchange(Data([0]), endpoints: [current])
+        XCTAssertEqual(next.endpoint, current)
+        XCTAssertEqual(next.response, Data([2]))
+    }
+
     func testARequestIsAnsweredByThePinnedHub() async throws {
         let hub = try await listen { key, request in .response(Data("\(key.x963.count):".utf8) + request) }
         let (response, endpoint) = try await exchange(Data("hello".utf8), endpoints: [hub])

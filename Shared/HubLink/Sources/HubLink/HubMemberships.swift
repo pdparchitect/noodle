@@ -7,7 +7,11 @@ import Observation
 /// Every Hub this device joined, such as its own and a friend's. Each keeps its own folder
 /// and key, so Hubs cannot tell they are talking to the same device.
 @MainActor @Observable public final class HubMemberships {
-    public private(set) var hubs: [HubPairing] = []
+    public private(set) var hubs: [HubPairing] = [] {
+        didSet { if watching > 0 { updateCheckIns() } }
+    }
+    @ObservationIgnored private var watching = 0
+    @ObservationIgnored private var checkIns: [ObjectIdentifier: Task<Void, Never>] = [:]
     public private(set) var isJoining = false
     /// The invitation being joined, while it is.
     public private(set) var joining: LinkInvitation?
@@ -127,15 +131,47 @@ import Observation
     }
 
     public func refreshAll() async {
-        await sendLeaves()
-        for pairing in hubs { await pairing.refresh() }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await self.sendLeaves() }
+            for hub in hubs { group.addTask { await hub.refresh() } }
+        }
     }
 
-    /// Checks in with every Hub until cancelled, which is how each knows this device is connected.
+    /// Hosts can also signal a resume from sleep, even when the interface has the same name.
+    public func networkChanged() {
+        for hub in hubs { hub.networkChanged() }
+    }
+
+    /// A slow or absent Hub never holds up another Hub's next check-in.
+    private func updateCheckIns() {
+        for (id, task) in checkIns where !hubs.contains(where: { ObjectIdentifier($0) == id }) {
+            task.cancel()
+            checkIns[id] = nil
+        }
+        for hub in hubs where checkIns[ObjectIdentifier(hub)] == nil {
+            checkIns[ObjectIdentifier(hub)] = Task { await hub.stayConnected() }
+        }
+    }
+
     public func stayConnected() async {
+        watching += 1
+        updateCheckIns()
+        let changes = Task {
+            for await _ in HubNetworkChanges.live() {
+                guard !Task.isCancelled else { break }
+                networkChanged()
+            }
+        }
+        defer {
+            changes.cancel()
+            watching -= 1
+            if watching == 0 {
+                for task in checkIns.values { task.cancel() }
+                checkIns.removeAll()
+            }
+        }
         while !Task.isCancelled {
             await sendLeaves()
-            for pairing in hubs { await pairing.refresh(quietly: true) }
             try? await Task.sleep(for: HubPairing.checkInInterval)
         }
     }

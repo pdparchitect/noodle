@@ -329,6 +329,7 @@ final class NoodleStore {
     private var agentsStarted = false
     private var harnessUpdateTask: Task<Void, Never>?
     @ObservationIgnored private var wakeObserver: NSObjectProtocol?
+    @ObservationIgnored private var hubWakeObserver: NSObjectProtocol?
     private var hubCheckInTask: Task<Void, Never>?
     @ObservationIgnored private var organisationObserver: NSObjectProtocol?
     @ObservationIgnored private var transcriptGeneration: UInt = 0
@@ -3415,6 +3416,10 @@ final class NoodleStore {
         }
         harnessUpdateTask = harnessSetup.keepUpdated(runtime)
         wakeObserver = runtime.reconcileOnWake(agents: { [weak self] in self?.agents ?? [] }, repository: repository)
+        hubWakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
+                                                                           object: nil, queue: .main) { [weak hubs] _ in
+            Task { @MainActor in hubs?.networkChanged() }
+        }
         hubCheckInTask = Task { [hubs] in await hubs.stayConnected() }
         refreshHubMirrors()
         if connectsServices { giveFaces() }
@@ -3426,6 +3431,8 @@ final class NoodleStore {
         harnessUpdateTask?.cancel()
         harnessUpdateTask = nil
         if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
+        if let hubWakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(hubWakeObserver) }
+        hubWakeObserver = nil
         wakeObserver = nil
         hubCheckInTask?.cancel()
         hubCheckInTask = nil

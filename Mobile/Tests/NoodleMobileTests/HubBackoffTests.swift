@@ -1,7 +1,7 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-@testable import NoodleMobile
+import HubLink
 import Testing
 
 /// How long the phone waits before trying a Hub again.

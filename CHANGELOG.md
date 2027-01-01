@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Fixed
+
+- After sleep or a network change, reconnect to each Hub independently without waiting for other Hubs or the next retry (#912).
+
 ## [0.122.0] - 2027-01-01
 
 ### Added

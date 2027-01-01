@@ -53,6 +53,33 @@ import XCTest
                        joinKey: LinkIdentity().privateKey.rawRepresentation, expires: Date().addingTimeInterval(600)).url().absoluteString
     }
 
+    func testSlowHubDoesNotHoldUpTheNextCheckIn() async throws {
+        let hubs = HubMemberships(directory: folder.appendingPathComponent("Pairings"), deviceName: "Phone")
+        for slow in [true, false] {
+            let id = LinkIdentity()
+            let listener = try QUICListener.listen(certificates: folder.appendingPathComponent(UUID().uuidString))(id, 0, { _ in true }) { _, data in
+                let checking: Bool
+                if case .success(.status) = LinkProtocol.decode(data) { checking = true } else { checking = false }
+                if slow && checking { try? await Task.sleep(for: .seconds(2)) }
+                return .response(LinkProtocol.encode(LinkResponse.status(LinkStatus(
+                    hubName: checking ? "Updated" : "Initial", userName: "Test", planName: "Default", harnesses: [], endpoints: []))))
+            }
+            try await listener.start()
+            addTeardownBlock { listener.stop() }
+            let endpoint = LinkEndpoint(host: "127.0.0.1", port: try XCTUnwrap(listener.port))
+            await hubs.join(invitation(to: id, endpoints: []), deviceEndpoints: [endpoint])
+            XCTAssertNil(hubs.joinError)
+        }
+        let check = Task { await hubs.refreshAll() }
+        let end = ContinuousClock.now + .seconds(5)
+        while hubs.hubs.allSatisfy({ $0.status?.hubName == "Initial" }), ContinuousClock.now < end {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(hubs.hubs.map { $0.status?.hubName }, ["Initial", "Updated"])
+        await check.value
+        XCTAssertEqual(hubs.hubs.map { $0.status?.hubName }, ["Updated", "Updated"])
+    }
+
     func testALocalAddressIsKeptAcrossJoiningAndCheckingInAndTriedFirst() async throws {
         let hub = LinkIdentity()
         let loopback = try await listen(as: hub)

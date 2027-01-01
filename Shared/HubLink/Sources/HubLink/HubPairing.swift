@@ -9,6 +9,10 @@ import Observation
     /// The private share last sent that the Hub has not confirmed: what was in it, as a hash, and its message.
     @ObservationIgnored var unansweredShare: (content: Int, messageID: UUID)?
 
+    @ObservationIgnored private var pathRevision = 0
+    @ObservationIgnored private var followers: [UUID: Task<Bool, Never>] = [:]
+    @ObservationIgnored private var checkIn: Task<Void, Never>?
+
     /// Saved when joining; enough to reach and trust the Hub again.
     public struct Hub: Codable, Equatable, Sendable {
         public var name: String
@@ -75,14 +79,26 @@ import Observation
         hub.deviceEndpoints = endpoints
         try save(hub)
         // A connection kept to an address no longer listed would otherwise go on carrying requests.
-        reconnect()
+        networkChanged()
     }
 
     /// Asks the paired Hub what it lends now. A quiet check leaves `isWorking` alone.
     public func refresh(quietly: Bool = false) async {
+        await refresh(quietly: quietly, changedPath: false)
+    }
+
+    private func refresh(quietly: Bool, changedPath: Bool) async {
         guard let hub else { return }
-        await perform(quietly: quietly) {
-            let status = try await self.exchange(.status, as: try self.identity(), key: hub.key, endpoints: hub.reachableEndpoints)
+        let revision = pathRevision
+        await perform(quietly: quietly, changedPath: changedPath) {
+            let status: LinkStatus
+            do {
+                status = try await self.exchange(.status, as: try self.identity(), key: hub.key, endpoints: hub.reachableEndpoints)
+            } catch {
+                guard revision == self.pathRevision, !Task.isCancelled else { throw CancellationError() }
+                throw error
+            }
+            guard revision == self.pathRevision, !Task.isCancelled else { throw CancellationError() }
             // Left or joined another Hub while this was in flight.
             guard self.hub?.key == hub.key else { return }
             // Only the Hub's own addresses change: what this device added stays, as set now.
@@ -178,6 +194,54 @@ import Observation
         return allowed
     }
 
+    /// Stop using the old route immediately, including attempts still racing and waits between tries.
+    /// Do not interrupt live calls or repeat a request on the person's behalf.
+    public func networkChanged() {
+        guard hub != nil else { return }
+        pathRevision &+= 1
+        reconnect()
+        for task in followers.values { task.cancel() }
+        checkIn?.cancel()
+        checkIn = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            await self?.refresh(quietly: true, changedPath: true)
+        }
+    }
+
+    /// Follows a Hub's event stream, with an interruptible retry delay. The listener says whether
+    /// the Hub took the stream on. A change while listening skips the delay altogether.
+    public func follow(backoff: HubBackoff = HubBackoff(),
+                       pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+                       listen: @escaping @MainActor () async -> Bool) async {
+        var backoff = backoff
+        let id = UUID()
+        defer { followers.removeValue(forKey: id) }
+        while !Task.isCancelled, hub != nil {
+            let revision = pathRevision
+            let attempt = Task { @MainActor in
+                guard !Task.isCancelled else { return false }
+                return await listen()
+            }
+            followers[id] = attempt
+            let opened = await withTaskCancellationHandler { await attempt.value } onCancel: { attempt.cancel() }
+            guard !Task.isCancelled, hub != nil else { break }
+            if opened || revision != pathRevision { backoff.reset() }
+            if revision != pathRevision { continue }
+            // A refused subscription does not invalidate a concurrent check-in on the same path.
+            if let hub, let identity = try? identity() {
+                LinkSessions.drop(device: identity.publicKey, hub: hub.key, invalidatePending: false)
+            }
+            let delay = backoff.next()
+            let wait = Task {
+                try? await pause(delay)
+                return false
+            }
+            followers[id] = wait
+            await withTaskCancellationHandler { _ = await wait.value } onCancel: { wait.cancel() }
+            if revision != pathRevision { backoff.reset() }
+        }
+    }
+
     /// Checks in with the Hub until cancelled, which is how the Hub knows this device is connected.
     public func stayConnected() async {
         while !Task.isCancelled {
@@ -188,6 +252,10 @@ import Observation
 
     /// Forgets the Hub at once, keeping only what telling it takes until `sendLeave` has.
     public func leave() {
+        pathRevision &+= 1
+        for task in followers.values { task.cancel() }
+        checkIn?.cancel()
+        reconnect()
         if let hub { try? JSONEncoder().encode(hub).write(to: leavingURL, options: .atomic) }
         try? FileManager.default.removeItem(at: hubURL)
         try? FileManager.default.removeItem(at: statusURL)
@@ -220,8 +288,8 @@ import Observation
         }
     }
 
-    private func perform(quietly: Bool = false, _ body: () async throws -> Void) async {
-        guard !isWorking else { return }
+    private func perform(quietly: Bool = false, changedPath: Bool = false, _ body: () async throws -> Void) async {
+        guard !isWorking || changedPath else { return }
         if !quietly { isWorking = true }
         defer { if !quietly { isWorking = false } }
         do {
@@ -511,10 +579,12 @@ import Observation
     /// it on.
     public func stream(_ request: LinkRequest) async throws -> AsyncThrowingStream<LinkEvent, Error> {
         guard let hub else { throw LinkError("This Mac has not joined a Noodle Hub.") }
+        let revision = pathRevision
         let subscription = try await LinkClient.subscribe(try LinkProtocol.encode(request), identity: try identity(),
                                                           hubKey: hub.key, endpoints: try Self.allowed(hub.reachableEndpoints))
         do {
             try await subscription.heard()
+            guard revision == pathRevision, !Task.isCancelled else { throw CancellationError() }
         } catch {
             subscription.cancel()
             throw error
@@ -549,10 +619,11 @@ import Observation
 
     private func send(_ request: LinkRequest, as identity: LinkIdentity, key: LinkPublicKey,
                       endpoints: [LinkEndpoint]) async throws -> LinkResponse {
+        let revision = pathRevision
         let (data, endpoint) = try await LinkClient.exchange(try LinkProtocol.encode(request), identity: identity,
                                                              hubKey: key, endpoints: try Self.allowed(endpoints))
         // Set only when it changed: every bot's dot and every open conversation reads it.
-        if self.endpoint != endpoint { self.endpoint = endpoint }
+        if revision == pathRevision, self.endpoint != endpoint { self.endpoint = endpoint }
         let response = try LinkProtocol.decodeResponse(data)
         if case .failure(let message) = response { throw LinkError(message) }
         return response

@@ -217,24 +217,10 @@ public enum HubThread: Equatable, Sendable {
     /// Follows the Hub's changes until cancelled: the live stream opens first and everything loads beside it.
     /// After a failure it waits longer each time.
     public func follow() async {
-        var backoff = Backoff()
-        while !Task.isCancelled {
-            if await listen() { backoff.reset() }
-            guard !Task.isCancelled else { return }
-            pairing.reconnect()
-            let pause = pause, delay = backoff.next()
-            let waiting = Task { _ = try? await pause(delay) }
-            retryWait = waiting
-            await waiting.value
-            retryWait = nil
-        }
+        await pairing.follow(pause: pause) { await self.listen() }
     }
 
-    /// The wait before the next try to reach the Hub, which Try Again ends.
-    @ObservationIgnored private var retryWait: Task<Void, Never>?
-
-    /// Tries reaching the Hub now, rather than after the wait between tries.
-    public func retryNow() { retryWait?.cancel() }
+    public func retryNow() { pairing.networkChanged() }
 
     private func listen() async -> Bool {
         var opened = false
@@ -264,7 +250,7 @@ public enum HubThread: Equatable, Sendable {
 
     /// Loads what changed while this device was not listening, trying again until the Hub answers.
     private func catchUp() async {
-        var backoff = Backoff()
+        var backoff = HubBackoff()
         while !Task.isCancelled {
             do {
                 try await reload()
@@ -664,20 +650,6 @@ public enum HubThread: Equatable, Sendable {
         .init(id: id, isGroup: thread.group != nil, name: thread.name, about: thread.about,
               members: thread.group.map { members(of: $0).map(\.draft.name) } ?? [])
     }
-}
-
-/// How long to wait before connecting to a Hub again: twice as long after each failure, from a second up to half
-/// a minute, each wait cut by a random part.
-struct Backoff {
-    private var failures = 0
-
-    mutating func next() -> Duration {
-        let full = min(Duration.seconds(30), Duration.seconds(1) * (1 << min(failures, 16)))
-        failures += 1
-        return full * Double.random(in: 0.5...1)
-    }
-
-    mutating func reset() { failures = 0 }
 }
 
 /// A file in a draft. Only a pasted picture owns its file; a dropped original always stays where it was.
