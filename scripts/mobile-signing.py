@@ -153,10 +153,16 @@ def package(connect, args):
         if local_identity(path) is not None:
             raise RuntimeError('Expected an empty job keychain')
         before = snapshot(connect)
+        count = sum(row['attributes']['certificateType'] == 'DEVELOPMENT' for row in before[0].values())
+        print(f'Apple Development certificates before packaging: {count}', flush=True)
+        # An early warning for repeated issuance, independent of the team's actual quota.
+        if count >= 5:
+            print('::warning::Five or more Apple Development certificates already exist. '
+                  'Check available capacity before the next release.', flush=True)
         # Only register revocation after all evidence is available. It runs before restoration.
         cleanup.callback(revoke_created, connect, before, path)
     except Exception as error:
-        warn(f'Mobile signing cleanup unavailable ({type(error).__name__})')
+        warn(f'Apple Development certificate count and cleanup unavailable ({type(error).__name__})')
         finish(cleanup)
 
     # A single launch site, outside the setup handler. Closing an already drained stack is safe.

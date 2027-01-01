@@ -1,6 +1,6 @@
 """Use synthetic certificate bytes, a fake runner and fake App Store Connect. Never contact Apple."""
 import base64
-from contextlib import nullcontext, redirect_stderr
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from io import StringIO
 import hashlib
 import importlib.util
@@ -91,6 +91,20 @@ class SigningTests(unittest.TestCase):
                     self.assertEqual(self.calls[-2], ('GET', ITEM))
                     self.assertEqual(self.process.call_args.args[0], ['zsh', 'mobile.sh', mode])
                     self.assertEqual(self.process.call_args.kwargs['env']['NOODLE_SIGNING_JOB'], '1')
+
+    def test_inventory_count_and_early_warning_do_not_change_cleanup(self):
+        for count in (0, 2, 4, 5, 6):
+            with self.subTest(count=count), redirect_stdout(StringIO()) as out:
+                self.calls.clear()
+                previous = [cert(f'old{i}', str(i + 1)) for i in range(count)]
+                previous.append(cert('dist', 'DE', kind='DISTRIBUTION'))
+                self.before = page(*previous)
+                self.after = page(*previous, cert())
+                self.assertEqual(self.run_job(warning=False), 0)
+                self.assertEqual(self.deletes(), [ITEM])
+                self.assertEqual(self.calls.count(('GET', LIST)), 2)
+                self.assertIn(f'Apple Development certificates before packaging: {count}', out.getvalue())
+                self.assertEqual('::warning::' in out.getvalue(), count >= 5)
 
     def test_preexisting_serial_is_never_revoked(self):
         self.before = page(cert('previous', 'AB'))
