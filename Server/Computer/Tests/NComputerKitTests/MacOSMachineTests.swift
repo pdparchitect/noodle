@@ -137,7 +137,8 @@ final class MacOSMachineTests: XCTestCase {
         try FileManager.default.createDirectory(at: machine, withIntermediateDirectories: true)
         let left = Process()
         left.executableURL = URL(fileURLWithPath: "/bin/bash")
-        left.arguments = ["-c", "exec -a qemu-system-aarch64 sleep 60"]
+        left.arguments = ["-c", #"exec -a qemu-system-aarch64 python3 -c 'import time; time.sleep(10)' -pidfile "$1""#,
+                          "fixture", machine.appendingPathComponent("qemu.pid").path]
         try left.run()
         defer { if left.isRunning { left.terminate() } }
         try "\(left.processIdentifier)".write(to: machine.appendingPathComponent("qemu.pid"), atomically: true, encoding: .utf8)

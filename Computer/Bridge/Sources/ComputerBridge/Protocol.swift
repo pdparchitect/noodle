@@ -142,7 +142,6 @@ public struct ComputerDraft: Codable, Equatable, Sendable {
     public var changesResources: Bool { cpus != nil || memoryGiB != nil || diskGiB != nil || networkEnabled != nil }
 }
 
-/// A kind of computer a client may make.
 /// What a provider can make. A virtual machine's template names its kind, as Linux, and the release of that kind's
 /// system it installs, as Ubuntu 24.04: each release is a template of its own, and a client offers one entry for a kind,
 /// with a choice of release once there is more than one.

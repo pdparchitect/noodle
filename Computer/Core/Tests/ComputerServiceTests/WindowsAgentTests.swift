@@ -248,6 +248,19 @@ final class WindowsAgentTests: XCTestCase {
         } catch { XCTAssertEqual(error.localizedDescription, "Windows stopped.") }
     }
 
+    func testDisconnectsNameTheGuestSystem() async throws {
+        for kind in [ComputerKind.linux, .macOS] {
+            let ends = try Self.connectedSockets()
+            let agent = WindowsAgent(host: ends.host, kind: kind)
+            let closed = expectation(description: kind.title)
+            agent.onClose = { closed.fulfill() }
+            ends.guest.closeFile()
+            await fulfillment(of: [closed], timeout: 5)
+            do { _ = try await agent.item(at: "/file"); XCTFail("Read a stopped guest") }
+            catch { XCTAssertEqual(error.localizedDescription, "\(kind.title) stopped.") }
+        }
+    }
+
     func testAStoppedComputersAgentRefusesWhatIsAskedOfItAtOnce() async throws {
         let ends = try Self.connectedSockets()
         let agent = WindowsAgent(host: ends.host)

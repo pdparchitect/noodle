@@ -13,7 +13,7 @@ import Foundation
 /// The Noodle agent in Windows, over the virtio-serial port "org.noodle.agent" (see Computer/Resources/Windows/guest).
 /// Replies and output arrive on the channel a request opened; a new hello means the agent restarted. Noodle Computer
 /// reaches it through a virtio console on the Mac, ncomputerd through QEMU's socket for the same port on Linux.
-/// The same frames reach ncomputerd's macOS agent over TCP and Ubuntu's over virtio-serial.
+/// The same frames reach Computer/Resources/Agent/NoodleAgent.swift over TCP on macOS and virtio-serial on Ubuntu.
 /// TODO: Name it for what it is, a guest's agent, once the Mac's macOS kind uses it too (it has no agent yet, so its bots
 /// have no terminal): the rename reaches Noodle Computer's own code, which only a Mac builds.
 public final class WindowsAgent: @unchecked Sendable {
@@ -32,6 +32,7 @@ public final class WindowsAgent: @unchecked Sendable {
     /// Set once the other end closed, as QEMU's does when the machine stops: nothing reaches this agent again.
     private var closed = false
     private let host: FileHandle
+    private let system: String
     public static let uploadChunkSize = 256 * 1024
     /// Windows' serial driver fails reads when data arrives faster than it hands it on.
     let uploadFrames: (size: Int, pause: Duration?)
@@ -65,6 +66,7 @@ public final class WindowsAgent: @unchecked Sendable {
 
     private init(host: FileHandle, guest: FileHandle?, kind: ComputerKind) {
         uploadFrames = kind == .windows ? (2048, .microseconds(500)) : (Self.uploadChunkSize, nil)
+        system = kind.title
         self.host = host
         self.guest = guest
         #if canImport(Darwin)
@@ -76,9 +78,10 @@ public final class WindowsAgent: @unchecked Sendable {
             if data.isEmpty {
                 // The other end closed, as QEMU does when the machine stops.
                 handle.readabilityHandler = nil
-                self?.lock.withLock { self?.closed = true }
-                self?.disconnected(Self.stopped)
-                self?.onClose?()
+                guard let self else { return }
+                self.lock.withLock { self.closed = true }
+                self.disconnected(self.stopped)
+                self.onClose?()
             } else {
                 self?.receive(data)
             }
@@ -86,7 +89,7 @@ public final class WindowsAgent: @unchecked Sendable {
     }
     deinit { host.readabilityHandler = nil }
 
-    private static let stopped = "Windows stopped."
+    private var stopped: String { "\(system) stopped." }
 
     /// What has come in on a socket, empty once its other end has gone. `availableData` ends the program instead on
     /// Linux, when the machine stopped before reading all it was sent.
@@ -125,7 +128,7 @@ public final class WindowsAgent: @unchecked Sendable {
                 guard let hello = try? JSONDecoder().decode(Hello.self, from: frame.payload) else { continue }
                 // A new hello is a new agent: whatever the old one was doing is gone.
                 log("agent \(hello.agent) hello from \(hello.computer) as \(hello.user)\(hello.reason.map { "; it had stopped: " + $0 } ?? "")")
-                disconnected("Windows restarted.")
+                disconnected("\(system) restarted.")
                 let waiting = lock.withLock { () -> [CheckedContinuation<Hello, Error>] in
                     greeting = hello
                     defer { waiters = [] }
@@ -173,7 +176,7 @@ public final class WindowsAgent: @unchecked Sendable {
             return true
         }
         if !sent, let handler = lock.withLock({ handlers[channel] }) {
-            handler(WindowsAgentFrame(type: 111, channel: channel, payload: Data(Self.stopped.utf8)))
+            handler(WindowsAgentFrame(type: 111, channel: channel, payload: Data(stopped.utf8)))
         }
     }
 
@@ -192,7 +195,7 @@ public final class WindowsAgent: @unchecked Sendable {
         _ = try await call(24)
         // The console transport can stay open throughout a guest reboot. Invalidate the
         // old session after the acknowledgement, then wait for the next agent's hello.
-        disconnected("Windows is restarting.")
+        disconnected("\(system) is restarting.")
     }
 
     /// Opens a channel whose frames go to `handler`, on a background queue.

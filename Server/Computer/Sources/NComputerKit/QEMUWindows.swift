@@ -90,9 +90,10 @@ import Glibc
         progress("Installing Windows")
         // One left making the base when ncomputerd stopped is turned off: this one starts again.
         let staging = WindowsBase(folder: data.appendingPathComponent("Windows")).staging
-        if isRunning(in: staging) {
+        let file = staging.appendingPathComponent("run/qemu.pid")
+        if let pid = Self.running(file) {
             try? await QEMUMonitor.send(staging.appendingPathComponent("run/qmp.sock"), "quit")
-            if let pid = Self.number(in: staging.appendingPathComponent("run/qemu.pid")) { kill(pid_t(pid), SIGKILL) }
+            if Self.running(file) == pid { kill(pid, SIGKILL) }
         }
         try? FileManager.default.removeItem(at: staging)
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
@@ -237,10 +238,7 @@ import Glibc
     }
 
     public func isRunning(in folder: URL) -> Bool {
-        let run = folder.appendingPathComponent("run", isDirectory: true)
-        guard let pid = Self.number(in: run.appendingPathComponent("qemu.pid")), kill(pid_t(pid), 0) == 0,
-              let command = try? String(contentsOfFile: "/proc/\(pid)/cmdline", encoding: .utf8) else { return false }
-        return command.contains("qemu-system")
+        Self.running(folder.appendingPathComponent("run/qemu.pid")) != nil
     }
 
     public func connect(in folder: URL) async throws -> WindowsAgent {
@@ -270,18 +268,19 @@ import Glibc
 
     public func stop(in folder: URL) async {
         let run = folder.appendingPathComponent("run", isDirectory: true)
-        guard isRunning(in: folder), let pid = Self.number(in: run.appendingPathComponent("qemu.pid")) else { return }
+        let file = run.appendingPathComponent("qemu.pid")
+        guard let pid = Self.running(file) else { return }
         let monitor = run.appendingPathComponent("qmp.sock")
         try? await QEMUMonitor.send(monitor, "system_powerdown")
         let deadline = ContinuousClock.now + Self.shutdownWait
         while ContinuousClock.now < deadline {
-            if kill(pid_t(pid), 0) != 0 { return }
+            if Self.running(file) != pid { return }
             try? await Task.sleep(for: .seconds(2))
         }
         // Windows did not shut down in time: it is turned off.
         try? await QEMUMonitor.send(monitor, "quit")
         try? await Task.sleep(for: .seconds(2))
-        if kill(pid_t(pid), 0) == 0 { kill(pid_t(pid), SIGKILL) }
+        if Self.running(file) == pid { kill(pid, SIGKILL) }
     }
 
     // MARK: Running
@@ -497,8 +496,15 @@ import Glibc
         }.value
     }
 
-    static func number(in file: URL) -> Int? {
-        (try? String(contentsOf: file, encoding: .utf8)).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    /// A process ID can be reused. Match this machine's exact QEMU argument before adopting or stopping it.
+    nonisolated static func running(_ file: URL, proc: URL = URL(fileURLWithPath: "/proc")) -> Int32? {
+        guard let text = try? String(contentsOf: file, encoding: .utf8),
+              let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 1,
+              let line = try? Data(contentsOf: proc.appendingPathComponent("\(pid)/cmdline")) else { return nil }
+        let words = line.split(separator: 0, omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
+        guard let program = words.first, URL(fileURLWithPath: program).lastPathComponent.hasPrefix("qemu-system-"),
+              let index = words.firstIndex(of: "-pidfile"), index + 1 < words.count, words[index + 1] == file.path else { return nil }
+        return pid
     }
 
     /// A connection to a local socket, or nil while nothing listens there.

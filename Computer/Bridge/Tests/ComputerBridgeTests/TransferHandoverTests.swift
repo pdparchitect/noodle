@@ -134,6 +134,23 @@ final class TransferHandoverTests: XCTestCase {
         withExtendedLifetime(server) {}
     }
 
+    func testAFailedDownloadLeavesNoStagedCopyOnTheProvider() async throws {
+        let id = UUID()
+        let payload = try ComputerTransferFiles.staging(root: client, id: id, create: true)
+        let request = self.request(.fileDownload, id)
+        let fd = try XCTUnwrap(ComputerConnection.handover(for: request, staging: client))
+        let result = await ComputerConnection.answer(request, file: fd, transfers: provider) {
+            do {
+                let partial = try ComputerTransferFiles.staging(root: self.provider, id: id, create: false)
+                try Data("part".utf8).write(to: partial)
+                return ComputerResponse(error: "Interrupted")
+            } catch { return ComputerResponse(error: error.localizedDescription) }
+        }
+        XCTAssertEqual(result.error, "Interrupted")
+        XCTAssertEqual(try Data(contentsOf: payload), Data())
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: provider.appendingPathComponent("file-transfers").path), [])
+    }
+
     /// Without a file handed over, a provider answers from its own folder as before, where both share one.
     func testATransferWithoutAHandoverUsesTheSharedFolder() async throws {
         let uploads = Mutex()

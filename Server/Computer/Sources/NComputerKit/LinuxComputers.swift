@@ -213,13 +213,13 @@ import SurfaceWire
         return computer
     }
 
-    /// Removes a computer, by name or ID, with its sign-in. One that is running stops first.
+    /// Only SSH sign-ins are managed offline. Running machines must be removed through ncomputerd.
     public func remove(named name: String) async throws {
         let computer = try named(name)
+        guard computer.kind == .ssh else { throw ComputerError("Remove this computer through ncomputerd.") }
         await stop(computer.id)
         try FileManager.default.removeItem(at: library.directory(for: computer.id))
         secrets.delete(computer.id)
-        await cleanBases(for: computer.kind)
     }
 
     private func cleanBases(for kind: ComputerKind) async {
@@ -345,8 +345,12 @@ import SurfaceWire
             guard installing[id] == nil else { throw ComputerBridgeError("\(Self.system(computer.kind)) is still installing. Try again when it finishes.") }
             guard updating[id] == nil else { throw ComputerBridgeError("This computer is updating its image. Try again when it finishes.") }
             await stop(id)
-            await agentHost(for: computer.kind)?.stop(in: library.directory(for: id))
-            try FileManager.default.removeItem(at: library.directory(for: id))
+            let folder = library.directory(for: id)
+            if let host = agentHost(for: computer.kind) {
+                await host.stop(in: folder)
+                guard !host.isRunning(in: folder) else { throw ComputerBridgeError("The computer is still stopping. Try again shortly.") }
+            }
+            try FileManager.default.removeItem(at: folder)
             secrets.delete(id)
             failed[id] = nil
             await cleanBases(for: computer.kind)

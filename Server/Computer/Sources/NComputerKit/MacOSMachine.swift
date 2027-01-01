@@ -212,7 +212,7 @@ struct MacOSRuntime: Sendable {
 }
 
 /// Noodle's agent for macOS and its setup: `macos-guest` beside ncomputerd, as its release brings them, the agent
-/// built on a Mac from Computer/Resources/macOS/guest.
+/// built on a Mac from Computer/Resources/Agent/NoodleAgent.swift.
 public enum MacOSGuestFiles {
     public static let names = ["noodle-agent", "setup.sh", "org.noodle.agent.plist"]
 

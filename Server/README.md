@@ -551,7 +551,7 @@ It brings what its computers run on. These steps are for Ubuntu 24.04; elsewhere
 packages. Install the few things it uses from the system:
 
 ```
-sudo apt install curl libcurl4t64 libxml2 bzip2 e2fsprogs xorriso wimtools libarchive-tools
+sudo apt install curl libcurl4t64 libxml2 bzip2 e2fsprogs xorriso wimtools libarchive-tools gpgv ubuntu-keyring
 ```
 
 Give it an account of its own and put it in place:
@@ -612,10 +612,14 @@ plans:
 
 ### Linux computers
 
+A new Ubuntu base needs `gpgv` and Canonical’s cloud image keyring at
+`/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg`. Ubuntu’s `ubuntu-keyring` package
+supplies this file. On other distributions install the same keyring from a trusted package.
+
 A Linux computer is a whole Ubuntu 24.04 system with its own desktop, as on a server of its own,
 where bots can install software and run services. The first one anyone makes downloads Ubuntu and
 its desktop, about 1.5 GB, and sets them up by itself, which takes about 15 minutes; nobody needs to
-be at a screen. Each one after it is ready in under a minute. A Linux computer starts with 4 processors, 4 GB
+be at a screen. Later computers reuse that installation. A Linux computer starts with 4 processors, 4 GB
 of memory and a 64 GB disk, and its disk can grow. Updates are left to whoever uses it.
 
 ### macOS computers
