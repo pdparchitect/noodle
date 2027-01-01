@@ -48,6 +48,7 @@ jobs:
     outputs:
       # The suites this run tests: "checks" and NAME for each test-NAME job. PRs can also select the compile-only jobs.
       suites: ${{ steps.scope.outputs.suites }}
+      windows_matrix: ${{ steps.scope.outputs.windows_matrix }}
       noodle: ${{ steps.versions.outputs.noodle }}
       computer: ${{ steps.versions.outputs.computer }}
       applet: ${{ steps.versions.outputs.applet }}
@@ -517,16 +518,15 @@ jobs:
         shell: pwsh
         run: ./scripts/test-server-windows.ps1
 
-  # Both legs gate test-windows. Run the debug suite without waiting for the release package.
+  # Windows PRs pack both architectures alongside the x64 debug suite.
   # The separate windows-release workflow still builds the shipping x64 and arm64 packages from scratch.
   test-windows:
     needs: [versions]
     if: contains(fromJSON(needs.versions.outputs.suites), 'windows')
     strategy:
       fail-fast: false
-      matrix:
-        configuration: [debug, release]
-    runs-on: windows-2025
+      matrix: ${{ fromJSON(needs.versions.outputs.windows_matrix) }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
@@ -541,6 +541,10 @@ jobs:
       - name: Install Swift
         shell: pwsh
         run: ./scripts/install-swift-windows.ps1
+      - uses: actions/setup-dotnet@v5
+        if: matrix.configuration == 'release'
+        with:
+          dotnet-version: '8.0.x'
       - name: Build and pack Noodle for Windows
         if: matrix.configuration == 'release'
         shell: pwsh

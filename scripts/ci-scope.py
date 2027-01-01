@@ -52,7 +52,8 @@ SUITES = {
                        ["scripts/test-server-windows.ps1", "scripts/install-swift-windows.ps1", "scripts/fetch-msquic-windows.ps1",
                         "scripts/windows-common.ps1"]),
     # Noodle for Windows, built and packed as its release is: the app, and the Noodle Server it sets up beside it.
-    "windows": (["Windows", "Server"], ["scripts/package-windows-release.ps1", "scripts/test-windows.ps1", "scripts/install-swift-windows.ps1",
+    "windows": (["Windows", "Server"], ["scripts/build-speech-windows.ps1", "scripts/build-winsparkle-windows.ps1",
+                                        "scripts/package-windows-release.ps1", "scripts/test-windows.ps1", "scripts/install-swift-windows.ps1",
                                         "scripts/fetch-msquic-windows.ps1", "scripts/windows-common.ps1"]),
     # The Omarchy plugin: QML and JavaScript no Swift package builds, tested and packed by its own job.
     "omarchy": ([], ["scripts/package-omarchy-release.sh"]),
@@ -274,9 +275,21 @@ def scope(environment, root=ROOT):
     return list(EVERYTHING), f"{event or 'this'} runs: every suite runs"
 
 
+def windows_matrix(environment, root=ROOT):
+    # A release already packages both architectures in windows-release.yml.
+    jobs = [{"configuration": config, "runner": "windows-2025"} for config in ("debug", "release")]
+    if environment.get("GITHUB_EVENT_NAME") == "pull_request":
+        scripts = SUITES["windows"][1]
+        if not resolves("HEAD^2", root) or any(path.startswith("Windows/") or path in scripts
+                                               for path in changed("HEAD^1", root=root)):
+            jobs.append({"configuration": "release", "runner": "windows-11-arm"})
+    return {"include": jobs}
+
+
 def main():
     suites, reason = scope(os.environ)
     output = f"suites={json.dumps(suites)}\n"
+    output += f"windows_matrix={json.dumps(windows_matrix(os.environ))}\n"
     print(output + reason)
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a") as file:
