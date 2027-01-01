@@ -38,8 +38,14 @@ of the share sheet.
 
 Noodle's widgets open a chat in one tap. Bot shows one bot on the Home Screen or the
 Lock Screen; Bots shows the bots of All, a Hub or a space you made. Touch and hold a
-widget and choose Edit Widget to pick the bot or space. Widgets follow your bots each
-time you open Noodle.
+widget and choose Edit Widget to pick the bot or space. A short arc means a bot is
+working. Purple means it needs you. Latest First puts those requests first. The Lock
+Screen can show how many bots are waiting. Updates depend on iOS and your Hub.
+A working ring disappears after 15 minutes without an update.
+
+Add Noodlets for one icon, a grid or a picture you can tap to play. Edit the widget
+to choose a category or space, show your pins or latest items, or choose Picked and
+select individual noodlets. Private noodlets appear only when you pick them.
 
 A game noodlet plays on a TV while Screen Mirroring is on, or while a TV is connected by
 cable, and the phone becomes its controller. To minimize the game, first bring it back

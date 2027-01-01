@@ -2233,6 +2233,7 @@ struct AgentsView: View {
         // Unfolding the iPhone Duo or resizing an iPad window keeps the conversation that was open.
         .onChange(of: layout) { old, new in navigation.adapt(from: old, to: new) }
         .onChange(of: opening, initial: true, open)
+        .onChange(of: chats.map { $0.library.noodlets.map(\.id) }) { if opening?.noodlet != nil { open() } }
         // Pushes bring changes while the app runs; coming to the front asks as well.
         .task(id: phase == .active) {
             if phase == .active { await spaceSync?.fetch() }
@@ -3131,11 +3132,27 @@ struct AgentsView: View {
     /// A widget's call button calls the bot as well, as the chat's Call button does.
     private func open() {
         guard let route = opening,
-              let hub = chats.first(where: { PushTopic.topic(for: $0.pairing) == route.topic }),
-              let thread = hub.listedThreads.first(where: { $0.conversationID == route.conversation }) else { return }
+              let hub = chats.first(where: { PushTopic.topic(for: $0.pairing) == route.topic }) else { return }
+        if let id = route.noodlet {
+            guard let item = HubChats.library(of: [hub]).first(where: { $0.listing.kind == .noodlet && $0.listing.id == id }) else { return }
+            opening = nil
+            openingItem = item
+            return
+        }
+        guard let original = hub.listedThreads.first(where: { $0.conversationID == route.conversation }) else { return }
+        // Resolve the request against the current bot, so a stale link only opens its chat.
+        let request = original.bot?.waitingForYou.flatMap { $0.id == route.widgetRequest ? $0 : nil }
+        let thread = hub.listedThreads.first { $0.conversationID == request?.conversationID } ?? original
+        if let message = request?.messageID {
+            hub.land(on: message, in: thread)
+        } else if let request, request.kind == .share, let message = hub.messages(of: thread).last(where: { $0.share == request.id }) {
+            hub.land(on: message.id, in: thread)
+        } else if let request, request.kind == .permission {
+            hub.land(on: request.id, in: thread)
+        }
         navigation.open(ChatLink(hub: CurrentHub.name(of: hub.pairing), thread: thread.id), in: layout)
         opening = nil
-        if let approval = route.approval {
+        if let approval = route.approval ?? (request?.kind == .approval ? request?.id : nil) {
             decidingApproval = ApprovalEntry.listed(in: [hub]).first { $0.id == approval }.map { ApprovalChoice(entry: $0, listed: [$0]) }
         }
         if Self.startsCall(route, to: thread, calling: hub.calls.call?.threadID,
@@ -3358,6 +3375,9 @@ private struct AgentRow: View, Equatable {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(thread.name).font(.headline).lineLimit(1)
+                    if thread.bot?.waitingForYou != nil {
+                        Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.purple).accessibilityLabel("Waiting for you")
+                    }
                     if let hub {
                         Text(hub).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
@@ -4087,7 +4107,9 @@ struct ChatView: View {
         // One no longer in the conversation leaves it at the end.
         .task(id: chats.landing(in: thread)) {
             guard let target = chats.landing(in: thread) else { return }
-            if await chats.loadUntil(target, in: thread) { landedOn = target }
+            if thread.bot?.permissionQuestions?.contains(where: { $0.id == target }) == true {
+                landedOn = target
+            } else if await chats.loadUntil(target, in: thread) { landedOn = target }
             chats.landed(in: thread)
         }
         .task(id: landedOn) {

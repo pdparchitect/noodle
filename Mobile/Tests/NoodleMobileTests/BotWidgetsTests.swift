@@ -162,3 +162,59 @@ import UIKit
         #expect(picture.width == Int(BotWidgetPublisher.pictureSize * 3))
     }
 }
+
+extension BotWidgetsTests {
+    @Test func pinsAndPicksKeepOrderWithinTheSpaceAndPrivateNoodletsRequireAPick() {
+        let id = UUID()
+        func game(_ hub: String, secret: Bool = false) -> WidgetNoodlet {
+            WidgetNoodlet(hub: hub, uuid: id, title: "Game", isPrivate: secret, spaces: ["all"], artwork: "sample")
+        }
+        let a = game("one/+"), b = game("two"), c = game("three", secret: true)
+        let all = [a, b, c]
+        func choose(_ mode: WidgetChoice, _ ids: [String]) -> [WidgetNoodlet] {
+            mode.items(all, id: \.id, pins: ids, picks: ids, isPrivate: { $0.isPrivate })
+        }
+        #expect(choose(.latest, []) == [a, b])
+        #expect(choose(.space, []) == [a, b])
+        #expect(choose(.pinned, [b.id, c.id, a.id]) == [b, a])
+        #expect(choose(.pinned, [a.id, b.id]) == [a, b])
+        #expect(choose(.picked, [c.id, "gone", b.id, c.id]) == [c, b])
+        #expect(WidgetNoodlet.target(a.url)?.hub == a.hub)
+        #expect(WidgetNoodlet.target(a.url)?.id == a.uuid)
+        #expect(WidgetLink(url: a.url) == nil)
+    }
+
+    @Test func onlyWidgetFoldersAreReadAndOfflineRowsKeepTheirOwnTime() async throws {
+        let store = BotWidgetShelf(rootURL: Self.folder())
+        defer { try? FileManager.default.removeItem(at: store.keys) }
+        let a = Self.bot("Scout"), b = Self.bot("Nova", hub: "two")
+        let shelf = WidgetShelf(bots: [a, b], spaces: [
+            WidgetSpace(id: a.hub, name: "One", bots: [a.id]), WidgetSpace(id: b.hub, name: "Two", bots: [b.id])
+        ], folders: [a.hub: "first", b.hub: "second", "bad": "../Hubs"])
+        let old = Date().addingTimeInterval(-LinkWidgetBot.workingLifetime)
+        let task = LinkTask(id: UUID(), title: "Keep private", state: .waiting, waitingOn: .you,
+                            conversationID: a.conversationID, updatedAt: old)
+        let bot = LinkBot(id: UUID(), conversationID: a.conversationID, draft: LinkBotDraft(name: a.name, provider: "claude"),
+                          createdAt: old, phase: .working, status: "Sensitive", tasks: [task])
+        let row = try #require(LinkWidgetBot(bot: bot, latest: old, unread: true))
+        try store.publish([row], in: #require(store.folder("first")), now: old)
+        try store.publish([], in: #require(store.folder("second")), now: old)
+        let snapshots = await store.snapshots(for: shelf, space: "all", refresh: true) { folder in
+            #expect(folder == store.folder("first") || folder == store.folder("second"))
+            if folder.lastPathComponent == "first" { throw CancellationError() }
+            return []
+        }
+        #expect(snapshots[a.hub]?.heardAt == old)
+        #expect(snapshots[b.hub]?.heardAt != old)
+        let activities = try #require(shelf.activity(in: "all", snapshots: snapshots, now: Date(), latest: true, privateDetails: false))
+        #expect(activities.map(\.bot.id) == [a.id])
+        let first = try #require(activities.first)
+        #expect(first.row?.working == false)
+        #expect(first.row?.unread == true)
+        #expect(first.row?.status == nil)
+        #expect(first.row?.waiting?.title == nil)
+        #expect(WidgetLink(url: first.link.url)?.request == task.id)
+        store.prune(keeping: ["second"])
+        #expect(store.snapshot(try #require(store.folder("first"))) == nil)
+    }
+}

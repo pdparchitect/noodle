@@ -26,6 +26,8 @@ struct NotificationRoute: Equatable, Sendable {
     var call = false
     /// A call a bot holds for the person, to show once its conversation is open, as its notification asks.
     var approval: UUID? = nil
+    var widgetRequest: UUID? = nil
+    var noodlet: UUID? = nil
 }
 
 /// What the phone gave each Hub to leave word of unread replies under.
