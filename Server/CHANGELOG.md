@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Reopening large noodlets is faster. The Hub remembers unchanged files’ checksums, even after a restart.
+
 ## [0.26.0] - 2027-01-01
 
 ### Added

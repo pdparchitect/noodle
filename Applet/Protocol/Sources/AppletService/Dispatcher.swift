@@ -20,8 +20,9 @@ import NoodletWeb
         try NoodletArchive.write(package.names(), from: package.url, to: partial)
         try FileManager.default.moveItem(at: partial, to: destination)
     }
-    /// Reads every file of a noodlet for its revision. Replaced in tests.
-    public var revision: @Sendable (NoodletPackage) -> String = { $0.revision }
+    private let checksums: NoodletChecksums
+    /// A session’s source revision is prepared off the main actor. Replaced in tests.
+    public var revision: @Sendable (NoodletPackage) async -> String
     /// Why a noodlet may not use the permissions it declares; nil when it may.
     public var authorize: (NoodletPackage) async -> String?
     /// Whether an owner that is no bot may use the noodlet with that link, as a noodlet's own app does.
@@ -66,6 +67,9 @@ import NoodletWeb
                 recorder: ((URL, CGSize, NoodletFilm?) throws -> any NoodletRecording)? = nil,
                 liveView: ((NoodletSession, AppletDispatcher) -> any NoodletLiveView)? = nil,
                 capabilities: [String]) {
+        let checksums = NoodletChecksums(root: library.root)
+        self.checksums = checksums
+        self.revision = { (try? await checksums.snapshot($0).revision) ?? "unreadable" }
         self.library = library
         self.engine = engine
         self.callers = callers
@@ -273,6 +277,7 @@ import NoodletWeb
                 let package = try NoodletPackage(url: canonical)
                 if fromHub(identity, path: canonical.path) { library.markHub(package.key) }
                 try library.know(package)
+                if request.operation == .validate { await checksums.prepare(package) }
                 if request.operation == .open, request.forPerson == true { library.remember(package, at: now()) }
                 if request.operation == .validate {
                     var response = try packageInfo(package)
@@ -525,7 +530,7 @@ import NoodletWeb
 
     private func revision(of package: NoodletPackage) async -> String {
         let read = revision
-        return await Task.detached { read(package) }.value
+        return await Task.detached { await read(package) }.value
     }
 
     /// A session a bot started, watched so the bot is asked to close it once left unused.
@@ -761,12 +766,8 @@ import NoodletWeb
     /// Where the noodlet's files are archived, kept once for each revision, that revision, and the
     /// size of its files. A new revision's archive is written meanwhile, in the background.
     private func archive(_ package: NoodletPackage) async throws -> (URL, String, Int) {
-        let read = revision
-        let (revision, size) = try await Task.detached {
-            (read(package), try package.names().reduce(0) {
-                $0 + ((try? package.url.appendingPathComponent($1).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-            })
-        }.value
+        let checked = try await checksums.snapshot(package)
+        let revision = checked.revision, size = checked.byteCount
         let directory = library.root.appendingPathComponent("Archives")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         // Named for the archive's format too, so one written in an earlier format is never sent for this one.

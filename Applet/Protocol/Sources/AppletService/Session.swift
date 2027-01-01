@@ -36,13 +36,13 @@ import NoodletWeb
     public var annotation: AppletAnnotation?
 
     init(package: NoodletPackage, owner: String, mode: String, size: CGSize, root: URL,
-         testClock: Bool = false, revision: @escaping @Sendable (NoodletPackage) -> String = { $0.revision }) throws {
+         testClock: Bool = false, revision: @escaping @Sendable (NoodletPackage) async -> String = { $0.revision }) throws {
         self.package = package
         self.owner = owner
         self.mode = mode
         self.testClock = testClock
         self.size = size
-        self.revision = Task.detached { revision(package) }
+        self.revision = Task.detached { await revision(package) }
         dataRoot = try Self.dataRoot(of: package, test: mode == "headless", root: root)
         log = AppletLog(url: root.appendingPathComponent("Logs/\(id.uuidString).jsonl"))
         lock = try InstanceLock(location: package.url, directory: root.appendingPathComponent("Locks"))
