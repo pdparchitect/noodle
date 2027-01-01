@@ -287,7 +287,9 @@ public final class LinkServer: LinkListening, @unchecked Sendable {
 
     public func start() async throws {
         do {
-            let listener = try NWListener(using: parameters, on: requestedPort)
+            // An explicit endpoint already supplies its port. Network.framework rejects a second fixed port.
+            let port = parameters.requiredLocalEndpoint == nil ? requestedPort : .any
+            let listener = try NWListener(using: parameters, on: port)
             self.listener = listener
             listener.newConnectionHandler = { [weak self] stream in self?.accept(stream) }
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
