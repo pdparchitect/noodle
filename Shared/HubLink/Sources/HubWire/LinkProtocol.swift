@@ -7,6 +7,7 @@ import CryptoKit
 import Crypto
 #endif
 import Foundation
+import PushWire
 #if canImport(ImageIO)
 import ImageIO
 #endif
@@ -215,6 +216,9 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     /// Lets the Hub ring this device through Noodle Push while it is away or Noodle is closed, or with no
     /// grant stops it. Answered with `done`. Only a Hub whose status says `ringsThroughPush` knows it.
     case callPush(LinkCallPush)
+    /// The phone grants a separate key read-only access to its bot summaries. Nil revokes it.
+    case widgetAccess(key: LinkPublicKey?, proof: Data?, grant: CallGrant?)
+    case widgetBots
     /// This user's tool connections on the Hub.
     case connections
     /// Adds a connection, or changes one of this user's. It reaches no bot until assigned.
@@ -935,6 +939,7 @@ public enum LinkResponse: Codable, Equatable, Sendable {
     case ownerAway(LinkOwnerAway?)
     case status(LinkStatus)
     case bots([LinkBot])
+    case widgetBots([LinkWidgetBot])
     case bot(LinkBot)
     case groups([LinkGroup])
     case group(LinkGroup)
@@ -1564,6 +1569,10 @@ public struct LinkStatus: Codable, Equatable, Sendable {
     /// When the grant the Hub keeps for this device runs out. Nil while it keeps none, as before the first or
     /// after Push said the phone must register again; the device sends a new one then, or once this nears.
     public var callPushExpiresAt: Date?
+    public var supportsWidgets: Bool { widgetAccess == true }
+    public var supportsWidgetPush: Bool { supportsWidgets && ringsThroughPush }
+    public var widgetAccess: Bool?
+    public var widgetPushExpiresAt: Date?
     /// Whether the Hub says why a bot does not answer for now, as each `LinkBot.pause`, so a bot it lists without one runs.
     public var explainsPauses: Bool
     /// Whether the Hub keeps how each group notifies its user, as `LinkGroup.notifications`, and takes
@@ -1647,7 +1656,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case hubName, userName, planName, harnesses, endpoints, protocolVersion, canPairDevices, isAdmin, canShareBots, userID, avatar, imageModel,
-             keepsAnnotations, signsInToBrowsers, ringsThroughPush, callPushExpiresAt, explainsPauses, mutesGroups,
+             keepsAnnotations, signsInToBrowsers, ringsThroughPush, callPushExpiresAt, widgetAccess, widgetPushExpiresAt, explainsPauses, mutesGroups,
              notifiesMentions, groupNotifications, suspendsBots, stopsBots, hostsGroupMembers, showsActivity, browsesComputerFiles,
              opensComputerTerminals, hasLibrary, streamsNoodlets, offersComputers, offersBrowsers, offersNoodlets
     }
@@ -1669,6 +1678,8 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         keepsAnnotations = try c.decode(.keepsAnnotations, or: false)
         signsInToBrowsers = try c.decode(.signsInToBrowsers, or: false)
         ringsThroughPush = try c.decode(.ringsThroughPush, or: false)
+        widgetAccess = try c.decodeIfPresent(Bool.self, forKey: .widgetAccess)
+        widgetPushExpiresAt = try c.decodeIfPresent(Date.self, forKey: .widgetPushExpiresAt)
         callPushExpiresAt = try c.decodeIfPresent(Date.self, forKey: .callPushExpiresAt)
         explainsPauses = try c.decode(.explainsPauses, or: false)
         mutesGroups = try c.decode(.mutesGroups, or: false)

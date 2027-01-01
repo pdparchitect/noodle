@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- A paired iPhone’s Bots widget can now refresh its read-only list from the Hub without fetching pictures or messages.
+
 ## [0.27.0] - 2027-01-01
 
 ### Added

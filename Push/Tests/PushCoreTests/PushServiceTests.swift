@@ -8,6 +8,39 @@ import PushWire
 import XCTest
 
 final class PushServiceTests: XCTestCase {
+    func testWidgetTokenAndGrantAreBoundToWidgetDelivery() async throws {
+        let f = Fixture()
+        var registration = try PushRegistration.signed(token: f.token, environment: .sandbox, timestamp: f.seconds,
+                                                        widgets: true, by: f.phone)
+        let response = await f.service.register(try JSONEncoder().encode(registration), address: f.address, now: f.now)
+        let sealed = try JSONDecoder().decode(PushRegistered.self, from: response.body).sealed
+        registration.widgets = nil
+        XCTAssertFalse(registration.hasValidSignature)
+        var grant = try CallGrant.signed(sealed: sealed, hubKey: f.hub.publicKey.x963Representation,
+                                         expiresAt: f.seconds + 60, widgets: true, by: f.phone)
+        let sent = await f.service.ring(try f.ring(grant), address: f.address, now: f.now)
+        XCTAssertEqual(sent.status, 200)
+        grant.widgets = nil
+        XCTAssertFalse(grant.hasValidSignature)
+        let wrong = await f.service.ring(try f.ring(f.grant(sealed: sealed)), address: f.address, now: f.now)
+        XCTAssertEqual(wrong.status, 401)
+        let tokens = await f.sender.widgets, rings = await f.sender.pushes
+        XCTAssertEqual(tokens, [f.token])
+        XCTAssertTrue(rings.isEmpty)
+    }
+
+    func testWidgetHeadersAndOnlyContentChanged() async throws {
+        let client = MockAPNsClient()
+        let sender = APNsVoIPSender(topic: "test.mobile.voip", clients: [.sandbox: client], timeout: .seconds(1))
+        let result = await sender.refreshWidgets(token: Data([0xab]), environment: .sandbox)
+        XCTAssertEqual(result, .sent)
+        let sent = try XCTUnwrap(client.sent.first)
+        XCTAssertEqual(sent.headers["apns-push-type"], "widgets")
+        XCTAssertEqual(sent.headers["apns-topic"], "test.mobile.push-type.widgets")
+        XCTAssertEqual(sent.headers["apns-priority"], "5")
+        XCTAssertEqual(sent.body as? [String: [String: Bool]], ["aps": ["content-changed": true]])
+    }
+
     // MARK: Register
 
     func testRegisteringSealsTheTokenToThePhonesKey() async throws {
