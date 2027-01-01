@@ -676,14 +676,16 @@ struct VoiceWaveform: View {
 /// A voice message in the conversation: play, the waveform and the time. Tapping it, anywhere but
 /// play, opens its transcript.
 struct VoiceMessagePlayer: View {
+    let reactionMenu: AttachmentReactionMenu?
     let voice: LinkVoice
     @State private var recording: VoiceRecordingFile
     @State private var playback = VoicePlayback()
     @State private var showingTranscript = false
 
     /// `locate` finds the recording on the phone, downloading it the first time.
-    init(voice: LinkVoice, locate: @escaping @MainActor () async throws -> URL) {
+    init(voice: LinkVoice, reactionMenu: AttachmentReactionMenu? = nil, locate: @escaping @MainActor () async throws -> URL) {
         self.voice = voice
+        self.reactionMenu = reactionMenu
         _recording = State(initialValue: VoiceRecordingFile(locate: locate))
     }
 
@@ -715,6 +717,7 @@ struct VoiceMessagePlayer: View {
         .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .onTapGesture { showingTranscript = true }
         .contextMenu {
+            reactionMenu
             Button("Show Transcript", systemImage: "text.quote") { showingTranscript = true }
         }
         .sheet(isPresented: $showingTranscript) {

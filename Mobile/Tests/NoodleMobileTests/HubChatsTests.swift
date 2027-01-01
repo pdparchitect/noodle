@@ -354,7 +354,7 @@ private actor FakeHub {
             return .done
         case .success(.react(let change)):
             guard let index = messages.firstIndex(where: { $0.id == change.messageID }) else { return .failure("No such message.") }
-            let reaction = LinkReaction(author: .you, emoji: change.emoji)
+            let reaction = LinkReaction(author: .you, emoji: change.emoji, part: change.part)
             messages[index].reactions.removeAll { $0 == reaction }
             if change.present { messages[index].reactions.append(reaction) }
             return .message(messages[index])
@@ -3190,6 +3190,21 @@ private actor RecordedSubscriptions: PushSubscriptions {
 
         try await chats.toggleReaction("👍", on: try #require(chats.messages(of: scout).first), in: scout)
         #expect(chats.messages(of: scout).first?.reactions == [])
+    }
+
+    @Test func sameEmojiOnRepeatedQuestionsSurvivesTargetedRemoval() async throws {
+        let hub = FakeHub()
+        await hub.botSays("Ready?\n\nReady?")
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        try await chats.reload()
+        let scout = try #require(chats.agents.first)
+        let first = ReactionPart(text: "Ready?"), second = ReactionPart(text: "Ready?", occurrence: 2)
+        for part in [first, second, first] {
+            let latest = try #require(chats.messages(of: scout).last)
+            try await chats.toggleReaction("👍", on: latest, in: scout, part: part)
+        }
+        #expect(chats.messages(of: scout).last?.reactions == [LinkReaction(author: .you, emoji: "👍", part: second)])
     }
 
     @Test func pushedChangesUpdateMessagesAndStatus() async throws {

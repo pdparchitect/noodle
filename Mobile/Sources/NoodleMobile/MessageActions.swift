@@ -29,16 +29,38 @@ struct UnsentActions {
     }
 }
 
+/// A file keeps its normal preview, sharing and annotation actions when held.
+struct AttachmentReactionMenu: View {
+    let selected: Set<String>
+    let react: (String) -> Void
+
+    var body: some View {
+        Menu("React", systemImage: "face.smiling") {
+            ForEach(MessageActions.reactions, id: \.self) { emoji in
+                Button {
+                    react(emoji)
+                } label: {
+                    if selected.contains(emoji) { Label(emoji, systemImage: "checkmark") }
+                    else { Text(emoji) }
+                }
+            }
+        }
+    }
+}
+
 /// A message held up over the conversation, where its text bubble was on screen.
 struct MessageFocus: Identifiable {
     let message: LinkMessage
-    /// What the lifted bubble shows: the stretch of text pressed, or a preview for a table.
-    let text: String
+    let segment: MessageSegment
+    let part: ReactionPart?
     /// The text bubble's frame in the window.
     let frame: CGRect
     let folded: Bool
     /// What a comment on the message quotes: the stretch of text pressed, or the whole message.
-    var quote = ""
+    var quote: String {
+        if case .text(let text) = segment { return text }
+        return message.body
+    }
 
     var id: UUID { message.id }
 }
@@ -171,17 +193,24 @@ struct MessageActions: View {
     }
 
     private var bubble: some View {
-        MessageText(text: focus.text, folded: focus.folded,
-                    foreground: isYours ? .white : .primary,
-                    background: isYours ? .accentColor : Color(.secondarySystemBackground))
-            .allowsHitTesting(false)
+        let foreground: Color = isYours ? .white : .primary
+        let background: Color = isYours ? .accentColor : Color(.secondarySystemBackground)
+        return Group {
+            switch focus.segment {
+            case .text(let text):
+                MessageText(text: text, folded: focus.folded, foreground: foreground, background: background)
+            case .table(let table):
+                MessageTableCard(table: table, foreground: foreground, background: background)
+            }
+        }
+        .allowsHitTesting(false)
     }
 
     private var reactionBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 0) {
                 ForEach(Self.reactions, id: \.self) { emoji in
-                    let mine = focus.message.reactions.contains(LinkReaction(author: .you, emoji: emoji))
+                    let mine = focus.message.reactions.contains(LinkReaction(author: .you, emoji: emoji, part: focus.part))
                     Button { choose { react(emoji) } } label: {
                         Text(emoji).font(.system(size: 28))
                             .frame(width: Self.reactionSize, height: Self.reactionSize)

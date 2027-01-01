@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import Foundation
+import HubLink
 import NoodleCore
 import Observation
 import XCTest
@@ -95,6 +96,24 @@ import XCTest
         XCTAssertEqual(reactions.count, 1)
         XCTAssertEqual(reactions[0].author, .agent(f.a.id))
         XCTAssertEqual(reactions[0].emoji, "👍")
+    }
+
+    func testSameEmojiOnTwoBubblesChangesAndRemovesOnlyItsOwnTarget() throws {
+        let f = try fixture()
+        let message = try f.repository.sendUserMessage(conversationID: f.directA.id, body: "When?\n\nWhen?")
+        let first = ReactionPart(text: "When?"), second = ReactionPart(text: "When?", occurrence: 2)
+        f.store.toggleReaction("👍", on: message)
+        f.store.toggleReaction("👍", on: message, part: first)
+        f.store.toggleReaction("👍", on: message, part: second)
+        f.store.changeReaction("👍", to: "🎉", on: message, part: second)
+        let changed = try XCTUnwrap(f.store.messages(for: f.directA).last?.reactions)
+        XCTAssertEqual(changed.filter { $0.emoji == "🎉" }.map(\.part), [second])
+        XCTAssertEqual(changed.filter { $0.emoji == "👍" }.map(\.part), [nil, first])
+        f.store.removeReaction("🎉", on: message, part: second)
+        f.store.toggleReaction("👍", on: message, part: first)
+        let remaining = try XCTUnwrap(f.store.messages(for: f.directA).last?.reactions)
+        XCTAssertEqual(remaining.map(\.part), [nil])
+        XCTAssertNil(f.store.errorMessage)
     }
 
     func testChangingReactionPreservesExistingReplacementAndOtherAuthors() throws {

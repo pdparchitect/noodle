@@ -2,14 +2,18 @@
 
 ## [Unreleased]
 
-### Fixed
+### Added
 
-- Dragging a form dismisses the keyboard, even when changing Hubs leaves only a few rows in New Bot.
+- React to individual bubbles, tables and files in a message. The bot can see which part you meant.
 
 ### Changed
 
 - Creating a bot or group opens its chat with the message field ready. On iPad the chat opens beside the list.
 - On-screen controls start hidden outside games. Use Show Controls or Hide Controls in the ••• menu. The choice follows each noodlet between this device and the Hub. A media player with controller support still keeps playing when minimized and clears the floating buttons.
+
+### Fixed
+
+- Dragging a form dismisses the keyboard, even when changing Hubs leaves only a few rows in New Bot.
 
 ## [0.76.0] - 2027-01-01
 

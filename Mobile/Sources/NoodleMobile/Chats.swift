@@ -1506,10 +1506,10 @@ enum WidgetLibraryState {
     }
 
     /// Adds your reaction, or takes it back if it is there.
-    func toggleReaction(_ emoji: String, on message: LinkMessage, in conversation: some HubConversation) async throws {
-        let present = !message.reactions.contains(LinkReaction(author: .you, emoji: emoji))
+    func toggleReaction(_ emoji: String, on message: LinkMessage, in conversation: some HubConversation, part: ReactionPart? = nil) async throws {
+        let present = !message.reactions.contains(LinkReaction(author: .you, emoji: emoji, part: part))
         guard case .message(let changed) = try await pairing.request(.react(LinkReactionChange(
-            conversationID: conversation.conversationID, messageID: message.id, emoji: emoji, present: present))) else {
+            conversationID: conversation.conversationID, messageID: message.id, emoji: emoji, present: present, part: part))) else {
             throw LinkError("The Hub sent an unexpected answer.")
         }
         merge([changed], into: conversation.conversationID)
@@ -4603,7 +4603,7 @@ struct ChatView: View {
         }) { focus in
             MessageActions(focus: focus, unsent: unsentActions(for: focus.message, in: thread),
                            comment: commentAction(for: focus, in: thread)) { emoji in
-                Task { try? await chats.toggleReaction(emoji, on: focus.message, in: thread) }
+                Task { try? await chats.toggleReaction(emoji, on: focus.message, in: thread, part: focus.part) }
             } close: {
                 var instant = Transaction()
                 instant.disablesAnimations = true
@@ -5178,21 +5178,34 @@ private struct Bubble: View {
         }
     }
 
-    private func react(_ emoji: String) {
-        Task { try? await chats.toggleReaction(emoji, on: message, in: thread) }
+    private func react(_ emoji: String, part: ReactionPart?) {
+        Task { try? await chats.toggleReaction(emoji, on: message, in: thread, part: part) }
     }
 
-    /// As in Messages: one round badge per emoji over the bubble's top corner, away from the
-    /// conversation's edge, with a count when more than one reacted. Yours are tinted, and tapping
-    /// one adds or takes back yours.
-    @ViewBuilder private var reactions: some View {
-        let counts = Dictionary(grouping: message.reactions, by: \.emoji)
-        let emojis = message.reactions.map(\.emoji).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
-        HStack(spacing: -6) {
-            ForEach(emojis, id: \.self) { emoji in
-                let count = counts[emoji]?.count ?? 0
-                let mine = counts[emoji]?.contains { $0.author == .you } == true
-                Button { react(emoji) } label: {
+    private func attachmentMenu(part: ReactionPart?) -> AttachmentReactionMenu? {
+        guard unsentActions(message) == nil else { return nil }
+        let selected = message.reactions.filter { $0.author == .you && $0.part == part }.map(\.emoji)
+        return AttachmentReactionMenu(selected: Set(selected)) { react($0, part: part) }
+    }
+
+    /// Two quotes may fall on one bubble here. Keep their badges independently tappable.
+    private struct Badge: Hashable {
+        let emoji: String
+        let part: ReactionPart?
+    }
+
+    private func reactions(_ items: [LinkReaction]) -> some View {
+        let counts = Dictionary(grouping: items) { Badge(emoji: $0.emoji, part: $0.part) }
+        let badges = items.reduce(into: [Badge]()) { result, item in
+            let badge = Badge(emoji: item.emoji, part: item.part)
+            if !result.contains(badge) { result.append(badge) }
+        }
+        return HStack(spacing: -6) {
+            ForEach(badges, id: \.self) { badge in
+                let emoji = badge.emoji
+                let count = counts[badge]?.count ?? 0
+                let mine = counts[badge]?.contains { $0.author == .you } == true
+                Button { react(emoji, part: badge.part) } label: {
                     Text(count > 1 ? "\(emoji) \(count)" : emoji).font(.footnote)
                         .foregroundStyle(mine ? .white : .primary)
                         .padding(.horizontal, 6).frame(minWidth: 28, minHeight: 28)
@@ -5205,24 +5218,27 @@ private struct Bubble: View {
         }
     }
 
-    /// The text first, then its link and files, as on the Mac. Reactions are on the message, so
-    /// they mark its text, and the files only when there is no text to mark.
     @ViewBuilder private func content(foreground: Color, background: Color) -> some View {
+        let layout = MessageTextLayout(rawValue: textLayout) ?? .standard
+        let hasText = message.requestedTool == nil && showsText
+        let pieces = hasText ? MessageRendering.segments(message.body, layout: layout) : []
+        let segments = hasText && pieces.isEmpty ? [MessageSegment.text(message.body)] : pieces
+        let bubbles = ReactionBubbles(body: message.body, layout: layout, segmentCount: segments.count,
+                                      attachments: message.attachments.map(\.id))
+        let badges = Dictionary(grouping: message.reactions) { bubbles.position(for: $0.part) }
         if let request = message.requestedTool {
             ToolRequestCard(chats: chats, thread: thread, request: request)
                 .id(request.id)
-                .modifier(Reactions(badges: reactions, shown: !message.reactions.isEmpty))
-        } else if showsText {
-            // Tables and the long message layout split the text into separate bubbles, as on the Mac;
-            // reactions mark the first.
-            let segments = MessageRendering.segments(message.body, layout: MessageTextLayout(rawValue: textLayout) ?? .standard)
-            ForEach(Array((segments.isEmpty ? [.text(message.body)] : segments).enumerated()), id: \.offset) { index, segment in
-                segmentBubble(segment, at: index, foreground: foreground, background: background)
+                .modifier(Reactions(badges: badges[.files].map(reactions)))
+        } else if hasText {
+            ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
+                segmentBubble(segment, at: index, part: bubbles.target(at: .segment(index)), foreground: foreground, background: background)
                     .scaleEffect(pressing == index ? 0.96 : 1)
                     .animation(.spring(duration: 0.25), value: pressing)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { segmentFrames[index] = $0 }
                     .accessibilityAction(named: "Copy") { UIPasteboard.general.string = message.body }
-                    .modifier(Reactions(badges: reactions, shown: index == 0 && !message.reactions.isEmpty))
+                    .modifier(Reactions(badges: badges[.segment(index)].map(reactions)))
+                    .padding(.top, index == 0 ? 0 : Self.reactionOverhang - 4)
             }
         }
         if let id = message.share, let bot = thread.bot {
@@ -5232,43 +5248,54 @@ private struct Bubble: View {
             LinkPreviewCard(url: url, previews: chats.linkPreviews, conversationID: thread.conversationID)
         }
         if !message.attachments.isEmpty {
-            MessageAttachments(attachments: message.attachments, mode: AttachmentLayout(rawValue: attachmentLayout) ?? .standard,
+            let mode = AttachmentLayout(rawValue: attachmentLayout) ?? .standard
+            let marked = message.attachments.contains { badges[.attachment($0.id)] != nil }
+            MessageAttachments(attachments: message.attachments, mode: mode == .stack && marked ? .wrap : mode,
                                trailing: message.author == .you) { attachment, compact in
+                let target = bubbles.target(at: .attachment(attachment.id))
                 AttachmentView(chats: chats, thread: thread, attachment: attachment, group: message.attachments, compact: compact,
-                               sentBy: chats.authorName(of: message, in: thread), sentAt: message.createdAt)
+                               sentBy: chats.authorName(of: message, in: thread), sentAt: message.createdAt,
+                               reactionMenu: attachmentMenu(part: target))
+                    .modifier(Reactions(badges: badges[.attachment(attachment.id)].map(reactions)))
+                    .padding(.top, segments.isEmpty && message.attachments.count == 1 ? 0 : Self.reactionOverhang - 4)
             }
-            .modifier(Reactions(badges: reactions, shown: !showsText && !message.reactions.isEmpty))
+            // Keep a legacy message badge clear of a badge on the top file.
+            .padding(.top, marked && badges[.files] != nil && message.requestedTool == nil ? 28 : 0)
+            .modifier(Reactions(badges: message.requestedTool == nil ? badges[.files].map(reactions) : nil))
         }
     }
 
     /// Prose folds on its own; a table is a card that opens it in a sheet. Either lifts on a long press.
-    @ViewBuilder private func segmentBubble(_ segment: MessageSegment, at index: Int, foreground: Color, background: Color) -> some View {
-        switch segment {
-        case .text(let text):
-            let folded = !expanded && MessageFolding.isLong(text)
-            MessageText(text: text, folded: folded, foreground: foreground, background: background) { expanded = true }
-                .onLongPressGesture(minimumDuration: 0.35) { lift(text, folded: folded, at: index, quote: text) } onPressingChanged: { pressing = $0 ? index : nil }
-                // A right-click lifts it too, on iPad with a mouse or trackpad.
-                .onSecondaryClick { lift(text, folded: folded, at: index, quote: text) }
-                .accessibilityAction(named: "React") { lift(text, folded: folded, at: index, quote: text) }
-        case .table(let table):
-            MessageTableCard(table: table, foreground: foreground, background: background)
-                .onLongPressGesture(minimumDuration: 0.35) { lift(MessageSegment.previewText(message.body), folded: false, at: index) }
-                    onPressingChanged: { pressing = $0 ? index : nil }
-                .onSecondaryClick { lift(MessageSegment.previewText(message.body), folded: false, at: index) }
-                .accessibilityAction(named: "React") { lift(MessageSegment.previewText(message.body), folded: false, at: index) }
+    private func segmentBubble(_ segment: MessageSegment, at index: Int, part: ReactionPart?,
+                               foreground: Color, background: Color) -> some View {
+        let folded: Bool
+        if case .text(let text) = segment { folded = !expanded && MessageFolding.isLong(text) }
+        else { folded = false }
+        let lift = {
+            focusMessage(MessageFocus(message: message, segment: segment, part: part,
+                                      frame: segmentFrames[index] ?? .zero, folded: folded))
         }
+        return Group {
+            switch segment {
+            case .text(let text):
+                MessageText(text: text, folded: folded, foreground: foreground, background: background) { expanded = true }
+            case .table(let table):
+                MessageTableCard(table: table, foreground: foreground, background: background)
+            }
+        }
+        .onLongPressGesture(minimumDuration: 0.35, perform: lift, onPressingChanged: { pressing = $0 ? index : nil })
+        .onSecondaryClick(perform: lift)
+        .accessibilityAction(named: "React", lift)
     }
 
     /// Hangs the badges over the top right corner, whoever wrote the message, as on the Mac, into the
     /// room every message keeps above it.
     private struct Reactions<Badges: View>: ViewModifier {
-        let badges: Badges
-        let shown: Bool
+        let badges: Badges?
 
         func body(content: Content) -> some View {
             content.overlay(alignment: .topTrailing) {
-                if shown { badges.offset(x: 10, y: -Bubble.reactionOverhang) }
+                if let badges { badges.offset(x: 10, y: -Bubble.reactionOverhang) }
             }
         }
     }
@@ -5279,12 +5306,6 @@ private struct Bubble: View {
         !(message.share != nil && message.author == .you)
             && !(message.attachments.count > 0 && message.body.wholeMatch(of: /Sent \d+ attachments?/) != nil)
             && !(message.attachments.contains { $0.voice != nil } && message.body == OutgoingMessages.voiceBody)
-    }
-
-    /// A comment on the lifted message quotes the stretch of text pressed, or the whole message for a table.
-    private func lift(_ text: String, folded: Bool, at index: Int, quote: String? = nil) {
-        focusMessage(MessageFocus(message: message, text: text, frame: segmentFrames[index] ?? .zero, folded: folded,
-                                  quote: quote ?? message.body))
     }
 }
 

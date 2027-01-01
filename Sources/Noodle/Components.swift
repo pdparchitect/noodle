@@ -362,18 +362,19 @@ struct MessageBubble: View {
                 EmptyView()
             }
 
+            let layout = MessageTextLayout(rawValue: textLayout) ?? .defaultValue
+            let segments = showsTextBubble(attachments: attachments)
+                ? MessageMarkdownCache.shared.segments(message, layout: layout) : []
+            let bubbles = ReactionBubbles(body: message.body, layout: layout, segmentCount: segments.count,
+                                          attachments: attachments.map(\.id))
+            let badges = Dictionary(grouping: message.reactionGroups) { bubbles.position(for: $0.part) }
             VStack(alignment: isUser ? .trailing : .leading, spacing: Self.contentSpacing) {
                 // Written from a task in the sidebar.
                 if let task = message.task { MessageTaskLabel(task: task) }
-                if showsTextBubble(attachments: attachments) {
-                    // Tables and the long message layout split the text into separate bubbles;
-                    // reactions mark the first.
-                    let segments = MessageMarkdownCache.shared.segments(
-                        message, layout: MessageTextLayout(rawValue: textLayout) ?? .defaultValue)
-                    ForEach(segments.indices, id: \.self) { index in
-                        segmentBubble(segments[index])
-                            .overlay(alignment: .topTrailing) { if index == 0 { cornerReactions } }
-                    }
+                ForEach(segments.indices, id: \.self) { index in
+                    segmentBubble(segments[index], part: bubbles.target(at: .segment(index)))
+                        .overlay(alignment: .topTrailing) { cornerReactions(badges[.segment(index)]) }
+                        .padding(.top, index == 0 ? 0 : Self.reactionOverhang - Self.contentSpacing)
                 }
 
                 if let request = message.toolRequest {
@@ -389,16 +390,18 @@ struct MessageBubble: View {
                 }
 
                 if !attachments.isEmpty {
+                    let mode = ChatAttachmentLayout(rawValue: attachmentLayout) ?? .defaultValue
+                    let marked = attachments.contains { badges[.attachment($0.id)] != nil }
                     AttachmentGroup(attachments: attachments,
-                                    mode: ChatAttachmentLayout(rawValue: attachmentLayout) ?? .defaultValue,
+                                    mode: mode == .stack && marked ? .wrap : mode,
                                     alignment: isUser ? .trailing : .leading) { attachment in
-                        attachmentPreview(attachment)
+                        attachmentPreview(attachment, part: bubbles.target(at: .attachment(attachment.id)))
+                            .overlay(alignment: .topTrailing) { cornerReactions(badges[.attachment(attachment.id)]) }
+                            .padding(.top, segments.isEmpty && attachments.count == 1 ? 0 : Self.reactionOverhang - Self.contentSpacing)
                     }
-                    // Reactions are on the message, so they mark its text, and the files only when
-                    // there is no text to mark.
-                    .overlay(alignment: .topTrailing) {
-                        if !showsTextBubble(attachments: attachments) { cornerReactions }
-                    }
+                    // A whole-message badge can coexist with one on the top file.
+                    .padding(.top, marked && badges[.files] != nil ? 28 : 0)
+                    .overlay(alignment: .topTrailing) { cornerReactions(badges[.files]) }
                 }
 
                 if isUser {
@@ -419,7 +422,7 @@ struct MessageBubble: View {
         }
     }
 
-    @ViewBuilder private func segmentBubble(_ segment: MessageMarkdownCache.Segment) -> some View {
+    @ViewBuilder private func segmentBubble(_ segment: MessageMarkdownCache.Segment, part: ReactionPart?) -> some View {
         switch segment {
         case .text(let text, let source):
             // Links on the accent bubble are white and underlined; the link blue is unreadable on it.
@@ -432,10 +435,10 @@ struct MessageBubble: View {
                 .padding(.vertical, 8)
                 .background { messageBackground }
                 .overlay {
-                    reactionContextMenu(attachment: nil)
+                    reactionContextMenu(part: part, attachment: nil)
                 }
         case .table(let table):
-            MessageTableView(message: message, table: table) { shown in reactionContextMenu(attachment: nil, table: shown) }
+            MessageTableView(message: message, table: table) { shown in reactionContextMenu(part: part, attachment: nil, table: shown) }
                 .foregroundStyle(isUser ? .white : .primary)
                 .background { messageBackground }
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -452,7 +455,7 @@ struct MessageBubble: View {
         return text
     }
 
-    private func attachmentPreview(_ attachment: ConversationAttachment) -> some View {
+    private func attachmentPreview(_ attachment: ConversationAttachment, part: ReactionPart?) -> some View {
         let hub = store.hubKeeping(attachment)
         return AttachmentInlinePreview(
             attachment: attachment,
@@ -469,7 +472,7 @@ struct MessageBubble: View {
                            attachment: attachment.id)
         } : nil)
         .onDrag { store.attachmentDragProvider(attachment) }
-        .overlay { reactionContextMenu(attachment: attachment) }
+        .overlay { reactionContextMenu(part: part, attachment: attachment) }
     }
 
     @ViewBuilder private var messageBackground: some View {
@@ -488,31 +491,31 @@ struct MessageBubble: View {
         }
     }
 
-    private var hasReactions: Bool { !(message.reactions ?? []).isEmpty }
-
     /// A voice message with nothing but its recordings shows no bubble of its own.
     private func showsTextBubble(attachments: [ConversationAttachment]) -> Bool {
         // What the person shared shows as its card; a bot's request says why in its own words above one.
         message.toolRequest == nil && !(message.share != nil && isUser) && VoiceMessage.showsText(message.body, with: attachments)
     }
 
-    @ViewBuilder private var cornerReactions: some View {
-        if hasReactions {
-            MessageReactionBadges(message: message, name: { MessageAuthorPicture.name(of: $0, agents: store.agents) }, change: { store.changeReaction($0, to: $1, on: message) }, remove: { store.removeReaction($0, on: message) })
+    @ViewBuilder private func cornerReactions(_ groups: [ReactionGroup]?) -> some View {
+        if let groups {
+            MessageReactionBadges(groups: groups, name: { MessageAuthorPicture.name(of: $0, agents: store.agents) },
+                                  change: { store.changeReaction($0.emoji, to: $1, on: message, part: $0.part) },
+                                  remove: { store.removeReaction($0.emoji, on: message, part: $0.part) })
                 .fixedSize(horizontal: true, vertical: false)
                 .offset(x: 5, y: -Self.reactionOverhang)
         }
     }
 
-    private func reactionContextMenu(attachment: ConversationAttachment?, table: MessageTable? = nil) -> MessageContextMenu {
+    private func reactionContextMenu(part: ReactionPart?, attachment: ConversationAttachment?, table: MessageTable? = nil) -> MessageContextMenu {
         let conversation = store.conversations.first { $0.id == message.conversationID }
         let iconAgent = conversation.flatMap { conversation in
             conversation.kind == .direct && conversation.participantIDs.count == 1
                 ? store.agents.first { $0.id == conversation.participantIDs.first } : nil
         }
         return MessageContextMenu(
-            selected: Set((message.reactions ?? []).filter { $0.author == .user }.map(\.emoji)),
-            react: { store.toggleReaction($0, on: message) },
+            selected: Set((message.reactions ?? []).filter { $0.author == .user && $0.part == part }.map(\.emoji)),
+            react: { store.toggleReaction($0, on: message, part: part) },
             copy: {
                 // A link copies as its address.
                 if let attachment { store.copyAttachment(attachment) }

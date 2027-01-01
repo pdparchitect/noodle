@@ -8,7 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
-- React to separate parts of a message on Windows. Bots receive the words or attachment you reacted to, and can react to individual parts too. Existing reactions stay on the whole message.
+- React to separate parts of a message on Mac and Windows. Bots receive the words or attachment you reacted to, and can react to individual parts too. Existing reactions stay on the whole message.
 
 ### Changed
 
