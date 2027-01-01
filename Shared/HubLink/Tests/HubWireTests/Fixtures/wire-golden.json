@@ -1940,6 +1940,22 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.reactionSync" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "reactionSync" : {
+        "_0" : {
+          "after" : {
+            "changeID" : "00000000-0000-0000-0000-000000000004",
+            "sequence" : 3
+          },
+          "conversationID" : "00000000-0000-0000-0000-000000000011"
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.removeDevice" : {
     "fetchesPictures" : true,
     "request" : {
@@ -3974,6 +3990,25 @@
   "response.picture.none" : {
     "picture" : {
 
+    }
+  },
+  "response.reactionPage" : {
+    "reactionPage" : {
+      "_0" : {
+        "cursor" : {
+          "changeID" : "00000000-0000-0000-0000-000000000005",
+          "sequence" : 4
+        },
+        "items" : [
+          {
+            "messageID" : "00000000-0000-0000-0000-000000000080",
+            "reactions" : [
+
+            ]
+          }
+        ],
+        "reset" : false
+      }
     }
   },
   "response.signInForm" : {

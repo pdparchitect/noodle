@@ -175,6 +175,8 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     case download(conversationID: UUID, attachmentID: UUID, offset: Int)
     /// Adds or removes this user's reaction to a message. Answers with the message.
     case react(LinkReactionChange)
+    /// Current reactions for messages changed since this device last caught up.
+    case reactionSync(LinkReactionSync)
     /// This user has read a conversation up to a message, on this device. The Hub keeps the
     /// furthest and pushes `readChanged` to the user's devices.
     case markRead(LinkReadMark)
@@ -964,6 +966,7 @@ public enum LinkResponse: Codable, Equatable, Sendable {
     case groups([LinkGroup])
     case group(LinkGroup)
     case messages(LinkMessages)
+    case reactionPage(LinkReactionPage)
     case messageMatches([LinkMessageMatch])
     case message(LinkMessage)
     case toolRequestOptions(LinkToolRequestOptions)
@@ -1903,6 +1906,8 @@ public struct LinkBotDraft: Codable, Equatable, Sendable {
 
 /// A bot on the Hub and its conversation with whoever it is listed for: its owner, or someone it is shared with.
 public struct LinkBot: Codable, Equatable, Identifiable, Sendable {
+    /// Nil on older Hubs and while the first transcript check is still in progress.
+    public var reactionCursor: LinkReactionCursor?
     public var id: UUID
     public var conversationID: UUID
     public var draft: LinkBotDraft
@@ -1979,7 +1984,7 @@ public struct LinkBot: Codable, Equatable, Identifiable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, conversationID, draft, createdAt, phase, readUpTo, status, statusSetAt, statusStaleAt, archivedAt, background, sharedWith, owner, canCall, pinnedAt, pause,
-             suspendedUntil, tasks, approvals, approvalGrants, shares, permissionQuestions
+             suspendedUntil, tasks, approvals, approvalGrants, shares, permissionQuestions, reactionCursor
     }
 
     public init(from decoder: Decoder) throws {
@@ -2004,6 +2009,7 @@ public struct LinkBot: Codable, Equatable, Identifiable, Sendable {
         tasks = try c.decode(.tasks, or: [])
         approvals = try c.decode(.approvals, or: [])
         approvalGrants = try c.decodeIfPresent([LinkApprovalGrant].self, forKey: .approvalGrants)
+        reactionCursor = try c.decodeIfPresent(LinkReactionCursor.self, forKey: .reactionCursor)
         permissionQuestions = try c.decodeIfPresent([LinkNoodletPermission].self, forKey: .permissionQuestions)
         shares = try c.decode(.shares, or: [])
     }
@@ -2403,6 +2409,8 @@ public struct LinkGroupDraft: Codable, Equatable, Sendable {
 /// A conversation between a user and several of their bots on the Hub. Its ID is the
 /// conversation's, which messages name as for a bot's own conversation.
 public struct LinkGroup: Codable, Equatable, Identifiable, Sendable {
+    /// Nil on older Hubs and while the first transcript check is still in progress.
+    public var reactionCursor: LinkReactionCursor?
     public var id: UUID
     public var draft: LinkGroupDraft
     public var createdAt: Date
@@ -3164,5 +3172,56 @@ extension LinkPixelSize {
         #else
         return nil
         #endif
+    }
+}
+
+/// A conversation's last reaction change. The ID distinguishes histories after restoring a backup.
+public struct LinkReactionCursor: Codable, Equatable, Sendable {
+    public let sequence: Int
+    public let changeID: UUID?
+
+    public init(sequence: Int, changeID: UUID?) {
+        self.sequence = sequence
+        self.changeID = changeID
+    }
+}
+
+public struct LinkReactionSync: Codable, Equatable, Sendable {
+    public let conversationID: UUID
+    /// A missing cursor requests a complete comparison. Keep this value unchanged while paging.
+    public let after: LinkReactionCursor?
+    public let continuation: String?
+
+    public init(conversationID: UUID, after: LinkReactionCursor?, continuation: String? = nil) {
+        self.conversationID = conversationID
+        self.after = after
+        self.continuation = continuation
+    }
+}
+
+public struct LinkReactionState: Codable, Equatable, Sendable {
+    public let messageID: UUID
+    /// Empty after removing the last reaction. Concatenate consecutive entries for the same message.
+    public let reactions: [LinkReaction]
+
+    public init(messageID: UUID, reactions: [LinkReaction]) {
+        self.messageID = messageID
+        self.reactions = reactions
+    }
+}
+
+public struct LinkReactionPage: Codable, Equatable, Sendable {
+    /// Save only after applying the complete result. Restart if the cursor or reset flag changes.
+    public let cursor: LinkReactionCursor
+    /// Replace remote reactions, including clearing absent messages, after staging the last page.
+    public let reset: Bool
+    public let items: [LinkReactionState]
+    public let continuation: String?
+
+    public init(cursor: LinkReactionCursor, reset: Bool, items: [LinkReactionState], continuation: String? = nil) {
+        self.cursor = cursor
+        self.reset = reset
+        self.items = items
+        self.continuation = continuation
     }
 }

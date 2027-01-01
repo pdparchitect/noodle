@@ -1051,6 +1051,8 @@ import ProductIdentity
             return .done
         case .messages(let conversationID, let after):
             return .messages(try hubBots().messages(in: conversationID, after: after, for: try user(key)))
+        case .reactionSync(let sync):
+            return .reactionPage(try await hubBots().reactionPage(sync, for: try user(key)))
         case .messagePage(let page):
             return .messages(try await hubBots().page(page, for: try user(key)))
         case .searchMessages(let search):

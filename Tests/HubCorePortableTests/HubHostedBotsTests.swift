@@ -4,7 +4,7 @@
 import Foundation
 import HubCore
 import HubLink
-import NoodleCore
+@testable import NoodleCore
 import XCTest
 
 /// A bot that runs on its owner's Mac, which the Hub keeps the conversations of for the people it
@@ -309,6 +309,190 @@ import XCTest
                                                                         emoji: "not one", present: true))))
             XCTFail("Took a reaction that is not an emoji")
         } catch {}
+    }
+
+    func testColdChatListsRefreshOnceWithoutReadingTranscripts() async throws {
+        let hub = try TestHub(self)
+        let plan = try hub.access.addPlan(named: "Family")
+        hub.access.set(HubHarness(provider: .codex, profile: nil), included: true, in: plan)
+        let user = try hub.access.addUser(named: "Ada")
+        hub.access.move(user, to: plan)
+        let bot = try hub.bots.create(LinkBotDraft(name: "Alfred", provider: "codex"), for: user)
+        let group = try hub.bots.createGroup(.init(name: "House", botIDs: [bot.id]), for: user)
+        let reply = try hub.repository.sendAgentMessage(agentID: bot.id, conversationID: group.id, body: "Tea?")
+        let changed = try hub.repository.setReaction(conversationID: group.id, messageID: reply.id,
+                                                     author: .user, emoji: "👍", present: true)
+        let id = try XCTUnwrap(changed.reactionChanges?.last?.id)
+        var bots = 0, groups = 0
+        hub.bots.onChange = { _, event in
+            switch event {
+            case .botsChanged: bots += 1
+            case .groupsChanged: groups += 1
+            default: break
+            }
+        }
+        let before = hub.repository.transcriptReads.all
+        XCTAssertNil(try hub.bots.bots(for: user).first?.reactionCursor)
+        XCTAssertNil(try hub.bots.groups(for: user).first?.reactionCursor)
+        XCTAssertEqual(hub.repository.transcriptReads.all, before)
+        await hub.bots.checkForChangesInBackground()
+        let scanned = hub.repository.transcriptReads.all
+        XCTAssertEqual(scanned - before, 2)
+        XCTAssertEqual(try hub.bots.bots(for: user).first?.reactionCursor, .init(sequence: 0, changeID: nil))
+        XCTAssertEqual(try hub.bots.groups(for: user).first?.reactionCursor, .init(sequence: 1, changeID: id))
+        await hub.bots.checkForChangesInBackground()
+        XCTAssertEqual(hub.repository.transcriptReads.all, scanned)
+        XCTAssertEqual(bots, 1)
+        XCTAssertEqual(groups, 1)
+    }
+
+    func testWarmListsRefreshAfterLowerEqualAndHigherRestores() async throws {
+        let hub = try TestHub(self)
+        let plan = try hub.access.addPlan(named: "Family")
+        hub.access.set(HubHarness(provider: .codex, profile: nil), included: true, in: plan)
+        let user = try hub.access.addUser(named: "Ada")
+        hub.access.move(user, to: plan)
+        let bot = try hub.bots.create(LinkBotDraft(name: "Alfred", provider: "codex"), for: user)
+        let group = try hub.bots.createGroup(.init(name: "House", botIDs: [bot.id]), for: user)
+        for chat in [bot.conversationID, group.id] {
+            let reply = try hub.repository.sendAgentMessage(agentID: bot.id, conversationID: chat, body: "Tea?")
+            let url = hub.repository.conversationDirectory(id: chat).appendingPathComponent("messages.json")
+            let backup = try Data(contentsOf: url)
+            func react(_ emoji: String) throws {
+                _ = try hub.repository.setReaction(conversationID: chat, messageID: reply.id, author: .user, emoji: emoji, present: true)
+            }
+            func listed() throws -> LinkReactionCursor? {
+                if chat == group.id { return try hub.bots.groups(for: user).first?.reactionCursor }
+                return try hub.bots.bots(for: user).first?.reactionCursor
+            }
+            for count in 1...3 {
+                try backup.write(to: url, options: .atomic)
+                try react("👍")
+                try react("✅")
+                hub.bots.checkForChanges()
+                let before = try XCTUnwrap(listed())
+                XCTAssertEqual(before.sequence, 2)
+                var bots = 0, groups = 0
+                hub.bots.onChange = { who, event in
+                    XCTAssertEqual(who, user.id)
+                    switch event {
+                    case .botsChanged: bots += 1
+                    case .groupsChanged: groups += 1
+                    default: break
+                    }
+                }
+                try backup.write(to: url, options: .atomic)
+                for emoji in ["🎉", "🙌", "😀"].prefix(count) { try react(emoji) }
+                let reads = hub.repository.transcriptReads.all
+                XCTAssertEqual(try listed(), before)
+                await hub.bots.checkForChangesInBackground()
+                let after = try XCTUnwrap(listed())
+                XCTAssertEqual(after.sequence, count)
+                XCTAssertNotEqual(after.changeID, before.changeID)
+                await hub.bots.checkForChangesInBackground()
+                XCTAssertEqual(hub.repository.transcriptReads.all - reads, 1)
+                try react("🍵")
+                hub.bots.checkForChanges()
+                XCTAssertEqual(try listed()?.sequence, count + 1)
+                XCTAssertEqual(bots, chat == group.id ? 0 : 1)
+                XCTAssertEqual(groups, chat == group.id ? 1 : 0)
+                hub.bots.onChange = nil
+            }
+        }
+    }
+
+    func testReactionCatchUpAfterRestoringAndDivergingAtTheSameNumber() async throws {
+        let f = try await fixture()
+        _ = try await host(f)
+        let listed = try await bots(of: f.gracesPhone)
+        let chat = try XCTUnwrap(listed.first?.conversationID)
+        let first = UUID(), second = UUID()
+        for id in [first, second] {
+            _ = try await f.gracesPhone.request(.send(LinkOutgoingMessage(conversationID: chat, id: id, body: "Tea?")))
+        }
+        let url = f.hub.repository.conversationDirectory(id: chat).appendingPathComponent("messages.json")
+        let backup = try Data(contentsOf: url)
+        let part = ReactionPart(text: "Tea?")
+        func react(_ id: UUID, _ emoji: String, _ present: Bool) async throws {
+            _ = try await f.gracesPhone.request(.react(.init(conversationID: chat, messageID: id, emoji: emoji,
+                                                              present: present, part: part)))
+        }
+        func page(_ after: LinkReactionCursor?) async throws -> LinkReactionPage {
+            let response = try await f.gracesPhone.request(.reactionSync(.init(conversationID: chat, after: after)))
+            guard case .reactionPage(let page) = response else { throw LinkError("Expected a reaction page.") }
+            return page
+        }
+
+        let initial = try await page(nil)
+        XCTAssertEqual(initial.cursor, .init(sequence: 0, changeID: nil))
+        try await react(first, "👍", true)
+        try await react(second, "👍", true)
+        let old = try await page(initial.cursor)
+        XCTAssertFalse(old.reset)
+        XCTAssertEqual(old.items.map(\.messageID), [first, second])
+        XCTAssertEqual(old.cursor.sequence, 2)
+        let after = try await bots(of: f.gracesPhone)
+        XCTAssertEqual(after.first?.reactionCursor, old.cursor)
+        let unchanged = try await page(old.cursor)
+        XCTAssertTrue(unchanged.items.isEmpty)
+        XCTAssertFalse(unchanged.reset)
+
+        try backup.write(to: url, options: .atomic)
+        let lower = try await page(old.cursor)
+        XCTAssertTrue(lower.reset)
+        XCTAssertTrue(lower.items.isEmpty)
+        try await react(first, "🎉", true)
+        try await react(first, "✅", true)
+        let fork = try await page(old.cursor)
+        XCTAssertTrue(fork.reset)
+        XCTAssertEqual(fork.cursor.sequence, old.cursor.sequence)
+        XCTAssertNotEqual(fork.cursor.changeID, old.cursor.changeID)
+        XCTAssertEqual(fork.items.map(\.messageID), [first])
+        XCTAssertEqual(fork.items.first?.reactions.map(\.part), [part, part])
+        try await react(first, "🎉", false)
+        let higher = try await page(old.cursor)
+        XCTAssertTrue(higher.reset)
+        XCTAssertEqual(higher.items.first?.reactions.map(\.emoji), ["✅"])
+        try await react(first, "✅", false)
+        let removal = try await page(fork.cursor)
+        XCTAssertFalse(removal.reset)
+        XCTAssertEqual(removal.items, [.init(messageID: first, reactions: [])])
+        do {
+            _ = try await f.mac.request(.reactionSync(.init(conversationID: chat, after: nil)))
+            XCTFail("The bot host could read another person's catch-up page")
+        } catch is LinkError {}
+    }
+
+    func testReactionPagesBoundBytesAndCountAndSplitOneMessage() async throws {
+        let f = try await fixture()
+        _ = try await host(f)
+        let listed = try await bots(of: f.gracesPhone)
+        let chat = try XCTUnwrap(listed.first?.conversationID)
+        let text = String(repeating: "a", count: 500)
+        var batch = (0..<258).map { _ in ChatMessage(conversationID: chat, author: .user, body: text, delivery: .delivered) }
+        func badge(_ part: ReactionPart?) -> MessageReaction {
+            .init(id: UUID(), author: .agent(UUID()), emoji: "👍", createdAt: Date(), part: part)
+        }
+        for i in batch.indices { batch[i].reactions = [badge(nil)] }
+        batch[0].reactions = (0..<1000).map { _ in badge(ReactionPart(text: text)) }
+        try f.hub.repository.append(contentsOf: batch)
+        var token: String?, ids: [UUID] = [], firstCount = 0, pages = 0
+        repeat {
+            let response = try await f.gracesPhone.request(.reactionSync(.init(conversationID: chat, after: nil, continuation: token)))
+            XCTAssertLessThanOrEqual(LinkProtocol.encode(response).count, 512 * 1024)
+            guard case .reactionPage(let page) = response else { return XCTFail("Missing reaction page") }
+            XCTAssertLessThanOrEqual(page.items.count, 256)
+            for item in page.items {
+                if ids.last != item.messageID { ids.append(item.messageID) }
+                if item.messageID == batch[0].id { firstCount += item.reactions.count }
+            }
+            token = page.continuation
+            pages += 1
+        } while token != nil && pages < 8
+        XCTAssertNil(token)
+        XCTAssertEqual(ids, batch.map(\.id))
+        XCTAssertEqual(firstCount, 1000)
+        XCTAssertGreaterThanOrEqual(pages, 3)
     }
 
     func testAHostedBotsReactionsKeepRepeatedTextAndFilesSeparate() async throws {

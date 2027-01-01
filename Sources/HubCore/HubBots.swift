@@ -129,7 +129,18 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     public let shares: PrivateShares
     /// The last seen size and date of each conversation's messages, their count, how many of the person's are delivered,
     /// and the latest reaction change.
-    private var transcripts: [UUID: (size: Int, modified: Date, count: Int, delivered: Int, reactions: Int)] = [:]
+    private var transcripts: [UUID: (size: Int, modified: Date, count: Int, delivered: Int, reactions: LinkReactionCursor)] = [:]
+    /// A list can arrive before the first background check. Notify only lists that missed a cursor.
+    private var waitingForCursor: Set<UUID> = []
+
+    private func listedCursor(_ id: UUID) -> LinkReactionCursor? {
+        guard let known = transcripts[id] else {
+            waitingForCursor.insert(id)
+            return nil
+        }
+        return known.reactions
+    }
+
     /// When each conversation's chat effects last changed, as last checked.
     private var effectsChanged: [UUID: Date] = [:]
     /// Each conversation's background when last checked.
@@ -622,7 +633,11 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             }
             return sharedBot(agent, in: conversation)
         }
-        return owned + guests
+        return (owned + guests).map { bot in
+            var listed = bot
+            listed.reactionCursor = listedCursor(bot.conversationID)
+            return listed
+        }
     }
 
     /// The other people on the Hub, to share a bot with.
@@ -782,7 +797,11 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         let agents = try repository.loadAgents()
         return try repository.loadConversations()
             .filter { $0.kind == .group && owner(of: $0, among: agents) == user.id && $0.keptOn.map { $0.device == device?.id } ?? true }
-            .map(group)
+            .map { conversation in
+                var listed = group(conversation)
+                listed.reactionCursor = listedCursor(conversation.id)
+                return listed
+            }
     }
 
     /// A group of the user's bots. With `keptAs`, the copy of a group `device` keeps, made once however often it asks.
@@ -1122,6 +1141,101 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         let files = try attachments(in: conversationID)
         return LinkMessages(messages: messages.dropFirst(max(0, position)).map { linkMessage($0, files: files) },
                             count: messages.count)
+    }
+
+    nonisolated private static func linkReactions(_ message: ChatMessage) -> [LinkReaction] {
+        return (message.reactions ?? []).compactMap { reaction -> LinkReaction? in
+            switch reaction.author {
+            case .user: LinkReaction(author: .you, emoji: reaction.emoji, part: reaction.part)
+            case .agent(let id): LinkReaction(author: .bot(id), emoji: reaction.emoji, part: reaction.part)
+            case .system: nil
+            }
+        }
+    }
+
+    nonisolated private static func reactionCursor(in messages: [ChatMessage]) -> LinkReactionCursor {
+        var latest: MessageReactionChange?
+        for message in messages {
+            if let last = message.reactionChanges?.last, last.sequence > (latest?.sequence ?? 0) {
+                latest = last
+            }
+        }
+        return LinkReactionCursor(sequence: latest?.sequence ?? 0, changeID: latest?.id)
+    }
+
+    public func reactionPage(_ request: LinkReactionSync, for user: HubUser) async throws -> LinkReactionPage {
+        _ = try ownedConversation(request.conversationID, by: user)
+        let repository = repository
+        let page = try await Task.detached(priority: .userInitiated) {
+            try Self.reactions(request, in: repository.loadMessages(conversationID: request.conversationID))
+        }.value
+        guard canOpen(request.conversationID, for: user.id) else { throw LinkError("There is no such conversation.") }
+        return page
+    }
+
+    /// A restored transcript can end before, at, or beyond the old position.
+    nonisolated private static func continues(_ previous: LinkReactionCursor?, through current: LinkReactionCursor,
+                                             in messages: [ChatMessage]) -> Bool {
+        guard let previous else { return false }
+        if previous.sequence == 0 { return previous.changeID == nil }
+        if previous.sequence == current.sequence { return previous == current }
+        guard previous.sequence > 0, previous.sequence < current.sequence, let id = previous.changeID else { return false }
+        return messages.contains { message in
+            message.reactionChanges?.contains { $0.sequence == previous.sequence && $0.id == id } == true
+        }
+    }
+
+    /// All badges for each changed message, including the empty set after the final removal.
+    /// Check the change ID at the device's position too. A restored backup can pass the same number twice.
+    nonisolated private static func reactions(_ request: LinkReactionSync, in messages: [ChatMessage]) throws -> LinkReactionPage {
+        let cursor = reactionCursor(in: messages)
+        let reset = !continues(request.after, through: cursor, in: messages)
+        let since = request.after?.sequence ?? 0
+        // The client restarts at its saved cursor if a write occurred between pages.
+        let stamp = cursor.changeID?.uuidString ?? "0"
+        var index = 0, offset = 0
+        if let token = request.continuation {
+            let fields = token.split(separator: ".", omittingEmptySubsequences: false)
+            guard fields.count == 3, let row = Int(fields[1]), row >= 0, let part = Int(fields[2]), part >= 0 else {
+                throw LinkError("The reaction page is invalid.")
+            }
+            if fields[0] == stamp { index = row; offset = part }
+        }
+
+        var items: [LinkReactionState] = []
+        func page(_ next: String?) -> LinkReactionPage {
+            LinkReactionPage(cursor: cursor, reset: reset, items: items, continuation: next)
+        }
+        // Reserve the envelope and token, then measure each encoded item, including JSON escaping.
+        var remaining = LinkProtocol.chunkSize - 512
+        let encoder = JSONEncoder()
+        while index < messages.count {
+            let message = messages[index]
+            let include = reset ? message.reactions?.isEmpty == false : (message.reactionChanges?.last?.sequence ?? 0) > since
+            if !include { index += 1; continue }
+            if items.count == 256 { return page("\(stamp).\(index).0") }
+            let reactions = linkReactions(message)
+            guard offset == 0 || offset < reactions.count else { throw LinkError("The reaction offset is invalid.") }
+            let empty = LinkReactionState(messageID: message.id, reactions: [])
+            var size = try encoder.encode(empty).count + 1
+            var end = offset
+            while end < reactions.count {
+                let extra = try encoder.encode(reactions[end]).count + 1
+                if size + extra > remaining { break }
+                size += extra
+                end += 1
+            }
+            if size > remaining || (end == offset && end < reactions.count) {
+                guard !items.isEmpty else { throw LinkError("One reaction is too large to send.") }
+                return page("\(stamp).\(index).\(offset)")
+            }
+            items.append(LinkReactionState(messageID: message.id, reactions: Array(reactions[offset..<end])))
+            if end < reactions.count { return page("\(stamp).\(index).\(end)") }
+            remaining -= size
+            offset = 0
+            index += 1
+        }
+        return page(nil)
     }
 
     /// Part of a conversation, small enough for the link however long its messages are. Card
@@ -2072,12 +2186,14 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         var effectWaiting = false
         var transcript: (size: Int, modified: Date)?
         var messages: [ChatMessage]?
+        var cursor: LinkReactionCursor?
+        var replacedHistory = false
         var attachments: [UUID: ConversationAttachment]?
     }
 
     nonisolated private static func read(
         _ conversation: BotConversation, from repository: WorkspaceRepository,
-        transcript known: (size: Int, modified: Date, count: Int, delivered: Int, reactions: Int)?, effectsChanged: Date?
+        transcript known: (size: Int, modified: Date, count: Int, delivered: Int, reactions: LinkReactionCursor)?, effectsChanged: Date?
     ) -> ConversationRead {
         let directory = repository.conversationDirectory(id: conversation.id)
         var read = ConversationRead(background: (try? repository.loadBackground(conversationID: conversation.id)) ?? ConversationBackground())
@@ -2094,8 +2210,12 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         if let known, known.size == size, known.modified == modified { return read }
         guard let messages = try? repository.loadMessages(conversationID: conversation.id) else { return read }
         read.messages = messages
-        let latestReaction = messages.flatMap { $0.reactionChanges ?? [] }.map(\.sequence).max() ?? 0
-        if let known, latestReaction > known.reactions, let files = try? repository.loadAttachments(conversationID: conversation.id) {
+        let latestReaction = reactionCursor(in: messages)
+        read.cursor = latestReaction
+        if let known {
+            read.replacedHistory = !continues(known.reactions, through: latestReaction, in: messages)
+        }
+        if let known, latestReaction.sequence > known.reactions.sequence, let files = try? repository.loadAttachments(conversationID: conversation.id) {
             read.attachments = Dictionary(files.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         }
         return read
@@ -2113,7 +2233,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             if let known = groupDrafts[conversation.id], known != draft { regrouped.insert(owner) }
             groupDrafts[conversation.id] = draft
         }
-        regrouped.forEach { onChange?($0, .groupsChanged) }
+        var relistBots: Set<UUID> = []
         for (conversation, owner, read) in reads {
             if let known = backgrounds[conversation.id], known != read.background {
                 onChange?(owner, .backgroundChanged(conversationID: conversation.id, background: self.background(of: conversation.id)))
@@ -2130,7 +2250,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             guard let (size, modified) = read.transcript else { continue }
             if let known = transcripts[conversation.id], known.size == size, known.modified == modified { continue }
             guard let messages = read.messages else { continue }
-            let latestReaction = messages.flatMap { $0.reactionChanges ?? [] }.map(\.sequence).max() ?? 0
+            guard let latestReaction = read.cursor else { continue }
             let known = transcripts[conversation.id]
             // As in Noodle: a bot's message in a group wakes its other bots, whether the Hub runs it or a device does.
             if let known, conversation.kind == .group, conversation.guest == nil, messages.count > known.count {
@@ -2148,6 +2268,10 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             // A bot taking the person's message changes no count, but devices still show it delivered.
             let delivered = messages.filter { $0.author == .user && $0.delivery == .delivered }.count
             transcripts[conversation.id] = (size, modified, messages.count, delivered, latestReaction)
+            // An early list may still have advertised the cursor from before a restore.
+            if waitingForCursor.remove(conversation.id) != nil || read.replacedHistory {
+                if conversation.kind == .group { regrouped.insert(owner) } else { relistBots.insert(owner) }
+            }
             if known.map({ $0.count != messages.count || $0.delivered != delivered }) ?? true {
                 onChange?(owner, .conversationChanged(conversationID: conversation.id, count: messages.count))
                 if conversation.guest != nil, let bot = conversation.participantIDs.first, let host = access.host(ofBot: bot) {
@@ -2155,16 +2279,16 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                 }
             }
             // Reactions change messages already sent, which a device reading on from its count would miss.
-            if let known, latestReaction > known.reactions, let files = read.attachments {
+            if let known, latestReaction.sequence > known.reactions.sequence, let files = read.attachments {
                 let host = conversation.guest == nil ? nil : conversation.participantIDs.first.flatMap(access.host(ofBot:))
-                for message in messages where (message.reactionChanges ?? []).contains(where: { $0.sequence > known.reactions }) {
+                for message in messages where (message.reactionChanges ?? []).contains(where: { $0.sequence > known.reactions.sequence }) {
                     onChange?(owner, .messageChanged(linkMessage(message, files: files)))
                     // The Mac hosting the bot passes the person's reactions on to it.
                     if let host { onHostChange?(host, .messageChanged(linkMessage(message, files: files))) }
                 }
             }
         }
-        var restated: Set<UUID> = []
+        var restated = relistBots
         for agent in agents {
             guard let owner = access.owner(ofBot: agent.id) else { continue }
             let phase = self.phase(of: agent)
@@ -2197,7 +2321,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             }
         }
         restated.forEach { onChange?($0, .botsChanged) }
-        availabilityChanged.forEach { onChange?($0, .groupsChanged) }
+        regrouped.union(availabilityChanged).forEach { onChange?($0, .groupsChanged) }
         wake(woken, among: agents)
         noteUnavailable(among: agents)
         noteLocations(among: agents)
@@ -3028,13 +3152,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                            card: card,
                            pixelSize: pixelSize(file))
         }
-        let reactions = (message.reactions ?? []).compactMap { reaction -> LinkReaction? in
-            switch reaction.author {
-            case .user: LinkReaction(author: .you, emoji: reaction.emoji, part: reaction.part)
-            case .agent(let id): LinkReaction(author: .bot(id), emoji: reaction.emoji, part: reaction.part)
-            case .system: nil
-            }
-        }
+        let reactions = linkReactions(message)
         let call = message.call.map { record in
             LinkCallRecord(botID: record.agentID, endedAt: record.endedAt, lines: record.lines.map {
                 LinkCallLine(speaker: $0.speaker == .person ? .you : .bot, text: $0.text, at: $0.at)
