@@ -23,6 +23,7 @@ import WinUI
 
     /// Closes every one, as Quit does, so none keeps Noodle running.
     static func closeAll() {
+        AttachmentOpening.closeAll()
         for viewer in Array(open.values) { try? viewer.window.close() }
     }
 
