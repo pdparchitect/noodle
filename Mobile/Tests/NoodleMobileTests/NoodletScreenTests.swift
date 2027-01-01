@@ -49,6 +49,25 @@ import XCTest
         })
     }
 
+    func testMinimizingNotifiesTheRunningGameAndHoldsItsClock() async throws {
+        var game = NoodletManifest(title: "Game")
+        game.category = "games"
+        let web = try await page(for: game, size: CGSize(width: 375, height: 647))
+        _ = try await web.evaluateJavaScript("""
+            window.score = 42;
+            window.changes = [];
+            addEventListener('noodleminimizechange', e => changes.push([e.detail.minimized, e.detail.paused]));
+            """)
+        Playback(small: true, call: false, ready: true).apply(to: web, manifest: game)
+        let first = try await web.evaluateJavaScript("performance.now()") as? Double
+        let second = try await web.evaluateJavaScript("performance.now()") as? Double
+        XCTAssertNotNil(first)
+        XCTAssertEqual(first, second)
+        Playback(small: false, call: false, ready: true).apply(to: web, manifest: game)
+        let result = try await web.evaluateJavaScript("JSON.stringify([score, changes])") as? String
+        XCTAssertEqual(result, "[42,[[true,true],[false,false]]]")
+    }
+
     /// A game draws no more pixels than a handheld console on the phone, or a docked one on a TV,
     /// and is scaled up to fill; a page that is not a game keeps the screen's sharpness.
     func testAGameDrawsAtConsoleResolution() async throws {

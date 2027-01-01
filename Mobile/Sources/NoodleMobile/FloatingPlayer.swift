@@ -1,0 +1,367 @@
+// Copyright 2027 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+import HubLink
+import SwiftUI
+
+/// Remember a corner, not a coordinate. The keyboard, a growing draft, a call and rotation all change the free space.
+struct FloatingCorner: Equatable {
+    var left = false
+    var top = true
+    var tucked = false
+
+    init(left: Bool = false, top: Bool = true) { self.left = left; self.top = top }
+
+    init(nearest point: CGPoint, in area: CGRect) {
+        self.init(left: point.x < area.midX, top: point.y < area.midY)
+    }
+
+    func released(from frame: CGRect, by delta: CGSize, in area: CGRect) -> Self {
+        let point = CGPoint(x: frame.midX + delta.width, y: frame.midY + delta.height)
+        var result = Self(nearest: point, in: area)
+        result.tucked = point.x < area.minX || point.x > area.maxX
+        return result
+    }
+
+    func frame(for size: CGSize, in area: CGRect, drag: CGSize = .zero, typing: Bool = false) -> CGRect {
+        guard size.width > 0, size.height > 0, area.width >= 112, area.height >= 68 else { return .zero }
+        let bounds = area.insetBy(dx: 12, dy: 12)
+        let usual = min(0.38, 320 / max(size.width, size.height), bounds.width / size.width)
+        let scale = min(typing ? usual / sqrt(2) : usual, bounds.height / size.height)
+        let width = max(88, floor(size.width * scale)), height = max(44, floor(size.height * scale))
+        let x = (left ? bounds.minX : bounds.maxX - width) + drag.width
+        let y = (top ? bounds.minY : bounds.maxY - height) + drag.height
+        return CGRect(x: min(max(x, bounds.minX), bounds.maxX - width),
+                      y: min(max(y, bounds.minY), bounds.maxY - height), width: width, height: height)
+    }
+}
+
+struct FloatingButtons: View {
+    let title: String
+    let restore: () -> Void
+    let close: () -> Void
+    let move: (FloatingCorner) -> Void
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Button(action: restore) { Color.clear.contentShape(Rectangle()) }
+                .accessibilityLabel("Expand \(title)")
+                .accessibilityAction(named: "Move to Top Left") { move(.init(left: true)) }
+                .accessibilityAction(named: "Move to Top Right") { move(.init()) }
+                .accessibilityAction(named: "Move to Bottom Left") { move(.init(left: true, top: false)) }
+                .accessibilityAction(named: "Move to Bottom Right") { move(.init(top: false)) }
+            Button(action: close) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                    .frame(width: 28, height: 28).background(.black.opacity(0.7), in: .circle)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Close \(title)")
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Keep the same view mounted, with the same viewport, even as its picture shrinks.
+struct FloatingStage<Content: View>: View {
+    let size: CGSize
+    let area: CGRect
+    let small: Bool
+    let title: String
+    let restore: () -> Void
+    let close: () -> Void
+    var typing = false
+    var nativeSize: CGSize?
+    @ViewBuilder let content: () -> Content
+    @State private var corner = FloatingCorner()
+    @GestureState private var drag = CGSize.zero
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let viewport = small ? (nativeSize ?? size) : size
+        let frame = small ? corner.frame(for: viewport, in: area, drag: drag, typing: typing) : CGRect(origin: .zero, size: size)
+        let scale = min(frame.width / max(viewport.width, 1), frame.height / max(viewport.height, 1))
+        let tucked = small && corner.tucked
+        content()
+            .frame(width: viewport.width, height: viewport.height)
+            .scaleEffect(scale)
+            .allowsHitTesting(!small)
+            .accessibilityHidden(small)
+            .frame(width: frame.width, height: frame.height)
+            .background(.black)
+            // Keep one modifier identity. In full screen, put its boundary beyond every safe-area edge.
+            .clipShape(RoundedRectangle(cornerRadius: small ? 16 : 0)
+                .inset(by: small ? 0 : -max(size.width, size.height)))
+            .shadow(color: .black.opacity(small ? 0.25 : 0), radius: 7, y: 3)
+            .opacity(tucked || frame == .zero ? 0 : 1)
+            .frame(width: tucked ? 44 : frame.width, height: tucked ? 60 : frame.height)
+            .overlay {
+                if tucked && frame != .zero {
+                    Button { corner.tucked = false } label: {
+                        Image(systemName: corner.left ? "chevron.right" : "chevron.left")
+                            .font(.headline).frame(width: 44, height: 60)
+                            .background(.regularMaterial, in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Show \(title)")
+                    .highPriorityGesture(DragGesture().onEnded { _ in corner.tucked = false })
+                } else if small && frame != .zero {
+                    FloatingButtons(title: title, restore: restore, close: close, move: { corner = $0 })
+                        .highPriorityGesture(DragGesture(coordinateSpace: .global)
+                            .updating($drag) { value, drag, _ in drag = value.translation }
+                            .onEnded { value in
+                                let start = corner.frame(for: viewport, in: area, typing: typing)
+                                corner = corner.released(from: start, by: value.translation, in: area)
+                            })
+                }
+            }
+            .position(x: tucked ? (corner.left ? area.minX + 22 : area.maxX - 22) : frame.midX, y: frame.midY)
+            .animation(reduceMotion ? nil : .snappy, value: corner)
+            .animation(reduceMotion ? nil : .snappy, value: small)
+    }
+}
+
+/// One active view above navigation. Only replacing it changes SwiftUI identity and ends the old session.
+@MainActor @Observable final class FloatingPlayer {
+    struct Session: Identifiable {
+        let id = UUID()
+        var hub: ObjectIdentifier?
+        var source: LinkSource?
+        var title: String
+        let view: AnyView
+    }
+
+    private(set) var active: Session?
+    var pending: Session?
+    private var mountedID: UUID?
+    private var queued: Session?
+    private(set) var small = false
+    var call = false {
+        didSet { if call && !separate { minimize() } }
+    }
+    var onTV = false
+    var picture: CGSize?
+    weak var page: UIView?
+    var separate = false
+    var systemPicture = false
+
+    func open(_ hub: AnyObject?, _ item: LiveItem?, @ViewBuilder view: () -> some View) {
+        let owner = hub.map(ObjectIdentifier.init)
+        if let active, active.source == item?.id, active.hub == owner {
+            separate = false
+            restore()
+            return
+        }
+        pending = Session(hub: owner, source: item?.id, title: item?.title ?? "Play", view: AnyView(view()))
+        if active == nil { replace() }
+    }
+
+    func changed(to item: LiveItem?, on hub: HubChats?) {
+        active?.hub = hub.map(ObjectIdentifier.init)
+        active?.source = item?.id
+        active?.title = item?.title ?? "Play"
+    }
+
+    func mounted(_ id: UUID) {
+        if active?.id == id { mountedID = id }
+    }
+
+    func owns(_ id: UUID?) -> Bool { id == (active?.id ?? mountedID) }
+
+    /// Wait for the entire old subtree to disappear before giving another page the audio session and orientation.
+    func ended(_ id: UUID) {
+        guard mountedID == id else { return }
+        mountedID = nil
+        guard let queued else { return }
+        self.queued = nil
+        active = queued
+    }
+
+    func replace() {
+        guard let next = pending else { return }
+        close()
+        endEditing()
+        if mountedID == nil { active = next } else { queued = next }
+    }
+
+    func pageStopped() {
+        page = nil
+        separate = false
+        if small { restore() }
+    }
+
+    func close() {
+        active = nil
+        pending = nil
+        queued = nil
+        small = false
+        separate = false
+        onTV = false
+        systemPicture = false
+        page = nil
+        picture = nil
+    }
+
+    func keepJoined(_ hubs: [ObjectIdentifier]) {
+        if let hub = queued?.hub, !hubs.contains(hub) { queued = nil }
+        if let hub = pending?.hub, !hubs.contains(hub) { pending = nil }
+        if let hub = active?.hub, !hubs.contains(hub) { close() }
+    }
+
+    func minimize() {
+        guard !small, !onTV, active?.source != nil else { return }
+        endEditing()
+        small = true
+    }
+
+    func restore() {
+        endEditing()
+        small = false
+    }
+
+    private func endEditing() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var floatingSession: UUID?
+    @Entry var floatingPlayer: FloatingPlayer?
+}
+
+/// Anchors travel through navigation with the visible conversation, including its multi-line draft and attachments.
+struct ChatBounds: PreferenceKey {
+    struct Value {
+        var top: Anchor<CGPoint>?
+        var bottom: Anchor<CGPoint>?
+        var typing = false
+    }
+    static var defaultValue: Value { Value() }
+    static func reduce(value: inout Value, nextValue: () -> Value) {
+        let next = nextValue()
+        if let top = next.top { value.top = top }
+        if let bottom = next.bottom { value.bottom = bottom; value.typing = next.typing }
+    }
+}
+
+struct PlayerLayer: ViewModifier {
+    let player: FloatingPlayer
+    let hubs: [HubChats]
+    @State private var lastSize: CGSize?
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.supportsMultipleWindows) private var windows
+    @Environment(FloatingWindow.self) private var window
+
+    /// Keep a remote display's proportions without asking it for a screen as large as its native pixel count.
+    private var viewport: CGSize? {
+        guard let picture = player.picture, picture.width > 0, picture.height > 0, let lastSize else { return lastSize }
+        let scale = max(lastSize.width, lastSize.height) / max(picture.width, picture.height)
+        return CGSize(width: picture.width * scale, height: picture.height * scale)
+    }
+
+    func body(content: Content) -> some View {
+        let covered = player.active != nil && !player.small && !player.separate
+        content
+            .accessibilityHidden(covered)
+            .allowsHitTesting(!covered)
+            .overlayPreferenceValue(ChatBounds.self) { bounds in
+                if let active = player.active {
+                    GeometryReader { proxy in
+                        let size = proxy.size
+                        let top = max(0, bounds.top.map { proxy[$0].y } ?? 52)
+                        let bottom = min(size.height, bounds.bottom.map { proxy[$0].y } ?? size.height)
+                        let area = CGRect(x: 0, y: top, width: size.width, height: max(0, bottom - top))
+                        FloatingStage(size: size, area: area, small: player.small, title: active.title,
+                                      restore: player.restore, close: player.close, typing: bounds.typing,
+                                      nativeSize: viewport) {
+                            active.view
+                                .environment(\.floatingSession, active.id)
+                                .environment(\.closeNoodlet, player.close)
+                                .overlay(alignment: .bottom) {
+                                    if !player.small && !player.onTV && active.source != nil {
+                                        controls(active.id)
+                                    }
+                                }
+                        }
+                        .onAppear { player.mounted(active.id) }
+                        .onDisappear { Task { @MainActor in player.ended(active.id) } }
+                        .id(active.id)
+                        .simultaneousGesture(DragGesture(minimumDistance: 25).onEnded { gesture in
+                            let movement = gesture.translation
+                            if gesture.startLocation.y < 56 && movement.height > max(64, abs(movement.width)) {
+                                player.minimize()
+                            }
+                        }, isEnabled: !player.small && !player.separate)
+                        .opacity(player.separate || player.systemPicture ? 0 : 1)
+                        .allowsHitTesting(!player.separate && !player.systemPicture)
+                        .accessibilityHidden(player.separate || player.systemPicture)
+                        .onChange(of: size, initial: true) { if !player.small { lastSize = size } }
+                        .onChange(of: player.small) { if !player.small { lastSize = size } }
+                    }
+                }
+            }
+            .environment(\.floatingPlayer, player)
+            .onChange(of: hubs.map(ObjectIdentifier.init)) { _, ids in player.keepJoined(ids) }
+            .onChange(of: hubs.contains { $0.calls.call != nil || !$0.calls.ringing.isEmpty }, initial: true) { _, call in
+                player.call = call
+            }
+            .alert("Close \(player.active?.title ?? "the current view")?", isPresented: Binding(
+                get: { player.pending != nil }, set: { _ in }
+            )) {
+                Button("Cancel", role: .cancel) { player.pending = nil }
+                Button("Close and Open", role: .destructive) { player.replace() }
+            } message: { Text("Opening \(player.pending?.title ?? "another view") may lose unsaved changes.") }
+    }
+
+    private func controls(_ id: UUID) -> some View {
+        HStack(spacing: 0) {
+            Button(action: player.minimize) {
+                Image(systemName: "chevron.down").frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Minimize")
+            if windows && player.page != nil {
+                Button {
+                    window.player = player
+                    openWindow(id: "noodlet", value: id)
+                } label: {
+                    Image(systemName: "macwindow.badge.plus").frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Open in New Window")
+                .help("Open in New Window")
+            }
+        }
+        .buttonStyle(.plain)
+        .background(.regularMaterial, in: .capsule)
+        .padding(.bottom, 4)
+        .highPriorityGesture(DragGesture().onEnded { if $0.translation.height > 24 { player.minimize() } })
+    }
+}
+
+/// Like a TV, a second iPad window takes the existing page. The original screen retains its download and data connection.
+@MainActor @Observable final class FloatingWindow {
+    weak var player: FloatingPlayer?
+}
+
+struct NoodletWindow: View {
+    let id: UUID?
+    let window: FloatingWindow
+    @Environment(\.dismissWindow) private var dismissWindow
+
+    var body: some View {
+        Group {
+            if let player = window.player, id == player.active?.id, let page = player.page {
+                MovableView(view: page)
+                    .onAppear { player.separate = true }
+                    .onDisappear {
+                        if id == player.active?.id && player.separate {
+                            player.separate = false
+                            player.minimize()
+                        }
+                    }
+                    .onChange(of: player.separate) { if !player.separate { dismissWindow() } }
+            } else {
+                Color.clear.onAppear { dismissWindow() }
+            }
+        }
+    }
+}

@@ -565,6 +565,29 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         runtime.models(for: provider.rawValue, profile: profile)
     }
 
+    /// A long history only needs reading again when it changed. Keep just two dates,
+    /// keyed by conversation (a shared bot has a different chat for each person).
+    private var widgetDates: [UUID: (stamp: [Int64], latest: Date?, reply: Date?)] = [:]
+
+    func widgetBots(for user: HubUser) async throws -> [LinkWidgetBot] {
+        let listed = try bots(for: user).filter { $0.archivedAt == nil }
+        for bot in listed {
+            try Task.checkCancellation()
+            let id = bot.conversationID
+            let stamp = repository.messagesStamp(conversationID: id)
+            if let stamp, widgetDates[id]?.stamp == stamp { continue }
+            let messages = try await repository.readMessages(conversationID: id)
+            let reply = messages.last { if case .agent = $0.author { true } else { false } }
+            widgetDates[id] = (stamp ?? [], messages.last?.createdAt, reply?.createdAt)
+        }
+        // Visibility, read marks and requests can all change while the histories are read.
+        return try bots(for: user).compactMap { bot in
+            let dates = widgetDates[bot.conversationID]
+            return LinkWidgetBot(bot: bot, latest: dates?.latest,
+                                 unread: (dates?.reply ?? .distantPast) > (bot.readUpTo ?? .distantPast))
+        }
+    }
+
     /// The user's own bots, then those shared with them.
     public func bots(for user: HubUser) throws -> [LinkBot] {
         let conversations = try repository.loadConversations()

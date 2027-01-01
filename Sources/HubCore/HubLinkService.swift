@@ -109,6 +109,9 @@ import ProductIdentity
     @ObservationIgnored private let pushDelay: Duration
     /// Rings devices that gave a grant through Noodle Push, beside ringing in-app; nil where it is not offered.
     @ObservationIgnored private let callPusher: CallPusher?
+    @ObservationIgnored private var widgetUpdates: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var widgetDue: [UUID: Date] = [:]
+    @ObservationIgnored private var lastWidgetPush: [UUID: Date] = [:]
     /// Each conversation's unread replies, as last pushed or as first seen.
     @ObservationIgnored private var pushedUnread: [UUID: Int] = [:]
     @ObservationIgnored private var pendingPushes: [UUID: Task<Void, Never>] = [:]
@@ -250,6 +253,9 @@ import ProductIdentity
     public func stop() {
         listenerGeneration += 1
         closeRouterPort()
+        for task in widgetUpdates.values { task.cancel() }
+        widgetUpdates.removeAll()
+        widgetDue.removeAll()
         streams.values.forEach { $0.close() }
         streams.removeAll()
         server?.stop()
@@ -320,6 +326,12 @@ import ProductIdentity
         }
         if let device = access.device(for: key), access.user(for: device)?.isSuspended == true {
             return .response(LinkProtocol.encode(LinkResponse.failure("Your access to this Hub is suspended.")))
+        }
+        // A widget identity is never a device, including on an already open connection.
+        if access.devices.contains(where: { $0.widgetKey == key }) {
+            guard case .widgetBots = request else {
+                return .response(LinkProtocol.encode(LinkResponse.failure("A widget can only read bot summaries.")))
+            }
         }
         if case .subscribe = request {
             guard let device = access.device(for: key) else {
@@ -594,7 +606,7 @@ import ProductIdentity
         }
         let devices = access.devices.filter { access.user(for: $0)?.isSuspended == false }
         (try? identity.get())?.peerTrust.setTemporaryPeers(Set(invitations.keys))
-        gate.update(keys: Set(devices.map(\.key)), invitations: invitations.mapValues(\.expires))
+        gate.update(keys: Set(devices.map(\.key) + devices.compactMap(\.widgetKey)), invitations: invitations.mapValues(\.expires))
         server?.disconnectRefused()
     }
 
@@ -635,9 +647,47 @@ import ProductIdentity
     }
 
     private func push(_ event: LinkEvent, to user: UUID) {
+        scheduleWidgets(for: event, of: user)
         let keys = Set(access.devices.filter { $0.user == user }.map(\.key))
         let payload = LinkProtocol.encode(event)
         for stream in streams.values where keys.contains(stream.peer) { stream.send(payload) }
+    }
+
+    /// A request may arrive or be answered in botsChanged. Let that jump the queue.
+    /// Other changes batch for two minutes. Further events never postpone a pending push.
+    private func scheduleWidgets(for event: LinkEvent, of user: UUID) {
+        guard let callPusher, let owner = access.users.first(where: { $0.id == user }), !owner.isSuspended,
+              access.devices.contains(where: { $0.user == user && $0.widgetGrant != nil }) else { return }
+        let delay: TimeInterval
+        switch event {
+        case .botsChanged: delay = 2
+        case .conversationChanged(let id, _), .readChanged(let id, _), .pinChanged(let id, _):
+            guard bots?.isGroup(id, of: user) != true else { return }
+            delay = 120
+        case .botPhase: delay = 120
+        default: return
+        }
+        let date = now()
+        let due = max(date.addingTimeInterval(delay), (lastWidgetPush[user] ?? .distantPast).addingTimeInterval(30))
+        guard due < (widgetDue[user] ?? .distantFuture) else { return }
+        widgetUpdates[user]?.cancel()
+        widgetDue[user] = due
+        widgetUpdates[user] = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(due.timeIntervalSince(date))) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.widgetDue[user] = nil
+            self.widgetUpdates[user] = nil
+            for phone in self.access.devices where phone.user == user {
+                guard let current = self.access.device(for: phone.key), current.user == user,
+                      self.access.user(for: current)?.isSuspended == false, !self.isFollowing(current),
+                      let grant = current.widgetGrant, grant.expiresAt > Int64(self.now().timeIntervalSince1970) else { continue }
+                self.lastWidgetPush[user] = self.now()
+                let result = await callPusher.refreshWidgets(grant)
+                if CallPusher.dropsGrant(result), let device = self.access.device(for: phone.key), device.widgetGrant == grant {
+                    self.access.setWidgetAccess(device.widgetKey, grant: nil, for: device)
+                }
+            }
+        }
     }
 
     /// Whether a device is following the Hub right now, and so shows replies itself.
@@ -1007,6 +1057,34 @@ import ProductIdentity
             access.setPushTopic(topic, for: try paired(key))
             Self.pushLog.notice("A device \(topic == nil ? "stopped listening" : "listens", privacy: .public) for unread replies")
             return .done
+        case .widgetAccess(let reader, let proof, let grant):
+            let device = try paired(key)
+            guard bots != nil else { throw LinkError(LinkProtocol.unknownRequest) }
+            if let reader {
+                guard let proof, reader.isJoinProof(proof, for: key), access.device(for: reader) == nil,
+                      !access.devices.contains(where: { $0.id != device.id && $0.widgetKey == reader }) else {
+                    throw LinkError("The widget needs its own key.")
+                }
+            }
+            if let grant {
+                guard reader != nil, grant.widgets == true else { throw LinkError("Expected a widget grant.") }
+                try LinkCallPush.validate(grant, device: device.key, hub: self.key, now: now())
+            }
+            // Reading is independent of push. A Hub without a configured transport neither
+            // keeps the grant nor contacts Push, even if the phone supplied one.
+            access.setWidgetAccess(reader, grant: callPusher == nil ? nil : grant, for: device)
+            updateGate()
+            return .done
+        case .widgetBots:
+            guard let phone = access.devices.first(where: { $0.widgetKey == key }) else {
+                throw LinkError("This widget is no longer paired.")
+            }
+            let owner = try user(phone.key)
+            let rows = try await hubBots().widgetBots(for: owner)
+            guard access.device(for: phone.key)?.widgetKey == key, try user(phone.key).id == owner.id else {
+                throw LinkError("This widget is no longer paired.")
+            }
+            return .widgetBots(rows)
         case .callPush(let push):
             let device = try paired(key)
             guard callPusher != nil, bots != nil else { throw LinkError(LinkProtocol.unknownRequest) }
@@ -1456,7 +1534,7 @@ import ProductIdentity
     private func status(for device: HubDevice) -> LinkStatus {
         let user = access.users.first { $0.id == device.user }
         let plan = access.plans.first { $0.id == user?.plan }
-        return LinkStatus(hubName: hubName, userName: user?.name ?? "", planName: plan?.name ?? "",
+        var result = LinkStatus(hubName: hubName, userName: user?.name ?? "", planName: plan?.name ?? "",
                           harnesses: harnesses(for: user), endpoints: endpoints, canPairDevices: user?.canPairDevices ?? false,
                           isAdmin: !access.isPersonal && user?.isAdmin == true, canShareBots: !access.isPersonal && bots != nil,
                           userID: user?.id, avatar: user?.avatar, imageModel: bots?.imageModel, keepsAnnotations: bots != nil,
@@ -1470,6 +1548,9 @@ import ProductIdentity
                           offersComputers: user.map { access.offers(.computers, to: $0) } ?? true,
                           offersBrowsers: user.map { access.offers(.browsers, to: $0) } ?? true,
                           offersNoodlets: user.map { access.offers(.noodlets, to: $0) } ?? true)
+        result.widgetAccess = bots != nil
+        result.widgetPushExpiresAt = device.widgetGrant.map { Date(timeIntervalSince1970: TimeInterval($0.expiresAt)) }
+        return result
     }
 
     /// Desktop settings and explicit server bindings use the same lease implementation.

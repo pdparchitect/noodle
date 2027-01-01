@@ -16,6 +16,10 @@ import SwiftUI
     fileprivate var part: (() -> CGRect)?
     private var stills: [UUID: CheckedContinuation<SurfacePacket?, Never>] = [:]
     public var onFirstPicture: (() -> Void)?
+    #if os(iOS)
+    /// The layer already decoding the live video, for a viewer offering Picture in Picture.
+    public fileprivate(set) weak var displayLayer: AVSampleBufferDisplayLayer?
+    #endif
 
     public init() {}
 
@@ -265,6 +269,7 @@ final class SurfaceUIView: UIView, UIKeyInput {
         backgroundColor = .black
         clipsToBounds = true
         layer.addSublayer(display.layer)
+        feed.displayLayer = display.layer
         feed.show = { [weak self, display] packet in
             display.show(packet)
             // The Hub measures how late video arrives by it.
