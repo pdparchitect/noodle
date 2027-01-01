@@ -19,6 +19,7 @@ All notable changes to Noodle are documented here, following
 ### Fixed
 
 - Reactions you add on Mac now reach bots on a paired Hub, including reactions you made while offline.
+- In longer noodlet recordings, sound no longer drifts out of sync with the picture after the page freezes.
 
 ## [0.123.0] - 2027-01-01
 
