@@ -26,14 +26,20 @@ public struct NoodletUpdate: Sendable {
         self.parts = parts
         let fm = FileManager.default
         try fm.createDirectory(at: parts, withIntermediateDirectories: true)
-        // Old archive downloads have no index. Recompute from the actual files, never their names.
-        for path in try Self.names(in: previous) {
-            try Task.checkCancellation()
-            guard let file = try? NoodletIndex.file(path, in: previous) else { continue }
-            files[file.sha256] = path
+        let old: [NoodletIndex.File]
+        if let saved = Self.savedIndex(for: previous) {
+            old = saved.files
+        } else {
+            old = try Self.names(in: previous).compactMap { path in
+                try Task.checkCancellation()
+                return try? NoodletIndex.file(path, in: previous)
+            }
+        }
+        for file in old {
+            files[file.sha256] = file.path
             var offset = 0
             for part in file.units {
-                sources[part.sha256] = Source(path: path, offset: offset)
+                sources[part.sha256] = Source(path: file.path, offset: offset)
                 offset += part.byteCount
             }
         }
@@ -44,6 +50,35 @@ public struct NoodletUpdate: Sendable {
                 if (try? unit(part)) == nil { missing.append(part) }
             }
         }
+    }
+
+    /// Keep the checked local file list outside the package, so it neither changes the
+    /// revision nor becomes a resource visible to the page.
+    public static func indexURL(for package: URL) -> URL {
+        package.deletingLastPathComponent().appendingPathComponent(".index-" + package.lastPathComponent)
+    }
+
+    public static let indexLimit = 16 << 20
+
+    public static func saveIndex(_ index: NoodletIndex, for package: URL) throws {
+        guard package.lastPathComponent == index.revision else { throw damaged }
+        let data = try index.encoded()
+        guard data.count <= indexLimit else { return }
+        let size = index.files.reduce(0) { $0 + $1.byteCount }
+        let header = Data("\(size) \(NoodletIndex.sha256(data))\n".utf8)
+        try (header + data).write(to: indexURL(for: package), options: .atomic)
+    }
+
+    public static func savedIndex(for package: URL) -> NoodletIndex? {
+        guard let file = try? NoodletPath.open(indexURL(for: package).lastPathComponent, in: package.deletingLastPathComponent())
+        else { return nil }
+        defer { try? file.close() }
+        guard let bytes = try? file.read(upToCount: indexLimit + 128),
+              let end = bytes.firstIndex(of: 10), end < 128 else { return nil }
+        let header = String(decoding: bytes[..<end], as: UTF8.self).split(separator: " ")
+        guard header.count == 2, let size = Int(header[0]) else { return nil }
+        return try? NoodletIndex.verified(Data(bytes.dropFirst(end + 1)), digest: String(header[1]),
+                                          revision: package.lastPathComponent, byteCount: size)
     }
 
     public func save(_ data: Data, for part: NoodletIndex.Part) throws {
@@ -63,7 +98,7 @@ public struct NoodletUpdate: Sendable {
 
     /// The caller provides an empty temporary directory. Clones share blocks on APFS, never
     /// mutable file identities with the running version.
-    public func assemble(in folder: URL) throws {
+    @discardableResult public func assemble(in folder: URL) throws -> NoodletIndex {
         let fm = FileManager.default
         try fm.createDirectory(at: folder, withIntermediateDirectories: false)
         for file in index.files {
@@ -87,20 +122,22 @@ public struct NoodletUpdate: Sendable {
                 try handle.close()
             }
         }
-        try Self.verify(folder, revision: index.revision)
+        return try Self.verify(folder, revision: index.revision)
     }
 
     /// Hash the files actually written, including cloned files. Check the launch manifest and
     /// entry point before publishing the directory, for archives as well as partial updates.
-    public static func verify(_ folder: URL, revision: String) throws {
+    @discardableResult public static func verify(_ folder: URL, revision: String) throws -> NoodletIndex {
         let files = try names(in: folder).map { try NoodletIndex.file($0, in: folder) }
-        guard NoodletIndex(files: files).revision == revision,
+        let checked = NoodletIndex(files: files)
+        guard checked.revision == revision,
               let metadata = files.first(where: { $0.path == "noodlet.json" }), metadata.byteCount <= 65_536 else { throw damaged }
         let input = try NoodletPath.open(metadata.path, in: folder)
         defer { try? input.close() }
         let manifest = try JSONDecoder().decode(NoodletManifest.self, from: input.readToEnd() ?? Data())
         try manifest.validate()
         guard files.contains(where: { $0.path == manifest.entry }) else { throw damaged }
+        return checked
     }
 
     private static let damaged = AppletError("The noodlet arrived damaged.")

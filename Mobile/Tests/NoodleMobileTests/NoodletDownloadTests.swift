@@ -237,4 +237,18 @@ import Testing
         #expect(rejected)
         #expect(FileManager.default.fileExists(atPath: f.previous.appendingPathComponent("mountain").path))
     }
+
+    @Test func verifiedIndexIsKeptOutsideThePublishedPackage() async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        let output = try await f.download().package(previous: f.previous, planned: { _ in }, progress: { _ in })
+        let saved = NoodletUpdate.savedIndex(for: output)
+        #expect(saved == f.index)
+        // A damaged index is ignored. Re-indexing the files still finds all the content.
+        try Data([42]).write(to: NoodletUpdate.indexURL(for: output))
+        #expect(NoodletUpdate.savedIndex(for: output) == nil)
+        let update = try NoodletUpdate(index: f.index, previous: output, parts: f.folder.appendingPathComponent(".parts"))
+        #expect(update.bytes == 0)
+        try NoodletUpdate.verify(output, revision: f.index.revision)
+    }
 }

@@ -28,7 +28,6 @@ struct NoodletDownload: Sendable {
 
     static func release(_ key: String) { _ = active.withLock { $0.remove(key) } }
 
-    private static let indexLimit = 16 << 20
     private static let damaged = AppletError("The noodlet download was incomplete or damaged.")
     private var folder: URL { cache.root.appendingPathComponent(opening.noodletID.uuidString.lowercased()) }
 
@@ -71,7 +70,7 @@ struct NoodletDownload: Sendable {
             }
         }
 
-        var staged: URL?
+        var staged: (folder: URL, index: NoodletIndex)?
         var checkpoint: URL?
         if let previous, let digest, opening.byteCount > NoodletIndex.maximumPart,
            digest.utf8.count == 64, digest.allSatisfy({ $0.isASCII && $0.isHexDigit }) {
@@ -88,8 +87,7 @@ struct NoodletDownload: Sendable {
                     try await receive(update, total: bytes, progress: progress)
                     progress(.unpacking)
                     let output = work.appendingPathComponent(revision)
-                    try update.assemble(in: output)
-                    staged = output
+                    staged = (output, try update.assemble(in: output))
                 }
             }
         }
@@ -103,12 +101,12 @@ struct NoodletDownload: Sendable {
                 if opening.archiveBytes == nil, offset == 0, piece.total > 0 { await planned(piece.total) }
                 return piece
             }
-            try NoodletUpdate.verify(output, revision: revision)
-            staged = output
+            staged = (output, try NoodletUpdate.verify(output, revision: revision))
         }
         try await check()
         guard let staged else { throw Self.damaged }
-        try fm.moveItem(at: staged, to: target)
+        try fm.moveItem(at: staged.folder, to: target)
+        try? NoodletUpdate.saveIndex(staged.index, for: target)
         if let checkpoint { try? fm.removeItem(at: checkpoint) }
         return target
     }
@@ -119,7 +117,7 @@ struct NoodletDownload: Sendable {
         }
         if let file = try? NoodletPath.open("index", in: parts) {
             defer { try? file.close() }
-            if let data = try file.read(upToCount: Self.indexLimit), let manifest = try? verified(data) {
+            if let data = try file.read(upToCount: NoodletUpdate.indexLimit), let manifest = try? verified(data) {
                 return (manifest, 0)
             }
         }
@@ -137,7 +135,7 @@ struct NoodletDownload: Sendable {
                 continue
             }
             failures = 0
-            if data.isEmpty, page.total > Self.indexLimit { return nil }
+            if data.isEmpty, page.total > NoodletUpdate.indexLimit { return nil }
             guard !page.data.isEmpty, page.data.count <= LinkProtocol.chunkSize,
                   page.total > data.count, page.data.count <= page.total - data.count,
                   total == nil || total == page.total else { throw Self.damaged }
