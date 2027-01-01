@@ -314,6 +314,7 @@ struct NoodletDeviceScreen: View {
         LaunchBackdrop(library: chats.library, item: item, isGame: manifest.isGame, background: backdrop)
     }
     @Environment(\.scenePhase) private var scenePhase
+    @State private var performanceFrames = NoodletFrames()
     @State private var feedback = PlayerFeedback()
     @State private var hardware = HardwareGamepad()
     /// A game brought back from the TV to the phone.
@@ -560,6 +561,13 @@ struct NoodletDeviceScreen: View {
             if previous.call && !state.call { NoodletSound.start() }
             state.apply(to: page.web, manifest: page.manifest)
         }
+        .onChange(of: PerformanceReport.shared.enabled, initial: true) { _, enabled in
+            guard enabled else { performanceFrames.close(); return }
+            performanceFrames.open(title: manifest.title, streamed: false)
+            if let page { performanceFrames.install(on: page.web, loaded: true) }
+        }
+        .onChange(of: PerformanceReport.shared.generation) { performanceFrames.close() }
+        .onChange(of: scenePhase, initial: true) { performanceFrames.setActive(scenePhase == .active) }
         .onAppear { gameMenu.follow(hardware: hardware, menu: noodletMenu, close: close) }
         // The phone turns sideways as a controller does.
         .onChange(of: onTV, initial: true) {
@@ -579,6 +587,7 @@ struct NoodletDeviceScreen: View {
             KeepAwake.set(awake)
         }
         .onDisappear {
+            performanceFrames.close()
             internet.cancel()
             feedback.leave()
             answer(false)
@@ -717,6 +726,7 @@ struct NoodletDeviceScreen: View {
                 self.page = nil
             }
             self.page = page
+            performanceFrames.install(on: page.web, loaded: false)
             NoodletSound.start()
             // A noodlet with no keys still gets the View button's menu; its other buttons stay its own.
             if !small { hardware.attach(page.manifest.controls ?? Gamepad(), onKey: { if !readsControllers { press($0) } }) }

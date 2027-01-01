@@ -265,7 +265,7 @@ struct SharedFile: Identifiable {
 }
 
 /// The system's share sheet, which also saves to Files, and says when it is done with the file.
-private struct ShareSheet: UIViewControllerRepresentable {
+struct ShareSheet: UIViewControllerRepresentable {
     let file: URL
     let done: () -> Void
 

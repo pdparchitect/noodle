@@ -95,3 +95,12 @@ minimize the game.
 Touch and hold a bot or group in the list to archive it. It keeps everything but stops
 running and leaves the list on all your devices; bring it back from Archived in
 that Hub's details, under Hubs.
+
+If scrolling or a game stutters in a TestFlight or development build, open
+**Settings → Share Performance Report**. Review the report, then tap Share to send
+**Noodle Performance Report.txt** as an attachment. You can also choose **Delete Report**.
+
+The report includes noodlet names, frame rates, scrolling delays, freezes,
+memory use and device details. It leaves out messages, filenames, Hub addresses
+and the names of people and bots. Noodle keeps up to 1 MB from the last seven
+days on this device. Nothing is sent automatically.

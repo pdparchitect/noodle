@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- In TestFlight, review a local report of freezes, scrolling, memory use and noodlet frame rates in Settings. You choose whether to share it.
+
 ### Changed
 
 - Pictures, videos and files in chats open right away. The preview shows download progress, Done stops the download and Try Again restarts it if it fails.
@@ -9,6 +13,7 @@
 ### What to Test
 
 - Tap a large picture or video on a slow connection. Check that the preview shows the thumbnail and progress, and the chat stays free of spinners. Tap Done, reopen it, interrupt the connection and try again. Check that saved files still open offline and that you can swipe between files in the same message.
+- Scroll through a long chat, play a game, then close it. Open **Settings → Share Performance Report** and check the game name and figures. Make sure no chat text appears. Cancel sharing, choose **Delete Report** and check that the old entries are gone.
 
 ## [0.77.0] - 2027-01-02
 
