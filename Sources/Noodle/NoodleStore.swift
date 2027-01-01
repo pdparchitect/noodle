@@ -475,6 +475,8 @@ final class NoodleStore {
         harnessProfiles.subscriptionUsage = self.runtime.subscriptionUsage
         thisMac = ThisMacHub(repository: self.repository, runtime: self.runtime, applets: applets, profiles: harnessProfiles,
                              service: connectionsController.service)
+        drafts = ConversationDrafts(repository: self.repository)
+        if let notice = drafts.notice { errorMessage = notice }
         thisMac.imageGeneration = imageGeneration
         // Before any bot starts, so bots on a Hub never run here.
         refreshHubMirrors()
@@ -1212,10 +1214,13 @@ final class NoodleStore {
             transcriptRevisions = transcripts.revisions
             for conversation in conversations {
                 drafts.restoreAnnotations(attachmentsByConversation[conversation.id, default: []],
-                    messages: messagesByConversation[conversation.id, default: []], conversationID: conversation.id)
+                    messages: messagesByConversation[conversation.id, default: []], conversationID: conversation.id) { [repository] item in
+                    // Metadata may outlive a missing draft file. Keep it out of the composer on reload.
+                    (try? repository.attachmentFileURL(item).resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+                }
             }
             let knownConversationIDs = Set(conversations.map(\.id))
-            drafts.retainConversations(knownConversationIDs)
+            // A paired Hub may still be reconnecting. Its drafts outlive this partial list.
             try? transcriptPositions.retainConversations(knownConversationIDs)
             try? patchReviewState.retainConversations(knownConversationIDs)
             conversationWindows.retainConversations(knownConversationIDs)

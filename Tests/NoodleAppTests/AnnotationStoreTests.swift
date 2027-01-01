@@ -68,6 +68,22 @@ import XCTest
         XCTAssertEqual(f.store.pendingAttachments(for: f.directA.id).count, 1)
     }
 
+    func testRestartLeavesOutMissingAnnotationAndKeepsDraftText() throws {
+        let f = try fixture(), missing = try note(f), kept = try note(f)
+        let id = f.directA.id
+        f.store.setDraft("Keep my text", for: id)
+        try FileManager.default.removeItem(at: f.store.attachmentFileURL(missing))
+        let reopened = NoodleStore(repository: f.repository, runtime: f.runtime.runtime, connectsServices: false)
+        defer { reopened.stopMonitoring() }
+        XCTAssertEqual(reopened.errorMessage, ConversationDrafts.missingFileNote)
+        reopened.reload()
+        XCTAssertEqual(reopened.draft(for: id), "Keep my text")
+        XCTAssertEqual(reopened.pendingAttachments(for: id).map(\.id), [kept.id])
+        let restored = ConversationDrafts(repository: f.repository)
+        XCTAssertEqual(restored[id].attachments.map(\.id), [kept.id])
+        XCTAssertNil(restored.notice)
+    }
+
     func testMissingRegionImageCannotBeReplacedWithEmptyContent() throws {
         let f = try fixture(), original = try note(f, region: true)
         let metadata = f.repository.attachmentsDirectory(conversationID: f.directA.id).appendingPathComponent(original.id.uuidString.lowercased() + ".json")
