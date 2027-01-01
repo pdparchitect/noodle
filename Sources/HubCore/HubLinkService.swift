@@ -150,7 +150,7 @@ import ProductIdentity
         self.computers = computers
         self.browsers = browsers
         noodlets = bots.flatMap { bots in
-            bots.applets.map { HubNoodlets(applets: $0, access: access, directory: directory, shared: bots.sharedNoodlets(with:), now: now) }
+            bots.applets.map { HubNoodlets(applets: $0, access: access, directory: directory, shared: bots.currentSharedNoodlets(with:), now: now) }
         }
         self.port = port
         self.listen = listen
@@ -1257,12 +1257,17 @@ import ProductIdentity
         case .noodlets:
             let user = try user(key)
             // Devices ask with everything else of theirs; what is not offered is an empty list, not an error.
-            guard noodlets != nil, access.offers(.noodlets, to: user) else { return .noodlets([]) }
-            return .noodlets(try await hubNoodlets(for: user).list(for: user).map { noodlet in
+            guard access.offers(.noodlets, to: user) else { return .noodlets([], unavailable: false) }
+            let listed = try? await noodlets?.list(for: user)
+            guard try self.user(key).id == user.id, access.offers(.noodlets, to: user) else {
+                return .noodlets([], unavailable: false)
+            }
+            guard let listed else { return .noodlets([], unavailable: true) }
+            return .noodlets(listed.map { noodlet in
                 var noodlet = noodlet
                 noodlet.pinnedAt = bots?.pinnedAt(noodlet.id)
                 return noodlet
-            })
+            }, unavailable: false)
         case .noodletClip(let id, let offset):
             let user = try user(key)
             let (data, total) = try await hubNoodlets(for: user).clip(of: id, from: offset, for: user)

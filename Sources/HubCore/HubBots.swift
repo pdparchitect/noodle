@@ -2596,12 +2596,18 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
 
     /// The noodlets bots shared with the user posted in their conversations with them, by ID.
     func sharedNoodlets(with user: HubUser) -> [UUID: HubSharedNoodlet] {
-        guard let conversations = try? repository.loadConversations(), conversations.contains(where: { $0.guest?.id == user.id }),
-              let agents = try? repository.loadAgents() else { return [:] }
+        (try? currentSharedNoodlets(with: user)) ?? [:]
+    }
+
+    func currentSharedNoodlets(with user: HubUser) throws -> [UUID: HubSharedNoodlet] {
+        let conversations = try repository.loadConversations()
+        guard conversations.contains(where: { $0.guest?.id == user.id }) else { return [:] }
+        let agents = try repository.loadAgents()
         var found: [UUID: HubSharedNoodlet] = [:]
         for conversation in conversations where conversation.guest?.id == user.id && isReadable(conversation, by: user, among: agents, conversations: conversations) {
-            guard let links = try? attachments(in: conversation.id).filter({ $0.value.companion?.isNoodlet == true }), !links.isEmpty,
-                  let messages = try? repository.loadMessages(conversationID: conversation.id) else { continue }
+            let links = try attachments(in: conversation.id).filter { $0.value.companion?.isNoodlet == true }
+            guard !links.isEmpty else { continue }
+            let messages = try repository.loadMessages(conversationID: conversation.id)
             for message in messages {
                 guard case .agent(let bot) = message.author else { continue }
                 for id in message.attachmentIDs ?? [] {

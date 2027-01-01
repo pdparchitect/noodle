@@ -3827,6 +3827,14 @@
       "_0" : "e30="
     }
   },
+  "response.noodlets.unavailable" : {
+    "noodlets" : {
+      "_0" : [
+
+      ],
+      "unavailable" : true
+    }
+  },
   "response.noodlets" : {
     "noodlets" : {
       "_0" : [

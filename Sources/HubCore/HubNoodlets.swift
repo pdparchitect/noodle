@@ -39,7 +39,7 @@ struct HubSharedNoodlet {
     private let applets: any HubNoodletRunning
     private let access: HubAccess
     /// What bots shared with a user posted in their conversations with them.
-    private let shared: (HubUser) -> [UUID: HubSharedNoodlet]
+    private let shared: (HubUser) throws -> [UUID: HubSharedNoodlet]
     private let now: () -> Date
     var changed: ((UUID, LinkEvent) -> Void)?
     private var grants: [UUID: Grant] = [:]
@@ -59,7 +59,7 @@ struct HubSharedNoodlet {
     private var maintenance: Task<Void, Never>?
     private var purging = Set<UUID>()
 
-    init(applets: any HubNoodletRunning, access: HubAccess, directory: URL, shared: @escaping (HubUser) -> [UUID: HubSharedNoodlet], now: @escaping () -> Date) {
+    init(applets: any HubNoodletRunning, access: HubAccess, directory: URL, shared: @escaping (HubUser) throws -> [UUID: HubSharedNoodlet], now: @escaping () -> Date) {
         self.applets = applets
         self.access = access
         self.shared = shared
@@ -115,7 +115,10 @@ struct HubSharedNoodlet {
             }
             let allowed = access.users.first { $0.id == entry.user }.map { user in
                 if keeps(noodletOf: entry.bot, for: user) { return true }
-                if cards[user.id] == nil { cards[user.id] = shared(user) }
+                if cards[user.id] == nil {
+                    guard let listed = try? shared(user) else { return true }
+                    cards[user.id] = listed
+                }
                 return entry.bot != nil && cards[user.id]?[entry.noodlet]?.bot == entry.bot
             } ?? false
             next[i].expires = allowed ? nil : (entry.expires ?? date.addingTimeInterval(30 * 86400))
@@ -157,7 +160,7 @@ struct HubSharedNoodlet {
     /// The user's own: those their bots made. On a person's own Mac also what no bot made, but nothing of a bot their
     /// devices do not see. Of a bot shared with them, only those it posted to them.
     private func items(of user: HubUser) async throws -> [AppletItem] {
-        let listed = try await applets.listedNoodlets(), shared = shared(user)
+        let listed = try await applets.currentNoodlets(), shared = try shared(user)
         return listed.filter { item in
             guard let bot = item.bot.flatMap(UUID.init(uuidString:)) else { return access.isPersonal && item.bot == nil }
             return owns(bot, user) || item.noodletID.flatMap { shared[$0] }?.bot == bot

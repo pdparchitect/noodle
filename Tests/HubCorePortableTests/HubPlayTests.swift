@@ -22,7 +22,11 @@ import XCTest
         var item = AppletItem(path: "", title: "Chess", runtime: "html")
         func start(agents: [AgentRecord]) {}
         func hasPreview(_ url: URL) async -> Bool { false }
-        func listedNoodlets() async throws -> [AppletItem] { [item] }
+        var restarting = false, empty = false
+        func listedNoodlets() async throws -> [AppletItem] {
+            if restarting { throw LinkError("Restarting") }
+            return empty ? [] : [item]
+        }
         func companion(_ request: AppletRequest) async throws -> AppletResponse {
             var response = AppletResponse()
             response.title = item.title
@@ -197,6 +201,40 @@ import XCTest
         XCTAssertNotEqual(first, fresh)
         for _ in 0..<10 { await Task.yield() }
         XCTAssertTrue(runner.saves.contains { $0.store?.operation == "forgetPersonal" && $0.storeContext?.storeID == first })
+    }
+
+    func testLibraryKeepsLastResultThroughRestartButClearsAfterRemovalOrDisable() async throws {
+        let runner = Runner(), hub = try TestHub(self, applets: runner)
+        try await hub.start()
+        let owner = try hub.access.addUser(named: "Ada")
+        let phone = try await hub.device("Phone", of: owner)
+        let bot = try hub.repository.createAgent(named: "Kai").agent
+        hub.access.setOwner(owner, ofBot: bot.id)
+        let id = UUID()
+        runner.item.noodletID = id
+        runner.item.bot = bot.id.uuidString
+        runner.item.manifest = NoodletManifest(title: "Chess")
+        let library = HubLibrary(pairing: phone)
+        try await library.refresh()
+        XCTAssertEqual(library.noodlets.first?.id, id)
+        runner.restarting = true
+        try await library.refresh()
+        XCTAssertEqual(library.unavailable, true)
+        XCTAssertEqual(library.noodlets.first?.id, id)
+        XCTAssertEqual(HubLibrary(pairing: phone).noodlets.first?.id, id)
+        runner.restarting = false
+        runner.empty = true
+        try await library.refresh()
+        XCTAssertEqual(library.unavailable, false)
+        XCTAssertTrue(library.noodlets.isEmpty)
+        runner.empty = false
+        try await library.refresh()
+        XCTAssertEqual(library.noodlets.first?.id, id)
+        hub.access.setOffers(.noodlets, false)
+        runner.restarting = true
+        try await library.refresh()
+        XCTAssertEqual(library.unavailable, false)
+        XCTAssertTrue(library.noodlets.isEmpty)
     }
 
     func testIndexAndPartSlicesRequireTheCurrentUsersLiveGrant() async throws {

@@ -4,6 +4,8 @@
 
 ### Added
 
+- Library keeps the previous list while Applet restarts and clears it after confirmed removal.
+
 - Shared noodlets can keep your own favourites and progress on the Hub.
 
 ## [0.75.0] - 2027-01-01
