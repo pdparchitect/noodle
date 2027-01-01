@@ -1,6 +1,7 @@
 // Copyright 2026 Petko D. Petkov (pdp)
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+import Dispatch
 import Foundation
 import HubLink
 import NoodleCore
@@ -9,6 +10,38 @@ import WinSDK
 @testable import NoodleWindowsApp
 
 @MainActor struct HubNetworkMonitorTests {
+    @Test func listenerReportsUnwritableKeyBeforeStarting() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(Foundation.UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let key = root.appendingPathComponent("link-key.pem")
+        try FileManager.default.createDirectory(at: key, withIntermediateDirectories: true)
+        do {
+            _ = try QUICListener.listen(certificates: root)(LinkIdentity(), 0, { _ in false }) { _, _ in .response(Data()) }
+            Issue.record("Listener ignored a failed key write")
+        } catch {
+            #expect((error as NSError).userInfo[NSFilePathErrorKey] as? String == key.path)
+        }
+    }
+
+    @Test func listenerRetriesBrieflyLockedKey() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(Foundation.UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let listener = try QUICListener.listen(certificates: root)(LinkIdentity(), 0, { _ in false }) { _, _ in .response(Data()) }
+        defer { listener.stop() }
+        try listener.bind(to: "127.0.0.1")
+        let key = root.appendingPathComponent("link-key.pem")
+        let handle = try #require(key.path.withCString(encodedAs: UTF16.self) {
+            CreateFileW($0, DWORD(GENERIC_READ), 0, nil, DWORD(OPEN_EXISTING), 0, nil)
+        })
+        try #require(handle != INVALID_HANDLE_VALUE)
+        let value = UInt(bitPattern: handle)
+        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(80)) {
+            CloseHandle(HANDLE(bitPattern: value))
+        }
+        try await listener.start()
+        #expect(listener.port != nil)
+    }
+
     /// Go through the real window procedure. No sleep, network reconfiguration or tray icon needed.
     @Test func powerAndIPHelperMessagesReachTheSameMonitor() throws {
         let shell = Notifier.shell

@@ -5,6 +5,9 @@
 import CNoodleQUIC
 import Foundation
 import HubWire
+#if os(Windows)
+import WindowsPOSIX
+#endif
 
 /// The Hub's link on Linux, over msquic: it admits only the keys `admits` lets in, refused during the
 /// handshake and again on every stream, and hands each request to `handler` with the sender's key.
@@ -35,8 +38,14 @@ public final class QUICListener: LinkListening, @unchecked Sendable {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let pem = try LinkCertificate.pem(for: identity)
         identityFiles = (folder.appendingPathComponent("link-certificate.pem"), folder.appendingPathComponent("link-key.pem"))
+        #if os(Windows)
+        // Publish each file before msquic reads it. A failed key write must stop startup even if an old key exists.
+        try WindowsAtomicFile.write(Data(pem.certificate.utf8), to: identityFiles.certificate)
+        try WindowsAtomicFile.write(Data(pem.key.utf8), to: identityFiles.key)
+        #else
         try Data(pem.certificate.utf8).write(to: identityFiles.certificate, options: .atomic)
         FileManager.default.createFile(atPath: identityFiles.key.path, contents: Data(pem.key.utf8), attributes: [.posixPermissions: 0o600])
+        #endif
         supportsMLDSA = identity.postQuantumPrivateKey != nil
         peerTrust = identity.peerTrust
         requestedPort = port
