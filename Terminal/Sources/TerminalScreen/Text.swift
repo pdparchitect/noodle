@@ -274,6 +274,52 @@ public enum MarkdownText {
     }
 }
 
+/// Put each reaction after the paragraph or file it refers to. A whole-message reaction
+/// and a target this copy cannot resolve stay below the message, as before.
+package struct MessageLines {
+    package let body: [String]
+    package let files: [UUID: String]
+    package let whole: String
+
+    package init(_ message: LinkMessage, width: Int) {
+        var text: [Int: [String]] = [:], files: [UUID: [String]] = [:], whole: [String] = []
+        for reaction in message.reactions {
+            if let id = reaction.part?.attachmentID, message.attachments.contains(where: { $0.id == id }) {
+                files[id, default: []].append(reaction.emoji)
+            } else if let index = reaction.part?.segmentIndex(in: message.body, layout: .paragraphs) {
+                text[index, default: []].append(reaction.emoji)
+            } else {
+                whole.append(reaction.emoji)
+            }
+        }
+        func badges(_ emoji: [String]) -> String { fitted(emoji.joined(separator: " "), to: width) }
+        self.whole = badges(whole)
+        self.files = files.mapValues(badges)
+        if text.isEmpty {
+            body = message.body.isEmpty ? [] : MarkdownText.lines(message.body, width: width)
+        } else {
+            var lines: [String] = []
+            for (index, range) in MessageSegment.sourceRanges(in: message.body, layout: .paragraphs).enumerated() {
+                if index > 0 { lines.append("") }
+                lines += MarkdownText.lines(String(message.body[range]), width: width)
+                if let emoji = text[index] { lines.append(badges(emoji)) }
+            }
+            body = lines
+        }
+    }
+
+    /// Keep a previous choice available to take back, even if another app grouped paragraphs differently.
+    package static func reactionParts(of message: LinkMessage) -> [ReactionPart] {
+        var parts = MessageSegment.reactionParts(in: message.body, layout: .paragraphs)
+        parts += message.attachments.map { ReactionPart(attachmentID: $0.id) }
+        if parts.count == 1 { parts = [] }
+        for reaction in message.reactions where reaction.author == .you {
+            if let part = reaction.part, !parts.contains(part) { parts.append(part) }
+        }
+        return parts
+    }
+}
+
 // MARK: Lists
 
 /// Which rows of a list of `count` show in `height` rows, keeping the chosen one in view and near the middle.
