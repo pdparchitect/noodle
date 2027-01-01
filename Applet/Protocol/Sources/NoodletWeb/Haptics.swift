@@ -48,6 +48,7 @@ import Foundation
         } else if let name = body["tap"] as? String, let tap = Tap(rawValue: name) {
             effect = .tap(tap)
             switch tap {
+            case .selection, .light, .soft: cost = 20
             case .success, .warning, .error: cost = 300
             default: cost = 60
             }

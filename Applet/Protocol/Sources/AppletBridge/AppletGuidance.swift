@@ -288,6 +288,7 @@ public enum AppletGuidance {
         Use haptics sparingly alongside visible feedback, for example on landing:
         if (noodle.features.includes("haptics")) noodle.haptics.tap("medium");
         Choose light, medium, heavy, soft, rigid, selection, success, warning or error.
+        For quick changes like a wheel moving one notch, prefer selection, light or soft.
         For a double hit, noodle.haptics.pattern([{time:0,strength:0.8,sharpness:1},
         {time:90,strength:0.3,sharpness:0.4}]). Give up to eight pulses in the first second,
         at least 25 ms apart. Time is in milliseconds from the start, strength and sharpness

@@ -69,6 +69,27 @@ import XCTest
                                              .init(time: 100, duration: 0, strength: 0.3, sharpness: 1)]))
     }
 
+    func testTenSelectionsPerSecondForThreeSeconds() async {
+        var events = [NoodletHaptics.Effect]()
+        let output = NoodletHaptics { events.append($0) }
+        output.enabled = true
+        output.inFront = true
+        for tick in 0..<30 {
+            _ = output.play(["tap": "selection"], now: Double(tick) / 10)
+        }
+        XCTAssertEqual(events.count, 30)
+        XCTAssertTrue(events.allSatisfy { $0 == .tap(.selection) })
+        // 30 selections reserve 600 ms. The remaining 400 fit six heavy taps and two light ones.
+        for tick in 30..<36 {
+            XCTAssertTrue(output.play(["tap": "heavy"], now: Double(tick) / 10))
+        }
+        XCTAssertFalse(output.play(["tap": "heavy"], now: 3.6))
+        XCTAssertTrue(output.play(["tap": "light"], now: 3.6))
+        XCTAssertFalse(output.play(["tap": "soft"], now: 3.659))
+        XCTAssertTrue(output.play(["tap": "soft"], now: 3.66))
+        XCTAssertFalse(output.play(["tap": "selection"], now: 4))
+    }
+
     func testBoundariesAndSwitchCyclingDoNotBypassTheBudget() async {
         var events = [NoodletHaptics.Effect]()
         let output = NoodletHaptics { events.append($0) }
@@ -83,7 +104,7 @@ import XCTest
         XCTAssertTrue(output.play(["vibrate": [500]], now: 0.1))
         output.enabled = false
         output.enabled = true
-        XCTAssertFalse(output.play(["tap": "soft"], now: 1))
+        XCTAssertFalse(output.play(["tap": "heavy"], now: 1))
         XCTAssertEqual(events.last, .stop)
         XCTAssertTrue(output.play(["tap": "soft"], now: 5))
     }
