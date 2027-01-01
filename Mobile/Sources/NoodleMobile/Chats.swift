@@ -2558,7 +2558,9 @@ struct AgentsView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             if !rows.isEmpty {
                 VStack(spacing: 0) {
-                    ForEach(chats.filter { $0.connectionProblem != nil }, id: \.pairing.directory) { ConnectionBanner(chats: $0) }
+                    ForEach(chats.filter { $0.connectionProblem != nil }, id: \.pairing.directory) { hub in
+                        ConnectionBanner(hubName: hub.pairing.hubName, isConnecting: hub.isConnecting, retry: hub.reconnect)
+                    }
                 }
             }
         }
@@ -3156,21 +3158,37 @@ struct AgentsView: View {
 }
 
 /// A Hub whose live connection is down, above the chats saved from it, with a way to try again at once.
-private struct ConnectionBanner: View {
-    let chats: HubChats
+struct ConnectionBanner: View {
+    let hubName: String
+    let isConnecting: Bool
+    let retry: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "wifi.exclamationmark").foregroundStyle(.orange)
-            Text("Can't reach \(chats.pairing.hubName). Retrying…")
-                .font(.subheadline)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if chats.isConnecting {
-                ProgressView()
-            } else {
-                Button("Try Again") { chats.reconnect() }
-                    .font(.subheadline.weight(.semibold))
+        let message = "Can’t reach \(hubName)"
+        let wraps = typeSize.isAccessibilitySize
+        let layout = wraps ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+        layout {
+            HStack(spacing: 12) {
+                Image(systemName: "wifi.exclamationmark").foregroundStyle(.orange).accessibilityHidden(true)
+                Text(message)
+                    .font(.subheadline)
+                    .lineLimit(wraps ? nil : 1)
+                    .truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(Text(message))
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Try Again", action: retry)
+                .font(.subheadline.weight(.semibold))
+                .fixedSize()
+                .opacity(isConnecting ? 0 : 1)
+                .disabled(isConnecting)
+                .allowsHitTesting(!isConnecting)
+                .accessibilityHidden(isConnecting)
+                .overlay {
+                    if isConnecting { ProgressView().accessibilityLabel("Retrying") }
+                }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)

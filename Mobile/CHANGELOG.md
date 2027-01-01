@@ -19,11 +19,13 @@
 
 ### Fixed
 
+- Offline Hub banners stay the same height while Noodle retries, so the chat list stays in place.
 - Choosing a game in Play’s switcher opens the highlighted game even when the Library changes order.
 - Activity now shows when a bot is using a temporary login and clears the label when it returns.
 
 ### What to Test
 
+- Try reconnecting with one and two offline Hubs. Check that long names shorten on one line, wrap at accessibility text sizes and remain complete in VoiceOver.
 - Check that Play shows only titles with controller support. Try a Library with one playable category and then two. Tabs should appear only with two or more.
 - Hold a game card without controller support in the Library. If its maker is available, choose Ask for Controller Support and check that the message opens as a draft.
 - On iPhone, open the second game in Play, bring up the switcher and choose the first game by touch and by controller. Check the title against the game that starts, then return to Play and check the highlighted card and preview.
