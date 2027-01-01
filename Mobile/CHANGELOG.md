@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Large noodlet updates reuse files and parts already on your device, even after a rename. Verified parts survive closing the app. Progress and the choice to play the previous version use the remaining download size.
+
+### What to Test
+
+- Update a large game after a small edit. Close it during the download and reopen it. Check the remaining bytes on the phone and TV, and try playing the previous version during a large update.
+
 ## [0.74.0] - 2027-01-01
 
 ### Added

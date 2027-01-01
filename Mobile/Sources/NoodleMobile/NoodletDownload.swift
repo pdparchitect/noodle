@@ -1,0 +1,186 @@
+// Copyright 2027 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+import Foundation
+import HubLink
+import NoodletRuntime
+import Synchronization
+
+/// The Hub has already authorised this opening. Only its grant may supply missing bytes.
+struct NoodletDownload: Sendable {
+    let cache: NoodletCache
+    let session: LinkNoodletSession
+    let opening: LinkNoodlet
+
+    private static let active = Mutex<Set<String>>([])
+    private static let indexLimit = 16 << 20
+    private static let damaged = AppletError("The noodlet download was incomplete or damaged.")
+    private var folder: URL { cache.root.appendingPathComponent(opening.noodletID.uuidString.lowercased()) }
+
+    /// A retry must not pick up a different grant's files after a failed renewal.
+    private func check() async throws {
+        try Task.checkCancellation()
+        let current = await session.noodlet
+        guard current.noodletID == opening.noodletID, current.revision == opening.revision,
+              current.indexDigest == opening.indexDigest else { throw AppletError("The noodlet changed. Open it again.") }
+    }
+
+    func package(previous: URL?, planned: @MainActor @Sendable (Int) -> Void,
+                 progress: @escaping @Sendable (NoodletArrival) -> Void) async throws -> URL {
+        try await check()
+        let fm = FileManager.default
+        let id = opening.noodletID, revision = opening.revision
+        guard !revision.isEmpty, revision.allSatisfy({ $0.isASCII && ($0.isNumber || $0.isLetter) }) else { throw Self.damaged }
+        _ = try NoodletPath.child(id.uuidString.lowercased(), in: cache.root)
+        let target = try NoodletPath.child(revision, in: folder)
+        guard Self.active.withLock({ $0.insert(folder.path).inserted }) else {
+            throw AppletError("This noodlet is already downloading.")
+        }
+        defer { _ = Self.active.withLock { $0.remove(folder.path) } }
+        if fm.fileExists(atPath: try NoodletPath.child("noodlet.json", in: target).path) {
+            return try await cache.package(id, revision: revision) { _ in throw Self.damaged }
+        }
+
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let work = try NoodletPath.child(".assembling", in: folder)
+        try? fm.removeItem(at: work)
+        try fm.createDirectory(at: work, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: work) }
+        let digest = opening.indexDigest
+        // An older Hub may temporarily lack the index. Keep a recent checkpoint in that
+        // case, but never combine parts from different indexes.
+        for name in try fm.contentsOfDirectory(atPath: folder.path) where name.hasPrefix(".parts-") {
+            let path = folder.appendingPathComponent(name)
+            let modified = try? path.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            if digest.map({ name != ".parts-" + $0 }) == true || (modified?.timeIntervalSinceNow ?? 0) < -7 * 86400 {
+                try? fm.removeItem(at: path)
+            }
+        }
+
+        var staged: URL?
+        var checkpoint: URL?
+        if let previous, let digest, opening.byteCount > NoodletIndex.maximumPart,
+           digest.utf8.count == 64, digest.allSatisfy({ $0.isASCII && $0.isHexDigit }) {
+            let parts = try NoodletPath.child(".parts-" + digest, in: folder)
+            checkpoint = parts
+            if let (index, size) = try await index(digest: digest, in: parts) {
+                let update = try NoodletUpdate(index: index, previous: previous, parts: parts)
+                let bytes = update.bytes
+                // Leave room for the extra round trips when the archive would be almost as small.
+                let archive = opening.archiveBytes ?? opening.byteCount
+                if bytes == 0 || (archive > 0 && bytes < archive - archive / 10 - size) {
+                    try await check()
+                    await planned(bytes)
+                    try await receive(update, total: bytes, progress: progress)
+                    progress(.unpacking)
+                    let output = work.appendingPathComponent(revision)
+                    try update.assemble(in: output)
+                    staged = output
+                }
+            }
+        }
+        if staged == nil {
+            try await check()
+            if let bytes = opening.archiveBytes { await planned(bytes) }
+            let output = try await NoodletCache(root: work).package(id, revision: revision, progress: progress) { offset in
+                try await check()
+                let piece = try await session.archive(from: offset)
+                try await check()
+                if opening.archiveBytes == nil, offset == 0, piece.total > 0 { await planned(piece.total) }
+                return piece
+            }
+            try NoodletUpdate.verify(output, revision: revision)
+            staged = output
+        }
+        try await check()
+        guard let staged else { throw Self.damaged }
+        try fm.moveItem(at: staged, to: target)
+        if let checkpoint { try? fm.removeItem(at: checkpoint) }
+        return target
+    }
+
+    private func index(digest: String, in parts: URL) async throws -> (NoodletIndex, Int)? {
+        func verified(_ data: Data) throws -> NoodletIndex {
+            try NoodletIndex.verified(data, digest: digest, revision: opening.revision, byteCount: opening.byteCount)
+        }
+        if let file = try? NoodletPath.open("index", in: parts) {
+            defer { try? file.close() }
+            if let data = try file.read(upToCount: Self.indexLimit), let manifest = try? verified(data) {
+                return (manifest, 0)
+            }
+        }
+        var data = Data(), total: Int?, failures = 0
+        repeat {
+            try await check()
+            let page: (data: Data, total: Int)
+            do { page = try await session.index(from: data.count) }
+            catch let error as LinkError where error.message == LinkProtocol.unknownRequest { return nil }
+            catch {
+                try await check()
+                guard !(error is CancellationError), failures < 2 else { throw error }
+                failures += 1
+                try await Task.sleep(for: .milliseconds(250 * failures))
+                continue
+            }
+            failures = 0
+            if data.isEmpty, page.total > Self.indexLimit { return nil }
+            guard !page.data.isEmpty, page.data.count <= LinkProtocol.chunkSize,
+                  page.total > data.count, page.data.count <= page.total - data.count,
+                  total == nil || total == page.total else { throw Self.damaged }
+            total = page.total
+            data.append(page.data)
+        } while data.count != total
+        let manifest = try verified(data)
+        try FileManager.default.createDirectory(at: parts, withIntermediateDirectories: true)
+        try data.write(to: NoodletPath.child("index", in: parts), options: .atomic)
+        return (manifest, data.count)
+    }
+
+    /// Each reply can end in a partial unit. Only one such unit lives in memory and its
+    /// unverified bytes are never checkpointed or counted toward completed progress.
+    private func receive(_ update: NoodletUpdate, total: Int, progress: @Sendable (NoodletArrival) -> Void) async throws {
+        var remaining = update.missing[...]
+        var partial = Data(), received = 0, failures = 0
+        while !remaining.isEmpty {
+            try await check()
+            var request: [LinkNoodletPart] = []
+            var budget = LinkProtocol.chunkSize
+            for part in remaining.prefix(LinkNoodletPartsRequest.maximumParts) {
+                let offset = request.isEmpty ? partial.count : 0
+                request.append(.init(id: part.sha256, offset: offset))
+                budget -= part.byteCount - offset
+                if budget <= 0 { break }
+            }
+            do {
+                let slices = try await session.parts(request)
+                try await check()
+                guard !slices.isEmpty, slices.count <= request.count else { throw Self.damaged }
+                var left = LinkProtocol.chunkSize
+                for (i, slice) in slices.enumerated() {
+                    guard let part = remaining.first, slice.id == part.sha256, slice.offset == partial.count,
+                          !slice.data.isEmpty, slice.data.count <= left,
+                          slice.data.count <= part.byteCount - partial.count else { throw Self.damaged }
+                    left -= slice.data.count
+                    partial.append(slice.data)
+                    if partial.count < part.byteCount {
+                        guard i == slices.count - 1 else { throw Self.damaged }
+                        break
+                    }
+                    try update.save(partial, for: part)
+                    partial = Data()
+                    remaining = remaining.dropFirst()
+                    received += part.byteCount
+                    failures = 0
+                    progress(.downloading(received: received, total: total))
+                }
+            } catch {
+                if error is CancellationError { throw error }
+                try await check()
+                partial = Data()
+                failures += 1
+                guard failures <= 2 else { throw error }
+                try await Task.sleep(for: .milliseconds(250 * failures))
+            }
+        }
+    }
+}

@@ -202,8 +202,6 @@ struct NoodletDeviceScreen: View {
     @State private var arrival: NoodletArrival?
     /// While a new revision downloads, plays the one this phone had instead.
     @State private var playPrevious: (() -> Void)?
-    /// A new revision small enough to wait for, the one this phone had still offered meanwhile.
-    private var offersPrevious: Bool { previous != nil && NoodletCache.worthWaiting(for: noodlet.byteCount) }
     /// The new revision's download, going on while the previous one plays.
     @State private var download: Task<Void, Never>?
     @State private var playingPrevious = false
@@ -339,7 +337,7 @@ struct NoodletDeviceScreen: View {
                     preview
                 } actions: {
                     // Reserve the button's space so the progress card stays put.
-                    if offersPrevious {
+                    if previous != nil {
                         let available = playPrevious != nil && page == nil && arrival != .unpacking
                         Button("Play Previous Version") { playPrevious?() }
                             .buttonStyle(.glass)
@@ -459,10 +457,17 @@ struct NoodletDeviceScreen: View {
             let (roots, ready) = AsyncThrowingStream.makeStream(of: URL.self)
             download = Task {
                 do {
-                    ready.yield(try await cache.package(
-                        noodlet.noodletID, revision: noodlet.revision, keepingOthers: previous != nil,
-                        progress: { next in Task { @MainActor in arrival = next } }
-                    ) { try await session.archive(from: $0) })
+                    let transfer = NoodletDownload(cache: cache, session: session, opening: noodlet)
+                    let package = try await transfer.package(previous: previous, planned: { bytes in
+                        guard let previous, !Task.isCancelled else { return }
+                        if NoodletCache.worthWaiting(for: bytes) {
+                            playPrevious = { playingPrevious = true; ready.yield(previous) }
+                        } else {
+                            playingPrevious = true
+                            ready.yield(previous)
+                        }
+                    }, progress: { next in Task { @MainActor in arrival = next } })
+                    ready.yield(package)
                     ready.finish()
                     downloadEnded = true
                     if playingPrevious {
@@ -476,19 +481,10 @@ struct NoodletDeviceScreen: View {
                     ready.finish(throwing: error)
                 }
             }
-            // A noodlet that changed downloads again; the revision this phone had plays meanwhile, at
-            // once when the new one is large, and the new one is there the next time it opens.
-            if let previous {
-                if offersPrevious {
-                    playPrevious = { playingPrevious = true; ready.yield(previous) }
-                } else {
-                    playingPrevious = true
-                    ready.yield(previous)
-                }
-            }
             var first: URL?
             for try await root in roots { first = root; break }
             playPrevious = nil
+            try Task.checkCancellation()
             guard let root = first else { throw CancellationError() }
             let store = RemoteNoodletStore(send: { try await session.call(id: $0, offset: $1, total: $2, data: $3) },
                                            renew: { try await session.renew(after: $0) })

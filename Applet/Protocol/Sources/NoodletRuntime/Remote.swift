@@ -160,8 +160,7 @@ public struct NoodletCache: Sendable {
 
     public init(root: URL) { self.root = root }
 
-    /// Up to how large, unpacked, a new revision is waited for rather than the one this device has
-    /// played at once while it downloads.
+    /// Whether to wait for the remaining download instead of playing the previous revision at once.
     public static func worthWaiting(for byteCount: Int) -> Bool { byteCount < 25_000_000 }
 
     /// The noodlet's folder at `revision`, fetching its archive piece by piece from `offset` when

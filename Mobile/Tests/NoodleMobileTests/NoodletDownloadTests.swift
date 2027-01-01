@@ -1,0 +1,223 @@
+// Copyright 2027 Petko D. Petkov (pdp)
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+import Foundation
+import HubLink
+@testable import NoodleMobile
+import NoodletRuntime
+import Synchronization
+import Testing
+
+@MainActor struct NoodletDownloadTests {
+    /// An actual extracted package and its Hub, with short index pages and sliced parts.
+    private actor Hub {
+        let index: Data
+        let parts: [String: Data]
+        let archive: Data
+        var opening: LinkNoodlet
+        var requests: [LinkNoodletPart] = []
+        var pages = 0, archives = 0
+        var corrupt = 0
+        var stopAfter: Int?
+        var rollOver = false
+
+        init(_ opening: LinkNoodlet, index: Data, parts: [String: Data], archive: Data) {
+            self.opening = opening
+            self.index = index
+            self.parts = parts
+            self.archive = archive
+        }
+
+        func configure(corrupt: Int = 0, stopAfter: Int? = nil, old: Bool = false, rollOver: Bool = false) {
+            self.corrupt = corrupt
+            self.stopAfter = stopAfter
+            self.rollOver = rollOver
+            opening.grant = UUID()
+            if old { opening.indexDigest = nil }
+        }
+
+        func answer(_ request: LinkRequest) throws -> LinkResponse {
+            switch request {
+            case .ownNoodlet: return .noodlet(opening)
+            case .noodletIndex(let page):
+                pages += 1
+                let end = min(index.count, page.offset + 211)
+                return .chunk(data: index.subdata(in: page.offset..<end), total: index.count)
+            case .noodletParts(let batch):
+                if rollOver {
+                    opening.revision = "newer"
+                    throw LinkError(LinkProtocol.noodletForgotten)
+                }
+                guard batch.grant == opening.grant else { throw LinkError(LinkProtocol.noodletForgotten) }
+                if let stopAfter, requests.count >= stopAfter { throw CancellationError() }
+                var slices: [LinkNoodletSlice] = [], left = LinkProtocol.chunkSize
+                for item in batch.parts {
+                    guard let data = parts[item.id] else { throw AppletError("Unexpected part") }
+                    requests.append(item)
+                    var bytes = data.subdata(in: item.offset..<min(data.count, item.offset + left))
+                    if corrupt > 0 { bytes[0] ^= 1; corrupt -= 1 }
+                    slices.append(.init(id: item.id, offset: item.offset, data: bytes))
+                    left -= bytes.count
+                    if left == 0 || stopAfter != nil { break }
+                }
+                return .noodletSlices(slices)
+            case .noodletArchive(_, let offset):
+                archives += 1
+                return .chunk(data: archive.subdata(in: offset..<min(archive.count, offset + LinkProtocol.chunkSize)), total: archive.count)
+            default: throw AppletError("Unexpected request")
+            }
+        }
+    }
+
+    private struct Fixture {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let id = UUID()
+        var folder: URL { root.appendingPathComponent(id.uuidString.lowercased()) }
+        var previous: URL { folder.appendingPathComponent("old") }
+        let hub: Hub
+        let index: NoodletIndex
+        let changed: Int
+
+        init(packed: Int? = nil, small: Bool = false, movedOnly: Bool = false) throws {
+            let manifest = try JSONEncoder().encode(NoodletManifest(title: "Summit"))
+            var asset = Data(repeating: 5, count: small ? 100 : 4 * NoodletIndex.maximumPart)
+            let old = ["noodlet.json": manifest, "index.html": Data("old".utf8), "deleted": Data([0]), "mountain": asset]
+            if !movedOnly { asset[asset.count / 2] = 42 }
+            let new = ["noodlet.json": manifest, "index.html": Data((movedOnly ? "old" : "changed").utf8),
+                       "renamed/asset": asset, "empty": Data()]
+            let latest = root.appendingPathComponent("latest")
+            let installed = root.appendingPathComponent(id.uuidString.lowercased()).appendingPathComponent("old")
+            for (base, contents) in [(installed, old), (latest, new)] {
+                for (name, data) in contents {
+                    let url = base.appendingPathComponent(name)
+                    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try data.write(to: url)
+                }
+            }
+            let known = try Set(old.keys.flatMap { try NoodletIndex.file($0, in: installed).units.map(\.sha256) })
+            index = try NoodletIndex(files: new.keys.sorted().map { try NoodletIndex.file($0, in: latest) })
+            var missing: [String: Data] = [:]
+            for file in index.files {
+                var offset = 0
+                for part in file.units {
+                    if !known.contains(part.sha256) { missing[part.sha256] = new[file.path]!.subdata(in: offset..<(offset + part.byteCount)) }
+                    offset += part.byteCount
+                }
+            }
+            changed = missing.values.reduce(0) { $0 + $1.count }
+            let data = try index.encoded()
+            let path = root.appendingPathComponent("archive")
+            try NoodletArchive.write(new.keys.sorted(), from: latest, to: path)
+            let opening = LinkNoodlet(grant: UUID(), noodletID: id, revision: index.revision,
+                                      byteCount: new.values.reduce(0) { $0 + $1.count }, manifest: manifest,
+                                      indexDigest: NoodletIndex.sha256(data), archiveBytes: packed)
+            hub = try Hub(opening, index: data, parts: missing, archive: Data(contentsOf: path))
+        }
+
+        func download() async throws -> NoodletDownload {
+            let session = try await LinkNoodletSession.open(.own(.noodlet(id))) { try await hub.answer($0) }
+            return await NoodletDownload(cache: NoodletCache(root: root), session: session, opening: session.noodlet)
+        }
+
+        func close() { try? FileManager.default.removeItem(at: root) }
+    }
+
+    @Test func renamedAndDeletedFilesAndEmptyFiles() async throws {
+        let f = try Fixture(movedOnly: true)
+        defer { f.close() }
+        var planned = -1
+        let output = try await f.download().package(previous: f.previous, planned: { planned = $0 }, progress: { _ in })
+        let requests = await f.hub.requests, archives = await f.hub.archives
+        #expect(requests.isEmpty && archives == 0 && planned == 0)
+        #expect(!FileManager.default.fileExists(atPath: output.appendingPathComponent("deleted").path))
+        try NoodletUpdate.verify(output, revision: f.index.revision)
+        try Data([1]).write(to: output.appendingPathComponent("renamed/asset"))
+        let old = try Data(contentsOf: f.previous.appendingPathComponent("mountain"))
+        #expect(old.count == 4 * NoodletIndex.maximumPart)
+    }
+
+    @Test func interruptedThenResumedWithNewGrantAndCorruptReply() async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        await f.hub.configure(stopAfter: 1)
+        var planned = -1, stopped = false
+        do { _ = try await f.download().package(previous: f.previous, planned: { planned = $0 }, progress: { _ in }) }
+        catch is CancellationError { stopped = true }
+        #expect(stopped && planned == f.changed)
+        #expect(!FileManager.default.fileExists(atPath: f.folder.appendingPathComponent(f.index.revision).path))
+        let pages = await f.hub.pages
+        let session = try await f.download()
+        await f.hub.configure(corrupt: 1)
+        let arrivals = Mutex<[NoodletArrival]>([])
+        let output = try await session.package(previous: f.previous, planned: { planned = $0 }, progress: { next in
+            arrivals.withLock { $0.append(next) }
+        })
+        let requests = await f.hub.requests, again = await f.hub.pages
+        #expect(pages > 1 && pages == again)
+        #expect(requests.filter { $0.id == requests[0].id }.count == 1)
+        #expect(requests.filter { $0.offset == 0 }.count >= 3)
+        #expect(planned == f.changed - "changed".utf8.count)
+        let progress = arrivals.withLock { $0 }
+        #expect(progress.contains(.downloading(received: planned, total: planned)))
+        #expect(progress.last == .unpacking)
+        try NoodletUpdate.verify(output, revision: f.index.revision)
+        let cached = try await f.download().package(previous: nil, planned: { _ in planned = -2 }, progress: { _ in })
+        #expect(cached.path == output.path && planned >= 0)
+    }
+
+    @Test func changedGrantNeverPublishesAndPersistentDamageFails() async throws {
+        for changed in [true, false] {
+            let f = try Fixture()
+            defer { f.close() }
+            await f.hub.configure(corrupt: 10, rollOver: changed)
+            var rejected = false
+            do { _ = try await f.download().package(previous: f.previous, planned: { _ in }, progress: { _ in }) }
+            catch { rejected = true }
+            #expect(rejected)
+            #expect(!FileManager.default.fileExists(atPath: f.folder.appendingPathComponent(f.index.revision).path))
+            #expect(FileManager.default.fileExists(atPath: f.previous.appendingPathComponent("mountain").path))
+        }
+    }
+
+    @Test func archivesForFirstDownloadSmallPackagesOldHubsAndCheaperArchives() async throws {
+        for mode in 0..<4 {
+            let f = try Fixture(packed: mode == 3 ? 100 : nil, small: mode == 1)
+            defer { f.close() }
+            if mode == 2 { await f.hub.configure(old: true) }
+            let result = try await f.download().package(previous: mode == 0 ? nil : f.previous, planned: { _ in }, progress: { _ in })
+            let calls = await f.hub.archives, requests = await f.hub.requests
+            #expect(calls > 0 && requests.isEmpty)
+            try NoodletUpdate.verify(result, revision: f.index.revision)
+        }
+    }
+
+    @Test func damagedCheckpointsAreReplacedAndUnrelatedStagingIsRemoved() async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        let fm = FileManager.default
+        let stale = f.folder.appendingPathComponent(".parts-different")
+        try fm.createDirectory(at: stale, withIntermediateDirectories: true)
+        let digest = NoodletIndex.sha256(try f.index.encoded())
+        let stage = f.folder.appendingPathComponent(".parts-" + digest)
+        try fm.createDirectory(at: stage, withIntermediateDirectories: true)
+        let replacement = NoodletIndex.sha256(Data("changed".utf8))
+        for path in ["index", replacement] { try Data([42]).write(to: stage.appendingPathComponent(path)) }
+        var planned = -1
+        let output = try await f.download().package(previous: f.previous, planned: { planned = $0 }, progress: { _ in })
+        #expect(planned == f.changed)
+        #expect(!fm.fileExists(atPath: stale.path) && !fm.fileExists(atPath: stage.path))
+        try NoodletUpdate.verify(output, revision: f.index.revision)
+    }
+
+    @Test func stagingCannotFollowASymlink() async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        let output = f.folder.appendingPathComponent(".assembling")
+        try FileManager.default.createSymbolicLink(at: output, withDestinationURL: f.previous)
+        var rejected = false
+        do { _ = try await f.download().package(previous: f.previous, planned: { _ in }, progress: { _ in }) }
+        catch { rejected = true }
+        #expect(rejected)
+        #expect(FileManager.default.fileExists(atPath: f.previous.appendingPathComponent("mountain").path))
+    }
+}
