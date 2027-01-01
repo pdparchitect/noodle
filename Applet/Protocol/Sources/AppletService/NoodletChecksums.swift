@@ -98,7 +98,18 @@ actor NoodletChecksums {
         let cached = latest?.key == package.key ? latest : nil
         let task = Task.detached { [now, reading, reliable] in
             let old = cached ?? Self.load(record, key: package.key)
-            return try Self.scan(package, previous: old, record: record, device: reliable(package.url), now: now, reading: reading)
+            // Save-by-rename can remove a file between enumeration, open and the final stamp check.
+            // Keep the retry inside the shared task so concurrent callers still do a single scan.
+            let pauses: [Duration] = [.milliseconds(40), .milliseconds(100), .milliseconds(200)]
+            for attempt in 0...pauses.count {
+                do {
+                    return try Self.scan(package, previous: old, record: record, device: reliable(package.url), now: now, reading: reading)
+                } catch {
+                    guard attempt < pauses.count else { throw error }
+                    try await Task.sleep(for: pauses[attempt])
+                }
+            }
+            throw Self.changed
         }
         active[package.key] = task
         defer { active[package.key] = nil }
@@ -153,7 +164,7 @@ actor NoodletChecksums {
             let before = try stamp(path)
             let file: File
             let trusted = device == before.device && before.number != 0 && before.changed > 0 && before.modified > 0 &&
-                          before.modifiedNS != 0 && before.changedNS != 0
+                          before.changedNS != 0
             if trusted, let old = kept[name], old.stamp == before, old.path.utf8.elementsEqual(name.utf8) {
                 file = old
             } else {

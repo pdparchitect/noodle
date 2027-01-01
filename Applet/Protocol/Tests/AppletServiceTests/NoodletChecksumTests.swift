@@ -68,6 +68,49 @@ extension PackageTests {
         try await check(["index.html"])
     }
 
+    func testWholeSecondModificationTimeCanBeReusedButNotRestoredOverAnEdit() async throws {
+        let root = try temporary()
+        let package = try NoodletPackage.install(files(), to: root.appendingPathComponent("Test.noodlet"))
+        let path = package.url.appendingPathComponent("index.html")
+        let stamp = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.modificationDate: stamp], ofItemAtPath: path.path)
+        let reads = Reads(), cache = reads.cache(root)
+        let first = try await cache.snapshot(package)
+        let original = try XCTUnwrap(first.files.first { $0.path == "index.html" })
+        XCTAssertEqual(original.stamp.modifiedNS, 0)
+        guard NoodletChecksums.reliableDevice(package.url) != nil, original.stamp.changedNS != 0 else {
+            throw XCTSkip("This volume requires content reads.")
+        }
+        XCTAssertTrue(original.reusable)
+        _ = reads.take()
+        _ = try await cache.snapshot(package)
+        XCTAssertFalse(reads.take().contains("index.html"))
+        try Data("other".utf8).write(to: path)
+        try FileManager.default.setAttributes([.modificationDate: stamp], ofItemAtPath: path.path)
+        let result = try await cache.snapshot(package)
+        XCTAssertTrue(reads.take().contains("index.html"))
+        let changed = try XCTUnwrap(result.files.first { $0.path == "index.html" })
+        XCTAssertEqual(changed.stamp.modifiedNS, 0)
+        XCTAssertEqual(changed.stamp.modified, original.stamp.modified)
+        XCTAssertEqual(changed.stamp.size, original.stamp.size)
+        XCTAssertNotEqual(result.revision, first.revision)
+        XCTAssertEqual(result.revision, package.revision)
+    }
+
+    func testOneSaveDuringTheReadIsRetried() async throws {
+        let root = try temporary()
+        let package = try NoodletPackage.install(files(), to: root.appendingPathComponent("Test.noodlet"))
+        let reads = Reads()
+        let cache = NoodletChecksums(root: root, reading: { name in
+            if name == "index.html", reads.take().isEmpty {
+                reads.add(name)
+                try? Data("other".utf8).write(to: package.url.appendingPathComponent(name), options: .atomic)
+            }
+        })
+        let current = try await cache.snapshot(package)
+        XCTAssertEqual(current.revision, package.revision)
+    }
+
     func testRecentReadsAreNotPromotedAndUnknownVolumesAlwaysRead() async throws {
         let root = try temporary()
         let package = try NoodletPackage.install(files(), to: root.appendingPathComponent("Test.noodlet"))
@@ -139,6 +182,23 @@ extension PackageTests {
                 defer { try? handle.close() }
                 for _ in 0..<4096 { try handle.write(contentsOf: chunk) }
             }
+            #if os(macOS) || os(Linux)
+            if ProcessInfo.processInfo.environment["NOODLET_ZIP_FIXTURE"] == "1" {
+                func run(_ tool: String, _ arguments: [String]) throws {
+                    let task = Process()
+                    task.executableURL = URL(fileURLWithPath: "/usr/bin/" + tool)
+                    task.currentDirectoryURL = root
+                    task.arguments = arguments
+                    try task.run()
+                    task.waitUntilExit()
+                    guard task.terminationStatus == 0 else { throw AppletError("The zip fixture failed.") }
+                }
+                try run("zip", ["-q", "-X", "-0", "-r", "fixture.zip", "Test.noodlet"])
+                try FileManager.default.removeItem(at: package.url)
+                try run("unzip", ["-q", "fixture.zip"])
+                try FileManager.default.removeItem(at: root.appendingPathComponent("fixture.zip"))
+            }
+            #endif
             try await Task.sleep(for: .seconds(2.1))
             var cache = NoodletChecksums(root: root)
             for mode in ["cold", "unchanged", "small edit", "reloaded"] {
