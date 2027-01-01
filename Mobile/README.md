@@ -51,6 +51,11 @@ A game noodlet plays on a TV while Screen Mirroring is on, or while a TV is conn
 cable, and the phone becomes its controller. To minimize the game, first bring it back
 with Show on iPhone.
 
+To feel hits and landings in games that support them, turn on **Haptics for Noodlets
+and On-Screen Controls** in Settings. Use the phone’s controls to feel taps on the
+phone, or play with a controller that supports rumble. Feedback stops when you
+minimize the game.
+
 Touch and hold a bot or group in the list to archive it. It keeps everything but stops
 running and leaves the list on all your devices; bring it back from Archived in
 that Hub's details, under Hubs.

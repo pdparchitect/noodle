@@ -288,8 +288,21 @@ public enum AppletGuidance {
         noodlet lives. On a phone or another Mac each storage, data and secrets call goes to
         the Hub and back, so it takes a little longer than on the Hub; batch frequent saves
         where that is natural. `noodle.features` lists what the page can use where it runs: storage,
-        data, secrets, network, local-network and bluetooth (once allowed), files and window. Check it before
-        relying on files, window or bluetooth.
+        data, secrets, network, local-network and bluetooth (once allowed), files, window and haptics.
+        Check it before relying on files, window or bluetooth.
+
+        Use haptics sparingly alongside visible feedback, for example on landing:
+        if (noodle.features.includes("haptics")) noodle.haptics.tap("medium");
+        Choose light, medium, heavy, soft, rigid, selection, success, warning or error.
+        For quick changes like a wheel moving one notch, prefer selection, light or soft.
+        For a double hit, noodle.haptics.pattern([{time:0,strength:0.8,sharpness:1},
+        {time:90,strength:0.3,sharpness:0.4}]). Give up to eight pulses in the first second,
+        at least 25 ms apart. Time is in milliseconds from the start, strength and sharpness
+        from 0 to 1. Existing games can use navigator.vibrate([40,60,20]) for alternating
+        vibration and rest in milliseconds, up to 500 ms on within one second. Stop with
+        noodle.haptics.stop() or navigator.vibrate(0). Effects replace one another and
+        share a rate limit. Never loop them or retry a missed effect. A person can switch
+        them off and a page in the background stays silent. No permission is needed.
 
         Games played with keys declare them in an optional manifest controls object, so
         people watching on a phone get a controller instead of a keyboard:

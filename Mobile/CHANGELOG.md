@@ -4,6 +4,7 @@
 
 ### Added
 
+- Noodlets running on your phone can tap back or rumble a game controller. Turn on Haptics for Noodlets and On-Screen Controls in Settings to feel them.
 - Minimize a noodlet or live view to a floating picture while you chat. Drag it into a corner or tuck it against an edge. On iPad you can also open a local noodlet in a separate window.
 - Games pause by default in the corner. Music can keep playing. Live streams offer Picture in Picture on supported devices.
 - Launch noodlets from a single icon, an icon grid or a full-width preview. Choose a category, a space, pins, recent items or your own selection.
@@ -11,6 +12,8 @@
 
 ### What to Test
 
+- Check a haptic game with the setting off and on. Try short taps and longer vibrations. Minimize, take a call or leave the app mid-effect and check that it stops without replaying.
+- Try a controller with rumble, then use the phone’s controls while the game is on TV. Feedback should follow the device in your hands.
 - Open a noodlet from a chat or Library. Minimize it during a download, switch chats, send a message and tap the picture. Check that the same page returns.
 - Type a long message, rotate the phone, take a call and try larger text and VoiceOver. Drag the picture from its center and its ×. Neither drag should open or close it. Push it past an edge and pull it back.
 - Try a game and a music player, open another noodlet and cancel the switch. Then confirm a switch and check sound and rotation. On iPad, open a second window and check that chat links reach the main one.

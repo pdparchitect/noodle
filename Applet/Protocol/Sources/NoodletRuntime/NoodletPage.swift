@@ -84,12 +84,13 @@ public typealias NoodletColor = UIColor
     /// keeps what its web requests may use again.
     public init(root: URL, manifest: NoodletManifest, store: any NoodletStore, dataStore: WKWebsiteDataStore,
                 frame: CGRect = .zero, features: [String] = [], localNetwork: Bool = false, offline: Bool = false,
-                cache: URLCache? = nil, log: @escaping (String, String) -> Void, configure: (WKWebViewConfiguration) -> Void = { _ in }) {
+                cache: URLCache? = nil, haptics: NoodletHaptics? = nil,
+                log: @escaping (String, String) -> Void, configure: (WKWebViewConfiguration) -> Void = { _ in }) {
         self.root = root.standardizedFileURL
         served = root.standardizedFileURL.resolvingSymlinksInPath()
         let usesBluetooth = !offline && manifest.permissions?.contains("bluetooth") == true
         bridge = NoodletBridge(store: store, features: features + (usesBluetooth ? ["bluetooth"] : []), localNetwork: localNetwork, offline: offline,
-                               cache: cache, log: log)
+                               cache: cache, haptics: haptics, log: log)
         package = NoodletPackageScheme(root: served, offline: offline, responses: bridge.responses)
         self.offline = offline
         self.manifest = manifest

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Noodlets can request a light tap, a confirmation or a short pattern of vibrations on devices that support haptics.
+
 ## [0.43.0] - 2027-01-01
 
 ### Added

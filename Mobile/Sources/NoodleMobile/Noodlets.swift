@@ -8,7 +8,7 @@ import ProductIdentity
 import SwiftUI
 import WebKit
 
-/// Whether the on-screen game controls tap back under the thumb; off until the person turns it on.
+/// Whether noodlets and their on-screen controls tap back; off until the person turns it on.
 enum ScreenControlHaptics {
     static let key = "screenControlHaptics"
 }
@@ -234,6 +234,8 @@ struct NoodletDeviceScreen: View {
         LaunchBackdrop(library: chats.library, item: item, isGame: manifest.isGame, background: backdrop)
     }
     @State private var showsControls = true
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var feedback = PlayerFeedback()
     @State private var hardware = HardwareGamepad()
     /// A game brought back from the TV to the phone.
     @State private var onPhone = false
@@ -352,7 +354,12 @@ struct NoodletDeviceScreen: View {
                 } else if let page, !separate {
                     MovableView(view: page.web).ignoresSafeArea(edges: fullScreen ? .all : .bottom)
                 }
-                if let screenControls, page != nil, !small { GamepadOverlay(gamepad: screenControls, haptics: haptics, onKey: press) }
+                if let screenControls, page != nil, !small {
+                    GamepadOverlay(gamepad: screenControls, haptics: haptics) { change in
+                        feedback.touched()
+                        press(change)
+                    }
+                }
                 if !onTV { GameMenuOverlay(gameMenu: gameMenu, onTV: false).ignoresSafeArea() }
                 NoodletLaunchView(launch: state) {
                     preview
@@ -433,6 +440,8 @@ struct NoodletDeviceScreen: View {
             } actions: {}
         }
         .tvConnectionAlert(isPresented: $connectingTV)
+        .onChange(of: feedbackVisibility, initial: true) { feedback.update(enabled: haptics, visibility: feedbackVisibility) }
+        .onChange(of: haptics) { feedback.update(enabled: haptics, visibility: feedbackVisibility) }
         .task(id: attempt) { await start() }
         .onChange(of: small) {
             ScreenOrientation.hold(small ? nil : manifest.orientation)
@@ -470,6 +479,7 @@ struct NoodletDeviceScreen: View {
             KeepAwake.set(awake)
         }
         .onDisappear {
+            feedback.leave()
             answer(false)
             download?.cancel()
             hardware.detach()
@@ -483,6 +493,11 @@ struct NoodletDeviceScreen: View {
             ScreenOrientation.hold(nil)
             KeepAwake.set(false)
         }
+    }
+
+    private var feedbackVisibility: PlayerFeedback.Visibility {
+        .init(active: scenePhase == .active, ready: revealed && page != nil, small: small, separate: separate,
+              call: player?.call == true, menu: gameMenu.selected != nil || connectingTV || asking != nil)
     }
 
     /// Over the top of the previous revision while it plays, saying how the new one is coming.
@@ -569,7 +584,7 @@ struct NoodletDeviceScreen: View {
             // What it declares is asked once on this phone, and kept until taken back in Settings.
             let (page, host) = try await NoodletDeviceHost.page(
                 noodlet.noodletID, from: root, store: store, cached: cached,
-                log: { Self.log.notice("\($0, privacy: .public): \($1, privacy: .private)") },
+                haptics: feedback.bridge, log: { Self.log.notice("\($0, privacy: .public): \($1, privacy: .private)") },
                 configure: { configuration, manifest in Self.configure(configuration, for: manifest) { readsControllers = true } }
             ) { manifest in await withCheckedContinuation { asking = (manifest, $0) } }
             self.host = host
