@@ -2,7 +2,16 @@
 # On a fresh Linux runner, exercise only this run's packages, with a private socket and data folder.
 set -euo pipefail
 umask 077
-[[ $(uname -m) == x86_64 && -r /dev/kvm && -w /dev/kvm ]]
+[[ $(uname -m) == x86_64 ]]
+# Check the actual open, since read/write mode bits alone do not prove the runner can use KVM.
+check_kvm() {
+    echo "KVM access $1 as $(id -un), group $(id -gn)"
+    stat -c '%n inode=%i owner=%U group=%G mode=%a' /dev/kvm || return 1
+    getfacl -p /dev/kvm || true
+    python3 -c 'import os; os.close(os.open("/dev/kvm", os.O_RDWR))' || return 1
+    echo "KVM opened read/write."
+}
+check_kvm "before installation"
 cd "${1:?Pass the folder containing both Server trial archives}"
 for file in Noodle-Server{,-Computer}-linux-x86_64.tar.gz; do
     sha256sum -c "$file.sha256"
@@ -12,6 +21,11 @@ config="$work/settings.yaml"
 listeners=()
 computer() { "$work/ncomputerd/ncomputer" --config "$config" "$@"; }
 cleanup() {
+    local status=$?
+    if (( status != 0 )); then
+        if [[ -n ${daemon:-} ]]; then ps -p "$daemon" -o euser,egroup,comm || true; fi
+        check_kvm "after failure" >&2 || echo "::error::The runner cannot open /dev/kvm after failure." >&2
+    fi
     kill "${listeners[@]}" 2>/dev/null || true
     if [[ -n ${daemon:-} ]]; then
         if kill -0 "$daemon" 2>/dev/null; then
@@ -101,6 +115,7 @@ GUEST
 ready
 check_guest
 computer stop --computer Trial
+check_kvm "before restart"
 computer start --computer Trial
 ready
 check_guest

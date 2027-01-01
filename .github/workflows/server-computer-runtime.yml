@@ -203,9 +203,17 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends acl curl libcurl4t64 libxml2 e2fsprogs xorriso gpgv ubuntu-keyring
-          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-          bash scripts/test-server-ubuntu.sh "$RUNNER_TEMP/server-pr"
-          echo 'Ubuntu 24.04 on x86_64 KVM passed initial boot, DNS, HTTPS, no access to the host’s loopback, and restart.' >> "$GITHUB_STEP_SUMMARY"
+          # A one-time ACL may disappear between installing the base and starting the guest.
+          # Keep KVM group access across device events and give only this test the group.
+          getent group kvm >/dev/null || sudo groupadd --system kvm
+          sudo mkdir -p /run/udev/rules.d
+          echo 'SUBSYSTEM=="misc", KERNEL=="kvm", GROUP:="kvm", MODE:="0660"' |
+            sudo tee /run/udev/rules.d/99-noodle-kvm.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --action=change --subsystem-match=misc --sysname-match=kvm
+          sudo udevadm settle --timeout=30
+          sudo -H -u "$(id -un)" -g kvm -- bash scripts/test-server-ubuntu.sh "$RUNNER_TEMP/server-pr"
+          echo 'Ubuntu 24.04 on x86_64 KVM passed initial boot, DNS, HTTPS, blocked host loopback, and restart.' >> "$GITHUB_STEP_SUMMARY"
 
   # As an image of one layer from scratch, tagged with what it is built from.
   publish:
