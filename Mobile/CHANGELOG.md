@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- On iPhone and iPad, the reconnecting indicator now lines up with the end of the banner or the start of the line at accessibility text sizes.
+
 ## [0.75.0] - 2027-01-01
 
 ### Added
