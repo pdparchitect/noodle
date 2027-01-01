@@ -2,10 +2,6 @@
 
 ## [Unreleased]
 
-### Fixed
-
-- Deleting a browser while a page starts no longer removes its files from under WebKit, which could stop other browsers on the same Linux server.
-
 ## [0.28.0] - 2027-01-01
 
 ### Added
@@ -23,6 +19,7 @@
 
 ### Fixed
 
+- Deleting a browser while a page starts no longer removes its files from under WebKit, which could stop other browsers on the same Linux server.
 - Interrupted commands name the guest operating system that stopped or restarted.
 - Removing a virtual machine or container with ncomputerctl now goes through the running service. It stops the computer before removing its files. If the service is stopped, the command tells you to start it first.
 - Restarting the service reconnects to the right virtual machine when a process number has been reused.

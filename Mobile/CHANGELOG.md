@@ -2,20 +2,6 @@
 
 ## [Unreleased]
 
-### Changed
-
-- Done sits on the left of a noodlet, with Minimize and More on the right. Open More for Keyboard and other actions.
-- Choose More → Buttons to put the buttons above the page, float them over it or hide them. Settings keeps separate choices for Play (Hidden by default) and Other Noodlets (Over the Page by default).
-
-### What to Test
-
-- Start a game in Play. After three seconds, look for “Tap for buttons” at the top right. Tap it. Next time only the handle should remain. Swipe down from the top edge and check the game gets no tap. Swipe down from the visible bar to minimize and restore the game. Touch a button to restart the timer.
-- Open a game from chat and Library. Choose Above the Page in More → Buttons and check the game fits below the bar. Check the mark in the submenu and Other Noodlets in Settings. Play should still use Hidden. Try Hidden on an ordinary page, then restore Over the Page. Check computers and browsers keep their own bars.
-- Rotate the phone, return from another app or a call, disconnect a controller and reload the game. Check the buttons return each time. Check they stay up for loading, errors, a stalled page, More, the game menu, keyboard, TV, VoiceOver and Switch Control. With a controller connected they can hide. Try Reduce Motion.
-- Play a game on iPhone in both orientations. In full screen, check that the clock and battery stay hidden. In portrait, the buttons sit below the camera. In landscape, look for a small gap above the buttons and a clear view of the score. Tap the inward arrows, restore the game and swipe down from either group. Check that the score area still responds to the game.
-- Open a scrolling page and a fixed page. Check that the first line and top controls are reachable, also after rotating. Try a stream and check that the top row accepts taps. With VoiceOver, listen for the title on Done.
-- Open More. Try Keyboard and Run on Hub. With a controller connected the controls toggle should disappear. On a TV check that Minimize stays disabled until Show on iPhone.
-
 ## [0.76.0] - 2027-01-01
 
 ### Added
@@ -31,6 +17,8 @@
 
 ### Changed
 
+- Done sits on the left of a noodlet, with Minimize and More on the right. Open More for Keyboard and other actions.
+- Choose More → Buttons to put the buttons above the page, float them over it or hide them. Settings keeps separate choices for Play (Hidden by default) and Other Noodlets (Over the Page by default).
 - The Bots and Noodlets widgets show your picks in the order you choose, even across spaces and categories. Your other settings fill the remaining places without repeating a pick. Widgets still set to Picked show only your picks.
 - Bot and Bots widgets hide the purple exclamation mark by default, including on existing widgets. Turn on Show Waiting for You in Edit Widget to see it.
 - Swipe down from the top bar to minimize a game, noodlet or live view. The bottom button is gone. Open in New Window on iPad and Picture in Picture for live views are now in the top bar.
@@ -46,21 +34,19 @@
 
 ### What to Test
 
+- Start a game in Play. After three seconds the buttons fade and “Tap for buttons” shows at the top right. Tap it. From then on only a small handle remains. Swipe down from the top edge too: the buttons should return, the game shouldn’t react and Notification Center shouldn’t open.
+- Look for a way to get stuck: turn the phone, take a call, leave the app, switch a controller off, reload the game. Buttons or handle should always be there.
+- Open noodlets from a chat and from Library. Try More → Buttons with all three choices, upright and sideways. Check that the first line and the page’s own top buttons are reachable, also in a page that doesn’t scroll, and that the clock stays readable.
+- Swipe down on the buttons to minimize, and tap Minimize. Restore, then try VoiceOver’s Minimize action. On iPad, try Shift–Command–M and Open in New Window.
 - Start Picture in Picture from a live view and open the same view again from a chat. Check that the chat still reacts. With a game on TV, open Play’s menu, switch the controller off and choose with the phone.
-- Pick two bots or noodlets from different spaces with Latest First selected. Reverse the picks and check they stay first. Change Space, Category and Show or Order and check that the remaining places follow those settings without duplicates. Clear the picks and check that private noodlets disappear. After updating, an existing Picked widget should still show only its picks.
-- Add a Noodlet widget in each size. Check the empty hint, choose a private noodlet, toggle Show Name and tap different parts of the widget to open it.
-- Leave a request open and check an existing Bot and Bots widget. With Show Waiting for You off, check the status line and VoiceOver. Turn it on, then toggle Show Status separately. Check that Latest First, the Lock Screen count and the chat list mark stay the same.
-- On iPhone and iPad in landscape, swipe down inside the top bar beside Done and the right-hand buttons. Check that the player shrinks without opening Notification Center. Restore it, try the game’s own touches just below the bar, then try VoiceOver’s Minimize action. On iPad, test Shift–Command–M and Open in New Window. In a live view, try Picture in Picture.
-- Open a Pion applet, turn the phone sideways and switch between Wide View and Phone View. Tap a control after each change. Try pinching to zoom on a fixed-width applet. Disconnect and check for a message asking you to reconnect to Pion. Check that no preview appears in widgets or search.
-- On iPhone and iPad, ask a bot to connect Gmail. Try an existing account, switch chats during sign-in, cancel a new sign-in and choose Not Now. In a shared conversation, check that only the owner sees account names.
-- Send a message during preview downloads. Check that they resume on Wi-Fi without reopening Library. Switch to mobile data while scrolling and check that visible pictures still load.
-- Connect to a Hub with many chats and leave a second Hub offline. Reopen the app and check that cached items appear immediately and Library and Play fill in while chats are still updating. Try once on mobile data and once on Wi-Fi with Low Data Mode off.
-- In Play on iPhone, iPad or a connected TV, press View, then Up and A. Check that Home returns to the game list with the game you were playing selected. Try tapping Home on the phone and pressing B to resume instead.
-- Save in one of two windows showing the same noodlet. Only the other window should receive the change notification. Disable noodlets on the Hub with an unsent save, then re-enable them and check that it syncs.
-- Leave a game running while Applet restarts. Confirm its local progress stays available. Try a game downloaded before this update while offline, then open it online to prepare its saves.
-- Open the same noodlet on two devices. Check that it can see changes to shared files on both devices and personal changes only for the same person. Disconnect and reconnect one device while the noodlet stays open.
-- Open a downloaded game in Airplane Mode. Reconnect, change the game on the Hub and open it again. Keep playing until the update notice appears, then reopen it to see the new version. Check that removing access blocks the next offline opening after Library refreshes.
-- Read and save both shared and personal files, go offline and save again. Quit the app and reconnect. Check that both changes reach the Hub without reopening the game and that a newer save from another device wins.
+- In Play, press View, then Up and A. Check that Home returns to the game list with the same game selected.
+- Pick two bots or noodlets in a widget. They should come first, and your other settings fill the rest. Add a Noodlet widget in each size. Check that Show Waiting for You is off, also in existing widgets.
+- Open a Pion applet, turn the phone and switch between Wide View and Phone View. Tap a control after each change, then disconnect.
+- Ask a bot to connect Gmail. Try an existing account, switch chats during sign-in, cancel a new sign-in and choose Not Now. In a shared conversation, only the owner should see account names.
+- Connect to a Hub with many chats and leave a second Hub offline. Reopen the app. Library and Play should show saved items at once and fill in while chats update. Send a message meanwhile, then switch to mobile data.
+- Open a downloaded game in Airplane Mode, save, and quit. Reconnect and check that the save reaches the Hub, and that a newer save from another device wins.
+- Change a game on the Hub and open it. Keep playing until the update notice appears, then reopen it. Remove access on the Hub and check that it no longer opens offline after Library refreshes.
+- Open the same noodlet on two devices. Shared changes should show on both, personal ones only for the same person. Restart Applet and disable noodlets with an unsent save, and check that it still arrives.
 
 ## [0.75.0] - 2027-01-01
 
