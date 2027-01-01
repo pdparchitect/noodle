@@ -1212,6 +1212,7 @@ class PathScopeTests(unittest.TestCase):
             # Noodle for Windows, and what its release packs beside it.
             (['Windows/Sources/NoodleWindows/MainWindow.swift', 'Windows/generate-bindings.ps1'], ['checks', 'windows']),
             (['scripts/package-windows-release.ps1'], ['checks', 'windows']),
+            (['scripts/windows-swift-build.py'], ['checks', 'windows']),
             (['scripts/build-speech-windows.ps1'], ['checks', 'windows']),
             (['scripts/build-winsparkle-windows.ps1'], ['checks', 'windows']),
             (['scripts/test-windows.ps1'], ['checks', 'windows']),
@@ -1248,7 +1249,7 @@ class PathScopeTests(unittest.TestCase):
     def test_ci_release_automation_and_unknown_files_run_every_suite(self):
         for path in ['.github/workflows/release.yml', '.github/workflows/computer-images.yml',
                      'Tests/ReleaseAutomation/test_workflows.py', 'scripts/ci-scope.py', 'scripts/release-versions.py',
-                     'scripts/package-xcode-release.sh', '.gitattributes', 'Makefile', 'Shared/unplaced.txt']:
+                     'scripts/with-release-stamp.py', 'scripts/package-xcode-release.sh', '.gitattributes', 'Makefile', 'Shared/unplaced.txt']:
             with self.subTest(path=path):
                 self.assertEqual(self.suites(path), self.everything)
                 self.assertEqual(self.suites('Mobile/Sources/NoodleMobile/Chat.swift', path), self.everything)
@@ -1355,6 +1356,8 @@ class TestSpeedTests(unittest.TestCase):
         scope.resolves = lambda *args: True
         base = scope.windows_matrix({'GITHUB_EVENT_NAME': 'push'})['include']
         self.assertEqual(base, [{'configuration': config, 'runner': 'windows-2025'} for config in ('debug', 'release')])
+        for helper in ['scripts/windows-swift-build.py', 'scripts/with-release-stamp.py']:
+            self.assertIn(helper, scope.SUITES['windows'][1])
         for path in ['Windows/Speech/CMakeLists.txt', *scope.SUITES['windows'][1], 'Server/Package.swift']:
             scope.changed = lambda *args, **kwargs: [path]
             jobs = scope.windows_matrix({'GITHUB_EVENT_NAME': 'pull_request'})['include']
@@ -1367,6 +1370,8 @@ class TestSpeedTests(unittest.TestCase):
             self.assertEqual([run for run in active if run in (
                 './scripts/test-windows.ps1', './scripts/package-windows-release.ps1')],
                 [f'./scripts/{script}.ps1'])
+            self.assertEqual(active.count('python Tests/ReleaseAutomation/test_windows_build_timeout.py -v'),
+                             1 if config == 'debug' else 0)
             if config == 'debug':
                 self.assertIn('NoodleBrand/Faces/', ' '.join(active))
         self.assertNotIn('actions/cache', json.dumps(job))

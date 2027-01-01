@@ -534,6 +534,9 @@ jobs:
           persist-credentials: false
       - name: Fetch the app icon from Git LFS
         run: git lfs pull --include "Support/Assets.xcassets/AppIcon.appiconset/*"
+      - name: Test Swift build timeouts and process cleanup on Windows
+        if: matrix.configuration == 'debug'
+        run: python Tests/ReleaseAutomation/test_windows_build_timeout.py -v
       # The release script fetches these itself. DesktopSourceTests reads the actual JPEGs.
       - name: Fetch the bot faces for tests
         if: matrix.configuration == 'debug'
