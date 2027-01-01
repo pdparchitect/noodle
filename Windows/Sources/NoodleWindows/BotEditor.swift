@@ -109,11 +109,12 @@ import WinUI
     /// as it was saved and where. Nothing while an editor is already open: asked for twice, as New Bot chosen through
     /// UI Automation is, it opens once.
     static func run(_ bot: LinkBot?, in places: [CreationPlace], over root: UIElement,
-                    pickPicture: @escaping () async -> URL?) async -> (bot: LinkBot, place: CreationPlace)? {
+                    pickPicture: @escaping () async -> URL?,
+                    created: (@MainActor (LinkBot, CreationPlace) async -> Void)? = nil) async -> (bot: LinkBot, place: CreationPlace)? {
         guard !isOpen, !places.isEmpty else { return nil }
         isOpen = true
         defer { isOpen = false }
-        return await BotEditor(bot, in: places, over: root, pickPicture: pickPicture).run()
+        return await BotEditor(bot, in: places, over: root, pickPicture: pickPicture).run(created: created)
     }
 
     private init(_ bot: LinkBot?, in places: [CreationPlace], over root: UIElement, pickPicture: @escaping () async -> URL?) {
@@ -273,7 +274,7 @@ import WinUI
     }
 
     /// Shows the form until it is saved or cancelled; a save refused says why and keeps the form open.
-    private func run() async -> (bot: LinkBot, place: CreationPlace)? {
+    private func run(created: (@MainActor (LinkBot, CreationPlace) async -> Void)?) async -> (bot: LinkBot, place: CreationPlace)? {
         let chats = { [self] in places[place].chats }
         defer { background.finish() }
         while await Dialog.show(dialog) == .primary {
@@ -289,6 +290,7 @@ import WinUI
                     return chats().bots.first { $0.id == bot.id }.map { ($0, places[place]) }
                 }
                 let made = try await chats().create(draft)
+                await created?(made, places[place])
                 // Made by now, so a tool that would not take keeps it rather than making a second one.
                 do { try await assignTools(to: made) } catch {
                     await Dialog.tell("That didn't work", error.localizedDescription, over: root)
