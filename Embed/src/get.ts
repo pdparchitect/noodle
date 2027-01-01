@@ -427,19 +427,26 @@ export const STAND_IN = `(() => {
   for (const name of ['localStorage', 'sessionStorage']) {
     try { window[name].length; } catch { Object.defineProperty(window, name, { value: keep(), configurable: true }); }
   }
-  const values = new Map(), files = new Map(), no = async () => { throw new Error('This needs Noodle Applet.'); };
+  const no = async () => { throw new Error('This needs Noodle Applet.'); };
+  const stores = () => {
+    const values = new Map(), files = new Map();
+    return Object.freeze({
+      storage: Object.freeze({
+        get: async (name) => values.has(String(name)) ? JSON.parse(values.get(String(name))) : null,
+        set: async (name, value) => { values.set(String(name), JSON.stringify(value) ?? 'null'); },
+        list: async () => [...values.keys()],
+      }),
+      data: Object.freeze({
+        read: async (path) => files.get(String(path))?.blob ?? null,
+        write: async (path, data) => { files.set(String(path), { blob: new Blob([data]), modified: Date.now() }); },
+        list: async (prefix = '') => [...files].filter(([path]) => path.startsWith(prefix)).map(([path, file]) => ({ path, size: file.blob.size, modified: file.modified })),
+      }),
+    });
+  };
+  // What everyone shares and what only this person sees, as in Applet, both for this page alone.
   window.noodle = Object.freeze({
-    version: 1, features: Object.freeze(['storage', 'data']), fetch: window.fetch.bind(window),
-    storage: Object.freeze({
-      get: async (name) => values.has(String(name)) ? JSON.parse(values.get(String(name))) : null,
-      set: async (name, value) => { values.set(String(name), JSON.stringify(value) ?? 'null'); },
-      list: async () => [...values.keys()],
-    }),
-    data: Object.freeze({
-      read: async (path) => files.get(String(path))?.blob ?? null,
-      write: async (path, data) => { files.set(String(path), { blob: new Blob([data]), modified: Date.now() }); },
-      list: async (prefix = '') => [...files].filter(([path]) => path.startsWith(prefix)).map(([path, file]) => ({ path, size: file.blob.size, modified: file.modified })),
-    }),
+    version: 1, features: Object.freeze(['storage', 'data', 'personal']), fetch: window.fetch.bind(window),
+    ...stores(), personal: stores(),
     secrets: Object.freeze({ get: async () => null, set: no, delete: no, names: async () => [] }),
     menu: Object.freeze({ set: async () => false }),
     window: Object.freeze(Object.fromEntries(['close', 'minimize', 'zoom', 'toggleFullScreen', 'mini', 'expand'].map((name) => [name, async () => {}]))),

@@ -262,6 +262,14 @@ test('keeps storage for a noodlet as a browser and Applet do', async () => {
   assert.equal(await noodle.storage.get('draft'), null)
   await noodle.storage.set('draft', { at: 1 })
   assert.equal((await noodle.storage.get('draft')).at, 1)
+  // The person's own store is apart from the shared one.
+  assert.ok(noodle.features.includes('personal'))
+  assert.equal(await noodle.personal.storage.get('draft'), null)
+  await noodle.personal.storage.set('draft', 2)
+  await noodle.personal.data.write('save.txt', 'mine')
+  assert.deepEqual([(await noodle.storage.get('draft')).at, await noodle.personal.storage.get('draft')], [1, 2])
+  assert.deepEqual([(await noodle.data.list()).length, (await noodle.personal.data.list()).length], [0, 1])
+  assert.equal(await (await noodle.personal.data.read('save.txt')).text(), 'mine')
 })
 
 test('lets a noodlet that plays in the page read game controllers', () => {
