@@ -497,6 +497,51 @@ class WorkflowTests(unittest.TestCase):
                         **environment, product.upper() + '_RESULT': failure}, capture_output=True)
                     self.assertNotEqual(failed.returncode, 0)
 
+    def test_keyboard_trial_is_manual_on_main_and_internal_only(self):
+        flow = workflow('keyboard-trial.yml')
+        self.assertEqual(list(flow.get('on', flow.get('true'))), ['workflow_dispatch'])
+        self.assertEqual(flow['permissions'], {'contents': 'read'})
+        self.assertEqual(list(flow['jobs']), ['trial'])
+        job = flow['jobs']['trial']
+        self.assertTrue(condition(job['if'], {'github.ref': 'refs/heads/main'}))
+        self.assertFalse(condition(job['if'], {'github.ref': 'refs/heads/feature'}))
+        self.assertEqual(job['environment'], 'ios-release')
+        self.assertEqual(job['runs-on'], 'xcode-27')
+        package = job['steps'][-1]
+        self.assertEqual(package['env']['MOBILE_BUILD'], '${{ github.run_number }}.${{ github.run_attempt }}.1')
+        self.assertNotIn('scripts/testflight.py', json.dumps(job))
+        self.assertIn('testFlightInternalTestingOnly -bool YES', (ROOT / 'scripts/mobile.sh').read_text())
+        self.assertNotIn('Dictation Trial', (ROOT / 'Mobile/CHANGELOG.md').read_text())
+
+    def test_keyboard_trial_upload_requires_successful_packaging(self):
+        # Run the actual step with a stand-in for the signing and upload commands.
+        step = workflow('keyboard-trial.yml')['jobs']['trial']['steps'][-1]
+        self.assertEqual(step['shell'], 'bash')
+        for result in [0, 1]:
+            with self.subTest(package_exit=result), tempfile.TemporaryDirectory() as directory:
+                folder = Path(directory)
+                summary = folder / 'summary'
+                tool = folder / 'zsh'
+                tool.write_text("""#!/bin/bash
+set -eu
+test "$(cat "$APPLE_API_KEY_PATH")" = sample
+test -z "${APP_STORE_CONNECT_API_KEY_P8:-}"
+echo "$*"
+if [[ "$2" == package-keyboard ]]; then exit "$PACKAGE_EXIT"; fi
+""")
+                tool.chmod(0o755)
+                run = subprocess.run(['bash', '-c', step['run']], cwd=ROOT, text=True, capture_output=True, env={
+                    'PATH': directory + os.pathsep + os.environ['PATH'], 'MOBILE_BUILD': '12.3.1',
+                    'RUNNER_TEMP': directory, 'APP_STORE_CONNECT_API_KEY_P8': 'sample',
+                    'GITHUB_STEP_SUMMARY': str(summary), 'PACKAGE_EXIT': str(result)})
+                self.assertEqual(run.returncode, result, run.stderr)
+                self.assertFalse((folder / 'keyboard-trial.p8').exists())
+                expected = ['scripts/mobile.sh package-keyboard 12.3.1 dist/keyboard-trial']
+                if result == 0:
+                    expected.append('scripts/mobile.sh upload dist/keyboard-trial/Noodle-Mobile.ipa')
+                    self.assertIn('Previous Builds', summary.read_text())
+                self.assertEqual(run.stdout.splitlines(), expected)
+
     def test_testflight_handover_follows_only_complete_trusted_releases(self):
         # Its own workflow, so waiting for Apple or failing there never holds back the Suite.
         self.assertNotIn('testflight-mobile', self.jobs)
