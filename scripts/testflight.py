@@ -90,7 +90,7 @@ class Connect:
                     data = response.read()
                     return json.loads(data) if data else {}
             except urllib.error.HTTPError as error:
-                if (error.code == 429 or error.code >= 500) and attempt < 3:
+                if method != 'DELETE' and (error.code == 429 or error.code >= 500) and attempt < 3:
                     time.sleep(10 * (attempt + 1))
                     continue
                 raise RuntimeError(f'{method} {path} failed with {error.code}: {error.read().decode()[:800]}')

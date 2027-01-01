@@ -14,9 +14,8 @@
 #   upload IPA                 sends a packaged app to App Store Connect, where TestFlight picks it up
 # package and upload sign in with the App Store Connect key in APPLE_API_KEY_PATH, APPLE_API_KEY_ID and
 # APPLE_API_ISSUER_ID. The archive is signed for development and the export signs it again for
-# distribution, both with Apple's cloud-managed certificates, so no certificate is installed and none
-# is created per run. An unsigned archive would lose the app's entitlements: the export takes them from
-# the archive's signature alone.
+# distribution using Apple's cloud signing. An unsigned archive would lose the app's entitlements.
+# A fresh runner can create a development identity during archive. Limit its lifetime to this build.
 set -euo pipefail
 project_root="${0:A:h:h}"
 folder="$project_root/Mobile"
@@ -56,6 +55,13 @@ build() {
     [[ -z "${CI:-}" ]] || xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain >&2
     zsh "$project_root/scripts/build-priority.sh" xcodebuild -skipPackagePluginValidation -skipMacroValidation "$@"
 }
+
+# Scope the keychain to packaging alone. Never change a developer's local signing setup.
+if [[ "${GITHUB_ACTIONS:-}" == true && -z "${NOODLE_SIGNING_JOB:-}" &&
+      ( "$command" == package || "$command" == package-keyboard ) ]]; then
+    require_key
+    exec python3 "$project_root/scripts/mobile-signing.py" "${0:A}" "$command" "$@"
+fi
 
 on_mac=(-destination 'platform=macOS,arch=arm64,variant=Designed for iPad' -allowProvisioningUpdates)
 use_simulator() { [[ -n "${CI:-}${MOBILE_SIMULATOR:-}" ]]; }
