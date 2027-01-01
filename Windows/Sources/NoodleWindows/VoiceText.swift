@@ -112,20 +112,49 @@ enum VoiceText {
         var language: String?
     }
 
-    static func recognize(_ recording: VoiceRecording, model: Data) async -> VoiceRecording? {
-        let file = URL(fileURLWithPath: Updater.programPath).deletingLastPathComponent().appendingPathComponent("NoodleSpeech.dll")
-        guard !Task.isCancelled, recording.wave.count > 44,
-              let module = LoadLibraryExW(file.path.wide, nil, DWORD(LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32))
+    // Accept only the canonical PCM layout written by VoicePlayback.wave. Never decode
+    // metadata or a different sample format as audio.
+    static func pcmRange(_ wave: Data) -> Range<Int>? {
+        guard wave.count > 44, wave.count % 2 == 0, wave.count <= 44 + 600 * 32_000 else { return nil }
+        let header = Array(wave.prefix(44))
+        func number(_ offset: Int, _ bytes: Int) -> Int {
+            (0..<bytes).reduce(0) { $0 | Int(header[offset + $1]) << (8 * $1) }
+        }
+        guard header[0..<4].elementsEqual("RIFF".utf8), number(4, 4) == wave.count - 8,
+              header[8..<16].elementsEqual("WAVEfmt ".utf8), number(16, 4) == 16,
+              number(20, 2) == 1, number(22, 2) == 1, number(24, 4) == 16_000,
+              number(28, 4) == 32_000, number(32, 2) == 2, number(34, 2) == 16,
+              header[36..<40].elementsEqual("data".utf8), number(40, 4) == wave.count - 44
         else { return nil }
-        defer { FreeLibrary(module) }
+        return 44..<wave.count
+    }
+
+    static func recognize(_ recording: VoiceRecording, model: Data) async -> VoiceRecording? {
+        let directory = URL(fileURLWithPath: Updater.programPath).deletingLastPathComponent()
+        func load(_ name: String) -> HMODULE? {
+            LoadLibraryExW(directory.appendingPathComponent(name).path.wide, nil,
+                           DWORD(LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32))
+        }
+        guard !Task.isCancelled, let samples = pcmRange(recording.wave),
+              let baseline = load("NoodleSpeech.dll") else { return nil }
+        defer { FreeLibrary(baseline) }
+        var module = baseline
+        #if arch(x86_64)
+        if let check = GetProcAddress(baseline, "NoodleSupportsAVX2"),
+           unsafeBitCast(check, to: (@convention(c) () -> Bool).self)(),
+           let fast = load("NoodleSpeechAVX2.dll") {
+            module = fast
+        }
+        defer { if module != baseline { FreeLibrary(module) } }
+        #endif
         guard let symbol = GetProcAddress(module, "NoodleTranscribe") else { return nil }
         let run = unsafeBitCast(symbol, to: Engine.self)
         let output = Output()
         let ok = model.withUnsafeBytes { bytes in
             recording.wave.withUnsafeBytes { wave in
                 guard let base = bytes.baseAddress, let pcm = wave.baseAddress else { return false }
-                return run(base, bytes.count, pcm.advanced(by: 44).assumingMemoryBound(to: Int16.self),
-                           Int32((wave.count - 44) / 2), Int32(ProcessInfo.processInfo.activeProcessorCount),
+                return run(base, bytes.count, pcm.advanced(by: samples.lowerBound).assumingMemoryBound(to: Int16.self),
+                           Int32(samples.count / 2), Int32(ProcessInfo.processInfo.activeProcessorCount),
                            { _ in Task.isCancelled }, { context, text, language in
                     let result = Unmanaged<Output>.fromOpaque(context).takeUnretainedValue()
                     result.text = String(cString: text).trimmingCharacters(in: .whitespacesAndNewlines)

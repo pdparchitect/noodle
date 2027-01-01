@@ -6,6 +6,20 @@ import Testing
 @testable import NoodleWindowsApp
 
 struct VoiceTextTests {
+    @Test func onlyCanonicalMonoPCMIsAccepted() {
+        let samples = Data(count: 320)
+        let wave = VoicePlayback.wave(pcm: samples, rate: 16_000, channels: 1)
+        #expect(VoiceText.pcmRange(wave) == 44..<364)
+        #expect(VoiceText.pcmRange(VoicePlayback.wave(pcm: samples, rate: 48_000, channels: 1)) == nil)
+        #expect(VoiceText.pcmRange(VoicePlayback.wave(pcm: samples, rate: 16_000, channels: 2)) == nil)
+        #expect(VoiceText.pcmRange(wave.dropLast()) == nil)
+        for index in [0, 4, 8, 12, 16, 20, 28, 32, 34, 36, 40] {
+            var bad = wave
+            bad[index] ^= 1
+            #expect(VoiceText.pcmRange(bad) == nil)
+        }
+    }
+
     @Test func declined() async {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         do {
