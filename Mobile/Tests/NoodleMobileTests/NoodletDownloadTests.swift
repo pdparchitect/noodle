@@ -385,7 +385,8 @@ import Testing
             if mode == 4 {
                 try FileManager.default.copyItem(at: f.previous, to: f.folder.appendingPathComponent(f.index.revision))
             }
-            let ticks = Mutex(0)
+            let ticks = Mutex<[Duration]>([])
+            let start = ContinuousClock.now
             var preparing = false, refused = false
             do {
                 let refreshed = try await initial.prepared(previous: mode == 2 ? nil : f.previous, preparing: {
@@ -394,7 +395,8 @@ import Testing
                     if mode == 0 { await f.hub.pending(false) }
                     if mode == 5 { await f.hub.changeRevision() }
                     return try await LinkNoodletSession.open(.own(.noodlet(id))) { try await f.hub.answer($0) }
-                }, pause: { ticks.withLock { $0 += 1 } })
+                }, now: { start + ticks.withLock { $0.reduce(.zero, +) } },
+                   pause: { delay in ticks.withLock { $0.append(delay) } })
                 if mode <= 1 {
                     #expect(refreshed.opening.grant != initial.opening.grant)
                     let result = try await refreshed.package(previous: f.previous, planned: { _ in }, progress: { _ in })
@@ -405,7 +407,15 @@ import Testing
             } catch { refused = true }
             #expect(refused == (mode == 5))
             #expect(preparing == (mode <= 1 || mode == 5))
-            #expect(ticks.withLock { $0 } == [1, 10, 0, 0, 0, 1][mode])
+            let waits = ticks.withLock { $0 }
+            if mode == 1 {
+                #expect(waits.prefix(4).elementsEqual([100, 200, 400, 800].map { Duration.milliseconds($0) }))
+                #expect(waits.dropFirst(4).allSatisfy { $0 == .seconds(1) })
+                let total = waits.reduce(Duration.zero, +)
+                #expect(total >= .seconds(9) && total <= .seconds(10))
+            } else {
+                #expect(waits == (mode == 0 || mode == 5 ? [.milliseconds(100)] : []))
+            }
         }
     }
 
@@ -418,7 +428,7 @@ import Testing
             try await initial.prepared(previous: f.previous, preparing: {}, reopen: {
                 withUnsafeCurrentTask { $0?.cancel() }
                 return initial.session
-            }, pause: {})
+            }, pause: { _ in })
         }
         var cancelled = false
         do { _ = try await task.value }

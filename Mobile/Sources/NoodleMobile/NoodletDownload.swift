@@ -78,19 +78,22 @@ struct NoodletDownload: Sendable {
     /// refresh authorises the original source again and replaces the entire grant.
     func prepared(previous: URL?, preparing: @MainActor @Sendable () -> Void,
                   reopen: @Sendable () async throws -> LinkNoodletSession,
-                  pause: @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(1)) }) async throws -> Self {
+                  now: @Sendable () -> ContinuousClock.Instant = { .now },
+                  pause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) async throws -> Self {
         try await check()
         guard let previous, opening.indexPending == true, opening.indexDigest == nil,
               opening.byteCount > NoodletIndex.maximumPart,
               FileManager.default.fileExists(atPath: previous.appendingPathComponent("noodlet.json").path),
               cache.downloaded(opening.noodletID, except: opening.revision) != nil else { return self }
         await preparing()
-        let deadline = ContinuousClock.now + .seconds(10)
+        let deadline = now() + .seconds(10)
         var latest = self
-        for _ in 0..<10 {
-            if ContinuousClock.now >= deadline { break }
-            try await pause()
+        var delay = Duration.milliseconds(100)
+        while now() + delay <= deadline {
+            try await pause(delay)
             try Task.checkCancellation()
+            guard now() < deadline else { break }
+            delay = min(delay * 2, .seconds(1))
             let fresh = try await reopen()
             let next = await fresh.noodlet
             try Task.checkCancellation()
