@@ -14,6 +14,20 @@ import ComputerServiceTesting
 /// The Noodle agent in Windows as both hosts reach it: Noodle Computer over a virtio console on the Mac, ncomputerd
 /// over QEMU's socket for the same port on Linux. A stand-in guest answers on the other end, as NoodleAgent.cs does.
 final class WindowsAgentTests: XCTestCase {
+    func testStandInGuestCanFinishAReplyAfterTheHostCloses() async throws {
+        let ends = try Self.connectedSockets()
+        let finished = expectation(description: "The guest finished answering")
+        let guest = StandInGuest(ends.guest) { frame, guest in
+            // A terminal request reached the guest just as the test tore down its host.
+            ends.host.closeFile()
+            guest.send(102, channel: frame.channel)
+            finished.fulfill()
+        }
+        defer { withExtendedLifetime(guest) {} }
+        try ends.host.write(contentsOf: WindowsAgentFrame(type: 1, channel: 7, payload: Data()).encoded)
+        await fulfillment(of: [finished], timeout: 5)
+    }
+
     func testItWaitsForTheAgentsHelloAndAnswersCalls() async throws {
         let agent = WindowsAgent()
         let guest = StandInGuest(agent.guest!) { frame, guest in
