@@ -68,7 +68,7 @@ jobs:
         # deb-src too, for the source packages of the libraries Noodle Server Computer carries.
         run: |
           sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
-          apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev cmake build-essential perl git git-lfs ca-certificates libturbojpeg0-dev libarchive-dev libbz2-dev liblzma-dev libssl-dev python3
+          apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev cmake build-essential perl git git-lfs ca-certificates golang-1.26-go libopus0 libturbojpeg0-dev libarchive-dev libbz2-dev liblzma-dev libssl-dev python3
 
       - uses: actions/checkout@v6
         with:

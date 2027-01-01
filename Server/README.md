@@ -12,9 +12,9 @@ own, and sees nothing of the server, of you or of anyone else's bots.
 The people you invite chat with their bots from Noodle on a Mac, Noodle Mobile and Noodle
 Terminal, the same way as with Noodle Hub in the menu bar. They can connect tools for their
 bots; on Linux, [Noodle Server Computer](#computers) adds computers for them and their bots, and
-[Noodle Server Applet](#noodlets) runs the noodlets their bots make. Browsers, image generation and calls stay with
-Noodle Hub on a Mac. Devices away from home are not told
-about new replies yet.
+[Noodle Server Applet](#noodlets) runs the noodlets their bots make. Linux also supports
+[Codex bot calls](#bot-calls). Call alerts and new reply notifications are separate.
+Server does not yet send background notifications for new replies.
 
 A large Linux machine can host [several independent Hubs](#multiple-hubs-on-one-linux-machine)
 under separate accounts, giving different teams or households their own Hub on the same hardware.
@@ -120,7 +120,7 @@ These steps are for Ubuntu 24.04; elsewhere, install the same packages.
 Install the packages it needs:
 
 ```
-sudo apt install bubblewrap curl libcurl4t64 libxml2 libsqlite3-0
+sudo apt install bubblewrap curl libcurl4t64 libxml2 libsqlite3-0 libopus0
 ```
 
 Download Noodle Server for
@@ -138,6 +138,8 @@ On Ubuntu 24.04, follow [AppArmor on Ubuntu 24.04](#apparmor-on-ubuntu-2404) for
 cd noodled
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin noodled
 sudo install -d -m 700 -o noodled -g noodled /var/lib/noodled
+sudo install -m 644 -o root -g root webrtc-helper.NOTICE /usr/local/bin/
+sudo install -m 755 -o root -g root webrtc-helper /usr/local/bin/
 sudo install -m 755 noodled /usr/local/bin/
 sudo install -m 755 noodlectl /usr/local/bin/
 sudo cp -R share/. /usr/local/share/
@@ -145,9 +147,13 @@ sudo install -D -m 644 noodled.yaml /etc/noodled/noodled.yaml
 sudo install -m 644 noodled.service /etc/systemd/system/
 ```
 
-To update, download it again and replace the commands and the service, then restart it:
+To update, unpack the new download in a fresh directory and open its `noodled` folder.
+Install `libopus0` for calls if it is missing. Replace the call helper and the commands
+from the same download, then restart the service:
 
 ```
+sudo install -m 644 -o root -g root webrtc-helper.NOTICE /usr/local/bin/
+sudo install -m 755 -o root -g root webrtc-helper /usr/local/bin/
 sudo install -m 755 noodled /usr/local/bin/
 sudo install -m 755 noodlectl /usr/local/bin/
 sudo cp -R share/. /usr/local/share/
@@ -255,6 +261,30 @@ addresses assigned to a selected interface. Use `noodlectl check` before restart
 The former top-level `port` and `address` settings are no longer accepted. Move them into
 `network.bindings` and `network.addresses` before upgrading. Setup asks which interface
 to use, defaults to localhost, and writes an explicit binding with router forwarding off.
+
+## Bot calls
+
+On Linux, a Codex bot can ring its owner's connected devices over their paired connection.
+Calls require a working sandbox, the packaged `webrtc-helper` beside `noodled`, and
+`libopus0`. Voice starts when the owner answers. Server and the voice provider process
+the audio. The provider receives the call reason and conversation context.
+
+To wake a sleeping iPhone, opt in when setting up Server or add this to `noodled.yaml`:
+
+```yaml
+calls:
+  push: true
+```
+
+Run `noodlectl check` and restart Server. The phone needs to be paired and reachable
+over the Hub connection to answer. Noodle Push can see the server address, Hub and
+device identifiers, the Apple routing token, call ID and timing. Caller details are
+encrypted. Push receives no audio, messages, call reason or transcript. Enabling
+call alerts does not publish Hub addresses or turn on widget updates through Push.
+
+With `push: false` or no setting, connected devices can still ring. If Push is unavailable,
+a sleeping phone may miss a call. Reconnecting during the 45-second ring period gives
+only the remaining time. Server does not send a late alert.
 
 ## Signing in
 

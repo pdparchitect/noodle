@@ -1,0 +1,74 @@
+# Copyright 2027 Petko D. Petkov (pdp)
+# SPDX-License-Identifier: FSL-1.1-ALv2
+
+name: Offline WebRTC helper
+
+'on':
+  push:
+    paths:
+      - 'Server/webrtc-helper/**'
+      - '.github/workflows/webrtc-helper.yml'
+  pull_request:
+    paths:
+      - 'Server/webrtc-helper/**'
+      - '.github/workflows/webrtc-helper.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+          sparse-checkout: Server/webrtc-helper
+
+      - name: Install the Ubuntu Go compiler before disconnecting
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends golang-1.26-go golang-1.26-src
+          test -x /usr/lib/go-1.26/bin/go
+
+      - name: Download and verify pinned modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH=/usr/lib/go-1.26/bin:/usr/bin:/bin GOROOT=/usr/lib/go-1.26
+          export GOMODCACHE="$RUNNER_TEMP/webrtc-modules"
+          Server/webrtc-helper/build.sh --download
+
+      - name: Test on loopback and build both Linux targets offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d "$RUNNER_TEMP/webrtc.XXXXXXXX")
+          trap 'rm -rf -- "$work"' EXIT
+
+          # Only the new namespace needs privilege. Drop it before any repository code.
+          sudo /usr/bin/unshare --net -- /bin/bash -euc '
+            /usr/sbin/ip link set lo up
+            exec /usr/bin/setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
+              /usr/bin/env -i HOME="$3" PATH=/usr/lib/go-1.26/bin:/usr/bin:/bin \
+              GOENV=off GOWORK=off GOTOOLCHAIN=local GOPROXY=off GOVCS="*:off" \
+              GOMODCACHE="$5/webrtc-modules" GOCACHE="$3/cache" GOTELEMETRY=off \
+              /bin/bash -euo pipefail -c "$4"
+          ' offline "$(id -u)" "$(id -g)" "$work" '
+            test "$(command -v go)" = /usr/lib/go-1.26/bin/go
+            go version
+            for arch in amd64 arm64; do
+              out="$HOME/$arch"
+              Server/webrtc-helper/build.sh "$out" "$arch"
+              test -x "$out/webrtc-helper"
+              test -s "$out/webrtc-helper.NOTICE"
+              go version -m "$out/webrtc-helper" | grep -F "GOARCH=$arch"
+            done
+          ' "$RUNNER_TEMP"
+
+      - name: Remove the private module cache
+        if: always()
+        run: |
+          GOTOOLCHAIN=local GOENV=off GOWORK=off GOMODCACHE="$RUNNER_TEMP/webrtc-modules" \
+            /usr/lib/go-1.26/bin/go clean -modcache

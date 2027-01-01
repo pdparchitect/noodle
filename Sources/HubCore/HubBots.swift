@@ -75,6 +75,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// its owner. What devices may do about grants is `approvalGranting`.
     public var approvalGrants: AgentApprovalGrants?
     private let messenger: MessengerBroker
+    /// A host without a media backend cannot offer calls to bots or their devices.
+    let voiceCallsEnabled: Bool
     /// Files arriving in pieces, until the last one lands.
     private let uploads: URL
     private var running = false
@@ -179,7 +181,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     public init(repository: WorkspaceRepository, runtime: AgentRuntimeCoordinator, access: HubAccess,
                 connections: HubConnections, computers: (any HubComputing)?, browsers: (any HubBrowsing)?,
                 applets: (any HubNoodletRunning)?, uploads: URL, readMarks: URL, pins: URL?, notifications: URL?,
-                shares: PrivateShares? = nil) {
+                shares: PrivateShares? = nil, voiceCallsEnabled: Bool = true) {
+        self.voiceCallsEnabled = voiceCallsEnabled
         self.shares = shares ?? PrivateShares(repository: repository, key: PrivateShares.temporaryKey())
         self.uploads = uploads
         readMarksURL = readMarks
@@ -198,7 +201,9 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         messenger.onWakesChanged = { [weak self] id in
             Task { @MainActor in guard let self else { return }; self.runtime.refreshWakes(for: id, repository: self.repository) }
         }
-        messenger.onCallRequested = { [weak self] id in Task { @MainActor in self?.ringCall(of: id) } }
+        if voiceCallsEnabled {
+            messenger.onCallRequested = { [weak self] id in Task { @MainActor in self?.ringCall(of: id) } }
+        }
         messenger.onTasksChanged = { [weak self] id in
             Task { @MainActor in
                 guard let self else { return }
@@ -414,7 +419,10 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         let users = Set(access.users.filter(\.isSuspended).map(\.id))
         let agents = (try? repository.loadAgents()) ?? []
         let suspended = Set(agents.filter { access.owner(ofBot: $0.id).map(users.contains) ?? false }.map(\.id))
-        for call in Array(calls.values) where suspended.contains(call.agentID) {
+        for request in ringing.values where suspended.contains(request.agentID) {
+            endUnansweredCall(request, .missed, at: Date())
+        }
+        for call in Array(calls.values) where users.contains(call.userID) || suspended.contains(call.agentID) {
             finish(call, failure: "This user is suspended.", hangingUp: true)
         }
         runtime.suspendedAgentIDs = suspended
@@ -424,6 +432,9 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// A personal Mac's bots are Noodle's own and name nobody.
     public func synchronizeOwners() {
         guard !access.isPersonal else { return }
+        for call in Array(calls.values) where !canOpen(call.conversationID, for: call.userID) {
+            finish(call, failure: "This conversation is no longer available.", hangingUp: true)
+        }
         for agent in (try? repository.loadAgents()) ?? [] {
             let user = access.owner(ofBot: agent.id).flatMap { id in access.users.first { $0.id == id } }
             try? repository.updateAgentOwner(agent, owner: user.map { AgentOwner(id: $0.id, name: $0.name) })
@@ -565,6 +576,9 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     public func synchronizeToolSkills() { toolBroker?.synchronizeSkills() }
 
     public func stop() {
+        // Leave a pending request on disk for its original deadline on restart.
+        ringing.removeAll()
+        for call in Array(calls.values) { finish(call, failure: nil, hangingUp: true) }
         applets?.start(agents: [])
         connections.store.stopWatching()
         toolBroker?.stop()
@@ -1879,11 +1893,16 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         let agentID: UUID
         let conversationID: UUID
         let peer: any VoiceCallPeering
+        let userID: UUID
+        let send: @MainActor (LinkCallEvent) -> Void
         var cardID: UUID?
         var lines: [VoiceCallLine] = []
         /// The call the bot placed that this answers, until it connects.
         var answered: AgentCallRequest?
-        init(agentID: UUID, conversationID: UUID, peer: any VoiceCallPeering) {
+        init(agentID: UUID, conversationID: UUID, peer: any VoiceCallPeering, userID: UUID,
+             send: @escaping @MainActor (LinkCallEvent) -> Void) {
+            self.userID = userID
+            self.send = send
             self.agentID = agentID
             self.conversationID = conversationID
             self.peer = peer
@@ -1894,6 +1913,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     private var calls: [UUID: Call] = [:]
     /// Calls bots placed with `messenger --call` that ring on their owners' devices, by call.
     private var ringing: [UUID: AgentCallRequest] = [:]
+    /// A restart restores in-app rings, never a second Push attempt.
+    var onNewRing: ((UUID, LinkIncomingCall) -> Void)?
     /// Picks a voice for a bot without one from its name; tests pass their own.
     public var voiceGuesser: any VoicePresentationGuessing = AppleVoicePresentationGuesser()
     /// Connects a call to the bot's voice service; nil on a Hub that takes no calls. Tests pass their own.
@@ -1915,14 +1936,15 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// running. The Hub holds the call's connection to the bot's voice: the device's audio frames go
     /// to the returned call's `hear`, and the bot's come back through `sendAudio`. `send` gets the
     /// events, ending with `ended`.
-    public func startCall(_ start: LinkCallStart, for user: HubUser, send: @escaping @MainActor (LinkCallEvent) -> Void,
+    public func startCall(_ start: LinkCallStart, for user: HubUser, connected: @MainActor () -> Bool = { true },
+                          send: @escaping @MainActor (LinkCallEvent) -> Void,
                           sendAudio: @escaping @Sendable (Data) -> Void) async throws -> HubCall {
         let (conversation, bots) = try ownedConversation(start.conversationID, by: user)
         guard conversation.kind == .direct, let agent = bots.first, agent.archivedAt == nil,
               agent.harnessIdentifier.flatMap(HarnessProvider.init(rawValue:))?.voices.isEmpty == false else {
             throw LinkError("This bot cannot take calls.")
         }
-        guard let makeCallPeer, let makeCallAudio else { throw LinkError("This Noodle Hub does not take calls.") }
+        guard voiceCallsEnabled, let makeCallPeer, let makeCallAudio else { throw LinkError("This Noodle Hub does not take calls.") }
         guard running || watching else { throw LinkError("This Hub is not running bots right now.") }
         if conversation.guest != nil {
             guard let owner = access.owner(ofBot: agent.id).flatMap({ id in access.users.first { $0.id == id } }),
@@ -1939,26 +1961,34 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             VoiceCallIdentity(name: agent.displayName, description: agent.publicDescription, backstory: $0)
         }
         // Answering is checked last, after waiting for the voice, so two devices cannot both answer.
+        guard connected(), running || watching, canOpen(conversation.id, for: user.id),
+              access.users.contains(where: { $0.id == user.id && !$0.isSuspended }) else {
+            throw LinkError("This conversation is no longer available.")
+        }
+        try requireTokens(for: [agent], from: user)
         let answered = try answer(start.answering, in: conversation, for: user)
         if let previous = calls[conversation.id] { finish(previous, failure: nil, hangingUp: true) }
         runtime.start(agent: agent, repository: repository)
         let peer = makeCallPeer()
         let hear: @Sendable (Data) -> Void
         do { hear = try makeCallAudio(peer, sendAudio) } catch {
+            peer.close()
             if let answered { leaveUnanswered(answered, .missed, at: Date()) }
             throw error
         }
-        let call = Call(agentID: agent.id, conversationID: conversation.id, peer: peer)
+        let call = Call(agentID: agent.id, conversationID: conversation.id, peer: peer, userID: user.id, send: send)
         call.answered = answered
         calls[conversation.id] = call
         peer.onFailure = { [weak self, weak call] in
             guard let self, let call, self.calls[call.conversationID] === call else { return }
             let lost = "The call connection was lost."
             self.finish(call, failure: lost, hangingUp: true)
-            send(.ended(lost))
         }
         do {
             try await peer.place({ [runtime] offer, events in
+                guard self.calls[conversation.id] === call, connected(), self.canOpen(conversation.id, for: user.id) else {
+                    throw LinkError("The call is no longer available.")
+                }
                 try runtime.startVoiceCall(agentID: agent.id, VoiceCallRequest(
                     offer: offer, voice: voice, conversationID: conversation.id,
                     personName: user.name, identity: identity, recentLines: Array(recentLines),
@@ -1983,13 +2013,15 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                     send(.line(LinkCallLine(speaker: line.speaker == .person ? .you : .bot, text: line.text, at: line.at)))
                 case .ended(let detail):
                     self.finish(call, failure: detail, hangingUp: false)
-                    send(.ended(detail))
                 }
             }
         } catch {
-            if calls[conversation.id] === call { calls[conversation.id] = nil }
-            peer.close()
-            leaveMissedIfAnswered(call)
+            if calls[conversation.id] === call {
+                calls[conversation.id] = nil
+                call.peer.onFailure = nil
+                peer.close()
+                leaveMissedIfAnswered(call)
+            }
             throw error
         }
         return HubCall(hear: hear) { [weak self, weak call] in
@@ -1998,12 +2030,18 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         }
     }
 
+    func closeCall(in conversation: UUID, for user: UUID) {
+        guard let call = calls[conversation], call.userID == user else { return }
+        finish(call, failure: "This conversation is no longer available.", hangingUp: true)
+    }
+
     private func finish(_ call: Call, failure: String?, hangingUp: Bool) {
         calls[call.conversationID] = nil
         leaveMissedIfAnswered(call)
         call.peer.onFailure = nil
         call.peer.close()
         if hangingUp { runtime.endVoiceCall(agentID: call.agentID) }
+        call.send(.ended(failure))
         guard let cardID = call.cardID,
               let card = try? repository.finishVoiceCall(messageID: cardID, conversationID: call.conversationID,
                                                          lines: call.lines, endedAt: Date()) else { return }
@@ -2018,13 +2056,20 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// Rings a call one of the bots placed on its owner's devices, or leaves it as missed when it can
     /// no longer ring. Nothing connects to the bot's voice until a device answers it with `startCall`.
     public func ringCall(of agentID: UUID, now: Date = Date()) {
+        ringCall(of: agentID, now: now, restoring: false)
+    }
+
+    private func ringCall(of agentID: UUID, now: Date, restoring: Bool) {
         // A bot devices don't see rings only on the Mac.
         guard let request = repository.pendingCall(agentID: agentID), ringing[request.id] == nil, isShared(agentID) else { return }
-        guard request.expiresAt > now, let owner = access.owner(ofBot: agentID) else {
+        guard voiceCallsEnabled, request.expiresAt > now, let owner = access.owner(ofBot: agentID),
+              access.users.contains(where: { $0.id == owner && !$0.isSuspended }) else {
             return endUnansweredCall(request, .missed, at: now)
         }
         ringing[request.id] = request
-        onChange?(owner, .callRinging(LinkIncomingCall(request, now: now)))
+        let call = LinkIncomingCall(request, now: now)
+        onChange?(owner, .callRinging(call))
+        if !restoring { onNewRing?(owner, call) }
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(max(0, request.expiresAt.timeIntervalSince(now))))
             self?.expireCalls(at: Date())
@@ -2033,7 +2078,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
 
     /// Calls that rang when the Hub stopped ring on for what is left of them, or are left as missed.
     public func ringPendingCalls(now: Date = Date()) {
-        for agent in (try? repository.loadAgents()) ?? [] { ringCall(of: agent.id, now: now) }
+        for agent in (try? repository.loadAgents()) ?? [] { ringCall(of: agent.id, now: now, restoring: true) }
     }
 
     /// Ends the calls that rang for too long as missed.
@@ -2043,7 +2088,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
 
     /// The calls ringing for a user now, oldest first, for a device that subscribes while they ring.
     public func ringingCalls(for user: UUID, now: Date = Date()) -> [LinkIncomingCall] {
-        ringing.values.filter { access.owner(ofBot: $0.agentID) == user }
+        ringing.values.filter { $0.expiresAt > now && access.owner(ofBot: $0.agentID) == user }
             .sorted { $0.requestedAt < $1.requestedAt }.map { LinkIncomingCall($0, now: now) }
     }
 
@@ -2051,7 +2096,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     public func declineCall(_ id: UUID, for user: HubUser) throws {
         guard let request = ringing[id] else { return }
         guard access.owner(ofBot: request.agentID) == user.id else { throw LinkError("That call is not yours.") }
-        endUnansweredCall(request, .declined, at: Date())
+        let now = Date()
+        endUnansweredCall(request, request.expiresAt > now ? .declined : .missed, at: now)
     }
 
     /// Takes the ringing call a device answers, once. Every device stops ringing.
@@ -2059,10 +2105,17 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         guard let id else { return nil }
         guard let request = ringing[id], request.conversationID == conversation.id,
               access.owner(ofBot: request.agentID) == user.id else { throw LinkError("That call is no longer ringing.") }
-        ringing[id] = nil
-        onChange?(user.id, .callStopped(id: id))
+        let now = Date()
+        guard request.expiresAt > now else {
+            endUnansweredCall(request, .missed, at: now)
+            throw LinkError("That call is no longer ringing.")
+        }
+        guard try repository.endCall(agentID: request.agentID, id: id) != nil else {
+            stopRinging(id)
+            throw LinkError("That call is no longer ringing.")
+        }
+        stopRinging(id)
         onCallStopped?(id)
-        _ = try? repository.endCall(agentID: request.agentID, id: id)
         return request
     }
 
@@ -3048,7 +3101,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                        status: agent.status, archivedAt: agent.archivedAt, background: background(of: conversation.id),
                        // On the owner's own Mac, those are people on another Hub.
                        sharedWith: access.isPersonal ? [] : direct.compactMap(\.guest?.id),
-                       canCall: agent.harnessIdentifier.flatMap(HarnessProvider.init(rawValue:))?.voices.isEmpty == false,
+                       canCall: voiceCallsEnabled && agent.harnessIdentifier.flatMap(HarnessProvider.init(rawValue:))?.voices.isEmpty == false,
                        pinnedAt: pins[conversation.id], pause: pause(of: agent),
                        suspendedUntil: agent.isSuspended() ? agent.suspendedUntil : nil,
                        tasks: tasks(of: agent, direct: conversation.id, conversations: conversations),
@@ -3103,7 +3156,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         return LinkBot(id: agent.id, conversationID: conversation.id, draft: draft, createdAt: agent.createdAt,
                        phase: LinkBotPhase(rawValue: phase(of: agent).rawValue),
                        readUpTo: readMarks[conversation.id], background: background(of: conversation.id), owner: owner.name,
-                       canCall: agent.harnessIdentifier.flatMap(HarnessProvider.init(rawValue:))?.voices.isEmpty == false,
+                       canCall: voiceCallsEnabled && agent.harnessIdentifier.flatMap(HarnessProvider.init(rawValue:))?.voices.isEmpty == false,
                        pinnedAt: pins[conversation.id], pause: pause(of: agent, forOwner: false),
                        suspendedUntil: agent.isSuspended() ? agent.suspendedUntil : nil)
     }

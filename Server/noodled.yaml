@@ -7,6 +7,12 @@
 # applets:
 #   allow-sharing: true
 
+# Linux Codex calls can ring connected devices without Push. To wake a sleeping phone,
+# opt in below. Noodle Push sees the server address, device and Hub identifiers, routing
+# token, call ID and timing. Caller details are encrypted. Audio never goes through Push.
+# calls:
+#   push: true
+
 # What devices call this server.
 name: Home Server
 

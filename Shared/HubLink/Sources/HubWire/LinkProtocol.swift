@@ -1598,7 +1598,9 @@ public struct LinkStatus: Codable, Equatable, Sendable {
     /// after Push said the phone must register again; the device sends a new one then, or once this nears.
     public var callPushExpiresAt: Date?
     public var supportsWidgets: Bool { widgetAccess == true }
-    public var supportsWidgetPush: Bool { supportsWidgets && ringsThroughPush }
+    /// Older Hubs offered widget refresh whenever they could wake a phone for a call.
+    public var supportsWidgetPush: Bool { supportsWidgets && (widgetPush ?? ringsThroughPush) }
+    public var widgetPush: Bool?
     public var widgetAccess: Bool?
     /// A dedicated request retrieves the key. It must never be part of status or diagnostics.
     public var addressLookup: Bool?
@@ -1688,7 +1690,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case hubName, userName, planName, harnesses, endpoints, protocolVersion, canPairDevices, isAdmin, canShareBots, userID, avatar, imageModel,
-             keepsAnnotations, signsInToBrowsers, ringsThroughPush, callPushExpiresAt, addressLookup, widgetAccess, widgetPushExpiresAt, explainsPauses, mutesGroups,
+             keepsAnnotations, signsInToBrowsers, ringsThroughPush, callPushExpiresAt, addressLookup, widgetAccess, widgetPush, widgetPushExpiresAt, explainsPauses, mutesGroups,
              notifiesMentions, groupNotifications, suspendsBots, stopsBots, hostsGroupMembers, showsActivity, browsesComputerFiles,
              opensComputerTerminals, hasLibrary, acceptsNoodlets, streamsNoodlets, offersComputers, offersBrowsers, offersNoodlets
     }
@@ -1712,6 +1714,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         ringsThroughPush = try c.decode(.ringsThroughPush, or: false)
         addressLookup = try c.decodeIfPresent(Bool.self, forKey: .addressLookup)
         widgetAccess = try c.decodeIfPresent(Bool.self, forKey: .widgetAccess)
+        widgetPush = try c.decodeIfPresent(Bool.self, forKey: .widgetPush)
         widgetPushExpiresAt = try c.decodeIfPresent(Date.self, forKey: .widgetPushExpiresAt)
         callPushExpiresAt = try c.decodeIfPresent(Date.self, forKey: .callPushExpiresAt)
         explainsPauses = try c.decode(.explainsPauses, or: false)

@@ -10,6 +10,15 @@ import XCTest
 
 final class ServerConfigurationTests: XCTestCase {
     #if os(Linux)
+    func testCallPushRequiresExplicitConsent() throws {
+        XCTAssertFalse(try ServerConfiguration(yaml: "").callPush)
+        XCTAssertFalse(try ServerConfiguration(yaml: "calls: {}").callPush)
+        XCTAssertFalse(try ServerConfiguration(yaml: "calls:\n  push: false").callPush)
+        XCTAssertTrue(try ServerConfiguration(yaml: "calls:\n  push: true").callPush)
+        XCTAssertThrowsError(try ServerConfiguration(yaml: "calls:\n  push: sometimes"))
+        XCTAssertThrowsError(try ServerConfiguration(yaml: "calls:\n  other: true"))
+    }
+
     func testNoodletSharingRequiresOptIn() throws {
         XCTAssertFalse(try ServerConfiguration(yaml: "applets: {}").applets?.allowSharing ?? true)
         XCTAssertTrue(try ServerConfiguration(yaml: "applets:\n  allow-sharing: true").applets?.allowSharing == true)

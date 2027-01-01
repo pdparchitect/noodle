@@ -22,6 +22,7 @@ final class ServerSetupTests: XCTestCase {
     /// Answers given in order, and everything setup said, ran and wrote.
     private final class Machine: SetupConversation, SetupSystem, @unchecked Sendable {
         var answers: [String]
+        var allowPush = false
         var said: [String] = []
         var ran: [[String]] = []
         var programs: [String: String]
@@ -31,6 +32,7 @@ final class ServerSetupTests: XCTestCase {
         var needsProfile = false
         var loadStatus: Int32 = 0
         var probeStatus: Int32 = 78
+        var failHelperCopy = false
         func shouldProbeInstalledSandbox(_ installed: URL) -> Bool { needsProfile }
         /// The package manager this machine has, by its program.
         var manager = "apt-get"
@@ -48,6 +50,7 @@ final class ServerSetupTests: XCTestCase {
         func say(_ text: String) { said.append(text) }
         func ask(_ question: String, default value: String?) -> String {
             said.append(question)
+            if question.hasPrefix("Wake sleeping phones") { return allowPush ? "y" : (value ?? "") }
             if question.hasPrefix("Which interface or IP") { return "all" }
             let answer = answers.isEmpty ? "" : answers.removeFirst()
             return answer.isEmpty ? value ?? "" : answer
@@ -59,6 +62,9 @@ final class ServerSetupTests: XCTestCase {
 
         func run(_ command: [String], interactive: Bool) -> Int32 {
             ran.append(command)
+            if failHelperCopy && command.first == "/usr/bin/install" && command.contains(where: { $0.hasSuffix("/webrtc-helper") }) {
+                return 1
+            }
             if command.last == "--probe-sandbox" { return probeStatus }
             if command.first == "/usr/sbin/apparmor_parser" { return loadStatus }
             if let install = Self.installs.first(where: { command.starts(with: $0) }) {
@@ -166,6 +172,81 @@ final class ServerSetupTests: XCTestCase {
     }
     #endif
 
+    #if os(Linux)
+    private func callSetup(_ machine: Machine, includeHelper: Bool = true, includeNotice: Bool = true) throws {
+        let download = paths().running.deletingLastPathComponent()
+        let manager = FileManager.default
+        try manager.createDirectory(at: download, withIntermediateDirectories: true)
+        try manager.createDirectory(at: paths().configuration.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if includeHelper { try Data("test helper".utf8).write(to: download.appendingPathComponent("webrtc-helper")) }
+        if includeNotice { try Data("test notices".utf8).write(to: download.appendingPathComponent("webrtc-helper.NOTICE")) }
+        try Data("name: Trial\n".utf8).write(to: paths().configuration)
+        try ServerSetup(conversation: machine, system: machine, paths: paths()).run()
+    }
+
+    func testLinuxCallHelperStagesBothFilesAsRootBeforeUpgrading() throws {
+        let machine = Machine(answers: ["", "yes"])
+        try callSetup(machine)
+        XCTAssertTrue(machine.ran.contains(["apt-get", "install", "-y", "libopus0"]))
+        let copies = machine.ran.filter { $0.first == "/usr/bin/install" }
+        let moves = machine.ran.filter { $0.first == "/usr/bin/mv" }
+        XCTAssertEqual(copies.count, 2)
+        XCTAssertEqual(moves.count, 2)
+        let download = paths().running.deletingLastPathComponent()
+        let bin = paths().installed.deletingLastPathComponent()
+        for (name, mode) in [("webrtc-helper", "755"), ("webrtc-helper.NOTICE", "644")] {
+            let source = download.appendingPathComponent(name).path
+            let copy = try XCTUnwrap(copies.first { $0.contains(source) })
+            let temporary = try XCTUnwrap(copy.last)
+            XCTAssertEqual(copy, ["/usr/bin/install", "-T", "-o", "root", "-g", "root", "-m", mode, source, temporary])
+            XCTAssertTrue(temporary.hasPrefix(bin.path + "/." + name + "."))
+            XCTAssertTrue(moves.contains(["/usr/bin/mv", "-fT", temporary, bin.appendingPathComponent(name).path]))
+        }
+        let lastCopy = try XCTUnwrap(machine.ran.lastIndex { $0.first == "/usr/bin/install" })
+        let firstMove = try XCTUnwrap(machine.ran.firstIndex { $0.first == "/usr/bin/mv" })
+        let daemon = try XCTUnwrap(machine.ran.firstIndex { $0.contains(paths().running.path) })
+        XCTAssertLessThan(lastCopy, firstMove)
+        XCTAssertLessThan(firstMove, daemon)
+    }
+
+    func testIncompleteOrLinkedDownloadDoesNotReplaceInstalledBinaries() throws {
+        let machine = Machine(answers: ["", ""])
+        XCTAssertThrowsError(try callSetup(machine, includeHelper: false))
+        let helper = paths().running.deletingLastPathComponent().appendingPathComponent("webrtc-helper")
+        try FileManager.default.createSymbolicLink(at: helper, withDestinationURL: paths().configuration)
+        XCTAssertThrowsError(try callSetup(machine, includeHelper: false))
+        XCTAssertTrue(machine.ran.isEmpty)
+    }
+
+    func testStandaloneUpgradeCannotReuseAnOldHelper() throws {
+        let machine = Machine(answers: [""])
+        let bin = paths().installed.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let old = bin.appendingPathComponent("webrtc-helper")
+        try Data("old".utf8).write(to: old)
+        XCTAssertThrowsError(try callSetup(machine, includeHelper: false, includeNotice: false))
+        XCTAssertEqual(try Data(contentsOf: old), Data("old".utf8))
+        XCTAssertTrue(machine.ran.isEmpty)
+    }
+
+    func testFailedHelperCopyLeavesPreviousInstallAlone() throws {
+        let machine = Machine(answers: [""], packages: ["bubblewrap", "libopus0"])
+        machine.failHelperCopy = true
+        XCTAssertThrowsError(try callSetup(machine))
+        XCTAssertEqual(machine.ran.filter { $0.first == "/usr/bin/install" }.count, 2)
+        XCTAssertFalse(machine.ran.contains { $0.first == "/usr/bin/mv" || $0.contains(paths().running.path) })
+        XCTAssertFalse(machine.ran.contains { $0.first == "apt-get" })
+    }
+
+    func testDecliningOpusStillInstallsServer() throws {
+        let machine = Machine(answers: ["", "n"])
+        try callSetup(machine)
+        XCTAssertFalse(machine.ran.contains { $0.first == "apt-get" })
+        XCTAssertTrue(machine.said.contains { $0.contains("Calls are unavailable") })
+        XCTAssertTrue(machine.ran.contains { $0.contains(paths().running.path) })
+    }
+    #endif
+
     func testSetupInstallsTheStandaloneExecutable() throws {
         let machine = Machine(answers: ["", "n"], programs: ["codex": "/usr/local/bin/codex"], packages: ["bubblewrap"])
         machine.manager = "pacman"
@@ -219,6 +300,18 @@ final class ServerSetupTests: XCTestCase {
                       "\(machine.ran)")
     }
 
+    func testSetupSavesCallPushOnlyWhenAccepted() throws {
+        let machine = Machine(answers: ["y", "", "noodle.example.com", "y", "y", "Ada", "n", "n"], packages: [])
+        machine.allowPush = true
+        try ServerSetup(conversation: machine, system: machine, paths: paths(), now: Date(timeIntervalSince1970: 0)).run()
+        #if os(Linux)
+        XCTAssertTrue(try ServerConfiguration(contentsOf: paths().configuration).callPush)
+        #else
+        XCTAssertFalse(machine.said.contains { $0.hasPrefix("Wake sleeping phones") })
+        XCTAssertFalse(try ServerConfiguration(contentsOf: paths().configuration).callPush)
+        #endif
+    }
+
     func testAFreshMachineEndsWithARunningServerAndAnInvitation() throws {
         // Install bubblewrap, the name, the address, install both harnesses, the admin's name, and
         // sign in to each.
@@ -233,6 +326,7 @@ final class ServerSetupTests: XCTestCase {
         XCTAssertTrue(text.contains("  claude-code:\n"), text)
         XCTAssertTrue(text.contains("  codex: \"/usr/local/bin/codex\""), text)
         let configuration = try ServerConfiguration(contentsOf: paths().configuration, find: machine.noodledFinds(_:))
+        XCTAssertFalse(configuration.callPush)
         XCTAssertEqual(configuration.name, "studio")
         XCTAssertEqual(configuration.network.addresses.first?.host, "noodle.example.com")
         XCTAssertEqual(configuration.harnesses, [.claudeCode: "/usr/local/bin/claude", .codex: "/usr/local/bin/codex"])

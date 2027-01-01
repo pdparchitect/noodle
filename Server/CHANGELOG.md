@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- On Linux, Codex bots can call their owner on connected devices. Setup offers optional Noodle Push alerts to wake a sleeping iPhone.
+
 ## [0.29.0] - 2027-01-02
 
 ### Added
