@@ -6,6 +6,10 @@ import Foundation
 public struct ToolRequest: Codable, Hashable, Sendable, Identifiable {
     public enum State: String, Codable, Sendable { case waiting, connected, declined, withdrawn, expired }
 
+    public var rowPreview: String {
+        state == .waiting && expiresAt > Date() ? "Wants to Use \(name)" : "Asked to use \(name)"
+    }
+
     public var outcomeNote: String {
         switch state {
         case .connected: return "You were given \(name). Continue the task that needed it."

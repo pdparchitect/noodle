@@ -3345,6 +3345,8 @@ final class NoodleStore {
     /// harness, are left out.
     func preview(for conversation: BotConversation) -> String {
         guard let message = messages(for: conversation).last(where: { $0.author != .system }) else { return "No messages yet" }
+        // An answer changes the card state without changing the message ID or fallback text.
+        if message.toolRequest != nil { return ConversationRowDetail.latestMessage(in: [message]) }
         if let cached = previewTexts[conversation.id], cached.messageID == message.id, cached.body == message.body { return cached.text }
         let text = ConversationRowDetail.latestMessage(in: [message])
         previewTexts[conversation.id] = (message.id, message.body, text)
