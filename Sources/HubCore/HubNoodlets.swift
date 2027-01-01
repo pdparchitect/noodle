@@ -25,6 +25,7 @@ struct HubSharedNoodlet {
         /// Whether the user may still open it, as they could when they did.
         let mayOpen: @MainActor () -> Bool
         let archive: UUID
+        let indexed: Bool
         /// The archive's size, as Applets from before it was packed in the background tell it.
         let byteCount: Int
         var used: Date
@@ -158,9 +159,10 @@ struct HubSharedNoodlet {
         grants = grants.filter { now().timeIntervalSince($0.value.used) < Self.lifetime }
         let grant = UUID()
         grants[grant] = Grant(user: user.id, noodlet: noodlet, bot: request.owner, mayOpen: mayOpen,
-                              archive: archive, byteCount: byteCount, used: now())
+                              archive: archive, indexed: response.indexDigest != nil, byteCount: byteCount, used: now())
         return LinkNoodlet(grant: grant, noodletID: noodlet, revision: revision, byteCount: size,
-                           manifest: try JSONEncoder().encode(manifest))
+                           manifest: try JSONEncoder().encode(manifest), indexDigest: response.indexDigest,
+                           archiveBytes: response.archiveBytes, indexPending: response.indexPending)
     }
 
     /// A piece of the noodlet's archive from `offset`, and the archive's size; nothing and no size
@@ -174,6 +176,50 @@ struct HubSharedNoodlet {
         let response = try await applets.companion(request)
         let data = response.data ?? Data()
         return (data, response.byteCount ?? (data.isEmpty ? 0 : grant.byteCount))
+    }
+
+    /// The grant names one opening, not a general content store. Recheck access after the companion answers.
+    private func update(_ id: UUID, for user: UUID, offset: Int? = nil,
+                        parts: [AppletPartRequest]? = nil) async throws -> AppletResponse {
+        let grant = try granted(id, to: user)
+        guard grant.indexed else { throw LinkError(LinkProtocol.unknownRequest) }
+        var request = AppletRequest(.noodletUpdate)
+        request.artifactID = grant.archive
+        request.owner = grant.bot
+        request.offset = offset
+        request.partRequests = parts
+        let result = try await applets.companion(request)
+        _ = try granted(id, to: user)
+        return result
+    }
+
+    func index(_ page: LinkNoodletIndexRequest, for user: UUID) async throws -> LinkResponse {
+        guard page.offset >= 0 else { throw LinkError("Invalid index offset.") }
+        let answer = try await update(page.grant, for: user, offset: page.offset)
+        guard let data = answer.data, let total = answer.byteCount, !data.isEmpty,
+              data.count <= LinkProtocol.chunkSize, page.offset < total, data.count <= total - page.offset else {
+            throw LinkError("The noodlet index is unavailable.")
+        }
+        return .chunk(data: data, total: total)
+    }
+
+    func parts(_ batch: LinkNoodletPartsRequest, for user: UUID) async throws -> LinkResponse {
+        guard (1...LinkNoodletPartsRequest.maximumParts).contains(batch.parts.count),
+              batch.parts.allSatisfy({ $0.offset >= 0 && $0.offset < 1 << 20 && $0.id.utf8.count == 64 }) else {
+            throw LinkError("Invalid noodlet part request.")
+        }
+        let answer = try await update(batch.grant, for: user, parts: batch.parts.map { .init(id: $0.id, offset: $0.offset) })
+        guard let slices = answer.partSlices, !slices.isEmpty, slices.count <= batch.parts.count else {
+            throw LinkError("The requested noodlet parts are unavailable.")
+        }
+        var budget = LinkProtocol.chunkSize
+        return .noodletSlices(try zip(batch.parts, slices).map { asked, slice in
+            guard slice.id == asked.id, slice.offset == asked.offset, !slice.data.isEmpty, slice.data.count <= budget else {
+                throw LinkError("Invalid noodlet part reply.")
+            }
+            budget -= slice.data.count
+            return .init(id: slice.id, offset: slice.offset, data: slice.data)
+        })
     }
 
     /// Takes a piece of a page's call, and once it has them all, what the noodlet answered.

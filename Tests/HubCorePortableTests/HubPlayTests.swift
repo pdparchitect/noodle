@@ -12,6 +12,9 @@ import XCTest
 @MainActor final class HubPlayTests: XCTestCase {
     private final class Runner: HubNoodletRunning {
         var revision: String?
+        let artifact = UUID()
+        var indexDigest: String?
+        var updateCalls = 0
         var offsets = [Int]()
         var item = AppletItem(path: "", title: "Chess", runtime: "html")
         func start(agents: [AgentRecord]) {}
@@ -20,6 +23,27 @@ import XCTest
         func companion(_ request: AppletRequest) async throws -> AppletResponse {
             var response = AppletResponse()
             response.title = item.title
+            if request.operation == .archive {
+                response.artifactID = artifact
+                response.revision = "r1"
+                response.manifest = item.manifest
+                response.byteCount = 5000
+                response.indexDigest = indexDigest
+                response.indexPending = indexDigest == nil ? true : nil
+                response.archiveBytes = 4000
+            }
+            if request.operation == .noodletUpdate {
+                guard request.artifactID == artifact, request.owner == item.bot?.lowercased() else {
+                    throw LinkError("Wrong artifact or owner")
+                }
+                updateCalls += 1
+                if let parts = request.partRequests {
+                    response.partSlices = parts.map { .init(id: $0.id, offset: $0.offset, data: Data([2])) }
+                } else {
+                    response.data = Data([1])
+                    response.byteCount = 1
+                }
+            }
             if request.includePreview == true, let revision {
                 response.previewRevision = revision
                 if let offset = request.offset {
@@ -38,6 +62,49 @@ import XCTest
             return response
         }
         func liveView(_ request: AppletRequest) async throws -> any HubLiveView { throw LinkError("No live view") }
+    }
+
+    func testIndexAndPartSlicesRequireTheCurrentUsersLiveGrant() async throws {
+        let runner = Runner(), hub = try TestHub(self, applets: runner)
+        try await hub.start()
+        let owner = try hub.access.addUser(named: "Ada")
+        let other = try hub.access.addUser(named: "Lee")
+        let phone = try await hub.device("Phone", of: owner)
+        let outsider = try await hub.device("Mac", of: other)
+        let agent = try hub.repository.createAgent(named: "Kai").agent
+        hub.access.setOwner(owner, ofBot: agent.id)
+        let id = UUID()
+        runner.item.noodletID = id
+        runner.item.bot = agent.id.uuidString
+        runner.item.manifest = NoodletManifest(title: "Chess")
+        guard case .noodlet(let old) = try await phone.request(.ownNoodlet(id: id)) else { return XCTFail("Missing archive") }
+        XCTAssertNil(old.indexDigest)
+        XCTAssertEqual(old.indexPending, true)
+        runner.indexDigest = String(repeating: "a", count: 64)
+        guard case .noodlet(let opened) = try await phone.request(.ownNoodlet(id: id)) else { return XCTFail("Missing archive") }
+        XCTAssertEqual(opened.indexDigest, runner.indexDigest)
+        XCTAssertNil(opened.indexPending)
+        XCTAssertEqual(opened.archiveBytes, 4000)
+        let part = LinkNoodletPart(id: String(repeating: "b", count: 64), offset: 524288)
+        let page = LinkRequest.noodletIndex(.init(grant: opened.grant, offset: 0))
+        let batch = LinkRequest.noodletParts(.init(grant: opened.grant, parts: [part]))
+        let index = try await phone.request(page)
+        let slices = try await phone.request(batch)
+        XCTAssertEqual(index, .chunk(data: Data([1]), total: 1))
+        XCTAssertEqual(slices, .noodletSlices([.init(id: part.id, offset: part.offset, data: Data([2]))]))
+        for bad in [LinkRequest.noodletIndex(.init(grant: old.grant, offset: 0)),
+                    .noodletIndex(.init(grant: opened.grant, offset: -1)),
+                    .noodletParts(.init(grant: opened.grant, parts: Array(repeating: part, count: 129)))] {
+            do { _ = try await phone.request(bad); XCTFail("Accepted an invalid request") } catch {}
+        }
+        for ask in [page, batch] {
+            do { _ = try await outsider.request(ask); XCTFail("Shared another user’s grant") } catch {}
+        }
+        hub.access.setOwner(other, ofBot: agent.id)
+        for ask in [page, batch] {
+            do { _ = try await phone.request(ask); XCTFail("Access had been revoked") } catch {}
+        }
+        XCTAssertEqual(runner.updateCalls, 2)
     }
 
     func testCardClipIsBoundToThePostedAttachmentAndCurrentRevision() async throws {

@@ -326,6 +326,10 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     /// A piece of the noodlet a `noodlet` answer readied, starting at `offset`. Answered with `chunk`,
     /// empty and with no total while the Hub is still packing it.
     case noodletArchive(grant: UUID, offset: Int)
+    /// A page of the exact index bytes named on opening. Answered with chunk.
+    case noodletIndex(LinkNoodletIndexRequest)
+    /// Ordered ranges of this revision’s files or parts. Answered with noodletSlices.
+    case noodletParts(LinkNoodletPartsRequest)
     /// A piece of one call a noodlet running on this device makes on its data and secrets, which
     /// stay on the Hub. Answered with `done` until the last piece, then with `noodletAnswer`.
     case noodletCall(LinkNoodletCall)
@@ -665,7 +669,17 @@ public struct LinkNoodlet: Codable, Equatable, Sendable {
     /// Its noodlet.json, which says how it wants to run before its files are fetched.
     public var manifest: Data
 
-    public init(grant: UUID, noodletID: UUID, revision: String, byteCount: Int, manifest: Data) {
+    /// SHA-256 of the paged JSON index, absent while preparing it or on older Hubs.
+    public var indexDigest: String?
+    /// True only while an index is being built. Reopen the same source for a fresh grant.
+    public var indexPending: Bool?
+    public var archiveBytes: Int?
+
+    public init(grant: UUID, noodletID: UUID, revision: String, byteCount: Int, manifest: Data,
+                indexDigest: String? = nil, archiveBytes: Int? = nil, indexPending: Bool? = nil) {
+        self.indexDigest = indexDigest
+        self.indexPending = indexPending
+        self.archiveBytes = archiveBytes
         self.grant = grant
         self.noodletID = noodletID
         self.revision = revision
@@ -948,6 +962,7 @@ public enum LinkResponse: Codable, Equatable, Sendable {
     case people([LinkPerson])
     case kickConfirmation(LinkKickConfirmation)
     case noodlet(LinkNoodlet)
+    case noodletSlices([LinkNoodletSlice])
     /// What a noodlet's call answered, as its app encodes it.
     case noodletAnswer(Data)
     case background(LinkBackground)

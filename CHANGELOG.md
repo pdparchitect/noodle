@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- Supported devices can update a downloaded noodlet by fetching only the files and parts that changed.
+
 ## [0.121.0] - 2027-01-01
 
 ### Added

@@ -1615,6 +1615,37 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.noodletIndex" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "noodletIndex" : {
+        "_0" : {
+          "grant" : "00000000-0000-0000-0000-0000000000AB",
+          "offset" : 0
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.noodletParts" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "noodletParts" : {
+        "_0" : {
+          "grant" : "00000000-0000-0000-0000-0000000000AB",
+          "parts" : [
+            {
+              "id" : "abc",
+              "offset" : 524288
+            }
+          ]
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.noodlets" : {
     "fetchesPictures" : true,
     "request" : {
@@ -3793,6 +3824,17 @@
         {
           "id" : "00000000-0000-0000-0000-0000000000C1",
           "manifest" : "e30="
+        }
+      ]
+    }
+  },
+  "response.noodletSlices" : {
+    "noodletSlices" : {
+      "_0" : [
+        {
+          "data" : "AQI=",
+          "id" : "abc",
+          "offset" : 524288
         }
       ]
     }

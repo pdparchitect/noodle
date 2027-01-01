@@ -333,6 +333,120 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
     }
 
     /// A device running the noodlet itself gets its files as an archive, and keeps its data here.
+    /// NOODLET_UPDATE_BENCHMARK=1 runs the same immediate opening with a 1 GiB asset.
+    func testSmallEditImmediatelyOpenedTransfersOnlyTheChangedFile() async throws {
+        let large = ProcessInfo.processInfo.environment["NOODLET_UPDATE_BENCHMARK"] == "1"
+        let dispatcher = try dispatcher()
+        dispatcher.pack = { _, _ in XCTFail("An indexed update should never start packing") }
+        let folder = try noodlet()
+        let game = folder.appendingPathComponent("game.bin")
+        let block = Data(repeating: 42, count: 1 << 20)
+        try Data().write(to: game)
+        let handle = try FileHandle(forWritingTo: game)
+        for _ in 0..<(large ? 1024 : 3) { try handle.write(contentsOf: block) }
+        try handle.close()
+        if large { try await Task.sleep(for: .milliseconds(2100)) } // Let the original asset settle.
+        let opened = await open(dispatcher, folder)
+        var request = AppletRequest(.archive)
+        request.owner = bot
+        request.noodletID = try XCTUnwrap(opened.noodletID)
+
+        func index(previous: Bool) async throws -> (NoodletIndex, UUID, Int, Int) {
+            var pending = 0
+            var result = try await dispatcher.perform(request, caller: hub).checked()
+            while result.indexPending == true && pending < 1200 {
+                XCTAssertNil(result.indexDigest)
+                pending += 1
+                try await Task.sleep(for: .milliseconds(large && previous ? 250 : 10))
+                result = try await dispatcher.perform(request, caller: hub).checked()
+            }
+            XCTAssertNil(result.archiveBytes)
+            let grant = try XCTUnwrap(result.artifactID)
+            var page = AppletRequest(.noodletUpdate)
+            page.owner = bot
+            page.artifactID = grant
+            page.offset = 0
+            let response = try await dispatcher.perform(page, caller: hub).checked()
+            let data = try XCTUnwrap(response.data)
+            let index = try NoodletIndex.verified(data, digest: XCTUnwrap(result.indexDigest),
+                                                revision: XCTUnwrap(result.revision), byteCount: XCTUnwrap(result.byteCount))
+            return (index, grant, data.count, pending)
+        }
+
+        let (old, _, _, _) = try await index(previous: true)
+        let known = Set(old.files.flatMap { $0.units.map(\.sha256) })
+        let change = Data(repeating: 65, count: 4096)
+        try change.write(to: folder.appendingPathComponent("index.html"))
+        let start = ContinuousClock.now
+        let (new, grant, indexBytes, pending) = try await index(previous: false)
+        let elapsed = start.duration(to: .now)
+        XCTAssertNotEqual(old.revision, new.revision)
+        let missing = new.files.flatMap(\.units).filter { !known.contains($0.sha256) }
+        XCTAssertEqual(missing.map(\.byteCount), [change.count])
+        var parts = AppletRequest(.noodletUpdate)
+        parts.owner = bot
+        parts.artifactID = grant
+        parts.partRequests = missing.map { .init(id: $0.sha256, offset: 0) }
+        let response = try await dispatcher.perform(parts, caller: hub).checked()
+        let slices = try XCTUnwrap(response.partSlices)
+        XCTAssertEqual(slices.map(\.data), [change])
+        let payload = slices.reduce(0) { $0 + $1.data.count }
+        if large {
+            print("Immediate update in \(elapsed), \(pending) pending, \(indexBytes) index bytes, \(payload) payload bytes")
+        }
+    }
+
+    func testUpdateRequiresTheIndexedArtifactAndItsOwner() async throws {
+        let dispatcher = try dispatcher()
+        let opened = await open(dispatcher, try noodlet())
+        var archive = AppletRequest(.archive)
+        archive.noodletID = opened.noodletID
+        archive.owner = bot
+        var packed = await dispatcher.perform(archive, caller: hub)
+        for _ in 0..<200 where packed.indexDigest == nil {
+            try await Task.sleep(for: .milliseconds(10))
+            packed = await dispatcher.perform(archive, caller: hub)
+        }
+        XCTAssertNotNil(packed.indexDigest)
+        XCTAssertNil(packed.archiveBytes)
+        XCTAssertNil(packed.indexPending)
+        var update = AppletRequest(.noodletUpdate)
+        update.owner = bot
+        update.artifactID = packed.artifactID
+        XCTAssertThrowsError(try update.checkedForBot())
+        update.offset = 0
+        let page = await dispatcher.perform(update, caller: hub)
+        XCTAssertNotNil(page.data)
+        update.owner = other
+        let denied = await dispatcher.perform(update, caller: hub)
+        XCTAssertNotNil(denied.error)
+        update.owner = bot
+        update.artifactID = UUID()
+        let missing = await dispatcher.perform(update, caller: hub)
+        XCTAssertNotNil(missing.error)
+    }
+
+    func testLateArchiveReadCannotPackANewerRevisionUnderAnOldGrant() async throws {
+        let dispatcher = try dispatcher()
+        let folder = try noodlet()
+        let opened = await open(dispatcher, folder)
+        var archive = AppletRequest(.archive)
+        archive.noodletID = opened.noodletID
+        archive.owner = bot
+        let original = try await dispatcher.perform(archive, caller: hub).checked()
+        try Data("new game".utf8).write(to: folder.appendingPathComponent("index.html"))
+        var piece = AppletRequest(.artifact)
+        piece.owner = bot
+        piece.artifactID = original.artifactID
+        var answer = await dispatcher.perform(piece, caller: hub)
+        for _ in 0..<200 where answer.done == false && answer.data?.isEmpty == true {
+            try await Task.sleep(for: .milliseconds(10))
+            answer = await dispatcher.perform(piece, caller: hub)
+        }
+        XCTAssertNotNil(answer.error)
+        XCTAssertNil(answer.data)
+    }
+
     func testADeviceGetsTheArchiveAndKeepsItsDataOnTheHost() async throws {
         let dispatcher = try dispatcher()
         let opened = await open(dispatcher, try noodlet())
@@ -346,10 +460,15 @@ final class MemorySecrets: AppletSecretStorage, @unchecked Sendable {
         piece.owner = bot
         piece.artifactID = packed.artifactID
         var answer = await dispatcher.perform(piece, caller: hub)
+        XCTAssertEqual(answer.done, false)
+        XCTAssertEqual(answer.data, Data())
+        XCTAssertNil(answer.byteCount)
         for _ in 0..<200 where answer.done == false && answer.data?.isEmpty == true {
             try await Task.sleep(for: .milliseconds(10))
             answer = await dispatcher.perform(piece, caller: hub)
         }
+        let cached = await dispatcher.perform(archive, caller: hub)
+        XCTAssertEqual(cached.archiveBytes, answer.data?.count)
         let file = root.appendingPathComponent("a.noodletarchive")
         try XCTUnwrap(answer.data).write(to: file)
         let out = root.appendingPathComponent("Out.noodlet")

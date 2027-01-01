@@ -655,6 +655,36 @@ public actor LinkNoodletSession {
         return (data, total)
     }
 
+    /// Never resume a saved index or part across a change of identity, revision or recipe.
+    private func indexed(_ ask: (UUID) -> LinkRequest) async throws -> LinkResponse {
+        let original = noodlet
+        guard original.indexDigest != nil else { throw LinkError("Use the noodlet archive.") }
+        func matches() -> Bool {
+            noodlet.noodletID == original.noodletID && noodlet.revision == original.revision &&
+            noodlet.indexDigest == original.indexDigest
+        }
+        let response: LinkResponse
+        do { response = try await request(ask(original.grant)) }
+        catch {
+            guard try await renew(after: error), matches() else { throw error }
+            response = try await request(ask(noodlet.grant))
+        }
+        guard matches() else { throw LinkError(LinkProtocol.noodletForgotten) }
+        return response
+    }
+
+    public func index(from offset: Int) async throws -> (data: Data, total: Int) {
+        guard case .chunk(let data, let total) = try await indexed({ .noodletIndex(.init(grant: $0, offset: offset)) })
+        else { throw LinkError("The Hub sent an unexpected answer.") }
+        return (data, total)
+    }
+
+    public func parts(_ parts: [LinkNoodletPart]) async throws -> [LinkNoodletSlice] {
+        guard case .noodletSlices(let slices) = try await indexed({ .noodletParts(.init(grant: $0, parts: parts)) })
+        else { throw LinkError("The Hub sent an unexpected answer.") }
+        return slices
+    }
+
     /// Sends a piece of the call `id` on the noodlet's data and secrets; the last one answers.
     public func call(id: UUID, offset: Int, total: Int, data: Data) async throws -> Data? {
         switch try await request(.noodletCall(LinkNoodletCall(grant: noodlet.grant, id: id, offset: offset, total: total, data: data))) {

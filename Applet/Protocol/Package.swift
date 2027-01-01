@@ -31,7 +31,7 @@ let package = Package(
         .systemLibrary(name: "CZlib", pkgConfig: "zlib"),
         /// What a noodlet is, readable on any device: its manifest, paths, errors and, where zlib is, archive.
         .target(name: "NoodletFormat", dependencies: [.target(name: "CZlib", condition: .when(platforms: [.macOS, .iOS, .linux])),
-                                                      .product(name: "SurfaceWire", package: "Surface")]),
+                                                      .product(name: "SurfaceWire", package: "Surface")] + crypto),
         /// How Noodle, Noodle Hub, Noodle Server and the noodlet command talk to whatever runs noodlets.
         .target(name: "AppletBridge", dependencies: ["NoodletFormat"] + surfaceWire),
         /// What a noodlet's page is given and allowed in any web engine: its package's site, its bridge and
