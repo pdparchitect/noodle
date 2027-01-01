@@ -203,11 +203,16 @@ struct PionApp: App {
         let connection: AppletToolProvider.Transport?
         if let appletHost { connection = { await appletHost.call($0) } }
         else { connection = nil }
+        // The model is tested without Applet's engine, so it takes the controller and not the host.
+        let embeddedApplets = appletHost.map { host in
+            AppletController(connection: { await host.call($0) }, surface: { try await host.surface($0) },
+                             liveHub: { try await host.hub($0) }, isInstalled: { true })
+        }
         model = PionModel(root: root, messenger: FileManager.default.isExecutableFile(atPath: messenger.path) ? messenger : nil,
                           hidesInstalledHarnesses: rehearsing, computerStagingRoot: computerHost?.stagingRoot,
                           computerConnection: { try await host.get().call($0) },
                           browserStagingRoot: browserHost?.stagingRoot,
-                          browserConnection: { try await browsers.get().call($0) }, appletConnection: connection, appletHost: appletHost)
+                          browserConnection: { try await browsers.get().call($0) }, appletConnection: connection, embeddedApplets: embeddedApplets)
         super.init()
         if let appletHost {
             model.openApplet = { id in

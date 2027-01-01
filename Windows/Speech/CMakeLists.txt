@@ -13,6 +13,8 @@ endforeach()
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|arm64|aarch64")
     set(GGML_CPU_ARM_ARCH "armv8-a" CACHE STRING "")
 endif()
+# Arm builds with Swift's own Clang, which Visual Studio's newest C++ library calls too old. As in $SwiftWindowsFlags.
+add_compile_definitions(_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH)
 add_subdirectory("${WHISPER_SOURCE}" whisper EXCLUDE_FROM_ALL)
 add_library(NoodleSpeech SHARED Speech.cpp)
 target_compile_features(NoodleSpeech PRIVATE cxx_std_17)
