@@ -373,6 +373,13 @@ import Observation
 
     /// Sends any request to the joined Hub, as this device.
     public func request(_ request: LinkRequest) async throws -> LinkResponse {
+        let response = try await response(to: request)
+        if case .failure(let message) = response { throw LinkError(message) }
+        return response
+    }
+
+    /// Preserve an explicit refusal so a persistent sender can distinguish it from no reply.
+    public func response(to request: LinkRequest) async throws -> LinkResponse {
         guard let hub else { throw LinkError("This Mac has not joined a Noodle Hub.") }
         return try await send(request, as: try identity(), key: hub.key, endpoints: hub.reachableEndpoints)
     }
@@ -797,9 +804,7 @@ import Observation
             return try await LinkClient.exchange(bytes, identity: identity, hubKey: key, endpoints: addresses)
         }
         if revision == pathRevision, self.endpoint != endpoint { self.endpoint = endpoint }
-        let response = try LinkProtocol.decodeResponse(data)
-        if case .failure(let message) = response { throw LinkError(message) }
-        return response
+        return try LinkProtocol.decodeResponse(data)
     }
 
     /// Lets a device yield bandwidth used for optional previews when a request starts.

@@ -306,8 +306,15 @@ import XCTest
         XCTAssertEqual(try f.hub.repository.loadMessages(conversationID: remote).first { $0.id == written }?.delivery, .queued)
 
         _ = try local.latestMessages(for: theo.id)
+        // A stale queued emoji the Hub rejects must not hold the delivery receipt behind it.
+        let message = try XCTUnwrap(local.loadMessages(conversationID: copy.id).first { $0.id == written })
+        try mirror.queueReaction("invalid", on: message)
         await mirror.pushPending()
+        XCTAssertNil(mirror.error)
         XCTAssertEqual(try f.hub.repository.loadMessages(conversationID: remote).first { $0.id == written }?.delivery, .delivered)
+        let relaunched = HubMirror(pairing: f.mac, repository: local, directory: f.mac.directory)
+        await relaunched.pushPending()
+        XCTAssertNil(relaunched.error)
     }
 
     /// On the Mac: Jeeves, from the Hub, joins a group kept here. The Hub's copy follows the group here, the Mac relays

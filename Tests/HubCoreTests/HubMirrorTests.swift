@@ -564,6 +564,19 @@ import XCTest
         XCTAssertTrue(messages.allSatisfy { $0.createdAt <= local.createdAt })
     }
 
+    func testReconnectBeyondReactionLookbackDoesNotSkipNewMessages() async throws {
+        let f = try await fixture(), mirror = f.mirror()
+        let bot = try f.hub.bots.create(LinkBotDraft(name: "Jeeves", provider: "claude-code"), for: f.ada)
+        for index in 0...11 {
+            _ = try f.hub.repository.sendAgentMessage(agentID: bot.id, conversationID: bot.conversationID, body: "Reply \(index)")
+            if index == 0 { await mirror.sync() }
+        }
+        await mirror.sync()
+        XCTAssertNil(mirror.error)
+        let local = try XCTUnwrap(mirror.localConversation(remote: bot.conversationID))
+        XCTAssertEqual(try f.local.loadMessages(conversationID: local).map(\.body), (0...11).map { "Reply \($0)" })
+    }
+
     func testBubbleReactionsSurviveOfflineChangesAndDoNotEcho() async throws {
         let f = try await fixture()
         let mirror = f.mirror()
@@ -583,6 +596,12 @@ import XCTest
         try f.local.changePersonReaction("👍", to: "🎉", on: copy, part: coffee)
         try mirror.queueReaction("🎉", on: copy, part: coffee)
         try mirror.queueReaction("👍", on: copy, part: coffee)
+        do {
+            try await mirror.sendPersonReactions { _ in throw LinkError("The Hub did not answer. Try again.") }
+            XCTFail("A missing response should keep both changes pending.")
+        } catch let failure as LinkError {
+            XCTAssertEqual(failure.message, "The Hub did not answer. Try again.")
+        }
         let relaunched = f.mirror()
         await relaunched.sync()
         XCTAssertNil(relaunched.error)
