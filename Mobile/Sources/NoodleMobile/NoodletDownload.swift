@@ -46,6 +46,16 @@ struct NoodletDownload: Sendable {
         }
     }
 
+    /// Called only for entries removed from a successful Library listing.
+    static func discard(_ id: UUID, from cache: NoodletCache) async throws {
+        let folder = try NoodletPath.child(id.uuidString.lowercased(), in: cache.root)
+        try await acquire(folder.path)
+        defer { release(folder.path) }
+        if FileManager.default.fileExists(atPath: folder.path) {
+            try FileManager.default.removeItem(at: folder)
+        }
+    }
+
     /// Run only after the page opens. A concurrent download owns all its inputs.
     /// Never retire a package that arrived since opening, or a newer installed copy.
     static func cleanup(_ cache: NoodletCache, id: UUID, playing: URL, before opened: Date) async {
@@ -117,8 +127,15 @@ struct NoodletDownload: Sendable {
         try await Self.acquire(folder.path)
         defer { Self.release(folder.path) }
         try await check()
-        if fm.fileExists(atPath: try NoodletPath.child("noodlet.json", in: target).path) {
-            return target
+        if fm.fileExists(atPath: target.path) {
+            if let installed = await cache.installed(id, revision: revision) {
+                // The Hub can roll back to an older revision already on disk.
+                if previous != nil { try fm.setAttributes([.modificationDate: Date()], ofItemAtPath: target.path) }
+                return installed.folder
+            }
+            try Task.checkCancellation()
+            guard Lease.readers.withLock({ $0[target.path] == nil }) else { throw Self.damaged }
+            NoodletCache.removeRevision(target)
         }
 
         // Another page might have retired the suggested copy before we acquired the writer.
@@ -208,6 +225,8 @@ struct NoodletDownload: Sendable {
         }
         try await check()
         guard let staged else { throw Self.damaged }
+        // Directory times from an extraction or clone need not reflect installation.
+        try fm.setAttributes([.modificationDate: Date()], ofItemAtPath: staged.folder.path)
         try fm.moveItem(at: staged.folder, to: target)
         try? NoodletUpdate.saveIndex(staged.index, for: target)
         try? fm.removeItem(at: partial)
@@ -299,5 +318,65 @@ struct NoodletDownload: Sendable {
                 try await Task.sleep(for: .milliseconds(250 * failures))
             }
         }
+    }
+}
+
+/// A downloaded page can start before the Hub answers. Its data still requires a
+/// current grant for this exact item. Concurrent calls share the opening request.
+@MainActor final class NoodletOpening {
+    let id: UUID
+    let manifest: NoodletManifest
+    let installed: NoodletCache.Copy?
+    private let open: @Sendable () async throws -> LinkNoodletSession
+    private var current: LinkNoodletSession?
+    private var pending: Task<LinkNoodletSession, Error>?
+
+    private init(id: UUID, manifest: NoodletManifest, installed: NoodletCache.Copy?, current: LinkNoodletSession?,
+                 open: @escaping @Sendable () async throws -> LinkNoodletSession) {
+        self.id = id
+        self.manifest = manifest
+        self.installed = installed
+        self.current = current
+        self.open = open
+    }
+
+    /// A card's URL alone never authorises an opening. The caller supplies the ID
+    /// only if this pairing's last successful Library listing includes the item.
+    static func ready(cache: NoodletCache, listed: UUID?,
+                      open: @escaping @Sendable () async throws -> LinkNoodletSession) async throws -> NoodletOpening {
+        if let listed, let copy = await cache.installed(listed) {
+            return NoodletOpening(id: listed, manifest: copy.manifest, installed: copy, current: nil, open: open)
+        }
+        try Task.checkCancellation()
+        let session = try await open()
+        let item = await session.noodlet
+        let manifest = try JSONDecoder().decode(NoodletManifest.self, from: item.manifest)
+        return NoodletOpening(id: item.noodletID, manifest: manifest, installed: nil, current: session, open: open)
+    }
+
+    func session() async throws -> LinkNoodletSession {
+        if let current { return current }
+        if let pending { return try await pending.value }
+        let task = Task { [open, id] in
+            let session = try await open()
+            guard await session.noodlet.noodletID == id else { throw AppletError("This card changed. Open it again.") }
+            return session
+        }
+        pending = task
+        defer { pending = nil }
+        let session = try await task.value
+        current = session
+        return session
+    }
+
+    func download(cache: NoodletCache, progress: @escaping @Sendable (NoodletArrival) -> Void) async throws -> URL {
+        let session = try await session()
+        try Task.checkCancellation()
+        let item = await session.noodlet
+        guard item.noodletID == id else { throw AppletError("This card changed. Open it again.") }
+        if let installed, installed.folder.lastPathComponent == item.revision { return installed.folder }
+        let initial = NoodletDownload(cache: cache, session: session, opening: item)
+        let transfer = try await initial.prepared(previous: installed?.folder, preparing: {}, reopen: open)
+        return try await transfer.package(previous: installed?.folder, planned: { _ in }, progress: progress)
     }
 }

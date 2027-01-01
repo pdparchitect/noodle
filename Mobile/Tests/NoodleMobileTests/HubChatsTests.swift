@@ -37,6 +37,7 @@ private actor FakeHub {
     var pushTopics: [String?] = []
     var messages: [LinkMessage] = []
     var pageRequests = 0
+    var pagesWhenListed: [Int] = []
     /// Where it listens, which it tells the phone when pairing, as the real Hub does.
     var endpoints: [LinkEndpoint] = []
 
@@ -372,6 +373,7 @@ private actor FakeHub {
             restarts.append("organize")
             return .done
         case .success(.noodlets):
+            pagesWhenListed.append(pageRequests)
             return .noodlets(noodlets)
         case .success(.arrangePins(let order)):
             pinOrders.append(order)
@@ -2991,6 +2993,25 @@ private actor RecordedSubscriptions: PushSubscriptions {
         #expect(try await redraws { _ = chats.messages(of: crew) } after: {
             try await chats.apply(.conversationChanged(conversationID: crew.id, count: 2))
         })
+    }
+
+    @Test func libraryDoesNotWaitForTwoHundredConversationsOrRefetchForPlay() async throws {
+        let hub = FakeHub(), bot = await hub.bot
+        for index in 1..<200 { _ = await hub.addGroup(named: "Group \(index)", saying: "Hello") }
+        let id = await hub.keepNoodlet(#"{"title":"Morning","category":"games","controls":{}}"#, by: bot.id)
+        await hub.slowPages(.milliseconds(5))
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        #expect(chats.loadingLibrary)
+        try await chats.reload()
+        let console = Console()
+        await console.show([chats])
+        await chats.ensureLibrary()
+        let requests = await hub.pagesWhenListed
+        #expect(requests.count == 1 && (requests.first ?? 200) < 200)
+        #expect(await hub.pageRequests == 200)
+        #expect(console.selected?.id == .own(.noodlet(id)))
+        #expect(!chats.loadingLibrary)
     }
 
     /// Everything syncs again as the app comes back: the conversation on screen first, then the rest a few at a time

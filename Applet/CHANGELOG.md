@@ -11,6 +11,7 @@
 ### Fixed
 
 - Opening a noodlet while another device checks for updates no longer causes an unnecessary full download.
+- A click in a noodlet can still show its shared files in Finder when personal saves are available.
 
 ## [0.43.0] - 2027-01-01
 

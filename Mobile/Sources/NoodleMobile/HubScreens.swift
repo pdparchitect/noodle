@@ -759,6 +759,7 @@ struct ProfileView: View {
                 dismiss()
                 let suggested = ShareTargets.load(in: pairing.directory).map(\.key)
                 Task { await ConversationSuggestions.forget(suggested) }
+                chats?.forgetSaves()
                 hubs.leave(pairing)
             }
         } message: {

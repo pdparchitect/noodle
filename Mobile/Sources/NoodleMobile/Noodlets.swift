@@ -68,21 +68,35 @@ struct NoodletScreen: View {
     var places = NoodletPlaces()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.closeNoodlet) private var closeNoodlet
-    @State private var readied: (session: LinkNoodletSession, noodlet: LinkNoodlet, manifest: NoodletManifest, previous: URL?, cached: NoodletCache.Copy?)?
+    @State private var readied: NoodletOpening?
     @State private var place: NoodletManifest.Placement?
     @State private var failure: String?
 
     var body: some View {
         switch place {
         case .hub?:
-            LiveSurfaceScreen(chats: chats, item: item,
-                              runHere: readied.map { _ in { choose(.device) } })
+            if chats.pairing.isUnreachable {
+                NavigationStack {
+                    ContentUnavailableView {
+                        Label("Hub Unreachable", systemImage: "wifi.slash")
+                    } description: {
+                        Text("Running this noodlet on the Hub needs a connection.")
+                    } actions: {
+                        if readied?.installed != nil { Button("Run on This Device") { choose(.device) } }
+                    }
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done", action: close) } }
+                }
+            } else {
+                LiveSurfaceScreen(chats: chats, item: item,
+                                  runHere: readied.map { _ in { choose(.device) } })
+            }
         case .device?:
             if let readied {
-                NoodletDeviceScreen(chats: chats, item: item, session: readied.session, noodlet: readied.noodlet, manifest: readied.manifest,
-                                    previous: readied.previous, cached: readied.cached,
-                                    title: readied.manifest.title,
+                NoodletDeviceScreen(chats: chats, item: item, opening: readied,
                                     runOnHub: readied.manifest.streams && chats.streamsNoodlets ? { choose(.hub) } : nil)
+                    .onChange(of: chats.offersNoodlets && chats.library.noodlets.contains { $0.id == readied.id }) { _, available in
+                        if !available { close() }
+                    }
             }
         case nil:
             NavigationStack {
@@ -101,17 +115,20 @@ struct NoodletScreen: View {
     private func ready() async {
         do {
             let cache = NoodletCache(root: chats.noodletCache)
-            let hint = item.cacheHint
-            async let copies = cache.readAhead(hint)
-            let session = try await chats.pairing.openNoodlet(item.source)
-            let noodlet = await session.noodlet
-            let manifest = try JSONDecoder().decode(NoodletManifest.self, from: noodlet.manifest)
-            let cached = await copies.first { $0.matches(noodlet.noodletID, revision: noodlet.revision, manifest: manifest) }
+            let pairing = chats.pairing, source = item.source
+            let listed = item.cacheHint.flatMap { id in
+                chats.offersNoodlets && chats.library.noodlets.contains(where: { $0.id == id }) ? id : nil
+            }
+            let opening = try await NoodletOpening.ready(cache: cache, listed: listed) {
+                try await pairing.openNoodlet(source)
+            }
             try Task.checkCancellation()
-            let previous = cached == nil ? cache.downloaded(noodlet.noodletID, except: noodlet.revision) : nil
-            readied = (session, noodlet, manifest, previous, cached)
-            if let requested { places.choose(requested, for: noodlet.noodletID) }
-            place = manifest.placement(chosen: places.chosen(noodlet.noodletID), hubRuns: chats.streamsNoodlets)
+            if opening.installed != nil, !chats.library.noodlets.contains(where: { $0.id == opening.id }) {
+                throw AppletError("This noodlet is no longer available.")
+            }
+            readied = opening
+            if let requested { places.choose(requested, for: opening.id) }
+            place = opening.manifest.placement(chosen: places.chosen(opening.id), hubRuns: chats.streamsNoodlets)
         } catch let error as LinkError where error.message == LinkProtocol.unknownRequest {
             place = .hub
         } catch {
@@ -120,7 +137,7 @@ struct NoodletScreen: View {
     }
 
     private func choose(_ next: NoodletManifest.Placement) {
-        if let readied { places.choose(next, for: readied.noodlet.noodletID) }
+        if let readied { places.choose(next, for: readied.id) }
         place = next
     }
 }
@@ -192,13 +209,9 @@ struct NoodletLaunchView<Preview: View, Actions: View>: View {
 struct NoodletDeviceScreen: View {
     let chats: HubChats
     let item: LiveItem
-    let session: LinkNoodletSession
-    let noodlet: LinkNoodlet
-    let manifest: NoodletManifest
-    /// The revision of it this phone has, when the Hub has another.
-    let previous: URL?
-    let cached: NoodletCache.Copy?
-    let title: String
+    let opening: NoodletOpening
+    private var manifest: NoodletManifest { opening.manifest }
+    private var title: String { manifest.title }
     /// For a noodlet the Hub may stream, switches to watching it there.
     let runOnHub: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
@@ -214,19 +227,15 @@ struct NoodletDeviceScreen: View {
     @State private var host: NoodletDeviceHost?
     @State private var failure: String?
     @State private var arrival: NoodletArrival?
-    /// While a new revision downloads, plays the one this phone had instead.
-    @State private var playPrevious: (() -> Void)?
-    /// The new revision's download, going on while the previous one plays.
     @State private var download: Task<Void, Never>?
-    @State private var playingPrevious = false
-    /// Whether the new revision is in, or failed to come, while the previous one plays.
-    @State private var downloadEnded = false
+    @State private var packageReady = false
     @State private var attempt = 0
     @State private var pageStopped = false
     /// Shown for a few seconds once the new revision is in while the previous one plays.
     @State private var newVersionReady = false
+    @State private var personalReady = false
     private var launch: NoodletLaunch {
-        NoodletLaunch(arrival: arrival, packageReady: playingPrevious || downloadEnded,
+        NoodletLaunch(arrival: arrival, packageReady: packageReady,
                       drawn: page?.activity.drawn, failure: failure)
     }
     private var revealed: Bool { launch == .playing }
@@ -370,21 +379,12 @@ struct NoodletDeviceScreen: View {
                             download?.cancel()
                             arrival = nil
                             failure = nil
-                            playingPrevious = false
                             readsControllers = false
-                            downloadEnded = false
+                            packageReady = false
                             newVersionReady = false
                             attempt += 1
                         }
                         .buttonStyle(.glass)
-                    }
-                    // Reserve the button's space so the progress card stays put.
-                    if previous != nil && failure == nil {
-                        let available = playPrevious != nil && page == nil && arrival != .unpacking
-                        Button("Play Previous Version") { playPrevious?() }
-                            .buttonStyle(.glass)
-                            .opacity(available ? 1 : 0)
-                            .disabled(!available)
                     }
                 }
             }
@@ -393,20 +393,15 @@ struct NoodletDeviceScreen: View {
             // Under the buttons that float over the top corners of a full-screen page.
             .overlay(alignment: .topTrailing) { SurfaceNoticeView(onTV || !revealed ? nil : page?.activity.notice).padding(.top, fullScreen ? 44 : 0) }
             .overlay(alignment: .top) {
-                if newVersionReady && !onTV {
+                if let notice = chats.saveNotice(opening.id), !onTV {
+                    newVersionNotice { Label(notice, systemImage: "icloud.slash") }
+                } else if personalReady && !onTV {
+                    newVersionNotice { Label("Reopen to use personal saves", systemImage: "person.crop.circle") }
+                } else if newVersionReady && !onTV {
                     newVersionNotice { Label("New version ready for next time", systemImage: "checkmark.circle.fill") }
-                } else if playingPrevious && !downloadEnded && revealed && !onTV {
-                    newVersionNotice {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Downloading new version")
-                            NoodletProgressBar(fraction: downloadedFraction, pace: 0.25)
-                        }
-                        .frame(width: 200, alignment: .leading)
-                    }
                 }
             }
             .animation(.default, value: newVersionReady)
-            .animation(.default, value: playingPrevious && !downloadEnded && revealed)
             .overlay(alignment: .top) {
                 if fullScreen && !small {
                     HStack {
@@ -512,13 +507,6 @@ struct NoodletDeviceScreen: View {
             .allowsHitTesting(false)
     }
 
-    /// How much of the new revision has arrived, while the previous one plays; none while the Hub
-    /// still prepares it.
-    private var downloadedFraction: Double? {
-        guard case .downloading(let received, let total)? = arrival else { return nil }
-        return Double(received) / Double(max(total, 1))
-    }
-
     /// Back to where it was opened from: the conversation, or the console's shelves.
     private func close() { if let closeNoodlet { closeNoodlet() } else { dismiss() } }
 
@@ -531,60 +519,47 @@ struct NoodletDeviceScreen: View {
     private func start() async {
         do {
             let opened = Date()
-            let session = session, noodlet = noodlet, previous = previous
             let cache = NoodletCache(root: chats.noodletCache)
-            let target = cache.root.appendingPathComponent(noodlet.noodletID.uuidString.lowercased())
-                .appendingPathComponent(noodlet.revision)
-            lease = NoodletDownload.Lease(target)
-            var suggested = previous.map(NoodletDownload.Lease.init)
-            defer { withExtendedLifetime(suggested) {} }
-            let pairing = chats.pairing, source = item.source
-            let (roots, ready) = AsyncThrowingStream.makeStream(of: (URL, LinkNoodletSession).self)
-            download = Task {
-                do {
-                    let initial = NoodletDownload(cache: cache, session: session, opening: noodlet)
-                    let transfer = try await initial.prepared(previous: previous, preparing: {
-                        guard let previous, !Task.isCancelled else { return }
-                        arrival = .preparing
-                        playPrevious = { playingPrevious = true; ready.yield((previous, session)) }
-                    }, reopen: { try await pairing.openNoodlet(source) })
-                    let package = try await transfer.package(previous: previous, planned: { bytes in
-                        guard let previous, !playingPrevious, !Task.isCancelled else { return }
-                        if NoodletCache.worthWaiting(for: bytes) {
-                            playPrevious = { playingPrevious = true; ready.yield((previous, transfer.session)) }
-                        } else {
-                            playingPrevious = true
-                            ready.yield((previous, transfer.session))
+            let opening = opening
+            let store = try await chats.phoneStore(opening)
+            let root: URL
+            if let installed = opening.installed {
+                root = installed.folder
+                download = Task {
+                    do {
+                        let grant = try await opening.session().noodlet
+                        try await store.saves?.granted(grant)
+                        Task { await store.saves?.resume(using: store.link) }
+                        if grant.personalStore == true, !store.supportsPersonalStore, store.saves != nil {
+                            personalReady = true
+                            Task {
+                                try? await Task.sleep(for: .seconds(5))
+                                personalReady = false
+                            }
                         }
-                    }, progress: { next in Task { @MainActor in arrival = next } })
-                    try Task.checkCancellation()
-                    ready.yield((package, transfer.session))
-                    ready.finish()
-                    downloadEnded = true
-                    if playingPrevious {
+                        let next = try await opening.download(cache: cache, progress: { _ in })
+                        guard !Task.isCancelled, next.path != root.path else { return }
                         newVersionReady = true
-                        try? await Task.sleep(for: .seconds(4))
+                        try await Task.sleep(for: .seconds(4))
                         newVersionReady = false
+                    } catch {
+                        // A failed background check leaves the installed page playable.
+                        guard !Task.isCancelled else { return }
+                        Self.log.debug("Noodlet update unavailable: \(error.localizedDescription)")
+                        if let link = error as? LinkError, !link.isUnreachable {
+                            try? await chats.refreshNoodlets()
+                        }
                     }
-                } catch {
-                    downloadEnded = true
-                    if previous != nil { Self.log.error("The new revision did not download: \(error.localizedDescription)") }
-                    ready.finish(throwing: error)
                 }
+            } else {
+                root = try await opening.download(cache: cache) { next in Task { @MainActor in arrival = next } }
             }
-            var first: (URL, LinkNoodletSession)?
-            for try await root in roots { first = root; break }
-            playPrevious = nil
             try Task.checkCancellation()
-            guard let (root, current) = first else { throw CancellationError() }
             lease = NoodletDownload.Lease(root)
-            suggested = nil
-            let store = RemoteNoodletStore(supportsPersonalStore: await current.noodlet.personalStore == true,
-                                           send: { try await current.call(id: $0, offset: $1, total: $2, data: $3) },
-                                           renew: { try await current.renew(after: $0) })
+            packageReady = true
             // What it declares is asked once on this phone, and kept until taken back in Settings.
             let (page, host) = try await NoodletDeviceHost.page(
-                noodlet.noodletID, from: root, store: store, cached: cached,
+                opening.id, from: root, store: store, cached: opening.installed,
                 haptics: feedback.bridge, log: { Self.log.notice("\($0, privacy: .public): \($1, privacy: .private)") },
                 configure: { configuration, manifest in Self.configure(configuration, for: manifest) { readsControllers = true } }
             ) { manifest in await withCheckedContinuation { asking = (manifest, $0) } }
@@ -606,13 +581,26 @@ struct NoodletDeviceScreen: View {
             NoodletSound.start()
             // A noodlet with no keys still gets the View button's menu; its other buttons stay its own.
             if !small { hardware.attach(page.manifest.controls ?? Gamepad(), onKey: { if !readsControllers { press($0) } }) }
+            // Subscribe before loading so even changes during startup are buffered.
+            let changes = chats.pairing.noodletChanges(for: opening.id, excluding: store.pageID)
             try await page.load()
             // WebKit gives the Gamepad API controllers only while its view is the first responder.
             if !small { page.web.becomeFirstResponder() }
-            if !playingPrevious {
-                await NoodletDownload.cleanup(cache, id: noodlet.noodletID, playing: root, before: opened)
+            await NoodletDownload.cleanup(cache, id: opening.id, playing: root, before: opened)
+            if let saves = store.saves, (try? store.link.connected()) == true {
+                await saves.resume(using: store.link)
+                if await saves.refresh(using: store.link), !Task.isCancelled {
+                    await page.dataChanged(path: nil, personal: nil)
+                }
+            }
+            // This task belongs to the opening. Closing or restarting cancels the stream.
+            for await change in changes {
+                guard !Task.isCancelled, !page.stopped else { return }
+                guard await store.prepareChange(change), !Task.isCancelled else { continue }
+                await page.dataChanged(path: change.path, personal: change.personal)
             }
         } catch {
+            download?.cancel()
             lease = nil
             page?.stop()
             page = nil

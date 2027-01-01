@@ -722,7 +722,7 @@ import Observation
         }
         let bytes = try LinkProtocol.encode(request)
         let device = try identity()
-        let (channel, _) = try await opening(key: hub.key, endpoints: hub.reachableEndpoints) { addresses in
+        let (channel, _) = try await opening(request, key: hub.key, endpoints: hub.reachableEndpoints) { addresses in
             try await LinkClient.channel(bytes, identity: device, hubKey: hub.key, endpoints: addresses, ownConnection: video)
         }
         return channel
@@ -734,7 +734,7 @@ import Observation
         guard let hub else { throw LinkError("This Mac has not joined a Noodle Hub.") }
         let bytes = try LinkProtocol.encode(request)
         let device = try identity()
-        let (subscription, revision) = try await opening(key: hub.key, endpoints: hub.reachableEndpoints) { addresses in
+        let (subscription, revision) = try await opening(request, key: hub.key, endpoints: hub.reachableEndpoints) { addresses in
             try await LinkClient.subscribe(bytes, identity: device, hubKey: hub.key, endpoints: addresses)
         }
         do {
@@ -779,7 +779,7 @@ import Observation
     private func send(_ request: LinkRequest, as identity: LinkIdentity, key: LinkPublicKey,
                       endpoints: [LinkEndpoint]) async throws -> LinkResponse {
         let bytes = try LinkProtocol.encode(request)
-        let ((data, endpoint), revision) = try await opening(key: key, endpoints: endpoints) { addresses in
+        let ((data, endpoint), revision) = try await opening(request, key: key, endpoints: endpoints) { addresses in
             let pending = watchReply()
             defer { pending?.cancel() }
             return try await LinkClient.exchange(bytes, identity: identity, hubKey: key, endpoints: addresses)
@@ -790,10 +790,14 @@ import Observation
         return response
     }
 
+    /// Lets a device yield bandwidth used for optional previews when a request starts.
+    @ObservationIgnored public var requestStarting: ((LinkRequest) -> Void)?
+
     /// Requests, subscriptions and channels all retry at the same boundary. Only the transport
     /// knows that no bytes were handed to QUIC, and only then can it throw HubOpening.Moved.
-    private func opening<Value: Sendable>(key: LinkPublicKey, endpoints: [LinkEndpoint],
+    private func opening<Value: Sendable>(_ request: LinkRequest, key: LinkPublicKey, endpoints: [LinkEndpoint],
                                          _ start: ([LinkEndpoint]) async throws -> Value) async throws -> (Value, Int) {
+        requestStarting?(request)
         var addresses = endpoints
         while true {
             try Task.checkCancellation()

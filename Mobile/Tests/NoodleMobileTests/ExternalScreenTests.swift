@@ -94,6 +94,68 @@ import XCTest
 
 /// The View button opens the menu over any noodlet, on the TV or on the phone.
 @MainActor final class GameMenuTests: XCTestCase {
+    private func playMenu(_ count: Int) -> NoodleMobile.NoodletMenu {
+        let games = (0..<count).map { LiveItem(source: .own(.noodlet(UUID())), kind: .noodlet, title: "Game \($0)", symbol: "gamecontroller") }
+        return NoodletMenu(choices: games, current: games.last?.id, fromPlay: true)
+    }
+
+    func testPlayHomeIsTwoPressesAwayWithOneOrTwentyGames() {
+        for count in [1, 20] {
+            let hardware = HardwareGamepad(), gameMenu = GameMenu(), menu = playMenu(count)
+            var closed = 0
+            XCTAssertEqual(menu.items.count, count)
+            gameMenu.present(menu, hardware: hardware) { closed += 1 }
+            XCTAssertEqual(gameMenu.selected, count - 1)
+            hardware.menu?(.up)
+            XCTAssertTrue(gameMenu.homeFocused)
+            hardware.menu?(.choose)
+            XCTAssertEqual(closed, 1)
+            XCTAssertNil(gameMenu.snapshot)
+            XCTAssertNil(hardware.menu)
+        }
+    }
+
+    func testHomeKeepsTheBrowsedCardAndBackResumesWithoutClosing() {
+        let hardware = HardwareGamepad(), gameMenu = GameMenu()
+        gameMenu.present(playMenu(20), hardware: hardware) { XCTFail("B must resume") }
+        hardware.menu?(.right)
+        XCTAssertEqual(gameMenu.selected, 19)
+        hardware.menu?(.left)
+        hardware.menu?(.up)
+        hardware.menu?(.right)
+        hardware.menu?(.down)
+        XCTAssertFalse(gameMenu.homeFocused)
+        XCTAssertEqual(gameMenu.selected, 18)
+        hardware.menu?(.up)
+        hardware.menu?(.back)
+        XCTAssertNil(gameMenu.selected)
+        XCTAssertFalse(gameMenu.homeFocused)
+    }
+
+    func testTappingHomeAndTappingCurrentCardWhileHomeHasFocus() {
+        let hardware = HardwareGamepad(), gameMenu = GameMenu()
+        var closed = 0
+        gameMenu.present(playMenu(1), hardware: hardware) { closed += 1 }
+        hardware.menu?(.up)
+        gameMenu.activate(0)
+        XCTAssertEqual(closed, 0)
+        XCTAssertNil(gameMenu.snapshot)
+        gameMenu.present(playMenu(1), hardware: hardware) { closed += 1 }
+        gameMenu.home()
+        XCTAssertEqual(closed, 1)
+        XCTAssertNil(gameMenu.snapshot)
+    }
+
+    func testHomeIsStillReachableIfAllTitlesDisappear() {
+        let hardware = HardwareGamepad(), gameMenu = GameMenu()
+        var closed = 0
+        gameMenu.present(playMenu(0), hardware: hardware) { closed += 1 }
+        hardware.menu?(.down)
+        XCTAssertTrue(gameMenu.homeFocused)
+        hardware.menu?(.choose)
+        XCTAssertEqual(closed, 1)
+    }
+
     func testMenuHoldWithoutViewGoesStraightBackToPlay() {
         let hardware = HardwareGamepad(), gameMenu = GameMenu()
         var closed = 0

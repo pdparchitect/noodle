@@ -115,7 +115,7 @@ extension HubChats {
     func fetched(_ item: LiveItem) async -> LiveItem {
         guard case .own(.noodlet(let id)) = item.source else { return item }
         var fetched = item
-        fetched.image = await library.picture(of: id)
+        fetched.image = await LibraryPictures.shared.picture(id, in: library)
         return fetched
     }
 }
@@ -301,13 +301,26 @@ struct LibrarySectionRow: View {
     }
 }
 
+struct LibraryProgress: View {
+    let hubs: [HubChats]
+
+    var body: some View {
+        ForEach(hubs, id: \.pairing.directory) { hub in
+            HStack {
+                ProgressView().controlSize(.small)
+                Text("Loading \(hub.pairing.hubName)…").font(.callout)
+            }
+        }
+    }
+}
+
 /// The noodlets, computers and browsers of the space shown: a row of cards for each kind, whose title opens them all.
 struct LibraryScreen: View {
     let title: String
     let items: [LibraryItem]
-    let isLoaded: Bool
+    let hubs: [HubChats]
+    private var waiting: [HubChats] { hubs.filter(\.loadingLibrary) }
     let actions: LibraryActions
-    let refresh: () async -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
     @Environment(\.floatingPlayer) private var player
@@ -316,12 +329,11 @@ struct LibraryScreen: View {
     @State private var path: [LibrarySection]
 
     /// Opens on the page of `section`, or on all rows.
-    init(title: String, items: [LibraryItem], isLoaded: Bool, actions: LibraryActions, section: LibrarySection? = nil, refresh: @escaping () async -> Void) {
+    init(title: String, items: [LibraryItem], hubs: [HubChats], actions: LibraryActions, section: LibrarySection? = nil) {
         self.title = title
         self.items = items
-        self.isLoaded = isLoaded
+        self.hubs = hubs
         self.actions = actions
-        self.refresh = refresh
         _path = State(initialValue: section.map { [$0] } ?? [])
     }
 
@@ -340,7 +352,7 @@ struct LibraryScreen: View {
                 if found?.isEmpty == true {
                     ContentUnavailableView.search(text: search)
                 } else if items.isEmpty {
-                    if isLoaded { ContentUnavailableView("No Noodlets, Computers or Browsers", systemImage: "square.grid.2x2") } else { ProgressView() }
+                    if waiting.isEmpty { ContentUnavailableView("No Noodlets, Computers or Browsers", systemImage: "square.grid.2x2") }
                 }
             }
             .searchField(text: $search)
@@ -354,7 +366,7 @@ struct LibraryScreen: View {
                     .navigationTitle(section.title)
             }
         }
-        .task { await refresh() }
+        .task { try? await LibrarySync.together(hubs.map { hub in { await hub.ensureLibrary() } }) }
         .onChange(of: opening?.id) {
             guard let item = opening else { return }
             dismiss()
@@ -365,6 +377,7 @@ struct LibraryScreen: View {
     private var rows: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 24) {
+                LibraryProgress(hubs: waiting)
                 ForEach(shelves, id: \.section) { shelf in
                     VStack(alignment: .leading, spacing: 10) {
                         NavigationLink(value: shelf.section) {
@@ -452,7 +465,7 @@ private struct LibraryCard: View {
         .contextMenu { LibraryMenu(item: item, actions: actions, open: open) } preview: { LibraryPeek(item: item, picture: image) }
         .task(id: item.id) {
             switch item.listing.kind {
-            case .noodlet: picture = await item.chats.library.picture(of: item.listing.id)
+            case .noodlet: picture = await LibraryPictures.shared.picture(item.listing.id, in: item.chats.library)
             case .computer: await item.chats.pairing.screen(ofComputer: item.listing.id) { picture = $0 }
             case .browser: break
             }

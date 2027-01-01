@@ -109,20 +109,19 @@ enum ConsolePad {
     var selection = ConsoleSelection()
     /// The noodlet playing, in place of the shelves.
     private(set) var playing: ConsoleTitle?
-    private(set) var isLoading = false
+    var waiting: [HubChats] { hubs.filter(\.loadingGames) }
+    var isLoading: Bool { !waiting.isEmpty }
     private var pictures: [String: Data] = [:]
     /// A controller in hand steers the shelves.
     let board = PlayBoard()
     var hardware: HardwareGamepad { board.pad }
     @ObservationIgnored var grid: PlayScreen.Display?
 
-    /// Shows what this phone knows of each Hub's noodlets, then asks for them again and for their pictures.
+    /// Show cached shelves immediately. Each live Hub owns its refresh,
+    /// and only cards on screen ask for a picture.
     func show(_ hubs: [HubChats]) async {
         self.hubs = hubs
-        isLoading = true
-        for hub in hubs { try? await hub.library.refresh() }
-        isLoading = false
-        for title in titles { await fetchPicture(title) }
+        try? await LibrarySync.together(hubs.map { hub in { await hub.ensureLibrary() } })
     }
 
     var shelves: [ConsoleShelf] {
@@ -209,7 +208,7 @@ enum ConsolePad {
         switch input {
         case .choose:
             if let selected { play(selected) }
-            else if !isLoading && hubs.allSatisfy(\.isLoaded) { board.openLibrary() }
+            else if !isLoading { board.openLibrary() }
         case .back: board.exit()
         case .leftShoulder, .rightShoulder: switchCategory(input, in: shelves)
         default: move(input)
@@ -355,7 +354,7 @@ private struct ConsoleGrid: View {
     var body: some View {
         let board = console.board
         let titles = console.titles
-        let loading = titles.isEmpty && (console.isLoading || console.hubs.contains { !$0.isLoaded })
+        let loading = titles.isEmpty && console.isLoading
         PlayScreen(board: board, display: display) { item in
             guard previews, let title = titles.first(where: { $0.gridID == item.id }),
                   let clip = ConsolePreview(library: title.hub.library, source: title.id, isGame: title.isGame, chosen: true) else { return nil }
@@ -396,6 +395,13 @@ private struct ConsoleHome: View {
                 ConsoleGrid(console: console, display: onTV ? .television : .tablet, previews: previews, download: download)
             } else {
                 carousel(proxy.size)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if console.isLoading {
+                VStack(alignment: .leading) { LibraryProgress(hubs: console.waiting) }
+                    .padding(10).background(.thinMaterial, in: .rect(cornerRadius: 12)).padding()
+                    .allowsHitTesting(false)
             }
         }
         .foregroundStyle(.white)
@@ -451,7 +457,7 @@ private struct ConsoleHome: View {
             .animation(.easeOut(duration: 0.25), value: at.shelf)
             if shelves.isEmpty {
                 Group {
-                    if console.isLoading || console.hubs.contains(where: { !$0.isLoaded }) {
+                    if console.isLoading {
                         ProgressView().tint(.white)
                     } else {
                         ContentUnavailableView {
@@ -582,34 +588,48 @@ struct ConsoleCarousel<Card: View>: View {
     }
 }
 
-/// The menu the controller's View button opens over a noodlet started from Play: the same stack of
-/// cards, ending with the way back to Play's home.
+/// The View button opens the stack with a fixed way home above it.
 struct ConsoleMenuView: View {
     let menu: NoodletMenu
     let selected: Int
-    /// Told, not guessed from the width: a large iPad on its side is as wide as a TV showing 720p.
+    let homeFocused: Bool
     let onTV: Bool
     let select: (Int) -> Void
     let activate: (Int) -> Void
+    let home: () -> Void
+
+    @ScaledMetric(relativeTo: .headline) private var homeSize: CGFloat = 17
 
     var body: some View {
         GeometryReader { proxy in
-            let cardWidth = ConsoleStack.cardWidth(in: proxy.size, onTV: onTV)
-            let items = menu.items
+            let size = onTV ? max(26, proxy.size.height * 0.035) : homeSize
+            // Leave room for the button at accessibility sizes, even on a phone on its side.
+            let available = max(0, proxy.size.height - max(44, size * 1.3 + 20) - 24)
+            let cardWidth = min(ConsoleStack.cardWidth(in: proxy.size, onTV: onTV), available / 0.96)
             ZStack {
                 Color.black.opacity(0.8)
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
-                    ConsoleCarousel(count: items.count, selected: selected, cardWidth: cardWidth, interactive: !onTV) { index, chosen in
-                        switch items[index] {
-                        case .noodlet(let item):
-                            ConsoleCard(item: item, isGame: false, chosen: chosen, width: cardWidth)
-                        case .closeGame:
-                            ConsoleSymbolCard(symbol: "house.fill", chosen: chosen, width: cardWidth)
-                        }
+                    Button(action: home) {
+                        Label("Home", systemImage: "house.fill")
+                            .font(.system(size: size, weight: .semibold, design: .rounded))
+                            .foregroundStyle(homeFocused ? .black : .white)
+                            .padding(.horizontal, onTV ? size : 22)
+                            .padding(.vertical, onTV ? size * 0.45 : 10)
+                            .frame(minHeight: 44)
+                            .background(homeFocused ? .white : Color(white: 0.18), in: Capsule())
+                            .overlay(Capsule().strokeBorder(.white.opacity(0.4), lineWidth: homeFocused ? 0 : 1))
+                            .shadow(color: .white.opacity(homeFocused ? 0.32 : 0), radius: onTV ? 18 : 10)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Close the game and return to Play")
+                    .accessibilityAddTraits(homeFocused ? .isSelected : [])
+                    .padding(.bottom, min(cardWidth * 0.12, proxy.size.height * 0.055))
+                    ConsoleCarousel(count: menu.choices.count, selected: selected, cardWidth: cardWidth, interactive: !onTV) { index, chosen in
+                        ConsoleCard(item: menu.choices[index], isGame: false, chosen: chosen && !homeFocused, width: cardWidth)
                     } select: { select($0) } activate: { activate($0) }
-                    if items.indices.contains(selected) {
-                        ConsoleCaption(title: title(items[selected]), detail: nil, cardWidth: cardWidth, onTV: onTV)
+                    if menu.choices.indices.contains(selected) {
+                        ConsoleCaption(title: menu.choices[selected].title, detail: nil, cardWidth: cardWidth, onTV: onTV)
                     }
                     Spacer(minLength: 0)
                 }
@@ -618,13 +638,6 @@ struct ConsoleMenuView: View {
         }
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
-    }
-
-    private func title(_ item: NoodletMenu.Item) -> String {
-        switch item {
-        case .noodlet(let item): item.title
-        case .closeGame: "Home"
-        }
     }
 }
 
@@ -761,22 +774,6 @@ private struct ConsoleCard: View {
         .accessibilityElement()
         .accessibilityLabel(item.title)
         .accessibilityAddTraits(chosen ? .isSelected : [])
-    }
-}
-
-/// A card holding only a symbol, such as the way back to Play's home.
-private struct ConsoleSymbolCard: View {
-    let symbol: String
-    let chosen: Bool
-    let width: CGFloat
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: width * 0.07, style: .continuous)
-        shape.fill(Color(white: 0.18))
-            .overlay(Image(systemName: symbol).font(.system(size: width * 0.16)).foregroundStyle(.white.opacity(0.85)))
-            .frame(width: width, height: width * 9 / 16)
-            .overlay(shape.strokeBorder(.white, lineWidth: chosen ? max(width * 0.012, 3) : 0))
-            .shadow(color: .white.opacity(chosen ? 0.35 : 0), radius: width * 0.08)
     }
 }
 
