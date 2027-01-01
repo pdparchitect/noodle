@@ -117,7 +117,7 @@ public struct HarnessSandbox: Sendable {
         return ProbeFailure(reason + "Check user namespace and mount support. In a container that blocks these, run noodled on a Linux host or virtual machine.")
     }
 
-    public func probeFailure() -> ProbeFailure? {
+    public func probeFailure(messenger: URL? = HarnessSandbox.messenger) -> ProbeFailure? {
         let workspace = FileManager.default.temporaryDirectory
             .appendingPathComponent("noodled-check-\(UUID().uuidString)/bot/workspace", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: workspace.deletingLastPathComponent().deletingLastPathComponent()) }
@@ -132,10 +132,13 @@ public struct HarnessSandbox: Sendable {
         probe.standardOutput = FileHandle.nullDevice
         do {
             try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
-            let plan = try launch(policy: Self.policy(workspace: workspace, program: program), program: program,
+            let plan = try launch(policy: Self.policy(workspace: workspace, program: program, messenger: messenger), program: program,
                                   command: [], environment: [:])
             probe.executableURL = plan.executable
             probe.arguments = plan.arguments
+            // Setup can run this as the service account from a private download directory.
+            // Start the probe from the same accessible directory as the system service.
+            probe.currentDirectoryURL = URL(fileURLWithPath: "/", isDirectory: true)
             try probe.run()
         } catch {
             return ProbeFailure("bubblewrap cannot make a sandbox for bots here (\(error.localizedDescription)).")

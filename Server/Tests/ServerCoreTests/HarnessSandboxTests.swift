@@ -11,6 +11,29 @@ import XCTest
 /// and the harness's installation, and nothing else of the server's data or the admin's home.
 final class HarnessSandboxTests: XCTestCase {
     #if os(Linux)
+    func testSetupNeverMountsThePrivateDownloadButTheDaemonChecksItsMessenger() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let recorder = folder.appendingPathComponent("record")
+        let arguments = folder.appendingPathComponent("record.args")
+        try Data("#!/bin/sh\npwd -P > \"$0.cwd\"\nprintf '%s\\n' \"$@\" > \"$0.args\"\n".utf8).write(to: recorder)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: recorder.path)
+        let sandbox = HarnessSandbox(bubblewrap: recorder)
+        let previous = HarnessSandbox.messengerForTests
+        defer { HarnessSandbox.messengerForTests = previous }
+        HarnessSandbox.messengerForTests = folder.appendingPathComponent("noodled")
+        XCTAssertNil(LiveSetupSystem.preflight(sandbox))
+        let setup = try String(contentsOf: arguments, encoding: .utf8)
+        XCTAssertTrue(setup.contains("--unshare-user\n"))
+        XCTAssertFalse(setup.contains(folder.path))
+        HarnessSandbox.messengerForTests = URL(fileURLWithPath: "/usr/local/bin/noodled")
+        XCTAssertNil(sandbox.problem())
+        let cwd = try String(contentsOf: folder.appendingPathComponent("record.cwd"), encoding: .utf8)
+        XCTAssertEqual(cwd, "/\n")
+        XCTAssertTrue(try String(contentsOf: arguments, encoding: .utf8).contains("--ro-bind\n/usr/local/bin\n/usr/local/bin\n"))
+    }
+
     func testUnconfinedUbuntuProbeExplainsTheDaemonProfileAndWarnsOnlyInTheCLI() {
         let detail = "bwrap: setting up uid map: Permission denied"
         let failure = HarnessSandbox.failure(detail, restricted: true, unconfined: true, container: false)
