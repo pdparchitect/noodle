@@ -62,8 +62,10 @@ private struct ToolDecision: Codable, Equatable {
 
 extension ToolRequest {
     public static func requireAllowed(_ tool: ToolDefinition) throws {
-        guard case .connection(let configuration) = tool.configuration,
-              Organisation.allows(.toolConnections),
+        let configuration = switch tool.configuration {
+        case .connection(let connection): connection
+        }
+        guard Organisation.allows(.toolConnections),
               Organisation.allows(.toolConnection(catalogueID: tool.id, endpoint: configuration.endpoint)) else {
             throw ToolConnectionError.message("Your organisation does not allow this tool.")
         }
@@ -137,6 +139,9 @@ extension WorkspaceRepository {
                     && now.timeIntervalSince($0.answeredAt ?? $0.request.createdAt) < 86400
             }) {
                 throw ToolConnectionError.message("Your person chose Not Now. Wait 24 hours. Use --user-requested only if they ask again.")
+            }
+            guard rows.lazy.filter({ $0.request.state == .waiting }).prefix(3).count < 3 else {
+                throw ToolConnectionError.message("You already have three waiting tool requests. Wait for an answer or withdraw one you no longer need.")
             }
             let body = "Please connect \(tool.name). \(reason)"
             let copy = target.guest == nil ? nil : direct.id
