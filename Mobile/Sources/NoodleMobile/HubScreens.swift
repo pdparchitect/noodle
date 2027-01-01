@@ -1231,7 +1231,7 @@ struct SettingsView: View {
                     Text("Web links open in a preview first, with a button to continue in Safari. When off, they open in Safari.")
                 }
                 Section {
-                    Toggle("Haptics for On-Screen Controls", isOn: $haptics)
+                    Toggle("Haptics for Noodlets and On-Screen Controls", isOn: $haptics)
                 }
                 Section {
                     NavigationLink { DownloadedNoodletsView() } label: {

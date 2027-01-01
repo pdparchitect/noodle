@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 import AVFAudio
+import CoreHaptics
 import NoodletRuntime
 import Surface
 import UIKit
@@ -11,6 +12,36 @@ import XCTest
 @testable import NoodleMobile
 
 @MainActor final class NoodletScreenTests: XCTestCase {
+    func testNoodletFeedbackRequiresAVisiblePlayer() {
+        let visible = PlayerFeedback.Visibility(active: true, ready: true, small: false, separate: false, call: false, menu: false)
+        XCTAssertTrue(visible.inFront)
+        for key in [\PlayerFeedback.Visibility.active, \.ready, \.small, \.separate, \.call, \.menu] {
+            var changed = visible
+            changed[keyPath: key].toggle()
+            XCTAssertFalse(changed.inFront)
+        }
+    }
+
+    func testFeedbackUsesOneDeviceAndReturnsToPhoneForScreenControls() {
+        XCTAssertNil(PlayerFeedback.destination(phone: false, controller: nil, touch: 10))
+        XCTAssertNil(PlayerFeedback.destination(phone: false, controller: 9, touch: 10))
+        XCTAssertEqual(PlayerFeedback.destination(phone: true, controller: nil, touch: 10), .phone)
+        XCTAssertEqual(PlayerFeedback.destination(phone: true, controller: 11, touch: 10), .controller)
+        XCTAssertEqual(PlayerFeedback.destination(phone: false, controller: 11, touch: 10), .controller)
+        XCTAssertEqual(PlayerFeedback.destination(phone: true, controller: 11, touch: 11), .phone)
+    }
+
+    func testEveryControllerTapMakesAShortPattern() throws {
+        for tap in NoodletHaptics.Tap.allCases {
+            let events = PlayerFeedback.events(.tap(tap))
+            XCTAssertFalse(events.isEmpty)
+            XCTAssertTrue(events.allSatisfy { $0.type == .hapticTransient })
+            let pattern = try CHHapticPattern(events: events, parameters: [])
+            XCTAssertLessThanOrEqual(pattern.duration, 0.3)
+        }
+        XCTAssertTrue(PlayerFeedback.events(.stop).isEmpty)
+    }
+
     /// A noodlet that asks for one way holds the phone to it while open; any other lets it turn.
     func testANoodletHoldsTheOrientationItAsksFor() {
         XCTAssertEqual(ScreenOrientation.mask(for: .landscape), .landscape)
